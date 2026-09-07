@@ -152,6 +152,8 @@ describe("registerCommands handlers", () => {
 		postMessageToWebview: Mock
 		webviewFocusTracker: WebviewFocusTracker
 		retryWebviewRecovery: Mock<() => Promise<void>>
+		evictCurrentTask: Mock
+		refreshWorkspace: Mock
 	}
 	let mockVisibleProviderInstance: ClineProvider
 	let handlers: Record<string, (...args: unknown[]) => unknown>
@@ -184,6 +186,8 @@ describe("registerCommands handlers", () => {
 			retryWebviewRecovery: vi.fn().mockResolvedValue(undefined),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 			webviewFocusTracker: new WebviewFocusTracker(),
+			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+			refreshWorkspace: vi.fn().mockResolvedValue(undefined),
 		}
 		;(ClineProvider.getVisibleInstance as Mock).mockReturnValue(mockVisibleProvider)
 		;(vscode.commands.registerCommand as Mock).mockImplementation(
@@ -612,8 +616,8 @@ describe("registerCommands handlers", () => {
 		await handlers["zoo-code.plusButtonClicked"]()
 
 		expect(TelemetryService.instance.captureTitleButtonClicked).toHaveBeenCalledWith("plus")
-		expect(evictCurrentTask).toHaveBeenCalledTimes(1)
-		expect(refreshWorkspace).toHaveBeenCalledTimes(1)
+		expect(mockProvider.evictCurrentTask).toHaveBeenCalledTimes(1)
+		expect(mockProvider.refreshWorkspace).toHaveBeenCalledTimes(1)
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "chatButtonClicked" })
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "focusInput" })
 	})
@@ -731,7 +735,7 @@ describe("openClineInNewTab", () => {
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(mockExistingProvider)
 
-		const result = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		const result = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel , webviewFocusTracker: new WebviewFocusTracker() })
 
 		expect(result).toBe(mockExistingProvider)
 		expect(mockPanel.reveal).toHaveBeenCalledTimes(1)
@@ -752,9 +756,22 @@ describe("openClineInNewTab", () => {
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel , webviewFocusTracker: new WebviewFocusTracker() })
 
 		expect(mockPanel.reveal).not.toHaveBeenCalled()
+		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
+	})
+
+	it("serializes concurrent opens so overlapping calls create one panel and share one provider", async () => {
+		const [first, second] = await Promise.all([
+			openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: new WebviewFocusTracker() }),
+			openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: new WebviewFocusTracker() }),
+		])
+
+		// Overlapping "Open in editor" calls must share the in-flight
+		// creation: exactly one tab panel is created and both callers
+		// receive the same provider.
+		expect(first).toBe(second)
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
 	})
 })
