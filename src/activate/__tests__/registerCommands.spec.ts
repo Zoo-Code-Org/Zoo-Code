@@ -610,8 +610,8 @@ describe("registerCommands handlers", () => {
 		await handlers["zoo-code.plusButtonClicked"]()
 
 		expect(TelemetryService.instance.captureTitleButtonClicked).toHaveBeenCalledWith("plus")
-		expect(evictCurrentTask).toHaveBeenCalledTimes(1)
-		expect(refreshWorkspace).toHaveBeenCalledTimes(1)
+		expect(mockProvider.evictCurrentTask).toHaveBeenCalledTimes(1)
+		expect(mockProvider.refreshWorkspace).toHaveBeenCalledTimes(1)
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "chatButtonClicked" })
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "focusInput" })
 	})
@@ -753,6 +753,19 @@ describe("openClineInNewTab", () => {
 		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
 
 		expect(mockPanel.reveal).not.toHaveBeenCalled()
+		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
+	})
+
+	it("serializes concurrent opens so overlapping calls create one panel and share one provider", async () => {
+		const [first, second] = await Promise.all([
+			openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel }),
+			openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel }),
+		])
+
+		// Overlapping "Open in editor" calls must share the in-flight
+		// creation: exactly one tab panel is created and both callers
+		// receive the same provider.
+		expect(first).toBe(second)
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
 	})
 })
