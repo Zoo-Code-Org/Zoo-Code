@@ -11,6 +11,7 @@ import { makeExtensionContext } from "../../test-utils/vscode"
 import {
 	__getLiveTabPanelCountForTests,
 	__resetLiveTabPanelsForTests,
+	createClineTabPanel,
 	getPanel,
 	getVisibleProviderOrLog,
 	openClineInNewTab,
