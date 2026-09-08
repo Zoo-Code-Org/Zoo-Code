@@ -878,7 +878,15 @@ export class ClineProvider
 			const preLoadBuffer = { ...this.viewLocalState }
 
 			if (persisted?.mode) {
-				loadedState.mode = persisted.mode as Mode
+				// A persisted mode may reference a custom mode that was deleted after it was
+				// pinned: restore it only when the slug still resolves, so a stale slug cannot
+				// shadow the shared mode from getState().
+				const customModes = await this.customModesManager.getCustomModes()
+				if (getModeBySlug(persisted.mode, customModes)) {
+					loadedState.mode = persisted.mode as Mode
+				} else {
+					this.log(`[loadViewState] Ignoring unknown persisted mode "${persisted.mode}"`)
+				}
 			}
 
 			if (persisted?.currentApiConfigName) {
@@ -2789,11 +2797,18 @@ export class ClineProvider
 
 		const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
 
+		// Write the other settings in one bulk call, then route the current-profile write
+		// through setValue so the in-memory viewLocalState buffer tracks the activated
+		// profile: a plain ContextProxy write would leave a stale loaded
+		// currentApiConfigName shadowing the new value in getValues().
+		const { currentApiConfigName: _previousApiConfigName, ...globalSettingsWithoutCurrent } = globalSettings
+
 		await this.contextProxy.setValues({
-			...globalSettings,
-			currentApiConfigName: profileToActivate,
+			...globalSettingsWithoutCurrent,
 			listApiConfigMeta: entries,
 		})
+
+		await this.setValue("currentApiConfigName", profileToActivate)
 
 		await this.postStateToWebview()
 	}
@@ -2865,7 +2880,10 @@ export class ClineProvider
 			// See `upsertProviderProfile` for a description of what this is doing.
 			await Promise.all([
 				this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.contextProxy.setValue("currentApiConfigName", name),
+				// Route through setValue so the in-memory viewLocalState buffer tracks the
+				// activated profile: a plain ContextProxy write would leave a stale loaded
+				// currentApiConfigName shadowing the new value in getValues().
+				this.setValue("currentApiConfigName", name),
 				this.contextProxy.setProviderSettings(providerSettings),
 			])
 		}
