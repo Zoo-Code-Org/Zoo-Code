@@ -347,7 +347,9 @@ describe("registerCommands handlers", () => {
 
 			handlers[command]()
 
-			expect(ClineProvider.getInstanceForView as Mock).toHaveBeenCalledWith(tabPanel)
+			// Identity pin: the lookup must receive the exact tracked panel
+			// object, not a different object that merely compares equal.
+			expect((ClineProvider.getInstanceForView as Mock).mock.calls[0]![0]).toBe(tabPanel)
 			for (const action of actions) {
 				expect(mockTabProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action })
 			}
@@ -464,12 +466,28 @@ describe("registerCommands handlers", () => {
 		expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
 	})
 
-	it("focusInput does not post when a tab panel is tracked alongside the sidebar", async () => {
+	it("focusInput does not post when a tab panel is tracked without a live tab instance", async () => {
 		setPanel({} as vscode.WebviewView, "sidebar")
 		setPanel({} as vscode.WebviewPanel, "tab")
 
 		await handlers["zoo-code.focusInput"]()
 
+		// The tab takes selection priority, so the sidebar must not receive
+		// the message; with no live tab instance there is no other target.
+		expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+
+	it("focusInput posts the focus message on the tab instance when a tab panel is tracked", async () => {
+		const mockTabProvider = { postMessageToWebview: vi.fn().mockResolvedValue(undefined) }
+		setPanel({} as vscode.WebviewView, "sidebar")
+		const tabPanel = {} as vscode.WebviewPanel
+		setPanel(tabPanel, "tab")
+		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(mockTabProvider)
+
+		await handlers["zoo-code.focusInput"]()
+
+		expect(ClineProvider.getInstanceForView as Mock).toHaveBeenCalledWith(tabPanel)
+		expect(mockTabProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "focusInput" })
 		expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
 	})
 
@@ -636,7 +654,9 @@ describe("registerCommands handlers", () => {
 
 		await handlers["zoo-code.plusButtonClickedInTab"]()
 
-		expect(ClineProvider.getInstanceForView as Mock).toHaveBeenCalledWith(tabPanel)
+		// Identity pin: the eviction must run against the provider resolved
+		// from the exact tracked panel object, not a merely-equal stub.
+		expect((ClineProvider.getInstanceForView as Mock).mock.calls[0]![0]).toBe(tabPanel)
 		expect(TelemetryService.instance.captureTitleButtonClicked).toHaveBeenCalledWith("plus")
 		expect(mockTabProvider.evictCurrentTask).toHaveBeenCalledTimes(1)
 		expect(mockTabProvider.refreshWorkspace).toHaveBeenCalledTimes(1)
