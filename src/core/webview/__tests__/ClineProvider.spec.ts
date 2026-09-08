@@ -4765,9 +4765,10 @@ describe("ClineProvider", () => {
 			// mode should come from viewLocalState
 			expect(state.mode).toBe("architect")
 
-			// Other values should still come from global state / contextProxy
-			expect(state.language).toBeDefined()
-			expect(state.customModes).toBeDefined()
+			// Other values should still come from global state / contextProxy: the fixture's
+			// vscode.env.language is "en" and no custom modes are persisted.
+			expect(state.language).toBe("en")
+			expect(state.customModes).toEqual([])
 
 			await provider.dispose()
 		})
