@@ -446,6 +446,15 @@ export class ClineProvider
 	 */
 	private viewLocalState: Partial<ExtensionState> = {}
 
+	/**
+	 * This view's pinned profile name from the view-local buffer. Exposed for
+	 * sibling-instance inspection (getAllInstances() filtering): `viewLocalState`
+	 * is private and must not be reached through bracket access.
+	 */
+	get pinnedProfileName(): string | undefined {
+		return this.viewLocalState.currentApiConfigName
+	}
+
 	public isViewLaunched = false
 	public settingsImportedAt?: number
 	public readonly latestAnnouncementId = "nov-2026-v3.98.2-pass-gemini-responses-fixes" // v3.98.2 Zoo Pass, Gemini models, Responses API, and provider fixes
@@ -2496,6 +2505,14 @@ export class ClineProvider
 	): Promise<void> {
 		const task = targetTask
 
+		// A cancelled or timed-out switch must not be partially applied: bail out
+		// before the task history / _taskMode writes as well as the durable mode
+		// write below. The pre-write check further down still covers aborts that
+		// land while the task writes are in flight.
+		if (signal?.aborted) {
+			return
+		}
+
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
 			task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
@@ -3072,7 +3089,7 @@ export class ClineProvider
 		providerSettings: ProviderSettings,
 	): Promise<void> {
 		const affected = ClineProvider.getAllInstances().filter(
-			(instance) => instance !== this && instance["viewLocalState"].currentApiConfigName === name,
+			(instance) => instance !== this && instance.pinnedProfileName === name,
 		)
 
 		if (affected.length === 0) {
@@ -3081,7 +3098,8 @@ export class ClineProvider
 
 		await Promise.all(
 			affected.map(async (instance) => {
-				await instance["_saveViewLocalStateFromMutation"]({ apiConfiguration: providerSettings })
+				// Direct private access: compile-time safe across sibling instances.
+				await instance._saveViewLocalStateFromMutation({ apiConfiguration: providerSettings })
 				await instance.postStateToWebview()
 			}),
 		)
@@ -3100,7 +3118,7 @@ export class ClineProvider
 		replacementSettings: ProviderSettings | undefined,
 	): Promise<void> {
 		const affected = ClineProvider.getAllInstances().filter(
-			(instance) => instance !== this && instance["viewLocalState"].currentApiConfigName === deletedProfileName,
+			(instance) => instance !== this && instance.pinnedProfileName === deletedProfileName,
 		)
 
 		if (affected.length === 0) {
@@ -3117,7 +3135,8 @@ export class ClineProvider
 					values.apiConfiguration = replacementSettings
 				}
 
-				await instance["_saveViewLocalStateFromMutation"](values)
+				// Direct private access: compile-time safe across sibling instances.
+				await instance._saveViewLocalStateFromMutation(values)
 				await instance.postStateToWebview()
 			}),
 		)
