@@ -970,14 +970,12 @@ export class ClineProvider
 		// Capture the id this load is for: a newer id registered while an async
 		// profile lookup is in flight must not be overwritten by this stale load.
 		const loadedForViewId = this.viewStateId
+		// Clear the mutation marker before the async section: only mutations that
+		// complete while this load is in flight may supersede the values it read.
+		this.viewLocalStateMutatedFields.clear()
 		try {
 			const persisted = this.getPersistedViewStates()[loadedForViewId]
 			const loadedState: Partial<ExtensionState> = {}
-
-			// Snapshot the in-memory buffer before the async profile lookup. The
-			// mutation paths update viewLocalState in place, so a shallow copy is
-			// what makes fields mutated during the load window observable below.
-			const preLoadBuffer = { ...this.viewLocalState }
 
 			if (persisted?.mode) {
 				// A persisted mode may reference a custom mode that was deleted after it was
