@@ -5388,7 +5388,7 @@ describe("Cline", () => {
 
 				// Resolve the pending provider state only after the submission has started,
 				// carrying the provider's pre-switch mode.
-				releaseState({ mode: "ask" } as unknown as ProviderState)
+				releaseState(Object.assign({} as ProviderState, { mode: "ask" }))
 
 				await submitted
 

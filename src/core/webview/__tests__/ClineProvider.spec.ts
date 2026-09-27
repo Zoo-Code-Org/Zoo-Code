@@ -4716,17 +4716,23 @@ describe("ClineProvider", () => {
 				apiProvider: providerIdentifiers.anthropic,
 			}
 			const keeperSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "keeper-key" }
-			// @ts-ignore - Replace providerSettingsManager with a test double.
+			// @ts-ignore - Replace providerSettingsManager with a test double: the view was
+			// pinned to the deleted profile, so the deletion takes the activation path and
+			// reads the survivor's settings through activateProfile.
 			provider.providerSettingsManager = {
 				deleteConfig: vi.fn().mockResolvedValue(undefined),
-				getProfile: vi.fn().mockResolvedValue({ name: "keeper-profile", ...keeperSettings }),
+				activateProfile: vi
+					.fn()
+					.mockResolvedValue({ name: "keeper-profile", id: "keeper-id", ...keeperSettings }),
+				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
+				setModeConfig: vi.fn(),
 			}
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 			await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
 			await provider.setValue("currentApiConfigName", "old-profile")
 			// A stale view-local apiConfiguration (the deleted profile's settings) that would
-			// keep shadowing the surviving profile's settings in getState() if the deletion
-			// path passed a flat ProviderSettings object (a no-op for the buffer updater).
+			// keep shadowing the surviving profile's settings in getState() if the activation
+			// path did not clear this view's buffer overlay.
 			await provider.saveViewState("apiConfiguration", {
 				apiProvider: providerIdentifiers.openrouter,
 				apiKey: "stale-key",
@@ -4738,8 +4744,13 @@ describe("ClineProvider", () => {
 
 			await provider.deleteProviderProfile(oldProfile)
 
-			// The surviving profile's settings must replace the deleted profile's stale buffer.
-			expect(provider.getValues().apiConfiguration).toEqual(keeperSettings)
+			// The shared provider keys are rewritten with the survivor's settings and the
+			// view's stale overlay is cleared, so getState() serves the survivor's
+			// settings instead of the deleted profile's.
+			const state = await provider.getState({ includeTaskHistory: false })
+			expect(state.apiConfiguration).toMatchObject(keeperSettings)
+			expect(provider["viewLocalState"].apiConfiguration).toBeUndefined()
+			expect(provider.getValues().currentApiConfigName).toBe("keeper-profile")
 			await provider.dispose()
 		})
 
