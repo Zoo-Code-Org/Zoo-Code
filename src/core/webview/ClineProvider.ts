@@ -3037,7 +3037,13 @@ export class ClineProvider
 		}
 
 		// This view pins an unrelated profile, which must survive the deletion: the
-		// shared list was already staged above; post the updated state only.
+		// shared list was already staged above. If the shared selection itself referenced
+		// the deleted profile, repair that slot through the proxy only — getValues() and
+		// getState() overlay this view's pin, so this view keeps it while sibling views
+		// read the replacement instead of the deleted name.
+		if (globalSettings.currentApiConfigName === profileToDelete.name) {
+			await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
+		}
 
 		if (profileToDelete.name === globalSettings.currentApiConfigName && survivingSettings) {
 			// The deleted profile was the shared current, so the shared provider
@@ -4598,7 +4604,9 @@ export class ClineProvider
 	 * The durable clear runs on the serialized viewStates write queue so it is ordered
 	 * against every in-flight savePersistedViewState: a queued save that ran after a
 	 * direct clear would re-read the emptied map and re-create its captured per-view pin,
-	 * leaving a stale selection that rehydrates after a reload.
+	 * leaving a stale selection that rehydrates after a reload. The in-memory buffer is
+	 * cleared only after the queued clear has run, because a save enqueued before it
+	 * writes its captured value back into the buffer when its durable write completes.
 	 */
 	async broadcastResetToAllInstances(): Promise<void> {
 		const allInstances = ClineProvider.getAllInstances()
