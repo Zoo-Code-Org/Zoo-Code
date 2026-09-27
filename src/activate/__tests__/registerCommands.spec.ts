@@ -754,12 +754,12 @@ describe("openClineInNewTab", () => {
 
 	it("reveals the existing tab instead of creating a second panel", async () => {
 		const mockExistingProvider = { postMessageToWebview: vi.fn().mockResolvedValue(undefined) }
-		const mockPanel = {
+		const mockPanel = Object.assign({} as vscode.WebviewPanel, {
 			webview: { postMessage: vi.fn() },
 			onDidChangeViewState: vi.fn(),
 			onDidDispose: vi.fn(),
 			reveal: vi.fn().mockResolvedValue(undefined),
-		} as unknown as vscode.WebviewPanel
+		})
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(mockExistingProvider)
 
@@ -775,12 +775,12 @@ describe("openClineInNewTab", () => {
 	})
 
 	it("creates a new tab panel when the tracked tab's provider has been disposed", async () => {
-		const mockPanel = {
+		const mockPanel = Object.assign({} as vscode.WebviewPanel, {
 			webview: { postMessage: vi.fn() },
 			onDidChangeViewState: vi.fn(),
 			onDidDispose: vi.fn(),
 			reveal: vi.fn().mockResolvedValue(undefined),
-		} as unknown as vscode.WebviewPanel
+		})
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
 
