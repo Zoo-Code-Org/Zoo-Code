@@ -77,6 +77,13 @@ export class ContextProxy {
 
 	private stateCache: GlobalState
 	private secretCache: SecretState
+
+	// Per-key write tokens: a failed durable write rolls its cache value back only if it is
+	// still the current write for that key. Value comparison alone would let an older
+	// failed write restore its stale previous value after a newer same-value write
+	// succeeded; refresh/reset replace the caches, so their pending writes are dropped.
+	private stateWriteTokens = new Map<GlobalStateKey, symbol>()
+	private secretWriteTokens = new Map<SecretStateKey, symbol>()
 	private _isInitialized = false
 
 	constructor(context: vscode.ExtensionContext) {
@@ -502,6 +509,9 @@ export class ContextProxy {
 	 * This is useful when you need to ensure the cache has the latest values
 	 */
 	async refreshSecrets(): Promise<void> {
+		// The refresh re-syncs the whole secret cache from storage: pending pre-refresh
+		// writes must not roll back over the freshly loaded values.
+		this.secretWriteTokens.clear()
 		const promises = [
 			...SECRET_STATE_KEYS.map(async (key) => {
 				try {
@@ -722,6 +732,8 @@ export class ContextProxy {
 		// Clear in-memory caches
 		this.stateCache = {}
 		this.secretCache = {}
+		this.stateWriteTokens.clear()
+		this.secretWriteTokens.clear()
 
 		await Promise.all([
 			...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),

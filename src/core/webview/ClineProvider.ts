@@ -895,18 +895,15 @@ export class ClineProvider
 	 * creation awaits this (bounded by a timeout) so a task cannot consume shared
 	 * default mode/profile state before the view's own persisted selections are loaded.
 	 */
-	private viewStateReadinessResolve?: () => void
+	private viewStateReadinessResolve!: () => void
 
-	private viewStateReadinessPromise?: Promise<void>
-
-	public get viewStateReadiness(): Promise<void> {
-		if (!this.viewStateReadinessPromise) {
-			this.viewStateReadinessPromise = new Promise<void>((resolve) => {
-				this.viewStateReadinessResolve = resolve
-			})
-		}
-		return this.viewStateReadinessPromise
-	}
+	// Created eagerly in the field initializer rather than lazily in a getter: the
+	// resolver is consumed by the first setViewStateId registration or by dispose,
+	// so a promise created after that point would never settle and startNewTask's
+	// readiness race would fall through to its timeout every time.
+	public readonly viewStateReadiness: Promise<void> = new Promise<void>((resolve) => {
+		this.viewStateReadinessResolve = resolve
+	})
 
 	/**
 	 * Registers this provider's stable view identifier and loads any persisted selections it owns.
@@ -945,7 +942,7 @@ export class ClineProvider
 		} finally {
 			// The stable id is now registered (or restored): API-driven task creation
 			// can proceed against this view's loaded state.
-			this.viewStateReadinessResolve?.()
+			this.viewStateReadinessResolve()
 		}
 	}
 
@@ -1412,7 +1409,7 @@ export class ClineProvider
 
 		// A disposed provider will never register a stable view state id: release
 		// any API-driven task creation that is awaiting viewStateReadiness.
-		this.viewStateReadinessResolve?.()
+		this.viewStateReadinessResolve()
 		this._postStateToWebviewThrottled.cancel()
 		this.stopWebviewWatchdog()
 		this.diagnosticsRecorder.record({ boundary: "provider", phase: "start", type: "dispose" })
