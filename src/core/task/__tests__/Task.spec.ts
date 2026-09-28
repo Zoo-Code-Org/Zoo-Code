@@ -5319,6 +5319,7 @@ describe("Cline", () => {
 				await task.getTaskMode()
 
 				await task.submitUserMessage("switch modes", undefined, "code")
+				expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("was not applied"))
 				vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
 				const stream = (async function* () {
 					yield { type: "text", text: "response" } as ApiStreamChunk
@@ -5332,6 +5333,7 @@ describe("Cline", () => {
 
 				expect(mockProvider.handleModeSwitch).toHaveBeenCalledWith("code", task)
 				expect(requireDefined(createMessage.mock.calls[0])[2]?.mode).toBe("code")
+				warnSpy.mockRestore()
 			})
 
 			it("still delivers the user message when the mode switch fails", async () => {

@@ -1258,13 +1258,15 @@ describe("ClineProvider - Parallel Mode Support", () => {
 
 			// The pre-return re-pin resolves the replacement's settings through the manager.
 			vi.spyOn(providerA.providerSettingsManager, "getProfile").mockImplementation(
-				async (_args: { name?: string; id?: string }) =>
-					({
-						name: "replacement-profile",
-						id: "replacement-id",
-						apiProvider: providerIdentifiers.openrouter,
-						openRouterBaseUrl: "repl-url",
-					}) as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>,
+				async (args: { name?: string; id?: string }) =>
+					args.name === "replacement-profile"
+						? ({
+								name: "replacement-profile",
+								id: "replacement-id",
+								apiProvider: providerIdentifiers.openrouter,
+								openRouterBaseUrl: "repl-url",
+							} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>)
+						: Promise.reject(new Error(`profile ${String(args.name)} not found`)),
 			)
 
 			await providerA.deleteProviderProfile({
@@ -1293,6 +1295,58 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				}),
 			)
 			expect(siblingTask.setTaskApiConfigName).toHaveBeenCalledWith("replacement-profile")
+
+			await providerA.dispose()
+			await providerB.dispose()
+		})
+
+		it("should re-pin siblings by name only and log when the replacement profile cannot be resolved", async () => {
+			const providerA = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+			)
+			const providerB = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const logSpy = vi.spyOn(providerA, "log")
+
+			// B pins the doomed profile without an overlay (a fresh pin via setValue).
+			await providerB.setValue("currentApiConfigName", "doomed-profile")
+
+			// A has no profile pin of its own; the shared selection names the doomed profile.
+			await providerA.contextProxy.setValue("currentApiConfigName", "doomed-profile")
+			await providerA.contextProxy.setValue("listApiConfigMeta", [
+				{ id: "doomed-id", name: "doomed-profile", apiProvider: providerIdentifiers.anthropic },
+				{ id: "replacement-id", name: "replacement-profile", apiProvider: providerIdentifiers.openrouter },
+			])
+
+			vi.spyOn(providerA.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "replacement-profile",
+				id: "replacement-id",
+				apiProvider: providerIdentifiers.openrouter,
+			} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>)
+			vi.spyOn(providerA.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ id: "replacement-id", name: "replacement-profile", apiProvider: providerIdentifiers.openrouter },
+			])
+			// The resolution rejects: the re-pin must fall back to the replacement name
+			// alone and log the miss.
+			vi.spyOn(providerA.providerSettingsManager, "getProfile").mockRejectedValue(
+				new Error("profile store unavailable"),
+			)
+
+			await providerA.deleteProviderProfile({
+				id: "doomed-id",
+				name: "doomed-profile",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+
+			// B is re-pointed at the replacement by name, without settings it cannot
+			// resolve, and the miss is logged for diagnosis.
+			expect(providerB["viewLocalState"].currentApiConfigName).toBe("replacement-profile")
+			expect(providerB["viewLocalState"].apiConfiguration).toBeUndefined()
+			expect(logSpy).toHaveBeenCalledWith(
+				expect.stringContaining("Unable to resolve API profile 'replacement-profile'"),
+			)
 
 			await providerA.dispose()
 			await providerB.dispose()
