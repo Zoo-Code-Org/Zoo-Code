@@ -4527,7 +4527,9 @@ export class ClineProvider
 				// A sibling's post can throw mid-reset (state generation reaches the
 				// settings file through customModesManager.getCustomModes): the failure
 				// must not stop the reset from reaching the remaining instances, whose
-				// buffers are already cleared above.
+				// buffers are already cleared above. The originator is deliberately not
+				// posted here: resetState posts its own state immediately after the
+				// broadcast, and a second post would refresh its webview twice.
 				try {
 					await instance.postStateToWebview()
 				} catch (error) {
