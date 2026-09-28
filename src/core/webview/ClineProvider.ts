@@ -4519,9 +4519,20 @@ export class ClineProvider
 	 */
 	async broadcastResetToAllInstances(): Promise<void> {
 		const allInstances = ClineProvider.getAllInstances()
+
+		// The durable per-view selections live in one shared global-state slot, so
+		// the reset needs exactly one durable clear. Route it through the persisted
+		// write queue (and run it before the in-memory clears): a per-instance clear
+		// outside the queue could interleave with a queued view-state write and
+		// either clobber that write or leave a re-created entry behind.
+		const clearWrite = ClineProvider.persistedViewStateWriteQueue.then(async () => {
+			await this.contextProxy.setValue("viewStates", undefined)
+		})
+		ClineProvider.persistedViewStateWriteQueue = clearWrite.catch(() => {})
+		await clearWrite
+
 		for (const instance of allInstances) {
 			instance._clearViewLocalState()
-			await instance.contextProxy.setValue("viewStates", undefined)
 
 			if (instance !== this) {
 				// A sibling's post can throw mid-reset (state generation reaches the
