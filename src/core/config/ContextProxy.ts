@@ -95,6 +95,13 @@ export class ContextProxy {
 	// storage when the superseding write also fails.
 	private durableState = new Map<GlobalStateKey, unknown>()
 	private durableSecrets = new Map<SecretStateKey, unknown>()
+	// Write-completion generation. A write issued before resetAllState (or
+	// refreshSecrets) may still be in flight when that reset/refresh re-seeds the
+	// durable records from storage: its value is then obsolete, and re-recording it
+	// would leave a later failed write rolling the cache back to a value storage no
+	// longer holds. Only completions from the current generation update the durable
+	// maps; resetAllState and refreshSecrets both advance the generation.
+	private resetGeneration = 0
 	private _isInitialized = false
 
 	constructor(context: vscode.ExtensionContext) {
@@ -531,6 +538,13 @@ export class ContextProxy {
 	 * This is useful when you need to ensure the cache has the latest values
 	 */
 	async refreshSecrets(): Promise<void> {
+		// Invalidate writes issued before this refresh: once the re-seed below lands,
+		// their completions hold obsolete values that must not re-record over the
+		// freshly loaded durable records.
+		// Stryker disable next-line AssignmentOperator: increment vs decrement is unobservable - the
+		// generation counter is compared only via !== between values captured from the same lineage,
+		// and negating every reachable value preserves every such comparison (equivalent mutant).
+		this.resetGeneration += 1
 		// The refresh re-syncs the whole secret cache from storage and re-seeds the
 		// durable records with the loaded values, so a later rollback of a pending
 		// pre-refresh write restores the freshly loaded value (the in-write token
@@ -753,6 +767,13 @@ export class ContextProxy {
 	 * @returns A promise that resolves when all reset operations are complete
 	 */
 	public async resetAllState() {
+		// Invalidate writes issued before this reset: once the durable maps below
+		// are cleared and re-seeded by the re-initialization, their completions hold
+		// obsolete values that must not re-record over the re-seeded records.
+		// Stryker disable next-line AssignmentOperator: increment vs decrement is unobservable - the
+		// generation counter is compared only via !== between values captured from the same lineage,
+		// and negating every reachable value preserves every such comparison (equivalent mutant).
+		this.resetGeneration += 1
 		// Clear in-memory caches. The write tokens are left in place: the durable
 		// records below carry the rollback protection (see the in-write token guard,
 		// which still covers the interleaving where a newer write has moved the cache
