@@ -805,7 +805,7 @@ describe("DiffViewProvider", () => {
 			await new Promise((resolve) => setTimeout(resolve, 0))
 
 			// Verify the tail applied the configured write delay
-			expect(mockDelay).toHaveBeenCalledWith(2000)
+			expect(mockDelay).toHaveBeenCalledWith(2000, expect.objectContaining({ signal: expect.any(AbortSignal) }))
 			expect(vscode.languages.getDiagnostics).toHaveBeenCalled()
 
 			// Verify result: L1 no longer returns a problems message
@@ -856,7 +856,7 @@ describe("DiffViewProvider", () => {
 			await new Promise((resolve) => setTimeout(resolve, 0))
 
 			// Verify delay was called with 0 (safe minimum)
-			expect(mockDelay).toHaveBeenCalledWith(0)
+			expect(mockDelay).toHaveBeenCalledWith(0, expect.objectContaining({ signal: expect.any(AbortSignal) }))
 		})
 
 		it("should store results for formatFileWriteResponse", async () => {
