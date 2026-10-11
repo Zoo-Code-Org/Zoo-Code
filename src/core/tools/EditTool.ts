@@ -4,6 +4,7 @@ import path from "path"
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { getReadablePath } from "../../utils/path"
+import { versionTokenOfStat } from "../../utils/versionToken"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
@@ -89,10 +90,23 @@ export class EditTool extends BaseTool<"edit"> {
 
 			let fileContent: string
 			try {
+				// The guarded saveDirectly below authorizes the publish against the version this
+				// read saw, and the focus-disruption path has no diff view that could observe
+				// the file. Same contract as ApplyDiffTool/ApplyPatchTool: stat around the read
+				// and observe only when the file did not change underneath it. Without it the
+				// saveDirectly("edit") below rejects with "File not read yet".
+				const preReadStats = await fs.stat(absolutePath, { bigint: true }).catch(() => undefined)
 				fileContent = await fs.readFile(absolutePath, "utf8")
+				const postReadStats = await fs.stat(absolutePath, { bigint: true }).catch(() => undefined)
 				// Normalize line endings to LF for consistent matching
 				fileContent = fileContent.replace(/\r\n/g, "\n")
-			} catch {
+				if (preReadStats && postReadStats) {
+					const preReadToken = versionTokenOfStat(preReadStats)
+					if (preReadToken === versionTokenOfStat(postReadStats)) {
+						task.observationRegistry.observe(absolutePath, preReadToken)
+					}
+				}
+			} catch (error) {
 				task.consecutiveMistakeCount++
 				task.recordToolError("edit")
 				const errorMessage = `Failed to read file '${relPath}'. Please verify file permissions and try again.`
