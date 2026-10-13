@@ -698,7 +698,6 @@ describe("openClineInNewTab", () => {
 		vi.clearAllMocks()
 		tabFocusTracker = new WebviewFocusTracker()
 
-
 		mockOutputChannel = {
 			appendLine: vi.fn(),
 			append: vi.fn(),
@@ -783,7 +782,11 @@ describe("openClineInNewTab", () => {
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(mockExistingProvider)
 
-		const result = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		const result = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		expect(result).toBe(mockExistingProvider)
 		expect(mockPanel.reveal).toHaveBeenCalledTimes(1)
@@ -804,7 +807,11 @@ describe("openClineInNewTab", () => {
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		expect(mockPanel.reveal).not.toHaveBeenCalled()
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
@@ -815,14 +822,25 @@ describe("openClineInNewTab", () => {
 			throw new Error("MDM service not initialized")
 		})
 
-		const provider = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		const provider = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		// The creation must survive the MDM lookup failure: the provider is
 		// constructed with an undefined MDM service and the tab panel is
 		// still created.
 		const ctor = ClineProvider as unknown as Mock
 		expect(ctor.mock.instances[0]).toBeDefined()
-		expect(ctor).toHaveBeenCalledWith(mockContext, mockOutputChannel, "editor", undefined, tabFocusTracker, undefined)
+		expect(ctor).toHaveBeenCalledWith(
+			mockContext,
+			mockOutputChannel,
+			"editor",
+			undefined,
+			tabFocusTracker,
+			undefined,
+		)
 		expect(provider).toBe(ctor.mock.instances[0])
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
 
@@ -835,7 +853,11 @@ describe("openClineInNewTab", () => {
 	it("opens a new group to the right and targets ViewColumn.Two when no editors are visible", async () => {
 		;(vscode.window as unknown as { visibleTextEditors: vscode.TextEditor[] }).visibleTextEditors = []
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.newGroupRight")
 		expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.lockEditorGroup")
@@ -868,7 +890,11 @@ describe("openClineInNewTab", () => {
 			editorWithoutColumn,
 		]
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		// lastCol falls back to 0, so the panel lands on column 1 instead of
 		// opening a new editor group.
@@ -889,7 +915,11 @@ describe("openClineInNewTab", () => {
 			{ viewColumn: 3 } as unknown as vscode.TextEditor,
 		]
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		// lastCol is 3, so the panel lands on column 4 without opening a new
 		// editor group.
@@ -907,7 +937,11 @@ describe("openClineInNewTab", () => {
 		// MdmService has a private constructor, so pin a sentinel stand-in.
 		;(MdmService.getInstance as Mock).mockReturnValue(mockMdm as unknown as MdmService)
 
-		const provider = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		const provider = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		const ctor = ClineProvider as unknown as Mock
 		expect(ctor).toHaveBeenCalledTimes(1)
@@ -916,7 +950,11 @@ describe("openClineInNewTab", () => {
 	})
 
 	it("posts didBecomeVisible only for visible state changes and clears the tracked tab on dispose", async () => {
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		// Retain the panel returned during creation and pin the tracked tab
 		// against it with identity (not a weak defined check), so a wrong or
@@ -948,8 +986,16 @@ describe("openClineInNewTab", () => {
 
 	it("serializes concurrent opens so overlapping calls create one panel and share one provider", async () => {
 		const [first, second] = await Promise.all([
-			openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker }),
-			openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker }),
+			openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: tabFocusTracker,
+			}),
+			openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: tabFocusTracker,
+			}),
 		])
 
 		// Overlapping "Open in editor" calls must share the in-flight
@@ -1011,7 +1057,11 @@ describe("openClineInNewTab", () => {
 
 	it("creates a fresh panel for a new call once the previous creation settled and its provider disposed", async () => {
 		// The first open settles and tracks its panel.
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
 
 		// The tracked provider is disposed, so the next open cannot reuse the
@@ -1019,7 +1069,11 @@ describe("openClineInNewTab", () => {
 		// be returned, and a fresh panel is created.
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
 
-		const secondProvider = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		const secondProvider = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 
 		const ctor = ClineProvider as unknown as Mock
 		const second = ctor.mock.instances[1]
@@ -1093,13 +1147,21 @@ describe("openClineInNewTab", () => {
 		})
 
 		// First open creates and tracks panel A.
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 		expect(getPanel()).toBe(createdPanels[0])
 
 		// Panel A's provider is disposed before the second open, so the
 		// second open creates the replacement panel B.
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel, webviewFocusTracker: tabFocusTracker })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: tabFocusTracker,
+		})
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(2)
 		expect(getPanel()).toBe(createdPanels[1])
 
