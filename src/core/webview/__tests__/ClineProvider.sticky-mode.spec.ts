@@ -121,6 +121,8 @@ vi.mock("@roo-code/cloud", () => ({
 		get instance() {
 			return {
 				isAuthenticated: vi.fn().mockReturnValue(false),
+				on: vi.fn(),
+				off: vi.fn(),
 			}
 		},
 	},
@@ -226,6 +228,13 @@ describe("ClineProvider - Sticky Mode", () => {
 			await provider.taskHistoryStore.upsert(item)
 		}
 	}
+
+	afterEach(() => {
+		// Tests construct providers directly and the suite never disposes most of
+		// them; clear the static registry so a leaked instance cannot claim a stable
+		// view state id ahead of a later test.
+		ClineProvider["activeInstances"] = new Set()
+	})
 
 	beforeEach(async () => {
 		vi.clearAllMocks()
