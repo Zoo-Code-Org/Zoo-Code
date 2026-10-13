@@ -2729,10 +2729,85 @@ export class ClineProvider
 		activate: boolean = true,
 	): Promise<string | undefined> {
 		try {
+<<<<<<< HEAD
 			return await this.enqueueProviderProfileMutation(
 				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal),
 				{ runToCompletion: true },
 			)
+=======
+			return await this.enqueueProviderProfileMutation(async (signal) => {
+				// TODO: Do we need to be calling `activateProfile`? It's not
+				// clear to me what the source of truth should be; in some cases
+				// we rely on the `ContextProxy`'s data store and in other cases
+				// we rely on the `ProviderSettingsManager`'s data store. It might
+				// be simpler to unify these two.
+				const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
+
+				if (signal.aborted) return id
+
+				if (activate) {
+					const { mode } = await this.getState()
+
+					// These promises do the following:
+					// 1. Adds or updates the list of provider profiles.
+					// 2. Sets the current provider profile.
+					// 3. Sets the current mode's provider profile.
+					// 4. Copies the provider settings to the context.
+					//
+					// Note: 1, 2, and 4 can be done in one `ContextProxy` call:
+					// this.contextProxy.setValues({ ...providerSettings, listApiConfigMeta: ..., currentApiConfigName: ... })
+					// We should probably switch to that and verify that it works.
+					// I left the original implementation in just to be safe.
+					await Promise.all([
+						this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+						// Route through setValue so the in-memory viewLocalState buffer tracks the
+						// activated profile: a plain global write would leave a stale loaded
+						// currentApiConfigName shadowing the new value in getValues().
+						this.setValue("currentApiConfigName", name),
+						this.providerSettingsManager.setModeConfig(mode, id),
+						this.contextProxy.setProviderSettings(providerSettings),
+						// setProviderSettings writes the shared store directly, bypassing the
+						// view-local mutation path: clear this view's buffered apiConfiguration
+						// overlay (if any) so a stale loaded profile cannot keep shadowing the
+						// new settings in getState().
+						this._saveViewLocalStateFromMutation({ apiConfiguration: undefined }),
+					])
+
+					// Other live views may have buffered this profile's settings earlier;
+					// refresh them so their getState() cannot report the updated profile's
+					// name with stale settings.
+					await this.refreshViewLocalStateForUpdatedProfile(name, providerSettings)
+
+					// Change the provider for the current task.
+					// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
+					this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+
+					// Keep the current task's sticky provider profile in sync with the newly-activated profile.
+					await this.persistStickyProviderProfileToCurrentTask(name)
+				} else {
+					await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
+
+					// A save that does not activate still changes the profile's settings, and
+					// every view pinned to it buffers a full copy of them. Refresh those views
+					// (and this one when it is the pinned view) or their getState() keeps
+					// serving the settings captured before the save under the same name.
+					if (this.pinnedProfileName === name) {
+						await this._saveViewLocalStateFromMutation({ apiConfiguration: providerSettings })
+						// Only rebuild when the task actually runs under the saved profile: a
+						// view pinned to this profile can hold a task that follows a different
+						// sticky profile, and the forced rebuild would silently switch that
+						// conversation to the saved profile's settings.
+						if (this.getCurrentTask()?.taskApiConfigName === name) {
+							this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+						}
+					}
+					await this.refreshViewLocalStateForUpdatedProfile(name, providerSettings)
+				}
+
+				await this.postStateToWebview()
+				return id
+			})
+>>>>>>> 50aa36754c (fix(webview): scope profile-save task rebuilds to the task's own profile)
 		} catch (error) {
 			this.log(
 				`Error create new api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -3153,6 +3228,17 @@ export class ClineProvider
 			affected.map(async (instance) => {
 				// Direct private access: compile-time safe across sibling instances.
 				await instance._saveViewLocalStateFromMutation({ apiConfiguration: providerSettings })
+
+				// The active task of a pinned view holds its own API handler built from
+				// the profile's settings: rebuild it with the saved settings or the
+				// running conversation keeps sending the old token even though the
+				// view's buffer has caught up. Only rebuild when the task actually runs
+				// under the saved profile: a task that follows a different sticky
+				// profile must keep its own settings. Direct private access across
+				// sibling instances of the same class is compile-time safe.
+				if (instance.getCurrentTask()?.taskApiConfigName === name) {
+					instance.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				}
 				await instance.postStateToWebview()
 			}),
 		)
