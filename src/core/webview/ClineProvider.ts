@@ -2906,7 +2906,6 @@ export class ClineProvider
 					)
 				}
 			}
-		}
 
 		// Once the mode-linked activation below has started writing shared state, a
 		// mode-only rollback would pair the old mode with the new profile: the catch must
