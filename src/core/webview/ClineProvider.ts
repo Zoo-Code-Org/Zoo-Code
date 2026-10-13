@@ -2606,6 +2606,10 @@ export class ClineProvider
 	): Promise<void> {
 		const task = targetTask
 
+		// Captured for the reconcile below: the mode this task held before
+		// the switch (bracket access: _taskMode is private to Task).
+		const previousTaskMode = task ? task["_taskMode"] : undefined
+		let rollbackTaskWrites: (() => Promise<void>) | undefined
 		// A cancelled or timed-out switch must not be partially applied: bail out
 		// before the task history / _taskMode writes as well as the durable mode
 		// write below. Aborts that land while the history write is in flight are
@@ -2651,6 +2655,21 @@ export class ClineProvider
 
 				// Only update the task's mode after successful persistence.
 				;(task as any)._taskMode = newMode
+
+				// If a later write fails after these task-side writes landed, restore
+				// them: the caller delivers the message on the caught error, and the
+				// new task mode must not run against the view's unchanged mode and
+				// mode-linked API configuration.
+				const historyItemBefore = taskHistoryItem
+				rollbackTaskWrites = async () => {
+					task["_taskMode"] = previousTaskMode
+					if (historyItemBefore) {
+						// Restore only the field this switch changed: re-read the item so
+						// fields the running task persisted during the write survive.
+						const latest = this.getTaskHistoryItem(task.taskId) ?? historyItemBefore
+						await this.updateTaskHistory({ ...latest, mode: historyItemBefore.mode })
+					}
+				}
 			} catch (error) {
 				// If persistence fails, log the error but don't update the in-memory state.
 				this.log(
@@ -2719,6 +2738,88 @@ export class ClineProvider
 						{ persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
 						signal,
 					)
+				}
+			}
+			if (rollbackTaskWrites) {
+				try {
+					await rollbackTaskWrites()
+				} catch (rollbackError) {
+					this.log(
+						`[handleModeSwitch] Failed to roll back task mode writes after the view mode pin write failed: ${
+							rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+						}`,
+					)
+				}
+			}
+		}
+
+		try {
+			if (viewScopedSwitch) {
+				// Pin the view's durable per-view mode first: the pin is this view's own
+				// selection. If any write below fails, the reconcile above restores every
+				// write that landed, including this pin, so a delivered message never runs
+				// the new task mode against an unchanged view mode or mode-linked profile.
+				await this.saveViewState("mode", newMode)
+				pinLanded = true
+
+				// setValue (not the deprecated updateGlobalState) so the in-memory viewLocalState
+				// buffer stays in sync with the durable global write: getValues() merges
+				// viewLocalState on top of the ContextProxy values, so an unsynced stale
+				// restored mode would otherwise shadow the fresh switch for consumers.
+				sharedAttempted = true
+				await this.setValue("mode", newMode)
+
+				this.emit(RooCodeEventName.ModeChanged, newMode)
+			}
+
+			// If workspace lock is on, keep the current API config — don't load mode-specific config
+			const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
+			if (lockApiConfigAcrossModes) {
+				// Keep the original post semantics: an explicit null target (pending child)
+				// posts its own state.
+				if (targetTask !== null) {
+					await this.postStateToWebview()
+				}
+				return
+			}
+
+			if (signal?.aborted) return
+			if (!viewScopedSwitch) {
+				return
+			}
+
+			// Load the saved API config for the new mode if it exists.
+			const savedConfigId = await this.providerSettingsManager.getModeConfigId(newMode)
+			const listApiConfig = await this.providerSettingsManager.listConfig()
+
+			if (signal?.aborted) return
+
+			// Update listApiConfigMeta first to ensure UI has latest data.
+			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
+
+			// If this mode has a saved config, use it.
+			if (savedConfigId) {
+				const profile = listApiConfig.find(({ id }) => id === savedConfigId)
+
+				if (profile?.name) {
+					// Check if the profile has actual API configuration (not just an id).
+					// In CLI mode, the ProviderSettingsManager may return empty default profiles
+					// that only contain 'id' and 'name' fields. Activating such a profile would
+					// overwrite the CLI's working API configuration with empty settings.
+					// Skip activation if the profile has no apiProvider set - this indicates
+					// an unconfigured/empty profile.
+					const fullProfile = await this.providerSettingsManager.getProfile({ name: profile.name })
+					const hasActualSettings = !!fullProfile.apiProvider
+
+					if (hasActualSettings) {
+						await this.activateProviderProfileUnlocked(
+							{ name: profile.name },
+							targetTask === null ? { skipCurrentTaskRebuild: true } : undefined,
+							signal,
+						)
+					} else {
+						// The task will continue with the current/default configuration.
+					}
 				} else {
 					// The task will continue with the current/default configuration.
 				}
@@ -2729,17 +2830,23 @@ export class ClineProvider
 			// Keep an unmapped mode's default local; another window may already have saved a shared choice.
 			const currentApiConfigNameAfter = this.getGlobalState("currentApiConfigName")
 
-			if (currentApiConfigNameAfter) {
-				const config = listApiConfig.find((c) => c.name === currentApiConfigNameAfter)
+				if (currentApiConfigNameAfter) {
+					const config = listApiConfig.find((c) => c.name === currentApiConfigNameAfter)
 
 				if (config?.id) {
 					this.localModeConfigIds.set(newMode, config.id)
 				}
 			}
-		}
 
-		if (targetTask !== null) {
-			await this.postStateToWebview()
+			if (targetTask !== null) {
+				await this.postStateToWebview()
+			}
+		} catch (error) {
+			await reconcileSwitchWrites()
+			this.log(
+				`[handleModeSwitch] Failed to persist mode "${newMode}": ${error instanceof Error ? error.message : String(error)}`,
+			)
+			throw error
 		}
 	}
 
@@ -3319,9 +3426,13 @@ export class ClineProvider
 				// The active task of a pinned view holds its own API handler built from
 				// the profile's settings: rebuild it with the saved settings or the
 				// running conversation keeps sending the old token even though the
-				// view's buffer has caught up. Direct private access across sibling
-				// instances of the same class is compile-time safe.
-				instance.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				// view's buffer has caught up. Only rebuild when the task actually runs
+				// under the saved profile: a task that follows a different sticky
+				// profile must keep its own settings. Direct private access across
+				// sibling instances of the same class is compile-time safe.
+				if (instance.getCurrentTask()?.taskApiConfigName === name) {
+					instance.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				}
 				await instance.postStateToWebview()
 			}),
 		)
