@@ -3,8 +3,6 @@
 import * as vscode from "vscode"
 
 import {
-	type ExtensionMessage,
-	type ExtensionState,
 	type ProviderSettingsEntry,
 	type ProviderSettingsWithId,
 	type RooCodeSettings,
@@ -13,7 +11,6 @@ import {
 	providerIdentifiers,
 } from "@roo-code/types"
 
-import { defaultModeSlug } from "../../../shared/modes"
 import { ContextProxy } from "../../config/ContextProxy"
 import { ClineProvider } from "../ClineProvider"
 import { TelemetryService } from "@roo-code/telemetry"
