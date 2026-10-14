@@ -1360,16 +1360,31 @@ describe("openClineInNewTab initialization failure", () => {
 		const resolveSpy = vi
 			.spyOn(ClineProvider.prototype, "resolveWebviewView")
 			.mockRejectedValue(new Error("init failed"))
-		const disposeSpy = vi.spyOn(ClineProvider.prototype, "dispose").mockResolvedValue(undefined)
+		// The real provider dispose disposes the panel, which fires the disposal
+		// handler installed by createClineTabPanel; the double mirrors that
+		// contract so the tracked-ref cleanup runs the production path.
+		let disposeHandler: (() => void) | undefined
+		const failingPanel = Object.assign({} as vscode.WebviewPanel, {
+			webview: { postMessage: vi.fn() },
+			onDidChangeViewState: vi.fn(),
+			onDidDispose: vi.fn((handler: () => void) => {
+				disposeHandler = handler
+			}),
+			dispose: vi.fn(() => disposeHandler?.()),
+		})
+		;(vscode.window.createWebviewPanel as Mock).mockReturnValue(failingPanel)
+		const disposeSpy = vi.spyOn(ClineProvider.prototype, "dispose").mockImplementation(async () => {
+			failingPanel.dispose()
+		})
 
 		await expect(createClineTabPanel({ context: mockContext, outputChannel: mockOutputChannel })).rejects.toThrow(
 			"init failed",
 		)
 
 		// The half-registered panel must not stay tracked: the live registry
-		// drops it, the tracked tab ref is cleared (identity-guarded), and the
-		// provider is disposed so the failed surface leaves no listeners or
-		// state behind.
+		// drops it and the provider is disposed - disposing the provider
+		// disposes the panel, whose disposal handler then clears the tracked
+		// ref (no other live panel remains here).
 		expect(__getLiveTabPanelCountForTests()).toBe(0)
 		expect(getPanel()).toBeUndefined()
 		expect(disposeSpy).toHaveBeenCalledTimes(1)
