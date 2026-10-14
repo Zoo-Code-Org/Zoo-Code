@@ -738,7 +738,6 @@ export const createClineTabPanel = async ({ context, outputChannel }: Omit<Regis
 			// only the active one is the current tab, and the title-bar
 			// commands must resolve that instance, not the last created one.
 			if (panel.active) {
-				// Stryker disable next-line StringLiteral: setPanel only distinguishes "sidebar"; any other value routes to the tab-ref assignment
 				setPanel(panel, "tab")
 			}
 			if (panel.visible) {
