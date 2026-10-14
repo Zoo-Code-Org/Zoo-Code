@@ -5,7 +5,6 @@ import * as vscode from "vscode"
 import {
 	type ProviderSettingsEntry,
 	type ProviderSettingsWithId,
-	type RooCodeSettings,
 	PROVIDER_SETTINGS_KEYS,
 	RooCodeEventName,
 	providerIdentifiers,
