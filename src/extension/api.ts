@@ -901,7 +901,6 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 				),
 			)
 		}
-		await this.sidebarProvider.postStateToWebview()
 	}
 
 	public getGlobalState<K extends keyof GlobalState>(key: K): GlobalState[K] {
