@@ -216,6 +216,44 @@ vi.mock("@roo-code/telemetry", async (importOriginal) => {
 	}
 })
 
+// Shared typed doubles for the mode-switch contract: one definition keeps every
+// test aligned when the Task/HistoryItem contract changes. The literal is
+// asserted as Partial<Task> so private members (_taskMode, saveClineMessages)
+// stay out of the Object.assign intersection type, which would otherwise
+// collapse to never.
+function createModeSwitchTask(overrides: Partial<Task> & Record<string, unknown> = {}): Task {
+	return Object.assign(
+		{} as Task,
+		{
+			taskId: "test-task-id",
+			taskMode: "code",
+			_taskMode: "code",
+			emit: vi.fn(),
+			saveClineMessages: vi.fn(),
+			clineMessages: [],
+			apiConversationHistory: [],
+			updateApiConfiguration: vi.fn(),
+		} as Partial<Task>,
+		overrides,
+	)
+}
+
+function createTaskHistoryItem(overrides: Partial<HistoryItem> = {}): HistoryItem {
+	return {
+		id: "test-task-id",
+		ts: Date.now(),
+		task: "Test task",
+		mode: "code",
+		number: 1,
+		tokensIn: 0,
+		tokensOut: 0,
+		cacheWrites: 0,
+		cacheReads: 0,
+		totalCost: 0,
+		...overrides,
+	}
+}
+
 describe("ClineProvider - Sticky Mode", () => {
 	let provider: ClineProvider
 	let mockContext: vscode.ExtensionContext
