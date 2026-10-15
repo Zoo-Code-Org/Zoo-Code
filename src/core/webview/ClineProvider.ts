@@ -1520,10 +1520,11 @@ export class ClineProvider
 		ClineProvider.activeInstances.delete(this)
 		this.diagnosticsRequestBroker.dispose()
 
-		// Clean up any event listeners attached to this provider
-		this.removeAllListeners()
+			// Clean up any event listeners attached to this provider
+			this.removeAllListeners()
 
-		McpServerManager.unregisterProvider(this)
+			McpServerManager.unregisterProvider(this)
+		}
 	}
 
 	public get isViewVisible(): boolean {
