@@ -448,6 +448,15 @@ export class ClineProvider
 	private viewLocalState: Partial<ExtensionState> = {}
 
 	/**
+	 * Bumped whenever durable and in-memory view state are cleared as a unit (reset and
+	 * import broadcasts clear every live buffer through _clearViewLocalState). An
+	 * in-flight loadViewState captures it and abandons its assignment when the value has
+	 * moved, so a load that read pre-reset persisted entries cannot resurrect selections
+	 * a reset already cleared - the field-mutation tracking only covers field writes.
+	 */
+	private viewStateLoadGeneration = 0
+
+	/**
 	 * This view's pinned profile name from the view-local buffer. Exposed for
 	 * sibling-instance inspection (getAllInstances() filtering): `viewLocalState`
 	 * is private and must not be reached through bracket access.
@@ -1047,7 +1056,7 @@ export class ClineProvider
 				}
 			}
 
-			if (this.viewStateId !== loadedForViewId) {
+			if (this.viewStateId !== loadedForViewId || this.viewStateLoadGeneration !== loadedForGeneration) {
 				this.log(`[loadViewState] Discarding stale state for superseded view id ${loadedForViewId}`)
 				return
 			}
