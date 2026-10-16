@@ -26,6 +26,7 @@ import {
 } from "./webviewRecoveryPolicy"
 
 import {
+	PROVIDER_SETTINGS_KEYS,
 	type TaskProviderLike,
 	type TaskProviderEvents,
 	type GlobalState,
@@ -252,6 +253,7 @@ function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, t
 type ProfileActivationSnapshot = {
 	listApiConfigMeta: ProviderSettingsEntry[] | undefined
 	currentApiConfigName: string | undefined
+	viewCurrentApiConfigName: string | undefined
 	providerSettings: RooCodeSettings
 	viewApiConfiguration: ProviderSettings | undefined
 }
@@ -260,6 +262,7 @@ type ProviderManagerSnapshot = {
 	previousRecord: ProviderSettingsWithId | undefined
 	recordExisted: boolean | undefined
 	previousCurrentProfileName: string | undefined
+	claimedCreate: boolean
 }
 
 export class ClineProvider
@@ -779,7 +782,29 @@ export class ClineProvider
 				states[viewStateId] = next
 			}
 
-			await this.contextProxy.setValue("viewStates", this.prunePersistedViewStates(states))
+			try {
+				await this.contextProxy.setValue("viewStates", this.prunePersistedViewStates(states))
+			} catch (error) {
+				// updateGlobalState applies the new map to the in-memory cache before
+				// the durable write, so a rejected write leaves the cache claiming an
+				// entry that never reached disk. Restore the cache to the value durable
+				// storage actually holds (undefined when the key was never written); the
+				// cache update lands even if this compensating write also fails, so
+				// readers cannot observe the lost entry either way.
+				try {
+					await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
+				} catch {
+					// The cache is updated before the durable attempt: it matches the
+					// durable value regardless of whether this restore write landed.
+				}
+				throw error
+			}
+			// Authorship is recorded only after the durable write lands: a failed persistence
+			// must not mark the temporary id as owned, or a later load would adopt an entry
+			// that was never actually stored.
+			if (wroteEntry && viewStateId === this.viewId) {
+				this.wroteUnderTemporaryViewStateId = true
+			}
 		})
 
 		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})
@@ -2741,10 +2766,21 @@ export class ClineProvider
 	 * concurrent write group so a failure can compensate the writes that landed.
 	 */
 	private _snapshotProfileActivationState(): ProfileActivationSnapshot {
+		// Capture only the provider-settings keys. getValues() returns the whole
+		// global state, and restoring that copy would write unrelated keys
+		// (viewStates, mode, taskHistory, ...) back over changes that legitimately
+		// landed while the activation group was in flight.
+		const allValues = this.contextProxy.getValues()
+		const providerSettings = Object.fromEntries(
+			PROVIDER_SETTINGS_KEYS.map((key) => [key, allValues[key]]),
+		) as RooCodeSettings
 		return {
 			listApiConfigMeta: this.contextProxy.getValue("listApiConfigMeta"),
 			currentApiConfigName: this.contextProxy.getValue("currentApiConfigName"),
-			providerSettings: this.contextProxy.getValues(),
+			// This view's own pin: the rollback must restore it as-is instead of
+			// overwriting it with the shared selection.
+			viewCurrentApiConfigName: this.viewLocalState?.currentApiConfigName,
+			providerSettings,
 			viewApiConfiguration: this.viewLocalState?.apiConfiguration,
 		}
 	}
@@ -2763,7 +2799,11 @@ export class ClineProvider
 			)
 		}
 		try {
-			await this.setValue("currentApiConfigName", snapshot.currentApiConfigName)
+			// Restore the shared selection through the ContextProxy directly:
+			// this.setValue would also write the shared value into this view's pin
+			// and its durable viewStates entry, replacing the view's own selection
+			// with another view's choice.
+			await this.contextProxy.setValue("currentApiConfigName", snapshot.currentApiConfigName)
 		} catch (error) {
 			this.log(
 				`[ClineProvider] profile-activation rollback failed for the current profile selection: ${error instanceof Error ? error.message : String(error)}`,
@@ -2777,7 +2817,13 @@ export class ClineProvider
 			)
 		}
 		try {
-			await this._saveViewLocalStateFromMutation({ apiConfiguration: snapshot.viewApiConfiguration })
+			// Restore this view's own pin and overlay together: an absent pin stays
+			// absent (undefined deletes the entry) instead of materializing a pin
+			// from the shared value.
+			await this._saveViewLocalStateFromMutation({
+				currentApiConfigName: snapshot.viewCurrentApiConfigName,
+				apiConfiguration: snapshot.viewApiConfiguration,
+			})
 		} catch (error) {
 			this.log(
 				`[ClineProvider] profile-activation rollback failed for the view-local overlay: ${error instanceof Error ? error.message : String(error)}`,
@@ -2795,6 +2841,7 @@ export class ClineProvider
 	private async _snapshotProviderManagerState(name: string): Promise<ProviderManagerSnapshot> {
 		let previousRecord: ProviderSettingsWithId | undefined
 		let recordExisted: boolean | undefined
+		let claimedCreate = false
 		try {
 			// hasConfig distinguishes a confirmed absence from a read failure; the
 			// generic wrapper getProfile throws for a missing record cannot, because
@@ -2803,6 +2850,12 @@ export class ClineProvider
 			if (recordExisted) {
 				const { name: _name, ...record } = await this.providerSettingsManager.getProfile({ name })
 				previousRecord = record as ProviderSettingsWithId
+			} else {
+				// Confirmed absence: claim the create so a concurrent create of the
+				// same name by another view can make this rollback skip the deletion
+				// that would destroy the other view's successful save.
+				claimProfileCreate(name)
+				claimedCreate = true
 			}
 		} catch {
 			// Unreadable: the restore must not delete what it cannot see.
@@ -2814,7 +2867,7 @@ export class ClineProvider
 		} catch {
 			// Best-effort: the selection restore is skipped when unreadable.
 		}
-		return { previousRecord, recordExisted, previousCurrentProfileName }
+		return { previousRecord, recordExisted, previousCurrentProfileName, claimedCreate }
 	}
 
 	/**
@@ -2841,7 +2894,13 @@ export class ClineProvider
 			if (snapshot.recordExisted === true && snapshot.previousRecord) {
 				await this.providerSettingsManager.saveConfig(name, snapshot.previousRecord)
 			} else if (snapshot.recordExisted === false) {
-				await this.providerSettingsManager.deleteConfig(name)
+				// Delete only when this mutation owns the last create claim for the
+				// name: another view may have created the same profile concurrently
+				// and succeeded, and the record belongs to that save.
+				const lastClaimant = snapshot.claimedCreate ? releaseProfileCreate(name) : true
+				if (lastClaimant) {
+					await this.providerSettingsManager.deleteConfig(name)
+				}
 			}
 		} catch (error) {
 			this.log(
@@ -2871,137 +2930,10 @@ export class ClineProvider
 		activate: boolean = true,
 	): Promise<string | undefined> {
 		try {
-<<<<<<< HEAD
 			return await this.enqueueProviderProfileMutation(
 				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal),
 				{ runToCompletion: true },
 			)
-=======
-			return await this.enqueueProviderProfileMutation(async (signal) => {
-				// TODO: Do we need to be calling `activateProfile`? It's not
-				// clear to me what the source of truth should be; in some cases
-				// we rely on the `ContextProxy`'s data store and in other cases
-				// we rely on the `ProviderSettingsManager`'s data store. It might
-				// be simpler to unify these two.
-				// The manager record written below belongs to the same mutation group as
-				// the activation writes: snapshot the prior manager record and the
-				// manager's own selection BEFORE saveConfig so a failure anywhere in the
-				// group compensates the manager store too, not just its ContextProxy
-				// copies. The shared/per-view snapshot is taken at the same point.
-				const managerSnapshot = await this._snapshotProviderManagerState(name)
-				const preWriteSnapshot = this._snapshotProfileActivationState()
-				const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
-
-				if (signal.aborted) return id
-
-				let activationMode: Mode | undefined
-				let priorModeConfigId: string | undefined
-				try {
-					if (activate) {
-						const { mode } = await this.getState()
-						activationMode = mode
-
-						// These promises do the following:
-						// 1. Adds or updates the list of provider profiles.
-						// 2. Sets the current provider profile.
-						// 3. Sets the current mode's provider profile.
-						// 4. Copies the provider settings to the context.
-						//
-						// Note: 1, 2, and 4 can be done in one `ContextProxy` call:
-						// this.contextProxy.setValues({ ...providerSettings, listApiConfigMeta: ..., currentApiConfigName: ... })
-						// We should probably switch to that and verify that it works.
-						// I left the original implementation in just to be safe.
-						// Sibling views pinned to other profiles must keep their own
-						// settings: the shared write below replaces the shared store, so
-						// pin their profile's settings into their overlays first.
-						await this.snapshotSiblingOverlaysBeforeSharedSettingsWrite(name)
-
-						try {
-							priorModeConfigId = await this.providerSettingsManager.getModeConfigId(mode)
-						} catch {
-							// Best-effort snapshot: when the prior mapping cannot be read the
-							// compensation restores the mapping as absent.
-						}
-						await Promise.all([
-							this.updateGlobalState(
-								"listApiConfigMeta",
-								await this.providerSettingsManager.listConfig(),
-							),
-							// Route through setValue so the in-memory viewLocalState buffer tracks the
-							// activated profile: a plain global write would leave a stale loaded
-							// currentApiConfigName shadowing the new value in getValues().
-							this.setValue("currentApiConfigName", name),
-							this.providerSettingsManager.setModeConfig(mode, id),
-							this.contextProxy.setProviderSettings(providerSettings),
-							// setProviderSettings writes the shared store directly, bypassing the
-							// view-local mutation path: clear this view's buffered apiConfiguration
-							// overlay (if any) so a stale loaded profile cannot keep shadowing the
-							// new settings in getState().
-							this._saveViewLocalStateFromMutation({ apiConfiguration: undefined }),
-						])
-
-						// Other live views may have buffered this profile's settings earlier;
-						// refresh them so their getState() cannot report the updated profile's
-						// name with stale settings.
-						await this.refreshViewLocalStateForUpdatedProfile(name, providerSettings)
-
-						// Change the provider for the current task.
-						// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
-						this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
-
-						// Keep the current task's sticky provider profile in sync with the newly-activated profile.
-						await this.persistStickyProviderProfileToCurrentTask(name)
-					} else {
-						await this.updateGlobalState(
-							"listApiConfigMeta",
-							await this.providerSettingsManager.listConfig(),
-						)
-
-						// A save that does not activate still changes the profile's settings, and
-						// every view pinned to it buffers a full copy of them. Refresh those views
-						// (and this one when it is the pinned view) or their getState() keeps
-						// serving the settings captured before the save under the same name.
-						if (this.pinnedProfileName === name) {
-							await this._saveViewLocalStateFromMutation({ apiConfiguration: providerSettings })
-							// Only rebuild when the task actually runs under the saved profile: a
-							// view pinned to this profile can hold a task that follows a different
-							// sticky profile, and the forced rebuild would silently switch that
-							// conversation to the saved profile's settings.
-							if (this.getCurrentTask()?.taskApiConfigName === name) {
-								this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
-							}
-						}
-						await this.refreshViewLocalStateForUpdatedProfile(name, providerSettings)
-					}
-
-					await this.postStateToWebview()
-					return id
-				} catch (error) {
-					// Compensate every write that may have landed, each restore awaited
-					// on its own so one failure cannot strand the rest: the manager
-					// record and selection first (the manager store is the source of
-					// truth that the profile list and the shared settings are derived
-					// from), then the mode mapping, then the shared and per-view state.
-					// The original failure is re-thrown for the caller.
-					await this._restoreProviderManagerRecord(name, managerSnapshot)
-					await this._restoreProviderManagerSelection(managerSnapshot)
-					if (activationMode !== undefined) {
-						try {
-							await this.providerSettingsManager.setModeConfig(
-								activationMode,
-								priorModeConfigId as string,
-							)
-						} catch (restoreError) {
-							this.log(
-								`[ClineProvider] profile-activation rollback failed for the mode mapping: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
-							)
-						}
-					}
-					await this._restoreProfileActivationState(preWriteSnapshot)
-					throw error
-				}
-			})
->>>>>>> 50aa36754c (fix(webview): scope profile-save task rebuilds to the task's own profile)
 		} catch (error) {
 			this.log(
 				`Error create new api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -3572,6 +3504,48 @@ export class ClineProvider
 						instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
 					}
 					await instance.persistStickyProviderProfileToCurrentTask(replacementName)
+				}
+				await instance.postStateToWebview()
+			}),
+		)
+	}
+
+	/**
+	 * Re-point live views still pinned to a profile that is being renamed onto
+	 * the new name. A rename keeps the profile id, so a view pinned to the old
+	 * name should follow the record instead of falling back to the shared
+	 * selection: without this, the pin dangles at a name that no longer
+	 * resolves and the buffered overlay keeps serving the pre-rename copy.
+	 * Must run before the old name is deleted.
+	 */
+	public async repointViewLocalStateAfterProfileRename(
+		oldName: string,
+		newName: string,
+		renamedSettings: ProviderSettings | undefined,
+	): Promise<void> {
+		const affected = ClineProvider.getAllInstances().filter((instance) => instance.pinnedProfileName === oldName)
+
+		if (affected.length === 0) {
+			return
+		}
+
+		await Promise.all(
+			affected.map(async (instance) => {
+				// Assigning the settings (even undefined) is what replaces or clears the
+				// overlay: the renamed record's current settings are the only correct
+				// overlay for a pin that now names the new profile.
+				await instance._saveViewLocalStateFromMutation({
+					currentApiConfigName: newName,
+					apiConfiguration: renamedSettings,
+				})
+				// A task running under the old name holds its own API handler and sticky
+				// profile name: re-point both, or the conversation keeps sending the
+				// pre-rename configuration under a name that no longer resolves.
+				if (instance.getCurrentTask()?.taskApiConfigName === oldName) {
+					if (renamedSettings) {
+						instance.updateTaskApiHandlerIfNeeded(renamedSettings, { forceRebuild: true })
+					}
+					await instance.persistStickyProviderProfileToCurrentTask(newName)
 				}
 				await instance.postStateToWebview()
 			}),
