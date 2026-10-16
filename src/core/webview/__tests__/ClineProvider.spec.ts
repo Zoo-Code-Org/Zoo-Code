@@ -9028,7 +9028,7 @@ describe("ClineProvider", () => {
 			// Seed the shared current config name: the mode-default recording reads the
 			// view's effective profile, which falls back to the shared slot when this
 			// view pins no profile of its own.
-			const contextProxy = (provider as any).contextProxy
+			const contextProxy = provider.contextProxy
 			await contextProxy.setValue("currentApiConfigName", "current-config")
 
 			// Register a stable view id so the durable per-view write is persisted
