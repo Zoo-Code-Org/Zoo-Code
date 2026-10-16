@@ -25,6 +25,7 @@ import {
 	isGlobalStateKey,
 	isSecretStateKey,
 	isSensitiveProviderConfigKey,
+	isGlobalStateKey,
 	globalSettingsSchema,
 	PROVIDER_SETTINGS_KEYS,
 	IpcOrigin,
