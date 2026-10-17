@@ -1029,7 +1029,6 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 		// out of durable global state.
 		await this.context.globalState.update(key, parsedValue.data as GlobalState[K])
 	}
-
 	public setTerminalProfile(name: string | undefined): void {
 		const previousProfile = Terminal.getTerminalProfile()
 		Terminal.setTerminalProfile(name)

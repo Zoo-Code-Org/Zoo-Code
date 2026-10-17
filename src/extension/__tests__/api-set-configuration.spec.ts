@@ -28,6 +28,13 @@ describe("API.setConfiguration", () => {
 		const provider = Object.assign({} as ClineProvider, {
 			context: {},
 			on: vi.fn(),
+			getProviderProfileEntries: vi.fn().mockReturnValue([
+				{
+					name: "default",
+					id: "default-id",
+				},
+			]),
+			getValues: vi.fn().mockReturnValue({}),
 			setValues: vi.fn().mockResolvedValue(undefined),
 			getValue: vi.fn(),
 			contextProxy: {
