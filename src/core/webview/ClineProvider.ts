@@ -3801,7 +3801,9 @@ export class ClineProvider
 	 * block every later activation in the host. Same discrimination `deleteProviderProfile`
 	 * applies to its own missing-profile read.
 	 */
-	private async snapshotSiblingOverlaysBeforeSharedSettingsWrite(activatedProfileName: string): Promise<void> {
+	private async snapshotSiblingOverlaysBeforeSharedSettingsWrite(
+		activatedProfileName: string | undefined,
+	): Promise<void> {
 		const affected = ClineProvider.getAllInstances().filter(
 			(instance) =>
 				instance !== this &&
