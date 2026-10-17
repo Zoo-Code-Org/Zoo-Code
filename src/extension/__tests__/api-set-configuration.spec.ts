@@ -32,6 +32,7 @@ describe("API.setConfiguration", () => {
 			getValue: vi.fn(),
 			contextProxy: {
 				setValues: vi.fn().mockResolvedValue(undefined),
+				getProviderSettings: vi.fn().mockReturnValue({}),
 			},
 			providerSettingsManager: {
 				saveConfig: vi.fn().mockResolvedValue("default-id"),
