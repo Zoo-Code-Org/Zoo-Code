@@ -4902,9 +4902,18 @@ describe("ClineProvider", () => {
 				id: "fresh-id",
 				apiProvider: providerIdentifiers.openrouter,
 			}
+			const savedForReadBack1: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
-				saveConfig: vi.fn().mockResolvedValue("fresh-id"),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack1[name] = settings
+					return "fresh-id"
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: "fresh-id",
+					...savedForReadBack1[name],
+				})),
 				listConfig: vi.fn().mockResolvedValue([profile]),
 				setModeConfig: vi.fn(),
 			}
@@ -4924,9 +4933,18 @@ describe("ClineProvider", () => {
 				id: "fresh-id",
 				apiProvider: providerIdentifiers.openrouter,
 			}
+			const savedForReadBack2: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
-				saveConfig: vi.fn().mockResolvedValue("fresh-id"),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack2[name] = settings
+					return "fresh-id"
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: "fresh-id",
+					...savedForReadBack2[name],
+				})),
 				listConfig: vi.fn().mockResolvedValue([profile]),
 				setModeConfig: vi.fn(),
 			}
@@ -5304,7 +5322,15 @@ describe("ClineProvider", () => {
 			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
-				saveConfig: vi.fn().mockResolvedValue("activated-id"),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack3[name] = settings
+					return "activated-id"
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: "activated-id",
+					...savedForReadBack3[name],
+				})),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
@@ -5345,9 +5371,18 @@ describe("ClineProvider", () => {
 				openRouterApiKey: "profile-a-key",
 			})
 
+			const savedForReadBack4: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
-				saveConfig: vi.fn().mockResolvedValue("profile-b-id"),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack4[name] = settings
+					return "profile-b-id"
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: "profile-b-id",
+					...savedForReadBack4[name],
+				})),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
@@ -7951,13 +7986,22 @@ describe("ClineProvider", () => {
 		await provider.resolveWebviewView(mockWebviewView)
 		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
+		const savedForReadBack5: Record<string, Record<string, unknown>> = {}
 		;(provider as any).providerSettingsManager = {
 			listConfig: vi
 				.fn()
 				.mockResolvedValue([
 					{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 				]),
-			saveConfig: vi.fn().mockResolvedValue("test-id"),
+			saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+				savedForReadBack5[name] = settings
+				return "test-id"
+			}),
+			getProfile: vi.fn(async ({ name }: { name: string }) => ({
+				name,
+				id: "test-id",
+				...savedForReadBack5[name],
+			})),
 			setModeConfig: vi.fn(),
 		} as any
 
@@ -8746,9 +8790,18 @@ describe("ClineProvider", () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
+			const savedForReadBack6: Record<string, Record<string, unknown>> = {}
 			;(provider as any).providerSettingsManager = {
 				setModeConfig: vi.fn(),
-				saveConfig: vi.fn().mockResolvedValue(undefined),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack6[name] = settings
+					return undefined
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: undefined,
+					...savedForReadBack6[name],
+				})),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
@@ -8791,9 +8844,18 @@ describe("ClineProvider", () => {
 			;(buildApiHandler as any).mockImplementationOnce(() => {
 				throw new Error("API handler error")
 			})
+			const savedForReadBack7: Record<string, Record<string, unknown>> = {}
 			;(provider as any).providerSettingsManager = {
 				setModeConfig: vi.fn(),
-				saveConfig: vi.fn().mockResolvedValue(undefined),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack7[name] = settings
+					return undefined
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: undefined,
+					...savedForReadBack7[name],
+				})),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
@@ -8834,9 +8896,18 @@ describe("ClineProvider", () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
+			const savedForReadBack8: Record<string, Record<string, unknown>> = {}
 			;(provider as any).providerSettingsManager = {
 				setModeConfig: vi.fn(),
-				saveConfig: vi.fn().mockResolvedValue(undefined),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack8[name] = settings
+					return undefined
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: undefined,
+					...savedForReadBack8[name],
+				})),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
@@ -11499,9 +11570,18 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
 				)
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const savedForReadBack9: Record<string, Record<string, unknown>> = {}
 				// @ts-ignore - Replace providerSettingsManager with a test double.
 				provider.providerSettingsManager = {
-					saveConfig: vi.fn().mockResolvedValue("saved-id"),
+					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+						savedForReadBack9[name] = settings
+						return "saved-id"
+					}),
+					getProfile: vi.fn(async ({ name }: { name: string }) => ({
+						name,
+						id: "saved-id",
+						...savedForReadBack9[name],
+					})),
 					listConfig: vi.fn().mockResolvedValue([]),
 					setModeConfig: vi.fn(),
 				}
@@ -11568,9 +11648,18 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
 				)
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const savedForReadBack10: Record<string, Record<string, unknown>> = {}
 				// @ts-ignore - Replace providerSettingsManager with a test double.
 				provider.providerSettingsManager = {
-					saveConfig: vi.fn().mockResolvedValue("saved-id"),
+					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+						savedForReadBack10[name] = settings
+						return "saved-id"
+					}),
+					getProfile: vi.fn(async ({ name }: { name: string }) => ({
+						name,
+						id: "saved-id",
+						...savedForReadBack10[name],
+					})),
 					listConfig: vi.fn().mockResolvedValue([]),
 					setModeConfig: vi.fn(),
 				}
@@ -11613,9 +11702,18 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			)
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 			provider["viewLocalState"].currentApiConfigName = "saved-profile"
+			const savedForReadBack11: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
-				saveConfig: vi.fn().mockResolvedValue("saved-id"),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack11[name] = settings
+					return "saved-id"
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: "saved-id",
+					...savedForReadBack11[name],
+				})),
 				listConfig: vi.fn().mockResolvedValue([]),
 				setModeConfig: vi.fn(),
 			}
