@@ -32,7 +32,9 @@ let sidebarPanel: vscode.WebviewView | undefined = undefined
 let tabPanel: vscode.WebviewPanel | undefined = undefined
 
 /**
- * Get the currently active panel
+ * Get the currently active panel.
+ *
+ * @internal Exported for focused implementation tests.
  * @returns WebviewPanel或WebviewView
  */
 export function getPanel(): vscode.WebviewPanel | vscode.WebviewView | undefined {
