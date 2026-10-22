@@ -631,6 +631,69 @@ describe("ClineProvider", () => {
 		expect(provider.isViewVisible).toBe(false)
 	})
 
+	test("keeps a replacement sidebar view's listeners when the old view disposes", async () => {
+		const makeView = () => {
+			const disposables: Array<{ dispose: ReturnType<typeof vi.fn> }> = []
+			let disposeCallback: (() => void | Promise<void>) | undefined
+			const view = {
+				webview: {
+					postMessage: vi.fn().mockResolvedValue(true),
+					html: "",
+					options: {},
+					onDidReceiveMessage: vi.fn(() => {
+						const disposable = { dispose: vi.fn() }
+						disposables.push(disposable)
+						return disposable
+					}),
+					asWebviewUri: vi.fn(),
+					cspSource: "vscode-webview://test-csp-source",
+				},
+				visible: true,
+				onDidDispose: vi.fn((callback: () => void | Promise<void>) => {
+					disposeCallback = callback
+					return { dispose: vi.fn() }
+				}),
+				onDidChangeVisibility: vi.fn(() => {
+					const disposable = { dispose: vi.fn() }
+					disposables.push(disposable)
+					return disposable
+				}),
+			}
+			// Structural double: only the members resolveWebviewView touches are modeled, so the call sites cast.
+			return {
+				view,
+				disposables,
+				triggerDispose: async () => {
+					await disposeCallback?.()
+				},
+			}
+		}
+		const first = makeView()
+		const second = makeView()
+		provider.getMcpHub = vi.fn().mockReturnValue({
+			listTools: vi.fn().mockResolvedValue([]),
+			callTool: vi.fn(),
+			listResources: vi.fn(),
+			readResource: vi.fn(),
+			getAllServers: vi.fn().mockReturnValue([]),
+		})
+
+		await provider.resolveWebviewView(first.view as unknown as vscode.WebviewView)
+		// The replacement resolves before the old view's disposal callback runs.
+		await provider.resolveWebviewView(second.view as unknown as vscode.WebviewView)
+
+		await first.triggerDispose()
+
+		// Cleanup is scoped to the surface that went away: the replacement keeps every listener.
+		for (const disposable of second.disposables) {
+			expect(disposable.dispose).not.toHaveBeenCalled()
+		}
+		for (const disposable of first.disposables) {
+			expect(disposable.dispose).toHaveBeenCalled()
+		}
+		await provider.dispose()
+	})
+
 	describe("manual context condensation", () => {
 		beforeEach(async () => {
 			vi.spyOn(await import("../../../i18n"), "t").mockImplementation((key) => key)
