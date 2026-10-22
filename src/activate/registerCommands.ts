@@ -582,30 +582,27 @@ export const createClineTabPanel = async ({ context, outputChannel }: Omit<Regis
 		context.subscriptions, // Register listener for disposal
 	)
 
+	// Drop a tab panel from the live registry. Re-point the tracked ref at the best
+	// remaining live tab: an active panel first, then a visible one, then any remaining
+	// panel — a panel can be open but hidden behind another editor group (neither active
+	// nor visible), and clearing the tracked ref would let the next open create a second
+	// panel instead of revealing the one already serving a task. The identity guard keeps
+	// a late disposal of an already-replaced panel from clobbering the replacement's ref.
+	const untrackNewPanel = () => {
+		liveTabPanels.delete(newPanel)
+		if (tabPanel === newPanel) {
+			const remaining =
+				[...liveTabPanels].find((panel) => panel.active) ||
+				[...liveTabPanels].find((panel) => panel.visible) ||
+				[...liveTabPanels][0]
+			setPanel(remaining, "tab")
+		}
+	}
+
 	// Handle panel closing events: clear the tracked ref only if this panel
 	// is still the tracked one, so a late disposal of an already-replaced
 	// panel cannot clobber the replacement's ref.
-	newPanel.onDidDispose(
-		() => {
-			liveTabPanels.delete(newPanel)
-			if (tabPanel === newPanel) {
-				// Re-point the tracked ref at the best remaining live tab: an active
-				// panel first, then a visible one, then any remaining panel — a panel
-				// can be open but hidden behind another editor group (neither active
-				// nor visible), and clearing the tracked ref here would let the next
-				// open create a second panel instead of revealing the one already
-				// serving a task. The identity guard above keeps a late disposal of an
-				// already-replaced panel from clobbering the replacement's ref.
-				const remaining =
-					[...liveTabPanels].find((panel) => panel.active) ||
-					[...liveTabPanels].find((panel) => panel.visible) ||
-					[...liveTabPanels][0]
-				setPanel(remaining, "tab")
-			}
-		},
-		null,
-		context.subscriptions, // Also register dispose listener
-	)
+	newPanel.onDidDispose(untrackNewPanel, null, context.subscriptions) // Also register dispose listener
 
 	try {
 		await tabProvider.resolveWebviewView(newPanel)
