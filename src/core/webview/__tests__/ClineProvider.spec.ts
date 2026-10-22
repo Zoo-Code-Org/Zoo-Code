@@ -658,8 +658,7 @@ describe("ClineProvider", () => {
 					disposables.push(disposable)
 					return disposable
 				}),
-			}
-			// Structural double: only the members resolveWebviewView touches are modeled, so the call sites cast.
+			} as unknown as vscode.WebviewView
 			return {
 				view,
 				disposables,
