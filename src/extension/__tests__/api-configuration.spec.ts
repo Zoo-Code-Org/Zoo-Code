@@ -637,9 +637,10 @@ describe("API - configuration", () => {
 				saveConfig,
 				deleteConfig,
 				setModeConfig,
-				// The profile did not exist before this call: compensation must
-				// delete the record the save created, not restore an old one.
-				getProfile: vi.fn().mockRejectedValue(new Error("profile absent")),
+				// Existence is read from the store: the profile did not exist before this
+				// call, so compensation must delete the record the save created.
+				hasConfig: vi.fn().mockResolvedValue(false),
+				getProfile: vi.fn(),
 			},
 			postStateToWebview,
 		} as unknown as ClineProvider
@@ -735,6 +736,8 @@ describe("API - configuration", () => {
 				saveConfig,
 				deleteConfig,
 				setModeConfig,
+				// The profile did not exist before the call.
+				hasConfig: vi.fn().mockResolvedValue(false),
 				// The code mode had no mapping before: rollback must clear the
 				// mapping this call created rather than leave it pointing at the
 				// config the failed fan-out chose.
