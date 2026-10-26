@@ -3239,6 +3239,12 @@ export class ClineProvider
 		const previousSelection = globalSettings.currentApiConfigName
 		const previousSharedSettings = this.contextProxy.getProviderSettings()
 		const previousViewStates = this.getPersistedViewStates({ fresh: true })
+		// The activation path below can write this view's local pin and its durable viewStates
+		// entry (when the shared selection named the deleted profile): snapshot both so a later
+		// failure can restore them, including the absence of a pin.
+		const hadPreviousLocalPin = "currentApiConfigName" in this.viewLocalState
+		const previousLocalPin = this.viewLocalState.currentApiConfigName
+		const previousOwnViewState = previousViewStates[this.viewStateId]
 
 		// Commit the secret deletion before the compensating writes. If the deletion
 		// fails, nothing else runs: the durable pins still reference the profile that
