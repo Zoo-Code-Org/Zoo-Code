@@ -63,17 +63,18 @@ vi.mock("../ApiConfigManager", () => ({
 }))
 
 vi.mock("@vscode/webview-ui-toolkit/react", () => ({
-	VSCodeButton: ({ children, onClick, appearance, "data-testid": dataTestId }: any) =>
+	VSCodeButton: ({ children, onClick, appearance, disabled, "data-testid": dataTestId }: any) =>
 		appearance === "icon" ? (
 			<button
 				onClick={onClick}
+				disabled={disabled}
 				className="codicon codicon-close"
 				aria-label="Remove command"
 				data-testid={dataTestId}>
 				<span className="codicon codicon-close" />
 			</button>
 		) : (
-			<button onClick={onClick} data-appearance={appearance} data-testid={dataTestId}>
+			<button onClick={onClick} disabled={disabled} data-appearance={appearance} data-testid={dataTestId}>
 				{children}
 			</button>
 		),
@@ -207,8 +208,13 @@ vi.mock("@/components/ui", () => ({
 			data-testid={dataTestId}
 		/>
 	),
-	Button: ({ children, onClick, variant, className, "data-testid": dataTestId }: any) => (
-		<button onClick={onClick} data-variant={variant} className={className} data-testid={dataTestId}>
+	Button: ({ children, onClick, variant, className, disabled, "data-testid": dataTestId }: any) => (
+		<button
+			onClick={onClick}
+			disabled={disabled}
+			data-variant={variant}
+			className={className}
+			data-testid={dataTestId}>
 			{children}
 		</button>
 	),
