@@ -165,6 +165,9 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	// extension merges the received map over the stored experiments, so writing the whole
 	// live map would freeze every other experiment at today's default.
 	const changedExperiments = useRef(new Set<ExperimentId>())
+	// Last value submitted per experiment. Until the extension state reflects it, this is the
+	// comparison baseline: comparing against the (stale) host state could drop a follow-up edit.
+	const submittedExperiments = useRef(new Map<ExperimentId, boolean>())
 
 	const [cachedState, setCachedState] = useState(() => extensionState)
 	// The save waiting for the host's answer, and the form state it sent. The "unsaved changes" flag stays on until the
@@ -264,6 +267,15 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		changedExperiments.current.clear()
 		setChangeDetected(false)
 	}, [currentApiConfigName, mode, extensionState])
+
+	// Drop a submitted baseline once the extension state confirms that value.
+	useEffect(() => {
+		for (const [id, value] of submittedExperiments.current) {
+			if ((extensionState.experiments?.[id] ?? experimentDefault[id]) === value) {
+				submittedExperiments.current.delete(id)
+			}
+		}
+	}, [extensionState.experiments])
 
 	// Bust the cache when settings are imported.
 	useEffect(() => {
