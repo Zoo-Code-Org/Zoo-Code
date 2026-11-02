@@ -759,6 +759,10 @@ export const webviewMessageHandler = async (
 
 			provider.isViewLaunched = true
 			break
+		case "webviewHeartbeat":
+			// Confirm renderer liveness and advance the watchdog recovery health window.
+			provider.updateWebviewHeartbeat()
+			break
 		}
 		case "webviewHeartbeat":
 			// Confirm renderer liveness and advance the watchdog recovery health window.
