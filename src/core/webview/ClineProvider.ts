@@ -261,6 +261,11 @@ export class ClineProvider
 	public static readonly sideBarId = `${Package.name}.SidebarProvider`
 	public static readonly tabPanelId = `${Package.name}.TabPanelProvider`
 	private static activeInstances: Set<ClineProvider> = new Set()
+	private static nextViewId = 0
+	private static readonly MAX_PERSISTED_VIEW_STATES = 50
+	private static readonly MAX_VIEW_STATE_ID_LENGTH = 64
+	private static persistedViewStateWriteQueue: Promise<void> = Promise.resolve()
+	private disposables: vscode.Disposable[] = []
 	private webviewDisposables: vscode.Disposable[] = []
 	private pendingThemeFixtureProbes = new Map<
 		string,
@@ -2342,27 +2347,9 @@ export class ClineProvider
 			return
 		}
 
-		try {
-			const delivered = await this.view?.webview.postMessage(omitOriginalContentFromExtensionMessage(message))
-			this.diagnosticsRecorder.record({
-				boundary: "webview-out",
-				phase: delivered ? "success" : "failure",
-				type: message.type,
-				action: message.action,
-				elapsedMs: Date.now() - startedAt,
-				stateSequence: message.type === "state" ? message.state?.clineMessagesSeq : undefined,
-				taskId,
-			})
-		} catch {
-			this.diagnosticsRecorder.record({
-				boundary: "webview-out",
-				phase: "failure",
-				type: message.type,
-				action: message.action,
-				elapsedMs: Date.now() - startedAt,
-				taskId,
-			})
-			// View disposed, drop message silently
+		const webview = this.view?.webview
+		if (!webview) {
+			return
 		}
 
 		// Dispatch without awaiting the renderer ack: VS Code settles postMessage only when the
@@ -2929,8 +2916,6 @@ export class ClineProvider
 				} else {
 					// The task will continue with the current/default configuration.
 				}
-			} else {
-				// The task will continue with the current/default configuration.
 			}
 		} else {
 			// Keep an unmapped mode's default local; another window may already have saved a shared choice.
@@ -3230,10 +3215,45 @@ export class ClineProvider
 
 		if (signal.aborted) return id
 
+		// saveConfig normalizes the record (schema parse, legacy downgrades):
+		// read the stored copy back and use it for every activation write,
+		// sibling refresh, overlay, and task-handler update below, so raw
+		// webview fields the profile schema strips cannot enter the shared
+		// store, sibling view state, or task configuration. Fail closed when
+		// the read-back fails: the raw caller payload must never stand in for
+		// the validated record, so the landed save is compensated and the
+		// mutation group fails instead of propagating unvalidated settings.
+		let normalizedSettings: ProviderSettings
+		try {
+			const {
+				name: _savedName,
+				id: _savedId,
+				...storedRecord
+			} = await this.providerSettingsManager.getProfile({ name })
+			normalizedSettings = storedRecord as ProviderSettings
+		} catch (error) {
+			// Fail closed: compensate the landed save (restore the prior record,
+			// or delete a landed create) and fail the group so the raw caller
+			// payload never stands in for the validated stored record.
+			try {
+				if (previousRecord) {
+					const { name: _previousName, id: _previousId, ...previousSettings } = previousRecord
+					await this.providerSettingsManager.saveConfig(name, previousSettings)
+				} else {
+					await this.providerSettingsManager.deleteConfig(name)
+				}
+			} catch (restoreError) {
+				this.log(
+					`[persistProviderProfile] failed to compensate the landed save of '${name}': ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+				)
+			}
+			throw new Error(
+				`Provider profile '${name}' could not be read back after save: ${error instanceof Error ? error.message : String(error)}`,
+			)
+		}
+
 		if (activate) {
 			const { mode } = await this.getState()
-
-			if (signal.aborted) return id
 
 			// These promises do the following:
 			// 1. Adds or updates the list of provider profiles.
@@ -3245,7 +3265,14 @@ export class ClineProvider
 			// this.contextProxy.setValues({ ...providerSettings, listApiConfigMeta: ..., currentApiConfigName: ... })
 			// We should probably switch to that and verify that it works.
 			// I left the original implementation in just to be safe.
-			// `allSettled` so a caller that rolls back after a failure never races a write still in flight.
+			const listApiConfigMeta = await this.providerSettingsManager.listConfig()
+
+			// Same sibling protection as the activation path: the shared write
+			// below replaces the shared store, so pin other profiles' settings
+			// into the views that reference them first.
+			await this.snapshotSiblingOverlaysBeforeSharedSettingsWrite(name)
+
+			// `allSettled` so the caller's error path never races a write still in flight.
 			const activationResults = await Promise.allSettled([
 				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
 				this.updateGlobalState("currentApiConfigName", name),
@@ -3258,19 +3285,38 @@ export class ClineProvider
 
 			if (failedActivation) throw failedActivation.reason
 
-			if (signal.aborted) return id
+			// Other live views may have buffered this profile's settings earlier;
+			// refresh them so their getState() cannot report the updated profile's
+			// name with stale settings.
+			await this.refreshViewLocalStateForUpdatedProfile(name, normalizedSettings)
 
 			// Change the provider for the current task.
 			// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
-			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+			this.updateTaskApiHandlerIfNeeded(normalizedSettings, { forceRebuild: true })
 
 			// Keep the current task's sticky provider profile in sync with the newly-activated profile.
 			await this.persistStickyProviderProfileToCurrentTask(name)
 		} else {
-			await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
-		}
+			const listApiConfigMeta = await this.providerSettingsManager.listConfig()
+			await this.updateGlobalState("listApiConfigMeta", listApiConfigMeta)
+			this._updateViewLocalStateFromMutation({ listApiConfigMeta })
 
-		if (signal.aborted) return id
+			// A save that does not activate still changes the profile's settings, and
+			// every view pinned to it buffers a full copy of them. Refresh those views
+			// (and this one when it is the pinned view) or their getState() keeps
+			// serving the settings captured before the save under the same name.
+			if (this.pinnedProfileName === name) {
+				await this._saveViewLocalStateFromMutation({ apiConfiguration: normalizedSettings })
+				// Only rebuild when the task actually runs under the saved profile: a
+				// view pinned to this profile can hold a task that follows a different
+				// sticky profile, and the forced rebuild would silently switch that
+				// conversation to the saved profile's settings.
+				if (this.getCurrentTask()?.taskApiConfigName === name) {
+					this.updateTaskApiHandlerIfNeeded(normalizedSettings, { forceRebuild: true })
+				}
+			}
+			await this.refreshViewLocalStateForUpdatedProfile(name, normalizedSettings)
+		}
 
 		await this.postStateToWebview()
 		return id
@@ -3438,7 +3484,182 @@ export class ClineProvider
 		// deleted profile's name and configuration.
 		await this.rePinViewLocalStateForDeletedProfile(profileToDelete.name, profileToActivate, survivingSettings)
 
-		await this.postStateToWebview()
+		try {
+			// Re-point any persisted view pin that referenced the deleted profile so views
+			// do not rehydrate a missing profile name after a reload.
+			await this.repointPersistedViewStates(profileToDelete.name, profileToActivate)
+
+			const viewPinsDeletedProfile =
+				this.viewLocalState.currentApiConfigName === profileToDelete.name ||
+				// No view-local pin: the view follows the shared selection, so it only needs the
+				// replacement activation when that shared selection referenced the deleted profile;
+				// an unrelated deletion must not rebuild this view's task handler.
+				(this.viewLocalState.currentApiConfigName === undefined &&
+					globalSettings.currentApiConfigName === profileToDelete.name)
+
+			if (viewPinsDeletedProfile) {
+				// Apply the replacement through the activation path so this view's
+				// viewLocalState.apiConfiguration and the current task's api handler are
+				// refreshed; a name-only update would leave the deleted profile's settings
+				// behind in both.
+				await this.activateProviderProfile({ name: profileToActivate })
+
+				// The return below would otherwise skip the sibling re-pin further down:
+				// the activation's pinned-name refresh only selects siblings pinned to
+				// the replacement, so live views still buffered on the deleted profile
+				// must be re-pointed here as well, with the replacement's settings when
+				// they can be resolved (a name-only re-pin is still better than leaving
+				// the deleted name behind).
+				let replacementSettings: ProviderSettings | undefined
+				try {
+					const { name: _replacementName, ...settings } = await this.providerSettingsManager.getProfile({
+						name: profileToActivate,
+					})
+					replacementSettings = settings as ProviderSettings
+				} catch (error) {
+					this.log(
+						`[deleteProviderProfile] Unable to resolve API profile '${profileToActivate}': ${
+							error instanceof Error ? error.message : String(error)
+						}`,
+					)
+				}
+				await this.rePinViewLocalStateForDeletedProfile(
+					profileToDelete.name,
+					profileToActivate,
+					replacementSettings,
+				)
+				return
+			}
+
+			// This view pins an unrelated profile, which must survive the deletion: sync the
+			// shared profile list and post the updated state only. The buffer already holds
+			// the surviving pin, so the current-profile slot is left untouched here: a
+			// setValue would only trigger a viewStates prune write and could clobber the pin
+			// with the shared slot's value.
+			const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
+
+			// Write only the profile list back: replaying the full settings snapshot
+			// captured above would also rewrite unrelated keys (including viewStates,
+			// which ClineProvider mutates directly in storage for concurrent views)
+			// with this view's stale cached copy.
+			await this.contextProxy.setValue("listApiConfigMeta", entries)
+
+			// Resolve the surviving profile's settings so the shared provider keys
+			// and any other live view still pinned to the deleted profile can be
+			// updated with a matching configuration.
+			let survivingSettings: ProviderSettings | undefined
+			try {
+				const { name: _survivingName, ...settings } = await this.providerSettingsManager.getProfile({
+					name: profileToActivate,
+				})
+				survivingSettings = settings as ProviderSettings
+			} catch (error) {
+				this.log(
+					`[deleteProviderProfile] Unable to resolve API profile '${profileToActivate}': ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				)
+			}
+
+			// This view does not pin the deleted profile here (that case returned
+			// above), so only the shared selection can dangle: when the deleted profile
+			// was the globally selected one, the shared slot and the shared provider
+			// settings still carry its configuration.
+			const deletedWasGlobal = profileToDelete.name === globalSettings.currentApiConfigName
+
+			if (deletedWasGlobal) {
+				// The shared selection changed, but this view's own pin (if any) still
+				// names a surviving profile: update the shared store only, leaving the
+				// view-local pin untouched.
+				await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
+			}
+
+			if (deletedWasGlobal && survivingSettings) {
+				// The deleted profile was the globally active one, so the shared
+				// provider keys still carry its settings; replace them so getState()
+				// reports the surviving profile's configuration.
+				await this.contextProxy.setProviderSettings(survivingSettings)
+			}
+
+			// Re-pin other live views still buffered on the deleted profile: their
+			// buffer and durable viewStates entry would otherwise keep serving the
+			// deleted profile's name and configuration.
+			await this.rePinViewLocalStateForDeletedProfile(profileToDelete.name, profileToActivate, survivingSettings)
+
+			await this.postStateToWebview()
+		} catch (error) {
+			// The manager delete committed but a later write failed: restore the
+			// deleted record first, then the shared metadata, selection, and shared
+			// settings the deletion had rewritten, and finally merge the affected
+			// persisted pins back. The merge re-reads the durable map and rewrites
+			// only entries that named the deleted profile in the pre-delete
+			// snapshot, so concurrent viewStates updates from sibling views
+			// survive. Each restore is independent and logged; the original
+			// failure is what the caller sees.
+			if (previousRecord) {
+				try {
+					const { name: _previousName, id: _previousId, ...previousSettings } = previousRecord
+					await this.providerSettingsManager.saveConfig(profileToDelete.name, previousSettings)
+				} catch (restoreError) {
+					this.log(
+						`[deleteProviderProfile] failed to restore the manager record '${profileToDelete.name}': ${
+							restoreError instanceof Error ? restoreError.message : String(restoreError)
+						}`,
+					)
+				}
+			}
+			try {
+				// Merge rather than clobber: another instance may have added
+				// profiles between the snapshot and the compensation.
+				const currentEntries = this.getProviderProfileEntries()
+				const deletedEntry = previousEntries.find((entry) => entry.name === profileToDelete.name)
+				if (deletedEntry && !currentEntries.some((entry) => entry.name === profileToDelete.name)) {
+					await this.contextProxy.setValue("listApiConfigMeta", [...currentEntries, deletedEntry])
+				}
+			} catch (restoreError) {
+				this.log(
+					`[deleteProviderProfile] failed to restore the profile list: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+				)
+			}
+			try {
+				await this.contextProxy.setValue("currentApiConfigName", previousSelection)
+			} catch (restoreError) {
+				this.log(
+					`[deleteProviderProfile] failed to restore the shared selection: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+				)
+			}
+			try {
+				await this.contextProxy.setProviderSettings(previousSharedSettings)
+			} catch (restoreError) {
+				this.log(
+					`[deleteProviderProfile] failed to restore the shared provider settings: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+				)
+			}
+			try {
+				const restore = ClineProvider.persistedViewStateWriteQueue.then(async () => {
+					const current = this.getPersistedViewStates({ fresh: true })
+					const merged = { ...current }
+					let changed = false
+					for (const [viewId, entry] of Object.entries(previousViewStates)) {
+						if (entry?.currentApiConfigName !== profileToDelete.name) {
+							continue
+						}
+						merged[viewId] = entry
+						changed = true
+					}
+					if (changed) {
+						await this.contextProxy.setValue("viewStates", merged)
+					}
+				})
+				ClineProvider.persistedViewStateWriteQueue = restore.catch(() => {})
+				await restore
+			} catch (restoreError) {
+				this.log(
+					`[deleteProviderProfile] failed to restore the persisted view pins: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+				)
+			}
+			throw error
+		}
 	}
 
 	private async persistStickyProviderProfileToCurrentTask(
@@ -4866,19 +5087,19 @@ export class ClineProvider
 			allowedWriteFiles: mergedStateValues.allowedWriteFiles ?? [],
 			alwaysAllowExecute: mergedStateValues.alwaysAllowExecute ?? false,
 			destructiveCommandGuardEnabled:
-				stateValues.destructiveCommandGuardEnabled ?? DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
+				mergedStateValues.destructiveCommandGuardEnabled ?? DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
 			alwaysDenyUnapprovedCommands:
-				stateValues.alwaysDenyUnapprovedCommands ?? DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
-			alwaysAllowMcp: stateValues.alwaysAllowMcp ?? false,
-			alwaysAllowModeSwitch: stateValues.alwaysAllowModeSwitch ?? false,
-			alwaysAllowSubtasks: stateValues.alwaysAllowSubtasks ?? false,
-			alwaysAllowFollowupQuestions: stateValues.alwaysAllowFollowupQuestions ?? false,
-			followupAutoApproveTimeoutMs: stateValues.followupAutoApproveTimeoutMs ?? 60000,
-			diagnosticsEnabled: stateValues.diagnosticsEnabled ?? true,
-			allowedMaxRequests: stateValues.allowedMaxRequests,
-			allowedMaxCost: stateValues.allowedMaxCost,
-			autoCondenseContext: stateValues.autoCondenseContext ?? true,
-			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? 100,
+				mergedStateValues.alwaysDenyUnapprovedCommands ?? DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
+			alwaysAllowMcp: mergedStateValues.alwaysAllowMcp ?? false,
+			alwaysAllowModeSwitch: mergedStateValues.alwaysAllowModeSwitch ?? false,
+			alwaysAllowSubtasks: mergedStateValues.alwaysAllowSubtasks ?? false,
+			alwaysAllowFollowupQuestions: mergedStateValues.alwaysAllowFollowupQuestions ?? false,
+			followupAutoApproveTimeoutMs: mergedStateValues.followupAutoApproveTimeoutMs ?? 60000,
+			diagnosticsEnabled: mergedStateValues.diagnosticsEnabled ?? true,
+			allowedMaxRequests: mergedStateValues.allowedMaxRequests,
+			allowedMaxCost: mergedStateValues.allowedMaxCost,
+			autoCondenseContext: mergedStateValues.autoCondenseContext ?? true,
+			autoCondenseContextPercent: mergedStateValues.autoCondenseContextPercent ?? 100,
 			taskHistory: includeTaskHistory ? this.taskHistoryStore.getAll() : [],
 			allowedCommands: mergedStateValues.allowedCommands,
 			deniedCommands: mergedStateValues.deniedCommands,
@@ -4891,20 +5112,21 @@ export class ClineProvider
 			writeDelayMs: mergedStateValues.writeDelayMs ?? DEFAULT_WRITE_DELAY_MS,
 			diffFuzzyThreshold: mergedStateValues.diffFuzzyThreshold ?? DEFAULT_DIFF_FUZZY_THRESHOLD,
 			terminalShellIntegrationTimeout:
-				stateValues.terminalShellIntegrationTimeout ?? Terminal.defaultShellIntegrationTimeout,
-			terminalShellIntegrationDisabled: stateValues.terminalShellIntegrationDisabled ?? true,
+				mergedStateValues.terminalShellIntegrationTimeout ?? Terminal.defaultShellIntegrationTimeout,
+			terminalShellIntegrationDisabled: mergedStateValues.terminalShellIntegrationDisabled ?? true,
 			collapseCommandOutputByDefault:
-				stateValues.collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
-			terminalCommandDelay: stateValues.terminalCommandDelay ?? 0,
-			terminalPowershellCounter: stateValues.terminalPowershellCounter ?? false,
-			terminalZshClearEolMark: stateValues.terminalZshClearEolMark ?? true,
-			terminalZshOhMy: stateValues.terminalZshOhMy ?? false,
-			terminalZshP10k: stateValues.terminalZshP10k ?? false,
-			terminalZdotdir: stateValues.terminalZdotdir ?? false,
-			terminalProfile: stateValues.terminalProfile,
-			mode: stateValues.mode ?? defaultModeSlug,
-			language: stateValues.language ?? formatLanguage(vscode.env.language),
-			mcpEnabled: stateValues.mcpEnabled ?? true,
+				mergedStateValues.collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+			terminalCommandDelay: mergedStateValues.terminalCommandDelay ?? 0,
+			terminalPowershellCounter: mergedStateValues.terminalPowershellCounter ?? false,
+			terminalZshClearEolMark: mergedStateValues.terminalZshClearEolMark ?? true,
+			terminalZshOhMy: mergedStateValues.terminalZshOhMy ?? false,
+			terminalZshP10k: mergedStateValues.terminalZshP10k ?? false,
+			terminalZdotdir: mergedStateValues.terminalZdotdir ?? false,
+			terminalProfile: mergedStateValues.terminalProfile,
+			mode: (mergedStateValues.mode as Mode) ?? defaultModeSlug,
+			language: mergedStateValues.language ?? formatLanguage(vscode.env.language),
+			mcpEnabled: mergedStateValues.mcpEnabled ?? true,
+
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
 			currentApiConfigName: mergedStateValues.currentApiConfigName ?? "default",
 			listApiConfigMeta: mergedStateValues.listApiConfigMeta ?? [],
