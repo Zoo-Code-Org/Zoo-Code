@@ -162,6 +162,8 @@ describe("registerCommands handlers", () => {
 		postMessageToWebview: Mock
 		webviewFocusTracker: WebviewFocusTracker
 		retryWebviewRecovery: Mock<() => Promise<void>>
+		evictCurrentTask: Mock
+		refreshWorkspace: Mock
 	}
 	let mockVisibleProviderInstance: ClineProvider
 	let handlers: Record<string, (...args: unknown[]) => unknown>
@@ -195,6 +197,8 @@ describe("registerCommands handlers", () => {
 		// The visible-provider double supplies message posting and explicit recovery retry.
 		mockVisibleProviderInstance = mockVisibleProvider as unknown as ClineProvider
 		mockProvider = {
+			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+			refreshWorkspace: vi.fn().mockResolvedValue(undefined),
 			retryWebviewRecovery: vi.fn().mockResolvedValue(undefined),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 			webviewFocusTracker: new WebviewFocusTracker(),
@@ -298,7 +302,9 @@ describe("registerCommands handlers", () => {
 		})
 	})
 
-	it("settingsButtonClicked posts both settingsButtonClicked and didBecomeVisible actions", () => {
+	// The sidebar title-bar handlers target the registered provider (the
+	// sidebar click origin) directly, not the visible-instance heuristic.
+	it("settingsButtonClicked posts both settingsButtonClicked and didBecomeVisible actions on the registered provider", () => {
 		handlers["zoo-code.settingsButtonClicked"]()
 
 		expect(TelemetryService.instance.captureTitleButtonClicked).toHaveBeenCalledWith("settings")
