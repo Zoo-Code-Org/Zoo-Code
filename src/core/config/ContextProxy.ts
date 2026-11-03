@@ -74,6 +74,13 @@ export class ContextProxy {
 
 	private stateCache: GlobalState
 	private secretCache: SecretState
+	// `Memento.update` batches: two writes to the same key issued before the scheduled
+	// flush share one pending promise, so a rejected batch rejects both callers at once.
+	// Each write is numbered per key and the newest value that actually persisted is
+	// remembered, so only the newest write may roll the cache back, and it rolls back
+	// to something that is really on disk.
+	private readonly writeSequences = new Map<GlobalStateKey, number>()
+	private readonly persistedValues = new Map<GlobalStateKey, GlobalState[GlobalStateKey]>()
 	private _isInitialized = false
 
 	constructor(context: vscode.ExtensionContext) {
@@ -719,6 +726,10 @@ export class ContextProxy {
 		// Clear in-memory caches
 		this.stateCache = {}
 		this.secretCache = {}
+		// Nothing is persisted after a reset, so the write bookkeeping must not
+		// remember values that storage no longer holds.
+		this.writeSequences.clear()
+		this.persistedValues.clear()
 
 		await Promise.all([
 			...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
