@@ -76,13 +76,17 @@ export class ContextProxy {
 	private secretCache: SecretState
 	// Writes to one key can settle out of order, and `Memento.update` batches: writes
 	// issued before a scheduled flush share one pending promise, so a rejected batch
-	// rejects every caller in that batch at once. Per key this tracks how many writes
-	// are still in flight and the newest value that actually persisted. While a write
-	// is in flight the cache optimistically holds the value that was asked for; once
-	// nothing is in flight the cache must equal what storage holds - which is the last
-	// write that landed, not necessarily the last one issued.
+	// rejects every caller in that batch at once. Per key this tracks the number given
+	// to each write, how many writes are still in flight, and the newest value that
+	// actually persisted. While a write is in flight the cache optimistically holds the
+	// value that was asked for; a settled write may only correct the mirror when it is
+	// the newest one issued (a rejection) or the last one still running (a landing).
+	// `resetAllState` bumps the generation so a write issued before it cannot repopulate
+	// this bookkeeping when it settles afterwards.
+	private readonly writeSequences = new Map<GlobalStateKey, number>()
 	private readonly outstandingWrites = new Map<GlobalStateKey, number>()
 	private readonly persistedValues = new Map<GlobalStateKey, GlobalState[GlobalStateKey]>()
+	private stateGeneration = 0
 	private _isInitialized = false
 
 	constructor(context: vscode.ExtensionContext) {
@@ -728,8 +732,11 @@ export class ContextProxy {
 		// Clear in-memory caches
 		this.stateCache = {}
 		this.secretCache = {}
-		// Nothing is persisted after a reset, so the write bookkeeping must not
-		// remember values that storage no longer holds.
+		// Nothing is persisted after a reset, so the write bookkeeping must not remember
+		// values that storage no longer holds, and a write issued before the reset must
+		// not repopulate it when it settles afterwards.
+		this.stateGeneration++
+		this.writeSequences.clear()
 		this.outstandingWrites.clear()
 		this.persistedValues.clear()
 
