@@ -1187,6 +1187,11 @@ describe("importExport", () => {
 					{ name: "valid-profile", id: "valid-id", apiProvider: providerIdentifiers.openai },
 				])
 
+				// The broadcast is held open until the test releases it: recording the call
+				// synchronously would let an import that never awaits the broadcast reach
+				// the state post before the assertion runs, which is the failure this test
+				// claims to catch.
+				const broadcastGate = createDeferred<void>()
 				const callOrder: string[] = []
 				// Hold the broadcast's promise pending so the test can observe the
 				// in-between state: a resolved mock would only prove invocation order,
