@@ -74,12 +74,14 @@ export class ContextProxy {
 
 	private stateCache: GlobalState
 	private secretCache: SecretState
-	// `Memento.update` batches: two writes to the same key issued before the scheduled
-	// flush share one pending promise, so a rejected batch rejects both callers at once.
-	// Each write is numbered per key and the newest value that actually persisted is
-	// remembered, so only the newest write may roll the cache back, and it rolls back
-	// to something that is really on disk.
-	private readonly writeSequences = new Map<GlobalStateKey, number>()
+	// Writes to one key can settle out of order, and `Memento.update` batches: writes
+	// issued before a scheduled flush share one pending promise, so a rejected batch
+	// rejects every caller in that batch at once. Per key this tracks how many writes
+	// are still in flight and the newest value that actually persisted. While a write
+	// is in flight the cache optimistically holds the value that was asked for; once
+	// nothing is in flight the cache must equal what storage holds - which is the last
+	// write that landed, not necessarily the last one issued.
+	private readonly outstandingWrites = new Map<GlobalStateKey, number>()
 	private readonly persistedValues = new Map<GlobalStateKey, GlobalState[GlobalStateKey]>()
 	private _isInitialized = false
 
@@ -728,7 +730,7 @@ export class ContextProxy {
 		this.secretCache = {}
 		// Nothing is persisted after a reset, so the write bookkeeping must not
 		// remember values that storage no longer holds.
-		this.writeSequences.clear()
+		this.outstandingWrites.clear()
 		this.persistedValues.clear()
 
 		await Promise.all([
