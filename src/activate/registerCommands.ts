@@ -348,6 +348,24 @@ type OpenClineInNewTabOptions = {
  */
 let tabCreationInFlight: Promise<ClineProvider> | undefined = undefined
 
+/**
+ * Record a cleanup that failed after tab initialization already failed. Both
+ * failures stay in one line so the reason the tab broke is not lost behind the
+ * error its own teardown threw.
+ */
+const logInitFailureCleanupError = (
+	what: string,
+	cleanupError: unknown,
+	initError: unknown,
+	outputChannel: vscode.OutputChannel,
+): void => {
+	const reason = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+	const cause = initError instanceof Error ? initError.message : String(initError)
+	outputChannel.appendLine(
+		`[openClineInNewTab] ${what} failed after initialization failure: ${reason} (initialization error: ${cause})`,
+	)
+}
+
 export const openClineInNewTab = async (options: OpenClineInNewTabOptions) => {
 	// Join a creation that is still in flight before looking at the tracked panel: its
 	// provider is already registered on that panel while it initializes, so the reuse below
@@ -433,8 +451,9 @@ const createClineTab = async ({ context, outputChannel, webviewFocusTracker }: O
 		dark: vscode.Uri.joinPath(context.extensionUri, "assets", "icons", "panel_dark.png"),
 	}
 
-	await tabProvider.resolveWebviewView(newPanel)
-
+	// Register the panel's listeners before resolving the webview: the cleanup below
+	// guards on state this creation owns, and the dispose listener is the only thing
+	// that would ever clear the tracked panel if the rejection were left unhandled.
 	// Add listener for visibility changes to notify webview
 	newPanel.onDidChangeViewState(
 		(e) => {
