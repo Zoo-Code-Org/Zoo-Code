@@ -38,6 +38,7 @@ describe("API.setConfiguration", () => {
 			setValues: vi.fn().mockResolvedValue(undefined),
 			getValue: vi.fn(),
 			contextProxy: {
+				getValue: vi.fn().mockReturnValue(undefined),
 				setValues: vi.fn().mockResolvedValue(undefined),
 				getProviderSettings: vi.fn().mockReturnValue({}),
 			},
