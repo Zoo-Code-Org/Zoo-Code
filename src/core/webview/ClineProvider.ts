@@ -1237,6 +1237,44 @@ export class ClineProvider
 				}
 			}
 
+			// The profile name can move during the load window: the settings above were resolved for the
+			// name the persisted record pinned, so when a different name was reapplied mid-load (a
+			// profile switch while this view was starting) they must be re-resolved for the name the
+			// view actually holds - getState() pairs the two and createTask hands that pair to the new
+			// task, which also records the name. Dropping the settings instead is not safe: the view
+			// would fall back to shared settings that can belong to another profile.
+			// Only a name that moved inside the load window needs a re-resolve: a pin that already
+			// held this value before the load started is stale and the persisted record stays
+			// authoritative for both the name and its settings.
+			const reappliedProfileName =
+				!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName) &&
+				typeof postLoadBuffer.currentApiConfigName === "string" &&
+				postLoadBuffer.currentApiConfigName !== persisted?.currentApiConfigName &&
+				Object.is(preLoadBuffer.apiConfiguration, postLoadBuffer.apiConfiguration)
+					? postLoadBuffer.currentApiConfigName
+					: undefined
+
+			if (reappliedProfileName) {
+				try {
+					const { name: _name, ...reappliedSettings } = await this.providerSettingsManager.getProfile({
+						name: reappliedProfileName,
+					})
+					mergedState.apiConfiguration = reappliedSettings as ProviderSettings
+				} catch (error) {
+					// The reapplied name no longer resolves: keep the name and let the view fall back to
+					// the shared store rather than pairing it with a different profile's settings.
+					this.log(
+						`[loadViewState] Unable to resolve API profile '${reappliedProfileName}' reapplied during the load for viewId ${this.viewId}: ${error instanceof Error ? error.message : String(error)}`,
+					)
+					delete mergedState.apiConfiguration
+				}
+
+				if (this.viewStateId !== loadedForViewId) {
+					this.log(`[loadViewState] Discarding stale state for superseded view id ${loadedForViewId}`)
+					return
+				}
+			}
+
 			this.viewLocalState = mergedState
 			this.log(`[loadViewState] Loaded state for viewId ${this.viewId}`)
 			return true
