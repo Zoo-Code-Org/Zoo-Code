@@ -454,6 +454,11 @@ function expectMixedPayload(call: unknown[], context: string, sources: MentionSe
 	expect(segments.filter((s) => s.source === "user").some((s) => s.text.includes("@/generated"))).toBe(false)
 }
 
+// A same-name profile save joins the manager's cross-instance critical section, so a
+// double that stubs the manager must still run the callback inline: the real lock does
+// that whenever no other view holds the section.
+const runManagerSectionInline = (cb: () => Promise<unknown>): Promise<unknown> => cb()
+
 describe("ClineProvider", () => {
 	it("reports hasResolvedView once a view or panel is resolved", async () => {
 		const provider = new ClineProvider(
@@ -4438,7 +4443,10 @@ describe("ClineProvider", () => {
 				openRouterModelId: "model-x",
 			})
 			// @ts-ignore - Replace providerSettingsManager with a test double for the profile lookup.
-			provider.providerSettingsManager = { getProfile: getProfileSpy }
+			provider.providerSettingsManager = {
+				getProfile: getProfileSpy,
+				runExclusiveAcrossInstances: runManagerSectionInline,
+			}
 			// The ownership check requires the writer to release the id before the
 			// next view adopts it; the durable entry it wrote stays in storage.
 			await writer.dispose()
@@ -4471,7 +4479,10 @@ describe("ClineProvider", () => {
 			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
 			const logSpy = vi.spyOn(provider, "log")
 			// @ts-ignore - Replace providerSettingsManager with a failing test double.
-			provider.providerSettingsManager = { getProfile: vi.fn().mockRejectedValue(new Error("profile missing")) }
+			provider.providerSettingsManager = {
+				getProfile: vi.fn().mockRejectedValue(new Error("profile missing")),
+				runExclusiveAcrossInstances: runManagerSectionInline,
+			}
 			await provider.saveViewState("currentApiConfigName", "my-profile")
 			await provider["setViewStateId"]("stable-sidebar-view")
 			expect(provider["viewLocalState"].currentApiConfigName).toBe("my-profile")
@@ -4485,6 +4496,7 @@ describe("ClineProvider", () => {
 			const logSpy = vi.spyOn(provider, "log")
 			// @ts-ignore - Replace providerSettingsManager with a test double that registers a newer id.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getProfile: vi.fn().mockImplementation(() => {
 					provider["viewStateId"] = "superseded-view"
 					return Promise.resolve({ name: "my-profile", apiProvider: providerIdentifiers.openrouter })
@@ -4538,6 +4550,7 @@ describe("ClineProvider", () => {
 			const provider = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
 			// @ts-ignore - Replace providerSettingsManager with a test double for the profile lookup.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getProfile: vi.fn().mockResolvedValue({
 					name: "my-profile",
 					apiProvider: providerIdentifiers.openrouter,
@@ -4881,6 +4894,7 @@ describe("ClineProvider", () => {
 			const provider = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				activateProfile: vi.fn().mockResolvedValue(profile),
 				listConfig: vi.fn().mockResolvedValue([profile]),
 				setModeConfig: vi.fn(),
@@ -4915,6 +4929,7 @@ describe("ClineProvider", () => {
 			const freshSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "fresh-key" }
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				activateProfile: vi.fn().mockResolvedValue({ name: "new-profile", id: "new-id", ...freshSettings }),
 				listConfig: vi.fn().mockResolvedValue([]),
 				setModeConfig: vi.fn(),
@@ -4963,6 +4978,7 @@ describe("ClineProvider", () => {
 			const savedForReadBack1: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 					savedForReadBack1[name] = settings
 					return "fresh-id"
@@ -4984,6 +5000,65 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("waits for another view's critical section before saving the profile record", async () => {
+			const events: string[] = []
+			let releaseOtherView!: () => void
+			const otherViewHold = new Promise<void>((resolve) => {
+				releaseOtherView = resolve
+			})
+			// A promise-chain double, matching the real shared lock: a caller queues behind
+			// whoever holds the section instead of running inline.
+			let section: Promise<unknown> = Promise.resolve()
+			const runExclusiveAcrossInstances = <T>(cb: () => Promise<T>): Promise<T> => {
+				const run = section.then(cb)
+				section = run.then(
+					() => {},
+					() => {},
+				)
+				return run
+			}
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// @ts-ignore - Replace providerSettingsManager with a test double.
+			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances,
+				saveConfig: vi.fn(async () => {
+					events.push("saveConfig")
+					return "rival-id"
+				}),
+				listConfig: vi.fn().mockResolvedValue([]),
+				setModeConfig: vi.fn(),
+			}
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			// Another view's rename holds the section across its name check, its save, and its
+			// compensation delete.
+			const heldSection = runExclusiveAcrossInstances(async () => {
+				events.push("otherViewEnter")
+				await otherViewHold
+				events.push("otherViewExit")
+			})
+			const upsert = provider.upsertProviderProfile("rival-profile", {
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			await new Promise((resolve) => setImmediate(resolve))
+
+			// The rename's rollback deletes whatever the new name holds, so a save that skipped
+			// the section would be deleted by the other view's compensation.
+			expect(events).toEqual(["otherViewEnter"])
+
+			releaseOtherView()
+			await upsert
+			await heldSection
+
+			expect(events).toEqual(["otherViewEnter", "otherViewExit", "saveConfig"])
+			await provider.dispose()
+		})
+
 		it("should report the fresh profile's settings over a stale view-local buffer in getState after upserting and activating a profile", async () => {
 			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
 			const profile: ProviderSettingsEntry = {
@@ -4994,6 +5069,7 @@ describe("ClineProvider", () => {
 			const savedForReadBack2: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 					savedForReadBack2[name] = settings
 					return "fresh-id"
@@ -5053,6 +5129,7 @@ describe("ClineProvider", () => {
 			// @ts-ignore - Replace providerSettingsManager with a test double: deleting the
 			// current profile now activates the fallback, which reads its settings.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				deleteConfig: vi.fn().mockResolvedValue(undefined),
 				activateProfile: vi.fn().mockResolvedValue(keeperProfile),
 				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
@@ -5242,6 +5319,7 @@ describe("ClineProvider", () => {
 			// pinned to the deleted profile, so the deletion takes the activation path and
 			// reads the survivor's settings through activateProfile.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				deleteConfig: vi.fn().mockResolvedValue(undefined),
 				activateProfile: vi
 					.fn()
@@ -5553,6 +5631,7 @@ describe("ClineProvider", () => {
 			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 					savedForReadBack3[name] = settings
 					return "activated-id"
@@ -5605,6 +5684,7 @@ describe("ClineProvider", () => {
 			const savedForReadBack4: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 					savedForReadBack4[name] = settings
 					return "profile-b-id"
@@ -5903,6 +5983,7 @@ describe("ClineProvider", () => {
 
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				activateProfile: vi.fn().mockResolvedValue({
 					name: "profile-b",
 					id: "profile-b-id",
@@ -7809,6 +7890,7 @@ describe("ClineProvider", () => {
 
 		provider["initialModeConfigIds"] = Promise.resolve({ architect: "test-id" })
 		;(provider as any).providerSettingsManager = {
+			runExclusiveAcrossInstances: runManagerSectionInline,
 			getModeConfigId: vi.fn().mockResolvedValue("test-id"),
 			listConfig: vi.fn().mockResolvedValue([profile]),
 			activateProfile: vi.fn().mockResolvedValue(profile),
@@ -8061,6 +8143,7 @@ describe("ClineProvider", () => {
 		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
 		;(provider as any).providerSettingsManager = {
+			runExclusiveAcrossInstances: runManagerSectionInline,
 			getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			listConfig: vi
 				.fn()
@@ -8090,6 +8173,7 @@ describe("ClineProvider", () => {
 		}
 
 		;(provider as any).providerSettingsManager = {
+			runExclusiveAcrossInstances: runManagerSectionInline,
 			activateProfile: vi.fn().mockResolvedValue(profile),
 			listConfig: vi.fn().mockResolvedValue([profile]),
 			setModeConfig: vi.fn(),
@@ -8117,6 +8201,7 @@ describe("ClineProvider", () => {
 		}
 
 		;(provider as any).providerSettingsManager = {
+			runExclusiveAcrossInstances: runManagerSectionInline,
 			activateProfile: vi.fn().mockResolvedValue(profile),
 			listConfig: vi.fn().mockResolvedValue([profile]),
 			setModeConfig: vi.fn(),
@@ -8294,6 +8379,7 @@ describe("ClineProvider", () => {
 
 		const savedForReadBack5: Record<string, Record<string, unknown>> = {}
 		;(provider as any).providerSettingsManager = {
+			runExclusiveAcrossInstances: runManagerSectionInline,
 			listConfig: vi
 				.fn()
 				.mockResolvedValue([
@@ -8653,6 +8739,7 @@ describe("ClineProvider", () => {
 
 			provider["initialModeConfigIds"] = Promise.resolve({ architect: "saved-config-id" })
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getModeConfigId: vi.fn().mockResolvedValue("saved-config-id"),
 				listConfig: vi.fn().mockResolvedValue([profile]),
 				activateProfile: vi.fn().mockResolvedValue(profile),
@@ -8685,6 +8772,7 @@ describe("ClineProvider", () => {
 
 		test("keeps the current config locally when switching to a mode without a config", async () => {
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				listConfig: vi
 					.fn()
@@ -8753,6 +8841,7 @@ describe("ClineProvider", () => {
 
 			// Mock provider settings manager
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				listConfig: vi.fn().mockResolvedValue([]),
 			}
@@ -8820,6 +8909,7 @@ describe("ClineProvider", () => {
 
 			// Mock provider settings manager
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getModeConfigId: vi.fn().mockResolvedValue("config-id"),
 				listConfig: vi
 					.fn()
@@ -8885,6 +8975,7 @@ describe("ClineProvider", () => {
 
 			// Mock provider settings manager
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				listConfig: vi.fn().mockResolvedValue([]),
 			}
@@ -8917,6 +9008,7 @@ describe("ClineProvider", () => {
 
 			// Mock provider settings manager
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				listConfig: vi.fn().mockResolvedValue([]),
 			}
@@ -8962,6 +9054,7 @@ describe("ClineProvider", () => {
 
 			// Mock provider settings manager to throw error
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				getModeConfigId: vi.fn().mockResolvedValue("config-id"),
 				listConfig: vi
 					.fn()
@@ -9064,6 +9157,7 @@ describe("ClineProvider", () => {
 			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				setModeConfig: vi.fn().mockRejectedValue(new Error("Failed to update mode config")),
 				listConfig: vi
 					.fn()
@@ -9098,6 +9192,7 @@ describe("ClineProvider", () => {
 
 			const savedForReadBack6: Record<string, Record<string, unknown>> = {}
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				setModeConfig: vi.fn(),
 				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 					savedForReadBack6[name] = settings
@@ -9152,6 +9247,7 @@ describe("ClineProvider", () => {
 			})
 			const savedForReadBack7: Record<string, Record<string, unknown>> = {}
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				setModeConfig: vi.fn(),
 				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 					savedForReadBack7[name] = settings
@@ -9204,6 +9300,7 @@ describe("ClineProvider", () => {
 
 			const savedForReadBack8: Record<string, Record<string, unknown>> = {}
 			;(provider as any).providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				setModeConfig: vi.fn(),
 				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 					savedForReadBack8[name] = settings
@@ -11676,6 +11773,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					listConfig: vi.fn().mockResolvedValue([]),
 				}
 
@@ -11707,6 +11805,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const saveConfig = vi.fn().mockResolvedValue(undefined)
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					listConfig: vi.fn().mockResolvedValue([
 						{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway },
 						{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway },
@@ -11751,6 +11850,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				vi.spyOn(provider, "getState").mockRejectedValue(new Error("state unavailable"))
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					listConfig: vi.fn().mockResolvedValue([]),
 				}
 
@@ -11769,6 +11869,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
 
 				;(provider as any).providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					listConfig: vi.fn(),
 				}
 
@@ -11784,6 +11885,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 
 				;(provider as any).providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					listConfig: vi
 						.fn()
 						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
@@ -11805,6 +11907,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
 
 				;(provider as any).providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					listConfig: vi
 						.fn()
 						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
@@ -11825,6 +11928,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
 
 				;(provider as any).providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					listConfig: vi
 						.fn()
 						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
@@ -11879,6 +11983,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const savedForReadBack9: Record<string, Record<string, unknown>> = {}
 				// @ts-ignore - Replace providerSettingsManager with a test double.
 				provider.providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 						savedForReadBack9[name] = settings
 						return "saved-id"
@@ -11957,6 +12062,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const savedForReadBack10: Record<string, Record<string, unknown>> = {}
 				// @ts-ignore - Replace providerSettingsManager with a test double.
 				provider.providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
 					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 						savedForReadBack10[name] = settings
 						return "saved-id"
@@ -12011,6 +12117,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			const savedForReadBack11: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
 					savedForReadBack11[name] = settings
 					return "saved-id"
@@ -12085,6 +12192,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				activateProfile: vi.fn().mockResolvedValue({
 					name: "shared-profile",
 					id: "id-shared",
