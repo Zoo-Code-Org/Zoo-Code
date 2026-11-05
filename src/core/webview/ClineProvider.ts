@@ -514,6 +514,14 @@ export class ClineProvider
 		return this.viewLocalState.currentApiConfigName
 	}
 
+	/**
+	 * This view's pinned mode slug from the view-local buffer, or undefined when the view
+	 * follows the shared selection. Exposed so a custom-mode deletion can key the reset
+	 * onto the view it actually applies to instead of moving every view's pin.
+	 */
+	get pinnedModeName(): string | undefined {
+		return this.viewLocalState.mode
+	}
 	public isViewLaunched = false
 	public settingsImportedAt?: number
 	public readonly latestAnnouncementId = "nov-2026-v3.98.2-pass-gemini-responses-fixes" // v3.98.2 Zoo Pass, Gemini models, Responses API, and provider fixes
