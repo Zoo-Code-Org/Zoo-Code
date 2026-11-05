@@ -22,6 +22,7 @@ export type TaskMetadataOptions = {
 	mode?: string
 	/** Provider profile name for the task (sticky profile feature) */
 	apiConfigName?: string
+	attachedMcpToolNames?: string[]
 	/** Initial status for the task (e.g., "active" for child tasks) */
 	initialStatus?: "active" | "delegated" | "completed" | "interrupted"
 }
@@ -37,6 +38,7 @@ export async function taskMetadata({
 	mode,
 	apiConfigName,
 	initialStatus,
+	attachedMcpToolNames,
 }: TaskMetadataOptions) {
 	const taskDir = await getTaskDirectoryPath(globalStoragePath, id)
 
@@ -121,6 +123,7 @@ export async function taskMetadata({
 		mode,
 		...(typeof apiConfigName === "string" && apiConfigName.length > 0 ? { apiConfigName } : {}),
 		...(initialStatus && { status: initialStatus }),
+		...(attachedMcpToolNames !== undefined && { attachedMcpToolNames }),
 	}
 
 	return { historyItem, tokenUsage }
