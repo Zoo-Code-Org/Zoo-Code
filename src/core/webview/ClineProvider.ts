@@ -3664,7 +3664,7 @@ export class ClineProvider
 				(this.viewLocalState.currentApiConfigName === undefined &&
 					globalSettings.currentApiConfigName === profileToDelete.name)
 
-			if (viewPinsDeletedProfile) {
+			if (viewFollowsDeletedProfile) {
 				// Apply the replacement through the activation path so this view's
 				// viewLocalState.apiConfiguration and the current task's api handler are
 				// refreshed; a name-only update would leave the deleted profile's settings
