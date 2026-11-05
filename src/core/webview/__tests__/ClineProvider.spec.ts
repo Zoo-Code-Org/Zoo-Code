@@ -6495,7 +6495,7 @@ describe("ClineProvider", () => {
 
 			await provider.saveViewState("apiConfiguration", {
 				apiProvider: providerIdentifiers.openrouter,
-				openRouterModelId: "openrouter/old-model",
+				openRouterApiKey: "view-key",
 			})
 
 			await provider.setValues({

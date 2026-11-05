@@ -49,6 +49,10 @@ export class VSCodeAPIWrapper {
 		return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 	}
 
+	// The host enforces the same bound (ClineProvider.MAX_VIEW_STATE_ID_LENGTH) when it accepts
+	// this id, and it enforces it on every launch, so the webview must not hand it a longer one.
+	private static readonly MAX_VIEW_STATE_ID_LENGTH = 64
+
 	/**
 	 * Returns the stable view state identifier for this webview, creating and persisting
 	 * one on first use so the extension can keep per-view state isolated across providers.

@@ -43,6 +43,8 @@ describe("API.setConfiguration", () => {
 				getProviderSettings: vi.fn().mockReturnValue({}),
 			},
 			providerSettingsManager: {
+				// A single view holds no other claim on the cross-instance section: run it inline.
+				runExclusiveAcrossInstances: <T>(cb: () => Promise<T>): Promise<T> => cb(),
 				saveConfig: vi.fn().mockResolvedValue("default-id"),
 				getProfile: vi.fn().mockRejectedValue(new Error("profile not found")),
 				hasConfig: vi.fn().mockResolvedValue(false),
