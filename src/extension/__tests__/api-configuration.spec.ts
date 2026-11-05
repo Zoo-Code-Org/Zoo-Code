@@ -1114,6 +1114,79 @@ describe("API - configuration", () => {
 		expect(postStateToWebview).not.toHaveBeenCalled()
 	})
 
+	it("keeps a record another view rewrote between the save and the compensation", async () => {
+		// The reject path of the id comparison. This call creates the name, so its own rollback
+		// would delete it; a locked writer that replaces the record in between owns the name now,
+		// and deleting it here would remove that other view record together with its secret. The
+		// store is live-backed so the re-read inside the section sees the rewrite, which a static
+		// hasConfig mock cannot model.
+		const records = new Map<string, { id: string; settings: Record<string, unknown> }>()
+		const hasConfig = vi.fn((name: string) => Promise.resolve(records.has(name)))
+		const getProfile = vi.fn(({ name }: { name: string }) => {
+			const entry = records.get(name)
+			return entry
+				? Promise.resolve({ name, id: entry.id, ...entry.settings })
+				: Promise.reject(new Error(`Profile "${name}" does not exist`))
+		})
+		const saveConfig = vi.fn((name: string, settings: Record<string, unknown>) => {
+			records.set(name, { id: "this-call-id", settings })
+			return Promise.resolve("this-call-id")
+		})
+		const deleteConfig = vi.fn((name: string) => {
+			records.delete(name)
+			return Promise.resolve()
+		})
+		const setModeConfig = vi.fn(async () => {
+			// The interleaving the guard is for: another locked writer replaces the record this
+			// call had created, under its own id.
+			records.set("pinned", { id: "other-view-id", settings: { apiKey: "other-view-secret" } })
+			throw new Error("mode write failed")
+		})
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			getProviderProfileEntries: vi.fn().mockReturnValue([]),
+			getValues: vi.fn(() => ({ currentApiConfigName: "pinned" })),
+			setValues,
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue(undefined),
+				setValues: vi.fn().mockResolvedValue(undefined),
+				getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.anthropic }),
+				setProviderSettings: vi.fn().mockResolvedValue(undefined),
+			},
+			refreshViewLocalStateForUpdatedProfile: vi.fn().mockResolvedValue(undefined),
+			providerSettingsManager: {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				hasConfig,
+				getProfile,
+				saveConfig,
+				deleteConfig,
+				setModeConfig,
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+			},
+			postStateToWebview,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await expect(
+			api.setConfiguration({ currentApiConfigName: "pinned", modeApiConfigs: { code: "new-code-config" } }),
+		).rejects.toThrow("mode write failed")
+
+		// The existence check saw the name absent, so the rollback reaches the delete branch; the
+		// id its own save returned is not the id on the record any more, and the record stays.
+		expect(deleteConfig).not.toHaveBeenCalled()
+		expect(records.get("pinned")).toEqual({
+			id: "other-view-id",
+			settings: expect.objectContaining({ apiKey: "other-view-secret" }),
+		})
+		expect(saveConfig).toHaveBeenCalledTimes(1)
+		expect(postStateToWebview).not.toHaveBeenCalled()
+	})
+
 	it("replays only the keys this call wrote and leaves keys another view changed alone", async () => {
 		// A rollback may restore what this call changed and nothing else, because anything the
 		// snapshot happens to hold otherwise belongs to a writer that has moved on since it was
