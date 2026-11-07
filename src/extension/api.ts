@@ -648,6 +648,17 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			}
 		}
 
+		// The mode switch above awaits, so the registration can change underneath this call:
+		// the task may have completed and been removed, or a replacement instance may have
+		// taken the id. Answering the captured entry would then report success for a task the
+		// registry no longer maps to that instance.
+		if (this.tasksById.get(taskId) !== entry) {
+			this.log(
+				`[API#selectTaskFollowupSuggestion] task ${taskId} was unregistered or replaced during the mode switch; answer not delivered`,
+			)
+			return false
+		}
+
 		entry.task.handleWebviewAskResponse("messageResponse", answer)
 		return true
 	}
