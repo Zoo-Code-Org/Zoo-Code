@@ -856,12 +856,9 @@ export class ClineProvider
 
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
 			const states = this.getPersistedViewStates({ fresh: true })
-<<<<<<< HEAD
-=======
 			// Merge onto what the entry holds now. The guard above means the id is a stable one, so
 			// the entry under it belongs to this view, while another view's concurrent write to the
 			// shared map must survive this one.
->>>>>>> 6a21695f54 (fix(webview): hold pre-registration view changes and compensate partial sibling refreshes)
 			const current = states[viewStateId] ?? {}
 			const next: PersistedViewState = { ...current }
 
@@ -1095,72 +1092,6 @@ export class ClineProvider
 				.slice(0, ClineProvider.MAX_PERSISTED_VIEW_STATES),
 		)
 	}
-<<<<<<< HEAD
-
-	/**
-	 * Re-keys this provider's temporary pre-launch viewStates entry to the newly
-	 * registered stable id so pre-launch writes become durable under the stable key
-	 * instead of orphaning under a session-local temporary id. Only the provider's own
-	 * temporary id is eligible: an entry under a previously registered stable id belongs
-	 * to that webview's storage and is left alone. When the stable entry already exists
-	 * it wins and the temporary entry is dropped, because temporary ids are session
-	 * counters that can collide across window reloads. Runs through the serialized write
-	 * queue like every other viewStates mutation.
-	 */
-	private async rekeyPersistedViewStateEntry(nextViewStateId: string): Promise<void> {
-		const previousViewStateId = this.viewId
-
-		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
-			const states = this.getPersistedViewStates({ fresh: true })
-			const previous = states[previousViewStateId]
-
-			if (!previous) {
-				return
-			}
-
-			delete states[previousViewStateId]
-			ClineProvider.clearedViewStateIds.add(previousViewStateId)
-
-			if (!states[nextViewStateId]) {
-				states[nextViewStateId] = previous
-				ClineProvider.clearedViewStateIds.delete(nextViewStateId)
-			}
-
-			const pruned = this.prunePersistedViewStates(states)
-			const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(pruned, viewId))
-			if (evicted.length > 0) {
-				this.prunedViewIdsDuringActivation.push(...evicted)
-			}
-
-			try {
-				await this.contextProxy.setValue("viewStates", pruned)
-			} catch (error) {
-				// updateGlobalState applies the new map to the in-memory cache before
-				// the durable write, so a rejected re-key would leave the cache serving
-				// the stable entry while durable storage still holds the temporary one.
-				// Restore the cache to the value durable storage actually holds (the same
-				// rollback savePersistedViewState applies), so a later load or a retry of
-				// the registration sees the pre-rekey entry.
-				try {
-					await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
-				} catch {
-					// The cache is updated before the durable attempt: it matches the
-					// durable value regardless of whether this restore write landed.
-				}
-				throw error
-			}
-
-			// Only a successful write clears authorship: a failed attempt leaves the entry
-			// under the temporary name, and a retry must still be able to re-key it.
-			this.wroteUnderTemporaryViewStateId = false
-		})
-
-		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})
-		await write
-	}
-
-=======
->>>>>>> 6a21695f54 (fix(webview): hold pre-registration view changes and compensate partial sibling refreshes)
 	/**
 	 * Registers this provider's stable view identifier and loads any persisted selections it owns.
 	 * The identifier is sanitized so it remains a safe object key in the shared viewStates map.
@@ -1249,8 +1180,6 @@ export class ClineProvider
 		// Capture the id this load is for: a newer id registered while an async
 		// profile lookup is in flight must not be overwritten by this stale load.
 		const loadedForViewId = this.viewStateId
-<<<<<<< HEAD
-=======
 
 		// Until the stable id is registered the only name available is this instance's session-local
 		// one, and temporary ids restart from 0 on every host start, so an entry under it cannot be
@@ -1259,7 +1188,6 @@ export class ClineProvider
 		if (loadedForViewId === this.viewId) {
 			return
 		}
->>>>>>> 6a21695f54 (fix(webview): hold pre-registration view changes and compensate partial sibling refreshes)
 		try {
 			const persisted = this.getPersistedViewStates()[loadedForViewId]
 			const loadedState: Partial<ExtensionState> = {}
@@ -2543,12 +2471,13 @@ export class ClineProvider
 	public async postMessageToWebview(message: ExtensionMessage) {
 		const startedAt = Date.now()
 		const taskId = this.getCurrentTask()?.taskId
+		const stateSequence = message.type === "state" ? message.state?.clineMessagesSeq : undefined
 		this.diagnosticsRecorder.record({
 			boundary: "webview-out",
 			phase: "start",
 			type: message.type,
 			action: message.action,
-			stateSequence: message.type === "state" ? message.state?.clineMessagesSeq : undefined,
+			stateSequence,
 			taskId,
 		})
 		if (this._disposed) {
@@ -2558,32 +2487,24 @@ export class ClineProvider
 				type: message.type,
 				action: message.action,
 				elapsedMs: Date.now() - startedAt,
+				stateSequence,
 				taskId,
 			})
 			return
 		}
 
-		try {
-			const delivered = await this.view?.webview.postMessage(omitOriginalContentFromExtensionMessage(message))
-			this.diagnosticsRecorder.record({
-				boundary: "webview-out",
-				phase: delivered ? "success" : "failure",
-				type: message.type,
-				action: message.action,
-				elapsedMs: Date.now() - startedAt,
-				stateSequence: message.type === "state" ? message.state?.clineMessagesSeq : undefined,
-				taskId,
-			})
-		} catch {
+		const webview = this.view?.webview
+		if (!webview) {
 			this.diagnosticsRecorder.record({
 				boundary: "webview-out",
 				phase: "failure",
 				type: message.type,
 				action: message.action,
 				elapsedMs: Date.now() - startedAt,
+				stateSequence,
 				taskId,
 			})
-			// View disposed, drop message silently
+			return
 		}
 
 		// Dispatch without awaiting the renderer ack: VS Code settles postMessage only when the
@@ -2591,15 +2512,39 @@ export class ClineProvider
 		// orphans that promise forever. Awaiting it could wedge every caller on the task critical
 		// path (e.g. the trailing postStateToWebview in handleModeSwitchUnlocked gates the next
 		// turn after a mode switch). Message ordering is enforced by the message seq, not the ack.
-		// Promise.resolve() normalizes non-promise returns (e.g. test doubles) before the catch.
-		void Promise.resolve(webview.postMessage(message)).catch((error) => {
-			// Swallow: postMessage rejects when the webview is disposed in flight.
-			// Log the dropped message type so a wedged webview channel is diagnosable
-			// instead of silently losing state updates.
-			this.log(
-				`[postMessageToWebview] dropped message type=${message.type}: ${error instanceof Error ? error.message : String(error)}`,
-			)
-		})
+		// Promise.resolve() normalizes non-promise returns (e.g. test doubles) before the handlers.
+		// The delivery outcome is recorded on the settlement of the promise already in hand -
+		// postMessage resolves with whether the page took the message, so an undelivered or
+		// rejected post still leaves an outcome in diagnostics without the caller waiting for it.
+		void Promise.resolve(webview.postMessage(omitOriginalContentFromExtensionMessage(message)))
+			.then((delivered) => {
+				this.diagnosticsRecorder.record({
+					boundary: "webview-out",
+					phase: delivered ? "success" : "failure",
+					type: message.type,
+					action: message.action,
+					elapsedMs: Date.now() - startedAt,
+					stateSequence,
+					taskId,
+				})
+			})
+			.catch((error) => {
+				// Swallow: postMessage rejects when the webview is disposed in flight.
+				// Record the failure and log the dropped message type so a wedged webview channel
+				// is diagnosable instead of silently losing state updates.
+				this.diagnosticsRecorder.record({
+					boundary: "webview-out",
+					phase: "failure",
+					type: message.type,
+					action: message.action,
+					elapsedMs: Date.now() - startedAt,
+					stateSequence,
+					taskId,
+				})
+				this.log(
+					`[postMessageToWebview] dropped message type=${message.type}: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			})
 	}
 
 	public requestWebviewThemeFixture(timeoutMs = 5_000): Promise<WebviewThemeFixture> {
