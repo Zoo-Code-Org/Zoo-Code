@@ -1,6 +1,7 @@
 import * as fs from "fs/promises"
 import { DiffViewProvider, DIFF_VIEW_URI_SCHEME, DIFF_VIEW_LABEL_CHANGES } from "../DiffViewProvider"
 import { DecorationController } from "../DecorationController"
+import { createDirectoriesForFile } from "../../../utils/fs"
 import type { Task } from "../../../core/task/Task"
 import type { Mock } from "vitest"
 import * as vscode from "vscode"
