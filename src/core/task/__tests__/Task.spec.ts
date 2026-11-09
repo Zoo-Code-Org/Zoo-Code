@@ -9486,12 +9486,10 @@ describe("Queued message processing after condense", () => {
 		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
 
 		task.messageQueueService.addMessage("queued text")
-		task.abort = true
-		try {
-			task.processQueuedMessages()
-		} finally {
-			task.abort = false
-		}
+		// requestAbort raises the latch without tearing the task down: abortTask()
+		// would dispose it and drain the queue, which is not the state this row reads.
+		task.requestAbort(false)
+		task.processQueuedMessages()
 
 		expect(submitSpy).not.toHaveBeenCalled()
 		expect(task.messageQueueService.isEmpty()).toBe(false)
