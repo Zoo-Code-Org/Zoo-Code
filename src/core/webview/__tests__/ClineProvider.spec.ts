@@ -48,6 +48,7 @@ import { makeCompositeDisposable, makeEventEmitter } from "../../../test-utils/v
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { resolveChatProvider } from "../../../activate/resolveChatProvider"
 import { t } from "../../../i18n"
+import { getPanel, setPanel } from "../../../activate/registerCommands"
 
 // Mock setup must come before imports.
 vi.mock("../../prompts/sections/custom-instructions")
@@ -681,15 +682,22 @@ describe("ClineProvider", () => {
 		// The replacement resolves before the old view's disposal callback runs.
 		await provider.resolveWebviewView(second.view as unknown as vscode.WebviewView)
 
+		expect(getPanel(), "the replacement view must be the tracked sidebar").toBe(second.view)
+
 		await first.triggerDispose()
 
 		// Cleanup is scoped to the surface that went away: the replacement keeps every listener.
 		for (const disposable of second.disposables) {
 			expect(disposable.dispose).not.toHaveBeenCalled()
 		}
+		expect(second.disposables.length, "the replacement view must have listeners at stake").toBeGreaterThan(0)
+		expect(first.disposables.length, "the disposed view must have had listeners to release").toBeGreaterThan(0)
 		for (const disposable of first.disposables) {
 			expect(disposable.dispose).toHaveBeenCalled()
 		}
+		// The disposal below is identity-checked: a late disposal of the view that was already
+		// replaced must not clear the ref, or the commands and this provider would lose the live view.
+		expect(getPanel(), "a late disposal of the replaced view must not clear the tracked ref").toBe(second.view)
 		await provider.dispose()
 	})
 
