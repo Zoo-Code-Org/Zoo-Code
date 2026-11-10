@@ -6301,8 +6301,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	// Checkpoints
 
-	public async checkpointSave(force: boolean = false, suppressMessage: boolean = false) {
-		return checkpointSave(this, force, suppressMessage)
+	public async checkpointSave(force: boolean = false, suppressMessage: boolean = false, suppressBroadcast = false) {
+		return checkpointSave(this, force, suppressMessage, undefined, suppressBroadcast)
 	}
 
 	private buildCleanConversationHistory(
