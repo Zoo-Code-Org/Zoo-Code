@@ -8,14 +8,7 @@ import { WebviewFocusTracker } from "../../core/webview/WebviewFocusTracker"
 import { makeExtensionContext } from "../../test-utils/vscode"
 import { MdmService } from "../../services/mdm/MdmService"
 
-import {
-	clearSidebarPanel,
-	getPanel,
-	getVisibleProviderOrLog,
-	openClineInNewTab,
-	registerCommands,
-	setPanel,
-} from "../registerCommands"
+import { getPanel, getVisibleProviderOrLog, openClineInNewTab, registerCommands, setPanel } from "../registerCommands"
 import { focusPanel } from "../../utils/focusPanel"
 
 vi.mock("execa", () => ({
@@ -203,7 +196,6 @@ describe("registerCommands handlers", () => {
 			webviewFocusTracker: new WebviewFocusTracker(),
 			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
 			refreshWorkspace: vi.fn().mockResolvedValue(undefined),
-			webviewFocusTracker: new WebviewFocusTracker(),
 			// The registered provider stands in for a visible sidebar: the view/title
 			// origin of these commands always has one. The palette cases below flip this
 			// flag to model a collapsed sidebar.
@@ -604,9 +596,12 @@ describe("registerCommands handlers", () => {
 	})
 
 	it("focusInput posts to the tab provider when a tab panel is tracked alongside the sidebar", async () => {
-		const sidebarView = {} as vscode.WebviewView
+		const sidebarView = { viewType: "sidebar-view" } as vscode.WebviewView
 		setPanel(sidebarView, "sidebar")
-		const tabPanel = {} as vscode.WebviewPanel
+		const tabPanel = { viewType: "tab-panel" } as vscode.WebviewPanel
+		// The two doubles carry distinct viewType values on purpose: toHaveBeenCalledWith compares
+		// deeply, so two structurally empty objects would make a swapped focusPanel call
+		// indistinguishable from the expected one and the argument assertion at the end of this row could never fail.
 		setPanel(tabPanel, "tab")
 		const tabProvider = { postMessageToWebview: vi.fn().mockResolvedValue(undefined) }
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(tabProvider)
@@ -689,21 +684,6 @@ describe("registerCommands handlers", () => {
 		expect(getPanel()).toBe(tabPanel)
 		expect(tabProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "focusInput" })
 		expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
-	})
-
-	it("clearSidebarPanel ignores a late disposal of a replaced sidebar view", () => {
-		const first = {} as vscode.WebviewView
-		const second = {} as vscode.WebviewView
-		setPanel(first, "sidebar")
-		setPanel(second, "sidebar")
-
-		// The replaced view's late disposal must not clear the replacement.
-		clearSidebarPanel(first)
-		expect(getPanel()).toBe(second)
-
-		// The current view's disposal does clear the slot.
-		clearSidebarPanel(second)
-		expect(getPanel()).toBeUndefined()
 	})
 
 	it("focusInput skips a tracked sidebar whose view is no longer live", async () => {

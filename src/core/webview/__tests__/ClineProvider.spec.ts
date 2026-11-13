@@ -48,7 +48,7 @@ import { makeCompositeDisposable, makeEventEmitter } from "../../../test-utils/v
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { resolveChatProvider } from "../../../activate/resolveChatProvider"
 import { t } from "../../../i18n"
-import { getPanel, setPanel } from "../../../activate/registerCommands"
+import { getPanel } from "../../../activate/registerCommands"
 
 // Mock setup must come before imports.
 vi.mock("../../prompts/sections/custom-instructions")

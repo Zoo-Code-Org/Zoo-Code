@@ -49,7 +49,6 @@ const sidebarCommandTarget = (
 	outputChannel: vscode.OutputChannel,
 ): ClineProvider | undefined => (provider.isViewVisible ? provider : getVisibleProviderOrLog(outputChannel))
 
-
 /**
  * Helper to get the visible ClineProvider instance or log if not found.
  */
@@ -99,19 +98,6 @@ export function setPanel(
 		sidebarPanel = newPanel as vscode.WebviewView
 	} else {
 		tabPanel = newPanel as vscode.WebviewPanel
-	}
-}
-
-/**
- * Clears the tracked sidebar view only when it is still the disposed one.
- *
- * A sidebar view can be resolved again while the previous view is being
- * disposed; the late disposal of the replaced view must not clear the
- * replacement, or focus/commands would lose the live sidebar.
- */
-export function clearSidebarPanel(view: vscode.WebviewView | vscode.WebviewPanel): void {
-	if (sidebarPanel === view) {
-		sidebarPanel = undefined
 	}
 }
 
@@ -426,7 +412,14 @@ const createTabPanelUnlocked = async ({ context, outputChannel, webviewFocusTrac
 		mdmService = undefined
 	}
 
-	const tabProvider = new ClineProvider(context, outputChannel, "editor", contextProxy, webviewFocusTracker, mdmService)
+	const tabProvider = new ClineProvider(
+		context,
+		outputChannel,
+		"editor",
+		contextProxy,
+		webviewFocusTracker,
+		mdmService,
+	)
 	const lastCol = Math.max(...vscode.window.visibleTextEditors.map((editor) => editor.viewColumn || 0))
 
 	// Check if there are any visible text editors, otherwise open a new group
