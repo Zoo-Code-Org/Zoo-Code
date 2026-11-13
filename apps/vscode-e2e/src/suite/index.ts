@@ -76,6 +76,13 @@ export async function run() {
 	}
 
 	const mocha = new Mocha(mochaOptions)
+
+	// Clear the per-view pin and the view-local buffer after every test so each suite
+	// resolves the provider it configures itself; see clearViewStateBetweenSuites.
+	mocha.suite.afterEach(async () => {
+		await clearViewStateBetweenSuites(api)
+	})
+
 	const cwd = path.resolve(__dirname, "..")
 
 	let testFiles: string[]
