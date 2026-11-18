@@ -17,6 +17,12 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import type { Task } from "../../task/Task"
 
+// Method-specific fixture types: each profile mock validates its own literal against the return
+// type of the method it stands in for, rather than passing the value through unknown. A record the
+// real manager could not return now fails at the fixture instead of at some later consumer.
+type ResolvedProfile = Awaited<ReturnType<ClineProvider["providerSettingsManager"]["getProfile"]>>
+type ActivatedProfile = Awaited<ReturnType<ClineProvider["providerSettingsManager"]["activateProfile"]>>
+
 // Mock p-wait-for
 vi.mock("p-wait-for", () => ({
 	__esModule: true,
@@ -870,13 +876,13 @@ describe("ClineProvider - Parallel Mode Support", () => {
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ id: "replacement-id", name: "replacement-profile", apiProvider: providerIdentifiers.openrouter },
 			])
-			// Structural cast: the env mock shapes activateProfile results as getProfile results.
+			// Typed against ResolvedProfile: the fixture literal must match what the real manager returns.
 			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
 				name: "replacement-profile",
 				id: "replacement-id",
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "replacement-key",
-			} as unknown as Awaited<ReturnType<typeof provider.providerSettingsManager.getProfile>>)
+			} satisfies ActivatedProfile)
 
 			await provider.deleteProviderProfile({
 				id: "deleted-id",
@@ -960,7 +966,7 @@ describe("ClineProvider - Parallel Mode Support", () => {
 						id: "keeper-id",
 						apiProvider: providerIdentifiers.openrouter,
 						openRouterApiKey: "keeper-key",
-					}) as unknown as Awaited<ReturnType<typeof provider.providerSettingsManager.getProfile>>,
+					}) satisfies ResolvedProfile,
 			)
 
 			await provider.deleteProviderProfile({
@@ -1138,13 +1144,13 @@ describe("ClineProvider - Parallel Mode Support", () => {
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ id: "replacement-id", name: "replacement-profile", apiProvider: providerIdentifiers.openrouter },
 			])
-			// Structural cast: the env mock shapes activateProfile results as getProfile results.
+			// Typed against ResolvedProfile: the fixture literal must match what the real manager returns.
 			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
 				name: "replacement-profile",
 				id: "replacement-id",
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "replacement-key",
-			} as unknown as Awaited<ReturnType<typeof provider.providerSettingsManager.getProfile>>)
+			} satisfies ActivatedProfile)
 			const activateSpy = vi.spyOn(provider, "activateProviderProfile")
 
 			await provider.deleteProviderProfile({
@@ -1177,13 +1183,13 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				.mockResolvedValue([
 					{ id: "replacement-id", name: "replacement-profile", apiProvider: providerIdentifiers.openrouter },
 				])
-			// Structural cast: the env mock shapes activateProfile results as getProfile results.
+			// Typed against ResolvedProfile: the fixture literal must match what the real manager returns.
 			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
 				name: "replacement-profile",
 				id: "replacement-id",
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "replacement-key",
-			} as unknown as Awaited<ReturnType<typeof provider.providerSettingsManager.getProfile>>)
+			} satisfies ActivatedProfile)
 			const activateSpy = vi.spyOn(provider, "activateProviderProfile")
 
 			await provider.deleteProviderProfile({
@@ -1234,13 +1240,13 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				{ id: "replacement-id", name: "replacement-profile", apiProvider: providerIdentifiers.openrouter },
 			])
 
-			// Structural cast: the env mock shapes activateProfile/getProfile results uniformly.
+			// Typed against ResolvedProfile: the fixture literal must match what the real manager returns.
 			vi.spyOn(providerA.providerSettingsManager, "activateProfile").mockResolvedValue({
 				name: "replacement-profile",
 				id: "replacement-id",
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterBaseUrl: "repl-url",
-			} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>)
+			} satisfies ActivatedProfile)
 			vi.spyOn(providerA.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ id: "replacement-id", name: "replacement-profile", apiProvider: providerIdentifiers.openrouter },
 			])
@@ -1327,7 +1333,7 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				name: "replacement-profile",
 				id: "replacement-id",
 				apiProvider: providerIdentifiers.openrouter,
-			} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>)
+			} satisfies ActivatedProfile)
 			vi.spyOn(providerA.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ id: "replacement-id", name: "replacement-profile", apiProvider: providerIdentifiers.openrouter },
 			])
@@ -2003,7 +2009,7 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				id: "x-id",
 				apiProvider: providerIdentifiers.anthropic,
 				anthropicBaseUrl: "x-url",
-			} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>)
+			} satisfies ActivatedProfile)
 			vi.spyOn(providerA.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ id: "y-id", name: "profile-y", apiProvider: providerIdentifiers.openrouter },
 				{ id: "x-id", name: "profile-x", apiProvider: providerIdentifiers.anthropic },
@@ -2017,13 +2023,13 @@ describe("ClineProvider - Parallel Mode Support", () => {
 								id: "y-id",
 								apiProvider: providerIdentifiers.openrouter,
 								openRouterApiKey: "y-key",
-							} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>)
+							} satisfies ResolvedProfile)
 						: ({
 								name: "profile-x",
 								id: "x-id",
 								apiProvider: providerIdentifiers.anthropic,
 								anthropicBaseUrl: "x-url",
-							} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>),
+							} satisfies ResolvedProfile),
 			)
 
 			await providerA.activateProviderProfile({ name: "profile-x" })
@@ -2089,7 +2095,7 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				id: "x-id",
 				apiProvider: providerIdentifiers.anthropic,
 				anthropicBaseUrl: "x-url",
-			} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>)
+			} satisfies ActivatedProfile)
 			vi.spyOn(providerA.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ id: "y-id", name: "profile-y", apiProvider: providerIdentifiers.openrouter },
 				{ id: "x-id", name: "profile-x", apiProvider: providerIdentifiers.anthropic },
@@ -2138,7 +2144,7 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				id: "x-id",
 				apiProvider: providerIdentifiers.anthropic,
 				anthropicBaseUrl: "x-url",
-			} as unknown as Awaited<ReturnType<typeof providerA.providerSettingsManager.getProfile>>)
+			} satisfies ActivatedProfile)
 			vi.spyOn(providerA.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ id: "x-id", name: "profile-x", apiProvider: providerIdentifiers.anthropic },
 			])
