@@ -4,6 +4,7 @@ import * as path from "path"
 import * as os from "os"
 
 import * as vscode from "vscode"
+import deepEqual from "fast-deep-equal"
 import pWaitFor from "p-wait-for"
 
 import {
