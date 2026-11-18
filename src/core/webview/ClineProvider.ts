@@ -3963,13 +3963,22 @@ export class ClineProvider
 	 * (`rePinViewLocalStateForDeletedProfile`), and aborting here would let one stale view
 	 * block every later activation in the host. Same discrimination `deleteProviderProfile`
 	 * applies to its own missing-profile read.
+	 *
+	 * includeSelf opts the CALLING view into the same snapshot. A deletion moves the shared store
+	 * under this view's own pin when that pin names neither the deleted profile nor the
+	 * replacement, and the helper excludes the caller by default because activation and upsert
+	 * handle their own overlays. A caller that opts in must not be holding this view's mutation
+	 * queue - the self commit below writes through the same view-local save the queue commit
+	 * uses, without re-entering it.
 	 */
 	private async snapshotSiblingOverlaysBeforeSharedSettingsWrite(
 		activatedProfileName: string | undefined,
+		options: { includeSelf?: boolean } = {},
 	): Promise<void> {
+		const includeSelf = options.includeSelf === true
 		const affected = ClineProvider.getAllInstances().filter(
 			(instance) =>
-				instance !== this &&
+				(instance !== this || includeSelf) &&
 				instance.pinnedProfileName !== undefined &&
 				instance.pinnedProfileName !== activatedProfileName &&
 				instance.viewLocalState.apiConfiguration === undefined,
@@ -3996,6 +4005,18 @@ export class ClineProvider
 					// gained a newer overlay) while this snapshot was in flight, and the
 					// captured settings must never land on top of a newer pin. Direct
 					// private access: compile-time safe across sibling instances.
+					// This view's own pin (includeSelf) commits through the same view-local save the queue
+					// commit below uses, without re-entering this view's mutation queue - a caller that
+					// already holds it would deadlock - and its caller posts state when it is done.
+					if (instance === this) {
+						if (this.pinnedProfileName === pinName && this.viewLocalState.apiConfiguration === undefined) {
+							await this._saveViewLocalStateFromMutation({
+								apiConfiguration: settings as ProviderSettings,
+							})
+						}
+						return
+					}
+
 					await instance["enqueueProviderProfileMutation"](async () => {
 						if (
 							instance.pinnedProfileName !== pinName ||
@@ -4016,7 +4037,11 @@ export class ClineProvider
 					// so that case fails the mutation before the shared write.
 					const deletedPin = error instanceof ProviderSettingsNotFoundError
 
-					if (!deletedPin) {
+					// An unreadable pin is fatal for a sibling - unknown settings must not be replaced by
+					// the profile the caller is about to activate - but not for this view's own pin:
+					// leaving the overlay untouched keeps it reporting what it reported before, and a
+					// mutation aborted by this read alone would have had to compensate anyway.
+					if (!deletedPin && instance !== this) {
 						unresolvedPins.push({ pinName, error })
 					}
 
@@ -4069,6 +4094,11 @@ export class ClineProvider
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
 
+		// The profile listing that the write group below persists is read together with the sibling
+		// snapshot, before the manager commits the activation, so that a fallible read does not
+		// land in the window after the switch is committed.
+		let listApiConfigMeta: ProviderSettingsEntry[] | undefined
+
 		if (!skipCurrentTaskRebuild) {
 			// Siblings pinned to other profiles must keep their own settings: the shared
 			// write below replaces the shared store, so pin their profile's settings into
@@ -4085,6 +4115,15 @@ export class ClineProvider
 			} else {
 				const listedProfiles = await this.providerSettingsManager.listConfig()
 				activatedProfileName = listedProfiles.find((entry) => entry.id === args.id)?.name ?? args.id
+				listApiConfigMeta = listedProfiles
+			}
+			// The listing the write group below persists is read here rather than after the manager
+			// commit: activateProfile only rewrites the shared selection, so the listing is the same
+			// either way, and a read that rejects after onSharedWriteStart would strand the switch -
+			// handleModeSwitch keeps the new mode once the manager has committed, and nothing around
+			// this read recovered the mode, the profile settings and the task handler together.
+			if (listApiConfigMeta === undefined) {
+				listApiConfigMeta = await this.providerSettingsManager.listConfig()
 			}
 			await this.snapshotSiblingOverlaysBeforeSharedSettingsWrite(activatedProfileName)
 		}
@@ -4097,9 +4136,23 @@ export class ClineProvider
 
 		if (signal?.aborted) return
 
+		// A launch-time pin repair (preserveForeignTask) must not switch a task that follows a
+		// different sticky profile: the repair deliberately leaves the task's sticky profile
+		// untouched, so its handler and credentials must stay on that profile too. Computed
+		// before the writes below - alongside expectedCurrentTaskId, which is captured at the
+		// same point - so the failure path below makes the same decision as the success path.
+		const foreignTaskFollowed =
+			options?.preserveForeignTask === true &&
+			this.getCurrentTask()?.taskApiConfigName !== undefined &&
+			this.getCurrentTask()?.taskApiConfigName !== name
+
 		if (!skipCurrentTaskRebuild) {
 			// See `upsertProviderProfile` for a description of what this is doing.
-			const listApiConfigMeta = await this.providerSettingsManager.listConfig()
+			// Safety net only: the listing is read in the pre-commit block above under the same gate,
+			// so this branch is unreachable while both blocks share skipCurrentTaskRebuild.
+			if (listApiConfigMeta === undefined) {
+				listApiConfigMeta = await this.providerSettingsManager.listConfig()
+			}
 
 			await Promise.all([
 				this.contextProxy.setValue("listApiConfigMeta", listApiConfigMeta),
