@@ -2054,6 +2054,14 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "y-key",
 			})
+			// Exactly one snapshot pass per activation: the sibling profile read belongs
+			// before the shared write. A second pass after activateProfile could abort an
+			// activation whose manager write already landed, and it repeats every sibling
+			// profile read on every activation.
+			const siblingProfileReads = vi
+				.mocked(providerA.providerSettingsManager.getProfile)
+				.mock.calls.filter((call) => call[0]?.name === "profile-y")
+			expect(siblingProfileReads).toHaveLength(1)
 
 			await providerA.dispose()
 			await providerB.dispose()
