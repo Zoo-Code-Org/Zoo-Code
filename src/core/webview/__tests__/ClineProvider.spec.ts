@@ -48,7 +48,6 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../../api/pr
 import { makeCompositeDisposable, makeEventEmitter } from "../../../test-utils/vscode"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { resolveChatProvider } from "../../../activate/resolveChatProvider"
-import { t } from "../../../i18n"
 
 // Mock setup must come before imports.
 vi.mock("../../prompts/sections/custom-instructions")
@@ -431,6 +430,38 @@ vi.mock("@roo-code/cloud", () => ({
 afterAll(() => {
 	vi.restoreAllMocks()
 })
+
+// The stalled profile is typed from the manager's own return type so the profile spies below need no
+// assertion, and the shape stays what a real getProfile resolves to (id optional, so the doubles that omit
+// it keep matching what the load path receives).
+type StalledProfile = Awaited<ReturnType<ProviderSettingsManager["getProfile"]>>
+
+function stallProviderSettingsProfile(provider: ClineProvider) {
+	let resolveProfile: (value: StalledProfile) => void = () => {}
+	const getProfileSpy = vi.fn(() => {
+		// Only one lookup is resolvable: resolveProfile is bound to the first
+		// promise's resolver, so a second getProfile would strand its promise.
+		// Fail loudly instead of hanging.
+		if (getProfileSpy.mock.calls.length > 1) {
+			throw new Error(
+				"stallProviderSettingsProfile: getProfile called more than once; only one lookup is resolvable",
+			)
+		}
+		return new Promise<StalledProfile>((resolve) => (resolveProfile = resolve))
+	})
+	// The manager field is readonly and getProfile is the only member this scenario reaches, so the spy goes on the
+	// method rather than onto a replacement manager: the double stays checked against the real signature, the
+	// one-call guard below still fails loudly on a second lookup, and no suppression directive is needed.
+	vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(() => getProfileSpy())
+	// Return a stable wrapper around the closure binding: resolveProfile is
+	// reassigned to the pending promise's resolver once getProfile is called,
+	// so returning the variable directly would hand the test the initial no-op.
+	return { getProfile: getProfileSpy, resolveProfile: (value: StalledProfile) => resolveProfile(value) }
+}
+
+function persistedViewStateClaim(context: vscode.ExtensionContext, viewStateId: string): string | undefined {
+	return context.globalState.get<RooCodeSettings["viewStates"]>("viewStates")?.[viewStateId]?.claimToken
+}
 
 // Matches a non-empty segment list that holds only generated text.
 const noUserSegments = {
