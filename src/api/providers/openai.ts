@@ -48,7 +48,19 @@ import {
 	isRequestAborted,
 	hasUsableTimeout,
 	toSdkTimeoutMs,
+	mergeAbortSignalAndTimeout,
+	throwIfAborted,
 } from "./utils/abort-signal"
+import { RequestConfigBuilder } from "./config-builder/request-config-builder"
+import { getRequestTimeoutMs } from "./utils/request-timeout"
+
+/** Subset of OpenAI.RequestOptions built per request for the abort-signal wiring. */
+type OpenAiRequestConfig = {
+	path?: string
+	signal?: AbortSignal
+	/** Per-request SDK timeout; a positive timeoutMs overrides the client default. */
+	timeout?: number
+}
 
 function isAzureV1BaseUrl(baseUrl?: string): boolean {
 	try {
@@ -169,6 +181,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			return
 		}
 
+		const signal = metadata?.abortSignal
+
 		// The routes below attach the caller's signal to the request they issue themselves, so a
 		// signal that is already aborted fails before any of that work happens. The Responses route
 		// above hands its own bridged signal to the SDK, and is guarded there rather than here.
@@ -176,7 +190,6 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 		const { info: modelInfo, reasoning } = this.getModel()
 		const modelUrl = this.options.openAiBaseUrl ?? ""
-		const signal = metadata?.abortSignal
 		// Stryker disable next-line LogicalOperator: equivalent. An unset option makes `&&`
 		// yield undefined, which the parameter default in convertToolsForOpenAI turns back into
 		const strictToolSchemas = this.options.openAiStrictToolSchemas ?? DEFAULT_OPEN_AI_STRICT_TOOL_SCHEMAS
@@ -573,6 +586,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
+		throwIfAborted(options?.abortSignal)
+
 		try {
 			if (this.options.openAiUseResponsesApi) {
 				const model = this.getModel()
