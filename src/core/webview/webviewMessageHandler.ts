@@ -1159,7 +1159,11 @@ export const webviewMessageHandler = async (
 						// webview's "" clear sentinel works the same as terminalProfile.
 						Terminal.setExecaShellPath(typeof value === "string" ? value : undefined)
 						newValue = Terminal.getExecaShellPath()
-					} else if (key === "mcp.dynamicLoad.threshold" || key === "mcp.dynamicLoad.initialK") {
+					} else if (
+						key === "mcp.dynamicLoad.threshold" ||
+						key === "mcp.dynamicLoad.initialK" ||
+						key === "mcp.dynamicLoad.searchTurns"
+					) {
 						const parsed = globalSettingsSchema.shape[key].safeParse(value)
 						if (!parsed.success) {
 							console.warn(

@@ -3232,6 +3232,7 @@ export class ClineProvider
 			mcpEnabled,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
+			"mcp.dynamicLoad.searchTurns": mcpDynamicLoadSearchTurns,
 			currentApiConfigName,
 			listApiConfigMeta,
 			pinnedApiConfigs,
@@ -3357,7 +3358,11 @@ export class ClineProvider
 			// Keep the default unauthenticated state if the optional Zoo Code auth service is unavailable.
 		}
 
-		const mcpDynamicLoad = resolveMcpDynamicLoadSettings(mcpDynamicLoadThreshold, mcpDynamicLoadInitialK)
+		const mcpDynamicLoad = resolveMcpDynamicLoadSettings(
+			mcpDynamicLoadThreshold,
+			mcpDynamicLoadInitialK,
+			mcpDynamicLoadSearchTurns,
+		)
 
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
@@ -3423,6 +3428,7 @@ export class ClineProvider
 			mcpEnabled: mcpEnabled ?? true,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoad.threshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoad.initialK,
+			"mcp.dynamicLoad.searchTurns": mcpDynamicLoad.searchTurns,
 			currentApiConfigName: currentTask ? currentTaskApiConfigName : currentApiConfigName,
 			listApiConfigMeta: listApiConfigMeta ?? [],
 			pinnedApiConfigs: pinnedApiConfigs ?? {},
@@ -3665,6 +3671,7 @@ export class ClineProvider
 		const mcpDynamicLoad = resolveMcpDynamicLoadSettings(
 			stateValues["mcp.dynamicLoad.threshold"],
 			stateValues["mcp.dynamicLoad.initialK"],
+			stateValues["mcp.dynamicLoad.searchTurns"],
 		)
 
 		// Return the same structure as before.
@@ -3736,6 +3743,7 @@ export class ClineProvider
 			mcpEnabled: stateValues.mcpEnabled ?? true,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoad.threshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoad.initialK,
+			"mcp.dynamicLoad.searchTurns": mcpDynamicLoad.searchTurns,
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
 			currentApiConfigName: stateValues.currentApiConfigName ?? "default",
 			listApiConfigMeta: stateValues.listApiConfigMeta ?? [],
