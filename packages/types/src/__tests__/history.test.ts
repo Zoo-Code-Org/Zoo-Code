@@ -85,3 +85,36 @@ describe("historyItemSchema", () => {
 		expect(parsed.attachedMcpToolNames).toEqual(expected)
 	})
 })
+
+it.each([-1, 0.5, "1", null, {}, undefined, 0, 2])("preserves a task with stored epoch %s", (value) => {
+	const parsed = historyItemSchema.parse({
+		id: "task",
+		number: 1,
+		ts: 1,
+		task: "search",
+		tokensIn: 0,
+		tokensOut: 0,
+		totalCost: 0,
+		mcpToolSelectionEpoch: value,
+	})
+	expect(parsed.id).toBe("task")
+	expect(parsed.mcpToolSelectionEpoch).toBe(
+		typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined,
+	)
+})
+
+it.each([-2, -1, 0, 3, 0.5, "0", null, undefined])("normalizes a stored ranked index %s", (value) => {
+	const parsed = historyItemSchema.parse({
+		id: "task",
+		number: 1,
+		ts: 1,
+		task: "search",
+		tokensIn: 0,
+		tokensOut: 0,
+		totalCost: 0,
+		mcpToolSelectionMessageIndex: value,
+	})
+	expect(parsed.mcpToolSelectionMessageIndex).toBe(
+		typeof value === "number" && Number.isInteger(value) && value >= -1 ? value : undefined,
+	)
+})

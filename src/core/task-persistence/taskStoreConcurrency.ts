@@ -22,6 +22,7 @@ export function computeHistoryDelta(cached: HistoryItem, incoming: Partial<Histo
 	if ("attachedMcpToolNames" in incoming || incoming.mcpToolSelectionEpoch !== undefined) {
 		delta.mcpToolSelectionEpoch = incoming.mcpToolSelectionEpoch ?? 0
 		delta.attachedMcpToolNames = incoming.attachedMcpToolNames
+		delta.mcpToolSelectionMessageIndex = incoming.mcpToolSelectionMessageIndex
 	}
 	return delta
 }
@@ -49,15 +50,21 @@ export function mergeHistoryDelta(existing: unknown, incoming: HistoryItem, delt
 	const snapshotEpoch = normalizedDelta.mcpToolSelectionEpoch ?? 0
 	const diskNames = attachedMcpToolNamesSchema.parse(disk.attachedMcpToolNames)
 	if (snapshotEpoch < diskEpoch) {
+		merged.mcpToolSelectionMessageIndex = disk.mcpToolSelectionMessageIndex
 		merged.mcpToolSelectionEpoch = disk.mcpToolSelectionEpoch
 		merged.attachedMcpToolNames = diskNames
 	} else if (snapshotEpoch === diskEpoch) {
+		const diskCursor = disk.mcpToolSelectionMessageIndex
+		const snapshotCursor = normalizedDelta.mcpToolSelectionMessageIndex
+		merged.mcpToolSelectionMessageIndex =
+			diskCursor === undefined ? snapshotCursor : Math.max(diskCursor, snapshotCursor ?? -1)
 		const snapshotNames = normalizedDelta.attachedMcpToolNames
 		merged.attachedMcpToolNames = diskNames
 		if (snapshotNames !== undefined) {
 			merged.attachedMcpToolNames = diskNames ? [...new Set([...diskNames, ...snapshotNames])] : snapshotNames
 		}
 	} else {
+		merged.mcpToolSelectionMessageIndex = normalizedDelta.mcpToolSelectionMessageIndex
 		merged.attachedMcpToolNames = normalizedDelta.attachedMcpToolNames
 	}
 	if (normalizedDelta.childIds && disk.childIds) {

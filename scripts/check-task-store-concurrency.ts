@@ -105,6 +105,7 @@ const commonInvariantNames = [
 	"childIds union",
 	"MCP attachments union within a generation",
 	"MCP generation ownership",
+	"MCP ranked cursor ownership",
 	"pair write order",
 	"whole-delta rejection",
 ] as const
@@ -124,7 +125,8 @@ const semanticLandmarks = {
 			reset >= 0 &&
 			stale > reset &&
 			state.disk.parent?.mcpToolSelectionEpoch === 1 &&
-			state.disk.parent.attachedMcpToolNames === undefined
+			state.disk.parent.attachedMcpToolNames === undefined &&
+			state.disk.parent.mcpToolSelectionMessageIndex === -1
 		)
 	},
 	"mcp-attachments-merged": (state: ModelState) =>
@@ -218,14 +220,26 @@ const operationSpecs: Record<OperationId, OperationSpec> = {
 		host: "A",
 		externalSnapshot: true,
 		allowRefreshAfterRead: true,
-		buildWrites: (snapshot) => [{ ...getRequired(snapshot, "parent"), attachedMcpToolNames: ["mcp--catalog--a"] }],
+		buildWrites: (snapshot) => [
+			{
+				...getRequired(snapshot, "parent"),
+				attachedMcpToolNames: ["mcp--catalog--a"],
+				mcpToolSelectionMessageIndex: 2,
+			},
+		],
 	},
 	"mcp-attach-b": {
 		id: "mcp-attach-b",
 		host: "B",
 		externalSnapshot: true,
 		allowRefreshAfterRead: true,
-		buildWrites: (snapshot) => [{ ...getRequired(snapshot, "parent"), attachedMcpToolNames: ["mcp--catalog--b"] }],
+		buildWrites: (snapshot) => [
+			{
+				...getRequired(snapshot, "parent"),
+				attachedMcpToolNames: ["mcp--catalog--b"],
+				mcpToolSelectionMessageIndex: 1,
+			},
+		],
 	},
 	"mcp-reset-a": {
 		id: "mcp-reset-a",
@@ -233,7 +247,12 @@ const operationSpecs: Record<OperationId, OperationSpec> = {
 		externalSnapshot: true,
 		allowRefreshAfterRead: true,
 		buildWrites: (snapshot) => [
-			{ ...getRequired(snapshot, "parent"), mcpToolSelectionEpoch: 1, attachedMcpToolNames: undefined },
+			{
+				...getRequired(snapshot, "parent"),
+				mcpToolSelectionEpoch: 1,
+				mcpToolSelectionMessageIndex: -1,
+				attachedMcpToolNames: undefined,
+			},
 		],
 	},
 	"mcp-empty-a": {
@@ -577,6 +596,18 @@ function commonViolations(state: ModelState, scenario: Scenario): string[] {
 			) {
 				violations.push(`${commit.operationId} changed names from a newer MCP generation`)
 			}
+			const diskCursor = commit.previous.mcpToolSelectionMessageIndex ?? -1
+			const snapshotCursor = commit.delta.mcpToolSelectionMessageIndex ?? -1
+			const expectedCursor =
+				snapshotEpoch < previousEpoch
+					? diskCursor
+					: snapshotEpoch === previousEpoch
+						? Math.max(diskCursor, snapshotCursor)
+						: snapshotCursor
+			if ((commit.next.mcpToolSelectionMessageIndex ?? -1) !== expectedCursor) {
+				violations.push(`${commit.operationId} lost the ranked cursor for its MCP generation`)
+			}
+
 			if (commit.delta.childIds && commit.previous.childIds) {
 				const expected = new Set([...commit.previous.childIds, ...commit.delta.childIds])
 				if ([...expected].some((id) => !commit.next.childIds?.includes(id))) {
@@ -746,6 +777,7 @@ const scenarios: Scenario[] = [
 					{
 						...getRequired(snapshot, "parent"),
 						mcpToolSelectionEpoch: 0,
+						mcpToolSelectionMessageIndex: 4,
 						attachedMcpToolNames: ["mcp--catalog--b"],
 					},
 				],

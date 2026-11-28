@@ -49,7 +49,7 @@ function getTaskPersistenceAccess(task: Task): TaskPersistenceAccess {
 	return task as unknown as TaskPersistenceAccess
 }
 
-function requireLastMetadata(): { attachedMcpToolNames?: string[] } {
+function requireLastMetadata(): { attachedMcpToolNames?: string[]; mcpToolSelectionMessageIndex?: number } {
 	const call = mockTaskMetadata.mock.calls.at(-1)
 	if (!call) throw new Error("Expected a saved history item")
 	return call[0]
@@ -349,6 +349,28 @@ describe("Task persistence", () => {
 				rank.mockRestore()
 			},
 		)
+
+		it("restores and saves the ranked message cursor", async () => {
+			const rank = vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue([])
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: {
+					...legacyHistory(),
+					attachedMcpToolNames: ["mcp--github--issues"],
+					mcpToolSelectionMessageIndex: 0,
+				},
+				startTask: false,
+			})
+			const message: ApiMessage = { role: "user", content: "<user_message>find tickets</user_message>" }
+			task.apiConversationHistory = [message]
+			await task.initializeAttachedMcpTools([...scope, { ...scope[0], toolName: "search" }], limits(1))
+			expect(rank).not.toHaveBeenCalled()
+			task.apiConversationHistory.push({ ...message })
+			await task.initializeAttachedMcpTools([...scope, { ...scope[0], toolName: "search" }], limits(1))
+			expect(rank).toHaveBeenCalledTimes(1)
+			expect(requireLastMetadata().mcpToolSelectionMessageIndex).toBe(1)
+		})
 
 		it("checks a waiting caller's scope after an earlier selection completes", async () => {
 			const gate = createDeferred<string[]>()

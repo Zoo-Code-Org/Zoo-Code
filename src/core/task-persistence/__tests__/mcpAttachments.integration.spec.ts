@@ -22,6 +22,7 @@ describe("MCP attachment history round trip", () => {
 					globalStoragePath: directory,
 					attachedMcpToolNames: selection.initialized ? [...selection.names] : undefined,
 					mcpToolSelectionEpoch: selection.epoch,
+					mcpToolSelectionMessageIndex: selection.lastRankedMessage,
 				})
 			const old = (await snapshot()).historyItem
 			await store.initialize()
@@ -48,6 +49,52 @@ describe("MCP attachment history round trip", () => {
 		} finally {
 			store.dispose()
 			peer.dispose()
+			restored.dispose()
+			await fs.rm(directory, { recursive: true, force: true })
+		}
+	})
+
+	it.each([1, 7])("keeps the ranked cursor through disk reload with window %s", async (searchTurns) => {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-cursor-"))
+		const store = new TaskHistoryStore(directory)
+		const restored = new TaskHistoryStore(directory)
+		try {
+			const { historyItem } = await taskMetadata({
+				taskId: "cursor",
+				taskNumber: 1,
+				messages: [],
+				workspace: directory,
+				globalStoragePath: directory,
+				attachedMcpToolNames: ["mcp--catalog--initial"],
+				mcpToolSelectionEpoch: 1,
+				mcpToolSelectionMessageIndex: 0,
+			})
+			await store.initialize()
+			await store.upsert(historyItem)
+			await restored.initialize()
+			const saved = restored.get(historyItem.id)
+			expect(saved?.mcpToolSelectionMessageIndex).toBe(0)
+			const rank = vi.fn(async () => ["mcp--catalog--new"])
+			const selection = new McpToolSelection(
+				saved?.attachedMcpToolNames,
+				rank,
+				saved?.mcpToolSelectionEpoch,
+				saved?.mcpToolSelectionMessageIndex,
+			)
+			const scope = ["initial", "new"].map((toolName) => ({ serverName: "catalog", toolName, description: "" }))
+			const message = { role: "user" as const, content: "<user_message>search</user_message>" }
+			await selection.initialize(scope, { initialK: 1, searchTurns }, "search", [message], async () => {})
+			expect(rank).not.toHaveBeenCalled()
+			await selection.initialize(
+				scope,
+				{ initialK: 1, searchTurns },
+				"search",
+				[message, message],
+				async () => {},
+			)
+			expect(rank).toHaveBeenCalledTimes(searchTurns === 1 ? 0 : 1)
+		} finally {
+			store.dispose()
 			restored.dispose()
 			await fs.rm(directory, { recursive: true, force: true })
 		}

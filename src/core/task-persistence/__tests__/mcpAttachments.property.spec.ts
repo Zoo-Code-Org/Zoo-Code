@@ -30,10 +30,16 @@ it("keeps only current generation names through every order of reset and delayed
 		tokensOut: 0,
 		totalCost: 0,
 		attachedMcpToolNames: ["mcp--catalog--old"],
+		mcpToolSelectionMessageIndex: 4,
 	}
 	const snapshots: HistoryItem[] = [
-		{ ...base, mcpToolSelectionEpoch: 1, attachedMcpToolNames: undefined },
-		{ ...base, mcpToolSelectionEpoch: 1, attachedMcpToolNames: ["mcp--catalog--new"] },
+		{ ...base, mcpToolSelectionEpoch: 1, mcpToolSelectionMessageIndex: -1, attachedMcpToolNames: undefined },
+		{
+			...base,
+			mcpToolSelectionEpoch: 1,
+			mcpToolSelectionMessageIndex: 0,
+			attachedMcpToolNames: ["mcp--catalog--new"],
+		},
 		{ ...base, attachedMcpToolNames: ["mcp--catalog--stale"] },
 	]
 	for (const first of snapshots)
@@ -41,17 +47,23 @@ it("keeps only current generation names through every order of reset and delayed
 			for (const third of snapshots) {
 				let disk = base
 				let epoch = 0
+				let cursor = 4
 				let names = new Set(base.attachedMcpToolNames)
 				for (const snapshot of [first, second, third]) {
 					const nextEpoch = snapshot.mcpToolSelectionEpoch ?? 0
 					if (nextEpoch > epoch) {
 						epoch = nextEpoch
 						names = new Set()
+						cursor = -1
 					}
-					if (nextEpoch === epoch) for (const name of snapshot.attachedMcpToolNames ?? []) names.add(name)
+					if (nextEpoch === epoch) {
+						cursor = Math.max(cursor, snapshot.mcpToolSelectionMessageIndex ?? -1)
+						for (const name of snapshot.attachedMcpToolNames ?? []) names.add(name)
+					}
 					// Each host can retain the original cache after another host commits.
 					disk = mergeHistoryDelta(disk, snapshot, computeHistoryDelta(base, snapshot))
 					expect(disk.mcpToolSelectionEpoch ?? 0).toBe(epoch)
+					expect(disk.mcpToolSelectionMessageIndex ?? -1).toBe(cursor)
 					expect(new Set(disk.attachedMcpToolNames)).toEqual(names)
 				}
 			}
