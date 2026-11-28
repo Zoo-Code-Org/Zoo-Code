@@ -7241,20 +7241,24 @@ describe("ClineProvider", () => {
 				new ContextProxy(mockContext),
 				new WebviewFocusTracker(),
 			)
-			// The profile is new: hasConfig confirms absence even though getProfile
-			// reports it through an untyped wrapper error.
+			// The profile is new: hasConfig confirms its absence before the save. The read-back after
+			// the save must succeed: a rejecting getProfile would delete the record in the read-back
+			// failure handler, and the injected mode-write failure below - the failure this test is
+			// about - would never be reached.
 			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(false)
-			vi.spyOn(provider.providerSettingsManager, "getProfile").mockRejectedValue(
-				new Error("Config with name 'new-profile' not found"),
-			)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				id: "new-id",
+				name: "new-profile",
+				apiProvider: providerIdentifiers.openai,
+			})
 			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("new-id")
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ name: "new-profile", id: "new-id", apiProvider: providerIdentifiers.openai },
 			])
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
-			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockRejectedValue(
-				new Error("mode write failed"),
-			)
+			const setModeConfigSpy = vi
+				.spyOn(provider.providerSettingsManager, "setModeConfig")
+				.mockRejectedValue(new Error("mode write failed"))
 			vi.spyOn(provider.providerSettingsManager, "getCurrentProfileName").mockResolvedValue("old-profile")
 			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
 				name: "old-profile",
@@ -7269,8 +7273,10 @@ describe("ClineProvider", () => {
 				provider.upsertProviderProfile("new-profile", { apiProvider: providerIdentifiers.openai }, true),
 			).resolves.toBeUndefined()
 
-			// Compensation must delete the record the mutation created, not skip the
-			// restore because the lookup threw an untyped not-found.
+			// Activation compensation, not the read-back handler, must delete the record this create
+			// wrote: the first mapping call paired the mode with the id the save returned, and the
+			// injected rejection is what triggered this compensation, so both are asserted.
+			expect(setModeConfigSpy.mock.calls[0]?.[1]).toBe("new-id")
 			expect(deleteConfigSpy).toHaveBeenCalledWith("new-profile")
 			await provider.dispose()
 		})
@@ -9398,6 +9404,69 @@ describe("ClineProvider", () => {
 				.catch(() => undefined) // what happens after the configuration is written is not under test
 
 			expect(setValues).toHaveBeenCalledWith({ mode: "code" })
+		})
+
+		it("drops a mode whose payload definition the mode schema rejects", async () => {
+			const setValues = vi.spyOn(provider.contextProxy, "setValues").mockResolvedValue(undefined)
+			const log = vi.spyOn(provider, "log").mockImplementation(() => {})
+			// @ts-ignore - Replace customModesManager with a test double (no registered custom modes).
+			provider.customModesManager = {
+				getCustomModes: vi.fn().mockResolvedValue([]),
+				updateCustomMode: vi.fn().mockResolvedValue(undefined),
+				dispose: vi.fn(),
+			}
+			// The file-level modes mock accepts every slug; narrow it to the list it is handed, as the
+			// real lookup does, so the payload's own definition is what makes a slug known.
+			const modesModule = vi.mocked(await import("../../../shared/modes"))
+			const originalMode = modesModule.getModeBySlug("code")
+			modesModule.getModeBySlug.mockImplementation(((slug: string, modes?: { slug: string }[]) =>
+				(modes ?? []).find((mode) => mode.slug === slug)) as typeof modesModule.getModeBySlug)
+			// The definition lacks roleDefinition, so modeConfigSchema refuses it and the registration
+			// in createTask would throw. Accepting the slug anyway would leave this view selecting a
+			// mode nothing ever registers, and its tasks would carry that mode into their history.
+			const invalid = { slug: "new-mode", name: "New Mode", groups: ["read"] as const }
+			const valid = { ...invalid, roleDefinition: "You are a new mode" }
+			try {
+				await provider.setValues(hand({ mode: "new-mode", customModes: [invalid] }))
+				expect(log).toHaveBeenCalledWith(expect.stringContaining('Ignoring invalid mode "new-mode"'))
+				expect(setValues.mock.calls[0]?.[0]).not.toHaveProperty("mode")
+				// The same payload with a definition the schema accepts keeps its mode: the rejection is
+				// the definition, not the slug.
+				await provider.setValues(hand({ mode: "new-mode", customModes: [valid] }))
+				expect(setValues.mock.calls[1]?.[0]).toHaveProperty("mode", "new-mode")
+			} finally {
+				modesModule.getModeBySlug.mockReturnValue(originalMode)
+			}
+		})
+
+		it("applies an explicit task configuration ahead of this view's pinned overlay", async () => {
+			// A pinned profile seeds a view-local apiConfiguration overlay. A createTask configuration
+			// that carries flat provider settings writes the shared store only, so an overlay left in
+			// place would mask it: getState(), and the Task built from it, would serve the pinned
+			// profile instead of the configuration the caller supplied.
+			provider["viewLocalState"].apiConfiguration = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "claude-pin",
+			}
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const taskSpy = vi.mocked(Task)
+			taskSpy.mockClear()
+			await provider
+				.createTask(
+					"hello",
+					undefined,
+					undefined,
+					{ startTask: false },
+					hand({ apiProvider: providerIdentifiers.openrouter, openRouterModelId: "supplied-model" }),
+				)
+				.catch(() => undefined)
+			expect(provider["viewLocalState"].apiConfiguration).toBeUndefined()
+			expect(taskSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+				apiConfiguration: expect.objectContaining({
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "supplied-model",
+				}),
+			})
 		})
 
 		it("drops a caller-supplied viewStates map so another view's selection survives the write", async () => {

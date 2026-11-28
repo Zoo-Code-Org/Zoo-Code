@@ -27,6 +27,7 @@ import {
 
 import {
 	PROVIDER_SETTINGS_KEYS,
+	modeConfigSchema,
 	type TaskProviderLike,
 	type TaskProviderEvents,
 	type GlobalState,
@@ -5743,10 +5744,15 @@ export class ClineProvider
 			// An unknown or non-string mode (e.g. from an API payload) must not be persisted:
 			// a new Task would read it from getState() and persist it into task history.
 			// A createTask configuration supplies the definition of a brand-new mode together with its
-			// slug, and createTask registers those definitions only after this method returns, at rows
-			// 6463-6471 of this file. The payload's own definitions therefore count as known here:
-			// validating against the manager alone drops the slug now and re-accepts it seconds later.
-			const payloadCustomModes = Array.isArray(sanitizedValues.customModes) ? sanitizedValues.customModes : []
+			// slug, and createTask registers those definitions only after this method returns. The
+			// payload's own definitions therefore count as known here - validating against the manager
+			// alone drops the slug now and re-accepts it seconds later - but only the ones that pass
+			// modeConfigSchema: updateCustomMode rejects a definition the schema refuses, so accepting
+			// such a slug would persist a selected mode whose definition never registers, and its
+			// tasks would carry a mode nothing knows.
+			const payloadCustomModes = Array.isArray(sanitizedValues.customModes)
+				? sanitizedValues.customModes.filter((candidate) => modeConfigSchema.safeParse(candidate).success)
+				: []
 			const knownModes = [...(await this.customModesManager.getCustomModes()), ...payloadCustomModes]
 			if (typeof sanitizedValues.mode !== "string" || !getModeBySlug(sanitizedValues.mode, knownModes)) {
 				this.log(`[ClineProvider#setValues] Ignoring invalid mode "${String(sanitizedValues.mode)}"`)
@@ -6480,6 +6486,21 @@ export class ClineProvider
 	): Promise<Task> {
 		if (configuration) {
 			await this.setValues(configuration)
+
+			// A flat provider payload reaches the shared store only: _updateViewLocalStateFromMutation
+			// deliberately does not merge PROVIDER_SETTINGS_KEYS into this view's apiConfiguration
+			// overlay. A view that pinned a profile would keep serving that profile's settings, so
+			// getState() and the new Task would receive the overlay instead of the configuration the
+			// caller supplied. Drop this view's overlay - and only this view's - so an explicit
+			// configuration wins. When the payload names a profile, setProviderProfile below pins and
+			// seeds the overlay from the stored record, so it has to run after this.
+			if (
+				!configuration.currentApiConfigName &&
+				this.viewLocalState.apiConfiguration &&
+				PROVIDER_SETTINGS_KEYS.some((key) => configuration[key] !== undefined)
+			) {
+				await this._saveViewLocalStateFromMutation({ apiConfiguration: undefined })
+			}
 
 			if (configuration.allowedCommands) {
 				await vscode.workspace
