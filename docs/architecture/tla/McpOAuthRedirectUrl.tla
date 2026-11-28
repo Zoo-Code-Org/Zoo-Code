@@ -11,17 +11,16 @@
 \* A listener that dies between the
 \* URL store and the open is out of scope; the next flow stores a fresh URL.
 \* A strict server that rejects a changed port is out of scope (issue follow-up).
-\* Result: fixed holds in 14 states. NoOverride fails at 9 states, NoEnsure at 10,
-\* and LostCachedClient at 2. The cached listener-bind regression passes in TypeScript.
-\* Expect: fixed holds. Each missing redirect guard or cache assignment must fail.
-\* Cost: one agent; reused the redirect model and added one cache-failure action.
+\* Expect: fixed holds. Each missing redirect guard must fail.
+\* Result: fixed holds. NoOverride and NoEnsure fail.
+\* The second PR #2762 review (#51) removed a cached-registration invariant that was always true.
+\* A TypeScript regression covers the cached listener-bind failure.
+\* Cost: one agent; reused the redirect model.
 \* Review ratchet: PR #2762 supplied findings #13, #36, #39, #43 and #44, added 5.
 \* Property test: src/services/mcp/__tests__/mcp-oauth-flow.property.spec.ts.
 
 CONSTANTS FixRedirectUri   \* TRUE when redirectToAuthorization overrides redirect_uri
 CONSTANTS EnsureListener   \* TRUE when redirectToAuthorization starts the listener first
-CONSTANTS PreserveCachedClient
-VARIABLES cachedClientInfo, bindingFailure
 
 VARIABLES listenerPort   \* port of the active callback listener; 0 when none
 VARIABLES sdkUrlPort     \* redirect_uri port the SDK wrote into the URL
@@ -30,11 +29,9 @@ VARIABLES urlStored      \* redirectToAuthorization stored the URL for openBrows
 VARIABLES opened         \* the URL was opened for the user
 VARIABLES badOpen        \* latch: an open used a stale or zero port
 
-vars == <<listenerPort, sdkUrlPort, finalUrlPort, urlStored, opened, badOpen, cachedClientInfo, bindingFailure>>
+vars == <<listenerPort, sdkUrlPort, finalUrlPort, urlStored, opened, badOpen>>
 
 Init ==
-    /\ cachedClientInfo = FALSE
-    /\ bindingFailure = FALSE
     /\ listenerPort = 0
     /\ sdkUrlPort = 0
     /\ finalUrlPort = 0
@@ -44,19 +41,16 @@ Init ==
 
 \* Both cached registration and fresh DCR can start the listener.
 RegisterClient ==
-    /\ UNCHANGED <<cachedClientInfo, bindingFailure>>
     /\ listenerPort' = 1
     /\ UNCHANGED <<sdkUrlPort, finalUrlPort, urlStored, opened, badOpen>>
 
 \* The SDK builds the URL from provider.redirectUrl before the listener starts.
 SdkBuildsUrl ==
-    /\ UNCHANGED <<cachedClientInfo, bindingFailure>>
     /\ sdkUrlPort' = listenerPort
     /\ UNCHANGED <<listenerPort, finalUrlPort, urlStored, opened, badOpen>>
 
 \* redirectToAuthorization: ensure the listener owns a real port, then set redirect_uri.
 Redirect ==
-    /\ UNCHANGED <<cachedClientInfo, bindingFailure>>
     /\ listenerPort' = IF EnsureListener /\ listenerPort = 0 THEN 1 ELSE listenerPort
     /\ finalUrlPort' = IF FixRedirectUri THEN listenerPort' ELSE sdkUrlPort
     /\ urlStored' = TRUE
@@ -65,21 +59,12 @@ Redirect ==
 \* The user confirmed the toast and the stored URL is opened. A stale or zero
 \* port at open time is a bad open.
 OpenBrowser ==
-    /\ UNCHANGED <<cachedClientInfo, bindingFailure>>
     /\ urlStored
     /\ opened' = TRUE
     /\ badOpen' = (badOpen \/ finalUrlPort # listenerPort \/ finalUrlPort = 0)
     /\ UNCHANGED <<listenerPort, sdkUrlPort, finalUrlPort, urlStored>>
 
-CachedBindFailure ==
-    /\ cachedClientInfo' = PreserveCachedClient
-    /\ bindingFailure' = TRUE
-    /\ UNCHANGED <<listenerPort, sdkUrlPort, finalUrlPort, urlStored, opened, badOpen>>
-
-CachedRegistrationRetained == bindingFailure => cachedClientInfo
-
 Next ==
-    \/ CachedBindFailure
     \/ RegisterClient
     \/ SdkBuildsUrl
     \/ Redirect

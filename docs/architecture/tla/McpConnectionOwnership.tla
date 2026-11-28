@@ -19,14 +19,17 @@ EXTENDS Naturals
 \* Runtime sabotage: removing recovery fails the cancel and timeout cases. A later delete still wins.
 \* Gap: the model does not describe SDK resource cleanup or browser behavior.
 \* Simplification: McpHub.stopOAuthReconnect performs StopReconnect as one synchronous operation.
-\* Source: an abort callback supplies the owner, revision, validated config, and reason.
-\* Sink: cleanup starts, and a cancel or timeout retains the error row before any await.
+\* Source: a cancel cleanup on the flow supplies the server name, source, revision, and config.
+\* Sink: cleanup starts, and a cancel retains the error row before any await.
 \* Expect: existing RecoveryVisible and ReplacementRetained still hold. No new defect is expected.
 \* Cost: one agent; function extraction with no extra model state or dependencies.
 \* Simplification result: fixed holds in 28 states and all four failure variants still fail.
 \* Null result: all 17 HTTP cases pass after extraction. No new runtime defect was found.
 \* Runtime sabotage: removing the extracted recovery step fails cancel and timeout cases.
-CONSTANTS DetachBeforeClose, CheckClosing, PreserveReplacement, GuardSetup, KeepStoppedRow
+\* The second PR #2762 review (#21, #52) removed the timeout reconnect path and the unused CheckClosing.
+\* Simplification: stopOAuthReconnect runs only for a cancel, as a flow cleanup. Model unchanged.
+\* Gap: the rediscovery reconnect has no flow. The integration spec covers its removal check.
+CONSTANTS DetachBeforeClose, PreserveReplacement, GuardSetup, KeepStoppedRow
 \* registered = 3 is a disconnected row with an error and an enabled retry action.
 VARIABLES registered, closing, staleAccess, replacementLost, permit, setup, latePublish, recoveryRequired
 vars == <<registered, closing, staleAccess, replacementLost, permit, setup, latePublish, recoveryRequired>>
@@ -40,7 +43,7 @@ BeginClose ==
     /\ registered' = IF DetachBeforeClose THEN 0 ELSE registered
     /\ UNCHANGED <<permit, setup, latePublish, recoveryRequired, staleAccess, replacementLost>>
 ContinueOld ==
-    /\ staleAccess' = (staleAccess \/ (registered = 1 /\ closing = 1 /\ ~CheckClosing))
+    /\ staleAccess' = (staleAccess \/ (registered = 1 /\ closing = 1))
     /\ UNCHANGED <<registered, closing, replacementLost, permit, setup, latePublish, recoveryRequired>>
 PublishReplacement ==
     /\ closing = 1 /\ registered # 2
@@ -60,7 +63,7 @@ PublishSetup ==
     /\ setup' = FALSE
     /\ latePublish' = (~permit /\ ~GuardSetup)
     /\ UNCHANGED <<registered, closing, staleAccess, replacementLost, permit, recoveryRequired>>
-\* Cancel or a callback timeout stops reconnect, but retains an error row.
+\* A cancellation stops reconnect, but retains an error row. The timer cannot fire during a reconnect.
 StopReconnect ==
     /\ registered = 2
     /\ registered' = IF KeepStoppedRow THEN 3 ELSE 0

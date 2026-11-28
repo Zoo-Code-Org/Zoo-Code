@@ -2946,14 +2946,7 @@ describe("McpHub", () => {
 			vsc.window.showInformationMessage.mockResolvedValueOnce(t("mcp:oauth.flow.authenticateButton") as any)
 			vi.spyOn(mcpHub as any, "_completeOAuthFlow").mockResolvedValue(undefined)
 
-			await (mcpHub as any)._initiateOAuthFlow(
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			await (mcpHub as any)._initiateOAuthFlow(serverName, source, config, mockAuthProvider, mockConnection)
 
 			expect(vsc.window.withProgress).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -2984,7 +2977,6 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 
@@ -3012,14 +3004,7 @@ describe("McpHub", () => {
 				return vi.fn()
 			})
 
-			await (mcpHub as any)._initiateOAuthFlow(
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			await (mcpHub as any)._initiateOAuthFlow(serverName, source, config, mockAuthProvider, mockConnection)
 
 			expect(mockAuthProvider.close).toHaveBeenCalled()
 			expect((mcpHub as any).deleteConnection).toHaveBeenCalledWith(serverName, source, expect.any(McpOAuthFlow))
@@ -3031,14 +3016,7 @@ describe("McpHub", () => {
 				expires_at: Date.now() + 10 * 60 * 1000,
 			})
 
-			await (mcpHub as any)._initiateOAuthFlow(
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			await (mcpHub as any)._initiateOAuthFlow(serverName, source, config, mockAuthProvider, mockConnection)
 
 			expect(vsc.window.withProgress).not.toHaveBeenCalled()
 			expect(mockAuthProvider.close).toHaveBeenCalled()
@@ -3068,7 +3046,6 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 
@@ -3085,13 +3062,8 @@ describe("McpHub", () => {
 		})
 
 		it("should handle a token that is already cancelled at listener registration time", async () => {
-			// Regression: VS Code's CancellationToken.onCancellationRequested() fires the
-			// callback synchronously inside the registration call when the token is already
-			// cancelled. If cleanup() captures `const cancellationDisposable = onCancellationRequested(...)`
-			// from outer scope, the callback runs while that binding is still in the temporal
-			// dead zone and accessing it throws ReferenceError. cleanup() must therefore
-			// receive the disposable as a parameter and the cancellation callback must invoke
-			// cleanup() without it.
+			// Regression: VS Code can run the cancellation callback during registration.
+			// The flow must end and keep no registry entry.
 			vsc.window.withProgress.mockImplementationOnce((_options: any, task: any) => {
 				const progress = { report: vi.fn() }
 				const cancellationToken = {
@@ -3107,25 +3079,14 @@ describe("McpHub", () => {
 			})
 
 			await expect(
-				(mcpHub as any)._initiateOAuthFlow(
-					serverName,
-					source,
-					config,
-					mockAuthProvider,
-					mockTransport,
-					mockConnection,
-				),
+				(mcpHub as any)._initiateOAuthFlow(serverName, source, config, mockAuthProvider, mockConnection),
 			).resolves.toBe("cancelled")
 
 			expect(mockConnection.server.status).toBe("disconnected")
 			expect((mcpHub as any).appendErrorMessage).toHaveBeenCalled()
 			expect(mockAuthProvider.close).toHaveBeenCalled()
 
-			// A listener returned after synchronous cancellation must be disposed immediately.
-			// If the registration happens AFTER the callback is installed, the entry
-			// is added after disposal and remains orphaned in the map. Registering the
-			// watcher BEFORE installing the callback ensures cleanup() finds and
-			// deletes it cleanly.
+			// The ended flow leaves no registry entry.
 			expect((mcpHub as any).oauthFlows.has(mockConnection)).toBe(false)
 		})
 
@@ -3140,7 +3101,6 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 
@@ -3168,14 +3128,7 @@ describe("McpHub", () => {
 						code = resolve
 					}),
 			)
-			const result = mcpHub["_initiateOAuthFlow"](
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			const result = mcpHub["_initiateOAuthFlow"](serverName, source, config, mockAuthProvider, mockConnection)
 			try {
 				await vi.advanceTimersByTimeAsync(OAUTH_FLOW_TIMEOUT_MS - 1000)
 				approve(t("mcp:oauth.flow.authenticateButton"))
@@ -3207,14 +3160,13 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 
 			await vi.advanceTimersByTimeAsync(OAUTH_FLOW_TIMEOUT_MS)
 			await flowPromise
 
-			// cleanup(cancellationDisposable) inside the timeout handler must dispose the listener
+			// The timeout must dispose the cancellation listener.
 			expect(mockDispose).toHaveBeenCalled()
 		})
 
@@ -3229,14 +3181,7 @@ describe("McpHub", () => {
 
 			const completeOAuthSpy = vi.spyOn(mcpHub as any, "_completeOAuthFlow")
 
-			await (mcpHub as any)._initiateOAuthFlow(
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			await (mcpHub as any)._initiateOAuthFlow(serverName, source, config, mockAuthProvider, mockConnection)
 
 			expect(completeOAuthSpy).not.toHaveBeenCalled()
 			expect(mockAuthProvider.close).toHaveBeenCalled()
@@ -3249,14 +3194,7 @@ describe("McpHub", () => {
 			vi.spyOn(mcpHub as any, "_completeOAuthFlow").mockRejectedValue(new Error("network failure"))
 
 			await expect(
-				(mcpHub as any)._initiateOAuthFlow(
-					serverName,
-					source,
-					config,
-					mockAuthProvider,
-					mockTransport,
-					mockConnection,
-				),
+				(mcpHub as any)._initiateOAuthFlow(serverName, source, config, mockAuthProvider, mockConnection),
 			).resolves.toBe("failed")
 		})
 
@@ -3265,14 +3203,7 @@ describe("McpHub", () => {
 			// The provider reports a callback listener failure, such as a timeout before the user authenticated.
 			mockAuthProvider.waitForAuthCode.mockRejectedValueOnce(new Error("Callback timeout"))
 
-			await mcpHub["_initiateOAuthFlow"](
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			await mcpHub["_initiateOAuthFlow"](serverName, source, config, mockAuthProvider, mockConnection)
 
 			expect(mockAuthProvider.openBrowser).toHaveBeenCalledTimes(1)
 			expect(mockAuthProvider.exchangeCodeForTokens).not.toHaveBeenCalled()
@@ -3316,13 +3247,12 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 
 			// Let the flow advance: getOAuthData resolves, withProgress runs,
 			// showInformationMessage resolves (Authenticate clicked), getOAuthData
-			// re-checked (null), cleanup() called, _completeOAuthFlow entered,
+			// re-checked (null), _completeOAuthFlow entered,
 			// openBrowser() called, then waitForAuthCode blocks.
 			await new Promise((r) => setTimeout(r, 0))
 
@@ -3352,7 +3282,6 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 			mcpHub["isDisposed"] = true
@@ -3386,7 +3315,6 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 
@@ -3416,7 +3344,6 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 
@@ -3425,7 +3352,7 @@ describe("McpHub", () => {
 			await flowPromise
 
 			// Should NOT have tried to reconnect — the watcher fired but no valid token exists
-			expect((mcpHub as any).connectToServer).not.toHaveBeenCalledWith(serverName, expect.anything(), source)
+			expect((mcpHub as any).connectToServer).not.toHaveBeenCalled()
 		})
 
 		it("should reconnect when cross-window token is written while getOAuthData is in-flight", async () => {
@@ -3454,7 +3381,6 @@ describe("McpHub", () => {
 				source,
 				config,
 				mockAuthProvider,
-				mockTransport,
 				mockConnection,
 			)
 
@@ -3468,28 +3394,58 @@ describe("McpHub", () => {
 			expect(vsc.window.withProgress).not.toHaveBeenCalled()
 		})
 
+		it("reads the token again when it changes during a read that returns an expired token", async () => {
+			mockSecretStorage.getOAuthData
+				.mockResolvedValueOnce({ expires_at: 0 })
+				.mockResolvedValue({ expires_at: Date.now() + 10 * 60 * 1000 })
+			mockSecretStorage.onDidChange.mockImplementationOnce((_url: string, changed: () => void) => {
+				changed()
+				return vi.fn()
+			})
+
+			await mcpHub["_initiateOAuthFlow"](serverName, source, config, mockAuthProvider, mockConnection)
+
+			expect(mcpHub["connectToServer"]).toHaveBeenCalled()
+			expect(vsc.window.withProgress).not.toHaveBeenCalled()
+		})
+
+		it("ignores a token read error that arrives after another owner claimed the flow", async () => {
+			vi.useFakeTimers()
+			vsc.window.showInformationMessage.mockImplementation(() => new Promise(() => {}))
+			let changed = () => {}
+			mockSecretStorage.onDidChange.mockImplementation((_url: string, listener: () => void) => {
+				changed = listener
+				return vi.fn()
+			})
+			const pending = mcpHub["_initiateOAuthFlow"](serverName, source, config, mockAuthProvider, mockConnection)
+			await vi.advanceTimersByTimeAsync(0)
+			const flow = mcpHub["oauthFlows"].get(mockConnection)
+			if (!flow) throw new Error("Missing flow")
+			let fail = (_error: Error) => {}
+			mockSecretStorage.getOAuthData.mockImplementationOnce(
+				() =>
+					new Promise((_resolve, reject) => {
+						fail = reject
+					}),
+			)
+			changed()
+			flow.claim()
+			fail(new Error("storage unavailable"))
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(flow.phase).toBe("authenticating")
+			flow.finish("removed")
+			await pending
+		})
+
 		it("joins repeated OAuth requests on the same connection", async () => {
 			vi.useFakeTimers()
 			vsc.window.showInformationMessage.mockImplementation(() => new Promise(() => {}))
-			const first = mcpHub["_initiateOAuthFlow"](
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			const first = mcpHub["_initiateOAuthFlow"](serverName, source, config, mockAuthProvider, mockConnection)
 			await vi.advanceTimersByTimeAsync(0)
 			const flow = mcpHub["oauthFlows"].get(mockConnection)
 			const subscriptions = mockSecretStorage.onDidChange.mock.calls.length
-			const second = mcpHub["_initiateOAuthFlow"](
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			const second = mcpHub["_initiateOAuthFlow"](serverName, source, config, mockAuthProvider, mockConnection)
 			await vi.advanceTimersByTimeAsync(0)
 			expect(mcpHub["oauthFlows"].get(mockConnection)).toBe(flow)
 			expect(mockSecretStorage.onDidChange).toHaveBeenCalledTimes(subscriptions)
@@ -3508,25 +3464,11 @@ describe("McpHub", () => {
 					}),
 			)
 			vsc.window.showInformationMessage.mockImplementation(() => new Promise(() => {}))
-			const first = mcpHub["_initiateOAuthFlow"](
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				mockConnection,
-			)
+			const first = mcpHub["_initiateOAuthFlow"](serverName, source, config, mockAuthProvider, mockConnection)
 			await vi.advanceTimersByTimeAsync(0)
 			const replacement = { ...mockConnection, server: { ...mockConnection.server } }
 			vi.mocked(mcpHub["findConnection"]).mockReturnValue(replacement)
-			const second = mcpHub["_initiateOAuthFlow"](
-				serverName,
-				source,
-				config,
-				mockAuthProvider,
-				mockTransport,
-				replacement,
-			)
+			const second = mcpHub["_initiateOAuthFlow"](serverName, source, config, mockAuthProvider, replacement)
 			await vi.advanceTimersByTimeAsync(0)
 			const currentFlow = mcpHub["oauthFlows"].get(replacement)
 			resolveFirstToast(t("mcp:oauth.flow.authenticateButton"))
@@ -3549,7 +3491,6 @@ describe("McpHub", () => {
 					source: "global" | "project",
 					config: unknown,
 					authProvider: unknown,
-					transport: unknown,
 					connection: unknown,
 				) => Promise<void>
 				appendErrorMessage: Mock & ((connection: unknown, message: string) => void)
@@ -3557,15 +3498,7 @@ describe("McpHub", () => {
 			}
 			const closeMock = vi.fn().mockResolvedValue(undefined)
 			mockAuthProvider.close = closeMock
-			hub.connectToServer.mockImplementation(async () => {
-				mcpHub.connections = [
-					{
-						...mockConnection,
-						server: { ...mockConnection.server, status: "disconnected", error: "reconnect failed" },
-					},
-				]
-				throw new Error("reconnect failed")
-			})
+			hub.connectToServer.mockRejectedValue(new Error("reconnect failed"))
 			// Two subscriptions happen: the cross-window pre-read watcher in
 			// _initiateOAuthFlow stays silent; the flow watcher delivers valid tokens.
 			let subscriptions = 0
@@ -3580,11 +3513,10 @@ describe("McpHub", () => {
 			})
 
 			// Must resolve through the catch path instead of staying pending forever.
-			await hub._initiateOAuthFlow(serverName, source, config, mockAuthProvider, {}, mockConnection)
+			await hub._initiateOAuthFlow(serverName, source, config, mockAuthProvider, mockConnection)
 
-			expect(mcpHub.connections[0]?.server.status).toBe("disconnected")
-			expect(mcpHub.connections[0]?.server.error).toBe("reconnect failed")
-			expect(hub.appendErrorMessage).not.toHaveBeenCalledWith(mockConnection, "reconnect failed")
+			// The integration spec checks the error row on a real hub.
+			expect(hub.connectToServer).toHaveBeenCalled()
 			expect(closeMock).toHaveBeenCalled()
 			expect(hub.oauthFlows.size).toBe(0)
 		})
@@ -3601,27 +3533,17 @@ describe("McpHub", () => {
 					source: "global" | "project",
 					config: unknown,
 					authProvider: unknown,
-					transport: unknown,
 					connection: unknown,
 				) => Promise<void>
 				appendErrorMessage: Mock & ((connection: unknown, message: string) => void)
 				connectToServer: Mock & ((...args: unknown[]) => Promise<void>)
 			}
-			hub.connectToServer.mockImplementation(async () => {
-				mcpHub.connections = [
-					{
-						...mockConnection,
-						server: { ...mockConnection.server, status: "disconnected", error: "fast reconnect failed" },
-					},
-				]
-				throw new Error("fast reconnect failed")
-			})
+			hub.connectToServer.mockRejectedValue(new Error("fast reconnect failed"))
 
-			await hub._initiateOAuthFlow(serverName, source, config, mockAuthProvider, {}, mockConnection)
+			await hub._initiateOAuthFlow(serverName, source, config, mockAuthProvider, mockConnection)
 
-			expect(mcpHub.connections[0]?.server.status).toBe("disconnected")
-			expect(mcpHub.connections[0]?.server.error).toBe("fast reconnect failed")
-			expect(hub.appendErrorMessage).not.toHaveBeenCalledWith(mockConnection, "fast reconnect failed")
+			// The integration spec checks the error row on a real hub.
+			expect(hub.connectToServer).toHaveBeenCalled()
 			expect(hub.oauthFlows.size).toBe(0)
 		})
 
@@ -3893,7 +3815,6 @@ describe("McpHub", () => {
 						"global",
 						hub["validateServerConfig"](JSON.parse(connection.server.config), serverName),
 						connection.authProvider,
-						connection.transport as StreamableHTTPClientTransport,
 						connection,
 					)
 				}
@@ -3902,6 +3823,55 @@ describe("McpHub", () => {
 				expect(hub.connections[0]?.server.error).toBe(
 					t("mcp:oauth.flow.retriesExhausted", { name: serverName }),
 				)
+			} finally {
+				await hub.dispose()
+			}
+		})
+
+		// Invariant: McpOAuthRetry.Fresh. Only rejections since the last successful tool call count.
+		it("restores the rejected-token budget after a successful tool call", async () => {
+			const { connectCount } = await setupRejectingServer(0)
+			const hub = await createHubWithSavedToken()
+			try {
+				for (let attempt = 0; attempt <= OAUTH_TOKEN_RETRY_MAX_ATTEMPTS; attempt++) {
+					const connection = hub.connections.find((entry) => entry.server.name === serverName)
+					if (!connection || connection.type !== "connected" || !connection.authProvider)
+						throw new Error("Missing connection")
+					connection.server.status = "connecting"
+					await hub["_initiateOAuthFlow"](
+						serverName,
+						"global",
+						hub["validateServerConfig"](JSON.parse(connection.server.config), serverName),
+						connection.authProvider,
+						connection,
+					)
+					await hub.callTool(serverName, "tool", {}, "global")
+				}
+				expect(connectCount()).toBe(2 + OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
+				expect(hub.connections[0]?.server.status).toBe("connected")
+			} finally {
+				await hub.dispose()
+			}
+		})
+
+		it("starts a new retry budget for a changed access token", async () => {
+			await setupRejectingServer(0)
+			const hub = await createHubWithSavedToken()
+			try {
+				hub["oauthTokenRetries"].set(`${serverName}:global`, { tokenKey: "another token", count: 99 })
+				const connection = hub.connections[0]
+				if (!connection || connection.type !== "connected" || !connection.authProvider)
+					throw new Error("Missing connection")
+				connection.server.status = "connecting"
+				await hub["_initiateOAuthFlow"](
+					serverName,
+					"global",
+					hub["validateServerConfig"](JSON.parse(connection.server.config), serverName),
+					connection.authProvider,
+					connection,
+				)
+				expect(hub["oauthTokenRetries"].get(`${serverName}:global`)?.count).toBe(1)
+				expect(hub.connections[0]?.server.status).toBe("connected")
 			} finally {
 				await hub.dispose()
 			}
@@ -3977,6 +3947,10 @@ describe("McpHub", () => {
 					hub as unknown as { notifyWebviewOfServerChanges: () => Promise<void> },
 					"notifyWebviewOfServerChanges",
 				)
+				const postedTools: unknown[] = []
+				notifySpy.mockImplementation(async () => {
+					postedTools.push(structuredClone(conn()?.server.tools))
+				})
 				const ready = hub.waitUntilReady()
 				const conn = () => {
 					const found = hub.connections.find((c) => c.server.name === serverName)
@@ -3993,11 +3967,8 @@ describe("McpHub", () => {
 				// When the lists arrive, the panel updates again with their results.
 				resolveTools!({ tools: [{ name: "slow-tool" }] })
 				await ready
-				// The early connected update plus at least one post-list update.
-				await vi.waitFor(() => expect(notifySpy.mock.calls.length).toBeGreaterThanOrEqual(2))
-				expect(conn()?.server.tools).toEqual([
-					{ name: "slow-tool", alwaysAllow: false, enabledForPrompt: true },
-				])
+				const tools = [{ name: "slow-tool", alwaysAllow: false, enabledForPrompt: true }]
+				await vi.waitFor(() => expect(postedTools.at(-1)).toEqual(tools))
 			} finally {
 				await hub.dispose()
 			}

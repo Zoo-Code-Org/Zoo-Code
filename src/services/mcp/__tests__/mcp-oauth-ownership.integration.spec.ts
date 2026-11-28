@@ -8,6 +8,7 @@ import type { ClineProvider } from "../../../core/webview/ClineProvider"
 import type { SecretStorageService, StoredMcpOAuthData } from "../SecretStorageService"
 import { t } from "../../../i18n"
 import { McpHub } from "../McpHub"
+import { McpOAuthClientProvider } from "../McpOAuthClientProvider"
 
 vi.mock("vscode", () => ({
 	workspace: {
@@ -38,6 +39,214 @@ function deferred() {
 	return { promise, resolve }
 }
 
+type Row = { name: string; status: string; error?: string; disabled?: boolean }
+
+type HarnessOptions = {
+	/** Holds or fails an authorized JSON-RPC request. A number is the HTTP status to send. */
+	onRequest?: (method: string, token: string) => Promise<number | void>
+	onToken?: () => Promise<void>
+	onBrowser?: () => Promise<void>
+	onDiscovery?: () => Promise<void>
+	/** The HTTP status for the SSE GET request. The default is 405. */
+	getStatus?: number
+	savedToken?: string
+	/** Configures no client ID and marks the URL as a known non-OAuth server. */
+	knownNonOAuth?: boolean
+	testMode?: boolean
+}
+
+/** Starts a real hub, provider, SDK, callback listener, and local HTTP server. */
+async function startHarness(options: HarnessOptions = {}) {
+	const directory = await mkdtemp(join(tmpdir(), "mcp-ownership-"))
+	const requests: Array<{ method: string; token: string }> = []
+	let base = ""
+	const send = (response: ServerResponse, data: unknown, status = 200) => {
+		response.writeHead(status, { "Content-Type": "application/json" })
+		response.end(JSON.stringify(data))
+	}
+	const server = createServer((request, response) => {
+		void (async () => {
+			if (request.url?.includes("oauth-protected-resource")) {
+				send(response, { resource: `${base}/mcp`, authorization_servers: [base] })
+			} else if (request.url?.includes(".well-known")) {
+				await options.onDiscovery?.()
+				send(response, {
+					issuer: base,
+					authorization_endpoint: `${base}/authorize`,
+					token_endpoint: `${base}/token`,
+					registration_endpoint: `${base}/register`,
+					response_types_supported: ["code"],
+					grant_types_supported: ["authorization_code"],
+					code_challenge_methods_supported: ["S256"],
+					token_endpoint_auth_methods_supported: ["none"],
+				})
+			} else if (request.url === "/register") {
+				let body = ""
+				for await (const chunk of request) body += String(chunk)
+				send(response, { ...(JSON.parse(body) as object), client_id: "static-client" }, 201)
+			} else if (request.url === "/token") {
+				requests.push({ method: "token", token: "" })
+				await options.onToken?.()
+				send(response, { access_token: "accepted", token_type: "Bearer", expires_in: 3600 })
+			} else if (request.method === "DELETE") {
+				response.writeHead(200).end()
+			} else if (request.method === "GET") {
+				requests.push({ method: "GET", token: request.headers.authorization?.replace("Bearer ", "") ?? "" })
+				response.writeHead(options.getStatus ?? 405).end()
+			} else {
+				let body = ""
+				for await (const chunk of request) body += String(chunk)
+				const message = JSON.parse(body) as { id?: number; method: string }
+				const token = request.headers.authorization?.replace("Bearer ", "") ?? ""
+				requests.push({ method: message.method, token })
+				const status = token ? await options.onRequest?.(message.method, token) : undefined
+				if (status || (token !== "accepted" && token !== options.savedToken)) {
+					response.setHeader(
+						"WWW-Authenticate",
+						`Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`,
+					)
+					send(response, { error: "rejected" }, status || 401)
+				} else if (message.id === undefined) {
+					response.writeHead(202).end()
+				} else {
+					const result =
+						message.method === "initialize"
+							? {
+									protocolVersion: "2025-03-26",
+									capabilities: { tools: {}, resources: {} },
+									serverInfo: { name: "local", version: "1" },
+								}
+							: message.method === "tools/call"
+								? { content: [] }
+								: { tools: [], resources: [], resourceTemplates: [] }
+					send(response, { jsonrpc: "2.0", id: message.id, result })
+				}
+			}
+		})().catch((error: unknown) => {
+			send(response, { error: String(error) }, 500)
+		})
+	})
+	await new Promise<void>((resolve) => {
+		server.listen(0, "127.0.0.1", resolve)
+	})
+	const address = server.address()
+	if (!address || typeof address === "string") throw new Error("Missing server address")
+	base = `http://127.0.0.1:${address.port}`
+	const url = `${base}/mcp`
+	const oauth = options.knownNonOAuth ? undefined : { clientId: "static-client" }
+	if (options.knownNonOAuth) McpOAuthClientProvider.markNonOAuth(url)
+	const config = { type: "streamable-http", url, oauth }
+	await writeFile(join(directory, "mcp_settings.json"), JSON.stringify({ mcpServers: { local: config } }))
+	const values = new Map<string, StoredMcpOAuthData>()
+	if (options.savedToken) {
+		values.set(url, {
+			tokens: { access_token: options.savedToken, token_type: "Bearer" },
+			expires_at: Date.now() + 3_600_000,
+			issuer: base,
+			client_info: { client_id: "static-client", redirect_uris: [] },
+		})
+	}
+	const listeners = new Set<() => void>()
+	// The store double supplies only the OAuth storage API used by the real provider.
+	const storage = {
+		hasOAuthData: vi.fn(async (key: string) => values.has(key)),
+		getOAuthData: async (key: string) => values.get(key),
+		saveOAuthData: async (key: string, data: StoredMcpOAuthData) => {
+			values.set(key, data)
+			for (const listener of listeners) listener()
+		},
+		deleteOAuthData: async (key: string) => {
+			values.delete(key)
+		},
+		onDidChange: (_url: string, listener: () => void) => {
+			listeners.add(listener)
+			return () => {
+				listeners.delete(listener)
+			}
+		},
+	}
+	const panelRows: Row[][] = []
+	// The extension double supplies settings, panel updates, and the extension version.
+	const provider = {
+		ensureSettingsDirectoryExists: async () => directory,
+		postMessageToWebview: vi.fn((message: { type: string; mcpServers?: Row[] }) => {
+			if (message.type === "mcpServers" && message.mcpServers) panelRows.push(structuredClone(message.mcpServers))
+		}),
+		getState: async () => ({ mcpEnabled: true }),
+		context: { extension: { packageJSON: { version: "1" } } },
+	} as unknown as ClineProvider
+	vi.mocked(vscode.env.openExternal).mockReset()
+	vi.mocked(vscode.env.openExternal).mockImplementation(async (uri) => {
+		await options.onBrowser?.()
+		const authorization = new URL(uri.toString())
+		const callback = new URL(authorization.searchParams.get("redirect_uri")!)
+		callback.searchParams.set("code", "authorization-code")
+		callback.searchParams.set("state", authorization.searchParams.get("state")!)
+		await fetch(callback)
+		return true
+	})
+	const previous = process.env.MCP_OAUTH_TEST_MODE
+	// Test mode skips the notification UI but keeps the full OAuth and HTTP flow.
+	if (options.testMode === false) delete process.env.MCP_OAUTH_TEST_MODE
+	else process.env.MCP_OAUTH_TEST_MODE = "true"
+	const cancellationListeners = new Set<() => void>()
+	const cancellationToken = {
+		isCancellationRequested: false,
+		onCancellationRequested: (listener: () => void) => {
+			cancellationListeners.add(listener)
+			return {
+				dispose: () => {
+					cancellationListeners.delete(listener)
+				},
+			}
+		},
+	}
+	const progress = vi.fn((_options: unknown, task: (progress: unknown, token: unknown) => unknown) =>
+		task({ report: vi.fn() }, cancellationToken),
+	)
+	Object.assign(vscode.window, { withProgress: progress })
+	const hub = new McpHub(provider, storage as unknown as SecretStorageService)
+	const completions: Promise<boolean>[] = []
+	const complete = hub["_completeOAuthFlow"].bind(hub)
+	hub["_completeOAuthFlow"] = (...args) => {
+		const completion = complete(...args)
+		completions.push(completion)
+		return completion
+	}
+	return {
+		hub,
+		url,
+		values,
+		storage,
+		panelRows,
+		requests,
+		count: (method: string) => requests.filter((request) => request.method === method).length,
+		cancel: () => {
+			cancellationToken.isCancellationRequested = true
+			for (const listener of cancellationListeners) listener()
+		},
+		resetCancellation: () => {
+			cancellationToken.isCancellationRequested = false
+		},
+		/** Waits for every flow, including a flow whose listener an external action removed. */
+		settle: async () => {
+			await vi.waitFor(() => expect(hub["oauthFlows"].size).toBe(0), { timeout: 5000 })
+			await Promise.all(progress.mock.results.map((result) => result.value))
+			await Promise.all(completions)
+		},
+		close: async () => {
+			await hub.dispose()
+			if (previous === undefined) delete process.env.MCP_OAUTH_TEST_MODE
+			else process.env.MCP_OAUTH_TEST_MODE = previous
+			server.closeAllConnections()
+			await new Promise<void>((resolve) => {
+				server.close(() => resolve())
+			})
+			await rm(directory, { recursive: true, force: true })
+		},
+	}
+}
+
 // Invariant: McpOAuthFlowEnd.NoStaleWrite. The hub, OAuth provider, SDK, and callback listener are real.
 describe("OAuth ownership through the HTTP boundary", () => {
 	beforeEach(() => nock.enableNetConnect(/^(127\.0\.0\.1|localhost)(:|$)/))
@@ -50,197 +259,51 @@ describe("OAuth ownership through the HTTP boundary", () => {
 				"disable",
 				"dispose",
 				"cancel",
-				...(phase === "reconnect" ? ["timeout", "cancel-delete"] : []),
+				...(phase === "reconnect" ? ["cancel-delete"] : []),
 			].map((action) => ({ phase, action })),
 		),
 	)(
 		"$action during $phase does not restore a removed or disabled server",
 		async ({ phase, action }) => {
-			const directory = await mkdtemp(join(tmpdir(), "mcp-ownership-"))
 			const entered = deferred()
 			const release = deferred()
-			let initializeRequests = 0
-			let base = ""
-			const send = (response: ServerResponse, data: unknown, status = 200) => {
-				response.writeHead(status, { "Content-Type": "application/json" })
-				response.end(JSON.stringify(data))
+			const hold = async () => {
+				entered.resolve()
+				await release.promise
 			}
-			const server = createServer((request, response) => {
-				void (async () => {
-					if (request.url?.includes("oauth-protected-resource")) {
-						send(response, { resource: `${base}/mcp`, authorization_servers: [base] })
-					} else if (request.url?.includes(".well-known")) {
-						send(response, {
-							issuer: base,
-							authorization_endpoint: `${base}/authorize`,
-							token_endpoint: `${base}/token`,
-							response_types_supported: ["code"],
-							grant_types_supported: ["authorization_code"],
-							code_challenge_methods_supported: ["S256"],
-							token_endpoint_auth_methods_supported: ["none"],
-						})
-					} else if (request.url === "/token") {
-						if (phase === "exchange") {
-							entered.resolve()
-							await release.promise
-						}
-						send(response, { access_token: "accepted", token_type: "Bearer", expires_in: 3600 })
-					} else if (request.method === "DELETE") {
-						response.writeHead(200).end()
-					} else if (request.method === "GET") {
-						response.writeHead(405).end()
-					} else {
-						let body = ""
-						for await (const chunk of request) body += String(chunk)
-						const message = JSON.parse(body) as { id?: number; method: string }
-						if (message.method === "initialize") initializeRequests++
-						if (request.headers.authorization !== "Bearer accepted") {
-							response.setHeader(
-								"WWW-Authenticate",
-								`Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`,
-							)
-							send(response, { error: "unauthorized" }, 401)
-						} else if (message.id === undefined) {
-							response.writeHead(202).end()
-						} else {
-							if (phase === "reconnect" && message.method === "initialize") {
-								entered.resolve()
-								await release.promise
-							}
-							const result =
-								message.method === "initialize"
-									? {
-											protocolVersion: "2025-03-26",
-											capabilities: { tools: {}, resources: {} },
-											serverInfo: { name: "local", version: "1" },
-										}
-									: { tools: [], resources: [], resourceTemplates: [] }
-							send(response, { jsonrpc: "2.0", id: message.id, result })
-						}
-					}
-				})().catch((error: unknown) => {
-					send(response, { error: String(error) }, 500)
-				})
+			const harness = await startHarness({
+				onBrowser: phase === "browser" ? hold : undefined,
+				onToken: phase === "exchange" ? hold : undefined,
+				onRequest: async (method, token) => {
+					if (phase === "reconnect" && method === "initialize" && token === "accepted") await hold()
+				},
 			})
-			await new Promise<void>((resolve) => {
-				server.listen(0, "127.0.0.1", resolve)
-			})
-			const address = server.address()
-			if (!address || typeof address === "string") throw new Error("Missing server address")
-			base = `http://127.0.0.1:${address.port}`
-			const config = { type: "streamable-http", url: `${base}/mcp`, oauth: { clientId: "static-client" } }
-			await writeFile(join(directory, "mcp_settings.json"), JSON.stringify({ mcpServers: { local: config } }))
-			const values = new Map<string, StoredMcpOAuthData>()
-			const listeners = new Set<() => void>()
-			// The store double supplies only the OAuth storage API used by the real provider.
-			const storage = {
-				hasOAuthData: async (url: string) => values.has(url),
-				getOAuthData: async (url: string) => values.get(url),
-				saveOAuthData: async (url: string, data: StoredMcpOAuthData) => {
-					values.set(url, data)
-					for (const listener of listeners) listener()
-				},
-				deleteOAuthData: async (url: string) => {
-					values.delete(url)
-				},
-				onDidChange: (_url: string, listener: () => void) => {
-					listeners.add(listener)
-					return () => {
-						listeners.delete(listener)
-					}
-				},
-			} as unknown as SecretStorageService
-			const panelRows: Array<Array<{ name: string; status: string; error?: string }>> = []
-			// The extension double supplies settings, panel updates, and the extension version.
-			const provider = {
-				ensureSettingsDirectoryExists: async () => directory,
-				postMessageToWebview: vi.fn(
-					(message: {
-						type: string
-						mcpServers?: Array<{ name: string; status: string; error?: string }>
-					}) => {
-						if (message.type === "mcpServers" && message.mcpServers)
-							panelRows.push(structuredClone(message.mcpServers))
-					},
-				),
-				getState: async () => ({ mcpEnabled: true }),
-				context: { extension: { packageJSON: { version: "1" } } },
-			} as unknown as ClineProvider
-			vi.mocked(vscode.env.openExternal).mockImplementation(async (uri) => {
-				if (phase === "browser") {
-					entered.resolve()
-					await release.promise
-				}
-				const url = new URL(uri.toString())
-				const callback = new URL(url.searchParams.get("redirect_uri")!)
-				callback.searchParams.set("code", "authorization-code")
-				callback.searchParams.set("state", url.searchParams.get("state")!)
-				await fetch(callback)
-				return true
-			})
-			const previous = process.env.MCP_OAUTH_TEST_MODE
-			process.env.MCP_OAUTH_TEST_MODE = "true"
-			// Test mode skips the notification UI but keeps the full OAuth and HTTP flow.
-			const cancellationListeners = new Set<() => void>()
-			const cancellationToken = {
-				isCancellationRequested: false,
-				onCancellationRequested: (listener: () => void) => {
-					cancellationListeners.add(listener)
-					return {
-						dispose: () => {
-							cancellationListeners.delete(listener)
-						},
-					}
-				},
-			}
-			const progress = vi.fn((_options: unknown, task: (progress: unknown, token: unknown) => unknown) =>
-				task({ report: vi.fn() }, cancellationToken),
-			)
-			Object.assign(vscode.window, { withProgress: progress })
-			const hub = new McpHub(provider, storage)
-			const completions: Promise<boolean>[] = []
-			const complete = hub["_completeOAuthFlow"].bind(hub)
-			hub["_completeOAuthFlow"] = (...args) => {
-				const completion = complete(...args)
-				completions.push(completion)
-				return completion
-			}
+			const { hub, panelRows } = harness
 			try {
 				await hub.waitUntilReady()
 				await entered.promise
-				const before = initializeRequests
+				const before = harness.count("initialize")
 				if (action === "delete") await hub.deleteConnection("local", "global")
 				if (action === "disable") await hub.toggleServerDisabled("local", true, "global")
 				if (action === "dispose") await hub.dispose()
-				if (action === "cancel" || action === "cancel-delete") {
-					cancellationToken.isCancellationRequested = true
-					for (const listener of cancellationListeners) listener()
-				}
+				if (action === "cancel" || action === "cancel-delete") harness.cancel()
 				if (action === "cancel-delete") await hub.deleteConnection("local", "global")
-				if (action === "timeout") {
-					const flow = [...hub["oauthFlows"].values()][0]
-					if (!flow) throw new Error("Missing reconnect flow")
-					flow.finish("timed-out")
-				}
 				release.resolve()
-				await vi.waitFor(() => expect(hub["oauthFlows"].size).toBe(0))
-				// The flow can finish after its watcher was removed by the external action.
-				await Promise.all(progress.mock.results.map((result) => result.value))
-				await Promise.all(completions)
+				await harness.settle()
+				// A late code exchange must not save a token for a flow that ended.
+				if (phase === "exchange" && action !== "accept") expect(harness.values.size).toBe(0)
 				if (action === "accept") {
 					expect(hub.connections[0]?.server.status).toBe("connected")
-					if (phase === "reconnect") expect(initializeRequests).toBe(before)
-					else expect(initializeRequests).toBeGreaterThan(before)
+					if (phase === "reconnect") expect(harness.count("initialize")).toBe(before)
+					else expect(harness.count("initialize")).toBeGreaterThan(before)
 				} else {
-					expect(initializeRequests).toBe(before)
+					expect(harness.count("initialize")).toBe(before)
 					if (action === "disable") expect(hub.connections[0]?.server.disabled).toBe(true)
-					else if (action === "cancel" || action === "timeout") {
+					else if (action === "cancel") {
 						expect(hub.connections).toHaveLength(1)
 						expect(hub.connections[0]?.server.status).toBe("disconnected")
 						expect(hub.connections[0]?.server.disabled).not.toBe(true)
-						expect(hub.connections[0]?.server.error).toBe(
-							t(action === "cancel" ? "mcp:oauth.flow.cancelled" : "mcp:oauth.flow.timedOut"),
-						)
+						expect(hub.connections[0]?.server.error).toBe(t("mcp:oauth.flow.cancelled"))
 						await vi.waitFor(() =>
 							expect(panelRows.at(-1)?.[0]).toMatchObject({
 								name: "local",
@@ -249,7 +312,7 @@ describe("OAuth ownership through the HTTP boundary", () => {
 							}),
 						)
 						if (phase === "reconnect") {
-							cancellationToken.isCancellationRequested = false
+							harness.resetCancellation()
 							await hub.restartConnection("local", "global")
 							await vi.waitFor(() => expect(hub.connections[0]?.server.status).toBe("connected"))
 						}
@@ -257,16 +320,302 @@ describe("OAuth ownership through the HTTP boundary", () => {
 				}
 			} finally {
 				release.resolve()
-				await hub.dispose()
-				if (previous === undefined) delete process.env.MCP_OAUTH_TEST_MODE
-				else process.env.MCP_OAUTH_TEST_MODE = previous
-				server.closeAllConnections()
-				await new Promise<void>((resolve) => {
-					server.close(() => resolve())
-				})
-				await rm(directory, { recursive: true, force: true })
+				await harness.close()
 			}
 		},
 		15000,
 	)
+
+	// Invariant: McpServerToggle.DisabledStays. The flag blocks continuations while the write is pending.
+	it.each(["disable", "delete"])(
+		"%s while the disable write is pending does not reconnect",
+		async (action) => {
+			const entered = deferred()
+			const release = deferred()
+			const exchange = deferred()
+			const held = deferred()
+			const harness = await startHarness({
+				onToken: async () => {
+					entered.resolve()
+					await release.promise
+				},
+			})
+			const { hub } = harness
+			const write = hub["updateServerConfig"].bind(hub)
+			hub["updateServerConfig"] = async (...args) => {
+				held.resolve()
+				await exchange.promise
+				await write(...args)
+			}
+			try {
+				await entered.promise
+				const before = harness.count("initialize")
+				const toggle = hub.toggleServerDisabled("local", true, "global")
+				await held.promise
+				if (action === "delete") await hub.deleteConnection("local", "global")
+				release.resolve()
+				await harness.settle()
+				expect(harness.count("initialize")).toBe(before)
+				exchange.resolve()
+				await toggle
+				expect(harness.count("initialize")).toBe(before)
+				expect(hub.connections).toHaveLength(action === "delete" ? 0 : 1)
+			} finally {
+				release.resolve()
+				exchange.resolve()
+				await harness.close()
+			}
+		},
+		15000,
+	)
+
+	it("runs discovery again when a server that skipped discovery requires OAuth", async () => {
+		const harness = await startHarness({ knownNonOAuth: true })
+		const reconnect = vi.spyOn(
+			harness.hub as unknown as { reconnectOAuthConnection: () => Promise<boolean> },
+			"reconnectOAuthConnection",
+		)
+		try {
+			await harness.hub.waitUntilReady()
+			// The first reconnect has no flow. It is the rediscovery step.
+			expect(reconnect.mock.calls[0]).toHaveLength(2)
+		} finally {
+			await harness.close()
+		}
+	}, 15000)
+
+	// The rediscovery reconnect has no flow, so only the removal revision can stop it.
+	it("does not reconnect a server that is deleted during the rediscovery cleanup", async () => {
+		const harness = await startHarness({ knownNonOAuth: true })
+		const { hub } = harness
+		const reconnect = hub["reconnectOAuthConnection"].bind(hub)
+		const removals: Promise<void>[] = []
+		hub["reconnectOAuthConnection"] = (connection, config, flow) => {
+			const close = connection.transport.close.bind(connection.transport)
+			if (!flow) {
+				connection.transport.close = async () => {
+					connection.transport.close = close
+					// A user delete is a later event, so it arrives while the cleanup is pending.
+					await Promise.resolve()
+					removals.push(hub.deleteConnection("local", "global"))
+					await close()
+				}
+			}
+			return reconnect(connection, config, flow)
+		}
+		try {
+			await hub.waitUntilReady()
+			expect(removals).toHaveLength(1)
+			expect(hub.connections).toHaveLength(0)
+			// Only the first connect sends a request.
+			expect(harness.count("initialize")).toBe(1)
+		} finally {
+			await harness.close()
+		}
+	}, 15000)
+
+	it("keeps the new row connected when the replaced transport closes late", async () => {
+		const harness = await startHarness({ savedToken: "stale" })
+		const { hub } = harness
+		try {
+			await hub.waitUntilReady()
+			const old = hub.connections[0]
+			if (old?.type !== "connected") throw new Error("Missing connection")
+			const onclose = old.transport.onclose
+			await hub.restartConnection("local", "global")
+			await harness.settle()
+			await vi.waitFor(() => expect(hub.connections[0]?.server.status).toBe("connected"))
+			const posts = harness.panelRows.length
+			onclose?.()
+			expect(hub.connections[0]?.server.status).toBe("connected")
+			expect(harness.panelRows).toHaveLength(posts)
+		} finally {
+			await harness.close()
+		}
+	}, 15000)
+
+	// Invariant: McpOAuthRefreshToken.NoLeak. The real SDK cannot refresh, so a 401 cannot start a loop.
+	it("does not refresh or loop when the SSE request returns HTTP 401", async () => {
+		const harness = await startHarness({ savedToken: "stale", getStatus: 401 })
+		try {
+			harness.values.get(harness.url)!.tokens.refresh_token = "secret"
+			await harness.hub.restartConnection("local", "global")
+			await new Promise((resolve) => setTimeout(resolve, 500))
+			expect(harness.count("token")).toBe(0)
+			expect(harness.count("GET")).toBeLessThanOrEqual(3)
+		} finally {
+			await harness.close()
+		}
+	}, 15000)
+
+	// Invariant: McpOAuthFlowEnd.NoStaleWrite. A tool call is retried only after an accepted sign-in.
+	it.each(["accept", "cancel", "delete", "disable", "abort"])(
+		"%s during the sign-in that a rejected tool call starts",
+		async (action) => {
+			const entered = deferred()
+			const release = deferred()
+			let rejectTool = false
+			let browsers = 0
+			const harness = await startHarness({
+				onBrowser: async () => {
+					if (++browsers === 1) return
+					entered.resolve()
+					await release.promise
+				},
+				onRequest: async (method) => {
+					if (method !== "tools/call" || !rejectTool) return
+					rejectTool = false
+					harness.values.delete(harness.url)
+					return 401
+				},
+			})
+			const { hub } = harness
+			try {
+				await hub.waitUntilReady()
+				await harness.settle()
+				await vi.waitFor(() => expect(hub.connections[0]?.server.status).toBe("connected"))
+				rejectTool = true
+				let aborted = false
+				const call = hub
+					.callTool("local", "tool", {}, "global", () => aborted)
+					.then(
+						() => "resolved",
+						() => "rejected",
+					)
+				await entered.promise
+				if (action === "cancel") harness.cancel()
+				if (action === "delete") await hub.deleteConnection("local", "global")
+				if (action === "disable") await hub.toggleServerDisabled("local", true, "global")
+				aborted = action === "abort"
+				release.resolve()
+
+				expect(await call).toBe(action === "accept" ? "resolved" : "rejected")
+				expect(harness.count("tools/call")).toBe(action === "accept" ? 2 : 1)
+				await harness.settle()
+			} finally {
+				release.resolve()
+				await harness.close()
+			}
+		},
+		15000,
+	)
+
+	// A server that is still in setup has no row. A removal must stop that attempt too.
+	it.each([
+		["deleted", (hub: McpHub) => hub.deleteConnection("local", "global")],
+		["removed from the settings", (hub: McpHub) => hub.updateServerConnections({}, "global")],
+	])(
+		"does not connect a server that is %s during setup",
+		async (_label, remove) => {
+			const entered = deferred()
+			const release = deferred()
+			const harness = await startHarness({
+				onDiscovery: async () => {
+					entered.resolve()
+					await release.promise
+				},
+			})
+			try {
+				await entered.promise
+				await remove(harness.hub)
+				release.resolve()
+				await harness.hub.waitUntilReady()
+				await harness.settle()
+				expect(harness.hub.connections).toHaveLength(0)
+				expect(harness.count("initialize")).toBe(0)
+			} finally {
+				release.resolve()
+				await harness.close()
+			}
+		},
+		15000,
+	)
+
+	// Invariants: McpOAuthPanelSettle.Settled, PanelMatches, and RowKept.
+	it.each(["after the new row", "before the new row"])(
+		"posts a disconnected row when the reconnect fails %s",
+		async (point) => {
+			let fail = () => {}
+			const harness = await startHarness({
+				onToken: async () => fail(),
+				onRequest: async (method, token) =>
+					point === "after the new row" && method === "initialize" && token === "accepted" ? 500 : undefined,
+			})
+			if (point === "before the new row") {
+				fail = () => harness.storage.hasOAuthData.mockRejectedValueOnce(new Error("storage unavailable"))
+			}
+			try {
+				await harness.hub.waitUntilReady()
+				await harness.settle()
+				expect(harness.hub.connections).toHaveLength(1)
+				expect(harness.hub.connections[0]?.server.status).toBe("disconnected")
+				expect(harness.hub.connections[0]?.server.error).toBeTruthy()
+				await vi.waitFor(() =>
+					expect(harness.panelRows.at(-1)?.[0]).toMatchObject({ name: "local", status: "disconnected" }),
+				)
+			} finally {
+				await harness.close()
+			}
+		},
+		15000,
+	)
+
+	it("keeps the sign-in successful when a panel update fails", async () => {
+		const harness = await startHarness()
+		const { hub } = harness
+		const notify = hub["notifyWebviewOfServerChanges"].bind(hub)
+		let rejected = 0
+		hub["notifyWebviewOfServerChanges"] = async () => {
+			// Fail each update that follows the token exchange.
+			if (harness.count("token")) {
+				rejected++
+				throw new Error("panel closed")
+			}
+			await notify()
+		}
+		try {
+			await hub.waitUntilReady()
+			await harness.settle()
+			expect(rejected).toBeGreaterThan(0)
+			expect(hub.connections[0]?.server.status).toBe("connected")
+			await expect(Promise.all([hub.callTool("local", "tool", {}, "global")])).resolves.toHaveLength(1)
+		} finally {
+			await harness.close()
+		}
+	}, 15000)
+
+	// Invariant: McpOAuthPanelSettle.Settled. A second 401 must not join a flow that has no more work.
+	it("does not stay connecting when a second 401 arrives while the retry limit error is posted", async () => {
+		const harness = await startHarness({ savedToken: "stale", onRequest: async () => 401 })
+		const { hub } = harness
+		const notify = hub["notifyWebviewOfServerChanges"].bind(hub)
+		const joined: Promise<unknown>[] = []
+		hub["notifyWebviewOfServerChanges"] = async () => {
+			// A second 401 is a later event, so it arrives while the panel update is pending.
+			await Promise.resolve()
+			const connection = hub.connections[0]
+			if (!joined.length && connection?.type === "connected" && connection.server.error) {
+				connection.server.status = "connecting"
+				joined.push(
+					hub["_initiateOAuthFlow"](
+						"local",
+						"global",
+						JSON.parse(connection.server.config),
+						connection.authProvider!,
+						connection,
+					),
+				)
+			}
+			await notify()
+		}
+		try {
+			await hub.waitUntilReady()
+			await vi.waitFor(() => expect(joined).toHaveLength(1), { timeout: 12000 })
+			await Promise.all(joined)
+			await harness.settle()
+			expect(hub.connections[0]?.server.status).toBe("disconnected")
+		} finally {
+			await harness.close()
+		}
+	}, 30000)
 })

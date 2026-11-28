@@ -17,6 +17,7 @@ EXTENDS Naturals
 \* (PanelShowsConnected). No additional failure was found.
 \* Cost: one agent; header correction only.
 \* Review ratchet: PR #2762 supplied finding #44, added 1.
+\* The second PR #2762 review supplied finding #49: the 401 guard now matches onerror, added 1.
 \* Property test: src/services/mcp/__tests__/mcp-oauth-flow.property.spec.ts.
 
 \* Review ratchet: PR #2762 follow-ups B and C. Added 2, covered 0, gap 0.
@@ -71,7 +72,7 @@ StreamConnect ==
 HttpError ==
     \E sameTransport \in BOOLEAN, unauthorized \in BOOLEAN :
         LET allowed == (sameTransport \/ ~GuardTransport)
-            reauth == unauthorized /\ streamStatus = "connected"
+            reauth == unauthorized /\ streamStatus # "connecting"
             generic == ~unauthorized /\ (streamStatus # "connecting" \/ ~GuardConnecting)
         IN /\ streamStatus' = IF ~allowed THEN streamStatus
                                ELSE IF reauth THEN "connecting"
