@@ -15,6 +15,9 @@
 import os from "os"
 import path from "path"
 import * as vscode from "vscode"
+import type { LegacyReadFileParams } from "@roo-code/types"
+import type { Stats } from "node:fs"
+
 import type { ToolUse } from "../../../shared/tools"
 import type { Task, ToolExecutionContext } from "../../task/Task"
 import { isBinaryFile } from "isbinaryfile"

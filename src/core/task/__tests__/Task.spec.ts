@@ -1591,7 +1591,7 @@ describe("Cline", () => {
 			expect(task.observationRegistry.get("/workspace/b.ts")).toBeUndefined()
 			// Closing is what makes a later observation refuse, so it is asserted rather than
 			// left to the test name: clearing the map alone would look identical from here.
-			expect(task.observationRegistry.isClosed).toBe(true)
+			expect(task.observationRegistry.closed).toBe(true)
 		})
 
 		it("refuses an observation recorded after the task was disposed", async () => {
@@ -1611,7 +1611,7 @@ describe("Cline", () => {
 
 			expect(task.observationRegistry.get("/workspace/late.ts")).toBeUndefined()
 			expect(task.observationRegistry.size).toBe(0)
-			expect(task.observationRegistry.isClosed).toBe(true)
+			expect(task.observationRegistry.closed).toBe(true)
 		})
 	})
 

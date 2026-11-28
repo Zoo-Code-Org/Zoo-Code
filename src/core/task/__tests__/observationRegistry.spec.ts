@@ -142,7 +142,7 @@ describe("close() - disposal is terminal", () => {
 		registry.close()
 
 		expect(registry.size).toBe(0)
-		expect(registry.isClosed).toBe(true)
+		expect(registry.closed).toBe(true)
 
 		// A read that was in flight when the task was disposed must not repopulate it.
 		registry.observe("/workspace/late.ts", "v-late")
