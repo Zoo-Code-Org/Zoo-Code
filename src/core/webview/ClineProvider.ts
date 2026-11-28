@@ -835,11 +835,13 @@ export class ClineProvider
 			? this.context.globalState.get<GlobalState["viewStates"]>("viewStates")
 			: this.contextProxy.getValue("viewStates")
 
+		// A view id such as "constructor" must read as an absent entry, not as an inherited Object
+		// function: consumers index this map by view id, so both branches return a prototype-less map.
 		if (!viewStates || typeof viewStates !== "object" || Array.isArray(viewStates)) {
-			return {}
+			return Object.create(null) as Record<string, PersistedViewState>
 		}
 
-		return { ...viewStates }
+		return Object.assign(Object.create(null) as Record<string, PersistedViewState>, viewStates)
 	}
 
 	/**
