@@ -424,19 +424,24 @@ describe("McpOAuthClientProvider", () => {
 			mockFetch.mockResolvedValueOnce({
 				ok: false,
 				status: 400,
-				text: () => Promise.resolve("invalid_grant"),
+				text: () => Promise.resolve('{"error":"invalid_grant"}'),
 			})
 			const secretStorage = createMockSecretStorage()
 			await secretStorage.saveOAuthData("https://example.com/mcp", {
 				tokens: { access_token: "expired", refresh_token: "dead-refresh", token_type: "Bearer" },
 				expires_at: Date.now() - 1000,
 				issuer: "https://auth.example.com",
+				client_info: { client_id: "registered", redirect_uris: [] },
 			})
 			mockCallbackListeners(1)
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", secretStorage)
 
 			// The failed refresh clears the stale data; the next sign-in is a full flow.
 			expect(await provider.tokens()).toBeUndefined()
+			expect(mockFetch).toHaveBeenLastCalledWith(
+				expect.stringContaining("/token"),
+				expect.objectContaining({ body: expect.stringContaining("grant_type=refresh_token") }),
+			)
 			expect(secretStorage.deleteOAuthData).toHaveBeenCalled()
 
 			const url = sdkAuthorizationUrl()
@@ -648,7 +653,8 @@ describe("McpOAuthClientProvider", () => {
 			})
 
 			const result = await provider.tokens()
-			expect(result).toEqual({ ...refreshedTokens, refresh_token: "valid-refresh" })
+			// Invariant: McpOAuthRefreshToken.NoLeak. The SDK never receives the refresh token.
+			expect(result).toEqual(refreshedTokens)
 			expect(mockFetch).toHaveBeenCalledWith(
 				expect.stringContaining("/token"),
 				expect.objectContaining({
@@ -688,7 +694,8 @@ describe("McpOAuthClientProvider", () => {
 
 			const result = await provider.tokens()
 
-			expect(result?.refresh_token).toBe("new-refresh")
+			expect(result?.access_token).toBe("new-access")
+			expect(result).not.toHaveProperty("refresh_token")
 			expect((await secretStorage.getOAuthData("https://example.com/mcp"))?.tokens.refresh_token).toBe(
 				"new-refresh",
 			)
@@ -879,6 +886,71 @@ describe("McpOAuthClientProvider", () => {
 			expect(await secretStorage.getOAuthData(serverUrl, clientId)).toBeUndefined()
 		})
 
+		it("does not give the SDK the refresh token of a current access token", async () => {
+			setupCallbackServerMock()
+			const secretStorage = createMockSecretStorage()
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", secretStorage)
+			await provider.saveTokens({
+				access_token: "current",
+				refresh_token: "secret",
+				token_type: "Bearer",
+				expires_in: 3600,
+			})
+
+			expect(await provider.tokens()).toEqual({ access_token: "current", token_type: "Bearer", expires_in: 3600 })
+			expect((await secretStorage.getOAuthData("https://example.com/mcp"))?.tokens.refresh_token).toBe("secret")
+			await provider.close()
+		})
+
+		// Invariant: McpOAuthRefreshToken.NoLostCredential.
+		it.each([
+			["discovery is not available", true, undefined],
+			["the token endpoint returns HTTP 500", false, { ok: false, status: 500, text: async () => "unavailable" }],
+			["the network fails", false, new Error("offline")],
+		])("keeps the stored data when %s", async (_label, skipDiscovery, outcome) => {
+			setupCallbackServerMock()
+			const secretStorage = createMockSecretStorage()
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", secretStorage, undefined, {
+				skipDiscovery,
+			})
+			await secretStorage.saveOAuthData("https://example.com/mcp", {
+				tokens: { access_token: "expired", refresh_token: "usable", token_type: "Bearer" },
+				expires_at: Date.now() - 1000,
+				issuer: "https://auth.example.com",
+				client_info: { client_id: "registered", redirect_uris: [] },
+			})
+			if (outcome instanceof Error) mockFetch.mockRejectedValueOnce(outcome)
+			else if (outcome) mockFetch.mockResolvedValueOnce(outcome)
+
+			expect(await provider.tokens()).toBeUndefined()
+			expect(secretStorage.deleteOAuthData).not.toHaveBeenCalled()
+			await provider.close()
+		})
+
+		it("keeps a newer refresh token that another window saved during a rejected refresh", async () => {
+			setupCallbackServerMock()
+			const secretStorage = createMockSecretStorage()
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", secretStorage)
+			const data = {
+				tokens: { access_token: "expired", refresh_token: "old", token_type: "Bearer" },
+				expires_at: Date.now() - 1000,
+				issuer: "https://auth.example.com",
+				client_info: { client_id: "registered", redirect_uris: [] },
+			}
+			await secretStorage.saveOAuthData("https://example.com/mcp", data)
+			mockFetch.mockImplementationOnce(async () => {
+				await secretStorage.saveOAuthData("https://example.com/mcp", {
+					...data,
+					tokens: { ...data.tokens, refresh_token: "newer" },
+				})
+				return { ok: false, status: 400, text: async () => '{"error":"invalid_grant"}' }
+			})
+
+			expect(await provider.tokens()).toBeUndefined()
+			expect(secretStorage.deleteOAuthData).not.toHaveBeenCalled()
+			await provider.close()
+		})
+
 		it("should return undefined for expired tokens without refresh token", async () => {
 			setupCallbackServerMock()
 			const secretStorage = createMockSecretStorage()
@@ -940,6 +1012,24 @@ describe("McpOAuthClientProvider", () => {
 			expect(vscode.env.openExternal).toHaveBeenCalled()
 			await provider.close()
 		})
+
+		it.each(["file:///etc/passwd", "vscode://extension/command", "javascript:alert(1)"])(
+			"does not open %s",
+			async (url) => {
+				setupCallbackServerMock()
+				vi.mocked(vscode.env.openExternal).mockClear()
+				const provider = await McpOAuthClientProvider.create(
+					"https://example.com/mcp",
+					createMockSecretStorage(),
+				)
+				// Discovery replaces the endpoint, so set the URL that the server metadata would select.
+				provider["_pendingAuthorizationUrl"] = new URL(url)
+
+				await expect(provider.openBrowser()).rejects.toThrow("unsupported scheme")
+				expect(vscode.env.openExternal).not.toHaveBeenCalled()
+				await provider.close()
+			},
+		)
 
 		it("should show URL as fallback if browser open fails", async () => {
 			setupCallbackServerMock()

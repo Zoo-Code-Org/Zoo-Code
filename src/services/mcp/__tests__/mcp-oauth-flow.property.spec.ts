@@ -250,7 +250,6 @@ type TestConnection = {
 type FlowHandle = {
 	connection: TestConnection
 	authProvider: { close: Mock }
-	cancellationToken?: { onCancellationRequested: Mock }
 	promise: Promise<void>
 	resolved: boolean
 }
@@ -264,12 +263,13 @@ type FlowHub = {
 		config: unknown,
 		serverUrl: string,
 		authProvider: unknown,
-		transport: unknown,
 		connection: unknown,
 		progress: unknown,
 		cancellationToken: unknown,
-		oauthClientId?: string,
+		oauthClientId: string | undefined,
+		flow: unknown,
 	) => Promise<void>
+	createOAuthFlow: (connection: unknown, authProvider: unknown) => unknown
 	deleteConnection: (name: string, source?: string) => Promise<void>
 	notifyWebviewOfServerChanges: Mock
 	findConnection: Mock
@@ -295,6 +295,13 @@ async function createFlowHub(): Promise<FlowHub> {
 		connection.server.error = message
 	})
 	return hub
+}
+
+/** Runs the browser step as a claimed flow, as the Authenticate click does. */
+function completeClaimedFlow(hub: McpHub, provider: McpOAuthClientProvider, connection: ConnectedMcpConnection) {
+	const owner = hub["createOAuthFlow"](connection, provider)
+	owner.claim()
+	return hub["_completeOAuthFlow"](provider, connection, owner)
 }
 
 /** Starts one real _runOAuthFlow with a toast that never resolves. */
@@ -326,16 +333,15 @@ function startFlow(hub: FlowHub, tool = false): FlowHandle {
 				oauthConfig,
 				serverUrl,
 				authProvider,
-				{},
 				connection,
 				{ report: vi.fn() },
 				cancellationToken,
 				undefined,
+				hub.createOAuthFlow(connection, authProvider),
 			)
 	const handle: FlowHandle = {
 		connection,
 		authProvider,
-		cancellationToken,
 		promise: flowPromise,
 		resolved: false,
 	}
@@ -430,7 +436,7 @@ describe("MCP OAuth flow property tests", () => {
 		}
 	})
 
-	// Invariant: McpOAuthFlowEnd.NoStaleWrite, PR #2762 findings #1, #2, #3 and #8.
+	// Invariant: McpOAuthFlowEnd.NoStaleWrite.
 	it.each(
 		["token-read", "backoff", "browser", "exchange", "close"].flatMap((phase) =>
 			["accept", "delete", "disable", "replace", "dispose"].map((action) => ({ phase, action })),
@@ -469,10 +475,6 @@ describe("MCP OAuth flow property tests", () => {
 		const connect = vi.fn(methods.connect).mockResolvedValue(undefined)
 		hub["connectToServer"] = connect
 		hub["notifyWebviewOfServerChanges"] = vi.fn(methods.notify).mockResolvedValue(undefined)
-		const cancellation = {
-			isCancellationRequested: false,
-			onCancellationRequested: vi.fn(() => ({ dispose: vi.fn() })),
-		}
 		if (phase === "token-read")
 			vi.mocked(storage.getOAuthData).mockImplementationOnce(async () => {
 				await held
@@ -489,17 +491,9 @@ describe("MCP OAuth flow property tests", () => {
 						"global",
 						hub["validateServerConfig"](oauthConfig, serverName),
 						provider,
-						connection.transport as StreamableHTTPClientTransport,
 						connection,
 					)
-				: hub["_completeOAuthFlow"](
-						provider,
-						connection.transport as StreamableHTTPClientTransport,
-						connection,
-						serverName,
-						"global",
-						cancellation,
-					)
+				: completeClaimedFlow(hub, provider, connection)
 		await flushPromises()
 		expect(connect).not.toHaveBeenCalled()
 		if (action === "delete") await hub.deleteConnection(serverName, "global")
@@ -640,8 +634,8 @@ describe("MCP OAuth flow property tests", () => {
 		}
 	})
 
-	// Invariants: McpOAuthFlowEnd.NoDuplicateFlow, NoOrphanFlow, ToolNotOrphaned.
-	it("flow-end property: a removed watcher always ends its flow, and tool waits are released", async () => {
+	// Invariants: McpOAuthFlowEnd.NoDuplicateFlow and NoOrphanFlow. The final loop releases each tool wait.
+	it("flow-end property: a removed flow always ends", async () => {
 		const random = makeRandom(486)
 		const histories = 16
 		const actions = ["start", "replace", "delete", "tool", "dispose"] as const
@@ -649,16 +643,12 @@ describe("MCP OAuth flow property tests", () => {
 		for (let history = 0; history < histories; history++) {
 			const hub = await createFlowHub()
 			const flows: FlowHandle[] = []
-			let toolWaiting = false
 
 			const steps = 3 + Math.floor(random() * 4)
 			for (let step = 0; step < steps; step++) {
 				const action = pick(random, actions)
 				if (action === "start" || action === "replace" || action === "tool") {
-					if (action === "tool") {
-						toolWaiting = true
-					}
-					// Starting a flow replaces any existing watcher through the shared path.
+					// Starting a flow replaces the current flow through the shared path.
 					flows.push(startFlow(hub, action === "tool"))
 				} else if (action === "delete") {
 					await hub.deleteConnection(serverName, "global")
@@ -673,12 +663,8 @@ describe("MCP OAuth flow property tests", () => {
 				// NoDuplicateFlow: at most one unresolved flow.
 				const unresolved = flows.filter((flow) => !flow.resolved)
 				expect(unresolved.length).toBeLessThanOrEqual(1)
-				// NoOrphanFlow: a pending flow still owns the watcher.
+				// NoOrphanFlow: a pending flow stays registered.
 				expect(unresolved.length === 1).toBe(hub.oauthFlows.size === 1)
-				// ToolNotOrphaned: a tool wait is live on a flow or was released by its end.
-				if (toolWaiting) {
-					expect(hub.oauthFlows.size === 1 || unresolved.length === 0).toBe(true)
-				}
 			}
 
 			// Every flow promise settles once the hub goes away.
@@ -692,29 +678,27 @@ describe("MCP OAuth flow property tests", () => {
 	})
 
 	// Invariant: McpOAuthFlowEnd.NoErrorLeak.
-	it.each(["invalid OAuth config", "missing OAuth endpoint", "OAuth reconnect rejected"])(
-		"error-leak property: %s ends the flow and preserves the error",
-		async (message) => {
-			const hub = await createFlowHub()
-			const flow = startFlow(hub)
-			hub.validateServerConfig.mockImplementationOnce(() => {
-				throw new Error(message)
-			})
-			vi.mocked(hub.secretStorage.getOAuthData).mockResolvedValue({
-				tokens: { access_token: "token", token_type: "Bearer" },
-				expires_at: Date.now() + 600_000,
-			})
-			const callbacks = vi.mocked(hub.secretStorage.onDidChange).mock.calls
-			callbacks[0][1]()
-			await flow.promise
-			expect(flow.resolved).toBe(true)
-			expect(flow.connection.server.status).toBe("disconnected")
-			expect(flow.connection.server.error).toBe(message)
-			expect(flow.authProvider.close).toHaveBeenCalled()
-			expect(hub.oauthFlows.size).toBe(0)
-			await hub.dispose()
-		},
-	)
+	it("error-leak property: a rejected reconnect ends the flow and preserves the error", async () => {
+		const message = "OAuth reconnect rejected"
+		const hub = await createFlowHub()
+		const flow = startFlow(hub)
+		hub.validateServerConfig.mockImplementationOnce(() => {
+			throw new Error(message)
+		})
+		vi.mocked(hub.secretStorage.getOAuthData).mockResolvedValue({
+			tokens: { access_token: "token", token_type: "Bearer" },
+			expires_at: Date.now() + 600_000,
+		})
+		const callbacks = vi.mocked(hub.secretStorage.onDidChange).mock.calls
+		callbacks[0][1]()
+		await flow.promise
+		expect(flow.resolved).toBe(true)
+		expect(flow.connection.server.status).toBe("disconnected")
+		expect(flow.connection.server.error).toBe(message)
+		expect(flow.authProvider.close).toHaveBeenCalled()
+		expect(hub.oauthFlows.size).toBe(0)
+		await hub.dispose()
+	})
 
 	// Invariant: McpOAuthStatusHandoff.PanelShowsConnected.
 	it("status-handoff property: the panel shows connected before slow lists finish, then updates again", async () => {

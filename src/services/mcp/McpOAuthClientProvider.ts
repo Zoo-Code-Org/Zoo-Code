@@ -381,7 +381,18 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		this._clientInfo = (await response.json()) as OAuthClientInformationFull
 	}
 
+	/**
+	 * Returns the tokens without the refresh token. After a 401 the SDK refreshes at a server that
+	 * it discovers from server-controlled metadata, so only this provider uses the refresh token.
+	 */
 	async tokens(): Promise<OAuthTokens | undefined> {
+		const tokens = await this._loadTokens()
+		if (!tokens) return undefined
+		const { refresh_token: _refreshToken, ...accessTokens } = tokens
+		return accessTokens
+	}
+
+	private async _loadTokens(): Promise<OAuthTokens | undefined> {
 		const data = await this._secretStorage.getOAuthData(this._serverUrl, this._configuredClientId)
 		if (!data) return undefined
 
@@ -392,9 +403,12 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 
 		// Access token is expired or near expiry. Try to refresh if we have a refresh token.
 		if (data.tokens.refresh_token) {
+			// Without discovery the issuer is unknown. Keep the data for a later attempt.
+			if (!this._authServerMeta) return undefined
+
 			// Never send the refresh token to an authorization server other than the one
 			// that issued it. Data without an issuer (saved by older versions) is cleared.
-			if (data.issuer !== this._authServerMeta?.issuer) {
+			if (data.issuer !== this._authServerMeta.issuer) {
 				await this._secretStorage.deleteOAuthData(this._serverUrl, this._configuredClientId)
 				return undefined
 			}
@@ -424,8 +438,13 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 				return await this._refreshPromise
 			} catch (error) {
 				console.error(`Failed to refresh MCP OAuth token for ${this._serverUrl}:`, error)
-				// Clear stale tokens on refresh failure so we don't keep retrying a dead refresh token
-				await this._secretStorage.deleteOAuthData(this._serverUrl, this._configuredClientId)
+				// Delete only a refresh token that the server rejected. A temporary error keeps it.
+				if (error instanceof Error && error.message.includes("invalid_grant")) {
+					const current = await this._secretStorage.getOAuthData(this._serverUrl, this._configuredClientId)
+					if (current?.tokens.refresh_token === data.tokens.refresh_token) {
+						await this._secretStorage.deleteOAuthData(this._serverUrl, this._configuredClientId)
+					}
+				}
 				// Fall through to return undefined, which triggers full re-auth
 			}
 		}
@@ -537,6 +556,10 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		if (!url) {
 			throw new Error("No pending authorization URL — redirectToAuthorization() was not called")
 		}
+		// The server controls the metadata, so open only a web address.
+		if (url.protocol !== "https:" && url.protocol !== "http:") {
+			throw new Error(`The authorization URL uses an unsupported scheme: ${url.protocol}`)
+		}
 		try {
 			await vscode.env.openExternal(vscode.Uri.parse(url.toString()))
 		} catch {
@@ -594,7 +617,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	 * @param authorizationCode  The code received in the OAuth callback redirect.
 	 * @throws When the token endpoint is unknown or the exchange request fails.
 	 */
-	async exchangeCodeForTokens(authorizationCode: string): Promise<void> {
+	async exchangeCodeForTokens(authorizationCode: string, canSave = () => true): Promise<void> {
 		if (!this._authServerMeta?.token_endpoint) {
 			throw new Error("No token_endpoint in auth server metadata — cannot exchange code")
 		}
@@ -638,6 +661,8 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		}
 
 		const tokens = (await response.json()) as OAuthTokens
+		// A deleted, disabled, or cancelled sign-in must not save its token.
+		if (!canSave()) return
 		await this.saveTokens(tokens)
 	}
 

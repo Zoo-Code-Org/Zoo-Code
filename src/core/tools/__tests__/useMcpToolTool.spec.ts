@@ -302,7 +302,13 @@ describe("useMcpToolTool", () => {
 
 			expect(mockTask.consecutiveMistakeCount).toBe(0)
 			expect(mockTask.recordToolError).not.toHaveBeenCalled()
-			expect(callToolMock).toHaveBeenCalledWith("test_server", "test_tool", { headless: true })
+			expect(callToolMock).toHaveBeenCalledWith(
+				"test_server",
+				"test_tool",
+				{ headless: true },
+				undefined,
+				expect.any(Function),
+			)
 			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
 			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "Browser session started", [])
 		})
@@ -699,7 +705,13 @@ describe("useMcpToolTool", () => {
 			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
 
 			// The original tool name (with hyphens) should be passed to callTool
-			expect(callToolMock).toHaveBeenCalledWith("test-server", "get-user-profile", {})
+			expect(callToolMock).toHaveBeenCalledWith(
+				"test-server",
+				"get-user-profile",
+				{},
+				undefined,
+				expect.any(Function),
+			)
 		})
 	})
 

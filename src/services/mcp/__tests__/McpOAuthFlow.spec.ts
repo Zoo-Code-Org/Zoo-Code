@@ -13,9 +13,8 @@ describe("McpOAuthFlow ownership", () => {
 			flow.finish(outcome)
 			flow.finish("failed")
 			expect(flow.phase).toBe("ended")
-			expect(flow.signal.aborted).toBe(["cancelled", "timed-out", "removed"].includes(outcome))
 			expect(await flow.promise).toBe(outcome)
-			expect(cleanup).toHaveBeenCalledOnce()
+			expect(cleanup).toHaveBeenCalledExactlyOnceWith(outcome)
 		},
 	)
 
@@ -30,7 +29,6 @@ describe("McpOAuthFlow ownership", () => {
 				flow.setWaitingTimeout(expired, 300_000)
 				flow.finish(outcome)
 				expect(vi.getTimerCount()).toBe(0)
-				flow.beginReconnect()
 				expect(flow.claim()).toBe(false)
 				expect(flow.phase).toBe("ended")
 				await vi.advanceTimersByTimeAsync(300_000)
@@ -43,19 +41,18 @@ describe("McpOAuthFlow ownership", () => {
 		},
 	)
 
-	it.each(["browser", "reconnect"])("approval timer ends before %s work starts", async (step) => {
+	it("approval timer ends when a continuation claims the flow", async () => {
 		vi.useFakeTimers()
 		const flow = new McpOAuthFlow()
 		const expired = vi.fn()
 		try {
 			flow.setWaitingTimeout(expired, 300_000)
 			await vi.advanceTimersByTimeAsync(299_999)
-			if (step === "browser") expect(flow.claim()).toBe(true)
-			else flow.beginReconnect()
+			expect(flow.claim()).toBe(true)
 			expect(vi.getTimerCount()).toBe(0)
 			await vi.advanceTimersByTimeAsync(300_000)
 			expect(expired).not.toHaveBeenCalled()
-			expect(flow.phase).toBe(step === "browser" ? "authenticating" : "reconnecting")
+			expect(flow.phase).toBe("authenticating")
 		} finally {
 			flow.finish("removed")
 			vi.useRealTimers()
@@ -69,7 +66,6 @@ describe("McpOAuthFlow ownership", () => {
 			flow.setWaitingTimeout(() => flow.finish("timed-out"), 300_000)
 			await vi.advanceTimersByTimeAsync(300_000)
 			expect(await flow.promise).toBe("timed-out")
-			expect(flow.signal.reason).toBe("timed-out")
 			expect(vi.getTimerCount()).toBe(0)
 		} finally {
 			flow.finish("removed")

@@ -1,6 +1,8 @@
 export type McpOAuthFlowOutcome = "connected" | "cancelled" | "timed-out" | "removed" | "failed"
 
-type McpOAuthFlowPhase = "waiting" | "authenticating" | "reconnecting" | "ended"
+type McpOAuthFlowPhase = "waiting" | "authenticating" | "ended"
+/** The outcome is undefined when the owner disposes a cleanup before the flow ends. */
+type Cleanup = (outcome?: McpOAuthFlowOutcome) => void
 
 /** Owns one OAuth attempt, including its listeners and completion promise. */
 export class McpOAuthFlow {
@@ -10,12 +12,8 @@ export class McpOAuthFlow {
 		return this.currentPhase
 	}
 	readonly promise: Promise<McpOAuthFlowOutcome>
-	private readonly cancellation = new AbortController()
-	get signal(): AbortSignal {
-		return this.cancellation.signal
-	}
 	private resolve!: (outcome: McpOAuthFlowOutcome) => void
-	private readonly cleanups: Array<() => void> = []
+	private readonly cleanups: Cleanup[] = []
 
 	constructor() {
 		this.promise = new Promise((resolve) => {
@@ -23,14 +21,14 @@ export class McpOAuthFlow {
 		})
 	}
 
-	addCleanup(cleanup: () => void): () => void {
+	addCleanup(cleanup: Cleanup): () => void {
 		let active = true
-		const dispose = () => {
+		const dispose: Cleanup = (outcome) => {
 			if (!active) return
 			active = false
 			const index = this.cleanups.indexOf(dispose)
 			if (index !== -1) this.cleanups.splice(index, 1)
-			cleanup()
+			cleanup(outcome)
 		}
 		if (this.phase === "ended") dispose()
 		else this.cleanups.push(dispose)
@@ -51,29 +49,23 @@ export class McpOAuthFlow {
 		this.waitingTimeout = undefined
 	}
 
-	private transitionTo(phase: Exclude<McpOAuthFlowPhase, "waiting">): boolean {
-		if (this.phase === "ended") return false
+	private transitionTo(phase: "authenticating" | "ended"): void {
 		this.clearWaitingTimeout()
 		this.currentPhase = phase
-		return true
-	}
-
-	beginReconnect(): void {
-		this.transitionTo("reconnecting")
 	}
 
 	claim(): boolean {
 		if (this.phase !== "waiting") return false
-		return this.transitionTo("authenticating")
+		this.transitionTo("authenticating")
+		return true
 	}
 
 	finish(outcome: McpOAuthFlowOutcome): void {
-		if (!this.transitionTo("ended")) return
-		if (outcome === "cancelled" || outcome === "timed-out" || outcome === "removed")
-			this.cancellation.abort(outcome)
+		if (this.phase === "ended") return
+		this.transitionTo("ended")
 		for (const cleanup of this.cleanups.splice(0).reverse()) {
 			try {
-				cleanup()
+				cleanup(outcome)
 			} catch (error) {
 				console.error("[McpHub] OAuth flow cleanup failed:", error)
 			}

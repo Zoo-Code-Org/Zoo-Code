@@ -1,0 +1,57 @@
+---- MODULE McpOAuthPanelSettle ----
+\* Source: a 401 reaches McpHub._initiateOAuthFlow. performOAuthFlow retries or gives up.
+\* Sink: the server row and the last list that notifyWebviewOfServerChanges posts.
+\* Failure: a failed reconnect posts nothing, so the panel stays "connecting".
+\* Failure: a reconnect that throws before the push removes the row.
+\* Failure: a second 401 joins a flow that already surfaced its error, so no writer remains.
+\* Invariants: Settled, PanelMatches, RowKept.
+\* Scope: one server. The reconnect result and the failure point are oracles.
+\* Expect: Fixed holds. SilentFail, DropRow, and LateFinish each fail.
+\* Order: the PR #2762 review came before these invariants. Review ratchet: added 3.
+\* Property test: src/services/mcp/__tests__/mcp-oauth-ownership.integration.spec.ts.
+\* Result: Fixed holds in 4 states. SilentFail fails at 4, DropRow at 4, LateFinish at 7.
+\* Replay: both reconnect failures and the late second 401 fail on the old code and pass on the fix.
+\* Cost: one agent; three variables, no new dependency.
+CONSTANTS NotifyOnFail, KeepRow, FinishBeforeNotify
+VARIABLES row, panel, flow
+vars == <<row, panel, flow>>
+
+Init == row = "connected" /\ panel = "connected" /\ flow = "none"
+
+\* A 401 sets "connecting" and starts a flow, or joins the registered flow.
+Reject ==
+    /\ row # "none"
+    /\ row' = "connecting"
+    /\ flow' = IF flow = "none" THEN "running" ELSE flow
+    /\ UNCHANGED panel
+
+\* The retry limit surfaces an error. The old order ends the flow after the panel update.
+Exhaust ==
+    /\ flow = "running"
+    /\ row' = "disconnected" /\ panel' = "disconnected"
+    /\ flow' = IF FinishBeforeNotify THEN "none" ELSE "surfacing"
+
+FinishExhaust == flow = "surfacing" /\ flow' = "none" /\ UNCHANGED <<row, panel>>
+
+ReconnectOk ==
+    /\ flow = "running"
+    /\ row' = "connected" /\ panel' = "connected" /\ flow' = "none"
+
+\* "pushed" is true when connectToServer added the new row before it failed.
+ReconnectFail ==
+    /\ flow = "running"
+    /\ \E pushed \in BOOLEAN : row' = IF pushed \/ KeepRow THEN "disconnected" ELSE "none"
+    /\ panel' = IF NotifyOnFail THEN row' ELSE "connecting"
+    /\ flow' = "none"
+
+Next == Reject \/ Exhaust \/ FinishExhaust \/ ReconnectOk \/ ReconnectFail
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+    /\ row \in {"connected", "connecting", "disconnected", "none"}
+    /\ panel \in {"connected", "connecting", "disconnected", "none"}
+    /\ flow \in {"none", "running", "surfacing"}
+Settled == flow = "none" => row # "connecting"
+PanelMatches == flow = "none" => panel = row
+RowKept == row # "none"
+====
