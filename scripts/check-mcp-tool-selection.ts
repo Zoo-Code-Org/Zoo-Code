@@ -55,7 +55,6 @@ async function replay(scenario: Scenario, trace: Action[], fault: Fault): Promis
 				const caller = scope === scenario.scopes[0] ? 0 : 1
 				ranks.set(caller, () => {
 					const result = scope.slice(0, 1).map((tool) => buildMcpToolName(tool.serverName, tool.toolName))
-					if (fault === "trim-saved") selection.names.clear()
 					for (const name of result) admitted.add(name)
 					resolve(result)
 				})
@@ -83,6 +82,9 @@ async function replay(scenario: Scenario, trace: Action[], fault: Fault): Promis
 					: fault === "shared-promise" && preceding
 						? preceding
 						: selection.initialize(scenario.scopes[caller], LIMITS, "search", [], () => {
+								// Inject loss at commit; staging can repair a mutation made during ranking.
+								if (fault === "trim-saved")
+									for (const name of scenario.saved ?? []) selection.names.delete(name)
 								const completion = new Promise<void>((resolve) => {
 									saves.set(caller, resolve)
 								})

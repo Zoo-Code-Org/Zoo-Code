@@ -48,6 +48,17 @@
 \* A counter-guard mutation survives windows 1 and 2. Early stop limits its extra count to one older message.
 \* Cost: 52 focused tests run in 1 second. No new model states or stored runtime variables were added.
 \* Basis: https://refactoring.com/index.html recommends small steps with tests and unchanged observable behavior.
+\* Review PR 2323 discussion_r4727986619: window 1 keeps only the initial selection, including legacy reloads.
+\* Added input rule: supplements require SearchTurns > 1. The bounded-history property includes this contract.
+\* Expect: null result for the existing domain, which uses SearchTurns = 2. All fault verdicts must stay unchanged.
+\* Result: null result. Fixed holds in 43 states, and all six fault configs fail. The property passes windows 1 and 2.
+\* Cost: the seven-config gate takes 11 seconds. Agent time was not measured.
+\* Simplification expectation: null result. The runtime stages the union before ranking and commits after the epoch guard.
+\* Failures to prevent: recovery exceeds ranking room, a stale rank commits, or a delayed save moves the cursor back.
+\* Existing invariants and production properties remain the checks. No model transition changes are required.
+\* Simplification result: null result. Fixed state counts stay 128 (epoch) and 43 (selection); all 13 fault configs fail.
+\* Replay: all 158 focused selection and persistence tests pass, including bounded-history and snapshot-order properties.
+\* Cost: focused tests take 4.6 seconds. Agent time and gate wall time were not measured.
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -118,7 +129,7 @@ Supplement ==
     LET ranked == RankedResult(Catalog \ selection, SupplementalK, RelevantTools)
     IN  CASE Variant = "NoSupplement" -> {}
           [] Variant = "NoFreeze" -> CapTo(ranked, MaxAttached - Cardinality(selection))
-          [] ~InWindow -> {}
+          [] SearchTurns <= 1 \/ ~InWindow -> {}
           [] Variant = "NoCap" -> ranked
           [] OTHER -> CapTo(ranked, MaxAttached - Cardinality(selection))
 

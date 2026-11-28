@@ -177,7 +177,7 @@ describe("ranking on the latest user message", () => {
 					const expected =
 						saved === undefined
 							? [[expectedQuery, allTools, 5]]
-							: latest && turns <= searchTurns
+							: searchTurns > 1 && latest && turns <= searchTurns
 								? [[expectedQuery, slackTools, 7]]
 								: []
 					expect(rank.mock.calls).toEqual(expected)
@@ -307,5 +307,66 @@ describe("ranking on the latest user message", () => {
 		expect(rank.mock.calls).toEqual(k ? [[tagged("check slack"), slackTools, k]] : [])
 		expect(selection.names.size).toBe(saved + Math.min(k, slackNames.length))
 		expect(warn).toHaveBeenCalledTimes(warned ? 1 : 0)
+	})
+})
+
+describe("selection review invariants", () => {
+	const user = (text: string): ApiMessage => ({ role: "user", content: `<user_message>${text}</user_message>` })
+	it.each([1, 2, 7])("does not rank a saved message again with window %s", async (searchTurns) => {
+		const rank = vi.fn(async () => [names[1]])
+		const persist = vi.fn(async () => {})
+		const selection = new McpToolSelection([names[0]], rank, 0, 0)
+		await selection.initialize(tools, { initialK: 1, searchTurns }, "search", [user("same")], persist)
+		expect(rank).not.toHaveBeenCalled()
+		await selection.initialize(tools, { initialK: 1, searchTurns }, "search", [user("same"), user("same")], persist)
+		expect(rank).toHaveBeenCalledTimes(searchTurns === 1 ? 0 : 1)
+	})
+	it("keeps a legacy restored selection when searchTurns is 1", async () => {
+		const rank = vi.fn(async () => [names[1]])
+		const selection = new McpToolSelection([names[0]], rank)
+		await selection.initialize(tools, { initialK: 1, searchTurns: 1 }, "search", [user("search")], async () => {})
+		expect(rank).not.toHaveBeenCalled()
+		expect([...selection.names]).toEqual([names[0]])
+	})
+
+	it.each([false, true])("discards a rank across reset (supplement %s)", async (supplement) => {
+		let release!: (result: string[]) => void
+		const rank = vi.fn(
+			() =>
+				new Promise<string[]>((resolve) => {
+					release = resolve
+				}),
+		)
+		const selection = new McpToolSelection(supplement ? [names[0]] : undefined, rank)
+		const persist = vi.fn(async () => {})
+		const pending = selection.initialize(tools, limits(1), "search", [user("search")], persist)
+		selection.reset()
+		release([names[1]])
+		await pending
+		expect([...selection.names]).toEqual([])
+		expect(selection.initialized).toBe(false)
+		expect(selection.lastRankedMessage).toBe(-1)
+		expect(persist).not.toHaveBeenCalled()
+		rank.mockResolvedValue([names[0]])
+		await selection.initialize(tools, limits(1), "search", [user("search")], persist)
+		expect(rank.mock.calls.at(-1)).toEqual(["<user_message>search</user_message>", tools, 1])
+		expect(persist).toHaveBeenCalledTimes(1)
+	})
+	it.each([52, 58, 59, 60])("counts recovered names before ranking at size %s", async (size) => {
+		vi.spyOn(console, "warn").mockImplementation(() => {})
+		const saved = [names[0], ...Array.from({ length: size - 1 }, (_, i) => `mcp--other--t${i}`)]
+		const third = { ...tools[0], toolName: "c" }
+		const rank = vi.fn(async (_query: string, _scope: ToolDoc[], k: number) => ["mcp--catalog--c"].slice(0, k))
+		const selection = new McpToolSelection(saved, rank)
+		const history: ApiMessage[] = [
+			user("search"),
+			{ role: "assistant", content: [{ type: "tool_use", id: "used", name: names[1], input: {} }] },
+		]
+		await selection.initialize([...tools, third], limits(1), "search", history, async () => {})
+		expect(selection.names.size).toBeLessThanOrEqual(Math.max(60, size + 1))
+		expect(selection.names.has(names[1])).toBe(true)
+		if (size < 59)
+			expect(rank).toHaveBeenCalledWith("<user_message>search</user_message>", [third], Math.min(7, 59 - size))
+		else expect(rank).not.toHaveBeenCalled()
 	})
 })

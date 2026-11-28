@@ -20,7 +20,10 @@ unselected tools. Distinct messages with the same text each get a rank. Repeated
 builds use the message position to skip a second rank. Tool results and environment details do not count as user
 messages. Supplemental ranks stop after `mcp.dynamicLoad.searchTurns` (default 7)
 user messages since the last summary. A value of 0 turns dynamic loading off.
+A value of 1 keeps only the initial selection.
 Supplemental ranks also stop at 60 attached tools (`MAX_ATTACHED_DURING_ROLLING`).
+Recovered historical names count against the room for a supplemental rank.
+History recovery can exceed this cap when provider compatibility requires it.
 
 Condensation resets the selection. The next tool build ranks the full scope
 again. Each reset increments `mcpToolSelectionEpoch`. The save replaces the
@@ -35,6 +38,12 @@ If saving fails, the task retains its in-memory selection and continues. Later
 normal history saves retry persistence. Under the disk lock, a newer generation
 replaces the old selection. Saves within a generation union their names. Saves
 from an older generation cannot restore names after condensation.
+
+The selection also saves the last ranked user-message index. A reload restores
+that index, so it does not rank the same message again. Within a generation,
+delayed saves keep the largest index. A reset clears the index, and a rank from
+before that reset cannot commit. Invalid saved epochs and indices are treated
+as absent.
 Storage errors do not trigger API
 stream retries.
 

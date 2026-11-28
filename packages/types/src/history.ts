@@ -64,7 +64,9 @@ export const historyItemSchema = z.object({
 	// Absent means routing has not run; an empty array is an initialized selection.
 	attachedMcpToolNames: attachedMcpToolNamesSchema,
 	// A newer generation replaces names. Older snapshots cannot restore them.
-	mcpToolSelectionEpoch: z.number().int().nonnegative().optional(),
+	mcpToolSelectionEpoch: z.number().int().nonnegative().optional().catch(undefined),
+	// Index of the last ranked user message in this selection generation.
+	mcpToolSelectionMessageIndex: z.number().int().min(-1).optional().catch(undefined),
 })
 
 export type HistoryItem = z.infer<typeof historyItemSchema>

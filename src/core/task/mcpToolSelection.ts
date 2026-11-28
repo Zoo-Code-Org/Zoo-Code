@@ -26,12 +26,12 @@ export class McpToolSelection {
 	readonly names: Set<string>
 	initialized: boolean
 	private pending?: Promise<void>
-	private lastRankedMessage = -1
 
 	constructor(
 		savedNames?: string[],
 		private readonly rank: RankFn = (query, scope, k) => ToolRouter.getInstance().attachInitial(query, scope, k),
 		public epoch = 0,
+		public lastRankedMessage = -1,
 	) {
 		this.names = new Set(savedNames)
 		this.initialized = savedNames !== undefined
@@ -68,12 +68,14 @@ export class McpToolSelection {
 		history: ApiMessage[],
 		persist: () => Promise<void>,
 	): Promise<void> {
+		const epoch = this.epoch
+		let rankedMessage = this.lastRankedMessage
 		const catalog = buildCatalog(scope)
 		const available = new Set(catalog.map((entry) => entry.name))
 		if (available.size === 0 && !this.initialized) return
 
-		const additions = new Set<string>()
-		recoverSinceLastSummary(additions, catalog, history)
+		const selected = new Set(this.names)
+		recoverSinceLastSummary(selected, catalog, history)
 
 		const scopeOverlaps = this.names.size === 0 || [...this.names].some((n) => available.has(n))
 		const fullRank = !this.initialized || !scopeOverlaps
@@ -81,24 +83,32 @@ export class McpToolSelection {
 		const query = text || (fullRank ? taskText : "")
 		const { initialK, searchTurns } = resolveMcpDynamicLoadSettings(undefined, limits.initialK, limits.searchTurns)
 		const supplement =
-			!fullRank && query !== "" && messageIndex !== this.lastRankedMessage && turnsSinceSummary <= searchTurns
+			!fullRank &&
+			searchTurns > 1 &&
+			query !== "" &&
+			messageIndex !== this.lastRankedMessage &&
+			turnsSinceSummary <= searchTurns
 		if (fullRank || supplement) {
-			const k = fullRank ? initialK : this.supplementalK()
-			const candidates = fullRank ? scope : scope.filter((tool) => !this.names.has(toolName(tool)))
-			if (k > 0) for (const name of await this.rankCandidates(candidates, query, k)) additions.add(name)
-			this.lastRankedMessage = messageIndex
+			const k = fullRank ? initialK : this.supplementalK(selected.size)
+			const candidates = fullRank ? scope : scope.filter((tool) => !selected.has(toolName(tool)))
+			if (k > 0) {
+				const ranked = await this.rankCandidates(candidates, query, k)
+				if (this.epoch !== epoch) return
+				for (const name of ranked) selected.add(name)
+			}
+			rankedMessage = messageIndex
 		}
 
-		const previousSize = this.names.size
-		for (const name of additions) this.names.add(name)
-		if (this.names.size === previousSize && this.initialized) return
+		if (this.initialized && selected.size === this.names.size && rankedMessage === this.lastRankedMessage) return
+		for (const name of selected) this.names.add(name)
+		this.lastRankedMessage = rankedMessage
 		this.initialized = true
 		await persist()
 	}
 
 	/** Spec: CapTo. The room is 0 when initialK already exceeds the cap. */
-	private supplementalK(): number {
-		const room = Math.max(0, MAX_ATTACHED_DURING_ROLLING - this.names.size)
+	private supplementalK(selectedCount: number): number {
+		const room = Math.max(0, MAX_ATTACHED_DURING_ROLLING - selectedCount)
 		if (room < SUPPLEMENTAL_K) {
 			console.warn(
 				`[McpToolSelection] Attach cap ${MAX_ATTACHED_DURING_ROLLING} reached; supplement limited to ${room}`,

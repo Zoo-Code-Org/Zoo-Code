@@ -24,6 +24,7 @@ export type TaskMetadataOptions = {
 	apiConfigName?: string
 	attachedMcpToolNames?: string[]
 	mcpToolSelectionEpoch?: number
+	mcpToolSelectionMessageIndex?: number
 	/** Initial status for the task (e.g., "active" for child tasks) */
 	initialStatus?: "active" | "delegated" | "completed" | "interrupted"
 }
@@ -41,6 +42,7 @@ export async function taskMetadata({
 	initialStatus,
 	attachedMcpToolNames,
 	mcpToolSelectionEpoch,
+	mcpToolSelectionMessageIndex,
 }: TaskMetadataOptions) {
 	const taskDir = await getTaskDirectoryPath(globalStoragePath, id)
 
@@ -127,6 +129,7 @@ export async function taskMetadata({
 		...(initialStatus && { status: initialStatus }),
 		...(attachedMcpToolNames !== undefined && { attachedMcpToolNames }),
 		...(mcpToolSelectionEpoch !== undefined && { mcpToolSelectionEpoch }),
+		...(mcpToolSelectionMessageIndex !== undefined && { mcpToolSelectionMessageIndex }),
 	}
 
 	return { historyItem, tokenUsage }

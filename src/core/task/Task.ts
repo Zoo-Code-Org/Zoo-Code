@@ -788,7 +788,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 		this._isHistoryTask = !!historyItem && !task && !images
 		const savedMcpToolNames = attachedMcpToolNamesSchema.parse(historyItem?.attachedMcpToolNames)
-		this.mcpToolSelection = new McpToolSelection(savedMcpToolNames, undefined, historyItem?.mcpToolSelectionEpoch)
+		this.mcpToolSelection = new McpToolSelection(
+			savedMcpToolNames,
+			undefined,
+			historyItem?.mcpToolSelectionEpoch,
+			historyItem?.mcpToolSelectionMessageIndex,
+		)
 
 		// Normal use-case is usually retry similar history task with new workspace.
 		this.workspacePath = parentTask
@@ -1894,6 +1899,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				initialStatus: this.initialStatus,
 				attachedMcpToolNames: this.mcpToolSelection.initialized ? [...this.attachedMcpToolNames] : undefined,
 				mcpToolSelectionEpoch: this.mcpToolSelection.epoch,
+				mcpToolSelectionMessageIndex: this.mcpToolSelection.lastRankedMessage,
 			})
 
 			// Emit token/tool usage updates using debounced function
