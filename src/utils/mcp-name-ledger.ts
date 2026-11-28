@@ -21,6 +21,14 @@
  * nothing: no parse can know which pair the model means. Records made
  * without a scope are never released and behave like the pre-scope
  * process-wide ledger.
+ *
+ * A build that races past its scope's end records nothing (CR thread
+ * 4728243023). A tool-list build can read the scope token and then land
+ * its records after endMcpToolAliasScope ran, during or after the hub's
+ * cleanup. Ending a scope strips only records that exist when it runs, so
+ * a record made under the ended token afterwards would keep its scope
+ * forever and make a live hub's later advertisement ambiguous. The ledger
+ * tracks ended tokens and refuses their records.
  */
 
 export interface McpToolAlias {
@@ -55,6 +63,14 @@ const echoIndex = new Map<string, string[]>()
  */
 const UNSCOPED = ""
 
+/**
+ * The scope tokens that ended. Tokens are never reused (the counter grows),
+ * so the set only ever marks scopes whose records must be refused. A build
+ * holding one of these tokens raced past its scope's end; recording its
+ * pair would leave it advertised forever (CR thread 4728243023).
+ */
+const endedScopes = new Set<string>()
+
 let scopeCounter = 0
 
 /**
@@ -71,8 +87,12 @@ export function createMcpToolAliasScope(): string {
  * End a scope: every record it advertised stops being actively advertised.
  * The records themselves stay, so a name with exactly one lifetime pair
  * keeps resolving across scope ends. Ending an unknown scope does nothing.
+ * The token joins the ended set, so a build that races past this call and
+ * records afterwards is refused instead of leaving a record that counts as
+ * advertised forever (CR thread 4728243023).
  */
 export function endMcpToolAliasScope(scopeId: string): void {
+	endedScopes.add(scopeId)
 	for (const records of ledger.values()) {
 		for (const record of records.values()) {
 			record.scopes.delete(scopeId)
@@ -101,6 +121,13 @@ function recordsOf(functionName: string): PairRecord[] {
  * the surviving pair resolves again.
  */
 export function recordMcpToolAlias(functionName: string, serverName: string, toolName: string, scopeId?: string): void {
+	if (scopeId !== undefined && endedScopes.has(scopeId)) {
+		// The scope ended before this build's record landed (the
+		// build-after-dispose race, CR thread 4728243023). Refuse it: the
+		// pair must not count as advertised, and nothing would ever strip
+		// its scope if it were recorded.
+		return
+	}
 	let records = ledger.get(functionName)
 	if (!records) {
 		records = new Map()
@@ -211,4 +238,5 @@ export function isMcpToolEchoAmbiguous(name: string): boolean {
 export function clearMcpToolAliases(): void {
 	ledger.clear()
 	echoIndex.clear()
+	endedScopes.clear()
 }

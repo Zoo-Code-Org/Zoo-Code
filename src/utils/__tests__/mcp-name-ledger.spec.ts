@@ -199,6 +199,42 @@ describe("mcp tool name ledger", () => {
 			buildMcpToolName("oneserver", "tool")
 			expect(parseMcpToolName("mcp--oneserver--tool")).toBeNull()
 		})
+
+		it("a build racing past its scope's end records nothing", () => {
+			// CR thread 4728243023 (PR 2669 round 4): dispose ends the hub's
+			// scope while a tool-list build may already hold the token. The
+			// late record must be refused: nothing strips its scope after the
+			// end, so it would count as advertised forever. The name keeps
+			// resolving to the one pair its live build ever recorded.
+			const stale = createMcpToolAliasScope()
+			buildMcpToolName("System.readFile", "run", stale)
+			endMcpToolAliasScope(stale)
+
+			buildMcpToolName("SystemreadFile", "run", stale)
+
+			expect(parseMcpToolName("mcp--SystemreadFile--run")).toStrictEqual({
+				serverName: "System.readFile",
+				toolName: "run",
+			})
+		})
+
+		it("the stale record does not block a live hub's advertisement", () => {
+			// The harm the refusal prevents: a record under the ended token
+			// would stay active forever, so a live hub advertising its own
+			// pair under the same function name would find the name
+			// ambiguous and the call would stop resolving.
+			const stale = createMcpToolAliasScope()
+			buildMcpToolName("System.readFile", "run", stale)
+			endMcpToolAliasScope(stale)
+			buildMcpToolName("SystemreadFile", "run", stale)
+
+			const live = createMcpToolAliasScope()
+			buildMcpToolName("System.readFile", "run", live)
+			expect(parseMcpToolName("mcp--SystemreadFile--run")).toStrictEqual({
+				serverName: "System.readFile",
+				toolName: "run",
+			})
+		})
 	})
 
 	describe("echoed names with internal double underscores", () => {

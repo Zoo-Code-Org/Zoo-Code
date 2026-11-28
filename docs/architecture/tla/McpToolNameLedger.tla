@@ -23,6 +23,12 @@
 \* live pair resolves to it again; a name whose scopes all ended still
 \* resolves to the one pair it ever had; a name with two live pairs, or two
 \* lifetime pairs and no live pair, resolves to nothing.
+\* Failure 5 (CR thread 4728243023): a build racing past its scope's end.
+\* The build reads the token, the scope ends, and the record lands under the
+\* ended token. endMcpToolAliasScope strips only records that exist when it
+\* runs, so the late record would count as advertised forever and make a
+\* live hub's later advertisement ambiguous. The fix refuses records under
+\* an ended scope.
 \* Invariant: ExactRoundTrip. A resolved pair was advertised under that exact
 \* function name, and a call resolves to nothing only when the name must not
 \* resolve at call time. Split remains the fallback for unknown names.
@@ -31,29 +37,41 @@
 \* Invariant: AmbiguousNamesRefuse. A call of a name that is ambiguous when it
 \* is called resolves to nothing.
 \* Invariant: ActiveScopeResolves. A name with exactly one live pair resolves
-\* to that pair (CR thread 4727751392): ending the conflicting scope restores
-\* resolution.
-\* Expected before the fix: StaleConflict fails with a call after the old
+\* to that pair (CR thread 4727751392): two live scopes can hold conflicting
+\* pairs together, and ending one of them leaves the survivor alone, so the
+\* name resolves to the survivor again.
+\* Invariant: HoldsAreLive. No record counts as advertised under a scope that
+\* already ended (CR thread 4728243023).
+\* Expected before the fixes: StaleConflict fails with a call after the old
 \* scope ended. The refusal was recorded for all time, so the surviving pair
-\* never resolved.
-\* Sanitize is an oracle: TLC tries every mapping of the four names to the
-\* four wire forms. The invariant must hold for all of them, so the design
+\* never resolved. StaleRecord fails with a record that lands under an ended
+\* scope and no later end ever strips.
+\* Sanitize is an oracle: TLC tries every mapping of the three names to the
+\* three wire forms. The invariant must hold for all of them, so the design
 \* does not depend on one sanitizer behavior.
-\* Actions: Advertise (build plus record under the current generation's
-\* scope), EndScope (the server list changed; the generation's holds drop and
-\* the next generation starts), Call (the model calls one advertised name).
+\* Bound: the state constraint caps advertisements at three. Every pinned
+\* scenario needs at most two, so the cap keeps the state space small
+\* without hiding a failure; a first draft without it ran past ten minutes.
+\* Actions: Advertise (build plus record under a live scope), NewScope (a new
+\* generation starts; old and new overlap during a handoff, and a second hub
+\* holds its own scope, so two scopes can be live together), EndScope (a
+\* scope's holds drop and it stops being live), Call (the model calls one
+\* advertised name).
 \* Model-checking controls live in McpToolNameLedgerMC.tla (AGENTS.md rule 6).
 \* | Config                       | Variant                              | Verdict |
-\* | McpToolNameLedger.cfg        | implemented behavior                 | holds (23,774 states) |
-\* | ...NoLedger.cfg              | parse skips the ledger               | fails ExactRoundTrip (257) |
-\* | ...NoRecord.cfg              | build forgets to record              | fails ExactRoundTrip (1,284) |
-\* | ...LastWins.cfg              | each build overwrites the holds      | fails FirstPairStable (1,281) |
-\* | ...NoRefuse.cfg              | first-wins without conflict refusal  | fails AmbiguousNamesRefuse (5,156) |
-\* | ...RefuseAll.cfg             | sink refuses every advertised name   | fails ExactRoundTrip (257) |
-\* | ...StaleConflict.cfg         | pre-fix permanent conflict           | fails ActiveScopeResolves (5,163) |
+\* | McpToolNameLedger.cfg        | implemented behavior                 | holds (7,659 states) |
+\* | ...NoLedger.cfg              | parse skips the ledger               | fails ExactRoundTrip (split run) |
+\* | ...NoRecord.cfg              | build forgets to record              | fails ExactRoundTrip (split run) |
+\* | ...LastWins.cfg              | each build overwrites the holds      | fails FirstPairStable (split run) |
+\* | ...NoRefuse.cfg              | first-wins without conflict refusal  | fails AmbiguousNamesRefuse (split run) |
+\* | ...RefuseAll.cfg             | sink refuses every advertised name   | fails ExactRoundTrip after Call (split run) |
+\* | ...StaleConflict.cfg         | pre-fix permanent conflict           | fails ActiveScopeResolves (split run) |
+\* | ...StaleRecord.cfg           | late build records under ended scope | fails HoldsAreLive (split run) |
 \* Found: StaleConflict fails on the call after EndScope drops the old
 \* generation's hold: the call is unambiguous at call time, yet the refused
-\* name resolves to nothing. The fix's EndScope action restores it.
+\* name resolves to nothing. The fix's EndScope action restores it. Round 4
+\* restructured the model so the restoration runs through two scopes that
+\* hold together, not one generation at a time (CR thread 4728243021).
 \* Review (PR 2669, 2026-11-26): 1 added (AmbiguousNamesRefuse, CR thread
 \* 4712051715), 1 restructured (LedgerMode moved to the MC module, CR thread
 \* 4712051706), 1 gap (CR thread 4712051724: the "__" echo rewrite of the
@@ -73,32 +91,45 @@
 \* 1 restructured (the ledger pair variable became read-time resolution over
 \* scope holds; FirstPairStable now allows a pair switch after EndScope and
 \* forbids it otherwise).
+\* Review (PR 2669 round 4, 2026-11-28): 2 added (CR thread 4728243023:
+\* HoldsAreLive and the StaleRecord sabotage pin the build-after-dispose
+\* race; the production ledger refuses records under an ended scope, pinned
+\* by mcp-name-ledger.spec.ts), 2 restructured (CR thread 4728243021: the
+\* single generation became a set of live scopes, so two scopes hold
+\* conflicting pairs together and ending one restores the survivor —
+\* ActiveScopeResolves now covers the required case instead of only the
+\* vitest; CR thread 4728243016: RefuseAll.cfg drops ActiveScopeResolves so
+\* the sink sabotage keeps failing through ExactRoundTrip after Call).
 \* Not modeled: normalizeMcpToolName separator repair and the echo forms, the
-\* 64-char truncation, concurrent McpHub instances each holding a scope, and
-\* tool execution.
+\* 64-char truncation, and tool execution.
 \* Tests: mcp-name-ledger.spec.ts (the scoped-records describe pins the
-\* restoration across scope end on the real code).
-\* Cost: the base cfg runs in a few minutes; each sabotage is faster.
+\* restoration across scope end on the real code; the ended-scopes describe
+\* pins the refusal of late records).
+\* Cost: the base cfg runs in a few minutes under the bound; each sabotage is faster.
+\*
 
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Servers, Tools, WireNames, Scopes
 
-VARIABLES san, pairs, holds, firstPair, current, built, callF, callRes, callAmb, reScoped
+VARIABLES san, pairs, holds, firstPair, live, built, callF, callRes, callAmb, reScoped
 \* san: the sanitize oracle, one wire form per original name.
 \* pairs: function name -> the set of original pairs ever advertised under it.
-\* holds: the set of <<name, pair, scope>> triples still advertised. Only the
-\* current generation's triples are live; earlier generations' triples dropped
-\* out when their scope ended.
-\* current: the generation every build advertises under. One hub holds one
-\* server-list generation at a time; a list change ends it.
+\* holds: the set of <<name, pair, scope>> triples still advertised. A triple
+\* drops out when its scope ends; a build under an ended scope records
+\* nothing (HoldsAreLive).
+\* live: the scopes whose builds are current. One hub generation is live at
+\* a time; during a handoff the new scope starts before the old ends, and a
+\* second hub holds its own scope, so two scopes can be live together. Init
+\* admits one scope or two: a second hub, or a handoff already in flight
+\* (CR thread 4728243021).
 \* firstPair: the pair each name recorded first. built: every advertisement.
 \* callF, callRes: the probe. callAmb: whether the called name must not
 \* resolve at call time. reScoped: whether a scope that held a pair of the
 \* name has ended. The probe keeps one call, so the snapshot is part of the
 \* state.
 
-vars == <<san, pairs, holds, firstPair, current, built, callF, callRes, callAmb, reScoped>>
+vars == <<san, pairs, holds, firstPair, live, built, callF, callRes, callAmb, reScoped>>
 
 Names == Servers \cup Tools
 AnyPair == (Names \cup WireNames) \X (Names \cup WireNames)
@@ -118,7 +149,7 @@ WireT(f) == CHOOSE wt \in {w \in WireNames : \E ws \in WireNames : Sep3(ws, w) =
 SplitOnly(f) == <<WireS(f), WireT(f)>>
 
 \* The pairs of a name that live scopes still advertise.
-Active(f) == {p \in pairs[f] : \E sc \in Scopes : <<f, p, sc>> \in holds}
+Active(f) == {p \in pairs[f] : \E sc \in live : <<f, p, sc>> \in holds}
 
 \* The resolution the sink hands back. One live pair wins. With no live pair,
 \* one lifetime pair still resolves: the name keeps working across scope ends.
@@ -150,46 +181,61 @@ Init == \E oracle \in [Names -> WireNames] :
     /\ pairs = [fnm \in Fnames |-> {}]
     /\ holds = {}
     /\ firstPair = [fnm \in Fnames |-> NullPair]
-    /\ current = CHOOSE sc \in Scopes : TRUE
+    /\ live \in {S \in SUBSET Scopes : S # {}}
     /\ built = {}
     /\ callF = None
     /\ callRes = NullPair
     /\ callAmb = FALSE
     /\ reScoped = [fnm \in Fnames |-> FALSE]
 
-\* A tool definition is built and the original pair is offered to the ledger
-\* under the current generation's scope.
-Advertise(nm, tl) ==
-    LET rec == Record(pairs, holds, firstPair, Sep3(san[nm], san[tl]), nm, tl, current)
+\* One advertisement: the pair joins the lifetime set and the chosen live
+\* scope takes a hold on it.
+AdvertiseUnder(nm, tl, sc) ==
+    LET rec == Record(pairs, holds, firstPair, Sep3(san[nm], san[tl]), nm, tl, sc)
     IN /\ pairs' = rec[1]
        /\ holds' = rec[2]
        /\ firstPair' = rec[3]
        /\ built' = built \cup {[f |-> Sep3(san[nm], san[tl]), srv |-> nm, tl |-> tl]}
-       /\ UNCHANGED <<callF, callRes, callAmb, san, reScoped, current>>
+       /\ UNCHANGED <<callF, callRes, callAmb, san, reScoped, live>>
 
-\* The server list changed: the current generation's holds end and the next
-\* generation takes over. Names whose records it held may resolve to their
-\* surviving pair again. The generation must have held something, so an end
+\* A tool definition is built and the original pair is offered to the ledger
+\* under one of the live scopes: the hub's current token, the previous
+\* generation's token still in a racing build's hand, or another hub's.
+Advertise(nm, tl) == \E sc \in live : AdvertiseUnder(nm, tl, sc)
+
+\* The server list changed or the hub went away: the scope's holds end and
+\* it stops being live. Names whose records it held may resolve to their
+\* surviving pair again. The scope must have held something, so an end
 \* always drops a hold.
 EndScope(sc) ==
-    /\ sc = current
+    /\ sc \in live
     /\ \E h \in holds : h[3] = sc
     /\ LET dropped == {h \in holds : h[3] = sc}
        IN /\ holds' = holds \ dropped
           /\ reScoped' = [fnm \in Fnames |->
                           IF \E h \in dropped : h[1] = fnm THEN TRUE ELSE reScoped[fnm]]
-          /\ current' = CHOOSE nxt \in Scopes : nxt # sc
+          /\ live' = live \ {sc}
           /\ UNCHANGED <<san, pairs, firstPair, built, callF, callRes, callAmb>>
 
-\* The model calls one name it was shown. built # {} guards the empty domain.
-Call == \E rec \in built :
+\* A new generation starts. The old scope may still be live: the hub swaps
+\* the token before it ends the previous one, and a second hub brings its
+\* own scope, so the two overlap (CR thread 4728243021).
+NewScope ==
+    \E fresh \in Scopes \ live :
+        /\ live' = live \cup {fresh}
+        /\ UNCHANGED <<san, pairs, holds, firstPair, built, callF, callRes, callAmb, reScoped>>
+
+\* The model calls one name it was shown, once: the probe keeps one call,
+\* so the snapshot is part of the state. built # {} guards the empty domain.
+Call == callF = None /\ \E rec \in built :
     /\ callF' = rec.f
     /\ callRes' = ReadL(rec.f)
     /\ callAmb' = AmbiguousNow(rec.f)
-    /\ UNCHANGED <<san, pairs, holds, firstPair, current, built, reScoped>>
+    /\ UNCHANGED <<san, pairs, holds, firstPair, live, built, reScoped>>
 
 Next == (\E nm \in Servers : \E tl \in Tools : Advertise(nm, tl))
-        \/ EndScope(current)
+        \/ (\E sc \in live : EndScope(sc))
+        \/ NewScope
         \/ Call
 
 Spec == Init /\ [][Next]_vars
@@ -199,7 +245,7 @@ TypeOK ==
     /\ \A fnm \in Fnames : pairs[fnm] \subseteq AnyPair
     /\ holds \subseteq Triples
     /\ \A fnm \in Fnames : firstPair[fnm] \in AnyPair \cup {NullPair}
-    /\ current \in Scopes
+    /\ live \subseteq Scopes
     /\ built \subseteq [f : Fnames, srv : Servers, tl : Tools]
     /\ (callF = None \/ callF \in Fnames)
     /\ callRes \in AnyPair \cup {NullPair}
@@ -231,11 +277,19 @@ FirstPairStable == \A fnm \in Fnames : pairs[fnm] # {} =>
 AmbiguousNamesRefuse == callAmb => callRes = NullPair
 
 \* Safety 4 (CR thread 4727751392): a name with exactly one live pair
-\* resolves, and the sink hands back that pair. Ending the conflicting scope
-\* restores resolution; a conflict that outlives its scopes violates this
-\* invariant. The invariant reads the sink, so a sabotage of the sink cannot
-\* satisfy it vacuously.
+\* resolves, and the sink hands back that pair. Two scopes can hold
+\* conflicting pairs together; ending one of them leaves the survivor
+\* alone, and resolution must come back (CR thread 4728243021). A conflict
+\* that outlives its scopes violates this invariant. The invariant reads
+\* the sink, so a sabotage of the sink cannot satisfy it vacuously.
 ActiveScopeResolves == \A fnm \in Fnames :
     Cardinality(Active(fnm)) = 1 => ReadL(fnm) \in Active(fnm)
+
+\* Safety 5 (CR thread 4728243023): no record counts as advertised under a
+\* scope that already ended. A build that races past the end must record
+\* nothing, because endMcpToolAliasScope strips only records that exist
+\* when it runs; a later record under the ended token would stay active
+\* forever and no later end clears it.
+HoldsAreLive == \A h \in holds : h[3] \in live
 
 ====

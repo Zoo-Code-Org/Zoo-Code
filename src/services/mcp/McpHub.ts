@@ -179,6 +179,10 @@ export class McpHub {
 	/**
 	 * The ledger scope tool-list builds advertise under. End-of-scope is
 	 * owned by the hub: it rotates the scope on every server-list change.
+	 * The token this hands out may already have ended by the time a racing
+	 * build records with it; the ledger refuses records under an ended
+	 * scope, so the race cannot leave a stale advertisement (CR thread
+	 * 4728243023).
 	 */
 	public getToolAliasScopeId(): string {
 		return this.aliasScopeId

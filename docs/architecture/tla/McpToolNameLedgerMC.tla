@@ -2,6 +2,11 @@
 \* Model-checking settings for McpToolNameLedger.
 EXTENDS McpToolNameLedger
 
+\* State constraint (bound): the scenarios under test use at most three
+\* advertisements, so exploration stops past that depth. Deeper
+\* interleavings add no reachable distinction for the pinned invariants.
+StateBound == Cardinality(built) <= 3
+
 \* Sabotage: parse skips the ledger and splits every name.
 ReadLNoLedger(f) == SplitOnly(f)
 
@@ -21,7 +26,10 @@ RecordLastWins(pr, hd, fp, f, nm, tl, sc) ==
 
 \* Sabotage: the sink refuses every advertised name (CR thread 4713678630).
 \* NullPair is allowed only for a name that must not resolve, so this must
-\* fail the strengthened ExactRoundTrip on the first unambiguous call.
+\* fail the strengthened ExactRoundTrip on the first unambiguous call. The
+\* RefuseAll.cfg list therefore leaves ActiveScopeResolves out (CR thread
+\* 4728243016): the blanket refusal violates it before any Call, which
+\* would mask the ExactRoundTrip regression this variant exists to detect.
 ReadLRefuseAll(f) == NullPair
 
 \* Sabotage: the first pair wins and a later different pair never refuses.
@@ -36,13 +44,20 @@ ReadLNoRefuse(f) == IF firstPair[f] # NullPair THEN firstPair[f] ELSE SplitOnly(
 
 \* Sabotage (CR thread 4727751392): the pre-fix process-wide ledger. The
 \* resolution reads the lifetime pairs and refuses a conflicted name for
-\* good; scopes and scope ends change nothing. After the conflicting scope
-\* ends, the surviving pair alone is live, the call is unambiguous at call
-\* time, yet the name still resolves to nothing, which fails both
-\* ExactRoundTrip and ActiveScopeResolves.
+\* good; scopes and scope ends change nothing. Two live scopes can hold
+\* conflicting pairs together (CR thread 4728243021); ending one of them
+\* leaves the survivor alone, so the survivor is unambiguous at call time,
+\* yet the name still resolves to nothing, which fails both ExactRoundTrip
+\* and ActiveScopeResolves.
 ReadLStale(f) ==
     IF Cardinality(pairs[f]) > 1 THEN NullPair
     ELSE IF Cardinality(pairs[f]) = 1 THEN CHOOSE p \in pairs[f] : TRUE
     ELSE SplitOnly(f)
+
+\* Sabotage (CR thread 4728243023): the ended-scope guard is gone. A build
+\* that raced past its scope's end still records under the ended scope, as
+\* the unfixed ledger did: the stale triple counts as advertised and no
+\* later end ever strips it, which fails HoldsAreLive.
+AdvertiseStale(nm, tl) == \E sc \in Scopes : AdvertiseUnder(nm, tl, sc)
 
 ====
