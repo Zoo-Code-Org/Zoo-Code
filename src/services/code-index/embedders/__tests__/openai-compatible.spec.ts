@@ -739,12 +739,15 @@ describe("OpenAICompatibleEmbedder", () => {
 					})
 				})
 
-				it("does not resend a batch that succeeded before a later 429", async () => {
+				it("does not resend a batch that succeeded before a later 429 and keeps its usage", async () => {
 					const embedder = new OpenAICompatibleEmbedder(azureUrl, testApiKey, testModelId, MAX_BATCH_TOKENS)
 					// Each text fills most of a batch, so the two texts go in two requests.
 					const texts = ["a", "b"].map((letter) => letter.repeat((MAX_BATCH_TOKENS - 1) * 4))
 					const ok = (values: number[]) =>
-						createMockResponse({ data: [{ embedding: createBase64Embedding(values) }], usage: {} })
+						createMockResponse({
+							data: [{ embedding: createBase64Embedding(values) }],
+							usage: { prompt_tokens: 10 * values[0], total_tokens: 10 * values[0] },
+						})
 					vi.mocked(global.fetch)
 						.mockResolvedValueOnce(ok([1]))
 						.mockResolvedValueOnce(new Response("limited", { status: 429 }))
@@ -754,6 +757,26 @@ describe("OpenAICompatibleEmbedder", () => {
 					expect(global.fetch).toHaveBeenCalledTimes(3)
 					expectEmbeddingValues(result.embeddings[0], [1])
 					expectEmbeddingValues(result.embeddings[1], [2])
+					expect(result.usage).toEqual({ promptTokens: 30, totalTokens: 30 })
+				})
+
+				it("drops kept batches when the next call has other texts", async () => {
+					const embedder = new OpenAICompatibleEmbedder(azureUrl, testApiKey, testModelId, MAX_BATCH_TOKENS)
+					const texts = ["a", "b"].map((letter) => letter.repeat((MAX_BATCH_TOKENS - 1) * 4))
+					const ok = (values: number[]) =>
+						createMockResponse({ data: [{ embedding: createBase64Embedding(values) }], usage: {} })
+					vi.mocked(global.fetch)
+						.mockResolvedValueOnce(ok([1]))
+						.mockResolvedValueOnce(new Response("limited", { status: 429 }))
+						.mockResolvedValueOnce(ok([9]))
+						.mockResolvedValueOnce(ok([3]))
+						.mockResolvedValueOnce(ok([2]))
+					await expect(embedder.createEmbeddings(texts)).rejects.toMatchObject({ statusCode: 429 })
+					await embedder.createEmbeddings(["other"])
+					expect(embedder["completedEmbeddings"].size).toBe(0)
+					const result = await embedder.createEmbeddings(texts)
+					expect(global.fetch).toHaveBeenCalledTimes(5)
+					expectEmbeddingValues(result.embeddings[0], [3])
 				})
 
 				it("drops batches that succeeded before a non-rate-limit failure", async () => {
@@ -766,7 +789,10 @@ describe("OpenAICompatibleEmbedder", () => {
 						.mockResolvedValueOnce(new Response("bad", { status: 400 }))
 						.mockResolvedValueOnce(ok([3]))
 						.mockResolvedValueOnce(ok([2]))
-					await expect(embedder.createEmbeddings(texts)).rejects.toBeDefined()
+					await expect(embedder.createEmbeddings(texts)).rejects.toMatchObject({
+						statusCode: 400,
+						classification: "permanent",
+					})
 					const result = await embedder.createEmbeddings(texts)
 					expect(global.fetch).toHaveBeenCalledTimes(4)
 					expectEmbeddingValues(result.embeddings[0], [3])
@@ -996,7 +1022,13 @@ describe("OpenAICompatibleEmbedder", () => {
 			mockEmbeddingsCreate.mockRejectedValue(genericError)
 
 			const pending = embedder.validateConfiguration()
-			await vi.advanceTimersByTimeAsync(1500)
+			await vi.advanceTimersByTimeAsync(499)
+			expect(mockEmbeddingsCreate).toHaveBeenCalledTimes(1)
+			await vi.advanceTimersByTimeAsync(1)
+			expect(mockEmbeddingsCreate).toHaveBeenCalledTimes(2)
+			await vi.advanceTimersByTimeAsync(999)
+			expect(mockEmbeddingsCreate).toHaveBeenCalledTimes(2)
+			await vi.advanceTimersByTimeAsync(1)
 			const result = await pending
 
 			expect(mockEmbeddingsCreate).toHaveBeenCalledTimes(3)
