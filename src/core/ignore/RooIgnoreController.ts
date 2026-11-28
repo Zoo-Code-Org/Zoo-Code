@@ -63,17 +63,19 @@ export class RooIgnoreController {
 	 */
 	private async loadRooIgnore(): Promise<void> {
 		try {
-			// Reset ignore instance to prevent duplicate patterns
-			this.ignoreInstance = ignore()
+			// Build the rules in a new instance and replace them only after the read, so that checks made
+			// during a reload still use the previous rules instead of an empty instance.
+			const ignoreInstance = ignore()
 			const ignorePath = path.join(this.cwd, ".rooignore")
 			if (await fileExistsAtPath(ignorePath)) {
 				const content = await fs.readFile(ignorePath, "utf8")
+				ignoreInstance.add(content)
+				ignoreInstance.add(".rooignore")
 				this.rooIgnoreContent = content
-				this.ignoreInstance.add(content)
-				this.ignoreInstance.add(".rooignore")
 			} else {
 				this.rooIgnoreContent = undefined
 			}
+			this.ignoreInstance = ignoreInstance
 		} catch (error) {
 			// Should never happen: reading file failed even though it exists
 			console.error("Unexpected error loading .rooignore:", error)

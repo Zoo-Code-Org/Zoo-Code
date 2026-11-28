@@ -267,15 +267,11 @@ function unquoteGitPath(value: string): string {
  * any text with diff.srcPrefix and diff.dstPrefix (`old-.env`), or none with diff.noPrefix.
  */
 function pathsToCheck(gitPath: string, changedPaths: ReadonlySet<string>): string[] {
-	// The longest changed file that the Git extension lists and that the path ends with is the file.
-	let listed: string | undefined
-	for (const changed of changedPaths) {
-		if (gitPath.endsWith(changed) && changed.length > (listed?.length ?? 0)) {
-			listed = changed
-		}
-	}
-	if (listed !== undefined) {
-		return [listed]
+	// The file is one of the changed files that the Git extension lists and that the path ends with. All of
+	// them are checked, because `a/src/x` can be the listed file `a/src/x` or `src/x` with the `a/` prefix.
+	const listed = [...changedPaths].filter((changed) => changed !== "" && gitPath.endsWith(changed))
+	if (listed.length > 0) {
+		return listed
 	}
 	// A file that is not listed is checked as written and without each number of leading folders. It can
 	// then be left out by a rule for another path (`/.env` for `src/.env`), but a blocked file is never kept.

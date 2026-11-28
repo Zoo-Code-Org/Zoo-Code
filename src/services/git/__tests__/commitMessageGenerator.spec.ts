@@ -345,13 +345,13 @@ describe("commitMessageGenerator", () => {
 		})
 
 		it.each([
-			// `src/x` is listed, `src/y` and `y` are not.
-			["a changed file", ["--- a/src/x", "+++ b/src/y"], ["src/x", "b/src/y", "src/y", "y"]],
+			// `src/x`, `x`, and `a/src/x` are listed, `src/y` and `y` are not. The repository root itself ("")
+			// matches no path.
+			["a changed file", ["--- a/src/x", "+++ b/src/y"], ["src/x", "x", "a/src/x", "b/src/y", "src/y", "y"]],
 			["an added file", ["--- /dev/null", "+++ b/y"], ["b/y", "y"]],
-			["a file with custom prefixes", ["--- old-src/x", "+++ new-src/x"], ["src/x"]],
-			["a file that ends with two listed files", ["--- a/lib/src/x", "+++ b/lib/src/x"], ["lib/src/x"]],
+			["a file with custom prefixes", ["--- old-src/x", "+++ new-src/x"], ["src/x", "x"]],
 		])(
-			"checks each path of %s once, as the longest listed file or else by folder",
+			"checks each path of %s once, as each listed file it ends with or else by folder",
 			(_label, pathLines, expected) => {
 				const checked: string[] = []
 				const diff = section("diff --git a/x b/y", ...pathLines, "@@ -0,0 +1 @@", "--- a/z")
@@ -361,11 +361,20 @@ describe("commitMessageGenerator", () => {
 						checked.push(relativePath)
 						return true
 					},
-					new Set(["src/x", "x", "lib/src/x"]),
+					new Set(["src/x", "x", "a/src/x", ""]),
 				)
 				expect(checked).toEqual(expected)
 			},
 		)
+
+		it("leaves out a blocked file when a listed file has the prefix in its own path", () => {
+			// `src/x` is blocked, and its `--- a/src/x` line also ends with the listed `a/src/x`.
+			const listed = new Set(["src/x", "a/src/x", "b/src/x"])
+			const ignored = section("diff --git a/src/x b/src/x", "--- a/src/x", "+++ b/src/x", "@@ -1 +1 @@", "+A=1")
+			expect(omitIgnoredFiles(ignored, (relativePath) => relativePath !== "src/x", listed)).toBe(
+				`diff --git a/src/x b/src/x\n${IGNORED_FILE_NOTE}`,
+			)
+		})
 
 		it("resolves each written path once, with one pass over the listed files", () => {
 			class CountingSet extends Set<string> {
