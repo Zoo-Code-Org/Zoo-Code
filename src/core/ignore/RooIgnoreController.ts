@@ -16,6 +16,8 @@ export class RooIgnoreController {
 	private cwd: string
 	private ignoreInstance: Ignore
 	private disposables: vscode.Disposable[] = []
+	// The number of the most recently started load. Only that load replaces the rules.
+	private latestLoad = 0
 	rooIgnoreContent: string | undefined
 
 	constructor(cwd: string) {
@@ -62,19 +64,23 @@ export class RooIgnoreController {
 	 * Load custom patterns from .rooignore if it exists
 	 */
 	private async loadRooIgnore(): Promise<void> {
+		const load = ++this.latestLoad
 		try {
 			// Build the rules in a new instance and replace them only after the read, so that checks made
 			// during a reload still use the previous rules instead of an empty instance.
 			const ignoreInstance = ignore()
 			const ignorePath = path.join(this.cwd, ".rooignore")
+			let content: string | undefined
 			if (await fileExistsAtPath(ignorePath)) {
-				const content = await fs.readFile(ignorePath, "utf8")
+				content = await fs.readFile(ignorePath, "utf8")
 				ignoreInstance.add(content)
 				ignoreInstance.add(".rooignore")
-				this.rooIgnoreContent = content
-			} else {
-				this.rooIgnoreContent = undefined
 			}
+			// A load that started later read a newer file, also when it finished first.
+			if (load !== this.latestLoad) {
+				return
+			}
+			this.rooIgnoreContent = content
 			this.ignoreInstance = ignoreInstance
 		} catch (error) {
 			// Should never happen: reading file failed even though it exists
