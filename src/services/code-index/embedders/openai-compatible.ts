@@ -37,8 +37,10 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 	private readonly isFullUrl: boolean
 	private readonly maxItemTokens: number
 	readonly rateLimitScope: string
-	// Batches that succeeded before a 429, so a paced rerun of the same texts does not resend them.
-	private readonly completedEmbeddings = new Map<string, number[]>()
+	// Batches (with usage) done before a 429, reused by a paced rerun of the same call. A stopped
+	// paced wait or a non-429 failure never reruns, so those and any other call drop them.
+	private readonly completedEmbeddings = new Map<string, Required<EmbeddingResponse>>()
+	private completedCallKey = ""
 
 	/**
 	 * Creates a new OpenAI Compatible embedder
@@ -112,6 +114,9 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 				})
 			: texts
 
+		const callKey = JSON.stringify([modelToUse, ...processedTexts])
+		if (callKey !== this.completedCallKey) this.completedEmbeddings.clear()
+		this.completedCallKey = callKey
 		const allEmbeddings: number[][] = []
 		const usage = { promptTokens: 0, totalTokens: 0 }
 		const remainingTexts = [...processedTexts]
@@ -152,24 +157,21 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 			}
 
 			if (currentBatch.length > 0) {
-				const cached = currentBatch.map((text) => this.completedEmbeddings.get(`${modelToUse}\0${text}`))
-				const batchResult = cached.every((embedding) => embedding !== undefined)
-					? { embeddings: cached as number[][], usage: { promptTokens: 0, totalTokens: 0 } }
-					: await this._embedBatch(currentBatch, modelToUse).catch((error: unknown) => {
-							// Only a paced 429 rerun reuses these; after any other failure nothing would delete them.
-							if (classifyIndexingError(error) !== "rate-limit") this.completedEmbeddings.clear()
-							throw error
-						})
-				currentBatch.forEach((text, index) =>
-					this.completedEmbeddings.set(`${modelToUse}\0${text}`, batchResult.embeddings[index]),
-				)
+				const batchKey = JSON.stringify([modelToUse, ...currentBatch])
+				const batchResult =
+					this.completedEmbeddings.get(batchKey) ??
+					(await this._embedBatch(currentBatch, modelToUse).catch((error: unknown) => {
+						if (classifyIndexingError(error) !== "rate-limit") this.completedEmbeddings.clear()
+						throw error
+					}))
+				this.completedEmbeddings.set(batchKey, batchResult)
 				allEmbeddings.push(...batchResult.embeddings)
 				usage.promptTokens += batchResult.usage.promptTokens
 				usage.totalTokens += batchResult.usage.totalTokens
 			}
 		}
 
-		for (const text of processedTexts) this.completedEmbeddings.delete(`${modelToUse}\0${text}`)
+		this.completedEmbeddings.clear()
 		return { embeddings: allEmbeddings, usage }
 	}
 

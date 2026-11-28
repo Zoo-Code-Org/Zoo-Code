@@ -287,7 +287,7 @@ describe("DirectoryScanner", () => {
 				Object.assign(new Error("limited"), { status: 429, retryAfterMs: 60_000 }),
 			)
 			vi.useFakeTimers()
-			const pending = pacedScanner.scanDirectory("/test", undefined, onError, undefined, controller.signal)
+			const pending = pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal)
 			await vi.advanceTimersByTimeAsync(10)
 			controller.abort()
 			await vi.advanceTimersByTimeAsync(10_000)
