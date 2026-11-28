@@ -28,6 +28,7 @@ import {
 	PREVIOUS_REQUEST_STILL_RUNNING_MESSAGE,
 	type GitAPI,
 	type GitRepository,
+	type GitRepositoryState,
 } from "../commitMessageGenerator"
 import { ClineProvider } from "../../../core/webview/ClineProvider"
 import { singleCompletionHandler } from "../../../utils/single-completion-handler"
@@ -45,6 +46,9 @@ const { watcherDispose, makeWatcher } = vi.hoisted(() => {
 	return { watcherDispose, makeWatcher }
 })
 
+// The workspace folders that the vscode double reports. Each test starts with none.
+const workspace = vi.hoisted(() => ({ folders: [] as Array<{ uri: { fsPath: string } }> }))
+
 vi.mock("vscode", () => ({
 	ProgressLocation: {
 		Notification: 15,
@@ -57,6 +61,9 @@ vi.mock("vscode", () => ({
 	},
 	workspace: {
 		createFileSystemWatcher: vi.fn(makeWatcher),
+		get workspaceFolders() {
+			return workspace.folders
+		},
 	},
 	extensions: {
 		getExtension: vi.fn(),
@@ -91,6 +98,20 @@ function makeRepo(root: string, overrides: Partial<GitRepository> = {}): GitRepo
 function useOnlyRepository(repository: GitRepository): void {
 	const gitApi: GitAPI = { repositories: [repository] }
 	;(vscode.extensions.getExtension as Mock).mockReturnValue({ isActive: true, exports: { getAPI: () => gitApi } })
+}
+
+/** Runs `test` in a new temporary folder that contains `files`, then removes the folder. */
+async function inTempFolder(files: Record<string, string>, test: (folder: string) => Promise<void>): Promise<void> {
+	const folder = await mkdtemp(path.join(tmpdir(), "zoo-commit-"))
+	try {
+		for (const [file, content] of Object.entries(files)) {
+			await mkdir(path.dirname(path.join(folder, file)), { recursive: true })
+			await writeFile(path.join(folder, file), content)
+		}
+		await test(folder)
+	} finally {
+		await rm(folder, { recursive: true, force: true })
+	}
 }
 
 function deferred<T>() {
@@ -139,6 +160,7 @@ describe("commitMessageGenerator", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		resetCommitMessageRequestState()
+		workspace.folders = []
 		;(vscode.window as unknown as { activeTextEditor?: vscode.TextEditor }).activeTextEditor = undefined
 	})
 
@@ -211,10 +233,15 @@ describe("commitMessageGenerator", () => {
 				),
 			],
 			[
-				"a pure rename",
+				"a pure rename from a blocked path",
+				section("diff --git a/.env b/x", "similarity index 100%", "rename from .env", "rename to x"),
+			],
+			[
+				"a pure rename to a blocked path",
 				section("diff --git a/x b/.env", "similarity index 100%", "rename from x", "rename to .env"),
 			],
-			["a copy", section("diff --git a/.env b/y", "copy from .env", "copy to y")],
+			["a copy from a blocked path", section("diff --git a/.env b/y", "copy from .env", "copy to y")],
+			["a copy to a blocked path", section("diff --git a/y b/.env", "copy from y", "copy to .env")],
 			[
 				"a path with a space (Git adds a tab)",
 				section(
@@ -318,33 +345,41 @@ describe("commitMessageGenerator", () => {
 		})
 
 		it.each([
-			["a changed file", ["--- a/src/x", "+++ b/src/y"], ["a/src/x", "src/x", "x", "b/src/y", "src/y", "y"]],
+			// `src/x` is listed, `src/y` and `y` are not.
+			["a changed file", ["--- a/src/x", "+++ b/src/y"], ["src/x", "b/src/y", "src/y", "y"]],
 			["an added file", ["--- /dev/null", "+++ b/y"], ["b/y", "y"]],
-			[
-				"a file with custom prefixes",
-				["--- old-src/x", "+++ new-src/x"],
-				["old-src/x", "x", "src/x", "new-src/x"],
-			],
-		])("checks each path of %s once, by folder and by listed path", (_label, pathLines, expected) => {
-			const checked: string[] = []
-			const diff = section("diff --git a/x b/y", ...pathLines, "@@ -0,0 +1 @@", "--- a/z")
-			omitIgnoredFiles(
-				diff,
-				(relativePath) => {
-					checked.push(relativePath)
-					return true
-				},
-				new Set(["src/x"]),
-			)
-			expect(checked).toEqual(expected)
-		})
-
-		it("checks a bounded number of paths for a diff of many files", () => {
-			const files = Array.from({ length: 500 }, (_, i) => `src/feature/file${i}.ts`)
-			const diff = files
-				.map((file) =>
-					section(`diff --git a/${file} b/${file}`, `--- a/${file}`, `+++ b/${file}`, "@@ -1 +1 @@", "+x"),
+			["a file with custom prefixes", ["--- old-src/x", "+++ new-src/x"], ["src/x"]],
+			["a file that ends with two listed files", ["--- a/lib/src/x", "+++ b/lib/src/x"], ["lib/src/x"]],
+		])(
+			"checks each path of %s once, as the longest listed file or else by folder",
+			(_label, pathLines, expected) => {
+				const checked: string[] = []
+				const diff = section("diff --git a/x b/y", ...pathLines, "@@ -0,0 +1 @@", "--- a/z")
+				omitIgnoredFiles(
+					diff,
+					(relativePath) => {
+						checked.push(relativePath)
+						return true
+					},
+					new Set(["src/x", "x", "lib/src/x"]),
 				)
+				expect(checked).toEqual(expected)
+			},
+		)
+
+		it("resolves each written path once, with one pass over the listed files", () => {
+			class CountingSet extends Set<string> {
+				passes = 0;
+				override [Symbol.iterator]() {
+					this.passes++
+					return super[Symbol.iterator]()
+				}
+			}
+			// Long paths, written without prefixes, so that the `---` and `+++` lines of a file are equal.
+			const files = Array.from({ length: 500 }, (_, i) => `src/${"d".repeat(4000)}/file${i}.ts`)
+			const changedPaths = new CountingSet(files)
+			const diff = files
+				.map((file) => section(`diff --git ${file} ${file}`, `--- ${file}`, `+++ ${file}`, "@@ -1 +1 @@", "+x"))
 				.join("\n")
 			let checks = 0
 			omitIgnoredFiles(
@@ -353,10 +388,10 @@ describe("commitMessageGenerator", () => {
 					checks++
 					return true
 				},
-				new Set(files),
+				changedPaths,
 			)
-			// Each file: a/src/feature/fileN.ts and b/..., then src/feature/fileN.ts, feature/fileN.ts, fileN.ts.
-			expect(checks).toBe(files.length * 5)
+			expect(changedPaths.passes).toBe(files.length)
+			expect(checks).toBe(files.length)
 		})
 	})
 
@@ -1322,28 +1357,138 @@ describe("commitMessageGenerator", () => {
 			}
 		})
 
-		it("finds a renamed file by its original path behind custom prefixes", async () => {
-			const root = await mkdtemp(path.join(tmpdir(), "zoo-commit-"))
-			try {
-				await writeFile(path.join(root, ".rooignore"), ".env\n")
-				const renamed = {
-					uri: vscode.Uri.file(path.join(root, "moved.txt")),
-					originalUri: vscode.Uri.file(path.join(root, ".env")),
-					status: 3,
-				}
-				mockRepo = makeRepo(root, { state: { indexChanges: [renamed] } })
+		it.each<[string, (envFile: vscode.Uri, otherFile: vscode.Uri) => GitRepositoryState]>([
+			["the staged changes", (envFile) => ({ indexChanges: [{ uri: envFile, status: 5 }] })],
+			["the merge changes", (envFile) => ({ mergeChanges: [{ uri: envFile, status: 5 }] })],
+			["the working-tree changes", (envFile) => ({ workingTreeChanges: [{ uri: envFile, status: 5 }] })],
+			["the untracked changes", (envFile) => ({ untrackedChanges: [{ uri: envFile, status: 7 }] })],
+			[
+				"the original path of a renamed file",
+				(envFile, otherFile) => ({ indexChanges: [{ uri: otherFile, originalUri: envFile, status: 3 }] }),
+			],
+			[
+				"the new path of a renamed file",
+				(envFile, otherFile) => ({ indexChanges: [{ uri: envFile, originalUri: otherFile, status: 3 }] }),
+			],
+		])("finds a blocked file behind custom prefixes when %s list it", async (_label, makeState) => {
+			await inTempFolder({ ".rooignore": ".env\n" }, async (root) => {
+				const file = (name: string) => vscode.Uri.file(path.join(root, name))
+				mockRepo = makeRepo(root, { state: makeState(file(".env"), file("other.txt")) })
 				useOnlyRepository(mockRepo)
-				// Without rename detection, the diff shows the old file as deleted.
-				const diff = "diff --git old-.env new-.env\n--- old-.env\n+++ /dev/null\n@@ -1 +0,0 @@\n-DB=hunter5"
-				mockRepo.diff = vi.fn().mockResolvedValue(diff)
-				;(singleCompletionHandler as Mock).mockResolvedValue("chore: move config")
+				// With diff.srcPrefix=old- and diff.dstPrefix=new-
+				const diff = "diff --git old-.env new-.env\n--- old-.env\n+++ new-.env\n@@ -1 +1 @@\n+DB=hunter5"
+				mockRepo.diff = vi.fn((cached?: boolean) => Promise.resolve(cached ? diff : ""))
+				;(singleCompletionHandler as Mock).mockResolvedValue("chore: update config")
 
 				await generateCommitMessage({ provider: mockProvider, outputChannel: mockOutputChannel })
 
-				expect((singleCompletionHandler as Mock).mock.calls[0][1]).not.toContain("hunter5")
-			} finally {
-				await rm(root, { recursive: true, force: true })
-			}
+				const prompt = (singleCompletionHandler as Mock).mock.calls[0][1] as string
+				expect(prompt).not.toContain("hunter5")
+				expect(prompt).toContain(`diff --git old-.env new-.env\n${IGNORED_FILE_NOTE}`)
+			})
+		})
+
+		it("checks a listed file by its own path, so negated rules keep it as in chat", async () => {
+			await inTempFolder({ ".rooignore": "*\n!src/\n!src/**\n" }, async (root) => {
+				const changes = ["src/x.ts", ".env"].map((file) => ({
+					uri: vscode.Uri.file(path.join(root, file)),
+					status: 5,
+				}))
+				mockRepo = makeRepo(root, { state: { workingTreeChanges: changes } })
+				useOnlyRepository(mockRepo)
+				const diff = [
+					"diff --git a/src/x.ts b/src/x.ts",
+					"--- a/src/x.ts",
+					"+++ b/src/x.ts",
+					"@@ -1 +1 @@",
+					"+export const visible = 1",
+					"diff --git a/.env b/.env",
+					"--- a/.env",
+					"+++ b/.env",
+					"@@ -1 +1 @@",
+					"+DB=hunter6",
+				].join("\n")
+				mockRepo.diff = vi.fn().mockResolvedValue(diff)
+				;(singleCompletionHandler as Mock).mockResolvedValue("feat: add x")
+
+				await generateCommitMessage({ provider: mockProvider, outputChannel: mockOutputChannel })
+
+				const prompt = (singleCompletionHandler as Mock).mock.calls[0][1] as string
+				expect(prompt).toContain("+export const visible = 1")
+				expect(prompt).not.toContain("hunter6")
+			})
+		})
+
+		it.each([
+			// The rule of a workspace folder applies only to the files in that folder.
+			["inside the repository", "repo/pkg", { "repo/pkg/.rooignore": "secret.txt\n" }],
+			["that contains the repository", ".", { ".rooignore": "/repo/pkg/secret.txt\n" }],
+		])("applies the .rooignore of a workspace folder %s", async (_label, workspaceFolder, files) => {
+			await inTempFolder(files, async (folder) => {
+				const root = path.join(folder, "repo")
+				workspace.folders = [{ uri: { fsPath: path.join(folder, workspaceFolder) } }]
+				const changes = ["pkg/secret.txt", "secret.txt"].map((file) => ({
+					uri: vscode.Uri.file(path.join(root, file)),
+					status: 5,
+				}))
+				mockRepo = makeRepo(root, { state: { workingTreeChanges: changes } })
+				useOnlyRepository(mockRepo)
+				const diff = [
+					"diff --git a/pkg/secret.txt b/pkg/secret.txt",
+					"--- a/pkg/secret.txt",
+					"+++ b/pkg/secret.txt",
+					"@@ -1 +1 @@",
+					"+DB=hunter7",
+					"diff --git a/secret.txt b/secret.txt",
+					"--- a/secret.txt",
+					"+++ b/secret.txt",
+					"@@ -1 +1 @@",
+					"+kept=1",
+				].join("\n")
+				mockRepo.diff = vi.fn().mockResolvedValue(diff)
+				;(singleCompletionHandler as Mock).mockResolvedValue("chore: update")
+
+				await generateCommitMessage({ provider: mockProvider, outputChannel: mockOutputChannel })
+
+				const prompt = (singleCompletionHandler as Mock).mock.calls[0][1] as string
+				expect(prompt).not.toContain("hunter7")
+				expect(prompt).toContain(`diff --git a/pkg/secret.txt b/pkg/secret.txt\n${IGNORED_FILE_NOTE}`)
+				expect(prompt).toContain("+kept=1")
+			})
+		})
+
+		it("does not read the .rooignore of a workspace folder next to the repository", async () => {
+			// A folder named .rooignore cannot be read, which stops generation when the filter reads it.
+			await inTempFolder({ "other/.rooignore/.keep": "", "repo/.keep": "" }, async (folder) => {
+				workspace.folders = [{ uri: { fsPath: path.join(folder, "other") } }]
+				mockRepo = makeRepo(path.join(folder, "repo"))
+				useOnlyRepository(mockRepo)
+				const diff = "diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n+kept=1"
+				mockRepo.diff = vi.fn().mockResolvedValue(diff)
+				;(singleCompletionHandler as Mock).mockResolvedValue("chore: update")
+
+				await generateCommitMessage({ provider: mockProvider, outputChannel: mockOutputChannel })
+
+				expect((singleCompletionHandler as Mock).mock.calls[0][1]).toContain(diff)
+			})
+		})
+
+		it("stops without a provider request when the .rooignore of a workspace folder cannot be read", async () => {
+			await inTempFolder({ "repo/pkg/.rooignore/.keep": "" }, async (folder) => {
+				vi.spyOn(console, "error").mockImplementation(() => {})
+				workspace.folders = [{ uri: { fsPath: path.join(folder, "repo/pkg") } }]
+				mockRepo = makeRepo(path.join(folder, "repo"))
+				useOnlyRepository(mockRepo)
+				mockRepo.diff = vi.fn().mockResolvedValue("diff --git a/pkg/.env b/pkg/.env\n@@ -1 +1 @@\n+DB=hunter2")
+
+				await generateCommitMessage({ provider: mockProvider, outputChannel: mockOutputChannel })
+
+				expect(singleCompletionHandler).not.toHaveBeenCalled()
+				expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+					`Failed to generate commit message: ${ROOIGNORE_UNREADABLE_MESSAGE}`,
+				)
+			})
+			vi.restoreAllMocks()
 		})
 
 		it.skipIf(process.platform === "win32")(

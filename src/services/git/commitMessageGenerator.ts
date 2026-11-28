@@ -262,34 +262,41 @@ function unquoteGitPath(value: string): string {
 }
 
 /**
+ * The repository-relative paths to check for a path as the diff writes it. The written path can start
+ * with a prefix that is not part of it: `a/` and `b/` by default, `i/` or `w/` with diff.mnemonicPrefix,
+ * any text with diff.srcPrefix and diff.dstPrefix (`old-.env`), or none with diff.noPrefix.
+ */
+function pathsToCheck(gitPath: string, changedPaths: ReadonlySet<string>): string[] {
+	// The longest changed file that the Git extension lists and that the path ends with is the file.
+	let listed: string | undefined
+	for (const changed of changedPaths) {
+		if (gitPath.endsWith(changed) && changed.length > (listed?.length ?? 0)) {
+			listed = changed
+		}
+	}
+	if (listed !== undefined) {
+		return [listed]
+	}
+	// A file that is not listed is checked as written and without each number of leading folders. It can
+	// then be left out by a rule for another path (`/.env` for `src/.env`), but a blocked file is never kept.
+	const segments = gitPath.split("/")
+	return segments.map((_, start) => segments.slice(start).join("/"))
+}
+
+/**
  * True when `.rooignore` blocks a path of the diff section (paths are read before its first hunk).
- * `changedPaths` are the repository-relative paths of the changed files that the Git extension lists.
  */
 function isSectionBlocked(
 	section: string[],
 	isAllowed: (relativePath: string) => boolean,
-	changedPaths: ReadonlySet<string>,
+	resolvePath: (gitPath: string) => string[],
 ): boolean {
 	const firstHunk = section.findIndex((line) => line.startsWith("@@"))
 	const candidates = new Set<string>()
 	for (const line of section.slice(0, firstHunk === -1 ? section.length : firstHunk)) {
 		const [, written] = DIFF_PATH_LINE.exec(line) ?? []
-		if (written === undefined || written === "/dev/null") {
-			continue
-		}
-		// The path can start with a prefix that is not part of it: `a/` and `b/` by default, `i/` or `w/` with
-		// diff.mnemonicPrefix, any text with diff.srcPrefix and diff.dstPrefix (`old-.env`), or none with
-		// diff.noPrefix. The path is checked as written, without each number of leading folders, and as
-		// each listed changed path that it ends with. A file can then be left out by a rule for another
-		// path (`/.env` for `src/.env`), but a blocked file is never kept.
-		const gitPath = unquoteGitPath(written)
-		const segments = gitPath.split("/")
-		segments.forEach((_, start) => candidates.add(segments.slice(start).join("/")))
-		for (let start = 0; start < gitPath.length; start++) {
-			const suffix = gitPath.slice(start)
-			if (changedPaths.has(suffix)) {
-				candidates.add(suffix)
-			}
+		if (written !== undefined && written !== "/dev/null") {
+			resolvePath(unquoteGitPath(written)).forEach((candidate) => candidates.add(candidate))
 		}
 	}
 	return [...candidates].some((candidate) => !isAllowed(candidate))
@@ -305,12 +312,20 @@ export function omitIgnoredFiles(
 	isAllowed: (relativePath: string) => boolean,
 	changedPaths: ReadonlySet<string> = new Set(),
 ): string {
+	// A file has one or two path lines, and each is resolved once.
+	const resolved = new Map<string, string[]>()
+	const resolvePath = (gitPath: string) => {
+		const paths = resolved.get(gitPath) ?? pathsToCheck(gitPath, changedPaths)
+		resolved.set(gitPath, paths)
+		return paths
+	}
 	const kept: string[] = []
 	let section: string[] = []
 	const closeSection = () => {
 		const [header = ""] = section
+		const blocked = isSectionBlocked(section, isAllowed, resolvePath)
 		// One push per line: spreading a large file into push() would exceed the argument limit.
-		for (const line of isSectionBlocked(section, isAllowed, changedPaths) ? [header, IGNORED_FILE_NOTE] : section) {
+		for (const line of blocked ? [header, IGNORED_FILE_NOTE] : section) {
 			kept.push(line)
 		}
 		section = []
@@ -340,17 +355,36 @@ async function isMissing(filePath: string): Promise<boolean> {
 	}
 }
 
+/** True when `target` is `folder` or inside it. */
+function isInFolder(folder: string, target: string): boolean {
+	const relative = path.relative(folder, target)
+	return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
 /**
- * The diff without the content of files that `.rooignore` in the repository root blocks. Rejects when
- * `.rooignore` exists but cannot be read, because the controller then allows every file.
+ * The folders whose `.rooignore` applies to the repository: its root, and each workspace folder that
+ * is inside the root or contains it. Chat reads `.rooignore` from the workspace folder.
+ */
+function rooIgnoreFolders(root: string): string[] {
+	const workspaceFolders = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath)
+	const related = workspaceFolders.filter((folder) => isInFolder(root, folder) || isInFolder(folder, root))
+	return [...new Set([root, ...related])]
+}
+
+/**
+ * The diff without the content of files that a `.rooignore` of `rooIgnoreFolders` blocks. As in chat,
+ * each `.rooignore` applies only to the files in its folder. Rejects when a `.rooignore` exists but
+ * cannot be read, because the controller then allows every file.
  */
 async function withoutIgnoredFiles(repository: GitRepository, diff: string): Promise<string> {
 	const root = repository.rootUri.fsPath
-	const rooIgnore = new RooIgnoreController(root)
+	const controllers = rooIgnoreFolders(root).map((folder) => ({ folder, rooIgnore: new RooIgnoreController(folder) }))
 	try {
-		await rooIgnore.initialize()
-		if (rooIgnore.rooIgnoreContent === undefined && !(await isMissing(path.join(root, ".rooignore")))) {
-			throw new Error(ROOIGNORE_UNREADABLE_MESSAGE)
+		for (const { folder, rooIgnore } of controllers) {
+			await rooIgnore.initialize()
+			if (rooIgnore.rooIgnoreContent === undefined && !(await isMissing(path.join(folder, ".rooignore")))) {
+				throw new Error(ROOIGNORE_UNREADABLE_MESSAGE)
+			}
 		}
 		const state = repository.state
 		const changes = [state?.indexChanges, state?.mergeChanges, state?.workingTreeChanges, state?.untrackedChanges]
@@ -360,9 +394,12 @@ async function withoutIgnoredFiles(repository: GitRepository, diff: string): Pro
 				.flatMap((change) => [change.uri, change.originalUri ?? change.uri])
 				.map((uri) => path.relative(root, uri.fsPath).split(path.sep).join("/")),
 		)
-		return omitIgnoredFiles(diff, (relativePath) => rooIgnore.validateAccess(relativePath), changedPaths)
+		// validateAccess allows each file outside the folder of its controller.
+		const isAllowed = (relativePath: string) =>
+			controllers.every(({ rooIgnore }) => rooIgnore.validateAccess(path.join(root, relativePath)))
+		return omitIgnoredFiles(diff, isAllowed, changedPaths)
 	} finally {
-		rooIgnore.dispose()
+		controllers.forEach(({ rooIgnore }) => rooIgnore.dispose())
 	}
 }
 
