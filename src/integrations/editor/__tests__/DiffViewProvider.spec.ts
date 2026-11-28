@@ -15,7 +15,6 @@ import { safeWriteText } from "../../../services/file-safety/safeWriteText"
 import { ObservationRegistry } from "../../../core/task/observationRegistry"
 import { createDirectoriesForFile } from "../../../utils/fs"
 import { acquireFileLock } from "../../../utils/fileLock"
-import type { Task } from "../../../core/task/Task"
 
 // Mock delay
 vi.mock("delay", () => ({
@@ -256,7 +255,7 @@ describe("DiffViewProvider", () => {
 					}),
 				}),
 			},
-		}
+		} as unknown as Task
 
 		diffViewProvider = new DiffViewProvider(mockCwd, mockTask)
 		// Mock the necessary properties and methods

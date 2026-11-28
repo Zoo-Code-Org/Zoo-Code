@@ -141,6 +141,7 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
+			toolCallId: "test-call",
 		})
 
 		expect(mockSaveDirectly).toHaveBeenCalledWith(
@@ -164,6 +165,7 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
+			toolCallId: "test-call",
 		})
 
 		expect(mockHandleError).toHaveBeenCalledWith("applying diff", guardError)
@@ -176,6 +178,7 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
+			toolCallId: "test-call",
 		})
 
 		// The focus-disruption save has no diff view to observe the file, so the tool read
@@ -262,6 +265,7 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
+			toolCallId: "test-call",
 		})
 
 		// A read that straddled a write proves nothing about the current version, so no
@@ -295,6 +299,7 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 				askApproval: mockAskApproval,
 				handleError: mockHandleError,
 				pushToolResult: mockPushToolResult,
+				toolCallId: "test-call",
 			})
 
 			// Both stat calls must be consumed: beforeEach only clears call history, so a
@@ -332,6 +337,7 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
+			toolCallId: "test-call",
 		})
 
 		expect(mockSaveDirectly).not.toHaveBeenCalled()
@@ -347,6 +353,7 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
+			toolCallId: "test-call",
 		})
 
 		expect(mockSaveDirectly).not.toHaveBeenCalled()
@@ -385,6 +392,7 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
+			toolCallId: "test-call",
 		})
 
 		expect(diffViewStub.saveChanges).toHaveBeenCalled()
