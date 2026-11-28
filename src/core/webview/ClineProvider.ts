@@ -6492,12 +6492,15 @@ export class ClineProvider
 			// overlay. A view that pinned a profile would keep serving that profile's settings, so
 			// getState() and the new Task would receive the overlay instead of the configuration the
 			// caller supplied. Drop this view's overlay - and only this view's - so an explicit
-			// configuration wins. When the payload names a profile, setProviderProfile below pins and
-			// seeds the overlay from the stored record, so it has to run after this.
+			// configuration wins. The payload is what makes a drop meaningful, so it is checked
+			// first: a createTask carrying no provider settings has nothing to override, and its
+			// own buffer is then never touched. When the payload names a profile,
+			// setProviderProfile below pins and seeds the overlay from the stored record, so it
+			// has to run after this.
 			if (
 				!configuration.currentApiConfigName &&
-				this.viewLocalState.apiConfiguration &&
-				PROVIDER_SETTINGS_KEYS.some((key) => configuration[key] !== undefined)
+				PROVIDER_SETTINGS_KEYS.some((key) => configuration[key] !== undefined) &&
+				this.viewLocalState.apiConfiguration
 			) {
 				await this._saveViewLocalStateFromMutation({ apiConfiguration: undefined })
 			}
