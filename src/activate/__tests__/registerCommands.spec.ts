@@ -4,6 +4,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { ClineProvider } from "../../core/webview/ClineProvider"
 import { WebviewFocusTracker } from "../../core/webview/WebviewFocusTracker"
+import { MdmService } from "../../services/mdm/MdmService"
 import { ContextProxy } from "../../core/config/ContextProxy"
 import { makeExtensionContext } from "../../test-utils/vscode"
 
@@ -149,11 +150,11 @@ describe("registerCommands handlers", () => {
 	let mockVisibleProvider: {
 		postMessageToWebview: Mock
 		retryWebviewRecovery: Mock<() => Promise<void>>
-		evictCurrentTask?: Mock
-		refreshWorkspace?: Mock
 	}
 	let mockProvider: {
 		postMessageToWebview: Mock
+		evictCurrentTask: Mock
+		refreshWorkspace: Mock
 		webviewFocusTracker: WebviewFocusTracker
 		retryWebviewRecovery: Mock<() => Promise<void>>
 		whenViewResolved: Mock<() => Promise<void>>
@@ -188,6 +189,8 @@ describe("registerCommands handlers", () => {
 		mockProvider = {
 			retryWebviewRecovery: vi.fn().mockResolvedValue(undefined),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+			refreshWorkspace: vi.fn().mockResolvedValue(undefined),
 			webviewFocusTracker: new WebviewFocusTracker(),
 			// plusButtonClicked waits for the view before posting, so the double needs the gate.
 			whenViewResolved: vi.fn().mockResolvedValue(undefined),
@@ -700,16 +703,11 @@ describe("registerCommands handlers", () => {
 		})
 	})
 	it("plusButtonClicked calls evictCurrentTask on the registered sidebar provider", async () => {
-		const evictCurrentTask = vi.fn().mockResolvedValue(undefined)
-		const refreshWorkspace = vi.fn().mockResolvedValue(undefined)
-		mockVisibleProvider.evictCurrentTask = evictCurrentTask
-		mockVisibleProvider.refreshWorkspace = refreshWorkspace
-
 		await handlers["zoo-code.plusButtonClicked"]()
 
 		expect(TelemetryService.instance.captureTitleButtonClicked).toHaveBeenCalledWith("plus")
-		expect(evictCurrentTask).toHaveBeenCalledTimes(1)
-		expect(refreshWorkspace).toHaveBeenCalledTimes(1)
+		expect(mockProvider.evictCurrentTask).toHaveBeenCalledTimes(1)
+		expect(mockProvider.refreshWorkspace).toHaveBeenCalledTimes(1)
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "chatButtonClicked" })
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "focusInput" })
 	})
@@ -874,7 +872,11 @@ describe("openClineInNewTab", () => {
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(mockExistingProvider)
 
-		const result = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		const result = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		expect(result).toBe(mockExistingProvider)
 		expect(mockPanel.reveal).toHaveBeenCalledTimes(1)
@@ -895,7 +897,11 @@ describe("openClineInNewTab", () => {
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		expect(mockPanel.reveal).not.toHaveBeenCalled()
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)

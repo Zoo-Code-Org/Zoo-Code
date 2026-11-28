@@ -284,6 +284,9 @@ function releaseProfileCreate(name: string): boolean {
 		profileCreateClaims.delete(name)
 		return true
 	}
+	profileCreateClaims.set(name, remaining)
+	return false
+}
 
 type ProfileActivationSnapshot = {
 	listApiConfigMeta: ProviderSettingsEntry[] | undefined
@@ -291,6 +294,7 @@ type ProfileActivationSnapshot = {
 	viewCurrentApiConfigName: string | undefined
 	providerSettings: RooCodeSettings
 	viewApiConfiguration: ProviderSettings | undefined
+	viewStates: Record<string, PersistedViewState>
 }
 
 type ProviderManagerSnapshot = {
@@ -301,6 +305,14 @@ type ProviderManagerSnapshot = {
 	recordUnreadable: boolean
 	previousCurrentProfileName: string | undefined
 	claimedCreate: boolean
+}
+
+function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, task: Task): void {
+	const cleanupFunctions = listeners.get(task)
+	if (cleanupFunctions) {
+		cleanupFunctions.forEach((cleanup) => cleanup())
+		listeners.delete(task)
+	}
 }
 
 export class ClineProvider
@@ -2968,7 +2980,6 @@ export class ClineProvider
 					await this.activateProviderProfileUnlocked(
 						{ name: profile.name },
 						{ persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
-						signal,
 					)
 				} else {
 					// The task will continue with the current/default configuration.
@@ -3095,6 +3106,10 @@ export class ClineProvider
 			viewCurrentApiConfigName: this.viewLocalState?.currentApiConfigName,
 			providerSettings,
 			viewApiConfiguration: this.viewLocalState?.apiConfiguration,
+			// The activation's pin write merges into and prunes the durable map: the
+			// rollback needs the exact pre-activation map to bring back any sibling the
+			// pruning evicted, entry metadata included.
+			viewStates: this.getPersistedViewStates({ fresh: true }),
 		}
 	}
 
@@ -3917,13 +3932,6 @@ export class ClineProvider
 			}
 			throw error
 		}
-
-		// Re-pin other live views still buffered on the deleted profile: their
-		// buffer and durable viewStates entry would otherwise keep serving the
-		// deleted profile's name and configuration.
-		await this.rePinViewLocalStateForDeletedProfile(profileToDelete.name, profileToActivate, survivingSettings)
-
-		await this.postStateToWebview()
 	}
 
 	private async persistStickyProviderProfileToCurrentTask(
@@ -4049,6 +4057,8 @@ export class ClineProvider
 			skipCurrentTaskRebuild?: boolean
 			/** Rebuild and sticky-write only when this task is still current. */
 			expectedCurrentTaskId?: string
+			/** Abort signal forwarded from activateProviderProfile; abort surfaces as ProviderProfileActivationAbortedError. */
+			signal?: AbortSignal
 		},
 	) {
 		// The queue stays owned until this run - including its compensation - settles: a
@@ -5497,6 +5507,8 @@ export class ClineProvider
 			terminalShellIntegrationTimeout:
 				mergedStateValues.terminalShellIntegrationTimeout ?? Terminal.defaultShellIntegrationTimeout,
 			terminalShellIntegrationDisabled: mergedStateValues.terminalShellIntegrationDisabled ?? true,
+			collapseCommandOutputByDefault:
+				mergedStateValues.collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
 			terminalCommandDelay: mergedStateValues.terminalCommandDelay ?? 0,
 			terminalPowershellCounter: mergedStateValues.terminalPowershellCounter ?? false,
 			terminalZshClearEolMark: mergedStateValues.terminalZshClearEolMark ?? true,
@@ -5529,6 +5541,9 @@ export class ClineProvider
 			historyPreviewCollapsed: mergedStateValues.historyPreviewCollapsed ?? false,
 			reasoningBlockCollapsed: mergedStateValues.reasoningBlockCollapsed ?? true,
 			chatFontSize: mergedStateValues.chatFontSize,
+			timeFormat: mergedStateValues.timeFormat ?? "auto",
+			dateFormat: mergedStateValues.dateFormat ?? "auto",
+			showRelativeTimes: mergedStateValues.showRelativeTimes ?? true,
 			enterBehavior: mergedStateValues.enterBehavior ?? "send",
 			cloudUserInfo,
 			cloudIsAuthenticated,
@@ -5562,6 +5577,9 @@ export class ClineProvider
 			includeDiagnosticMessages: mergedStateValues.includeDiagnosticMessages ?? true,
 			maxDiagnosticMessages: mergedStateValues.maxDiagnosticMessages ?? 50,
 			includeTaskHistoryInEnhance: mergedStateValues.includeTaskHistoryInEnhance ?? true,
+			taskTitleGenerationEnabled:
+				mergedStateValues.taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+			taskTitleApiConfigId: mergedStateValues.taskTitleApiConfigId,
 			includeCurrentTime: mergedStateValues.includeCurrentTime ?? true,
 			includeCurrentCost: mergedStateValues.includeCurrentCost ?? true,
 			maxGitStatusFiles: mergedStateValues.maxGitStatusFiles ?? 0,
@@ -5644,6 +5662,7 @@ export class ClineProvider
 	}
 
 	public async setValue<K extends keyof RooCodeSettings>(key: K, value: RooCodeSettings[K]) {
+		const previousSharedValues = { [key]: this.contextProxy.getValue(key) } as RooCodeSettings
 		await this.contextProxy.setValue(key, value)
 		try {
 			await this._saveViewLocalStateFromMutation({ [key]: value })
@@ -5736,7 +5755,11 @@ export class ClineProvider
 		const previousSharedValues = Object.fromEntries(
 			Object.keys(sanitizedValues).map((key) => [key, this.contextProxy.getValue(key as keyof RooCodeSettings)]),
 		) as RooCodeSettings
-		await this.contextProxy.setValues(withoutInvalidDisplaySettings(sanitizedValues))
+		await this.contextProxy.setValues(
+			withoutInvalidDisplaySettings(sanitizedValues, (key) =>
+				this.log(`[setValues] Ignored an invalid value for ${key}`),
+			),
+		)
 		try {
 			await this._saveViewLocalStateFromMutation(sanitizedValues)
 		} catch (error) {
