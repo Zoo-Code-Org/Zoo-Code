@@ -1,5 +1,10 @@
 import * as fs from "fs/promises"
-import { DiffViewProvider, DIFF_VIEW_URI_SCHEME, DIFF_VIEW_LABEL_CHANGES, DocumentSaveFailedError } from "../DiffViewProvider"
+import {
+	DiffViewProvider,
+	DIFF_VIEW_URI_SCHEME,
+	DIFF_VIEW_LABEL_CHANGES,
+	DocumentSaveFailedError,
+} from "../DiffViewProvider"
 import { DecorationController } from "../DecorationController"
 import type { Task } from "../../../core/task/Task"
 import type { Mock } from "vitest"
