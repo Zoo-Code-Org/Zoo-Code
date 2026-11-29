@@ -19,7 +19,8 @@
 \* a retained items beside it is (4725679660). 14 a schema-valued
 \* additionalProperties or unevaluatedProperties strands (4719336022). 15 an
 \* applicator branch whose referenced target lost contains or patternProperties
-\* strands the closed rules (4728045839).
+\* strands the closed rules (4728045839). 16 a changed sibling branch
+\* suppressed an unchanged branch's reference check (4732328304).
 \* Invariants: RequiredPreserved, ForbiddenAbsent, ConstraintsRecorded,
 \*             SatPreserved, SiblingConjunctKept, ArraySatKept,
 \*             CondEvalRelaxed. The reference-relocation invariants live
@@ -46,10 +47,10 @@
 \* again; pinned by the unit regressions in deepseek.spec.ts). The relocation
 \* subsystem is modeled in DeepSeekRefRelocation.tla.
 \* Property tests: src/api/providers/__tests__/deepseek.spec.ts (tool dialect block).
-\* Result: Fixed holds in 16777216 states (R17 inputs). Every sabotage below
-\* fails for its own defect: KeepClosed and KeepUnevaluated via the closed
-\* object (KeepUnevaluated only via the patternProperties case), KeepCondEvalLost
-\* via the conditional route, KeepPrefixEvaluator via the lone partial prefix.
+\* Result: Fixed holds in 16777216 states (R19 inputs; 33554432 generated, one fingerprint-collision pair). Every sabotage below
+\* fails for its own defect: KeepClosed via the additionalProperties form
+\* (4732328294), KeepUnevaluated via the uep:false form, KeepCondEvalLost via
+\* the conditional route, KeepPrefixEvaluator via the lone partial prefix.
 \* Cost: the base run takes minutes. Agent time is not measured.
 \* Review ratchet: R2 1 added (4712438380, 4712438393, 4712438405), 1 gap
 \* (4712438384 JS __proto__, JSON.parse regression test). R3 2 added
@@ -80,7 +81,13 @@
 \* KeepUnevaluated, KeepCondEvalLost and KeepPrefixEvaluator fail for their
 \* own defect only, and the module is under 300 lines again. 1 gap: the
 \* dependentSchemas and direct-$ref evaluation-loss fixes need per-map inputs
-\* that double the state count again; pinned by unit regressions.
+\* that double the state count again; pinned by unit regressions. R19
+\* (reviews 4732328283-4732328304) 1 covered: 4729342924's gate leaves
+\* Decisions after the compiler learned per-branch reference checks;
+\* ClosedPart selects the closed keyword first, so KeepClosed fails via
+\* apRelaxed. Not expressible here (unit regressions): 4732328316 depth
+\* count, 4732328322 dependentSchemas, 4732328331 kept branch, 4732328339
+\* repair siblings, 4732328344 literals, 4732328311 pointer walk. 0 gap.
 
 CONSTANT Variant                  \* "Fixed", "ForceRequired", "KeepPattern",
                                   \* "DropSilently", "NotTighten", "KeepOneOf",
@@ -108,8 +115,7 @@ REJECTED == {"pattern", "minLength", "minItems"}
 \* childContains2: a changed child branch carried contains. childRefContains2:
 \* an UNCHANGED child branch references a target that lost contains.
 \* childRefPat2: the same route for a lost patternProperties. branchChanged2:
-\* a sibling branch changed, so the reference-target check is skipped
-\* (review 4729342924).
+\* a sibling branch changed - a plain input dimension since round 9 (4732328304).
 Inputs == [req2 : BOOLEAN, kw2 : SUBSET REJECTED, not2 : BOOLEAN,
            childKw : BOOLEAN, oneOf2 : BOOLEAN, branchKw : BOOLEAN,
            closed2 : BOOLEAN, cond2 : BOOLEAN, ifKw : BOOLEAN,
@@ -129,8 +135,8 @@ Required(i) == {1} \union (IF i.req2 THEN {2} ELSE {})
 \* patternProperties (false becomes true; a schema-valued rule re-admits the
 \* removed pattern rules), relaxes a retained unevaluatedItems restriction only
 \* under a removed contains, a changed child branch that carried contains, or
-\* an UNCHANGED branch whose referenced target lost contains while no sibling
-\* branch changed (4729342924), with no retained items (a retained items
+\* an UNCHANGED branch whose referenced target lost contains - checked per
+\* branch (4729342924, 4732328304) - with no retained items (a retained items
 \* evaluates every index, 4725679660; only a lone partial prefixItems is
 \* incomplete, 4726104165), drops the branches of a conditional whose if
 \* predicate (or a referenced target) changed while the bare predicate stays
@@ -155,8 +161,7 @@ Decisions(i) ==
          uepSchemaKept |-> i.closed2 /\ i.uepSchema2,
          condRelaxed |-> i.cond2 /\ (i.ifKw \/ refChanged),
          siblingKept |-> TRUE,
-         uiRelaxed |-> (i.containsClosed2 \/ i.childContains2
-                        \/ (i.childRefContains2 /\ ~i.branchChanged2))
+         uiRelaxed |-> (i.containsClosed2 \/ i.childContains2 \/ i.childRefContains2)
                        /\ ~i.arrEvaluator2]
     IN CASE Variant = "ForceRequired" ->
         [fixed EXCEPT !["required"] = {1, 2}]
@@ -247,8 +252,7 @@ OneOfPart(i) ==
 ClosedPart(i) ==
     IF ~i.closed2 THEN TRUE
     ELSE IF Variant = "KeepPattern" THEN TRUE
-    ELSE IF i.cond2 /\ i.condEvalLost2 THEN Decisions(i).uepRelaxed
-    ELSE IF i.closed2 /\ i.childRefPat2 THEN Decisions(i).uepRelaxed
+    ELSE IF i.uepSchema2 /\ ((i.cond2 /\ i.condEvalLost2) \/ i.childRefPat2) THEN Decisions(i).uepRelaxed
     ELSE IF i.uepSchema2 THEN Decisions(i).uepSchemaKept
     ELSE IF i.uneval2 THEN Decisions(i).uepRelaxed
     ELSE Decisions(i).apRelaxed
@@ -273,19 +277,17 @@ SiblingConjunctKept ==
     ELSE TRUE
 
 \* Safety (reviews 4719419428, 4719935091, 4725679660, 4726104165,
-\* 4728045839, 4729342924): a removed contains with no retained items
-\* evaluator relaxes the stranded unevaluatedItems: false, so the array keeps
-\* accepting the items the original accepted. The same loss arrives through a
-\* changed child branch that carried contains, and through an UNCHANGED branch
-\* whose referenced target lost contains - but only while no sibling branch
-\* changed, because the compiler checks reference targets solely in that case
-\* (branchChanged2, round-7 review). A retained items evaluates every index,
-\* so with one the restriction is ordinary and stays; a lone partial
-\* prefixItems evaluates only its listed positions, so the restriction
-\* relaxes.
+\* 4728045839, 4729342924, 4732328304): a removed contains with no retained
+\* items evaluator relaxes the stranded unevaluatedItems: false, so the array
+\* keeps accepting the items the original accepted. The same loss arrives
+\* through a changed child branch that carried contains, and through an
+\* UNCHANGED branch whose referenced target lost contains - checked per
+\* branch since round 9, so a changed sibling no longer suppresses it. A
+\* retained items evaluates every index, so with one the restriction is
+\* ordinary and stays; a lone partial prefixItems evaluates only its listed
+\* positions, so the restriction relaxes.
 ArraySatKept ==
-    ((in.containsClosed2 \/ in.childContains2
-      \/ (in.childRefContains2 /\ ~in.branchChanged2)) /\ ~in.arrEvaluator2)
+    ((in.containsClosed2 \/ in.childContains2 \/ in.childRefContains2) /\ ~in.arrEvaluator2)
     => Decisions(in).uiRelaxed
 
 \* Safety (review 4726104161): a changed conditional whose dropped branch or
