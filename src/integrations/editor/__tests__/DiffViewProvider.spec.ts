@@ -3672,39 +3672,71 @@ describe("DiffViewProvider", () => {
 			vi.mocked(computeVersionToken).mockResolvedValue("moved")
 			vi.mocked(fs.stat).mockResolvedValue(previewStats)
 
-			const save = diffViewProvider.saveChanges(false)
-			while (!probeEntered) {
-				await new Promise((resolve) => setImmediate(resolve))
-			}
-
-			const revert = diffViewProvider.revertChanges()
-			await new Promise((resolve) => setImmediate(resolve))
-
-			// The rollback has not touched the document: the probe still owns the decision.
-			expect(applyEdit).not.toHaveBeenCalled()
-
-			// The probe is about to adopt the publish: from here the disk carries this
-			// session's own token again, so the rollback's compare-and-swap can match it.
-			vi.mocked(computeVersionToken).mockResolvedValue(versionTokenOfStat(previewStats))
-
-			releaseProbe()
-			const [result] = await Promise.all([save, revert])
-
-			// The probe adopted the publish, but the cancellation claimed the session, so
-			// the save reports no completed flow of its own...
-			expect(result).toEqual({
-				newProblemsMessage: undefined,
-				userEdits: undefined,
-				finalContent: undefined,
+			// The reviewer's point stands on its own terms: applyEdit and document.save are the
+			// buffer writers, while the rollback puts its bytes on the target through the DISK
+			// writer - the module mock at the top of this file. Sample that writer itself, and
+			// record for every call the bytes it was handed, whether the probe had already
+			// decided when it was made, and how many disk reads had happened by then: a rollback
+			// that published while the probe still owned the target, or that skipped the wait and
+			// re-read the target to judge it a second time, cannot hide behind a correctly
+			// ordered buffer write.
+			const diskWritesAtEntry: {
+				bytes: string
+				probeDecided: boolean
+				diskReadsBeforePublish: number
+			}[] = []
+			vi.mocked(safeWriteText).mockImplementation(async (publishTarget, content) => {
+				diskWritesAtEntry.push({
+					bytes: typeof content === "string" ? content : Buffer.from(content).toString("utf8"),
+					probeDecided: probeDone,
+					diskReadsBeforePublish: vi.mocked(fs.readFile).mock.calls.length,
+				})
 			})
-			// ...and the rollback is the last writer: its document write happened after
-			// the probe read, never against the bytes it was matching. The disk publish
-			// went through the compare-and-swap (not the buffer save), and the buffer was
-			// then reconciled by reverting onto the published bytes.
-			expect(rollbackWritesAfterProbe).toEqual([true])
-			expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
-			// One pass over the tabs: the save added no cleanup of its own.
-			expect(diffViewProvider["closeAllDiffViews"]).toHaveBeenCalledTimes(1)
+			try {
+				const save = diffViewProvider.saveChanges(false)
+				while (!probeEntered) {
+					await new Promise((resolve) => setImmediate(resolve))
+				}
+
+				const revert = diffViewProvider.revertChanges()
+				await new Promise((resolve) => setImmediate(resolve))
+
+				// The rollback has not touched the document: the probe still owns the decision.
+				expect(applyEdit).not.toHaveBeenCalled()
+
+				// The probe is about to adopt the publish: from here the disk carries this
+				// session's own token again, so the rollback's compare-and-swap can match it.
+				vi.mocked(computeVersionToken).mockResolvedValue(versionTokenOfStat(previewStats))
+
+				releaseProbe()
+				const [result] = await Promise.all([save, revert])
+
+				// The probe adopted the publish, but the cancellation claimed the session, so
+				// the save reports no completed flow of its own...
+				expect(result).toEqual({
+					newProblemsMessage: undefined,
+					userEdits: undefined,
+					finalContent: undefined,
+				})
+				// ...and the rollback is the last writer: its document write happened after
+				// the probe read, never against the bytes it was matching. The disk publish
+				// went through the compare-and-swap (not the buffer save), and the buffer was
+				// then reconciled by reverting onto the published bytes.
+				expect(rollbackWritesAfterProbe).toEqual([true])
+				// The rollback's guarded publish is the only disk write in this scenario: it entered
+				// the writer carrying the rollback's own bytes, after the probe had decided, and
+				// after exactly one disk read - the probe's. The rollback waited for that decision
+				// instead of re-reading the target to judge it a second time.
+				expect(diskWritesAtEntry).toEqual([
+					{ bytes: "original", probeDecided: true, diskReadsBeforePublish: 1 },
+				])
+				expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
+				// One pass over the tabs: the save added no cleanup of its own.
+				expect(diffViewProvider["closeAllDiffViews"]).toHaveBeenCalledTimes(1)
+			} finally {
+				vi.mocked(safeWriteText).mockReset()
+				vi.mocked(safeWriteText).mockResolvedValue(undefined)
+			}
 		})
 
 		it("preserves a peer publish that landed after this session's write during rollback", async () => {
@@ -4882,7 +4914,15 @@ describe("DiffViewProvider", () => {
 			})
 			let publishEntered = false
 			let publishSettled = false
-			vi.mocked(safeWriteText).mockImplementation(async () => {
+			// The finding names this writer: the save's publish and the rollback's restore both
+			// reach the target through it, and the buffer recorders below cannot see a disk
+			// write at all. Record what each call was handed and what had settled when it ran.
+			const diskWritesAtEntry: { bytes: string; publishSettledAtEntry: boolean }[] = []
+			vi.mocked(safeWriteText).mockImplementation(async (publishTarget, content) => {
+				diskWritesAtEntry.push({
+					bytes: typeof content === "string" ? content : Buffer.from(content).toString("utf8"),
+					publishSettledAtEntry: publishSettled,
+				})
 				publishEntered = true
 				await gate
 				publishSettled = true
@@ -4944,6 +4984,14 @@ describe("DiffViewProvider", () => {
 				// the final bytes on disk are the rollback's originalContent, not the
 				// cancelled edit, and the buffer was reconciled by reverting onto them.
 				expect(rollbackWritesAfterPublishSettled).toEqual([true])
+				// Sampled at the writer that actually carries bytes to the target, not at the
+				// buffers: the save's publish entered first (that is the write this test holds
+				// open), and the rollback's restore entered only after it had settled, carrying
+				// its own bytes - so the cancelled edit never landed on top of the rollback.
+				expect(diskWritesAtEntry).toEqual([
+					{ bytes: "content", publishSettledAtEntry: false },
+					{ bytes: "original", publishSettledAtEntry: true },
+				])
 				expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
 				expect(result).toEqual({
 					newProblemsMessage: undefined,
