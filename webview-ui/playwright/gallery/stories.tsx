@@ -290,36 +290,33 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
-	"io-intelligence-settings": async () => {
-		const [{ AppProviders }, { IOIntelligence }, { providerIdentifiers }] = await Promise.all([
+	"instruction-refresh-warning": async () => {
+		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
 			import("../AppProviders"),
-			import("@/components/settings/providers/IOIntelligence"),
-			import("@roo-code/types"),
+			import("@/components/chat/ChatRow"),
 		])
-		type ProviderSettings = React.ComponentProps<typeof IOIntelligence>["apiConfiguration"]
-
-		function IOIntelligenceSettingsStory() {
-			const [apiConfiguration, setApiConfiguration] = useState<ProviderSettings>({
-				apiProvider: providerIdentifiers.ioIntelligence,
-			})
-			return (
-				<div className="w-full p-4 bg-vscode-editor-background" data-testid="io-intelligence-settings-story">
-					<div className="flex flex-col gap-3">
-						<IOIntelligence
-							apiConfiguration={apiConfiguration}
-							setApiConfigurationField={(field, value) =>
-								setApiConfiguration((current) => ({ ...current, [field]: value }))
-							}
-							organizationAllowList={{ allowAll: true, providers: {} }}
-						/>
-					</div>
-				</div>
-			)
+		// Same text format Task emits, so the snapshot covers ChatRow's dispatch too.
+		const message: import("@roo-code/types").ClineMessage = {
+			type: "say",
+			say: "instruction_refresh_warning",
+			ts: 0,
+			text: "/workspace/.roorules (EACCES)\n/workspace/.roo/rules-code/style.md (EPERM)",
 		}
-
 		return (
-			<AppProviders initialState={{ apiConfiguration: { apiProvider: providerIdentifiers.ioIntelligence } }}>
-				<IOIntelligenceSettingsStory />
+			<AppProviders>
+				<div className="w-full bg-vscode-editor-background px-[15px] py-[10px] text-vscode-foreground">
+					<ChatRowContent
+						message={message}
+						isExpanded={false}
+						isLast={false}
+						isStreaming={false}
+						onToggleExpand={() => undefined}
+						onSuggestionClick={() => undefined}
+						onBatchFileResponse={() => undefined}
+						onFollowUpUnmount={() => undefined}
+						isFollowUpAnswered={false}
+					/>
+				</div>
 			</AppProviders>
 		)
 	},

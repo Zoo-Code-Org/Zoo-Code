@@ -303,6 +303,10 @@
 		"thinking": "Pensando",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "No se pudieron volver a cargar algunas instrucciones",
+		"description": "Continuando con las instrucciones que se pudieron cargar. Fuentes afectadas:"
+	},
 	"contextManagement": {
 		"tokens": "tokens",
 		"condensation": {
@@ -331,12 +335,12 @@
 		"title": "Zoo Code {{version}} publicado",
 		"support": "Apoya a Zoo Code dándonos una estrella en <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novedades de Zoo Code v3.98.0",
-			"highlight0": "🎟️ Prueba la próxima suscripción a Zoo Pass. 2 semanas de acceso gratuito; plazas limitadas",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Títulos de tareas automáticos y un control de modelos más preciso: Genera títulos para las nuevas tareas raíz automáticamente y prueba el ajuste experimental de esfuerzo de razonamiento dinámico.",
-			"highlight2": "🔌 Más compatibilidad con modelos y proveedores: Usa GPT-6.1 Terra y obtén la lista más reciente de modelos de Friendli.",
-			"highlight3": "🛡️ Chats y ediciones más seguros y con mejor respuesta: Cancela correctamente las solicitudes de OpenAI Native y Requesty, evita la aprobación automática accidental de diffs fuera del espacio de trabajo, cambia el idioma de la interfaz de forma coherente y evita recuperaciones ambiguas de copias de seguridad JSON."
+			"heading": "Novedades de Zoo Code v3.98.2",
+			"highlight0": "💫Prueba Zoo Pass con GLM-5.3-Flash ilimitado gratis hasta el 1 de diciembre con cualquier saldo en tu cuenta de Zoo Gateway.",
+			"highlight0Url": "https://zoocode.dev/pass",
+			"highlight1": "🔌 Modelos: Usa Gemini 3.8 Flash y los nuevos modelos Gemini 4 Carbon, Hydrogen y Neon. Configura los niveles de pensamiento xhigh en Gemini.",
+			"highlight2": "🌐 API de Responses: Activa la compatibilidad con la API de Responses para proveedores compatibles con OpenAI. El razonamiento con uso de herramientas funciona en puntos finales que la requieren.",
+			"highlight3": "🔧 Correcciones: Las solicitudes de Gemini en Vertex ya no terminan con un turno del modelo. Las firmas de pensamiento de Gemini se mantienen intactas con LiteLLM. Las tareas de Ollama se condensan en el límite de contexto configurado."
 		}
 	},
 	"costs": {

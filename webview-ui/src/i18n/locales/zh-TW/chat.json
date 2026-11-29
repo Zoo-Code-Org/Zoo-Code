@@ -208,6 +208,10 @@
 		},
 		"current": "目前"
 	},
+	"instructionRefresh": {
+		"warningHeader": "部分指令無法重新載入",
+		"description": "將使用已成功載入的指令繼續。受影響的來源："
+	},
 	"contextManagement": {
 		"tokens": "Token",
 		"condensation": {
@@ -347,12 +351,12 @@
 		"title": "Zoo Code {{version}} 已發布",
 		"support": "請在 <githubLink>GitHub</githubLink> 上為 Zoo Code 加星支持我們。",
 		"release": {
-			"heading": "Zoo Code v3.98.0 新功能",
-			"highlight0": "🎟️ 預覽即將推出的 Zoo Pass 訂閱。2 週免費使用；名額有限",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ 自動任務標題與更精細的模型控制: 自動為新的根任務產生標題，並嘗試實驗性的動態思考力度設定。",
-			"highlight2": "🔌 擴充的模型與供應商支援: 使用 GPT-6.1 Terra 並取得最新的 Friendli 模型清單。",
-			"highlight3": "🛡️ 更安全、回應更迅速的對話與編輯: 正常取消 OpenAI Native 和 Requesty 請求，防止工作區外的 diff 遭到意外自動核准，一致地切換介面語言，並避免有歧義的 JSON 備份復原。"
+			"heading": "Zoo Code v3.98.2 新功能",
+			"highlight0": "💫預覽 Zoo Pass：只要你的 Zoo Gateway 帳戶中有任意金額的餘額，即可在 12 月 1 日前免費無限使用 GLM-5.3-Flash。",
+			"highlight0Url": "https://zoocode.dev/pass",
+			"highlight1": "🔌 模型：支援 Gemini 3.8 Flash 和新的 Gemini 4 Carbon、Hydrogen、Neon 模型。可為 Gemini 設定 xhigh 思考層級。",
+			"highlight2": "🌐 Responses API：可為 OpenAI Compatible 供應商啟用 Responses API 支援。在需要該 API 的端點上，含工具使用的推理也能正常運作。",
+			"highlight3": "🔧 修正：Vertex 的 Gemini 請求不再以模型輪次結尾；LiteLLM 下的 Gemini 思考簽章保持完整；Ollama 工作會在設定的上下文限制處壓縮。"
 		}
 	},
 	"reasoning": {

@@ -301,6 +301,10 @@
 		"thinking": "Denke nach",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Einige Anweisungen konnten nicht erneut geladen werden",
+		"description": "Es geht mit den Anweisungen weiter, die geladen werden konnten. Betroffene Quellen:"
+	},
 	"contextManagement": {
 		"tokens": "Tokens",
 		"condensation": {
@@ -328,12 +332,12 @@
 		"title": "Zoo Code {{version}} veröffentlicht",
 		"support": "Bitte unterstütze Zoo Code, indem du uns auf <githubLink>GitHub</githubLink> einen Stern gibst.",
 		"release": {
-			"heading": "Was ist neu in Zoo Code v3.98.0",
-			"highlight0": "🎟️ Teste das kommende Zoo Pass-Abonnement. 2 Wochen kostenloser Zugang; begrenzte Plätze",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Automatische Aufgabentitel und feinere Modellsteuerung: Erstelle Titel für neue Root-Aufgaben automatisch und probiere die experimentelle Einstellung für dynamischen Reasoning-Aufwand aus.",
-			"highlight2": "🔌 Erweiterte Modell- und Anbieterunterstützung: Nutze GPT-6.1 Terra und rufe die aktuelle Friendli-Modellliste ab.",
-			"highlight3": "🛡️ Sicherere, reaktionsschnellere Chats und Bearbeitungen: Breche OpenAI-Native- und Requesty-Anfragen sauber ab, schütze Diffs außerhalb des Workspace vor versehentlicher Auto-Genehmigung, wechsle UI-Sprachen konsistent und vermeide mehrdeutige JSON-Backup-Wiederherstellungen."
+			"heading": "Neu in Zoo Code v3.98.2",
+			"highlight0": "💫Teste den Zoo Pass mit unbegrenztem GLM-5.3-Flash kostenlos bis zum 1. Dezember, wenn du einen beliebigen Geldbetrag auf deinem Zoo Gateway-Konto hast.",
+			"highlight0Url": "https://zoocode.dev/pass",
+			"highlight1": "🔌 Modelle: Nutze Gemini 3.8 Flash und die neuen Modelle Gemini 4 Carbon, Hydrogen und Neon. Stelle xhigh-Denkstufen für Gemini ein.",
+			"highlight2": "🌐 Responses API: Aktiviere die Responses-API-Unterstützung für OpenAI-Compatible-Anbieter. Reasoning mit Tool-Nutzung funktioniert auf Endpunkten, die sie verlangen.",
+			"highlight3": "🔧 Korrekturen: Vertex-Gemini-Anfragen enden nicht mehr mit einem Modellzug. Thought-Signaturen von Gemini bleiben über LiteLLM intakt. Ollama-Aufgaben kondensieren am konfigurierten Kontextlimit."
 		}
 	},
 	"costs": {

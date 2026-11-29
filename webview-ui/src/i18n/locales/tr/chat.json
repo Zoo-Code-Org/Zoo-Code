@@ -302,6 +302,10 @@
 		"thinking": "Düşünüyor",
 		"seconds": "{{count}}sn"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Bazı talimatlar yeniden yüklenemedi",
+		"description": "Yüklenebilen talimatlarla devam ediliyor. Etkilenen kaynaklar:"
+	},
 	"contextManagement": {
 		"tokens": "token",
 		"condensation": {
@@ -329,12 +333,12 @@
 		"title": "Zoo Code {{version}} yayınlandı",
 		"support": "Lütfen <githubLink>GitHub</githubLink>'da bize yıldız vererek Zoo Code'u destekle.",
 		"release": {
-			"heading": "Zoo Code v3.98.0'daki yenilikler",
-			"highlight0": "🎟️ Yakında sunulacak Zoo Pass aboneliğini önizle. 2 hafta ücretsiz erişim; sınırlı yer",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Otomatik görev başlıkları ve daha hassas model kontrolü: Yeni kök görevler için başlıkları otomatik oluştur ve deneysel dinamik düşünme çabası ayarını dene.",
-			"highlight2": "🔌 Genişletilmiş model ve sağlayıcı desteği: GPT-6.1 Terra'yı kullan ve en güncel Friendli model listesini getir.",
-			"highlight3": "🛡️ Daha güvenli ve duyarlı sohbetler ile düzenlemeler: OpenAI Native ve Requesty isteklerini düzgün şekilde iptal et, çalışma alanı dışındaki diff'lerin yanlışlıkla otomatik onaylanmasını önle, UI dillerini tutarlı biçimde değiştir ve belirsiz JSON yedek kurtarmalarından kaçın."
+			"heading": "Zoo Code v3.98.2'deki yenilikler",
+			"highlight0": "💫Zoo Gateway hesabındaki herhangi bir tutarla 1 Aralık'a kadar sınırsız GLM-5.3-Flash sunan Zoo Pass'i ücretsiz dene.",
+			"highlight0Url": "https://zoocode.dev/pass",
+			"highlight1": "🔌 Modeller: Gemini 3.8 Flash ve yeni Gemini 4 Carbon, Hydrogen ve Neon modellerini kullan. Gemini için xhigh düşünme düzeylerini ayarla.",
+			"highlight2": "🌐 Responses API: OpenAI Compatible sağlayıcılar için Responses API desteğini aç. Araç kullanımıyla akıl yürütme, bu API'yi gerektiren uç noktalarda çalışır.",
+			"highlight3": "🔧 Düzeltmeler: Vertex Gemini istekleri artık bir model turuyla bitmiyor. Gemini düşünme imzaları LiteLLM üzerinden bozulmadan kalıyor. Ollama görevleri yapılandırılan bağlam sınırında yoğunlaşıyor."
 		}
 	},
 	"costs": {

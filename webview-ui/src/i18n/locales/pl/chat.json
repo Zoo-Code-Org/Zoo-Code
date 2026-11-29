@@ -305,6 +305,10 @@
 		"thinking": "Myślenie",
 		"seconds": "{{count}} s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Nie udało się ponownie wczytać niektórych instrukcji",
+		"description": "Kontynuujemy z instrukcjami, które udało się wczytać. Źródła, których dotyczy problem:"
+	},
 	"contextManagement": {
 		"tokens": "tokeny",
 		"condensation": {
@@ -334,12 +338,12 @@
 		"title": "Zoo Code {{version}} wydany",
 		"support": "Wesprzyj Zoo Code, dając nam gwiazdkę na <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Co nowego w Zoo Code v3.98.0",
-			"highlight0": "🎟️ Wypróbuj nadchodzącą subskrypcję Zoo Pass. 2 tygodnie bezpłatnego dostępu; ograniczona liczba miejsc",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Automatyczne tytuły zadań i dokładniejsza kontrola modeli: Automatycznie generuj tytuły nowych zadań głównych i wypróbuj eksperymentalne ustawienie dynamicznego nakładu myślenia.",
-			"highlight2": "🔌 Szersza obsługa modeli i dostawców: Korzystaj z GPT-6.1 Terra i pobieraj najnowszą listę modeli Friendli.",
-			"highlight3": "🛡️ Bezpieczniejsze i bardziej responsywne czaty oraz edycje: Poprawnie anuluj żądania OpenAI Native i Requesty, chroń diffy poza obszarem roboczym przed przypadkową automatyczną akceptacją, spójnie zmieniaj język interfejsu i unikaj niejednoznacznego przywracania kopii zapasowych JSON."
+			"heading": "Nowości w Zoo Code v3.98.2",
+			"highlight0": "💫Wypróbuj Zoo Pass z nieograniczonym GLM-5.3-Flash za darmo do 1 grudnia z dowolną kwotą na koncie Zoo Gateway.",
+			"highlight0Url": "https://zoocode.dev/pass",
+			"highlight1": "🔌 Modele: Korzystaj z Gemini 3.8 Flash i nowych modeli Gemini 4 Carbon, Hydrogen i Neon. Ustaw poziomy myślenia xhigh dla Gemini.",
+			"highlight2": "🌐 API Responses: Włącz obsługę API Responses dla dostawców zgodnych z OpenAI. Rozumowanie z użyciem narzędzi działa w punktach końcowych, które tego wymagają.",
+			"highlight3": "🔧 Poprawki: Żądania Gemini w Vertex nie kończą się już na turze modelu. Podpisy myśli Gemini pozostają nienaruszone przez LiteLLM. Zadania Ollama kondensują na skonfigurowanym limicie kontekstu."
 		}
 	},
 	"costs": {
