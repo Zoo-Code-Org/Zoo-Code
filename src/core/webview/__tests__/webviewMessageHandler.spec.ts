@@ -143,6 +143,7 @@ const mockClineProvider = {
 	},
 	deleteProviderProfile: vi.fn().mockResolvedValue(undefined),
 	activateProviderProfile: vi.fn().mockResolvedValue(undefined),
+	settleProviderProfileMutations: vi.fn().mockResolvedValue(undefined),
 	getCurrentTask: vi.fn(),
 	getTaskWithId: vi.fn(),
 	createTaskWithHistoryItem: vi.fn(),
@@ -2817,6 +2818,7 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		}
 		repointViewLocalStateAfterProfileRename: ReturnType<typeof vi.fn>
 		activateProviderProfile: ReturnType<typeof vi.fn>
+		settleProviderProfileMutations: ReturnType<typeof vi.fn>
 	}
 	// Capture the pre-suite values for the members this suite reassigns:
 	// vi.clearAllMocks() only resets call history - it never restores property
@@ -2826,6 +2828,7 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		providerSettingsManager: provider.providerSettingsManager,
 		repointViewLocalStateAfterProfileRename: provider.repointViewLocalStateAfterProfileRename,
 		activateProviderProfile: provider.activateProviderProfile,
+		settleProviderProfileMutations: provider.settleProviderProfileMutations,
 	}
 
 	afterEach(() => {
@@ -2879,6 +2882,43 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		// still resolves, instead of dangling for a window.
 		expect(deleteConfig).toHaveBeenCalledWith("old-profile")
 		expect(provider.activateProviderProfile).toHaveBeenCalledWith({ name: "new-profile" })
+	})
+
+	it("waits for an abandoned activation to settle before compensating a failed rename", async () => {
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig,
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		// A mutation that outlives its caller timeout rejects the caller and keeps running: that is
+		// the only way an activation can still select the new name after this handler has already
+		// been told the activation failed.
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("Provider profile mutation timed out"))
+		const gate = deferred()
+		const settle = vi.fn().mockImplementation(() => gate.promise)
+		provider.settleProviderProfileMutations = settle
+
+		const handled = webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		await vi.waitFor(() => {
+			expect(settle).toHaveBeenCalled()
+		})
+		// The drain is still pending, so an activation that was never aborted can still commit
+		// newName. Deleting the record it is about to select would leave the selection naming a
+		// profile that no longer resolves.
+		expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
+
+		gate.release()
+		await handled
+
+		expect(deleteConfig).toHaveBeenCalledWith("new-profile")
 	})
 
 	it("restores the pre-rename profile when the activation after a rename fails", async () => {
@@ -2942,8 +2982,13 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		// whose ordering matters here live on different mocks, and an index into one mock's call array
 		// says nothing about the other's; in one shared array both are entries of the same sequence.
 		const calls: string[] = []
+		// Park the selection move on a gate this test releases. The double used to settle on its
+		// own, so the recorded order looked the same whether or not the compensation awaited it -
+		// a pending promise is what makes that await observable.
+		const gate = deferred()
 		const activateProfile = vi.fn(async () => {
 			calls.push("activateProfile")
+			await gate.promise
 		})
 		provider.providerSettingsManager = {
 			hasConfig: vi.fn().mockResolvedValue(false),
@@ -2963,14 +3008,22 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
 		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation failed"))
 
-		await webviewMessageHandler(mockClineProvider, {
+		const handled = webviewMessageHandler(mockClineProvider, {
 			type: "renameApiConfiguration",
 			values: { oldName: "old-profile", newName: "new-profile" },
 			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
 		})
 
-		expect(provider.activateProviderProfile).toHaveBeenCalledWith({ name: "new-profile" })
-		expect(activateProfile).toHaveBeenCalledWith({ name: "old-profile" })
+		await vi.waitFor(() => {
+			expect(provider.activateProviderProfile).toHaveBeenCalledWith({ name: "new-profile" })
+			expect(activateProfile).toHaveBeenCalledWith({ name: "old-profile" })
+		})
+		// The selection move is still pending. Until it lands, the manager still selects the
+		// record under newName, so the compensation must not have dropped that record yet.
+		expect(calls).not.toContain("deleteConfig:new-profile")
+
+		gate.release()
+		await handled
 		const selectionIndex = calls.indexOf("activateProfile")
 		const dropIndex = calls.indexOf("deleteConfig:new-profile")
 		expect(selectionIndex).toBeGreaterThan(-1)

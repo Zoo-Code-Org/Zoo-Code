@@ -1430,6 +1430,85 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			expect(remaining.some((config) => config.name === "deleted-elsewhere-profile")).toBe(false)
 		})
 
+		it("restores the acting view and its task when a deletion rolls back", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o-mini",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+
+			// Act on the profile that is about to be deleted: this view pins it, the shared store
+			// selects it, and the running task serves it. The deletion has to reconfigure all three,
+			// and a rollback that undoes only the shared store leaves this view - the one the user
+			// is looking at - on a profile that failed to delete.
+			await provider.activateProviderProfile({ name: "doomed-profile" })
+
+			const currentTask = {
+				taskId: "doomed-task",
+				_taskApiConfigName: "doomed-profile",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
+					this._taskApiConfigName = name
+				}),
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
+			await provider.taskHistoryStore.upsert({
+				id: currentTask.taskId,
+				ts: Date.now(),
+				task: "Doomed task",
+				number: 1,
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+			})
+			vi.spyOn(provider, "updateTaskHistory").mockImplementation(() => Promise.resolve([]))
+
+			// The failure lands after the re-pointing has already happened: the durable rewrites
+			// succeeded and the last step of the deletion cannot report success.
+			vi.spyOn(provider, "postStateToWebview").mockRejectedValue(new Error("webview gone"))
+
+			await expect(
+				provider.deleteProviderProfile({
+					name: "doomed-profile",
+					id: doomedId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).rejects.toThrow("webview gone")
+
+			// The view keeps the profile it was acting on. It had no overlay of its own before the
+			// deletion (it served the shared store), so the rollback has to clear the survivor's
+			// settings that the deletion pinned into its overlay rather than leave them there under
+			// the restored pin.
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("doomed-profile")
+			expect(provider["viewLocalState"].apiConfiguration).toBeUndefined()
+			expect(provider.contextProxy.getValues().currentApiConfigName).toBe("doomed-profile")
+			expect(provider.contextProxy.getProviderSettings().openRouterModelId).toBe("openai/gpt-4o-mini")
+			// The task was moved onto the survivor by the deletion, so the rollback moves it back -
+			// and the settings manager keeps its own selection beside the shared one, which the
+			// deletion moved forward as well.
+			expect(currentTask._taskApiConfigName).toBe("doomed-profile")
+			await expect(provider.providerSettingsManager.getCurrentProfileName()).resolves.toBe("doomed-profile")
+			const stored = await provider.providerSettingsManager.listConfig()
+			expect(stored.some((config) => config.name === "doomed-profile")).toBe(true)
+		})
 		it("re-points the selection when a sibling view activates the deleted profile mid-deletion", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 
