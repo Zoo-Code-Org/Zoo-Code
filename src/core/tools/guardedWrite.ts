@@ -67,12 +67,42 @@ export interface GuardedWriteOptions {
 	additionalRoots?: string[]
 }
 
-/** Error thrown when a guard rejects a write. Exported so a caller can tell a guard verdict from an unrelated failure.
+/**
+ * Why a guarded write was refused. Machine-readable: a caller must branch on this, not on
+ * the human-facing message. Every value names the verdict it reports, so a new guard
+ * decision needs a new value rather than a re-use of an existing one.
+ *
+ * - stale-version: the on-disk content no longer matches the token recorded at read time,
+ *   including the case where the observed file was deleted after that read.
+ * - unobserved: no read ever authorized this target, so only an absent file may be created.
+ * - partial-observation: the target was read, but only as a slice, so a full-file
+ *   replacement is not authorized by it.
+ * - outside-workspace: containment, or the resolution it depends on, failed.
+ * - approval-identity: the user approved a different canonical target than this publish
+ *   would land on.
+ * - cancelled: the owning task was aborted, so nothing was written.
+ * - lock-key-moved: the path was repointed while this write waited for the lock, so the
+ *   held lock belongs to a different file than the publish target.
+ */
+export type GuardRejectionReason =
+	| "stale-version"
+	| "unobserved"
+	| "partial-observation"
+	| "outside-workspace"
+	| "approval-identity"
+	| "cancelled"
+	| "lock-key-moved"
+
+/**
+ * Error thrown when a guard rejects a write. Exported so a caller can tell a guard verdict
+ * from an unrelated failure, and carries the verdict itself so a caller can act on the
+ * reason rather than match on the message text.
  */
 export class GuardRejectedError extends Error {
 	constructor(
 		message: string,
 		readonly path: string,
+		readonly reason: GuardRejectionReason,
 	) {
 		super(message)
 		this.name = "GuardRejectedError"
@@ -145,6 +175,7 @@ function cancelledBeforePublish(absolutePath: string, displayPath: string, isCan
 		throw new GuardRejectedError(
 			"Task was cancelled before this write published -- nothing was written.",
 			displayPath,
+			"cancelled",
 		)
 	}
 }
@@ -216,6 +247,7 @@ export async function createIfAbsent(
 			throw new GuardRejectedError(
 				"Path changed while this write waited for the lock -- re-read the file, then retry.",
 				displayPath,
+				"lock-key-moved",
 			)
 		}
 		try {
@@ -239,6 +271,7 @@ export async function createIfAbsent(
 				displayPath +
 				" and was not read before this write -- read the file first, then retry.",
 			displayPath,
+			"unobserved",
 		)
 	})
 }
@@ -293,6 +326,7 @@ export async function replaceIfVersion(
 			throw new GuardRejectedError(
 				"Path changed while this write waited for the lock -- re-read the file, then retry.",
 				displayPath,
+				"lock-key-moved",
 			)
 		}
 		let currentVersion: string
@@ -309,6 +343,7 @@ export async function replaceIfVersion(
 						expectedVersion +
 						") no longer exists; re-read the file, then retry.",
 					displayPath,
+					"stale-version",
 				)
 			}
 			// A real I/O failure (EACCES, EIO, ...) -- not a guard verdict.
@@ -337,6 +372,7 @@ export async function replaceIfVersion(
 				currentVersion +
 				"); re-read the file, then retry.",
 			displayPath,
+			"stale-version",
 		)
 	})
 }
@@ -350,7 +386,7 @@ export async function replaceIfVersion(
  * never resolves.
  */
 export async function unobservedEditGuard(absolutePath: string, displayPath: string): Promise<never> {
-	throw new GuardRejectedError("File not read yet -- read the file, then retry.", displayPath)
+	throw new GuardRejectedError("File not read yet -- read the file, then retry.", displayPath, "unobserved")
 }
 
 // -- Public API --------------------------------------------------------------
@@ -387,6 +423,7 @@ function assertInsideWorkspace(roots: string[], absolutePath: string, displayPat
 		throw new GuardRejectedError(
 			`Path resolves outside the workspace -- write inside the workspace, then retry.`,
 			displayPath,
+			"outside-workspace",
 		)
 	}
 }
@@ -428,6 +465,7 @@ async function assertCanonicalInsideWorkspace(
 		throw new GuardRejectedError(
 			"Workspace could not be resolved, so this write cannot be checked against it -- retry with a path inside the workspace.",
 			displayPath,
+			"outside-workspace",
 		)
 	}
 	const target = preResolvedTarget ?? (await realpathNearest(absolutePath, displayPath))
@@ -437,6 +475,7 @@ async function assertCanonicalInsideWorkspace(
 				? `Path is not inside any workspace folder that could be resolved -- retry with a path inside the workspace.`
 				: `Path resolves through a link to outside the workspace -- write a real file inside the workspace, then retry.`,
 			displayPath,
+			"outside-workspace",
 		)
 	}
 }
@@ -450,6 +489,7 @@ async function realpathNearest(target: string, displayPath: string): Promise<str
 			throw new GuardRejectedError(
 				"Path could not be resolved, so it cannot be checked against the workspace -- retry with a path inside the workspace.",
 				displayPath,
+				"outside-workspace",
 			)
 		}
 		// The leaf itself can be a dangling link: realpath reports ENOENT for it
@@ -462,12 +502,14 @@ async function realpathNearest(target: string, displayPath: string): Promise<str
 			throw new GuardRejectedError(
 				"Path could not be resolved, so it cannot be checked against the workspace -- retry with a path inside the workspace.",
 				displayPath,
+				"outside-workspace",
 			)
 		})
 		if (leaf?.isSymbolicLink()) {
 			throw new GuardRejectedError(
 				`Path is a link that does not resolve -- retry with a path inside the workspace.`,
 				displayPath,
+				"outside-workspace",
 			)
 		}
 		const missing: string[] = []
@@ -487,6 +529,7 @@ async function realpathNearest(target: string, displayPath: string): Promise<str
 					throw new GuardRejectedError(
 						"Path could not be resolved, so it cannot be checked against the workspace -- retry with a path inside the workspace.",
 						displayPath,
+						"outside-workspace",
 					)
 				}
 				// "Missing" has two meanings and only one of them is benign. A directory
@@ -500,6 +543,7 @@ async function realpathNearest(target: string, displayPath: string): Promise<str
 					throw new GuardRejectedError(
 						"Path runs through a link that does not resolve -- retry with a path inside the workspace.",
 						displayPath,
+						"outside-workspace",
 					)
 				}
 			}
@@ -579,6 +623,7 @@ export async function guardedWrite(
 			throw new GuardRejectedError(
 				"The approved target was not captured before approval, so this write cannot be bound to the path that was approved -- re-approve the write, then retry.",
 				displayPath,
+				"approval-identity",
 			)
 		}
 		authorizedTarget = options.approvedCanonicalTarget
@@ -603,6 +648,7 @@ export async function guardedWrite(
 			throw new GuardRejectedError(
 				"The approved target no longer resolves to the path that was approved -- re-approve the write, then retry.",
 				displayPath,
+				"approval-identity",
 			)
 		}
 		return resolved
@@ -624,6 +670,7 @@ export async function guardedWrite(
 			throw new GuardRejectedError(
 				"Task was cancelled before this write ran -- the queued publish is not performed.",
 				displayPath,
+				"cancelled",
 			)
 		}
 		const obs = task.observationRegistry.get(absolutePath)
@@ -668,6 +715,7 @@ export async function guardedWrite(
 					"File was only partially read (line slice, range, truncated view, or indentation block) -- " +
 						"a full-file replacement needs the complete content; re-read the whole file, then retry.",
 					displayPath,
+					"partial-observation",
 				)
 			}
 

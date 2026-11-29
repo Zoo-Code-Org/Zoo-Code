@@ -2640,10 +2640,13 @@ describe("DiffViewProvider", () => {
 			expect(diffViewProvider["closeOwnDiffView"]).toHaveBeenCalled()
 		})
 
-		it("adopts content autosave already published instead of reporting a stale rejection", async () => {
-			// Autosave wrote the buffer before acceptance: the document is clean and the
-			// disk already holds exactly the bytes this save intended, but the version
-			// token moved, so the compare-and-swap still rejects.
+		it("does not adopt an autosaved match when the observation was only partial", async () => {
+			// Autosave wrote the buffer before acceptance: the document is clean and the disk
+			// already holds exactly the bytes this save intended. The verdict is still not the
+			// compare-and-swap one: the seeded observation is a slice, so the guard refuses the
+			// full-file replacement before it ever compares versions. This row used to assert the
+			// adoption - reporting success and re-recording the observation - which is the
+			// behavior this finding asked to remove, so its expectations moved with the rule.
 			const cleanEditor = {
 				document: {
 					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
@@ -2659,35 +2662,120 @@ describe("DiffViewProvider", () => {
 			} as unknown as vscode.TextEditor
 			diffViewProvider["activeDiffEditor"] = cleanEditor
 			diffViewProvider.editType = "modify"
-			// A partial observation must stay partial: adopting content that is already on
-			// disk cannot upgrade it into authority for a full-file replacement.
-			// The prior read is seeded with its own, older token. Seeding it with the token the
-			// adoption is expected to record makes the version assertion pass even when nothing
-			// was re-recorded.
+			// The seed is a partial observation holding its own older token. The stats and the
+			// version token both report the moved, autosaved state, so a provider that adopted
+			// the match would move the recorded version to the stat-derived token - the
+			// assertions below fail there even though the bytes on disk do match.
 			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorReadToken, false)
-			// The compare-and-swap and the paired stats both report the moved, stat-derived
-			// token, so the recorded version can only reach it through the adoption record.
 			vi.mocked(computeVersionToken).mockResolvedValue(versionTokenOfStat(adoptedStats))
 			vi.mocked(fs.stat).mockResolvedValue(adoptedStats)
 			vi.mocked(fs.readFile).mockResolvedValue("new content")
 
-			await expect(diffViewProvider.saveChanges(false)).resolves.toMatchObject({ newProblemsMessage: "" })
+			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow(/only partially read/)
 
-			// The observation now points at the autosaved state - a token the seed never
-			// held - while keeping the completeness of the original read. A provider that
-			// reported success without re-recording the observation leaves the prior token
-			// here and fails both version assertions.
+			// The disk is never read for a match: only the compare-and-swap verdict may be
+			// adopted, and this refusal happened before the version comparison.
+			expect(fs.readFile).not.toHaveBeenCalled()
+			// The partial observation is neither replaced nor upgraded: the model still holds only
+			// a slice, so a later full-file publish against this file stays refused.
 			const observation = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
-			expect(observation?.version).toBe(versionTokenOfStat(adoptedStats))
-			expect(observation?.version).not.toBe(priorReadToken)
+			expect(observation?.version).toBe(priorReadToken)
 			expect(observation?.complete).toBe(false)
-			// Nothing was clobbered, so the buffer is not reloaded and no placeholder is
-			// unlinked; the normal post-save close flow still ran.
+			// Nothing was clobbered: the clean buffer is not reloaded, no placeholder is unlinked,
+			// and the rejection path closes only this provider's own diff view before rethrowing.
 			expect(fs.unlink).not.toHaveBeenCalled()
 			expect(vi.mocked(vscode.window.showTextDocument)).not.toHaveBeenCalled()
-			expect(diffViewProvider["closeAllDiffViews"]).toHaveBeenCalled()
+			expect(diffViewProvider["closeOwnDiffView"]).toHaveBeenCalled()
 			// Restore the module-level stat default this test replaced: vi.clearAllMocks()
 			// keeps implementations, and later tests in this file read the leaked value.
+			vi.mocked(fs.stat).mockResolvedValue(previewStats)
+		})
+
+		it("does not adopt an autosaved match for a task that was cancelled", async () => {
+			// The autosave shape is present in full - a clean buffer and a disk holding exactly
+			// the bytes this save intended. What differs is the verdict: the owning task was
+			// aborted before its link ran, so this save published nothing. Adopting the match
+			// would report success for a write the task had already called off, and move the
+			// observation onto content this save never wrote.
+			const cleanEditor = {
+				document: {
+					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+					getText: vi.fn().mockReturnValue("new content"),
+					lineCount: 0,
+					encoding: "utf8",
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				},
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			diffViewProvider["activeDiffEditor"] = cleanEditor
+			diffViewProvider.editType = "modify"
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorReadToken, true)
+			vi.mocked(computeVersionToken).mockResolvedValue(versionTokenOfStat(adoptedStats))
+			vi.mocked(fs.stat).mockResolvedValue(adoptedStats)
+			vi.mocked(fs.readFile).mockResolvedValue("new content")
+			// The abort lands before the save is issued, so the guard refuses when its link is
+			// dequeued: this is the cancellation verdict the finding says must be preserved. The
+			// task double is structural and the real Task derives abort from its own abort
+			// state, so this row installs the member the guard reads instead of casting the task.
+			Object.defineProperty(mockTask, "abort", { value: true, configurable: true })
+
+			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow(
+				/Task was cancelled before this write ran/,
+			)
+
+			// The disk is never consulted for a match: a byte match cannot honor a publish that
+			// was called off, and the observation keeps the token the read actually recorded.
+			expect(fs.readFile).not.toHaveBeenCalled()
+			const observation = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
+			expect(observation?.version).toBe(priorReadToken)
+			expect(observation?.complete).toBe(true)
+			expect(fs.unlink).not.toHaveBeenCalled()
+			// Restore the module-level stat default this test replaced (implementations survive
+			// vi.clearAllMocks).
+			vi.mocked(fs.stat).mockResolvedValue(previewStats)
+		})
+
+		it("does not adopt an autosaved match when the approved identity does not match", async () => {
+			// The same autosave shape again, with the approval-identity verdict: the tool asked
+			// for approval against one canonical target and this publish resolves to another, so
+			// the authorization the user gave was never satisfied. Bytes on disk say nothing about
+			// which path was approved, so the refusal must stand even when they match.
+			const cleanEditor = {
+				document: {
+					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+					getText: vi.fn().mockReturnValue("new content"),
+					lineCount: 0,
+					encoding: "utf8",
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				},
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			diffViewProvider["activeDiffEditor"] = cleanEditor
+			diffViewProvider.editType = "modify"
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorReadToken, true)
+			vi.mocked(computeVersionToken).mockResolvedValue(versionTokenOfStat(adoptedStats))
+			vi.mocked(fs.stat).mockResolvedValue(adoptedStats)
+			vi.mocked(fs.readFile).mockResolvedValue("new content")
+
+			await expect(
+				diffViewProvider.saveChanges(false, 0, "update", true, `${mockCwd}/other-approved.ts`),
+			).rejects.toThrow(/approved target no longer resolves/)
+
+			// No adoption read, and the observation stays exactly as the read left it: an approval
+			// that was never honored cannot be paid for with a byte match.
+			expect(fs.readFile).not.toHaveBeenCalled()
+			const observation = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
+			expect(observation?.version).toBe(priorReadToken)
+			expect(observation?.complete).toBe(true)
+			expect(fs.unlink).not.toHaveBeenCalled()
+			// Restore the module-level stat default this test replaced (implementations survive
+			// vi.clearAllMocks).
 			vi.mocked(fs.stat).mockResolvedValue(previewStats)
 		})
 
@@ -2918,10 +3006,13 @@ describe("DiffViewProvider", () => {
 			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow("Stale version")
 		})
 
-		it("records an incomplete observation when the path was never observed", async () => {
-			// Nothing was read in full, so the adopted state must be recorded as an
-			// incomplete observation rather than dereferencing a missing entry. A path the
-			// registry has never seen keeps the case independent of earlier tests.
+		it("does not adopt an autosaved match, or grant an observation, for a path that was never observed", async () => {
+			// The autosave shape again: clean buffer, disk holding exactly the intended bytes.
+			// The registry has never seen this path, so the guard refuses the publish of a file
+			// that already exists. This row used to assert that the provider adopted the match
+			// and recorded an incomplete observation for it - success reported on top of an
+			// unmet authorization, with a fresh observation that would then authorize a later
+			// edit publish - which is precisely the harm the finding names.
 			const editor = {
 				document: {
 					uri: { fsPath: `${mockCwd}/never-observed.ts`, scheme: "file" },
@@ -2942,10 +3033,14 @@ describe("DiffViewProvider", () => {
 			vi.mocked(fs.stat).mockResolvedValue(previewStats)
 			vi.mocked(fs.readFile).mockResolvedValue("new content")
 
-			await expect(diffViewProvider.saveChanges(false)).resolves.toMatchObject({ newProblemsMessage: "" })
+			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow(/was not read before this write/)
+
+			// No adoption read, and - the point of this row - no observation granted: a byte match
+			// on disk cannot stand in for a read the task never performed, and must not hand a
+			// later targeted publish the authority the model never earned.
+			expect(fs.readFile).not.toHaveBeenCalled()
 			const freshObservation = mockTask.observationRegistry.get(`${mockCwd}/never-observed.ts`)
-			expect(freshObservation?.version).toBe(versionTokenOfStat(previewStats))
-			expect(freshObservation?.complete).toBe(false)
+			expect(freshObservation).toBeUndefined()
 		})
 		it("keeps a non-guard write failure a failure even when the disk already matches", async () => {
 			// The guard passed and the write itself failed. The disk happens to hold the

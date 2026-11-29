@@ -184,11 +184,15 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			mockedFsAccess.mockResolvedValue(undefined)
 			const task = createMockTask()
 
-			await expect(guardedWrite(task, "existing.txt", "hello", "create")).rejects.toThrow(
+			const rejection = guardedWrite(task, "existing.txt", "hello", "create")
+			await expect(rejection).rejects.toThrow(
 				"File already exists at " +
 					"existing.txt" +
 					" and was not read before this write -- read the file first, then retry.",
 			)
+			// The verdict is machine-readable: a caller must branch on the reason code, and this
+			// remediation belongs to the never-read class, not to a moved version.
+			await expect(rejection).rejects.toMatchObject({ reason: "unobserved" })
 			expect(mockedSafeWriteText).not.toHaveBeenCalled()
 		})
 
@@ -213,9 +217,11 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			// re-read-then-retry contract.
 			mockedComputeVersionToken.mockRejectedValue({ code: "ENOENT" })
 
-			await expect(guardedWrite(task, "vanished.txt", "next", "update")).rejects.toThrow(
-				"File was deleted after it was read",
-			)
+			const rejection = guardedWrite(task, "vanished.txt", "next", "update")
+			await expect(rejection).rejects.toThrow("File was deleted after it was read")
+			// A token recorded at read time that no longer exists is the stale verdict: the file the
+			// model read is gone, which is exactly a version mismatch, not a separate class.
+			await expect(rejection).rejects.toMatchObject({ reason: "stale-version" })
 			expect(mockedSafeWriteText).not.toHaveBeenCalled()
 		})
 
@@ -255,9 +261,11 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 		it("rejects an absolute path outside the workspace before any lock or publish", async () => {
 			const task = createMockTask()
 
-			await expect(guardedWrite(task, "/elsewhere/outside.txt", "data", "create")).rejects.toThrow(
-				"Path resolves outside the workspace",
-			)
+			const rejection = guardedWrite(task, "/elsewhere/outside.txt", "data", "create")
+			await expect(rejection).rejects.toThrow("Path resolves outside the workspace")
+			// Containment failure carries its own reason code, so a caller can honor it as a
+			// containment decision instead of mistaking it for a stale version.
+			await expect(rejection).rejects.toMatchObject({ reason: "outside-workspace" })
 
 			// Nothing is queued, locked, or touched: the decision is made on the path
 			// alone, before the FIFO chain or the filesystem is involved.
@@ -566,12 +574,15 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
 			const task = createMockTask()
 
-			await expect(
-				guardedWrite(task, "/elsewhere/outside.txt", "data", "create", undefined, {
-					approvedOutsideWorkspace: true,
-					approvedCanonicalTarget: "/real/approved/outside.txt",
-				}),
-			).rejects.toThrow("no longer resolves to the path that was approved")
+			const rejection = guardedWrite(task, "/elsewhere/outside.txt", "data", "create", undefined, {
+				approvedOutsideWorkspace: true,
+				approvedCanonicalTarget: "/real/approved/outside.txt",
+			})
+			await expect(rejection).rejects.toThrow("no longer resolves to the path that was approved")
+			// The user approved a different canonical target: this is an authorization verdict, not
+			// a version one, and it has to be named as such so a caller cannot adopt a byte match
+			// on top of an approval that was never satisfied.
+			await expect(rejection).rejects.toMatchObject({ reason: "approval-identity" })
 
 			expect(targetLookups).toBeGreaterThan(1)
 			expect(mockedSafeWriteText).not.toHaveBeenCalled()
@@ -606,11 +617,12 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
 			const task = createMockTask()
 
-			await expect(
-				guardedWrite(task, "/elsewhere/outside.txt", "data", "create", undefined, {
-					approvedOutsideWorkspace: true,
-				}),
-			).rejects.toThrow("was not captured before approval")
+			const rejection = guardedWrite(task, "/elsewhere/outside.txt", "data", "create", undefined, {
+				approvedOutsideWorkspace: true,
+			})
+			await expect(rejection).rejects.toThrow("was not captured before approval")
+			// Same verdict as a mismatched identity: the approval cannot be bound to this publish.
+			await expect(rejection).rejects.toMatchObject({ reason: "approval-identity" })
 
 			expect(mockedWithFileLock).not.toHaveBeenCalled()
 			expect(mockedSafeWriteText).not.toHaveBeenCalled()
@@ -677,9 +689,13 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			mockedComputeVersionToken.mockResolvedValue("v2")
 			const task = createMockTask({ observationRegistry: reg })
 
-			await expect(guardedWrite(task, "kept.txt", "rewritten", "create")).rejects.toThrow(
+			const rejection = guardedWrite(task, "kept.txt", "rewritten", "create")
+			await expect(rejection).rejects.toThrow(
 				"Stale version -- the file changed since you read it (expected v1, current v2); re-read the file, then retry.",
 			)
+			// The compare-and-swap verdict is the one a caller may treat as already satisfied when
+			// the bytes on disk turn out to match, so it has to be identifiable by code.
+			await expect(rejection).rejects.toMatchObject({ reason: "stale-version" })
 			expect(mockedSafeWriteText).not.toHaveBeenCalled()
 		})
 
@@ -730,10 +746,15 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			mockedComputeVersionToken.mockResolvedValue("v1")
 			const task = createMockTask({ observationRegistry: reg })
 
-			await expect(guardedWrite(task, "doc.txt", "new content", "update")).rejects.toThrow(
+			const rejection = guardedWrite(task, "doc.txt", "new content", "update")
+			await expect(rejection).rejects.toThrow(
 				"File was only partially read (line slice, range, truncated view, or indentation block) -- " +
 					"a full-file replacement needs the complete content; re-read the whole file, then retry.",
 			)
+			// A partial read is not the same verdict as no read at all: the target was observed, but
+			// only as a slice. The reason names the actual decision so a caller cannot lump the two
+			// together when deciding whether a later success may be adopted.
+			await expect(rejection).rejects.toMatchObject({ reason: "partial-observation" })
 			expect(mockedSafeWriteText).not.toHaveBeenCalled()
 			expect(mockedComputeVersionToken).not.toHaveBeenCalled()
 			expect(mockedFsAccess).not.toHaveBeenCalled()
@@ -1313,9 +1334,13 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 		const task = createMockTask({ abort: true })
 		mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
 
-		await expect(guardedWrite(task, "new-file.txt", "hello", "create")).rejects.toThrow(
+		const rejection = guardedWrite(task, "new-file.txt", "hello", "create")
+		await expect(rejection).rejects.toThrow(
 			"Task was cancelled before this write ran -- the queued publish is not performed.",
 		)
+		// Cancellation is not a version or authorization verdict: nothing was written, so no
+		// caller may reinterpret a later byte match as this write having succeeded.
+		await expect(rejection).rejects.toMatchObject({ reason: "cancelled" })
 
 		expect(mockedSafeWriteText).not.toHaveBeenCalled()
 	})
@@ -1438,9 +1463,12 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			)
 			const task = createMockTask({ observationRegistry: reg })
 
-			await expect(guardedWrite(task, "moved.txt", "patched", "edit")).rejects.toThrow(
-				"Path changed while this write waited for the lock",
-			)
+			const rejection = guardedWrite(task, "moved.txt", "patched", "edit")
+			await expect(rejection).rejects.toThrow("Path changed while this write waited for the lock")
+			// The held lock belongs to a different file than the publish target: named as its own
+			// verdict, matching the lock-key moved refusal the JSON publish path reports for the
+			// same window.
+			await expect(rejection).rejects.toMatchObject({ reason: "lock-key-moved" })
 			expect(mockedSafeWriteText).not.toHaveBeenCalled()
 		})
 

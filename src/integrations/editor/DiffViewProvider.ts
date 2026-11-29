@@ -623,6 +623,16 @@ export class DiffViewProvider {
 			// write already happened, so adopt that state instead of failing.
 			if (
 				error instanceof GuardRejectedError &&
+				// Only the compare-and-swap verdict may be adopted. Autosave wrote exactly the bytes
+				// this save intended, so a moved version token is the only thing that refused the
+				// publish, and the byte match proves the rejected publish was already satisfied.
+				// Every other guard verdict -- a cancelled task, a containment failure, an approval
+				// bound to a different identity, an unobserved or partially observed target, or a
+				// path repointed out of the lock this write holds -- is a decision the publish never
+				// satisfied, and adopting a byte match on top of it would report success without
+				// honoring it. Written as an allow-list so a verdict added later defaults to NOT
+				// adopting.
+				error.reason === "stale-version" &&
 				saveTask &&
 				encodedContent &&
 				// An edit with no pre-open observation was rejected for AUTHORIZATION, not for a

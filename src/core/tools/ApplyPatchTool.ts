@@ -514,6 +514,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 							throw new GuardRejectedError(
 								`Cannot move a partially read file onto ${change.movePath}: re-read the whole source (${change.path}) first, then retry.`,
 								change.movePath,
+								"partial-observation",
 							)
 						}
 						// The destination was read and then deleted: the create guard permits the
