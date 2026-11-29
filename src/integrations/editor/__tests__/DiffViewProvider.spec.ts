@@ -3492,14 +3492,27 @@ describe("DiffViewProvider", () => {
 				// teardown to serialize against, and the loop this replaces spun until the test timeout.
 				expect(await raceCleanupEntry(entered, save)).toBe("entered")
 
-				const revert = settleOutcome(diffViewProvider.revertChanges())
+				// Track whether the cancellation has settled: the assertion below is made while the gate is
+				// still held, which is the only point that can tell a parked caller from one that returned
+				// without joining the teardown at all.
+				let revertSettled = false
+				const revert = settleOutcome(diffViewProvider.revertChanges()).then((outcome) => {
+					revertSettled = true
+					return outcome
+				})
 				await new Promise((resolve) => setImmediate(resolve))
 
-				// The revert has not touched the document: it is waiting for the save's cleanup.
+				// The cancellation is parked behind the save's pass: it has neither applied the edit nor
+				// settled. The call counts after the release cannot tell a caller that waited for the
+				// teardown from one that returned immediately without joining it, so this assertion is
+				// made while the gate is still held.
+				expect(revertSettled).toBe(false)
 				expect(applyEdit).not.toHaveBeenCalled()
 
 				release()
 				const [saveOutcome, revertOutcome] = await Promise.all([save, revert])
+				// Releasing the gate fulfils both callers: the save finishes its cleanup and the cancellation
+				// that waited behind it completes instead of staying parked.
 				expect(saveOutcome.status).toBe("resolved")
 				expect(revertOutcome.status).toBe("resolved")
 			} finally {
