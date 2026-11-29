@@ -361,17 +361,39 @@ export class ClineProvider
 	 * With `runToCompletion`, a timeout only rejects the caller: the mutation is not aborted and the
 	 * queue advances once it settles. Use it for multi-write mutations that must not stop halfway
 	 * (storage saved but not activated) or overlap with the next mutation.
+	 *
+	 * Without it a timeout CANCELS the mutation: a callback that had not started yet never starts, and
+	 * one that had already started is aborted through the signal. `settled` resolves once this mutation
+	 * can no longer write - after its run settles, or at once when the callback was cancelled before
+	 * it started, so a caller waiting behind another mutation is not held up by it. A caller whose
+	 * compensation a still-pending write can overwrite awaits it first: runToCompletion and the queue
+	 * advance bound the caller, not the write.
 	 */
-	private enqueueProviderProfileMutation<T>(
+	private enqueueProviderProfileMutationTracked<T>(
 		fn: (signal: AbortSignal) => Promise<T>,
 		options: { runToCompletion?: boolean } = {},
-	): Promise<T> {
+	): { result: Promise<T>; settled: Promise<void> } {
 		const controller = new AbortController()
+		let started = false
+		let resolveCancelledStart: (value: undefined) => void = () => {}
+		// Resolves in place of running fn when the caller timed out before the callback started:
+		// the mutation is cancelled, so whoever waits on it must not be held behind the mutation
+		// that blocked this one.
+		const cancelledBeforeStart = new Promise<undefined>((resolve) => {
+			resolveCancelledStart = resolve
+		})
+		const startQueuedMutation = (): Promise<T> => {
+			// The caller already timed out without asking for run-to-completion, so this callback is
+			// cancelled: starting it afterwards would write state the caller has already compensated.
+			if (!options.runToCompletion && controller.signal.aborted) {
+				return Promise.reject(new Error("Provider profile mutation cancelled before it started"))
+			}
+
+			started = true
+			return fn(controller.signal)
+		}
 		// Run fn after either outcome so a rejected mutation never poisons the queue.
-		const run = this.providerProfileMutationQueue.then(
-			() => fn(controller.signal),
-			() => fn(controller.signal),
-		)
+		const run = this.providerProfileMutationQueue.then(startQueuedMutation, startQueuedMutation)
 		const callerResult = this.withProviderProfileMutationTimeout(run, () => {
 			if (options.runToCompletion) {
 				this.log("Provider profile mutation timed out; waiting for it to finish before the next mutation")
@@ -379,6 +401,9 @@ export class ClineProvider
 			}
 
 			controller.abort()
+			if (!started) {
+				resolveCancelledStart(undefined)
+			}
 			this.log("Provider profile mutation timed out; aborting in-flight mutation")
 		})
 
@@ -400,12 +425,31 @@ export class ClineProvider
 		)
 
 		// Advance from the timeout-bounded result. Each fn checks its AbortSignal before
-		// writing state, so advancing the queue on timeout cannot produce stale overwrites.
+		// writing state, so advancing the queue on timeout cannot produce stale overwrites; a
+		// callback cancelled before it started settles at once instead of holding the queue.
 		this.providerProfileMutationQueue = (options.runToCompletion ? run : callerResult).then(
 			() => undefined,
 			() => undefined,
 		)
-		return callerResult
+
+		return {
+			result: callerResult,
+			settled: Promise.race([run, cancelledBeforeStart]).then(
+				() => undefined,
+				() => undefined,
+			),
+		}
+	}
+
+	/**
+	 * Queue a provider-profile mutation without holding a handle on its run. See
+	 * enqueueProviderProfileMutationTracked for what a timeout does to the callback.
+	 */
+	private enqueueProviderProfileMutation<T>(
+		fn: (signal: AbortSignal) => Promise<T>,
+		options: { runToCompletion?: boolean } = {},
+	): Promise<T> {
+		return this.enqueueProviderProfileMutationTracked(fn, options).result
 	}
 
 	/**
@@ -4495,7 +4539,10 @@ export class ClineProvider
 			)
 		}
 
-		await Promise.all(
+		// Every sibling's outcome is collected, and every sibling queue settles, before the first
+		// failure is reported: Promise.all would start the deletion's compensation on the first
+		// timeout while another view's callback was still writing.
+		const outcomes = await Promise.allSettled(
 			affected.map(async (instance) => {
 				const values: Partial<RooCodeSettings> & Partial<ExtensionState> = {
 					currentApiConfigName: replacementName,
@@ -4510,7 +4557,7 @@ export class ClineProvider
 				// filter above and this write, and completing that selection must not end up
 				// underneath the replacement - the user chose it after this deletion read the
 				// live pins. Direct private access: compile-time safe across sibling instances.
-				const repinned = await instance["enqueueProviderProfileMutation"](async () => {
+				const repin = instance["enqueueProviderProfileMutationTracked"](async () => {
 					if (instance.pinnedProfileName !== deletedProfileName) {
 						return false
 					}
@@ -4536,6 +4583,21 @@ export class ClineProvider
 					return true
 				})
 
+				let repinned: boolean
+
+				try {
+					repinned = await repin.result
+				} catch (error) {
+					// A callback that was already writing when this timed out cannot be cancelled, and the
+					// deletion compensates the affected pins right after this failure: wait for that write
+					// to settle so the compensation merges a pin the write already moved instead of
+					// restoring a pin the write then lands on top of. A callback cancelled before it
+					// started settles at once, so this never holds the deletion behind work that will
+					// not run.
+					await repin.settled
+					throw error
+				}
+
 				if (!repinned) {
 					return
 				}
@@ -4551,6 +4613,12 @@ export class ClineProvider
 				}
 			}),
 		)
+
+		const failure = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected")
+
+		if (failure) {
+			throw failure.reason
+		}
 	}
 
 	/**
