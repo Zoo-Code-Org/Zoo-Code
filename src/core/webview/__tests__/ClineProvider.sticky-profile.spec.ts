@@ -8,7 +8,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import type { Task } from "../../task/Task"
 import { ContextProxy } from "../../config/ContextProxy"
-import type { HistoryItem } from "@roo-code/types"
+import type { HistoryItem, ProviderSettings } from "@roo-code/types"
 import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
@@ -32,6 +32,9 @@ vi.mock("vscode", () => ({
 		showWarningMessage: vi.fn(),
 		showErrorMessage: vi.fn(),
 		onDidChangeActiveTextEditor: vi.fn(() => ({ dispose: vi.fn() })),
+		// Loading the real Task pulls in the editor integration, whose decorations are created at
+		// module scope (DecorationController.ts:3 and :9).
+		createTextEditorDecorationType: vi.fn().mockReturnValue({ dispose: vi.fn() }),
 	},
 	workspace: {
 		getConfiguration: vi.fn().mockReturnValue({
@@ -47,6 +50,13 @@ vi.mock("vscode", () => ({
 		onDidChangeTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
 		onDidOpenTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
 		onDidCloseTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
+		// The real Task graph watches its own files through a workspace file watcher.
+		createFileSystemWatcher: vi.fn(() => ({
+			onDidChange: vi.fn(() => ({ dispose: vi.fn() })),
+			onDidCreate: vi.fn(() => ({ dispose: vi.fn() })),
+			onDidDelete: vi.fn(() => ({ dispose: vi.fn() })),
+			dispose: vi.fn(),
+		})),
 	},
 	env: {
 		get machineId() {
@@ -61,6 +71,15 @@ vi.mock("vscode", () => ({
 		Development: 2,
 		Test: 3,
 	},
+	// The real Task graph builds a RelativePattern for that watcher.
+	RelativePattern: vi.fn().mockImplementation(function (
+		this: Record<string, unknown>,
+		base: unknown,
+		pattern: unknown,
+	) {
+		this.base = base
+		this.pattern = pattern
+	}),
 	version: "1.85.0",
 }))
 
@@ -222,6 +241,8 @@ vi.mock("@roo-code/telemetry", async (importOriginal) => {
 					trackError: vi.fn(),
 					setProvider: vi.fn(),
 					captureModeSwitch: vi.fn(),
+					// The real Task constructor reports the task it just built.
+					captureTaskCreated: vi.fn(),
 				}
 			},
 		},
@@ -2205,6 +2226,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// pinned view carries its own sticky profile name and its own api handler built from that
 			// profile, and the re-pin moves both. Only the undo entry can hand them back, so the row
 			// that re-pins a sibling has to carry a task on it.
+			// A real Task, not a recording double: the row reads the settings this conversation is left
+			// holding at three moments, and only the real member assigns them - Task.updateApiConfiguration
+			// writes the configuration and rebuilds the handler from it (Task.ts:2565-2573). A double whose
+			// update method only records the call can show that a hand-back was attempted, not that the
+			// conversation ended up running on the settings it was handed.
+			const { Task: RealTask } = await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
 			// Deliberately a different model from both profiles stored above: a conversation keeps the
 			// settings its handler was built from, so a rollback that rebuilt from the restored record
 			// would switch this conversation's model while looking like it restored it.
@@ -2213,20 +2240,20 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				openRouterApiKey: "mock-key",
 				openRouterModelId: "openai/gpt-4o-mini",
 			}
-			const siblingTask = {
-				taskId: "sibling-conversation",
-				_taskApiConfigName: "default",
-				get taskApiConfigName(): string {
-					return this._taskApiConfigName
-				},
-				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
-					this._taskApiConfigName = name
-				}),
+			const siblingTask = new RealTask({
+				provider: sibling,
 				apiConfiguration: siblingTaskConfiguration,
-				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
-				emit: vi.fn(),
-			}
-			vi.spyOn(sibling, "getCurrentTask").mockReturnValue(siblingTask as unknown as Task)
+				task: "conversation under the pinned view",
+				// Not started: this row is about what the deletion's undo entry hands back, and a started
+				// task would begin an api request loop nobody is asking about.
+				startTask: false,
+				workspacePath: "/test/workspace",
+				// Checkpoints own a git service and a storage path of their own; nothing here needs them.
+				enableCheckpoints: false,
+			})
+			const taskNameChanges = vi.spyOn(siblingTask, "setTaskApiConfigName")
+			const taskRebuilds = vi.spyOn(siblingTask, "updateApiConfiguration")
+			vi.spyOn(sibling, "getCurrentTask").mockReturnValue(siblingTask)
 			// The sibling needs a view of its own before its messages can be observed:
 			// postMessageToWebview drops a message when no view is bound.
 			const postedNames: (string | undefined)[] = []
@@ -2259,6 +2286,14 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			} as unknown as vscode.WebviewView
 			await sibling.resolveWebviewView(siblingWebviewView)
 			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			// The activation put this conversation onto the doomed profile's own settings, which is what an
+			// activation does to the task under the view it activates. The row needs the conversation to run
+			// on a configuration that belongs to neither stored profile - a model change inside the profile
+			// is exactly that state - and going through the real member is what keeps the identity read
+			// below meaningful.
+			siblingTask.updateApiConfiguration(siblingTaskConfiguration)
+			taskNameChanges.mockClear()
+			taskRebuilds.mockClear()
 			// The failure has to come out of the flow, not out of a mock on the method under test:
 			// rejecting postStateToWebview here fails the forward refresh and the rollback refresh
 			// together, and the row would pass even if the rollback never posted the restored state.
@@ -2270,10 +2305,18 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			siblingModesCache["cachedModes"] = null
 			siblingModesCache["cachedAt"] = 0
 			let modesWriteRefused = false
+			// First of the three reads, taken from inside the refusal itself: at this instant the sweep has
+			// already rebuilt the conversation on the survivor and re-pointed its sticky name, and the
+			// rollback has not run yet. So this is what the forward re-pin left the conversation running
+			// on - read out of the conversation, not out of a call log.
+			let forwardRebuildConfiguration: ProviderSettings | undefined
+			let forwardRebuildProfileName: string | undefined
 			const realUpdate = mockContext.globalState.update.bind(mockContext.globalState)
 			mockContext.globalState.update = vi.fn((key: string, value: unknown) => {
 				if (key === "customModes" && !modesWriteRefused) {
 					modesWriteRefused = true
+					forwardRebuildConfiguration = siblingTask.apiConfiguration
+					forwardRebuildProfileName = siblingTask.taskApiConfigName
 					return Promise.reject(new Error("custom modes write gone"))
 				}
 				return realUpdate(key, value)
@@ -2295,14 +2338,24 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				// that belong to another profile.
 				expect(sibling["viewLocalState"].apiConfiguration).toBeUndefined()
 				expect((await sibling.getState()).apiConfiguration?.openRouterModelId).toBe("openai/gpt-4o")
-				// The conversation the sweep moved, both halves: only the undo entry knows what this view's
-				// task was running. A rollback that re-pointed the sticky name while leaving the handler
-				// on the survivor's settings, or that rebuilt from the restored record instead of handing
-				// back this conversation's own configuration, passes a name-only assertion.
+				// Observation 1 - after the forward rebuild (sampled inside the failure above): the re-pin did
+				// move this conversation, both halves. The survivor's stored model is the one its handler was
+				// rebuilt from, and it is not the configuration this conversation came in on.
+				expect(forwardRebuildProfileName).toBe("default")
+				expect(forwardRebuildConfiguration?.openRouterModelId).toBe("openai/gpt-4.1")
+				expect(forwardRebuildConfiguration).not.toBe(siblingTaskConfiguration)
+				// Observation 2 - after the rollback, read out of the same conversation: only the undo entry
+				// knows what this view's task was running, so the sticky name comes back to the profile the
+				// deletion removed and the configuration comes back as the very object the conversation held
+				// before the sweep. A rollback that re-pointed the name while leaving the handler on the
+				// survivor's settings, or that rebuilt from the restored record instead of handing this
+				// conversation's own configuration back, fails here rather than passing a name-only check.
 				expect(siblingTask.taskApiConfigName).toBe("doomed-profile")
-				expect(siblingTask.setTaskApiConfigName).toHaveBeenLastCalledWith("doomed-profile")
-				expect(siblingTask.updateApiConfiguration).toHaveBeenLastCalledWith(siblingTaskConfiguration)
-				// The restored state has to actually arrive at this view. Name and configuration are read
+				expect(taskNameChanges).toHaveBeenLastCalledWith("doomed-profile")
+				expect(taskRebuilds).toHaveBeenLastCalledWith(siblingTaskConfiguration)
+				expect(siblingTask.apiConfiguration).toBe(siblingTaskConfiguration)
+				// Observation 3 - the message that finally reaches this view. The restored state has to
+				// actually arrive here and carry the handed-back pair: name and configuration are read
 				// out of one delivered message, so a rollback that rewrote the buffer without posting, or
 				// that posted the survivor payload under the restored name, fails here. The configuration
 				// in the message is the one this conversation runs on - the state the host posts prefers
