@@ -28,10 +28,8 @@ const settings = [
 	{ key: "mcp.dynamicLoad.searchK", name: "searchK", fallback: DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K },
 ] as const
 
-function resolveOne(name: (typeof settings)[number]["name"], value: unknown): number {
-	const args: [unknown, unknown, unknown, unknown] = [undefined, undefined, undefined, undefined]
-	args[["threshold", "initialK", "searchTurns", "searchK"].indexOf(name)] = value
-	return resolveMcpDynamicLoadSettings(...args)[name]
+function resolveOne(key: McpDynamicLoadKey, value: unknown): number {
+	return resolveMcpDynamicLoadSettings({ [key]: value })[key]
 }
 
 const texts = [
@@ -47,14 +45,14 @@ const texts = [
 
 describe("parseMcpDynamicLoadInput", () => {
 	// Spec: McpDynamicLoadSettings. The panel accepts a typed value if and only if the runtime keeps it.
-	it.each(settings)("accepts exactly the $name values that the runtime keeps", ({ key, name, fallback }) => {
+	it.each(settings)("accepts exactly the $name values that the runtime keeps", ({ key, fallback }) => {
 		for (const text of texts) {
 			const accepted = parseMcpDynamicLoadInput(key, text)
 			const integer = /^-?\d+$/.test(text) ? Number(text) : undefined
 			if (accepted !== undefined) {
-				expect(resolveOne(name, accepted)).toBe(accepted)
+				expect(resolveOne(key, accepted)).toBe(accepted)
 			} else if (integer !== undefined) {
-				expect(resolveOne(name, integer)).toBe(fallback)
+				expect(resolveOne(key, integer)).toBe(fallback)
 				expect(integer).not.toBe(fallback)
 			}
 		}
@@ -82,6 +80,27 @@ describe("McpDynamicLoadSettings", () => {
 			expect(screen.getByTestId(`mcp-dynamic-load-${name}`)).toHaveValue(fallback)
 			expect(screen.getByText(`mcp:dynamicLoad.${name}.label`)).toBeInTheDocument()
 		}
+	})
+
+	it("names each input by its label", () => {
+		render(<Harness initial={{}} onSet={vi.fn()} />)
+
+		for (const { name } of settings) {
+			expect(screen.getByLabelText(`mcp:dynamicLoad.${name}.label`)).toBe(
+				screen.getByTestId(`mcp-dynamic-load-${name}`),
+			)
+		}
+	})
+
+	// vitest.setup.ts stubs HTMLElement.focus, so the test sends the focus event that Tab gives.
+	it.each(settings)("opens the $name help when its trigger gets keyboard focus", async ({ name }) => {
+		render(<Harness initial={{}} onSet={vi.fn()} />)
+		const trigger = screen.getByRole("button", { name: `mcp:dynamicLoad.${name}.tooltip` })
+		expect(trigger.tabIndex).toBe(0)
+
+		fireEvent.focus(trigger)
+
+		expect(await screen.findByRole("tooltip")).toHaveTextContent(`mcp:dynamicLoad.${name}.tooltip`)
 	})
 
 	it("accepts the searchTurns kill-switch value 0", () => {

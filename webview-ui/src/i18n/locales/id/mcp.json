@@ -66,7 +66,7 @@
 		"description": "Saat sebuah mode dapat menggunakan banyak tools MCP, Zoo hanya mengirim tools yang cocok dengan tugas. Model dapat memanggil mcp_load untuk melampirkan lebih banyak tools. Untuk mematikan pemuatan tools dinamis, atur Putaran pencarian ke 0.",
 		"searchTurns": {
 			"label": "Putaran pencarian",
-			"tooltip": "Atur 0 untuk mematikan pemuatan tools dinamis. Zoo kemudian mengirim semua tools MCP. Selama jumlah pesan pengguna ini setelah tugas dimulai atau konteks diringkas, Zoo memberi peringkat ulang tools untuk setiap pesan baru dan menambahkan kecocokan terbaik. Zoo tidak menghapus tools. Atur 1 untuk hanya mempertahankan pilihan pertama."
+			"tooltip": "Atur 0 untuk mematikan pemuatan tools dinamis. Zoo kemudian mengirim semua tools MCP. Selama jumlah pesan pengguna ini setelah tugas dimulai atau konteks diringkas, Zoo memberi peringkat ulang tools untuk setiap pesan baru dan menambahkan kecocokan terbaik. Zoo tidak menghapus tools. Penambahan otomatis ini berhenti saat {{cap}} tools sudah terpasang. Atur 1 untuk menghentikan penambahan untuk pesan baru. Model tetap dapat memanggil mcp_load untuk memasang tools."
 		},
 		"threshold": {
 			"label": "Ambang tools",

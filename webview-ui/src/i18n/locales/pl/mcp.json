@@ -66,7 +66,7 @@
 		"description": "Gdy tryb może używać wielu narzędzi MCP, Zoo wysyła tylko narzędzia pasujące do zadania. Model może wywołać mcp_load, aby dołączyć więcej narzędzi. Aby wyłączyć dynamiczne ładowanie narzędzi, ustaw Tury wyszukiwania na 0.",
 		"searchTurns": {
 			"label": "Tury wyszukiwania",
-			"tooltip": "Ustaw 0, aby wyłączyć dynamiczne ładowanie narzędzi. Zoo wysyła wtedy wszystkie narzędzia MCP. Przez tę liczbę wiadomości użytkownika po rozpoczęciu zadania lub skondensowaniu kontekstu Zoo ponownie ocenia narzędzia dla każdej nowej wiadomości i dodaje najlepsze dopasowania. Zoo nie usuwa narzędzi. Ustaw 1, aby zachować tylko pierwszy wybór."
+			"tooltip": "Ustaw 0, aby wyłączyć dynamiczne ładowanie narzędzi. Zoo wysyła wtedy wszystkie narzędzia MCP. Przez tę liczbę wiadomości użytkownika po rozpoczęciu zadania lub skondensowaniu kontekstu Zoo ponownie ocenia narzędzia dla każdej nowej wiadomości i dodaje najlepsze dopasowania. Zoo nie usuwa narzędzi. Te automatyczne dodania zatrzymują się, gdy dołączonych jest {{cap}} narzędzi. Ustaw 1, aby zatrzymać dodawanie dla nowych wiadomości. Model nadal może wywołać mcp_load, aby dołączyć narzędzia."
 		},
 		"threshold": {
 			"label": "Próg narzędzi",

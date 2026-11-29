@@ -57,7 +57,7 @@ import {
 	providerIdentifiers,
 	type MentionSegment,
 	attachedMcpToolNamesSchema,
-	resolveMcpDynamicLoadSettings,
+	DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -438,16 +438,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Lets a request's first chunk end only the refresh its own prompt served, not a newer one.
 	private instructionRefreshGeneration = 0
 
-	private armInstructionRefresh(): void {
+	/** Spec: McpToolSelectionLifecycle, Condense. Each path that writes a summary calls this. */
+	private onContextCondensed(): void {
+		this.mcpToolSelection.reset()
 		this.pendingInstructionRefresh = true
 		this.instructionRefreshWarned = false
 		this.instructionRefreshGeneration++
-	}
-
-	/** Spec: McpToolSelectionLifecycle Condense. Each condensation path calls this after a summary. */
-	private afterSummary(): void {
-		this.armInstructionRefresh()
-		this.mcpToolSelection.reset()
 	}
 
 	// TaskStatus
@@ -2786,9 +2782,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (provider) {
 			const toolsResult = await buildNativeToolsArrayWithRestrictions({
 				task: this,
-				mcpDynamicLoadThreshold: state?.["mcp.dynamicLoad.threshold"],
-				mcpDynamicLoadInitialK: state?.["mcp.dynamicLoad.initialK"],
-				mcpDynamicLoadSearchTurns: state?.["mcp.dynamicLoad.searchTurns"],
+				mcpDynamicLoad: state,
 				provider,
 				cwd: this.cwd,
 				mode,
@@ -2871,7 +2865,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			return
 		}
 		if (summary) {
-			this.afterSummary()
+			this.onContextCondensed()
 		}
 		await this.overwriteApiConversationHistory(messages)
 
@@ -3149,13 +3143,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const live = () => !this.abort && !this.abandoned && this.cancellationGeneration === generation
 		if (!live()) return undefined
 		const state = await this.providerRef.deref()?.getState()
-		const { searchK } = resolveMcpDynamicLoadSettings(
-			undefined,
-			undefined,
-			undefined,
-			state?.["mcp.dynamicLoad.searchK"],
+		return this.mcpToolSelection.load(
+			query,
+			state?.["mcp.dynamicLoad.searchK"] ?? DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K,
+			() => live() && this.mcpToolStatus.gated,
 		)
-		return this.mcpToolSelection.load(query, searchK, () => live() && this.mcpToolStatus.gated)
 	}
 
 	private async persistMcpToolSelection(): Promise<void> {
@@ -5680,9 +5672,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (provider) {
 				const toolsResult = await buildNativeToolsArrayWithRestrictions({
 					task: this,
-					mcpDynamicLoadThreshold: state?.["mcp.dynamicLoad.threshold"],
-					mcpDynamicLoadInitialK: state?.["mcp.dynamicLoad.initialK"],
-					mcpDynamicLoadSearchTurns: state?.["mcp.dynamicLoad.searchTurns"],
+					mcpDynamicLoad: state,
 					provider,
 					cwd: this.cwd,
 					mode,
@@ -5753,7 +5743,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (this.abort || this.abandoned) return
 
 			if (truncateResult.summary) {
-				this.afterSummary()
+				this.onContextCondensed()
 			}
 			if (truncateResult.messages !== this.apiConversationHistory) {
 				await this.overwriteApiConversationHistory(truncateResult.messages)
@@ -5954,9 +5944,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					if (provider) {
 						const toolsResult = await buildNativeToolsArrayWithRestrictions({
 							task: this,
-							mcpDynamicLoadThreshold: state?.["mcp.dynamicLoad.threshold"],
-							mcpDynamicLoadInitialK: state?.["mcp.dynamicLoad.initialK"],
-							mcpDynamicLoadSearchTurns: state?.["mcp.dynamicLoad.searchTurns"],
+							mcpDynamicLoad: state,
 							provider,
 							cwd: this.cwd,
 							mode,
@@ -6030,7 +6018,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				if (this.abort || this.abandoned) return
 
 				if (truncateResult.summary) {
-					this.afterSummary()
+					this.onContextCondensed()
 				}
 				if (truncateResult.messages !== this.apiConversationHistory) {
 					await this.overwriteApiConversationHistory(truncateResult.messages)
@@ -6113,9 +6101,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			const toolsResult = await buildNativeToolsArrayWithRestrictions({
 				task: this,
-				mcpDynamicLoadThreshold: state?.["mcp.dynamicLoad.threshold"],
-				mcpDynamicLoadInitialK: state?.["mcp.dynamicLoad.initialK"],
-				mcpDynamicLoadSearchTurns: state?.["mcp.dynamicLoad.searchTurns"],
+				mcpDynamicLoad: state,
 				provider,
 				cwd: this.cwd,
 				mode,

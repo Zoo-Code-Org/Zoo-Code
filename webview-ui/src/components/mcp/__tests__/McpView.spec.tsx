@@ -24,7 +24,8 @@ vi.mock("@src/components/settings/SectionHeader", () => ({
 	SectionHeader: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
 }))
 
-vi.mock("@src/components/ui", () => ({
+vi.mock("@src/components/ui", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@src/components/ui")>()),
 	Button: ({ children, onClick }: { children: React.ReactNode; onClick: () => void }) => (
 		<button onClick={onClick}>{children}</button>
 	),
@@ -50,10 +51,6 @@ vi.mock("../McpEnabledToggle", () => ({
 			{String(mcpEnabled)}
 		</button>
 	),
-}))
-
-vi.mock("../McpDynamicLoadSettings", () => ({
-	McpDynamicLoadSettings: () => <div data-testid="mcp-dynamic-load-settings" />,
 }))
 
 describe("McpView", () => {
@@ -88,5 +85,23 @@ describe("McpView", () => {
 			/>,
 		)
 		expect(screen.getByTestId("mcp-dynamic-load-settings")).toBeInTheDocument()
+	})
+
+	it("forwards the buffered dynamic tool loading values and setter", () => {
+		const setDynamicLoadValue = vi.fn()
+		render(
+			<McpView
+				mcpEnabled={true}
+				setMcpEnabled={setMcpEnabled}
+				dynamicLoadValues={{ "mcp.dynamicLoad.initialK": 12 }}
+				setDynamicLoadValue={setDynamicLoadValue}
+			/>,
+		)
+		const input = screen.getByTestId("mcp-dynamic-load-initialK")
+		expect(input).toHaveValue(12)
+
+		fireEvent.change(input, { target: { value: "20" } })
+
+		expect(setDynamicLoadValue.mock.calls).toEqual([["mcp.dynamicLoad.initialK", 20]])
 	})
 })

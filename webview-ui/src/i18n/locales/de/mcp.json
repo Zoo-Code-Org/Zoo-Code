@@ -66,7 +66,7 @@
 		"description": "Wenn ein Modus viele MCP-Tools verwenden kann, sendet Zoo nur die Tools, die zur Aufgabe passen. Das Modell kann mcp_load aufrufen, um weitere Tools hinzuzufügen. Um das dynamische Laden von Tools auszuschalten, setze Suchrunden auf 0.",
 		"searchTurns": {
 			"label": "Suchrunden",
-			"tooltip": "Setze 0, um das dynamische Laden von Tools auszuschalten. Zoo sendet dann alle MCP-Tools. Für diese Anzahl von Benutzernachrichten nach dem Start der Aufgabe oder nach dem Verdichten des Kontexts bewertet Zoo die Tools für jede neue Nachricht neu und fügt die besten Treffer hinzu. Zoo entfernt keine Tools. Setze 1, um nur die erste Auswahl zu behalten."
+			"tooltip": "Setze 0, um das dynamische Laden von Tools auszuschalten. Zoo sendet dann alle MCP-Tools. Für diese Anzahl von Benutzernachrichten nach dem Start der Aufgabe oder nach dem Verdichten des Kontexts bewertet Zoo die Tools für jede neue Nachricht neu und fügt die besten Treffer hinzu. Zoo entfernt keine Tools. Diese automatischen Ergänzungen stoppen, wenn {{cap}} Tools angehängt sind. Setze 1, um die Ergänzungen für neue Nachrichten zu stoppen. Das Modell kann weiterhin mcp_load aufrufen, um Tools anzuhängen."
 		},
 		"threshold": {
 			"label": "Tool-Schwellenwert",
