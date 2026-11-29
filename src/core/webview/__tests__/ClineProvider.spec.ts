@@ -7990,7 +7990,11 @@ describe("ClineProvider", () => {
 
 			await expect(provider["setViewStateId"]("stable-sidebar-view")).rejects.toThrow("durable write failed")
 
-			// The cache must match durable storage: the stable entry never reached disk.
+			// The cache itself first: a fresh read bypasses the ContextProxy cache, so on its own it
+			// cannot detect an entry that stayed only in memory. The rejected flush rolled the
+			// optimistic write back out, so the cache reports the same absence the durable map
+			// reports - an absent key here, which a fresh read normalises to an empty map.
+			expect(provider.contextProxy.getValue("viewStates")).toBeUndefined()
 			expect(provider["getPersistedViewStates"]({ fresh: true })).toEqual({})
 			// The registration rolled the id back and kept the held selection, so a retried
 			// registration can still land it instead of dropping the user's change.

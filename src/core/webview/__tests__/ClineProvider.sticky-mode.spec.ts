@@ -1385,17 +1385,23 @@ describe("ClineProvider - Sticky Mode", () => {
 			const fresh = new ClineProvider(mockContext, mockOutputChannel, "sidebar", proxy, new WebviewFocusTracker())
 			expect(fresh.viewId).toBe(tempId)
 
-			// Await the load itself instead of a fixed timer: the negative
-			// assertion must run after the load has definitely finished.
-			await fresh["loadViewState"]()
+			try {
+				// Await the load itself instead of a fixed timer: the negative
+				// assertion must run after the load has definitely finished.
+				await fresh["loadViewState"]()
 
-			// The unowned temporary-id entry must not be adopted...
-			expect(fresh["viewLocalState"]).toStrictEqual({})
+				// The unowned temporary-id entry must not be adopted...
+				expect(fresh["viewLocalState"]).toStrictEqual({})
 
-			// ...and the shared values still win, so the stale entry cannot reach getState().
-			const state = await fresh.getState()
-			expect(state.mode).toBe("code")
-			expect(state.currentApiConfigName).not.toBe("stale-profile")
+				// ...and the shared values still win, so the stale entry cannot reach getState().
+				const state = await fresh.getState()
+				expect(state.mode).toBe("code")
+				expect(state.currentApiConfigName).not.toBe("stale-profile")
+			} finally {
+				// Every provider a test constructs joins the static live-provider set, so a
+				// sibling left behind here shows up in another test's stable-id claims.
+				await fresh.dispose()
+			}
 		})
 
 		it("leaves a stale temporary-id entry untouched and flushes the change under the stable id", async () => {
@@ -1409,21 +1415,25 @@ describe("ClineProvider - Sticky Mode", () => {
 			const fresh = new ClineProvider(mockContext, mockOutputChannel, "sidebar", proxy, new WebviewFocusTracker())
 			expect(fresh.viewId).toBe(tempId)
 
-			await fresh.saveViewState("mode", "code")
+			try {
+				await fresh.saveViewState("mode", "code")
 
-			expect(fresh["getPersistedViewStates"]({ fresh: true })).toEqual({
-				[tempId]: { currentApiConfigName: "old-profile", updatedAt: 1 },
-			})
-			expect(fresh["viewLocalState"].currentApiConfigName).toBeUndefined()
+				expect(fresh["getPersistedViewStates"]({ fresh: true })).toEqual({
+					[tempId]: { currentApiConfigName: "old-profile", updatedAt: 1 },
+				})
+				expect(fresh["viewLocalState"].currentApiConfigName).toBeUndefined()
 
-			await fresh["setViewStateId"]("stable-stale-leftover-view")
+				await fresh["setViewStateId"]("stable-stale-leftover-view")
 
-			expect(fresh["getPersistedViewStates"]({ fresh: true })).toEqual({
-				[tempId]: { currentApiConfigName: "old-profile", updatedAt: 1 },
-				"stable-stale-leftover-view": { mode: "code", updatedAt: expect.any(Number) },
-			})
-			// Adopting the leftover would have pinned this view to the earlier session's profile.
-			expect(fresh["viewLocalState"].currentApiConfigName).toBeUndefined()
+				expect(fresh["getPersistedViewStates"]({ fresh: true })).toEqual({
+					[tempId]: { currentApiConfigName: "old-profile", updatedAt: 1 },
+					"stable-stale-leftover-view": { mode: "code", updatedAt: expect.any(Number) },
+				})
+				// Adopting the leftover would have pinned this view to the earlier session's profile.
+				expect(fresh["viewLocalState"].currentApiConfigName).toBeUndefined()
+			} finally {
+				await fresh.dispose()
+			}
 		})
 
 		it("keeps a pre-registration change retryable when the registration flush fails", async () => {
@@ -1443,19 +1453,27 @@ describe("ClineProvider - Sticky Mode", () => {
 				return Promise.resolve()
 			})
 
-			await fresh.saveViewState("mode", "code")
-			expect(fresh["getPersistedViewStates"]({ fresh: true })).toEqual({})
+			try {
+				await fresh.saveViewState("mode", "code")
+				expect(fresh["getPersistedViewStates"]({ fresh: true })).toEqual({})
 
-			await expect(fresh["setViewStateId"]("stable-flush-retry-view")).rejects.toThrow("storage unavailable")
-			expect(fresh["viewStateId"]).toBe(tempId)
-			expect(fresh["pendingViewState"]).toEqual({ mode: "code" })
+				await expect(fresh["setViewStateId"]("stable-flush-retry-view")).rejects.toThrow("storage unavailable")
+				expect(fresh["viewStateId"]).toBe(tempId)
+				expect(fresh["pendingViewState"]).toEqual({ mode: "code" })
 
-			mockContext.globalState.update = originalUpdate
+				mockContext.globalState.update = originalUpdate
 
-			await fresh["setViewStateId"]("stable-flush-retry-view")
-			expect(fresh["getPersistedViewStates"]({ fresh: true })).toEqual({
-				"stable-flush-retry-view": { mode: "code", updatedAt: expect.any(Number) },
-			})
+				await fresh["setViewStateId"]("stable-flush-retry-view")
+				expect(fresh["getPersistedViewStates"]({ fresh: true })).toEqual({
+					"stable-flush-retry-view": { mode: "code", updatedAt: expect.any(Number) },
+				})
+			} finally {
+				// Restore before anything else: if a rejection-phase assertion above fails, the
+				// rejecting double would otherwise stay installed for every later test in this
+				// file, and dispose the provider this test created.
+				mockContext.globalState.update = originalUpdate
+				await fresh.dispose()
+			}
 		})
 
 		it("does not adopt an entry under the temporary name that this instance never wrote", async () => {
