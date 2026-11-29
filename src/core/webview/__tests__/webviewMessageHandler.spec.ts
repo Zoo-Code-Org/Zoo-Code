@@ -3637,13 +3637,13 @@ describe("webviewMessageHandler - deleteApiConfiguration", () => {
 
 		// The rename re-points views pinned to oldName before deleting that record, so a delete
 		// landing inside its section takes away the name the rename is still rolling back to.
-		expect(events).toEqual(["otherViewEnter", "listConfig"])
+		expect(events).toEqual(["otherViewEnter"])
 
 		releaseOtherView()
 		await deleteWrite
 		await heldSection
 
-		expect(events).toEqual(["otherViewEnter", "listConfig", "otherViewExit", "deleteConfig", "activate"])
+		expect(events).toEqual(["otherViewEnter", "otherViewExit", "listConfig", "deleteConfig", "activate"])
 	})
 
 	it("leaves the profile activation outside the shared critical section", async () => {
@@ -3678,6 +3678,93 @@ describe("webviewMessageHandler - deleteApiConfiguration", () => {
 		// Holding the shared lock across the activation would park that rival behind this
 		// view's own activation work: only the store write belongs inside the section.
 		expect(events).toEqual(["deleteConfig", "activateStart", "rivalInSection", "activateEnd"])
+	})
+	it("activates a profile that still exists once the delete finally runs", async () => {
+		// The listing the delete acts on must be the one taken when the section is its own: while
+		// this delete queues behind another view, a profile can be removed through some other
+		// path, and a replacement chosen from an earlier listing may already be gone.
+		let profiles = [
+			{ name: "old-profile", id: "old-id" },
+			{ name: "keeper-profile", id: "keeper-id" },
+			{ name: "last-profile", id: "last-id" },
+		]
+		const events: string[] = []
+		let releaseRival!: () => void
+		const rivalHold = new Promise<void>((resolve) => {
+			releaseRival = resolve
+		})
+		section = Promise.resolve()
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			listConfig: vi.fn(async () => {
+				events.push("listConfig")
+				return profiles
+			}),
+			deleteConfig: vi.fn(async () => {
+				events.push("deleteConfig")
+			}),
+		}
+		provider.activateProviderProfile = vi.fn(async ({ name }: { name: string }) => {
+			events.push("activate:" + name)
+		})
+
+		// A rival rename holds the shared section from its name check through its own delete.
+		const heldSection = runExclusiveAcrossInstances(async () => {
+			events.push("rivalEnter")
+			await rivalHold
+			events.push("rivalExit")
+		})
+		const deleteWrite = webviewMessageHandler(mockClineProvider, {
+			type: "deleteApiConfiguration",
+			text: "old-profile",
+		})
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// Window witness: the rival is inside the section and this delete has written nothing yet,
+		// so the profile removed on the next line is one this handler had not listed at all.
+		expect(events).toContain("rivalEnter")
+		expect(events).not.toContain("deleteConfig")
+
+		profiles = profiles.filter((profile) => profile.name !== "keeper-profile")
+		releaseRival()
+		await deleteWrite
+		await heldSection
+
+		// The replacement is the survivor of that removal, not the first name this handler had listed
+		// while it was still queued: activating keeper-profile here would activate a name that no
+		// record holds any more.
+		expect(provider.activateProviderProfile).toHaveBeenCalledWith({ name: "last-profile" })
+		expect(events).toEqual(["rivalEnter", "rivalExit", "listConfig", "deleteConfig", "activate:last-profile"])
+	})
+
+	it("skips the delete and reports the delete error when no other profile is left", async () => {
+		// Nothing to fall back onto means nothing is deleted: the profile being removed is the only
+		// one, so the handler leaves the store alone, reports the same delete error it always
+		// reported, and activates nothing.
+		const events: string[] = []
+		section = Promise.resolve()
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			listConfig: vi.fn(async () => {
+				events.push("listConfig")
+				return [{ name: "old-profile", id: "old-id" }]
+			}),
+			deleteConfig: vi.fn(async () => {
+				events.push("deleteConfig")
+			}),
+		}
+		provider.activateProviderProfile = vi.fn(async ({ name }: { name: string }) => {
+			events.push("activate:" + name)
+		})
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "deleteApiConfiguration",
+			text: "old-profile",
+		})
+
+		expect(events).toEqual(["listConfig"])
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(t("common:errors.delete_api_config"))
+		expect(provider.activateProviderProfile).not.toHaveBeenCalled()
 	})
 })
 

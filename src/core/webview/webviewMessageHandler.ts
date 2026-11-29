@@ -2729,15 +2729,6 @@ export const webviewMessageHandler = async (
 
 				const oldName = message.text
 
-				const newName = (await provider.providerSettingsManager.listConfig()).filter(
-					(c) => c.name !== oldName,
-				)[0]?.name
-
-				if (!newName) {
-					vscode.window.showErrorMessage(t("common:errors.delete_api_config"))
-					return
-				}
-
 				try {
 					// The rename holds the manager lock from its name check through its own delete
 					// of oldName, so an unlocked delete from another view could remove that record after
@@ -2745,9 +2736,29 @@ export const webviewMessageHandler = async (
 					// record, rolled those views back to a name that no longer resolved, and deleted
 					// the renamed profile. This delete joins the same section, and only the store write
 					// is wrapped, so the shared lock is never held across the activation below.
-					await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+					// The profile to fall back onto is chosen inside that section too: another view can
+					// delete the profile this handler would have picked before the delete ever gets its
+					// turn, and a name taken from an earlier listing would then be activated with no
+					// record behind it. The callback returns the name it listed, so the activation below
+					// uses exactly the value the section vouched for.
+					const newName = await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						const replacement = (await provider.providerSettingsManager.listConfig()).filter(
+							(c) => c.name !== oldName,
+						)[0]?.name
+
+						if (!replacement) {
+							return undefined
+						}
+
 						await provider.providerSettingsManager.deleteConfig(oldName)
+						return replacement
 					})
+
+					if (!newName) {
+						vscode.window.showErrorMessage(t("common:errors.delete_api_config"))
+						return
+					}
+
 					await provider.activateProviderProfile({ name: newName })
 				} catch (error) {
 					provider.log(
