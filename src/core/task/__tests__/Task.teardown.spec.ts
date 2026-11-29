@@ -412,6 +412,16 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 		}))
 	})
 
+	// The ClineProvider constructor registers the instance in ClineProvider.activeInstances, and dispose()
+	// is what deletes it again, so without this hook every test leaves a live provider behind and a later
+	// test can observe an earlier view instead of only its own.
+	afterEach(async () => {
+		await mockProvider.dispose()
+		// Reading the registry back is the assertion that the disposal actually happened: the set is
+		// package-private, but getAllInstances() is the public view of it.
+		expect(ClineProvider.getAllInstances().includes(mockProvider)).toBe(false)
+	})
+
 	describe("early-return and teardown cleanup", () => {
 		let consoleErrorSpy: ReturnType<typeof vi.spyOn>
 
