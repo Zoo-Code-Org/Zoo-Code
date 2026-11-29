@@ -680,26 +680,18 @@ export const webviewMessageHandler = async (
 
 							if (globalStillValid && globalConfigName) {
 								// Re-pin this view to the still-valid shared global selection (not the
-								// first listed profile) through the activation path so the view adopts
-								// the shared choice's settings: a name-only re-pin would leave the
-								// invalid profile's stale apiConfiguration in place. The activation
-								// writes the shared slot back with the same value, so the global
-								// selection itself is left untouched, and the first listed profile's
-								// name (absent on legacy shapes) is irrelevant to this branch.
-								// Skip both persistence steps: this is a launch-time repair of this
-								// view's own selection, and persisting would silently rewrite the
-								// current mode's saved profile (setModeConfig) and the task's sticky
-								// profile, which every other view reads. Also leave a current task that follows
-								// a different sticky profile alone: this repair must not swap that task's API
-								// handler (preserveForeignTask).
-								await provider.activateProviderProfile(
-									{ name: globalConfigName },
-									{
-										persistModeConfig: false,
-										persistTaskHistory: false,
-										preserveForeignTask: true,
-									},
-								)
+								// first listed profile) so the view adopts the shared choice; the
+								// global selection itself is left untouched.
+								// Clear the buffered overlay first: it belongs to the profile that
+								// no longer resolves. If the pin write below then fails, the invalid
+								// selection stays retryable on the next launch; pinning first would
+								// leave a valid pin serving the stale profile's provider, model, and
+								// keys with the repair skipped.
+								await provider.saveViewState("apiConfiguration", undefined)
+								await provider.saveViewState("currentApiConfigName", globalConfigName)
+								// The re-pin must reach this webview before the profile-list
+								// continuation below, otherwise it keeps rendering the stale name.
+								await provider.postStateToWebview()
 								// Fall through: refresh listApiConfigMeta and post listApiConfig
 								// to this webview below.
 							} else {
@@ -758,16 +750,6 @@ export const webviewMessageHandler = async (
 			)
 
 			provider.isViewLaunched = true
-			break
-		}
-		case "webviewHeartbeat":
-			// Confirm renderer liveness and advance the watchdog recovery health window.
-			provider.updateWebviewHeartbeat()
-			break
-		}
-		case "webviewHeartbeat":
-			// Confirm renderer liveness and advance the watchdog recovery health window.
-			provider.updateWebviewHeartbeat()
 			break
 		}
 		case "webviewHeartbeat":
