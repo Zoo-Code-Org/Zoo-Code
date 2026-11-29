@@ -775,7 +775,7 @@ describe("OpenAICompatibleEmbedder", () => {
 					await expect(embedder.createEmbeddings([a, a, b])).rejects.toMatchObject({ statusCode: 429 })
 					const result = await embedder.createEmbeddings([a, a, b])
 					expect(global.fetch).toHaveBeenCalledTimes(3)
-					expect(result.embeddings).toHaveLength(3)
+					expectEmbeddingValues(result.embeddings[0], [1])
 					expectEmbeddingValues(result.embeddings[1], [1])
 					expectEmbeddingValues(result.embeddings[2], [2])
 					expect(result.usage).toEqual({ promptTokens: 30, totalTokens: 30 })
