@@ -1039,6 +1039,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			})
 			await provider.addClineToStack(mockTask)
 			provider["providerSettingsManager"].getModeConfigId = vi.fn().mockResolvedValue("ask-id")
+			// The mode profile a switch resolves comes from this window's view of the shared map
+			// (#2110), so the scenario needs this window's opening snapshot to carry the mapping
+			// rather than only the shared store's answer.
+			provider["initialModeConfigIds"] = Promise.resolve({ ask: "ask-id" })
 			provider["providerSettingsManager"].listConfig = vi
 				.fn()
 				.mockResolvedValue([{ name: "ask-profile", id: "ask-id", apiProvider: providerIdentifiers.openrouter }])
@@ -1106,6 +1110,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			})
 			await provider.addClineToStack(mockTask)
 			provider["providerSettingsManager"].getModeConfigId = vi.fn().mockResolvedValue("ask-id")
+			// The mode profile a switch resolves comes from this window's view of the shared map
+			// (#2110), so the scenario needs this window's opening snapshot to carry the mapping
+			// rather than only the shared store's answer.
+			provider["initialModeConfigIds"] = Promise.resolve({ ask: "ask-id" })
 			provider["providerSettingsManager"].listConfig = vi
 				.fn()
 				.mockResolvedValue([{ name: "ask-profile", id: "ask-id", apiProvider: providerIdentifiers.openrouter }])
