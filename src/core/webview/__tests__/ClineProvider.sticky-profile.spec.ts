@@ -126,8 +126,11 @@ vi.mock("@roo-code/cloud", () => ({
 	CloudService: {
 		hasInstance: vi.fn().mockReturnValue(true),
 		get instance() {
+			// dispose() detaches the settings listener through off(), so the double needs it:
+			// without it every teardown of this file fails inside the cloudService cleanup step.
 			return {
 				isAuthenticated: vi.fn().mockReturnValue(false),
+				off: vi.fn(),
 			}
 		},
 	},
@@ -338,15 +341,17 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		// Dispose the provider this test created: a leaked instance stays in the static
 		// registry with the profile pin it activated, and a later test's fresh settings store
 		// cannot resolve that pin - which now (correctly) aborts that test's shared write.
-		// Teardown errors are swallowed because dispose() deregisters in its finally even when
-		// a double in this file is incomplete (the CloudService mock has no off()), and a
-		// teardown failure must not fail assertions that already ran.
-		await provider?.dispose().catch(() => undefined)
-
-		if (originalRooCliRuntimeEnv === undefined) {
-			delete process.env.ROO_CLI_RUNTIME
-		} else {
-			process.env.ROO_CLI_RUNTIME = originalRooCliRuntimeEnv
+		// A teardown failure is a test failure: an error here is either an incomplete double or a
+		// cleanup regression, and swallowing it hid both. The environment is restored in finally so a
+		// teardown failure cannot leak ROO_CLI_RUNTIME into the next test.
+		try {
+			await provider?.dispose()
+		} finally {
+			if (originalRooCliRuntimeEnv === undefined) {
+				delete process.env.ROO_CLI_RUNTIME
+			} else {
+				process.env.ROO_CLI_RUNTIME = originalRooCliRuntimeEnv
+			}
 		}
 	})
 
