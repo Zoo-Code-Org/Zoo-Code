@@ -6339,8 +6339,13 @@ export class ClineProvider
 	private _clearViewLocalState(): void {
 		this.viewLocalState = {}
 		// Clearing is a touch of both guarded fields: a load window that spans a resetState must
-		// see the buffer change even though the cleared buffer reads the same as an empty one.
+		// see the buffer change even though the cleared buffer reads the same as an empty one. The
+		// mode field needs the touch on its own terms: a view that adopted a durable pin without
+		// ever holding that mode in its own buffer reads undefined on both sides of its load
+		// window, so only the counter can report that a reset removed the mode its lookup had
+		// already captured.
 		this.viewLocalProfileMutations++
+		this.viewLocalModeMutations++
 	}
 
 	/**

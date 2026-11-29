@@ -4955,6 +4955,59 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("does not let a reset finish inside a paused profile lookup restore a stale mode", async () => {
+			// A view that pinned a mode and a profile in its durable entry: the pin is what the next view
+			// to adopt this id loads, and the buffer of that view never held the mode itself.
+			const writer = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await writer["setViewStateId"]("shared-view")
+			await writer.saveViewState("mode", "architect")
+			await writer.saveViewState("currentApiConfigName", "cfg-a")
+			// The ownership check requires the writer to release the id before the next view adopts it;
+			// the durable entry it wrote stays in storage.
+			await writer.dispose()
+
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+			// This view's own buffer never held the pinned mode: it is the durable entry, not the
+			// buffer, that names it.
+			provider["viewLocalState"] = {}
+			// The durable entry lives in the shared viewStates map, so this view has to read the map the
+			// writer left behind before it adopts the id.
+			await provider.contextProxy.setValue(
+				"viewStates",
+				mockContext.globalState.get<RooCodeSettings["viewStates"]>("viewStates"),
+			)
+			const load = provider["setViewStateId"]("shared-view")
+
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+
+			// A reset elsewhere clears this view's local state while its lookup is paused - resetState runs
+			// exactly this on every live view, and its durable clear follows it, so the mode this lookup
+			// captured at its start names state the reset has already removed. Clearing is the one write to
+			// the mode field that leaves no value behind: the buffer held no mode, so both sides of the
+			// merge window read undefined and only a revision can report the reset.
+			provider["_clearViewLocalState"]()
+
+			resolveProfile({ name: "cfg-a", apiProvider: providerIdentifiers.openrouter, openRouterModelId: "model-x" })
+			await load
+
+			expect(provider["viewLocalState"]).not.toHaveProperty("mode")
+			expect((await provider.getState()).mode).not.toBe("architect")
+			await provider.dispose()
+		})
+
 		it("should keep every persisted field authoritative when the load is untouched", async () => {
 			const provider = new ClineProvider(
 				mockContext,
