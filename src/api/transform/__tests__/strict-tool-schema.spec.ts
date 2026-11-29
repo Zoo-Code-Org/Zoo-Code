@@ -38,11 +38,14 @@ function resolveLocalPointer(root: unknown, ref: string): unknown {
 	for (const rawSegment of pointer.split("/")) {
 		const segment = rawSegment.replace(/~1/g, "/").replace(/~0/g, "~")
 		if (Array.isArray(node)) {
-			const index = Number(segment)
-			if (!Number.isInteger(index) || index < 0 || index >= node.length) {
+			// RFC 6901 allows only "0" or digits without a leading zero
+			// as an array reference token: "01" and "1e0" name nothing
+			// and must not reach the same target through a Number()
+			// coercion (review 4732167541).
+			if (!/^(0|[1-9][0-9]*)$/.test(segment) || Number(segment) >= node.length) {
 				return undefined
 			}
-			node = node[index]
+			node = node[Number(segment)]
 			continue
 		}
 		if (typeof node !== "object" || node === null || !(segment in (node as Schema))) {
@@ -987,6 +990,27 @@ describe("stripUnsupportedStrictKeywords", () => {
 		expect(accepts(props.encoded, 5, stripped)).toBe(false)
 	})
 
+	it("relocates a fully-encoded reference whose every slash is percent-encoded (review 4732167554)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				pick: { $ref: "#%2F$defs%2FChoice%2FoneOf%2F0" },
+			},
+			required: ["pick"],
+			$defs: { Choice: { oneOf: [{ type: "string", pattern: "^a$" }, { type: "integer" }] } },
+		}
+		const stripped = strip(schema)
+		const pick = (stripped.properties as Schema).pick as Schema
+		// The whole fragment percent-decodes BEFORE the pointer is
+		// classified (RFC 6901 section 6): the reference names the same
+		// branch as the raw spelling, so it follows the relocation to
+		// the anyOf position instead of dangling on the old oneOf
+		// location or being mistaken for an anchor.
+		expect(pick.$ref).toBe("#/$defs/Choice/anyOf/0")
+		expect(accepts(pick, "bb", stripped)).toBe(true)
+		expect(accepts(pick, 5, stripped)).toBe(false)
+	})
+
 	it("keeps a property named __proto__ across a strip that repairs pointers (review 4726391002)", () => {
 		// The computed key makes "__proto__" an OWN data property, the way
 		// a caller's JSON.parse'd tool schema arrives - a plain literal
@@ -1023,10 +1047,14 @@ describe("stripUnsupportedStrictKeywords", () => {
 					$id: "https://example.com/embedded",
 					type: "object",
 					properties: {
+						// The embedded resource carries its own Choice.oneOf
+						// whose branches survive the strip unchanged, so the
+						// local reference keeps a valid target (review
+						// 4732167548).
 						local: { $ref: "#/$defs/Choice/oneOf/0" },
 					},
 					required: ["local"],
-					$defs: { Choice: { type: "object" } },
+					$defs: { Choice: { oneOf: [{ type: "string", enum: ["cc", "dd"] }, { type: "integer" }] } },
 				},
 			},
 			required: ["root", "embedded"],
@@ -1040,9 +1068,26 @@ describe("stripUnsupportedStrictKeywords", () => {
 		// ...while the embedded resource carries its own $defs/Choice, so
 		// its fragment still resolves against the embedded resource - the
 		// root-recorded move must not rewrite it.
-		expect(((props.embedded as Schema).properties as Schema).local as Schema).toStrictEqual({
+		const embedded = props.embedded as Schema
+		expect((embedded.properties as Schema).local as Schema).toStrictEqual({
 			$ref: "#/$defs/Choice/oneOf/0",
 		})
+		// The reference is not just unchanged but VALID: "local" accepts
+		// a value only the embedded target accepts and rejects a value
+		// only the root target would accept (review 4732167548).
+		expect(accepts(embedded, { local: "cc" })).toBe(true)
+		expect(accepts(embedded, { local: "a" })).toBe(false)
+	})
+
+	it("rejects a non-canonical array index in a reference (review 4732167541)", () => {
+		const schema: Schema = {
+			$defs: { Choice: { oneOf: [{ type: "string" }, { type: "integer" }] } },
+		}
+		// The canonical index resolves to the second alternative...
+		expect(accepts({ $ref: "#/$defs/Choice/oneOf/1" }, 5, schema)).toBe(true)
+		// ...while "01" is not a valid RFC 6901 reference token: the
+		// oracle must not coerce it to the same target with Number().
+		expect(accepts({ $ref: "#/$defs/Choice/oneOf/01" }, 5, schema)).toBe(false)
 	})
 
 	it("applies every ancestor relocation to a nested moved reference (review 4728045843)", () => {
@@ -1068,6 +1113,136 @@ describe("stripUnsupportedStrictKeywords", () => {
 		// on the outer oneOf location the emitted schema no longer has.
 		expect(pick.$ref).toBe("#/$defs/Choice/anyOf/0/anyOf/0")
 		expect(accepts(pick, "aa", stripped)).toBe(true)
+	})
+
+	it("rewrites a local reference into an embedded resource the move relocated (review 4732167564)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				choice: {
+					oneOf: [
+						{
+							// The unsupported keyword strips this branch, so
+							// the outer oneOf relocates under anyOf and
+							// takes the embedded resource with it (review
+							// 4732167564).
+							maxItems: 5,
+							$id: "https://example.com/inner",
+							type: "object",
+							properties: {
+								local: { $ref: "#/$defs/Pick/oneOf/0" },
+							},
+							required: ["local"],
+							$defs: {
+								Pick: { oneOf: [{ type: "string", pattern: "^p$" }, { type: "integer" }] },
+							},
+						},
+						{ type: "boolean" },
+					],
+				},
+			},
+			required: ["choice"],
+		}
+		const stripped = strip(schema)
+		const choice = (stripped.properties as Schema).choice as Schema
+		const branch = (choice.anyOf as unknown[])[0] as Schema
+		// The inner Pick.oneOf relocated too: the local reference must
+		// follow it inside the moved resource instead of dangling on the
+		// inner oneOf location.
+		const local = (branch.properties as Schema).local as Schema
+		expect(local.$ref).toBe("#/$defs/Pick/anyOf/0")
+		// The rewritten pointer resolves inside the emitted resource.
+		expect(accepts(local, "pp", branch)).toBe(true)
+		expect(accepts(local, 5, branch)).toBe(false)
+	})
+
+	it("rewrites a local reference into an embedded resource moved beside an allOf conjunct (review 4732167564)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				choice: {
+					allOf: [{ type: "object" }],
+					oneOf: [
+						{
+							maxItems: 5,
+							$id: "https://example.com/inner",
+							type: "object",
+							properties: {
+								local: { $ref: "#/$defs/Pick/oneOf/0" },
+							},
+							required: ["local"],
+							$defs: {
+								Pick: { oneOf: [{ type: "string", pattern: "^p$" }, { type: "integer" }] },
+							},
+						},
+						{ type: "boolean" },
+					],
+				},
+			},
+			required: ["choice"],
+		}
+		const stripped = strip(schema)
+		const choice = (stripped.properties as Schema).choice as Schema
+		// With an allOf sibling the relaxed branches join as a second
+		// conjunct, so the embedded resource now sits at
+		// allOf/1/anyOf/0 - a further emitted shift the inner rewrite
+		// must still track.
+		const conjunct = (choice.allOf as unknown[])[1] as Schema
+		const branch = (conjunct.anyOf as unknown[])[0] as Schema
+		const local = (branch.properties as Schema).local as Schema
+		expect(local.$ref).toBe("#/$defs/Pick/anyOf/0")
+		expect(accepts(local, "pp", branch)).toBe(true)
+		expect(accepts(local, 5, branch)).toBe(false)
+	})
+
+	it("does not count a nested items rule as item evaluation of the array (review 4732167557)", () => {
+		const schema: Schema = {
+			type: "array",
+			if: { minItems: 2, pattern: "x" },
+			then: { properties: { x: { items: true } } },
+			unevaluatedItems: false,
+		}
+		const stripped = strip(schema)
+		// The predicate strips (pattern leaves), so the then branch drops.
+		// Its "items" rule sits under "properties": it evaluates the VALUE
+		// of x, a child instance - not the array's items - so the retained
+		// closed rule stays. The original rejects [1] (nothing evaluates
+		// its items and the closure is closed), and the emitted schema
+		// must reject it the same way.
+		expect(stripped.unevaluatedItems).toBe(false)
+		expect(stripped.then).toBeUndefined()
+	})
+
+	it("still relaxes unevaluatedItems when the dropped branch carried items directly (review 4732167557 control)", () => {
+		const schema: Schema = {
+			type: "array",
+			if: { minItems: 2, maxLength: 5 },
+			then: { items: true },
+			else: { items: true },
+			unevaluatedItems: false,
+		}
+		const stripped = strip(schema)
+		// maxLength leaves the predicate, so the branches drop - and a
+		// DIRECT "items" rule evaluates the array's items at this same
+		// instance location: the retained closure would forbid an item no
+		// remaining keyword evaluates, so it still relaxes.
+		expect(stripped.unevaluatedItems).toBe(true)
+		expect(stripped.then).toBeUndefined()
+	})
+
+	it("does not count a child item's properties rule as key evaluation of the object (review 4732167557)", () => {
+		const schema: Schema = {
+			type: "object",
+			if: { minProperties: 1, maxLength: 5 },
+			then: { items: { properties: { x: { type: "string" } } } },
+			unevaluatedProperties: false,
+		}
+		const stripped = strip(schema)
+		// The dropped branch's "properties" rule sits under "items": it
+		// evaluates the items of a value, a child instance - not this
+		// object's keys - so the closed rule stays.
+		expect(stripped.unevaluatedProperties).toBe(false)
+		expect(stripped.then).toBeUndefined()
 	})
 
 	it("relaxes unevaluatedItems when a dropped conditional branch evaluated items (review 4728045848)", () => {
