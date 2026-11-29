@@ -3304,13 +3304,35 @@ export class ClineProvider
 			try {
 				if (!(await this.providerSettingsManager.hasConfig(snapshot.currentApiConfigName))) {
 					const displacedSelection = this.contextProxy.getValue("currentApiConfigName")
-					restoresCapturedSelection =
-						displacedSelection === undefined ||
-						!(await this.providerSettingsManager.hasConfig(displacedSelection))
-					if (!restoresCapturedSelection) {
+					if (
+						displacedSelection !== undefined &&
+						(await this.providerSettingsManager.hasConfig(displacedSelection))
+					) {
+						// The displaced profile is still a stored profile, so restoring the captured name would
+						// put a name that resolves to nothing where a name that resolves stands.
+						restoresCapturedSelection = false
 						this.log(
 							`[ClineProvider] profile-activation rollback left the shared selection on '${displacedSelection}': '${snapshot.currentApiConfigName}' is no longer a stored profile`,
 						)
+					} else {
+						// The displaced name resolves to nothing either, but the answer above took a trip
+						// through the store, and while this rollback waited for it a sibling view can have
+						// renamed that profile and moved the shared selection onto another one (finding
+						// 4730249609). Each settings manager instance holds its own lock, so that write does
+						// not serialize with the lookup. Re-reading the selection is what tells the two
+						// endings apart: where it still names the profile the lookup answered about, nothing
+						// moved and restoring is not a downgrade; where it names something else, a sibling
+						// just chose a profile that does resolve, while the name this rollback captured
+						// resolves to nothing. Full protection needs coordination across settings manager
+						// instances; this narrows the window to the synchronous path before the write.
+						const selectionAfterLookup = this.contextProxy.getValue("currentApiConfigName")
+						restoresCapturedSelection =
+							displacedSelection === undefined || selectionAfterLookup === displacedSelection
+						if (!restoresCapturedSelection) {
+							this.log(
+								`[ClineProvider] profile-activation rollback left the shared selection on '${selectionAfterLookup}': it moved while '${displacedSelection}' was being looked up, and '${snapshot.currentApiConfigName}' is no longer a stored profile`,
+							)
+						}
 					}
 				}
 			} catch (error) {
