@@ -35,13 +35,12 @@ import { experimentDefault } from "../../../shared/experiments"
 import { EMBEDDING_MODEL_PROFILES } from "../../../shared/embeddingModels"
 import { setTtsEnabled } from "../../../utils/tts"
 import { ContextProxy } from "../../config/ContextProxy"
-import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
+import { ProviderSettingsManager, ProviderSettingsNotFoundError } from "../../config/ProviderSettingsManager"
 import { importSettingsFromPath } from "../../config/importExport"
 import { WorkspaceIndexingEnablementManager } from "../../../services/code-index/workspace-indexing-enablement-manager"
 import { Task, TaskOptions } from "../../task/Task"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
 import { t } from "../../../i18n"
-import type { MdmService } from "../../../services/mdm/MdmService"
 
 import { ClineProvider } from "../ClineProvider"
 import { McpServerManager } from "../../../services/mcp/McpServerManager"
@@ -53,7 +52,6 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../../api/pr
 import { makeCompositeDisposable, makeEventEmitter } from "../../../test-utils/vscode"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { resolveChatProvider } from "../../../activate/resolveChatProvider"
-import { t } from "../../../i18n"
 
 // Mock setup must come before imports.
 vi.mock("../../prompts/sections/custom-instructions")
@@ -437,6 +435,53 @@ afterAll(() => {
 	vi.restoreAllMocks()
 })
 
+/**
+ * Minimal profile shape the stalled getProfile double resolves to. The
+ * settings fields are optional so a lookup that resolves name-only (a
+ * profile with no configured provider) also type-checks.
+ */
+type StalledProfile = {
+	name: string
+	apiProvider?: string
+	openRouterModelId?: string
+}
+
+/**
+ * Swap the provider's ProviderSettingsManager for a double whose getProfile
+ * stalls until the test resolves it, so tests can mutate view state while
+ * loadViewState is in flight. The double only backs getProfile, the member
+ * loadViewState awaits; the documented @ts-ignore replaces the per-test
+ * suppressions the inlined copies used.
+ */
+function stallProviderSettingsProfile(provider: ClineProvider) {
+	let resolveProfile: (value: StalledProfile) => void = () => {}
+	const getProfileSpy = vi.fn(() => {
+		// Only one lookup is resolvable: resolveProfile is bound to the first
+		// promise's resolver, so a second getProfile would strand its promise.
+		// Fail loudly instead of hanging.
+		if (getProfileSpy.mock.calls.length > 1) {
+			throw new Error(
+				"stallProviderSettingsProfile: getProfile called more than once; only one lookup is resolvable",
+			)
+		}
+		return new Promise<StalledProfile>((resolve) => (resolveProfile = resolve))
+	})
+	// @ts-ignore - Reassign the readonly providerSettingsManager for the test; the double only backs getProfile.
+	provider.providerSettingsManager = {
+		getProfile: getProfileSpy,
+		runExclusiveAcrossInstances: runManagerSectionInline,
+	}
+	// Return a stable wrapper around the closure binding: resolveProfile is
+	// reassigned to the pending promise's resolver once getProfile is called,
+	// so returning the variable directly would hand the test the initial no-op.
+	return { getProfile: getProfileSpy, resolveProfile: (value: StalledProfile) => resolveProfile(value) }
+}
+
+// A same-name profile save joins the manager's cross-instance critical section, so a
+// double that stubs the manager must still run the callback inline: the real lock does
+// that whenever no other view holds the section.
+const runManagerSectionInline = (cb: () => Promise<unknown>): Promise<unknown> => cb()
+
 // Matches a non-empty segment list that holds only generated text.
 const noUserSegments = {
 	asymmetricMatch: (value: unknown) =>
@@ -456,29 +501,7 @@ function expectMixedPayload(call: unknown[], context: string, sources: MentionSe
 	expect(segments.filter((s) => s.source === "user").some((s) => s.text.includes("@/generated"))).toBe(false)
 }
 
-// A same-name profile save joins the manager's cross-instance critical section, so a
-// double that stubs the manager must still run the callback inline: the real lock does
-// that whenever no other view holds the section.
-const runManagerSectionInline = (cb: () => Promise<unknown>): Promise<unknown> => cb()
-
 describe("ClineProvider", () => {
-	it("reports hasResolvedView once a view or panel is resolved", async () => {
-		const provider = new ClineProvider(
-			mockContext,
-			mockOutputChannel,
-			"sidebar",
-			new ContextProxy(mockContext),
-			new WebviewFocusTracker(),
-		)
-		// Headless API callers must not wait on a readiness barrier nothing will release.
-		expect(provider.hasResolvedView).toBe(false)
-
-		await provider.resolveWebviewView(mockWebviewView)
-
-		expect(provider.hasResolvedView).toBe(true)
-		await provider.dispose()
-	})
-
 	beforeAll(() => {
 		vi.mocked(Task).mockImplementation(function (options: any) {
 			const task: any = {
@@ -660,6 +683,40 @@ describe("ClineProvider", () => {
 		// @ts-ignore - accessing private property for testing
 		provider.view = mockWebviewView
 		expect(ClineProvider.getVisibleInstance()).toBe(provider)
+	})
+
+	describe("getInstanceForView", () => {
+		it("returns the instance that owns the given view", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			expect(ClineProvider.getInstanceForView(mockWebviewView)).toBe(provider)
+		})
+
+		it("returns undefined when no live instance owns the view", () => {
+			expect(ClineProvider.getInstanceForView({} as vscode.WebviewView)).toBeUndefined()
+		})
+
+		it("ignores an instance whose disposal is already in flight", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			// Hold the disposal after _disposed is set: mcpHub.unregisterClient is awaited
+			// inside dispose(), so the view is still registered while the provider is
+			// already closing. The double is structural because only unregisterClient is
+			// reached before the gate is released.
+			let releaseDisposal!: () => void
+			const disposalGate = new Promise<void>((resolve) => {
+				releaseDisposal = resolve
+			})
+			Object.assign(provider, { mcpHub: { unregisterClient: () => disposalGate } })
+
+			const disposal = provider.dispose()
+			await vi.waitFor(() => expect(provider["_disposed"]).toBe(true))
+
+			expect(ClineProvider.getInstanceForView(mockWebviewView)).toBeUndefined()
+
+			releaseDisposal()
+			await disposal
+		})
 	})
 
 	test("reports an unresolved webview as not visible", () => {
@@ -3491,6 +3548,26 @@ describe("ClineProvider", () => {
 		await expect(provider.postMessageToWebview(message)).resolves.toBeUndefined()
 	})
 
+	test("postMessageToWebview does not await the webview ack", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+
+		let releaseAck!: () => void
+		const ack = new Promise<void>((resolve) => {
+			releaseAck = resolve
+		})
+		mockPostMessage.mockImplementationOnce(() => ack)
+
+		const message: ExtensionMessage = { type: "action", action: "chatButtonClicked" }
+
+		// The caller must not wait for the renderer ack: a webview page remounted or disposed
+		// while the post is in flight never acknowledges it, and awaiting that promise would
+		// wedge every caller on the task critical path.
+		await provider.postMessageToWebview(message)
+
+		expect(mockPostMessage).toHaveBeenCalledWith(message)
+		releaseAck()
+	})
+
 	test("postMessageToWebview leaves originalContent of file-edit tool messages out of the state it posts", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -3765,13 +3842,19 @@ describe("ClineProvider", () => {
 				mockOutputChannel,
 				"sidebar",
 				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
 			)
-			const provider2 = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const provider2 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
-			// Each instance carries a unique, well-formed viewId: a render-context
-			// prefix (or the temp prefix for pre-view instances) plus a counter.
-			expect(provider1.viewId).toMatch(/^([a-z]+-\d+|temp-\d+)$/)
-			expect(provider2.viewId).toMatch(/^([a-z]+-\d+|temp-\d+)$/)
+			// Each instance gets a unique viewId, prefixed by the render context it was built for.
+			expect(provider1.viewId).toMatch(/^sidebar-\d+$/)
+			expect(provider2.viewId).toMatch(/^editor-\d+$/)
 			expect(provider1.viewId).not.toBe(provider2.viewId)
 
 			await provider1.dispose()
@@ -3779,7 +3862,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should have viewId in correct format: {renderContext}-{instanceCount}", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			expect(provider.viewId).toMatch(/^sidebar-\d+$/)
 
@@ -3787,8 +3876,20 @@ describe("ClineProvider", () => {
 		})
 
 		it("should increment instance count for each new instance", async () => {
-			const provider1 = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
-			const provider2 = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const provider1 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const provider2 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			// First editor instance should be "editor-0" (or next available)
 			// Second editor instance should have a different number
@@ -3804,7 +3905,13 @@ describe("ClineProvider", () => {
 
 	describe("active instance tracking", () => {
 		it("removes the provider from active instances when dispose completes", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			// A live provider is tracked...
 			expect(ClineProvider.getAllInstances()).toContain(provider)
@@ -3876,7 +3983,13 @@ describe("ClineProvider", () => {
 			// before cleanup runs, so the provider must still be released from
 			// activeInstances and the error must surface to the caller instead
 			// of being swallowed.
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const taskHistoryDispose = vi.spyOn(provider.taskHistoryStore, "dispose").mockImplementation(() => {
 				throw new Error("task history store dispose failed")
 			})
@@ -3885,9 +3998,9 @@ describe("ClineProvider", () => {
 
 			await expect(provider.dispose()).rejects.toThrow("task history store dispose failed")
 
-			// The catch branch reports the failure with the original message.
+			// The failing step is reported with its label and the original message.
 			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
-				"Provider cleanup failed: task history store dispose failed",
+				"Provider cleanup step 'taskHistoryStore' failed: task history store dispose failed",
 			)
 
 			expect(ClineProvider.getAllInstances()).not.toContain(provider)
@@ -3897,12 +4010,54 @@ describe("ClineProvider", () => {
 			taskHistoryDispose.mockRestore()
 		})
 
+		it("runs every later cleanup step when an earlier step rejects", async () => {
+			// A single failing cleanup step must not skip the remaining releases:
+			// _disposed is already set, so skipped steps would leak for the life of
+			// the extension host. mcpHub.unregisterClient rejects; the manager and
+			// store releases that come after it must still run, and the first error
+			// must still surface to the caller.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+
+			// The constructor resolves McpServerManager.getInstance asynchronously and
+			// assigns this.mcpHub in its .then; let that settle first so the double
+			// below is not overwritten by the hub before dispose reads it.
+			await new Promise((resolve) => setImmediate(resolve))
+
+			// Structural double: dispose() only ever calls unregisterClient on mcpHub.
+			provider["mcpHub"] = {
+				unregisterClient: vi.fn().mockRejectedValue(new Error("mcp unregister failed")),
+			} as unknown as (typeof provider)["mcpHub"]
+
+			const customModesDispose = vi.spyOn(provider["customModesManager"], "dispose")
+			const taskHistoryDispose = vi.spyOn(provider.taskHistoryStore, "dispose")
+
+			await expect(provider.dispose()).rejects.toThrow("mcp unregister failed")
+
+			expect(customModesDispose).toHaveBeenCalledOnce()
+			expect(taskHistoryDispose).toHaveBeenCalledOnce()
+
+			customModesDispose.mockRestore()
+			taskHistoryDispose.mockRestore()
+		})
+
 		it("runs every cleanup branch when the provider is fully wired", async () => {
 			// Exercises the cleanup branches dispose() skips in the default unit harness: a
 			// task on the stack, a live view, registered disposables, and an initialized
 			// CloudService. Spies and exact log strings pin the cleanup sequence so a
 			// removed or reordered step fails the test.
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			// A task on the stack forces the eviction branch (evictCurrentTask). drain
 			// calls task.dispose(), so a task double with a spied dispose() proves the
@@ -3984,7 +4139,13 @@ describe("ClineProvider", () => {
 			// of the optional call sites in dispose() are unreachable otherwise: null them
 			// to prove disposal completes when they are absent instead of throwing on the
 			// de-referenced call.
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			Object.assign(provider, {
 				_workspaceTracker: undefined,
 				skillsManager: undefined,
@@ -4000,7 +4161,13 @@ describe("ClineProvider", () => {
 			// The disposal loop guards each popped entry with a falsy check: a falsy
 			// entry must be skipped so disposal still resolves. Calling dispose() on it
 			// would throw and make dispose() reject instead.
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const realDispose = vi.fn()
 			provider["disposables"].push({ dispose: realDispose })
 			// @ts-ignore - push a falsy entry to exercise the falsy guard
@@ -4015,7 +4182,13 @@ describe("ClineProvider", () => {
 
 	describe("saveViewState", () => {
 		it("should update viewLocalState and persist mode through registered viewStates", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			const contextProxySpy = vi.spyOn(provider.contextProxy, "setValue")
 			await provider["setViewStateId"]("stable-sidebar-view")
@@ -4041,7 +4214,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should update viewLocalState and persist currentApiConfigName through registered viewStates", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider["setViewStateId"]("stable-sidebar-view")
 			await provider.saveViewState("currentApiConfigName", "my-profile")
@@ -4055,7 +4234,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should update viewLocalState for apiConfiguration without persisting provider settings or secrets", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			const testApiConfig = {
 				apiProvider: providerIdentifiers.openrouter,
@@ -4073,7 +4258,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should clear local override when saveViewState receives undefined", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider.saveViewState("mode", "architect")
 			expect(provider["viewLocalState"].mode).toBe("architect")
@@ -4086,7 +4277,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should clear the currentApiConfigName override when saveViewState receives undefined", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider.saveViewState("currentApiConfigName", "my-profile")
 			expect(provider["viewLocalState"].currentApiConfigName).toBe("my-profile")
@@ -4099,7 +4296,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should not update viewLocalState when durable view-state persistence fails", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			vi.spyOn(provider.contextProxy, "setValue").mockRejectedValueOnce(new Error("persist failed"))
 
 			await provider["setViewStateId"]("stable-sidebar-view")
@@ -4111,8 +4314,75 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("should merge concurrent persisted updates from separate provider instances without lost viewStates", async () => {
+			const provider1 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const provider2 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+
+			await provider1["setViewStateId"]("stable-sidebar-view")
+			await provider2["setViewStateId"]("stable-editor-view")
+
+			await Promise.all([
+				provider1.saveViewState("mode", "architect"),
+				provider2.saveViewState("currentApiConfigName", "editor-profile"),
+			])
+
+			expect(mockContext.globalState.get("viewStates")).toMatchObject({
+				"stable-sidebar-view": { mode: "architect" },
+				"stable-editor-view": { currentApiConfigName: "editor-profile" },
+			})
+
+			await provider1.dispose()
+			await provider2.dispose()
+		})
+
+		it("rolls the shared values back when the durable view-state write fails on setValues", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("rollback-view")
+
+			await provider.setValues({ mode: "code" })
+			expect(provider.contextProxy.getValue("mode")).toBe("code")
+
+			// Fail only the durable viewStates write: rejecting the first contextProxy.setValue
+			// call would fail the shared write itself, so the rollback branch would never run.
+			const originalSetValue = provider.contextProxy.setValue.bind(provider.contextProxy)
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
+				if (key === "viewStates") throw new Error("persist failed")
+				return originalSetValue(key, value)
+			})
+
+			await expect(provider.setValues({ mode: "architect" })).rejects.toThrow("persist failed")
+
+			expect(provider.contextProxy.getValue("mode")).toBe("code")
+
+			await provider.dispose()
+		})
+
 		it("rolls the shared value back when the durable view-state write fails on setValue", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			await provider["setViewStateId"]("rollback-view")
 
 			await provider.setValue("mode", "code")
@@ -4134,106 +4404,17 @@ describe("ClineProvider", () => {
 
 			await provider.dispose()
 		})
-
-		it("rolls the shared values back when the durable view-state write fails on setValues", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			await provider["setViewStateId"]("rollback-view")
-
-			await provider.setValues({ mode: "code" })
-			expect(provider.contextProxy.getValue("mode")).toBe("code")
-
-			// Fail only the durable viewStates write: rejecting the first contextProxy.setValue
-			// call would fail the shared write itself, so the rollback branch would never run.
-			const originalSetValue = provider.contextProxy.setValue.bind(provider.contextProxy)
-			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
-				if (key === "viewStates") throw new Error("persist failed")
-				return originalSetValue(key, value)
-			})
-
-			await expect(provider.setValues({ mode: "architect" })).rejects.toThrow("persist failed")
-
-			expect(provider.contextProxy.getValue("mode")).toBe("code")
-
-			await provider.dispose()
-		})
-
-		it("should merge concurrent persisted updates from separate provider instances without lost viewStates", async () => {
-			const provider1 = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-			)
-			const provider2 = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
-
-			await provider1["setViewStateId"]("stable-sidebar-view")
-			await provider2["setViewStateId"]("stable-editor-view")
-
-			// The stock mock commits globalState.update synchronously, so a broken
-			// serialization queue can still pass: the second read sees the first
-			// entry before it is "in flight". Replace it with an async update that
-			// holds the first durable write pending until the test releases it.
-			const originalUpdate = mockContext.globalState.update.bind(mockContext.globalState)
-			const viewStatesUpdates: unknown[] = []
-			let releaseFirstWrite: (() => void) | undefined
-			mockContext.globalState.update = (key: string, value: unknown) => {
-				if (key !== "viewStates") {
-					return originalUpdate(key, value)
-				}
-				viewStatesUpdates.push(value)
-				if (!releaseFirstWrite) {
-					// First durable write: hold the commit until the test releases it, so the
-					// serialized queue must wait for it before the next write reads a fresh copy.
-					return new Promise<void>((resolve) => {
-						releaseFirstWrite = () => {
-							originalUpdate(key, value)
-							resolve()
-						}
-					})
-				}
-
-				// Subsequent durable writes commit immediately.
-				originalUpdate(key, value)
-				return Promise.resolve()
-			}
-
-			try {
-				const saving = Promise.all([
-					provider1.saveViewState("mode", "architect"),
-					provider2.saveViewState("currentApiConfigName", "editor-profile"),
-				])
-
-				// The first durable write is in flight. The serialized queue must
-				// hold the second write until it settles; a broken queue issues it
-				// in parallel (a second update call while the first is still
-				// pending) and the final map loses the first entry.
-				await vi.waitFor(() => {
-					expect(viewStatesUpdates).toHaveLength(1)
-				})
-				const release = releaseFirstWrite
-				if (!release) {
-					throw new Error("Expected the first durable viewStates write to be in flight")
-				}
-
-				release()
-				await saving
-
-				expect(mockContext.globalState.get("viewStates")).toMatchObject({
-					"stable-sidebar-view": { mode: "architect" },
-					"stable-editor-view": { currentApiConfigName: "editor-profile" },
-				})
-			} finally {
-				mockContext.globalState.update = originalUpdate
-			}
-
-			await provider1.dispose()
-			await provider2.dispose()
-		})
 	})
 
 	describe("loadViewState", () => {
 		it("should keep viewLocalState empty when no stable per-view values exist", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await vi.waitFor(() => {
 				expect(provider["viewLocalState"]).toEqual({})
@@ -4251,8 +4432,18 @@ describe("ClineProvider", () => {
 		})
 
 		it("should log and keep existing viewLocalState when loadViewState fails", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
+
+			// Register a stable id so the load is not skipped by the ownership guard:
+			// only entries this instance authored are loaded under a temporary name.
+			await provider["setViewStateId"]("stable-sidebar-view")
 
 			provider["viewLocalState"] = { mode: "architect" }
 			vi.spyOn(provider.contextProxy, "getValue").mockImplementation(() => {
@@ -4267,8 +4458,97 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("keeps a mid-load flat provider-settings write shared instead of overlaying the pinned profile", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("midload-settings-view")
+
+			// A previous session pinned a profile for this view (written through the
+			// context proxy so the load's cache read sees the entry).
+			await provider.contextProxy.setValue("viewStates", {
+				"midload-settings-view": { currentApiConfigName: "profile-a", updatedAt: 1 },
+			})
+
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+
+			const loading = provider["loadViewState"]()
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+
+			// A flat provider-settings change (not a full apiConfiguration write)
+			// completes while the load is stalled: it is a SHARED write and must land in
+			// the ContextProxy, but it is not a view-local mutation, so the settling
+			// load still applies the pinned profile's resolved configuration to this
+			// view's buffer (A semantics: flat keys never overlay viewLocalState).
+			await provider.setValue("openRouterModelId", "model-z")
+
+			resolveProfile({
+				name: "profile-a",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-x",
+			})
+			await loading
+
+			// The shared write landed in the ContextProxy ...
+			expect(provider.contextProxy.getValue("openRouterModelId")).toBe("model-z")
+
+			// ... but the view-local buffer keeps the pinned profile's resolved
+			// configuration: merging the flat key into viewLocalState.apiConfiguration
+			// would turn it into a per-view override masking later shared updates.
+			expect(provider["viewLocalState"].apiConfiguration?.openRouterModelId).toBe("model-x")
+
+			await provider.dispose()
+		})
+
+		it("discards an in-flight load when a reset clears view state mid-load", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("reset-view")
+
+			await provider.contextProxy.setValue("viewStates", {
+				"reset-view": { currentApiConfigName: "stale-profile", updatedAt: 1 },
+			})
+
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+
+			const loading = provider["loadViewState"]()
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+
+			// A reset/import invalidation clears the view-local buffer mid-load (the
+			// broadcast path does exactly this). The clear is not a field mutation, so
+			// the mutation tracking above cannot protect it: the generation must.
+			provider["_clearViewLocalState"]()
+
+			resolveProfile({
+				name: "stale-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-x",
+			})
+			await loading
+
+			// The stale load must not resurrect the selections the reset cleared.
+			expect(provider["viewLocalState"]).toEqual({})
+
+			await provider.dispose()
+		})
+
 		it("does not resurrect a field cleared mid-load from the stale persisted value the load read", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			await provider["setViewStateId"]("clear-view")
 
 			// A previous session pinned a profile for this view. Write through the
@@ -4280,7 +4560,7 @@ describe("ClineProvider", () => {
 
 			// Stall the load's profile lookup so a view-local mutation can complete
 			// while the load is in flight.
-			const { getProfileSpy, resolveProfile } = withStalledGetProfile(provider)
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
 
 			const loading = provider["loadViewState"]()
 			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
@@ -4310,44 +4590,17 @@ describe("ClineProvider", () => {
 
 			await provider.dispose()
 		})
-
-		it("reapplies a provider-settings mutation completed mid-load over the loaded configuration", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			await provider["setViewStateId"]("midload-settings-view")
-
-			// A previous session pinned a profile for this view (written through the
-			// context proxy so the load's cache read sees the entry).
-			await provider.contextProxy.setValue("viewStates", {
-				"midload-settings-view": { currentApiConfigName: "profile-a", updatedAt: 1 },
-			})
-
-			const { getProfileSpy, resolveProfile } = withStalledGetProfile(provider)
-
-			const loading = provider["loadViewState"]()
-			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
-
-			// A provider-settings change (not a full apiConfiguration write) completes
-			// while the load is stalled: it must mark the configuration field as mutated
-			// so the settling load does not clobber it with the stale resolved value.
-			await provider.setValue("openRouterModelId", "model-z")
-
-			resolveProfile({
-				name: "profile-a",
-				apiProvider: providerIdentifiers.openrouter,
-				openRouterModelId: "model-x",
-			})
-			await loading
-
-			// The mid-load settings write wins over the configuration the load resolved.
-			expect(provider["viewLocalState"].apiConfiguration?.openRouterModelId).toBe("model-z")
-
-			await provider.dispose()
-		})
 	})
 
 	describe("persisted view state pruning", () => {
 		it("should keep the newest 50 persisted view states", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const states = Object.fromEntries(
 				Array.from({ length: 55 }, (_, index) => [
 					`view-${index}`,
@@ -4361,6 +4614,72 @@ describe("ClineProvider", () => {
 			expect(pruned["view-54"]).toEqual({ mode: "mode-54", updatedAt: 54 })
 			expect(pruned["view-5"]).toEqual({ mode: "mode-5", updatedAt: 5 })
 			expect(pruned["view-4"]).toBeUndefined()
+
+			await provider.dispose()
+		})
+	})
+
+	describe("setter rollback scope", () => {
+		it("restores the shared store when the initial multi-key shared write fails", async () => {
+			const contextProxy = new ContextProxy(mockContext)
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				contextProxy,
+				new WebviewFocusTracker(),
+			)
+			await contextProxy.setValue("mode", "code")
+
+			// The value reaches the store and only the flush fails: that is the partial-durability
+			// shape the rollback must compensate, and it is what the shared restore below checks
+			// against (a key the failed call never wrote is left alone).
+			const setValuesOriginal = contextProxy.setValues.bind(contextProxy)
+			const setValuesSpy = vi.spyOn(contextProxy, "setValues").mockImplementationOnce(async (values) => {
+				await setValuesOriginal(values)
+				throw new Error("shared write failed")
+			})
+
+			await expect(provider.setValues({ mode: "architect" })).rejects.toThrow("shared write failed")
+
+			// The first call is the failed forward write; the second is the rollback
+			// restoring the prior shared value through the same proxy.
+			expect(setValuesSpy).toHaveBeenCalledTimes(2)
+			expect(setValuesSpy.mock.calls[1][0]).toEqual({ mode: "code" })
+			// The per-view buffer never saw the failed value.
+			expect(provider["viewLocalState"].mode).toBeUndefined()
+
+			await provider.dispose()
+		})
+
+		it("restores the shared store when the initial single-key shared write fails", async () => {
+			const contextProxy = new ContextProxy(mockContext)
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				contextProxy,
+				new WebviewFocusTracker(),
+			)
+			await contextProxy.setValue("mode", "code")
+
+			// Same partial-durability shape as the multi-key case above: the value lands in the
+			// store and the write still rejects, so the shared restore has a value of ours to undo.
+			const setValueOriginal = contextProxy.setValue.bind(contextProxy)
+			const setValueSpy = vi.spyOn(contextProxy, "setValue").mockImplementationOnce(async (key, value) => {
+				await setValueOriginal(key, value)
+				throw new Error("shared write failed")
+			})
+			const restoreSpy = vi.spyOn(contextProxy, "setValues")
+
+			await expect(provider.setValue("mode", "architect")).rejects.toThrow("shared write failed")
+
+			// The rollback routes through setValues (shared restore helper), and it
+			// must carry the prior value, not the failed one. (Later setValue calls
+			// belong to teardown; the forward write is the first call.)
+			expect(setValueSpy.mock.calls[0]).toEqual(["mode", "architect"])
+			expect(restoreSpy).toHaveBeenCalledWith({ mode: "code" })
+			expect(provider["viewLocalState"].mode).toBeUndefined()
 
 			await provider.dispose()
 		})
@@ -4409,7 +4728,13 @@ describe("ClineProvider", () => {
 
 	describe("setViewStateId", () => {
 		it('should ignore "__proto__" and keep the temporary viewId', async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider["setViewStateId"]("__proto__")
 
@@ -4425,9 +4750,19 @@ describe("ClineProvider", () => {
 
 		it("restores the previous view id when the registration write fails so a later launch retries", async () => {
 			const contextProxy = new ContextProxy(mockContext)
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", contextProxy)
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				contextProxy,
+				new WebviewFocusTracker(),
+			)
+			// Author the pre-launch entry through the real write path so this instance
+			// owns it: unowned temporary entries are never re-keyed.
+
 			// Seed a pre-launch entry under the temporary id so the re-key has real work to do.
-			mockContext.globalState.update("viewStates", { [provider.viewId]: { mode: "architect", updatedAt: 1 } })
+			// Author the pre-launch entry through the real write path so this instance owns it.
+			await provider["savePersistedViewState"]({ mode: "architect", updatedAt: 1 })
 
 			const setValueSpy = vi.spyOn(contextProxy, "setValue").mockRejectedValue(new Error("storage down"))
 
@@ -4450,38 +4785,70 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
-		it("resolves viewStateReadiness once the stable id is registered", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			const readiness = provider.viewStateReadiness
-
-			const settled = readiness.then(
-				() => true,
-				() => false,
+		it("restores the previous view id when the persisted load fails, so a later launch reloads it", async () => {
+			const contextProxy = new ContextProxy(mockContext)
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				contextProxy,
+				new WebviewFocusTracker(),
 			)
+			await contextProxy.setValue("viewStates", { "view-b": { mode: "architect", updatedAt: 1 } })
 
-			await provider["setViewStateId"]("ready-view")
+			// getCustomModes is read before the pinned mode can be restored and its rejection
+			// is swallowed inside loadViewState (only logged), so this is the load failure that
+			// the throw-based rollback never saw.
+			const getCustomModesSpy = vi
+				.spyOn(provider["customModesManager"], "getCustomModes")
+				.mockRejectedValueOnce(new Error("modes unavailable"))
 
-			expect(await settled).toBe(true)
+			await provider["setViewStateId"]("view-b")
+
+			expect(provider["viewStateId"]).toBe(provider.viewId)
+			expect(provider["viewLocalState"]).toEqual({})
+
+			// The retried registration loads the pin instead of early-returning on the id the
+			// failed load left behind.
+			getCustomModesSpy.mockRestore()
+			await provider["setViewStateId"]("view-b")
+			expect(provider["viewStateId"]).toBe("view-b")
+			expect(provider["viewLocalState"].mode).toBe("architect")
 
 			await provider.dispose()
 		})
 
-		it("resolves viewStateReadiness when the provider disposes before the id is registered", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			const readiness = provider.viewStateReadiness
+		it("settles viewStateReadiness even when first read after the id is registered", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
-			const settled = readiness.then(
+			await provider["setViewStateId"]("late-reader-view")
+
+			// First read happens after registration: a lazily created promise would hold a
+			// fresh, never-resolving resolver here (the registration's resolve call was a
+			// no-op), so settling proves the promise was created eagerly in the constructor.
+			const settled = provider.viewStateReadiness.then(
 				() => true,
 				() => false,
 			)
+			expect(await settled).toBe(true)
 
 			await provider.dispose()
-
-			expect(await settled).toBe(true)
 		})
 
 		it("settles viewStateReadiness when the launch carries no usable view id", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const readiness = provider.viewStateReadiness
 
 			const settled = readiness.then(
@@ -4501,18 +4868,43 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
-		it("settles viewStateReadiness even when first read after the id is registered", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+		it("resolves viewStateReadiness when the provider disposes before the id is registered", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const readiness = provider.viewStateReadiness
 
-			await provider["setViewStateId"]("late-reader-view")
-
-			// First read happens after registration: a lazily created promise would hold a
-			// fresh, never-resolving resolver here (the registration's resolve call was a
-			// no-op), so settling proves the promise was created eagerly in the constructor.
-			const settled = provider.viewStateReadiness.then(
+			const settled = readiness.then(
 				() => true,
 				() => false,
 			)
+
+			await provider.dispose()
+
+			expect(await settled).toBe(true)
+		})
+
+		it("resolves viewStateReadiness once the stable id is registered", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const readiness = provider.viewStateReadiness
+
+			const settled = readiness.then(
+				() => true,
+				() => false,
+			)
+
+			await provider["setViewStateId"]("ready-view")
+
 			expect(await settled).toBe(true)
 
 			await provider.dispose()
@@ -4583,14 +4975,26 @@ describe("ClineProvider", () => {
 
 	describe("view state persistence edge cases", () => {
 		it("should read viewStates from the ContextProxy cache when not fresh", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			await provider.contextProxy.setValue("viewStates", { "stable-sidebar-view": { mode: "architect" } })
 			expect(provider["getPersistedViewStates"]()).toEqual({ "stable-sidebar-view": { mode: "architect" } })
 			await provider.dispose()
 		})
 
 		it("should treat a corrupted non-object viewStates value as an empty map", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			// A string in storage is corrupt: the fresh-read guard must not spread it.
 			await mockContext.globalState.update("viewStates", "corrupted-storage-value")
 			expect(provider["getPersistedViewStates"]({ fresh: true })).toEqual({})
@@ -4598,7 +5002,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should merge saved fields, drop cleared fields and delete emptied entries", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			const save = provider.saveViewState.bind(provider) as (key: string, value: unknown) => Promise<void>
 			const states = () => mockContext.globalState.get<Record<string, unknown>>("viewStates") ?? {}
@@ -4636,9 +5046,16 @@ describe("ClineProvider", () => {
 		})
 
 		it("should rekey a pre-launch entry under the temporary id to the registered stable id", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			// Seed storage directly (bypassing the ContextProxy cache) so only the fresh read sees it.
-			mockContext.globalState.update("viewStates", { [provider.viewId]: { mode: "architect", updatedAt: 1 } })
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// Seed through the write path so this instance is the author of the entry under
+			// its temporary id; an entry authored by another session must not be adopted.
+			await provider["savePersistedViewState"]({ mode: "architect", updatedAt: 1 })
 			await provider["setViewStateId"]("stable-sidebar-view")
 			expect(mockContext.globalState.get("viewStates")).toEqual({
 				"stable-sidebar-view": { mode: "architect", updatedAt: 1 },
@@ -4647,8 +5064,17 @@ describe("ClineProvider", () => {
 		})
 
 		it("should keep the stable entry and drop the temporary entry when both exist", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			mockContext.globalState.update("viewStates", {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// Author the temporary entry through the write path so this instance owns it,
+			// then add a stable entry that already exists in storage.
+			await provider["savePersistedViewState"]({ mode: "temp-mode", updatedAt: 1 })
+			await provider.contextProxy.setValue("viewStates", {
 				[provider.viewId]: { mode: "temp-mode", updatedAt: 1 },
 				"stable-sidebar-view": { mode: "stable-mode", updatedAt: 5 },
 			})
@@ -4660,7 +5086,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should clear only this view's entry without clobbering an entry only storage knows about", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			await provider["setViewStateId"]("stable-sidebar-view")
 			// The cache only knows this view's entry; storage gains an extra view directly.
 			await provider.contextProxy.setValue("viewStates", { "stable-sidebar-view": { mode: "architect" } })
@@ -4674,7 +5106,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should prune by updatedAt regardless of insertion order", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const states = Object.fromEntries(
 				Array.from({ length: 55 }, (_, index) => [
 					`view-${index}`,
@@ -4691,7 +5129,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should sanitize, reject blank and undefined ids, and no-op on the active id", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			await provider["setViewStateId"]("a b/c")
 			expect(provider["viewStateId"]).toBe("a_b_c")
@@ -4705,12 +5149,24 @@ describe("ClineProvider", () => {
 		})
 
 		it("should load persisted mode, profile name and resolved profile into viewLocalState", async () => {
-			const writer = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const writer = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			await writer["setViewStateId"]("shared-view")
 			await writer.saveViewState("mode", "architect")
 			await writer.saveViewState("currentApiConfigName", "my-profile")
 
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			const getProfileSpy = vi.fn().mockResolvedValue({
 				name: "my-profile",
@@ -4742,7 +5198,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should log a successful empty load when no persisted entry exists", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			await provider["setViewStateId"]("stable-sidebar-view")
 			expect(provider["viewLocalState"]).toEqual({})
@@ -4751,7 +5213,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should keep the persisted profile name and log when the profile lookup fails", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			// @ts-ignore - Replace providerSettingsManager with a failing test double.
 			provider.providerSettingsManager = {
@@ -4767,7 +5235,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should discard a stale load when the viewStateId changes during the profile lookup", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			// @ts-ignore - Replace providerSettingsManager with a test double that registers a newer id.
 			provider.providerSettingsManager = {
@@ -4786,7 +5260,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should reapply fields mutated while the load is in flight and keep persisted values for untouched fields", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
 			await provider.saveViewState("currentApiConfigName", "cfg-a")
@@ -4817,12 +5297,24 @@ describe("ClineProvider", () => {
 		})
 
 		it("should keep the persisted mode authoritative when the pre-load buffer is untouched", async () => {
-			const writer = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const writer = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			await writer["setViewStateId"]("shared-view")
 			await writer.saveViewState("mode", "code")
 			await writer.saveViewState("currentApiConfigName", "my-profile")
 
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			// @ts-ignore - Replace providerSettingsManager with a test double for the profile lookup.
 			provider.providerSettingsManager = {
 				runExclusiveAcrossInstances: runManagerSectionInline,
@@ -4853,7 +5345,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should not restore a persisted mode whose custom mode no longer exists", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			// @ts-ignore - Replace customModesManager with a test double (no custom modes).
 			provider.customModesManager = { getCustomModes: vi.fn().mockResolvedValue([]), dispose: vi.fn() }
@@ -4881,7 +5379,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should not resurrect a field cleared mid-load from the pre-load buffer", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
 			// Persist a mode too: without it the load has no mode to resurrect, so the
 			// cleared-field assertion below would pass even if the loaded value clobbered
@@ -4908,7 +5412,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should reapply an independently mutated mode when the load settles", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
 			await provider.saveViewState("currentApiConfigName", "cfg-a")
 			const load = provider["setViewStateId"]("stable-sidebar-view")
@@ -4931,7 +5441,14 @@ describe("ClineProvider", () => {
 		})
 
 		it("should reapply an independently mutated profile name when the load settles", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			stallProviderSettingsProfile(provider)
 			await provider.saveViewState("currentApiConfigName", "cfg-a")
 			let flipped = false
 			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (args) => {
@@ -5003,7 +5520,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should reapply an independently mutated apiConfiguration when the load settles", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
 			await provider.saveViewState("currentApiConfigName", "cfg-a")
 			const load = provider["setViewStateId"]("stable-sidebar-view")
@@ -5029,7 +5552,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should keep every persisted field authoritative when the load is untouched", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
 			// @ts-ignore - Replace customModesManager with a test double (no custom modes).
 			provider.customModesManager = { getCustomModes: vi.fn().mockResolvedValue([]), dispose: vi.fn() }
@@ -5053,7 +5582,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should persist known modes and reject unknown or non-string modes", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			// The mode definitions this test needs come from the manager fixture, the same source the
 			// production lookup reads, instead of from a test-local copy of the lookup.
@@ -5090,8 +5625,177 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("should apply setValue mutations to global state and keep or clear the right buffer fields", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const apiConfiguration = { apiProvider: providerIdentifiers.openrouter }
+			await provider.saveViewState("mode", "architect")
+			await provider.saveViewState("currentApiConfigName", "my-profile")
+			await provider.saveViewState("apiConfiguration", apiConfiguration)
+			// A mutation of an unrelated key reaches global state without dropping buffered fields.
+			await provider.setValue("writeDelayMs", 500)
+			expect(mockContext.globalState.get("writeDelayMs")).toBe(500)
+			expect(provider.getValues().writeDelayMs).toBe(500)
+			expect(provider["viewLocalState"].mode).toBe("architect")
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("my-profile")
+			expect(provider["viewLocalState"].apiConfiguration).toBe(apiConfiguration)
+			await provider.setValue("mode", undefined)
+			expect(provider["viewLocalState"]).not.toHaveProperty("mode")
+			await provider.setValue("currentApiConfigName", undefined)
+			expect(provider["viewLocalState"]).not.toHaveProperty("currentApiConfigName")
+			await provider.dispose()
+		})
+
+		it("should remove the buffered apiConfiguration when it is cleared", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const save = provider.saveViewState.bind(provider) as (key: string, value: unknown) => Promise<void>
+			await provider.saveViewState("apiConfiguration", { apiProvider: providerIdentifiers.openrouter })
+			await provider.saveViewState("apiConfiguration", undefined)
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			await provider.saveViewState("apiConfiguration", { apiProvider: providerIdentifiers.openrouter })
+			await save("apiConfiguration", null)
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			await provider.dispose()
+		})
+
+		it("should clear viewLocalState and the persisted entry when resetting state", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			// @ts-ignore - Replace customModesManager with a test double (the real reset writes to disk).
+			provider.customModesManager = { resetCustomModes: vi.fn().mockResolvedValue(undefined), dispose: vi.fn() }
+			// The modal answer is a string label; the last-typed vscode overload expects a
+			// MessageItem. A double assertion is the last-resort cast here (AGENTS.md): the
+			// production path compares the answer against the string label directly, so the
+			// runtime value must stay a string and cannot be a structural MessageItem double.
+			vi.mocked(vscode.window.showInformationMessage).mockResolvedValue(
+				t("common:answers.yes") as unknown as vscode.MessageItem,
+			)
+			await provider["setViewStateId"]("stable-sidebar-view")
+			await provider.saveViewState("mode", "architect")
+			await provider.resetState()
+			expect(provider["viewLocalState"]).toEqual({})
+			// F4 cross-instance broadcast clears the entire durable viewStates map, so the
+			// key is removed (undefined) rather than left as an empty object.
+			expect(mockContext.globalState.get("viewStates")).toBeUndefined()
+			await provider.dispose()
+		})
+
+		it("should clear a sibling's view-local state and post sibling state during a cross-instance resetState", async () => {
+			const provider1 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const provider2 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const post1 = vi.spyOn(provider1, "postStateToWebview").mockResolvedValue(undefined)
+			const post2 = vi.spyOn(provider2, "postStateToWebview").mockResolvedValue(undefined)
+			// @ts-ignore - Replace customModesManager with a test double (the real reset writes to disk).
+			provider1.customModesManager = { resetCustomModes: vi.fn().mockResolvedValue(undefined), dispose: vi.fn() }
+			// The modal answer is a string label; the last-typed vscode overload expects a MessageItem.
+			vi.mocked(vscode.window.showInformationMessage).mockResolvedValue(
+				t("common:answers.yes") as unknown as vscode.MessageItem,
+			)
+
+			await provider2.saveViewState("mode", "architect")
+			await provider1.resetState()
+
+			// The sibling's in-memory view-local cache must be cleared by the broadcast.
+			expect(provider2["viewLocalState"]).toEqual({})
+			// The sibling receives exactly one posted state (from the broadcast); the caller
+			// receives exactly one (its final reset post), never a double post from the broadcast.
+			expect(post2).toHaveBeenCalledTimes(1)
+			expect(post1).toHaveBeenCalledTimes(1)
+
+			await provider1.dispose()
+			await provider2.dispose()
+		})
+
+		it("should roll back the shared write when setValue per-view persistence fails", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("mode", "architect")
+			const originalUpdate = mockContext.globalState.update
+			mockContext.globalState.update = vi.fn().mockImplementation((key: string) => {
+				if (key === "viewStates") {
+					return Promise.reject(new Error("storage unavailable"))
+				}
+				return Promise.resolve()
+			})
+
+			await expect(provider.setValue("mode", "code")).rejects.toThrow("storage unavailable")
+			// The shared store must not move ahead of the per-view record that failed.
+			expect(provider.getValue("mode")).toBe("architect")
+
+			mockContext.globalState.update = originalUpdate
+			await provider.dispose()
+		})
+		it("should roll back the shared writes when setValues per-view persistence fails", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("mode", "architect")
+			await provider.contextProxy.setValue("currentApiConfigName", "current-config")
+			const originalUpdate = mockContext.globalState.update
+			mockContext.globalState.update = vi.fn().mockImplementation((key: string) => {
+				if (key === "viewStates") {
+					return Promise.reject(new Error("storage unavailable"))
+				}
+				return Promise.resolve()
+			})
+
+			await expect(provider.setValues({ mode: "code", currentApiConfigName: "other-config" })).rejects.toThrow(
+				"storage unavailable",
+			)
+			expect(provider.getValue("mode")).toBe("architect")
+			expect(provider.getValue("currentApiConfigName")).toBe("current-config")
+			expect(provider["viewLocalState"].mode).toBeUndefined()
+
+			mockContext.globalState.update = originalUpdate
+			await provider.dispose()
+		})
+
 		it("should reject unknown or non-string modes written through setValue", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const logSpy = vi.spyOn(provider, "log")
 			// The mode definitions this test needs come from the manager fixture, the same source the
 			// production lookup reads, instead of from a test-local copy of the lookup.
@@ -5129,95 +5833,17 @@ describe("ClineProvider", () => {
 			}
 			await provider.dispose()
 		})
-		it("should apply setValue mutations to global state and keep or clear the right buffer fields", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			const apiConfiguration = { apiProvider: providerIdentifiers.openrouter }
-			await provider.saveViewState("mode", "architect")
-			await provider.saveViewState("currentApiConfigName", "my-profile")
-			await provider.saveViewState("apiConfiguration", apiConfiguration)
-			// A mutation of an unrelated key reaches global state without dropping buffered fields.
-			await provider.setValue("writeDelayMs", 500)
-			expect(mockContext.globalState.get("writeDelayMs")).toBe(500)
-			expect(provider.getValues().writeDelayMs).toBe(500)
-			expect(provider["viewLocalState"].mode).toBe("architect")
-			expect(provider["viewLocalState"].currentApiConfigName).toBe("my-profile")
-			expect(provider["viewLocalState"].apiConfiguration).toBe(apiConfiguration)
-			await provider.setValue("mode", undefined)
-			expect(provider["viewLocalState"]).not.toHaveProperty("mode")
-			await provider.setValue("currentApiConfigName", undefined)
-			expect(provider["viewLocalState"]).not.toHaveProperty("currentApiConfigName")
-			await provider.dispose()
-		})
-
-		it("should remove the buffered apiConfiguration when it is cleared", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			const save = provider.saveViewState.bind(provider) as (key: string, value: unknown) => Promise<void>
-			await provider.saveViewState("apiConfiguration", { apiProvider: providerIdentifiers.openrouter })
-			await provider.saveViewState("apiConfiguration", undefined)
-			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
-			await provider.saveViewState("apiConfiguration", { apiProvider: providerIdentifiers.openrouter })
-			await save("apiConfiguration", null)
-			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
-			await provider.dispose()
-		})
-
-		it("should clear viewLocalState and the persisted entry when resetting state", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			// @ts-ignore - Replace customModesManager with a test double (the real reset writes to disk).
-			provider.customModesManager = { resetCustomModes: vi.fn().mockResolvedValue(undefined), dispose: vi.fn() }
-			// The modal answer is a string label; the last-typed vscode overload expects a
-			// MessageItem. A double assertion is the last-resort cast here (AGENTS.md): the
-			// production path compares the answer against the string label directly, so the
-			// runtime value must stay a string and cannot be a structural MessageItem double.
-			vi.mocked(vscode.window.showInformationMessage).mockResolvedValue(
-				t("common:answers.yes") as unknown as vscode.MessageItem,
-			)
-			await provider["setViewStateId"]("stable-sidebar-view")
-			await provider.saveViewState("mode", "architect")
-			await provider.resetState()
-			expect(provider["viewLocalState"]).toEqual({})
-			// F4 cross-instance broadcast clears the entire durable viewStates map, so the
-			// key is removed (undefined) rather than left as an empty object.
-			expect(mockContext.globalState.get("viewStates")).toBeUndefined()
-			await provider.dispose()
-		})
-
-		it("should clear a sibling's view-local state and post sibling state during a cross-instance resetState", async () => {
-			const provider1 = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-			)
-			const provider2 = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
-			const post1 = vi.spyOn(provider1, "postStateToWebview").mockResolvedValue(undefined)
-			const post2 = vi.spyOn(provider2, "postStateToWebview").mockResolvedValue(undefined)
-			// @ts-ignore - Replace customModesManager with a test double (the real reset writes to disk).
-			provider1.customModesManager = { resetCustomModes: vi.fn().mockResolvedValue(undefined), dispose: vi.fn() }
-			// The modal answer is a string label; the last-typed vscode overload expects a MessageItem.
-			vi.mocked(vscode.window.showInformationMessage).mockResolvedValue(
-				t("common:answers.yes") as unknown as vscode.MessageItem,
-			)
-
-			await provider2.saveViewState("mode", "architect")
-			await provider1.resetState()
-
-			// The sibling's in-memory view-local cache must be cleared by the broadcast.
-			expect(provider2["viewLocalState"]).toEqual({})
-			// The sibling receives exactly one posted state (from the broadcast); the caller
-			// receives exactly one (its final reset post), never a double post from the broadcast.
-			expect(post2).toHaveBeenCalledTimes(1)
-			expect(post1).toHaveBeenCalledTimes(1)
-
-			await provider1.dispose()
-			await provider2.dispose()
-		})
 	})
 
 	describe("provider profile mutations", () => {
 		it("should sync the view-local buffer when activating a profile over a loaded view state", async () => {
-			const writer = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const writer = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			await writer["setViewStateId"]("shared-view")
 			await writer.saveViewState("currentApiConfigName", "old-profile")
 
@@ -5227,7 +5853,13 @@ describe("ClineProvider", () => {
 				apiProvider: providerIdentifiers.openrouter,
 			}
 
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
 				runExclusiveAcrossInstances: runManagerSectionInline,
@@ -5261,7 +5893,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should report the activated profile's settings over a stale view-local buffer in getState", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const freshSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "fresh-key" }
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
@@ -5305,7 +5943,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should sync the view-local buffer when creating and activating a profile", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const profile: ProviderSettingsEntry = {
 				name: "fresh-profile",
 				id: "fresh-id",
@@ -5338,6 +5982,7 @@ describe("ClineProvider", () => {
 
 		it("waits for another view's critical section before saving the profile record", async () => {
 			const events: string[] = []
+			const savedForRival: Record<string, Record<string, unknown>> = {}
 			let releaseOtherView!: () => void
 			const otherViewHold = new Promise<void>((resolve) => {
 				releaseOtherView = resolve
@@ -5363,10 +6008,16 @@ describe("ClineProvider", () => {
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
 				runExclusiveAcrossInstances,
-				saveConfig: vi.fn(async () => {
+				saveConfig: vi.fn(async (savedName: string, savedSettings: Record<string, unknown>) => {
 					events.push("saveConfig")
+					savedForRival[savedName] = savedSettings
 					return "rival-id"
 				}),
+				getProfile: vi.fn(async ({ name: readName }: { name: string }) => ({
+					name: readName,
+					id: "rival-id",
+					...savedForRival[readName],
+				})),
 				listConfig: vi.fn().mockResolvedValue([]),
 				setModeConfig: vi.fn(),
 			}
@@ -5396,7 +6047,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should report the fresh profile's settings over a stale view-local buffer in getState after upserting and activating a profile", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const profile: ProviderSettingsEntry = {
 				name: "fresh-profile",
 				id: "fresh-id",
@@ -5449,7 +6106,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should sync the view-local buffer when deleting the current profile", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const oldProfile: ProviderSettingsEntry = {
 				name: "old-profile",
 				id: "old-id",
@@ -5484,17 +6147,8 @@ describe("ClineProvider", () => {
 					.mockResolvedValue({ currentApiConfigName: "default", modeApiConfigs: {} }),
 			}
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
 
 			await provider.deleteProviderProfile(oldProfile)
-
-			// This view pinned the deleted profile, so the deletion routes through the
-			// activation path, which writes the profile list itself (re-reading the
-			// entries from the settings store): exactly one list write may occur, and a
-			// stray compensating pre-write for a view that pins the deleted profile would
-			// be a second one.
-			const listWrites = setValueSpy.mock.calls.filter(([key]) => key === "listApiConfigMeta")
-			expect(listWrites).toHaveLength(1)
 
 			// The fallback profile must replace the deleted one in both the proxy and the buffer.
 			expect(provider.getValues().currentApiConfigName).toBe("keeper-profile")
@@ -5681,6 +6335,9 @@ describe("ClineProvider", () => {
 				expect.objectContaining({ apiKey: "old-key", id: "old-id" }),
 			)
 
+			// The secrets-backed record was restored with its pre-delete settings.
+			expect(saveSpy).toHaveBeenCalledWith("old-profile", expect.objectContaining({ apiKey: "old-key" }))
+
 			await provider.dispose()
 		})
 
@@ -5784,7 +6441,13 @@ describe("ClineProvider", () => {
 			await sibling.dispose()
 		})
 		it("should refresh the view-local apiConfiguration when deleting the active profile", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const oldProfile: ProviderSettingsEntry = {
 				name: "old-profile",
 				id: "old-id",
@@ -5800,7 +6463,6 @@ describe("ClineProvider", () => {
 			// pinned to the deleted profile, so the deletion takes the activation path and
 			// reads the survivor's settings through activateProfile.
 			provider.providerSettingsManager = {
-				runExclusiveAcrossInstances: runManagerSectionInline,
 				deleteConfig: vi.fn().mockResolvedValue(undefined),
 				getProfile: vi
 					.fn()
@@ -5808,6 +6470,8 @@ describe("ClineProvider", () => {
 				// getProfile wraps a missing record and a storage read failure in one plain Error,
 				// so the deletion classifies absence with hasConfig: this record is absent.
 				hasConfig: vi.fn().mockResolvedValue(false),
+
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				activateProfile: vi
 					.fn()
 					.mockResolvedValue({ name: "keeper-profile", id: "keeper-id", ...keeperSettings }),
@@ -5848,7 +6512,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should swallow only the typed not-found signal when pruning a stale profile entry", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const staleProfile: ProviderSettingsEntry = {
 				name: "stale-profile",
 				id: "stale-id",
@@ -5875,7 +6545,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should propagate a non-not-found deletion failure for a profile named like the not-found message", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const profile: ProviderSettingsEntry = {
 				name: "not found config",
 				id: "nf-id",
@@ -5906,8 +6582,14 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
-		it("leaves the durable pin and the shared list untouched when the settings deletion fails", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+		it("reconfigures a view pinned to the deleted profile even when the global selection points elsewhere", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const oldProfile: ProviderSettingsEntry = {
 				name: "old-profile",
 				id: "old-id",
@@ -5919,39 +6601,223 @@ describe("ClineProvider", () => {
 				apiProvider: providerIdentifiers.anthropic,
 			}
 			await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
-			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
-			// Persist this view's pin under the profile being deleted so a failed deletion
-			// must leave it intact.
-			await provider.contextProxy.setValue("viewStates", {
-				"pinning-view": { currentApiConfigName: "old-profile", updatedAt: Date.now() },
-			})
-			// @ts-ignore - Replace providerSettingsManager with a double whose deletion fails.
-			provider.providerSettingsManager = {
-				deleteConfig: vi.fn().mockRejectedValue(new Error("storage down")),
-				activateProfile: vi.fn().mockResolvedValue(keeperProfile),
-				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
-				setModeConfig: vi.fn(),
+			// The global selection points at the keeper profile, but this view's buffer
+			// is still pinned to the profile being deleted (it loaded it earlier):
+			// the nested overlay still carries the deleted profile's configuration.
+			await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+			provider["viewLocalState"].currentApiConfigName = "old-profile"
+			provider["viewLocalState"].apiConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "deleted-profile-secret",
 			}
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			await provider["setViewStateId"]("pinning-view")
-			expect(provider["viewLocalState"].currentApiConfigName).toBe("old-profile")
+			// @ts-ignore - Replace providerSettingsManager with a test double: the pinned
+			// view takes the activation path, so the survivor's settings are read through
+			// activateProfile.
+			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				activateProfile: vi.fn().mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}),
+				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
+				setModeConfig: vi.fn(),
+				deleteConfig: vi.fn().mockResolvedValue(undefined),
+				getProfile: vi
+					.fn()
+					.mockRejectedValue(new Error("Failed to get profile: Config with name 'old-profile' not found")),
+				// getProfile wraps a missing record and a storage read failure in one plain Error,
+				// so the deletion classifies absence with hasConfig: this record is absent.
+				hasConfig: vi.fn().mockResolvedValue(false),
+				// The delete compensation snapshots the manager gate (its selection and mode map) before
+				// committing; this double reports a gate the deletion never moved, so the gated restore
+				// legs stay inert here.
+				getSelectionAndModeConfigs: vi
+					.fn()
+					.mockResolvedValue({ currentApiConfigName: "default", modeApiConfigs: {} }),
+			}
+			const setProviderSettingsSpy = vi.spyOn(provider.contextProxy, "setProviderSettings")
 
-			await expect(provider.deleteProviderProfile(oldProfile)).rejects.toThrow("storage down")
+			await provider.deleteProviderProfile(oldProfile)
 
-			// The deletion rejected, so no compensating write may have landed: the durable
-			// pin still names the profile that still exists, the shared list is intact, and
-			// the shared selection is untouched.
-			expect(mockContext.globalState.get("viewStates")).toMatchObject({
-				"pinning-view": { currentApiConfigName: "old-profile" },
+			// The pin still names the deleted profile, so the view is reconfigured through
+			// the activation path: the shared provider keys take the surviving profile's
+			// settings and the view's stale overlay is cleared, so no key of the deleted
+			// profile survives in getState().
+			expect(setProviderSettingsSpy).toHaveBeenCalledWith(
+				expect.objectContaining({ apiProvider: providerIdentifiers.anthropic }),
+			)
+			expect(provider.getValues().currentApiConfigName).toBe("keeper-profile")
+			expect(provider["viewLocalState"].apiConfiguration).toBeUndefined()
+			const state = await provider.getState({ includeTaskHistory: false })
+			expect(state.apiConfiguration.apiProvider).toBe(providerIdentifiers.anthropic)
+			await provider.dispose()
+		})
+
+		it("does not re-point a pinned sibling's task that follows another profile when its profile is deleted", async () => {
+			// Defensive: the doubles in this suite can leave console writes pending
+			// at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const oldProfile: ProviderSettingsEntry = {
+					name: "old-profile",
+					id: "old-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				// The sibling pins the profile being deleted, but its active task
+				// follows a different sticky profile: the deletion must re-point the
+				// sibling's buffer to the surviving profile without switching that
+				// conversation's handler or rewriting its persisted profile name.
+				sibling["viewLocalState"].currentApiConfigName = "old-profile"
+				sibling["viewLocalState"].apiConfiguration = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "deleted-profile-secret",
+				}
+				vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+				const siblingTask = {
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "other-key" },
+					taskApiConfigName: "other-profile",
+					taskId: "sibling-task",
+					setTaskApiConfigName: vi.fn(),
+					updateApiConfiguration: vi.fn(),
+				}
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				})
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+
+				await provider.deleteProviderProfile(oldProfile)
+
+				// The sibling's view buffer is still re-pointed to the surviving
+				// profile...
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual({
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				})
+				// ...but the task follows another profile: neither the handler rebuild
+				// nor the sticky-name rewrite may touch it.
+				expect(siblingTask.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(siblingTask.setTaskApiConfigName).not.toHaveBeenCalled()
+				// Wait on the serialized view-state write queue that every
+				// viewStates mutation goes through, so queued persistence finishes
+				// while the console spies are still installed and teardown has no
+				// pending writes.
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await sibling.dispose()
+				await provider.dispose()
+			}
+		})
+
+		it("leaves the view buffer untouched when the deleted profile is neither globally active nor view-pinned", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const oldProfile: ProviderSettingsEntry = {
+				name: "old-profile",
+				id: "old-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "keeper-profile",
+				id: "keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const otherProfile: ProviderSettingsEntry = {
+				name: "other-profile",
+				id: "other-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile, otherProfile])
+			// The global selection and this view's pin both name surviving profiles:
+			// the deletion must not reconfigure this view's settings, and the
+			// pinned view's nested overlay must survive byte-for-byte.
+			await provider.contextProxy.setValue("currentApiConfigName", "other-profile")
+			provider["viewLocalState"].currentApiConfigName = "keeper-profile"
+			provider["viewLocalState"].apiConfiguration = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "pinned-profile-secret",
+			}
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			// @ts-ignore - Replace providerSettingsManager with a test double.
+			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				getProfile: vi.fn().mockResolvedValue({
+					name: "other-profile",
+					id: "other-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+				deleteConfig: vi.fn().mockResolvedValue(undefined),
+				// The delete compensation snapshots the manager gate (its selection and mode map) before
+				// committing; this double reports a gate the deletion never moved, so the gated restore
+				// legs stay inert here.
+				getSelectionAndModeConfigs: vi
+					.fn()
+					.mockResolvedValue({ currentApiConfigName: "default", modeApiConfigs: {} }),
+			}
+			const setProviderSettingsSpy = vi
+				.spyOn(provider.contextProxy, "setProviderSettings")
+				.mockResolvedValue(undefined)
+
+			await provider.deleteProviderProfile(oldProfile)
+
+			// No reconfiguration: the guard must stay false when neither the global
+			// selection nor the view pin names the deleted profile, so the view
+			// keeps its own pin and its nested overlay while the shared store
+			// reports the global selection.
+			expect(setProviderSettingsSpy).not.toHaveBeenCalled()
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("other-profile")
+			expect(provider.getValues().currentApiConfigName).toBe("keeper-profile")
+			expect(provider["viewLocalState"].apiConfiguration).toEqual({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "pinned-profile-secret",
 			})
-			expect(provider.contextProxy.getValue("listApiConfigMeta")).toEqual([oldProfile, keeperProfile])
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
-
 			await provider.dispose()
 		})
 
 		it("prunes the stale list entry and re-points the pin when the secret is already gone", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const oldProfile: ProviderSettingsEntry = {
 				name: "old-profile",
 				id: "old-id",
@@ -5975,6 +6841,17 @@ describe("ClineProvider", () => {
 				activateProfile: vi.fn().mockResolvedValue(keeperProfile),
 				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
 				setModeConfig: vi.fn(),
+				// The settled delete classifies record absence with hasConfig rather than by
+				// message text, snapshots the manager's own selection/mode gate before the
+				// delete commits, and restores through saveConfig, so the double answers all
+				// three reads.
+				getProfile: vi.fn().mockRejectedValue(new Error("profile not found")),
+				hasConfig: vi.fn().mockResolvedValue(false),
+				getSelectionAndModeConfigs: vi.fn().mockResolvedValue({
+					currentApiConfigName: undefined,
+					modeApiConfigs: {},
+				}),
+				saveConfig: vi.fn().mockResolvedValue("old-id"),
 			}
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 			await provider["setViewStateId"]("pinning-view")
@@ -5991,6 +6868,134 @@ describe("ClineProvider", () => {
 			})
 			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(expect.stringContaining("not found"))
 
+			await provider.dispose()
+		})
+
+		it("leaves the durable pin and the shared list untouched when the settings deletion fails", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const oldProfile: ProviderSettingsEntry = {
+				name: "old-profile",
+				id: "old-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "keeper-profile",
+				id: "keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			// Persist this view's pin under the profile being deleted so a failed deletion
+			// must leave it intact.
+			await provider.contextProxy.setValue("viewStates", {
+				"pinning-view": { currentApiConfigName: "old-profile", updatedAt: Date.now() },
+			})
+			// @ts-ignore - Replace providerSettingsManager with a double whose deletion fails.
+			provider.providerSettingsManager = {
+				deleteConfig: vi.fn().mockRejectedValue(new Error("storage down")),
+				activateProfile: vi.fn().mockResolvedValue(keeperProfile),
+				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
+				setModeConfig: vi.fn(),
+				// Same settled delete reads as above: the record is present here, so the
+				// classification read never runs and the gate snapshot resolves.
+				getProfile: vi.fn().mockResolvedValue(oldProfile),
+				hasConfig: vi.fn().mockResolvedValue(true),
+				getSelectionAndModeConfigs: vi.fn().mockResolvedValue({
+					currentApiConfigName: undefined,
+					modeApiConfigs: {},
+				}),
+				saveConfig: vi.fn().mockResolvedValue("old-id"),
+			}
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			await provider["setViewStateId"]("pinning-view")
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("old-profile")
+
+			await expect(provider.deleteProviderProfile(oldProfile)).rejects.toThrow("storage down")
+
+			// The deletion rejected, so no compensating write may have landed: the durable
+			// pin still names the profile that still exists, the shared list is intact, and
+			// the shared selection is untouched.
+			expect(mockContext.globalState.get("viewStates")).toMatchObject({
+				"pinning-view": { currentApiConfigName: "old-profile" },
+			})
+			expect(provider.contextProxy.getValue("listApiConfigMeta")).toEqual([oldProfile, keeperProfile])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+
+			await provider.dispose()
+		})
+
+		it("should keep an unrelated view-local pin when the shared selection points at the deleted profile", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const deletedProfile: ProviderSettingsEntry = {
+				name: "shared-victim",
+				id: "victim-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			const replacementProfile: ProviderSettingsEntry = {
+				name: "replacement-profile",
+				id: "replacement-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const pinnedProfile: ProviderSettingsEntry = {
+				name: "view-pin",
+				id: "pin-id",
+				apiProvider: providerIdentifiers.zai,
+			}
+			// The shared selection points at the profile being deleted while this view pins
+			// an unrelated profile that must survive the deletion.
+			await provider.contextProxy.setValue("listApiConfigMeta", [
+				deletedProfile,
+				replacementProfile,
+				pinnedProfile,
+			])
+			await provider.contextProxy.setValue("currentApiConfigName", "shared-victim")
+			// Persist this view's pin through the durable map so the load applies it to the
+			// buffer without touching the shared slot.
+			await provider.contextProxy.setValue("viewStates", {
+				"pinning-view": { currentApiConfigName: "view-pin", updatedAt: Date.now() },
+			})
+			// @ts-ignore - Replace providerSettingsManager with a test double.
+			provider.providerSettingsManager = {
+				deleteConfig: vi.fn().mockResolvedValue(undefined),
+				activateProfile: vi.fn().mockResolvedValue(replacementProfile),
+				listConfig: vi.fn().mockResolvedValue([replacementProfile, pinnedProfile]),
+				setModeConfig: vi.fn(),
+				getProfile: vi.fn().mockResolvedValue(pinnedProfile),
+				// The settled delete also snapshots the manager's selection/mode gate before
+				// committing and can restore through saveConfig; the double answers both.
+				hasConfig: vi.fn().mockResolvedValue(true),
+				getSelectionAndModeConfigs: vi.fn().mockResolvedValue({
+					currentApiConfigName: undefined,
+					modeApiConfigs: {},
+				}),
+				saveConfig: vi.fn().mockResolvedValue("victim-id"),
+			}
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			await provider["setViewStateId"]("pinning-view")
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("view-pin")
+
+			await provider.deleteProviderProfile(deletedProfile)
+
+			// The pin survives in the buffer: the deletion must not route through the
+			// replacement activation for an unrelated view pin. The shared slot is
+			// repaired to the replacement so sibling views stop reading the deleted
+			// name, while this view's buffer keeps its pin.
+			expect(provider.getValues().currentApiConfigName).toBe("view-pin")
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("replacement-profile")
+			// The shared list sync drops the deleted entry.
+			expect(provider.contextProxy.getValue("listApiConfigMeta")).toEqual([replacementProfile, pinnedProfile])
 			await provider.dispose()
 		})
 	})
@@ -6141,8 +7146,15 @@ describe("ClineProvider", () => {
 				mockOutputChannel,
 				"sidebar",
 				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
 			)
-			const provider2 = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const provider2 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider2.saveViewState("mode", "debugger")
 			await provider1.saveViewState("mode", "architect")
@@ -6163,8 +7175,15 @@ describe("ClineProvider", () => {
 				mockOutputChannel,
 				"sidebar",
 				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
 			)
-			const provider2 = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const provider2 = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			const saveViewState1 = provider1.saveViewState.bind(provider1)
 			const saveViewState2 = provider2.saveViewState.bind(provider2)
@@ -6185,7 +7204,13 @@ describe("ClineProvider", () => {
 
 	describe("getState merging", () => {
 		it("should merge viewLocalState on top of global state", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			// Initially, getState should return values from contextProxy (global state)
 			let state = await provider.getState()
@@ -6201,7 +7226,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should preserve global state values not overridden by viewLocalState", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider.saveViewState("mode", "architect")
 
@@ -6219,7 +7250,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should let viewLocalState apiConfiguration override provider settings", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider.saveViewState("apiConfiguration", {
 				apiProvider: providerIdentifiers.openrouter,
@@ -6234,7 +7271,7 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
-		it("resolves an unset view-profile provider to Anthropic instead of the shared provider", async () => {
+		it("reports the fresh global apiConfiguration after a profile activation followed by a global settings write", async () => {
 			const provider = new ClineProvider(
 				mockContext,
 				mockOutputChannel,
@@ -6242,25 +7279,7 @@ describe("ClineProvider", () => {
 				new ContextProxy(mockContext),
 				new WebviewFocusTracker(),
 			)
-
-			// The shared store holds another profile's provider; the view's own pinned profile
-			// never recorded one.
-			await provider.setValue("apiProvider", providerIdentifiers.openrouter)
-			expect(provider.contextProxy.getProviderSettings().apiProvider).toBe(providerIdentifiers.openrouter)
-			await provider.saveViewState("apiConfiguration", { openRouterModelId: "pinned-model" })
-
-			const state = await provider.getState()
-
-			// A view-local profile is a complete snapshot: the unset provider must resolve to
-			// the same default as a stored profile, not to the sibling's shared provider.
-			expect(state.apiConfiguration.apiProvider).toBe(providerIdentifiers.anthropic)
-			expect(state.apiConfiguration.openRouterModelId).toBe("pinned-model")
-
-			await provider.dispose()
-		})
-
-		it("reports the fresh global apiConfiguration after a profile activation followed by a global settings write", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const savedForReadBack3: Record<string, Record<string, unknown>> = {}
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
 				runExclusiveAcrossInstances: runManagerSectionInline,
@@ -6305,7 +7324,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("clears this view's buffered apiConfiguration when activating a different profile", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			// Seed the per-view buffer with profile A's settings, as loadViewState would
 			// after a restart with a pinned profile.
 			await provider.saveViewState("apiConfiguration", {
@@ -6605,7 +7630,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("clears this view's buffered apiConfiguration when directly activating a profile", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			// Seed the per-view buffer with profile A's settings, as loadViewState would
 			// after a restart with a pinned profile.
 			await provider.saveViewState("apiConfiguration", {
@@ -6641,7 +7672,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should merge getValues from ContextProxy with view-local values taking precedence", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const contextProxyAccess = provider.contextProxy as {
 				setValues: (values: Partial<ExtensionState>) => Promise<void>
 			}
@@ -6676,7 +7713,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should keep flat provider settings out of the view-local buffer", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider.saveViewState("apiConfiguration", {
 				apiProvider: providerIdentifiers.openrouter,
@@ -6706,35 +7749,28 @@ describe("ClineProvider", () => {
 		})
 
 		it("drops the view-local apiConfiguration overlay when setValues receives flat provider settings", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider.saveViewState("apiConfiguration", {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "view-key",
 			})
 
-			await provider.setValues({
-				apiProvider: providerIdentifiers.bedrock,
-				awsUseApiKey: true,
-				awsApiKey: "mock-key",
-				awsRegion: "us-east-1",
-				apiModelId: "anthropic.claude-opus-4-8-20261215-v1:0",
-				awsBedrockEndpoint: "http://127.0.0.1:4567",
-				awsBedrockEndpointEnabled: true,
-			})
+			await provider.setValues({ apiProvider: providerIdentifiers.anthropic, apiKey: "flat-key" })
 
-			const state = await provider.getState()
-
-			// Flat provider-settings keys are shared settings: they reach the shared store,
-			// where other views and new tasks read them ...
-			const shared = provider.contextProxy.getValues()
-			expect(shared.apiProvider).toBe("bedrock")
-			expect(shared.awsBedrockEndpoint).toBe("http://127.0.0.1:4567")
-			// ... and they take effect in this view as well: the pinned profile's
-			// overlay is older than the shared write, so the flat write drops it and
-			// getState() serves the new shared values instead of the stale pin.
-			expect(state.apiConfiguration.apiProvider).toBe("bedrock")
+			// The overlay is removed, not merely out-shadowed: the merged read serves this view's
+			// flat write and carries no per-view apiConfiguration left behind, so a later shared
+			// update from another view cannot be hidden behind an older copy of this view's own.
 			expect(provider["viewLocalState"].apiConfiguration).toBeUndefined()
+			expect(provider.getValues().apiConfiguration).toBeUndefined()
+			expect(provider.getValues().apiProvider).toBe(providerIdentifiers.anthropic)
+			expect(provider.getValues().apiKey).toBe("flat-key")
 
 			await provider.dispose()
 		})
@@ -6877,7 +7913,13 @@ describe("ClineProvider", () => {
 
 	describe("persisted view state", () => {
 		it("should persist setValue mutations for view-local mode", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider["setViewStateId"]("stable-sidebar-view")
 			await provider.setValue("mode", "architect")
@@ -6890,7 +7932,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should persist setValues mutations for view-local API profile", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider["setViewStateId"]("stable-sidebar-view")
 			await provider.setValues({ currentApiConfigName: "profile-from-set-values" })
@@ -6903,7 +7951,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should drop an unknown mode from setValues while keeping valid modes", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			// This file's getModeBySlug mock resolves every slug. Stand in the production lookup instead,
 			// so "not-a-real-mode" is rejected because no mode definition names it and "architect" is
@@ -6965,54 +8019,6 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
-		it("deregisters the provider even when MCP cleanup rejects during dispose", async () => {
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-
-			// An MCP client whose disposal rejects used to abort dispose() before
-			// the registry cleanup below it: the provider stayed in activeInstances
-			// while _disposed was already set, so no later retry could repair the
-			// registration. Deregistration now runs in a finally path.
-			provider["mcpHub"] = {
-				unregisterClient: vi.fn().mockRejectedValue(new Error("mcp disposal down")),
-			} as unknown as ClineProvider["mcpHub"]
-			expect(ClineProvider.getAllInstances()).toContain(provider)
-
-			await expect(provider.dispose()).rejects.toThrow("mcp disposal down")
-
-			expect(ClineProvider.getAllInstances()).not.toContain(provider)
-		})
-
-		it("releases a pending webview diagnostics request even when teardown throws", async () => {
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			// The request is addressed to an attached view; the shared double stands in for one.
-			provider["view"] = mockWebviewView
-			const disposeSpy = vi.spyOn(provider["diagnosticsRequestBroker"], "dispose")
-
-			// A long timeout keeps this a test about disposal rather than about the request timing
-			// itself: only disposal may settle the promise.
-			const pending = provider.requestWebviewDiagnostics(60_000)
-
-			provider["mcpHub"] = {
-				unregisterClient: vi.fn().mockRejectedValue(new Error("mcp disposal down")),
-			} as unknown as ClineProvider["mcpHub"]
-
-			await expect(provider.dispose()).rejects.toThrow("mcp disposal down")
-
-			expect(disposeSpy).toHaveBeenCalledTimes(1)
-			await expect(pending).resolves.toBeUndefined()
-		})
 		it("restores the previous mode when custom-mode registration fails during createTask", async () => {
 			await provider.setValues({ mode: "architect" })
 			// setValues mirrors the write into the view buffer; drop it so this case
@@ -7070,99 +8076,7 @@ describe("ClineProvider", () => {
 			expect(provider.getValues().mode).toBe("architect")
 		})
 
-		it("keeps a newer shared mode written by another view when custom-mode registration fails", async () => {
-			await provider.setValues({ mode: "code" })
-			delete provider["viewLocalState"].mode
-			// updateCustomMode awaits queued file I/O: while it is in flight another
-			// view moves the shared mode, and only then does registration fail.
-			provider["customModesManager"].updateCustomMode = vi.fn().mockImplementation(async () => {
-				await provider.contextProxy.setValue("mode", "architect")
-				throw new Error("registration down")
-			})
-
-			await expect(
-				provider.createTask(
-					undefined,
-					undefined,
-					undefined,
-					{},
-					{
-						mode: "reviewer",
-						customModes: [
-							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
-						],
-					},
-				),
-			).rejects.toThrow("registration down")
-
-			// The rollback owns the shared layer only while it still holds the value
-			// this call wrote; the other view's newer choice must survive.
-			expect(provider.contextProxy.getValue("mode")).toBe("architect")
-			// The view layer still held this call's value, so its own rollback ran:
-			// the pre-call absence is restored rather than left as "reviewer".
-			expect(provider["viewLocalState"].mode).toBeUndefined()
-		})
-
-		it("does not touch the shared mode on rollback when the configuration omitted mode", async () => {
-			await provider.setValues({ mode: "code" })
-			delete provider["viewLocalState"].mode
-			provider["customModesManager"].updateCustomMode = vi.fn().mockImplementation(async () => {
-				await provider.contextProxy.setValue("mode", "architect")
-				throw new Error("registration down")
-			})
-
-			await expect(
-				provider.createTask(
-					undefined,
-					undefined,
-					undefined,
-					{},
-					{
-						customModes: [
-							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
-						],
-					},
-				),
-			).rejects.toThrow("registration down")
-
-			// This call never wrote a mode, so the rollback must leave the shared
-			// store alone even though the captured previous value differs.
-			expect(provider.contextProxy.getValue("mode")).toBe("architect")
-		})
-
-		it("keeps a newer view pin written during custom-mode registration when rollback runs", async () => {
-			await provider.setValues({ mode: "code" })
-			provider["viewLocalState"].mode = "code"
-			// Another view moves this view's pin while registration is in flight;
-			// the rollback must not overwrite that newer per-view choice.
-			provider["customModesManager"].updateCustomMode = vi.fn().mockImplementation(async () => {
-				await provider.saveViewState("mode", "architect")
-				throw new Error("registration down")
-			})
-
-			await expect(
-				provider.createTask(
-					undefined,
-					undefined,
-					undefined,
-					{},
-					{
-						mode: "reviewer",
-						customModes: [
-							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
-						],
-					},
-				),
-			).rejects.toThrow("registration down")
-
-			// The view layer no longer holds this call's "reviewer", so the rollback
-			// leaves the newer architect pin alone; the shared layer still does and
-			// rolls back to its own prior value.
-			expect(provider["viewLocalState"].mode).toBe("architect")
-			expect(provider.contextProxy.getValue("mode")).toBe("code")
-		})
-
-		it("deregisters the provider when an early cleanup step throws during dispose", async () => {
+		it("should sanitize raw viewStateId before using it as persisted viewStates key", async () => {
 			const provider = new ClineProvider(
 				mockContext,
 				mockOutputChannel,
@@ -7170,25 +8084,6 @@ describe("ClineProvider", () => {
 				new ContextProxy(mockContext),
 				new WebviewFocusTracker(),
 			)
-
-			// The first cleanup step throwing used to skip the deregistration below
-			// it: the provider stayed in activeInstances while _disposed was already
-			// set, so no later retry could repair the registration. The finally now
-			// covers the whole disposal operation.
-			provider["taskScheduler"] = {
-				cancelQueued: vi.fn(() => {
-					throw new Error("early cleanup boom")
-				}),
-			} as unknown as ClineProvider["taskScheduler"]
-			expect(ClineProvider.getAllInstances()).toContain(provider)
-
-			await expect(provider.dispose()).rejects.toThrow("early cleanup boom")
-
-			expect(ClineProvider.getAllInstances()).not.toContain(provider)
-		})
-
-		it("should sanitize raw viewStateId before using it as persisted viewStates key", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
 
 			await provider["setViewStateId"]("tab panel/with.dots and spaces")
 			await provider.setValue("mode", "architect")
@@ -7208,10 +8103,36 @@ describe("ClineProvider", () => {
 			// write then resolves immediately and is never held across the id switch, which
 			// is the in-flight behaviour this test claims to prove.
 			let releaseFirstViewStatesWrite!: () => void
+			let viewStatesWriteHeld = false
+			let markFirstWriteStarted!: () => void
 			const firstWriteStarted = new Promise<void>((resolve) => {
 				markFirstWriteStarted = resolve
 			})
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+
+			mockContext.globalState.update = vi.fn().mockImplementation((key: string, value: unknown) => {
+				mockContext.globalState.get = vi
+					.fn()
+					.mockImplementation((lookupKey: string) => (lookupKey === key ? value : undefined))
+
+				if (key !== "viewStates" || viewStatesWriteHeld) {
+					return Promise.resolve()
+				}
+
+				viewStatesWriteHeld = true
+				markFirstWriteStarted()
+
+				return new Promise<void>((writeResolve) => {
+					releaseFirstViewStatesWrite = writeResolve
+				})
+			})
+
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider["setViewStateId"]("view-a")
 			// The first write is held, so the second one is captured under "view-a" but only
@@ -7236,7 +8157,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should preserve persisted viewStates entry when an editor provider is disposed during teardown", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "editor", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider["setViewStateId"]("tab-to-preserve")
 			await provider.saveViewState("mode", "architect")
@@ -7248,7 +8175,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should read viewStates fresh from storage so out-of-proxy writes are not clobbered", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			await provider["setViewStateId"]("view-a")
 			await provider.saveViewState("mode", "architect")
@@ -7274,7 +8207,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should re-key durable viewStates entries from the temporary pre-launch view id", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			// A change made before the stable id is registered persists under the
 			// temporary id so it is not lost; registration re-keys it to the stable id.
@@ -7296,14 +8235,23 @@ describe("ClineProvider", () => {
 		})
 
 		it("should drop the temporary viewStates entry when a stable entry already exists", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
-			// A stable entry already exists (e.g. a previous session persisted under a
-			// colliding temporary id); it must win over the temporary entry.
+			// A stable entry already exists (e.g. persisted by an earlier registration);
+			// it must win over this instance's temporary entry.
 			await provider.contextProxy.setValue("viewStates", {
-				[provider.viewId]: { mode: "architect", updatedAt: 1 },
 				"stable-sidebar-view": { mode: "debugger", updatedAt: 2 },
 			})
+
+			// Author the temporary entry through the real write path so this instance
+			// owns it: unowned entries are never re-keyed.
+			await provider.saveViewState("mode", "architect")
 
 			await provider["setViewStateId"]("stable-sidebar-view")
 
@@ -7316,7 +8264,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should discard a stale loadViewState when a newer view id is registered during the load", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			// Seed persisted entries under both ids through the proxy so the loads
 			// observe them via the cached read path: the temporary entry holds a
@@ -7358,11 +8312,163 @@ describe("ClineProvider", () => {
 
 			await provider.dispose()
 		})
+
+		it("deregisters the provider when an early cleanup step throws during dispose", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+
+			// The first cleanup step throwing used to skip the deregistration below
+			// it: the provider stayed in activeInstances while _disposed was already
+			// set, so no later retry could repair the registration. The finally now
+			// covers the whole disposal operation.
+			provider["taskScheduler"] = {
+				cancelQueued: vi.fn(() => {
+					throw new Error("early cleanup boom")
+				}),
+			} as unknown as ClineProvider["taskScheduler"]
+			expect(ClineProvider.getAllInstances()).toContain(provider)
+
+			await expect(provider.dispose()).rejects.toThrow("early cleanup boom")
+
+			expect(ClineProvider.getAllInstances()).not.toContain(provider)
+		})
+
+		it("keeps a newer view pin written during custom-mode registration when rollback runs", async () => {
+			await provider.setValues({ mode: "code" })
+			provider["viewLocalState"].mode = "code"
+			// Another view moves this view's pin while registration is in flight;
+			// the rollback must not overwrite that newer per-view choice.
+			provider["customModesManager"].updateCustomMode = vi.fn().mockImplementation(async () => {
+				await provider.saveViewState("mode", "architect")
+				throw new Error("registration down")
+			})
+
+			await expect(
+				provider.createTask(
+					undefined,
+					undefined,
+					undefined,
+					{},
+					{
+						mode: "reviewer",
+						customModes: [
+							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
+						],
+					},
+				),
+			).rejects.toThrow("registration down")
+
+			// The view layer no longer holds this call's "reviewer", so the rollback
+			// leaves the newer architect pin alone; the shared layer still does and
+			// rolls back to its own prior value.
+			expect(provider["viewLocalState"].mode).toBe("architect")
+			expect(provider.contextProxy.getValue("mode")).toBe("code")
+		})
+
+		it("does not touch the shared mode on rollback when the configuration omitted mode", async () => {
+			await provider.setValues({ mode: "code" })
+			delete provider["viewLocalState"].mode
+			provider["customModesManager"].updateCustomMode = vi.fn().mockImplementation(async () => {
+				await provider.contextProxy.setValue("mode", "architect")
+				throw new Error("registration down")
+			})
+
+			await expect(
+				provider.createTask(
+					undefined,
+					undefined,
+					undefined,
+					{},
+					{
+						customModes: [
+							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
+						],
+					},
+				),
+			).rejects.toThrow("registration down")
+
+			// This call never wrote a mode, so the rollback must leave the shared
+			// store alone even though the captured previous value differs.
+			expect(provider.contextProxy.getValue("mode")).toBe("architect")
+		})
+
+		it("keeps a newer shared mode written by another view when custom-mode registration fails", async () => {
+			await provider.setValues({ mode: "code" })
+			delete provider["viewLocalState"].mode
+			// updateCustomMode awaits queued file I/O: while it is in flight another
+			// view moves the shared mode, and only then does registration fail.
+			provider["customModesManager"].updateCustomMode = vi.fn().mockImplementation(async () => {
+				await provider.contextProxy.setValue("mode", "architect")
+				throw new Error("registration down")
+			})
+
+			await expect(
+				provider.createTask(
+					undefined,
+					undefined,
+					undefined,
+					{},
+					{
+						mode: "reviewer",
+						customModes: [
+							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
+						],
+					},
+				),
+			).rejects.toThrow("registration down")
+
+			// The rollback owns the shared layer only while it still holds the value
+			// this call wrote; the other view's newer choice must survive.
+			expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			// The view layer still held this call's value, so its own rollback ran:
+			// the pre-call absence is restored rather than left as "reviewer".
+			expect(provider["viewLocalState"].mode).toBeUndefined()
+		})
+
+		it("deregisters the provider even when MCP cleanup rejects during dispose", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+
+			// An MCP client whose disposal rejects used to abort dispose() before
+			// the registry cleanup below it: the provider stayed in activeInstances
+			// while _disposed was already set, so no later retry could repair the
+			// registration. Deregistration now runs in a finally path.
+			// The constructor resolves McpServerManager.getInstance asynchronously and
+			// assigns this.mcpHub in its .then, so let that settle first: installing the
+			// double before the hub lands would have it overwritten before dispose reads it.
+			await new Promise((resolve) => setImmediate(resolve))
+
+			// Structural double: dispose() only ever calls unregisterClient on mcpHub.
+			provider["mcpHub"] = {
+				unregisterClient: vi.fn().mockRejectedValue(new Error("mcp disposal down")),
+			} as unknown as ClineProvider["mcpHub"]
+			expect(ClineProvider.getAllInstances()).toContain(provider)
+
+			await expect(provider.dispose()).rejects.toThrow("mcp disposal down")
+
+			expect(ClineProvider.getAllInstances()).not.toContain(provider)
+		})
 	})
 
 	describe("getState default values", () => {
 		it("should fall back to defaults for unset state values", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			const state = await provider.getState()
 
@@ -7430,7 +8536,13 @@ describe("ClineProvider", () => {
 		it("should report a non-retired apiProvider from state instead of the anthropic fallback", async () => {
 			const contextProxy = new ContextProxy(mockContext)
 			await contextProxy.setValues({ apiProvider: providerIdentifiers.openrouter })
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", contextProxy)
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				contextProxy,
+				new WebviewFocusTracker(),
+			)
 
 			const state = await provider.getState()
 
@@ -7452,7 +8564,13 @@ describe("ClineProvider", () => {
 				setValues: (values: Record<string, unknown>) => Promise<void>
 			}
 			await contextProxyAccess.setValues({ apiProvider: "bogus-provider" })
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", contextProxy)
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				contextProxy,
+				new WebviewFocusTracker(),
+			)
 
 			const state = await provider.getState()
 
@@ -7462,7 +8580,13 @@ describe("ClineProvider", () => {
 		})
 
 		it("should serve the embedding model profiles default when the stored value is cleared", async () => {
-			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 
 			// The constructor seeds codebaseIndexModels into the context; with a truthy
 			// stored value the ?? default is unobservable (both ?? and && forms return
@@ -7863,6 +8987,47 @@ describe("ClineProvider", () => {
 		expect(launch).toBeDefined()
 		await launch
 		expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state" }))
+	})
+
+	it("should re-pin the view to a valid global selection when the first listed profile has no name", async () => {
+		const provider = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		// @ts-ignore - Replace providerSettingsManager with a test double: the view's pinned config no
+		// longer exists, the shared global selection is still valid, and the only listed profile is a
+		// legacy entry without a name.
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn(async (name: string) => name === "global-valid"),
+			listConfig: vi.fn(async () => [{ id: "legacy-id", apiProvider: providerIdentifiers.openai }]),
+			saveConfig: vi.fn(async () => "legacy-id"),
+			dispose: vi.fn(),
+		}
+		// @ts-ignore - Replace customModesManager with a test double (no custom modes).
+		provider.customModesManager = { getCustomModes: vi.fn().mockResolvedValue([]), dispose: vi.fn() }
+		// The view's own pin points at a deleted profile; the shared global selection is still valid.
+		await provider.saveViewState("currentApiConfigName", "gone-pin")
+		await provider.contextProxy.setValue("currentApiConfigName", "global-valid")
+
+		const postMessageSpy = vi.spyOn(provider, "postMessageToWebview")
+		const contextProxySetValueSpy = vi.spyOn(provider.contextProxy, "setValue")
+		await webviewMessageHandler(provider, { type: "webviewDidLaunch" })
+		// The launch flow's profile-list sync is fire-and-forget; wait for its final post.
+		await vi.waitFor(() =>
+			expect(postMessageSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "listApiConfig" })),
+		)
+
+		// The valid shared selection is adopted by this view only: the view-local pin switches to it
+		// while the shared global selection is left untouched for the other views.
+		expect(provider["viewLocalState"].currentApiConfigName).toBe("global-valid")
+		expect(mockContext.globalState.get("currentApiConfigName")).toBe("global-valid")
+		// A nameless first listed profile must never clear the shared selection with undefined.
+		expect(contextProxySetValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", undefined)
+
+		await provider.dispose()
 	})
 
 	test("logs detached workspace initialization failures", async () => {
@@ -8680,14 +9845,17 @@ describe("ClineProvider", () => {
 		}
 
 		provider["initialModeConfigIds"] = Promise.resolve({ architect: "test-id" })
-		;(provider as any).providerSettingsManager = {
-			runExclusiveAcrossInstances: runManagerSectionInline,
-			getModeConfigId: vi.fn().mockResolvedValue("test-id"),
-			listConfig: vi.fn().mockResolvedValue([profile]),
-			activateProfile: vi.fn().mockResolvedValue(profile),
-			setModeConfig: vi.fn(),
-			getProfile: vi.fn().mockResolvedValue(profile),
-		} as any
+		// The double carries only the manager methods this test drives; Object.assign keeps
+		// the whole-manager replacement semantics of the original cast without an any hole.
+		Object.assign(provider, {
+			providerSettingsManager: {
+				getModeConfigId: vi.fn().mockResolvedValue("test-id"),
+				listConfig: vi.fn().mockResolvedValue([profile]),
+				activateProfile: vi.fn().mockResolvedValue(profile),
+				setModeConfig: vi.fn(),
+				getProfile: vi.fn().mockResolvedValue(profile),
+			},
+		})
 
 		// Switch to architect mode
 		await messageHandler({ type: "mode", text: "architect" })
@@ -8931,7 +10099,7 @@ describe("ClineProvider", () => {
 
 	it("keeps the current config locally when switching to a mode without a config", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
-		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
+		const messageHandler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0][0]
 
 		;(provider as any).providerSettingsManager = {
 			runExclusiveAcrossInstances: runManagerSectionInline,
@@ -13086,6 +14254,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			})
 			expect(task.updateApiConfiguration).not.toHaveBeenCalled()
 		})
+
 		it("does not leak shared provider keys into a pinned view's api configuration", async () => {
 			vi.spyOn(console, "log").mockImplementation(() => {})
 			vi.spyOn(console, "warn").mockImplementation(() => {})

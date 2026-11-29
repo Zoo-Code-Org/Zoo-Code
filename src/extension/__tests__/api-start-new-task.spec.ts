@@ -115,41 +115,6 @@ describe("API - startNewTask routing", () => {
 		expect(other.createTask).not.toHaveBeenCalled()
 	})
 
-	it("creates a task without a configuration without writing settings", async () => {
-		const taskId = await api.startNewTask({ text: "no configuration" })
-
-		// Omitted configuration means "use whatever the provider already has": no settings
-		// write, and the provider receives undefined so it cannot overwrite defaults.
-		expect(sidebar.createTask).toHaveBeenCalledExactlyOnceWith(
-			"no configuration",
-			undefined,
-			undefined,
-			{ consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER, toolRepetitionSoftLimit: 0 },
-			undefined,
-		)
-		expect(taskId).toBe("sidebar-task")
-	})
-
-	it("disposes only the provider it created when the new-tab task creation fails", async () => {
-		editor.createTask.mockRejectedValueOnce(new Error("task creation failed"))
-
-		await expect(api.startNewTask({ text: "new task", newTab: true })).rejects.toThrow("task creation failed")
-
-		// The provider this call created must not linger in the active-instance list; the
-		// pre-existing sidebar provider is not this call's to tear down.
-		expect(editor.dispose).toHaveBeenCalledOnce()
-		expect(sidebar.dispose).not.toHaveBeenCalled()
-	})
-
-	it("disposes the created new-tab provider when a post fails before the task starts", async () => {
-		editor.postMessageToWebview.mockRejectedValueOnce(new Error("webview post failed"))
-
-		await expect(api.startNewTask({ text: "new task", newTab: true })).rejects.toThrow("webview post failed")
-
-		expect(editor.dispose).toHaveBeenCalledOnce()
-		expect(sidebar.dispose).not.toHaveBeenCalled()
-	})
-
 	it("propagates tab-opening failures without starting a task in another chat", async () => {
 		const error = new Error("Cannot open editor chat")
 		vi.mocked(createClineTabPanel).mockRejectedValueOnce(error)

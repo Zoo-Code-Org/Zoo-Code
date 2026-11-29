@@ -47,6 +47,7 @@ import type { InstructionFailureCollector } from "../../prompts/sections/custom-
 import { asyncStreamFrom } from "../../../test-utils/stream"
 import { McpHub } from "../../../services/mcp/McpHub"
 import { McpServerManager } from "../../../services/mcp/McpServerManager"
+import { defaultModeSlug } from "../../../shared/modes"
 import { readFileTool } from "../../tools/ReadFileTool"
 import { attemptCompletionTool } from "../../tools/AttemptCompletionTool"
 import { writeToFileTool } from "../../tools/WriteToFileTool"
@@ -76,6 +77,9 @@ type TaskTestAccess = {
 	getFilesReadByRooSafely: (context: string) => Promise<string[] | undefined>
 	addToApiConversationHistory: (message: unknown, reasoning?: string) => Promise<void>
 	resetAssistantMessagePersistence: () => void
+	// Private on Task; the provider-owned mode write (ClineProvider.handleModeSwitch)
+	// sets it, and tests mirror that write through this helper.
+	_taskMode: string | undefined
 	buildCleanConversationHistory: (
 		messages: ApiMessage[],
 		requestModelInfo: ModelInfo,
@@ -5304,8 +5308,19 @@ describe("Cline", () => {
 			})
 
 			it("uses a mode selected through submitUserMessage in the next API request", async () => {
-				vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith({ mode: "ask" }))
-				vi.spyOn(mockProvider, "setMode").mockResolvedValue(undefined)
+				// The switch applies (the mock below writes _taskMode), so the success
+				// path must not log a not-applied warning.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				vi.spyOn(mockProvider, "getState").mockResolvedValue(
+					Object.assign({} as ProviderState, { mode: "ask", mcpEnabled: false }),
+				)
+				vi.spyOn(mockProvider, "handleModeSwitch").mockImplementation(async (mode, targetTask) => {
+					// Mirror ClineProvider.handleModeSwitch: after validation and persistence
+					// the provider owns the task's mode write.
+					if (targetTask) {
+						getTaskTestAccess(targetTask)._taskMode = mode
+					}
+				})
 				const task = new Task({
 					provider: mockProvider,
 					apiConfiguration: mockApiConfig,
@@ -5383,7 +5398,14 @@ describe("Cline", () => {
 				expect(settleSpy).toHaveBeenCalledOnce()
 				expect(responseOrder).toEqual(["delivered"])
 				// ...and the pending ask is still answered, so the submitted text is not lost.
-				expect(handleResponseSpy).toHaveBeenCalledWith("messageResponse", "still delivered", [])
+				// A submitUserMessage call with no segments argument is delivered as one generated
+				// segment, which is the shape main's #2421 established for this call site.
+				expect(handleResponseSpy).toHaveBeenCalledWith(
+					"messageResponse",
+					"still delivered",
+					[],
+					[{ text: "still delivered", source: "generated" }],
+				)
 				consoleErrorSpy.mockRestore()
 			})
 
@@ -5406,7 +5428,12 @@ describe("Cline", () => {
 				await task.submitUserMessage("delivered in old mode", undefined, "architect")
 
 				// The message is still delivered in the previous mode...
-				expect(handleResponseSpy).toHaveBeenCalledWith("messageResponse", "delivered in old mode", [])
+				expect(handleResponseSpy).toHaveBeenCalledWith(
+					"messageResponse",
+					"delivered in old mode",
+					[],
+					[{ text: "delivered in old mode", source: "generated" }],
+				)
 				// ...and the dropped selection leaves a trace.
 				expect(warnSpy).toHaveBeenCalledWith(
 					`[Task#submitUserMessage] Mode switch to architect was not applied (taskId=${task.taskId})`,

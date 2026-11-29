@@ -4,6 +4,7 @@ import * as path from "path"
 import * as os from "os"
 
 import * as vscode from "vscode"
+import deepEqual from "fast-deep-equal"
 import pWaitFor from "p-wait-for"
 
 import {
@@ -15,8 +16,8 @@ import {
 	type ProviderSettings,
 	type ProviderSettingsEntry,
 	type TaskEvent,
-	type TaskStartResponse,
 	type TaskLike,
+	type TaskStartResponse,
 	type CreateTaskOptions,
 	type TaskApiConversationHistorySequence,
 	type WebviewThemeFixture,
@@ -25,7 +26,6 @@ import {
 	isGlobalStateKey,
 	isSecretStateKey,
 	isSensitiveProviderConfigKey,
-	isGlobalStateKey,
 	globalSettingsSchema,
 	PROVIDER_SETTINGS_KEYS,
 	IpcOrigin,
@@ -34,20 +34,22 @@ import {
 	TASK_START_FAILURE_ERROR_MESSAGE,
 	type MentionSegment,
 } from "@roo-code/types"
-
 import { IpcServer } from "@roo-code/ipc"
 import { userSegments } from "../shared/mentionSegments"
 
 import { Package } from "../shared/package"
-import type { Mode } from "../shared/modes"
-import type { ClineProvider } from "../core/webview/ClineProvider"
+import { getAllModes, type Mode } from "../shared/modes"
+import { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
+import type { Task } from "../core/task/Task"
+import { isNonPortableSettingsKey } from "../core/config/ContextProxy"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
 import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace"
 import { Terminal } from "../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../integrations/terminal/TerminalRegistry"
+import { createClineTabPanel } from "../activate/registerCommands"
 import { getCommands } from "../services/command/commands"
 
 type TaskAskController = {
@@ -64,6 +66,7 @@ type RegisteredTask = {
 export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooCodeTestOnlyApi {
 	private readonly outputChannel: vscode.OutputChannel
 	private readonly sidebarProvider: ClineProvider
+	private readonly context: vscode.ExtensionContext
 	private readonly ipc?: IpcServer
 	private readonly tasksById = new Map<string, RegisteredTask>()
 
@@ -83,6 +86,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 
 		this.outputChannel = outputChannel
 		this.sidebarProvider = provider
+		this.context = provider.context
 
 		if (enableLogging) {
 			this.log = (...args: unknown[]) => {
@@ -125,7 +129,15 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 						const { requestId } = command.data
 
 						if (requestId === undefined) {
-							await this.startNewTask(command.data, { focusSidebar: false })
+							// IpcServer does not await async listeners: an uncaught rejection
+							// here would surface as an unhandled rejection in the extension host.
+							try {
+								await this.startNewTask(command.data, { focusSidebar: false })
+							} catch (error) {
+								this.log(
+									`[API] StartNewTask failed: ${error instanceof Error ? error.message : String(error)}`,
+								)
+							}
 							break
 						}
 
@@ -240,18 +252,17 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			text,
 			images,
 			newTab,
+			preserveOpenTabs,
 		}: {
-			configuration: RooCodeSettings
+			configuration?: RooCodeSettings
 			text?: string
 			images?: string[]
 			newTab?: boolean
+			preserveOpenTabs?: boolean
 		},
 		startOptions?: { focusSidebar?: boolean },
 	) {
 		let provider: ClineProvider
-		// A provider created for this call and never handed a task must not outlive the
-		// failed call in the active-instance list.
-		let createdInNewTab = false
 
 		if (newTab) {
 			if (!preserveOpenTabs) {
@@ -259,8 +270,12 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 				await vscode.commands.executeCommand("workbench.action.closeAllEditors")
 			}
 
-			provider = await this.providerFactory.createInNewTab()
-			createdInNewTab = true
+			// A fresh tab: reusing the tracked tab would evict the task it is already serving.
+			provider = await createClineTabPanel({
+				context: this.context,
+				outputChannel: this.outputChannel,
+				webviewFocusTracker: this.sidebarProvider.webviewFocusTracker,
+			})
 			this.registerListeners(provider)
 		} else {
 			// IPC callers omit focus: executeCommand cannot be cancelled and a
@@ -272,79 +287,36 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			provider = this.sidebarProvider
 		}
 
+		// A new task must not consume shared default mode/profile state before the view's
+		// stable state id is registered and its persisted view state loaded: webviewDidLaunch
+		// may not have arrived yet. Bound the wait so a view that never launches cannot
+		// hang task creation; if the bound expires, fail task creation rather than start
+		// the task against stale shared defaults.
+		let readinessTimer: ReturnType<typeof setTimeout> | undefined
 		try {
-			// A new task must not consume shared default mode/profile state before the view's
-			// stable state id is registered and its persisted view state loaded: webviewDidLaunch
-			// may not have arrived yet. Bound the wait so a view that never launches cannot
-			// hang task creation.
-			//
-			// Skip the wait when there is nothing to wait for: a sidebar provider that never
-			// resolved a view cannot launch a webview (the headless API path), so waiting would
-			// only burn the full bound before the existing shared-state fallback runs. A new
-			// tab always creates a view.
-			// A launch message (`viewLaunched`) proves a webview exists even when the provider's
-			// view reference was cleared, so it keeps the barrier too.
-			if (newTab || provider.hasResolvedView || provider.viewLaunched) {
-				// Reaching this block means a webview exists or is being created, so the bound is
-				// a real failure condition: reject task creation instead of falling back to the
-				// shared state, which would start the task against defaults the view never loaded.
-				let readinessTimer: ReturnType<typeof setTimeout> | undefined
-				await Promise.race([
-					provider.viewStateReadiness,
-					new Promise<never>((_, reject) => {
-						readinessTimer = setTimeout(
-							() => reject(new Error("Timed out waiting for the view state to become ready")),
-							3000,
-						)
-					}),
-				]).finally(() => {
-					clearTimeout(readinessTimer)
-				})
-			}
-
-			// Disposal resolves viewStateReadiness to release waiters: a provider torn down while
-			// the wait was pending must fail task creation rather than create a task against the
-			// disposed view (its posts and task registration would be orphaned).
-			if (provider.isDisposed) {
-				throw new Error("The provider was disposed while waiting for the view state to become ready")
-			}
-			await provider.evictCurrentTask()
-			await provider.postStateToWebview()
-			await provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-			await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", text, images })
-
-			// API-driven tasks never stop to ask the user, so the hard stop is
-			// effectively unlimited. The soft repetition tier is disabled too:
-			// without a reachable hard stop it would reject every identical call
-			// with no escalation.
-			const options: CreateTaskOptions = {
-				consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER,
-				toolRepetitionSoftLimit: 0,
-			}
-
-			const task = await provider.createTask(text, images, undefined, options, configuration)
-
-			if (!task) {
-				throw new Error("Failed to create task due to policy restrictions")
-			}
-
-			return task.taskId
-		} catch (error) {
-			if (createdInNewTab && !provider.isDisposed) {
-				// Only the provider this call created is ours to tear down: the sidebar provider
-				// and any task attached to it are left untouched. Disposal also untracks the
-				// instance, so an aborted open-in-editor call cannot leave a ghost tab behind.
-				try {
-					await provider.dispose()
-				} catch (disposeError) {
-					this.log(
-						`[API#startNewTask] failed to dispose the aborted new-tab provider: ${
-							disposeError instanceof Error ? disposeError.message : String(disposeError)
-						}`,
+			await Promise.race([
+				provider.viewStateReadiness,
+				new Promise<never>((_, reject) => {
+					readinessTimer = setTimeout(
+						() => reject(new Error("Timed out waiting for the view state to become ready")),
+						3000,
 					)
-				}
+				}),
+			]).finally(() => {
+				clearTimeout(readinessTimer)
+			})
+		} catch (error) {
+			if (
+				provider.viewLaunched ||
+				!(error instanceof Error) ||
+				error.message !== "Timed out waiting for the view state to become ready"
+			) {
+				throw error
 			}
-			throw error
+			// Headless API callers create tasks without ever launching a webview: the
+			// readiness bound expiring keeps the pre-existing shared-state fallback.
+			// A launched view whose readiness failed is a real failure and rethrows.
+			this.log("[API#startNewTask] webview not launched; continuing in headless mode")
 		}
 		// Disposal resolves viewStateReadiness to release waiters: a provider torn down while
 		// the wait was pending must fail task creation rather than create a task against the
@@ -942,56 +914,507 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 
 	/**
 	 * Stores the settings, then the API profile and the mode profiles. The settings are written with
-	 * `ContextProxy.setValues`, which is not a transaction (see there): if a setting cannot be stored, this rejects
-	 * with a `SettingsWriteError` that lists the keys that were stored and the keys that were not (the cache of the
-	 * failed keys has been read back from storage), the stored settings stay, and nothing after the settings is
-	 * written. Invalid values of the display settings are dropped and logged first.
+	 * `ContextProxy.setValues`, which is not a transaction (see there): if a setting cannot be stored,
+	 * this rejects with a `SettingsWriteError` that lists the keys that were stored and the keys that
+	 * were not (the cache of the failed keys has been read back from storage), the stored settings
+	 * stay, and nothing after the settings is written. Invalid values of the display settings are
+	 * dropped and logged first.
+	 *
+	 * The profile writes that follow the settings are wrapped by this unit. The existence check, the
+	 * prior-record read and the save run inside the manager cross-instance critical section, while the
+	 * prior mode-mapping read runs just before that section so a failed read aborts the call with
+	 * nothing mutated, and the
+	 * compensation runs in its own section after re-reading the record, so a record another view
+	 * created is never deleted by this call rollback and a record another view rewrote is never restored
+	 * over: each branch re-reads the layer it writes and acts only while the stored value still equals
+	 * the one this call wrote (compare-and-set, step 1 of issue 2488), and a re-read that fails leaves
+	 * that key exactly as it stands. On failure the call restores the prior record,
+	 * the prior shared settings, the prior shared mode and profile pin, and the prior mapping of every
+	 * mode the payload touched, then replays only the settings keys this call itself wrote, taken from
+	 * the snapshot it captured; the replay is best effort - a restore that itself fails is logged
+	 * with the failing key and swallowed, so a rollback can leave some keys restored and others
+	 * not - and the original error is rethrown.
 	 */
 	public async setConfiguration(allValues: RooCodeSettings) {
 		const values = withoutInvalidDisplaySettings(allValues, (key) =>
 			this.sidebarProvider.log(`[setConfiguration] Ignored an invalid value for ${key}`),
 		)
-		await this.sidebarProvider.contextProxy.setValues(values)
-		await this.sidebarProvider.providerSettingsManager.saveConfig(values.currentApiConfigName || "default", values)
+		// Derive the saved profile name once so the sibling refresh and the save
+		// agree on the empty-string fallback.
+		const savedProfileName = values.currentApiConfigName || "default"
+		const manager = this.sidebarProvider.providerSettingsManager
+		// The payload may carry machine-local state this call does not own (the host-owned viewStates
+		// map above all): the forward write and the rollback below both filter it out, using the same
+		// list the export schema and the import path consult (NON_PORTABLE_SETTINGS_KEYS).
+		const forwardValues: RooCodeSettings = Object.fromEntries(
+			Object.entries(values).filter(([key]) => !isNonPortableSettingsKey(key)),
+		)
+		// The getter map carries viewStates: a snapshot of every view selection as of now. The rollback
+		// below replays the snapshot through setValues, which would pin every other view back to where
+		// this call found them, so the host-owned key is dropped here as well.
+		const snapshotValues: RooCodeSettings = Object.fromEntries(
+			Object.entries(this.getConfiguration()).filter(([key]) => !isNonPortableSettingsKey(key)),
+		)
+		const previousSharedSettings = this.sidebarProvider.contextProxy.getProviderSettings()
+		// getConfiguration() folds this view overlay into the merged copy, so its mode and profile pin
+		// are this view values rather than the shared ones. Snapshot the shared pair here: the rollback
+		// below replays the merged copy through setValues, which writes both keys to shared global
+		// state, and without this snapshot a failed call would leave every other unpinned view on this
+		// view mode and profile.
+		const previousSharedMode = this.sidebarProvider.contextProxy.getValue("mode")
+		const previousSharedProfileName = this.sidebarProvider.contextProxy.getValue("currentApiConfigName")
+		// Capture the prior mapping of every mode this payload touches, so a partial mode fan-out rolls
+		// back completely - including mappings this call creates for the first time (an undefined prior
+		// id restores the no-mapping semantics getModeConfigId reports) - and so that this read joins the
+		// fail-closed reads below: a rejection here aborts the call before the profile record is created
+		// or overwritten, which is the state the compensation cannot reconstruct. Held outside the
+		// critical section on purpose - it lengthens no cross-instance hold, and the mode writes it
+		// guards happen after the section anyway.
+		const previousModeConfigs: Array<[Mode, string | undefined]> = []
+		// The provider-level write below lands in the provider's window-local map as well,
+		// and that map out-ranks the shared mapping in getModeConfigId: snapshot it per mode
+		// (undefined = the window had no entry) so compensation can put both layers back
+		// instead of rewinding the local entry to a shared-store value it never held.
+		const previousLocalModeConfigs = new Map<string, string | undefined>()
 		if (values.modeApiConfigs) {
-			await Promise.all(
-				Object.entries(values.modeApiConfigs).map(([mode, configId]) =>
-					this.sidebarProvider.setModeConfig(mode as Mode, configId),
-				),
-			)
+			for (const mode of Object.keys(values.modeApiConfigs)) {
+				previousModeConfigs.push([mode as Mode, await manager.getModeConfigId(mode as Mode)])
+				previousLocalModeConfigs.set(mode, this.sidebarProvider.getLocalModeConfigId(mode as Mode))
+			}
 		}
-	}
 
-	/**
-	 * Surfaces a configuration write failure together with any compensation step that also
-	 * failed: the caller must know the durable state is partially applied, so the original
-	 * write error becomes the cause and the failed restores are named on the error.
-	 */
-	private failWithCompensation(error: unknown, restoreFailures: string[]): never {
-		if (restoreFailures.length === 0) {
+		// The existence check, the prior-record read and the save run as one critical section of the
+		// manager cross-instance lock - the same lock the profile rename, the persist path and the
+		// handler deletions already join. Left unserialised the sequence is: we read the name as absent,
+		// another view creates it through a locked writer, one of our own writes fails, and our rollback
+		// deletes that view record together with its secrets. Nothing inside this section joins the
+		// queue again: hasConfig, getProfile and saveConfig take only the per-instance lock, which is
+		// the inner one, so the section cannot deadlock against itself.
+		// Existence comes from the store rather than the cached profile list: a stale list could hide an
+		// existing record and let rollback delete it. A failed existence read is treated as "may exist"
+		// so rollback never deletes blindly, and the prior-record read still fails closed before
+		// anything is mutated.
+		const { recordExisted, previousRecord, savedId, writtenSettings } = await manager.runExclusiveAcrossInstances(
+			async () => {
+				let existed: boolean
+				try {
+					existed = await manager.hasConfig(savedProfileName)
+				} catch {
+					existed = true
+				}
+				const priorRecord = existed ? await manager.getProfile({ name: savedProfileName }) : undefined
+				// saveConfig validates before storing, so a rejected save leaves every domain
+				// untouched and the call fails with nothing to roll back. The record takes the same
+				// filtered payload as the shared write: a caller may hand this call a stale viewStates
+				// snapshot (a map of every other view's selection), and storing it in a profile record
+				// would pin those views to the snapshot the moment the record is re-applied.
+				const id = await manager.saveConfig(savedProfileName, forwardValues)
+				// Ownership base for both compensation branches: the value this call wrote, read back from
+				// the layer it wrote while this section still holds it. The prior record is the value a restore
+				// writes, not the value that says whether this call still owns the name - our own save is what
+				// moved it - and saveConfig normalises the payload (a legacy downgrade plus a schema parse),
+				// so comparing the compensation re-read against the caller object would compare two different
+				// shapes and report a competing write that never happened. A failed read-back leaves ownership
+				// unconfirmed, and an unconfirmed key is neither restored nor deleted.
+				let writtenSettings: ProviderSettings | undefined
+				try {
+					const {
+						name: _writtenName,
+						id: _writtenId,
+						...writtenRecord
+					} = await manager.getProfile({ name: savedProfileName })
+					writtenSettings = writtenRecord
+				} catch {
+					writtenSettings = undefined
+				}
+				return { recordExisted: existed, previousRecord: priorRecord, savedId: id, writtenSettings }
+			},
+		)
+		try {
+			await this.sidebarProvider.setValues(
+				// Only the keys this call owns travel forward; see the filter comment above.
+				forwardValues,
+				{ savedProfileName },
+			)
+			if (values.modeApiConfigs) {
+				await Promise.all(
+					Object.entries(values.modeApiConfigs).map(([mode, configId]) =>
+						this.sidebarProvider.setModeConfig(mode as Mode, configId),
+					),
+				)
+			}
+		} catch (error) {
+			// The save landed: roll back every domain this mutation touched - the
+			// profile record, the sibling overlays pinned to it, the complete
+			// settings round trip (global values, view-local state, and sibling
+			// overlays), the shared provider settings, and the mode mappings.
+			// Each restore is independent and logged; the original failure is
+			// what the caller sees.
+			let previousSettings: ProviderSettings | undefined
+			if (previousRecord) {
+				const { name: _previousName, id: _previousId, ...rest } = previousRecord
+				previousSettings = rest
+			}
+			// Compare-and-set restore (rule R3 of issue 2488, step 1). Both branches re-read the layer they
+			// are about to write and act only while the stored value still equals the value this call wrote,
+			// read back from that same layer in the section above. The comparison is the one the manager
+			// itself uses to decide whether a profile changed - deepEqual from fast-deep-equal over records,
+			// plain equality over ids - rather than a hand-rolled one. When the value moved under us the key is skipped, every other compensation
+			// still runs, and the skip is logged with the profile name. A re-read that fails is
+			// unconfirmed: the key keeps whatever it holds and nothing is written over it, neither the
+			// prior record nor a delete. Value equality cannot separate two writes of the same value (rule
+			// R5): a second view that rewrote this profile with an identical value has its write cleared
+			// here, which is harmless because the surviving value is the value this call would have
+			// restored anyway; record-level write revision - step 2 of the same issue - is what tells the
+			// two writes apart.
+			let survivingRecordSettings: ProviderSettings | undefined
+			let recordStateConfirmed = true
+			// Both branches read through this helper so a failed read is reported once, with the key it
+			// concerns, instead of throwing out of the section and losing the compare.
+			const readSurvivingRecord = async (onFailure: (error: unknown) => void) => {
+				try {
+					const { name: _readName, ...surviving } = await manager.getProfile({ name: savedProfileName })
+					return surviving
+				} catch (readError) {
+					onFailure(readError)
+					return undefined
+				}
+			}
+			// A compensation write that fails does not report what it left behind: the restore save may have
+			// rejected before storing anything, and a delete may have rejected with the record still in the
+			// store. Inferring the outcome from the read taken before the write - or from the value the write
+			// meant to store - is the blind write the compare-and-set above exists to prevent, one step further
+			// on: it would replay the prior record, or an empty overlay, to every sibling pinned to a profile
+			// the store has not changed, or no longer holds. So the record is read again and the outcome
+			// follows what the store holds now: its settings while it survives, an empty overlay when it is
+			// confirmed gone, and nothing at all when this confirmation cannot read it either (rule R3 of the
+			// write-ownership issue: an unconfirmed record gets no write, neither a restore nor a refresh of
+			// the overlays pinned to it). The write is already logged; this only decides what follows it.
+			const confirmRecordOutcomeAfterFailedCompensation = async (failure: unknown): Promise<void> => {
+				let exists: boolean
+				try {
+					exists = await manager.hasConfig(savedProfileName)
+				} catch (probeError) {
+					recordStateConfirmed = false
+					this.log(
+						"[setConfiguration] left the overlays pinned to '" +
+							savedProfileName +
+							"' alone: the compensation write failed and the record existence could not be confirmed (" +
+							(probeError instanceof Error ? probeError.message : String(probeError)) +
+							").",
+					)
+					return
+				}
+				if (!exists) {
+					survivingRecordSettings = {}
+					this.log(
+						"[setConfiguration] confirmed the profile record '" +
+							savedProfileName +
+							"' is gone after the failed compensation write, so the overlays pinned to it are refreshed from an empty profile (" +
+							(failure instanceof Error ? failure.message : String(failure)) +
+							").",
+					)
+					return
+				}
+				const reread = await readSurvivingRecord((readError) => {
+					recordStateConfirmed = false
+					this.log(
+						"[setConfiguration] left the overlays pinned to '" +
+							savedProfileName +
+							"' alone: the compensation write failed and the record could not be read afterwards (" +
+							(readError instanceof Error ? readError.message : String(readError)) +
+							").",
+					)
+				})
+				if (!reread) {
+					return
+				}
+				const { id: _confirmedId, ...confirmedSettings } = reread
+				survivingRecordSettings = confirmedSettings
+				this.log(
+					"[setConfiguration] confirmed the profile record '" +
+						savedProfileName +
+						"' after the failed compensation write: the overlays pinned to it are refreshed from what the store holds now, not from the value the failed write meant to store (" +
+						(failure instanceof Error ? failure.message : String(failure)) +
+						").",
+				)
+			}
+			try {
+				await manager.runExclusiveAcrossInstances(async () => {
+					if (recordExisted && previousSettings) {
+						const surviving = await readSurvivingRecord((readError) => {
+							recordStateConfirmed = false
+							this.log(
+								"[setConfiguration] left the profile record '" +
+									savedProfileName +
+									"' unrestored: its current value could not be read, so this call does not " +
+									"write over it (" +
+									(readError instanceof Error ? readError.message : String(readError)) +
+									").",
+							)
+						})
+						if (!surviving) {
+							return
+						}
+						const { id: _survivingId, ...survivingSettings } = surviving
+						// The base is the record this call saved, not the record it found: our own save is what moved
+						// the value, so any other value in the store belongs to a writer this call does not own.
+						if (writtenSettings === undefined || !deepEqual(survivingSettings, writtenSettings)) {
+							if (writtenSettings === undefined) {
+								recordStateConfirmed = false
+							} else {
+								survivingRecordSettings = survivingSettings
+							}
+							this.log(
+								"[setConfiguration] skipped restoring the profile record '" +
+									savedProfileName +
+									"': " +
+									(writtenSettings === undefined
+										? "the value this call wrote could not be read back, so the restore is unconfirmed"
+										: "another view rewrote it under this call (id '" +
+											surviving.id +
+											"', this call wrote '" +
+											savedId +
+											"')") +
+									", so the surviving value is kept.",
+							)
+							return
+						}
+						await manager.saveConfig(savedProfileName, previousSettings)
+						return
+					}
+					// This call created the name. A locked writer may have replaced the record between the
+					// section above and this one, so re-read before deleting: only the record our own save
+					// wrote is ours to remove, and the id that save returned identifies it.
+					if (!(await manager.hasConfig(savedProfileName))) {
+						return
+					}
+					const surviving = await readSurvivingRecord((readError) => {
+						recordStateConfirmed = false
+						this.log(
+							"[setConfiguration] left the profile record '" +
+								savedProfileName +
+								"' undeleted: its current value could not be read, so this call does not delete " +
+								"blind (" +
+								(readError instanceof Error ? readError.message : String(readError)) +
+								").",
+						)
+					})
+					if (!surviving) {
+						return
+					}
+					if (surviving.id !== savedId) {
+						const { id: _keptId, ...keptSettings } = surviving
+						survivingRecordSettings = keptSettings
+						this.log(
+							`[setConfiguration] kept the profile record '${savedProfileName}': another view wrote ` +
+								`it (id '${surviving.id}', this call wrote '${savedId}').`,
+						)
+						return
+					}
+					// A view that saves the same profile keeps its id - saveConfig preserves it - so the id
+					// alone does not prove this call still owns the record. Compare what the store holds
+					// against the values our own save wrote, read back from the store above.
+					const { id: _ownId, ...ownSettings } = surviving
+					if (writtenSettings === undefined || !deepEqual(ownSettings, writtenSettings)) {
+						if (writtenSettings === undefined) {
+							recordStateConfirmed = false
+						} else {
+							survivingRecordSettings = ownSettings
+						}
+						this.log(
+							"[setConfiguration] skipped deleting the profile record '" +
+								savedProfileName +
+								"': " +
+								(writtenSettings === undefined
+									? "the value this call wrote could not be read back, so the delete is " +
+										"unconfirmed"
+									: "another view rewrote it under this call with the same id '" + savedId + "'") +
+								", so the surviving value is kept.",
+						)
+						return
+					}
+					await manager.deleteConfig(savedProfileName)
+				})
+			} catch (restoreError) {
+				this.log(
+					`[setConfiguration] failed to restore the profile record '${savedProfileName}': ` +
+						(restoreError instanceof Error ? restoreError.message : String(restoreError)),
+				)
+				// The outcome of that write is unknown, not the prior record and not an absent profile. Confirm it
+				// from the store before the overlay replay below decides what to send the siblings pinned to this
+				// profile; a confirmation that itself cannot read leaves the replay skipped.
+				if (recordStateConfirmed) {
+					await confirmRecordOutcomeAfterFailedCompensation(restoreError)
+				}
+			}
+			// A rollback may restore only what this call wrote, taken from the snapshot it captured.
+			// Every key this call wrote is replayed, including one the snapshot did not hold: replaying
+			// only the keys the snapshot held left such a key holding what this call wrote, a profile pin
+			// to the record the compensation had just deleted being the clearest case. Anything the
+			// snapshot holds that this call did not write belongs to a writer that has moved on since
+			// then, so replaying it would roll another view change back into this one. That subsumes the
+			// host-owned viewStates map and the pass-through taskHistory key: neither is replayed unless
+			// this call own payload carried it.
+			const writtenKeys = Object.keys(forwardValues)
+			const replayValues = Object.fromEntries(
+				writtenKeys.map((key) => [key, snapshotValues[key as keyof RooCodeSettings]]),
+			) as RooCodeSettings
+			// Which profile the views return to is read from the snapshot, not from the replay
+			// filter: a payload that never wrote currentApiConfigName leaves the pin out of the
+			// replay, and defaulting it here would refresh the overlays pinned to "default" with
+			// this profile settings and skip the credential replay for the profile that was
+			// actually active. When the payload did write the pin the two readings are the same
+			// value, because the replay holds the snapshot value for every key it carries.
+			const previousProfileName = snapshotValues.currentApiConfigName || "default"
+			// The configuration restore drives a sibling refresh of its own: production setValues refreshes the
+			// overlays pinned to the profile the payload names from the provider keys the replay carries, and a
+			// rollback replay often carries only a key whose snapshot value is undefined, which filters down to an
+			// empty object - enough to strip the credentials a sibling already holds. That refresh is safe only
+			// because the record replay below follows it with the record real settings. When the record outcome is
+			// unconfirmed nothing follows it, so the restore must not refresh: omitting the saved profile name
+			// pins those siblings to the overlay they already hold instead of overwriting it with an empty one.
+			try {
+				await this.sidebarProvider.setValues(
+					replayValues,
+					recordStateConfirmed ? { savedProfileName: previousProfileName } : undefined,
+				)
+			} catch (restoreError) {
+				this.log(
+					"[setConfiguration] failed to restore the previous configuration values: " +
+						(restoreError instanceof Error ? restoreError.message : String(restoreError)),
+				)
+			}
+			// The merged replay above wrote this view's mode and pin into shared state, which
+			// belongs to every unpinned view: put the shared pair back from the pre-write snapshot.
+			// This touches the shared store only - this view's own overlay keeps the same pair the
+			// replay just wrote there, so nothing about this view changes.
+			try {
+				await this.sidebarProvider.contextProxy.setValues({
+					mode: previousSharedMode,
+					currentApiConfigName: previousSharedProfileName,
+				})
+			} catch (restoreError) {
+				this.log(
+					"[setConfiguration] failed to restore the shared mode and profile pin: " +
+						(restoreError instanceof Error ? restoreError.message : String(restoreError)),
+				)
+			}
+			// Replay the restored record to the sibling overlays pinned to the
+			// saved profile AFTER the configuration restore: when the saved profile
+			// is also the active profile, the restore above refreshes the same
+			// siblings with non-secret values, and this replay must be the last
+			// refresh so the overlays end on the restored record's settings. An
+			// absent prior profile restores an empty overlay.
+			//
+			// What counts as the record's settings now follows the ownership decision above rather than
+			// the pre-write snapshot alone: when another view owns the surviving record this call has no
+			// claim on it, and replaying this call view of the profile would overwrite the newer record -
+			// for a profile this call created, that view is an empty overlay, which strips the newer
+			// record credentials from every sibling pinned to it. So the replay carries the values the
+			// store holds now when ownership moved, the prior record when this call still owns the
+			// rollback, and an empty overlay when the record is gone. When the re-read failed nothing is
+			// replayed at all, and the configuration restore above is told not to refresh them either, so they keep
+			// what they hold - the same rule the record compensation follows for an unconfirmed read.
+			const overlaySettingsForSavedProfile: ProviderSettings | undefined = recordStateConfirmed
+				? (survivingRecordSettings ?? previousSettings ?? {})
+				: undefined
+			if (overlaySettingsForSavedProfile) {
+				try {
+					await this.sidebarProvider.refreshViewLocalStateForUpdatedProfile(
+						savedProfileName,
+						overlaySettingsForSavedProfile,
+					)
+				} catch (restoreError) {
+					this.log(
+						"[setConfiguration] failed to refresh the overlays pinned to '" +
+							savedProfileName +
+							"': " +
+							(restoreError instanceof Error ? restoreError.message : String(restoreError)),
+					)
+				}
+			} else {
+				this.log(
+					"[setConfiguration] skipped refreshing the overlays pinned to '" +
+						savedProfileName +
+						"': the record compensation could not read its current value, so this call left " +
+						"those overlays as they are.",
+				)
+			}
+			// When the mutation switched profiles, the configuration restore above
+			// refreshed siblings pinned to the previous profile from non-secret
+			// values; replay that profile's complete stored record so those
+			// overlays keep their credentials. A previous profile that cannot be
+			// read keeps the restore's non-secret refresh.
+			if (previousProfileName !== savedProfileName) {
+				try {
+					const previousProfileRecord = await manager.getProfile({ name: previousProfileName })
+					const { name: _ppName, id: _ppId, ...previousProfileSettings } = previousProfileRecord
+					await this.sidebarProvider.refreshViewLocalStateForUpdatedProfile(
+						previousProfileName,
+						previousProfileSettings,
+					)
+				} catch (restoreError) {
+					this.log(
+						"[setConfiguration] failed to refresh the overlays pinned to '" +
+							previousProfileName +
+							"': " +
+							(restoreError instanceof Error ? restoreError.message : String(restoreError)),
+					)
+				}
+			}
+			try {
+				await this.sidebarProvider.contextProxy.setProviderSettings(previousSharedSettings)
+			} catch (restoreError) {
+				this.log(
+					"[setConfiguration] failed to restore the shared provider settings: " +
+						(restoreError instanceof Error ? restoreError.message : String(restoreError)),
+				)
+			}
+			try {
+				// The forward fan-out went through the provider wrapper, which records the id in this
+				// window local mode mapping next to the store write, so the rollback restores both
+				// layers, each from its own snapshot: the store from previousModeConfigs (read off the
+				// manager) and this window entry from previousLocalModeConfigs (read off the local map).
+				// The two differ whenever this window chose a profile the shared store did not hold, and
+				// rewinding the local entry to the store value would leave the mode resolving through an
+				// id this window never picked. A defined prior mapping travels through the wrapper for
+				// that reason; an absent prior mapping keeps the manager write, the only one that accepts
+				// an undefined clear. The local layer is restored in both shapes, including dropping the
+				// entry a failed write created for a mode this window had not mapped.
+				await Promise.all(
+					previousModeConfigs.map(async ([mode, configId]) => {
+						if (configId === undefined) {
+							await manager.setModeConfig(mode, undefined)
+						} else {
+							await this.sidebarProvider.setModeConfig(mode, configId)
+						}
+						this.sidebarProvider.restoreLocalModeConfig(mode, previousLocalModeConfigs.get(mode))
+					}),
+				)
+			} catch (restoreError) {
+				this.log(
+					"[setConfiguration] failed to restore the mode API config mappings: " +
+						(restoreError instanceof Error ? restoreError.message : String(restoreError)),
+				)
+			}
 			throw error
 		}
-		const compensationError = new Error(
-			`Configuration write failed and ${restoreFailures.length} compensation step(s) also failed: ${restoreFailures.join("; ")}`,
-			{ cause: error },
-		) as Error & { restoreFailures?: string[] }
-		compensationError.restoreFailures = restoreFailures
-		throw compensationError
+		await this.sidebarProvider.postStateToWebview()
 	}
 
 	public getGlobalState<K extends keyof GlobalState>(key: K): GlobalState[K] {
 		this.assertTestOnlyApi("getGlobalState")
-		// The generic only constrains typed callers; a crafted runtime key can be
-		// any string. Refuse keys outside the settings schema before storage sees
-		// them, so the test-only API cannot read arbitrary global state.
-		if (!isGlobalStateKey(key)) {
-			throw new Error(`getGlobalState received a key outside the settings schema: ${String(key)}`)
-		}
-		// The global-state union still contains credential-bearing keys (API keys,
-		// headers, OAuth paths) that are not part of the secret-state union; refuse
-		// them before storage access so the test-only API cannot read credentials.
+		// The generic only constrains typed callers; a crafted runtime key can be any
+		// string. Credential-bearing keys are refused first: they may not even be part
+		// of the current settings schema, and the test-only API must never read them.
 		if (isSecretStateKey(String(key)) || isSensitiveProviderConfigKey(String(key))) {
 			throw new Error(`getGlobalState received a credential-bearing key: ${String(key)}`)
+		}
+		// Refuse keys outside the settings schema before storage sees them, so the
+		// test-only API cannot read arbitrary global state.
+		if (!isGlobalStateKey(key)) {
+			throw new Error(`getGlobalState received a key outside the settings schema: ${String(key)}`)
 		}
 		// Task history carries user PII (task texts): out of bounds for this surface
 		// even though it is a plain GlobalState key.
@@ -1005,13 +1428,13 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 		this.assertTestOnlyApi("setGlobalState")
 		// Same runtime boundary as getGlobalState: an unvalidated key must not be
 		// persisted into global state.
-		if (!isGlobalStateKey(key)) {
-			throw new Error(`setGlobalState received a key outside the settings schema: ${String(key)}`)
+		if (isSecretStateKey(String(key)) || isSensitiveProviderConfigKey(String(key))) {
+			throw new Error(`setGlobalState received a credential-bearing key: ${String(key)}`)
 		}
 		// Same credential boundary as getGlobalState: a crafted runtime key must not
 		// be able to persist secrets through the test-only surface.
-		if (isSecretStateKey(String(key)) || isSensitiveProviderConfigKey(String(key))) {
-			throw new Error(`setGlobalState received a credential-bearing key: ${String(key)}`)
+		if (!isGlobalStateKey(key)) {
+			throw new Error(`setGlobalState received a key outside the settings schema: ${String(key)}`)
 		}
 		// Task history carries user PII (task texts): out of bounds for this surface
 		// even though it is a plain GlobalState key.
@@ -1040,6 +1463,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 		// out of durable global state.
 		await this.context.globalState.update(key, parsedValue.data as GlobalState[K])
 	}
+
 	public setTerminalProfile(name: string | undefined): void {
 		const previousProfile = Terminal.getTerminalProfile()
 		Terminal.setTerminalProfile(name)

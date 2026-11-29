@@ -1,12 +1,21 @@
 import { describe, expect, it, vi } from "vitest"
 import type * as vscode from "vscode"
 
+import { providerIdentifiers } from "@roo-code/types"
 import type { RooCodeSettings } from "@roo-code/types"
 
 import { API } from "../api"
 import { ClineProvider } from "../../core/webview/ClineProvider"
 import type { Mode } from "../../shared/modes"
 import { makeClineProviderFactory } from "../../test-utils/provider"
+
+// The merged API constructor requires a ClineProviderFactory; this spec never
+// triggers tab creation, so the factory must not be called. Cast structurally:
+// the class type carries private members.
+const makeUnusedTabFactory = () =>
+	({
+		createInNewTab: vi.fn().mockRejectedValue(new Error("Unexpected editor-tab creation in this test")),
+	}) as unknown as ConstructorParameters<typeof API>[2]
 
 vi.mock("@roo-code/ipc", () => ({
 	IpcServer: class {},
@@ -68,88 +77,6 @@ const makeSharedStoreManagerView = (entries: Map<string, { id: string; settings:
 	},
 })
 describe("API - configuration", () => {
-	it("keeps per-view viewStates out of the flattened configuration", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			viewStates: { "sidebar-1": { mode: "architect", updatedAt: 5 } },
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.openai,
-				apiModelId: "gpt-4o",
-			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration() as Record<string, unknown>
-
-		// viewStates is per-view durable state owned by the extension host: a caller
-		// that round-trips the configuration must not see (and later write back) a
-		// snapshot that can clobber newer per-view selections.
-		expect(configuration.viewStates).toBeUndefined()
-		expect(configuration.mode).toBe("code")
-		expect(configuration.apiModelId).toBe("gpt-4o")
-	})
-
-	it("keeps per-view viewStates out of the configuration when no profile is nested", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			apiProvider: providerIdentifiers.anthropic,
-			viewStates: { "sidebar-1": { mode: "architect", updatedAt: 5 } },
-		})
-		// Structural double: see the note on the double above.
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration() as Record<string, unknown>
-
-		expect(configuration.viewStates).toBeUndefined()
-		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
-	})
-
-	it("refuses a caller-supplied viewStates snapshot when writing configuration", async () => {
-		const setValues = vi.fn().mockResolvedValue(undefined)
-		const saveConfig = vi.fn().mockResolvedValue("default-id")
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValue: vi.fn(),
-			setValues,
-			contextProxy: { setValues },
-			providerSettingsManager: { saveConfig },
-			postStateToWebview: vi.fn().mockResolvedValue(undefined),
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		await api.setConfiguration({
-			currentApiConfigName: "default",
-			apiProvider: providerIdentifiers.openai,
-			viewStates: { "sidebar-1": { mode: "code", updatedAt: 1 } },
-		} as never)
-
-		// The stale per-view snapshot is dropped before storage: neither the shared
-		// write nor the profile save may carry it back in.
-		expect(setValues).toHaveBeenCalledWith(expect.not.objectContaining({ viewStates: expect.anything() }))
-		expect(saveConfig).toHaveBeenCalledWith(
-			"default",
-			expect.not.objectContaining({ viewStates: expect.anything() }),
-		)
-	})
-
 	it("persists every supplied mode API config mapping", async () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		const saveConfig = vi.fn().mockResolvedValue("default-id")
@@ -159,8 +86,21 @@ describe("API - configuration", () => {
 			context: {},
 			on: vi.fn(),
 			log: vi.fn(),
-			contextProxy: { setValues },
-			providerSettingsManager: { saveConfig },
+			getProviderProfileEntries: vi.fn().mockReturnValue([]),
+			getValues: vi.fn().mockReturnValue({}),
+			setValues,
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue(undefined),
+				setValues,
+				getProviderSettings: vi.fn().mockReturnValue({}),
+			},
+			providerSettingsManager: {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				saveConfig,
+				setModeConfig,
+				hasConfig: vi.fn().mockResolvedValue(false),
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+			},
 			setModeConfig,
 			// The window-local mode mapping ClineProvider keeps beside the store. The two
 			// compensation seams delegate to the production methods instead of copying them.
@@ -224,6 +164,16 @@ describe("API - configuration", () => {
 				setModeConfig,
 				getModeConfigId,
 			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
 			postStateToWebview,
 		} as unknown as ClineProvider
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
@@ -260,8 +210,21 @@ describe("API - configuration", () => {
 			context: {},
 			on: vi.fn(),
 			log: vi.fn(),
-			contextProxy: { setValues },
-			providerSettingsManager: { saveConfig },
+			getProviderProfileEntries: vi.fn().mockReturnValue([]),
+			getValues: vi.fn().mockReturnValue({}),
+			setValues,
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue(undefined),
+				setValues,
+				getProviderSettings: vi.fn().mockReturnValue({}),
+			},
+			providerSettingsManager: {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				saveConfig,
+				setModeConfig,
+				hasConfig: vi.fn().mockResolvedValue(false),
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+			},
 			setModeConfig,
 			// The window-local mode mapping ClineProvider keeps beside the store. The two
 			// compensation seams delegate to the production methods instead of copying them.
@@ -282,459 +245,58 @@ describe("API - configuration", () => {
 		expect(setModeConfig).not.toHaveBeenCalled()
 		expect(postStateToWebview).toHaveBeenCalledOnce()
 	})
-
-	describe("the display settings", () => {
-		const setup = () => {
-			const setValues = vi.fn().mockResolvedValue(undefined)
-			const log = vi.fn()
-			const provider = {
-				context: {},
-				on: vi.fn(),
-				log,
-				contextProxy: { setValues },
-				providerSettingsManager: {
-					saveConfig: vi.fn().mockResolvedValue("default-id"),
-					setModeConfig: vi.fn(),
-				},
-				postStateToWebview: vi.fn().mockResolvedValue(undefined),
-			} as unknown as ClineProvider
-			const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-			return { api: new API(outputChannel, provider, makeClineProviderFactory()), setValues, log }
-		}
-
-		it.each([
-			["timeFormat", "24h"],
-			["dateFormat", "ymd"],
-			["showRelativeTimes", false],
-		])("stores a valid %s = %j", async (key, value) => {
-			const { api, setValues, log } = setup()
-
-			await api.setConfiguration({ [key]: value })
-
-			expect(setValues).toHaveBeenCalledWith({ [key]: value })
-			expect(log).not.toHaveBeenCalled()
-		})
-
-		it("rejects when a setting cannot be stored, and writes nothing after the settings", async () => {
-			const { api, setValues } = setup()
-			setValues.mockRejectedValue(new Error("storage unavailable"))
-			const provider = api["sidebarProvider"]
-
-			await expect(api.setConfiguration({ timeFormat: "24h", currentApiConfigName: "default" })).rejects.toThrow(
-				"storage unavailable",
-			)
-
-			expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
-			expect(provider.postStateToWebview).not.toHaveBeenCalled()
-		})
-
-		it.each([
-			["timeFormat", "13h"],
-			["dateFormat", "dd/mm"],
-			["showRelativeTimes", "yes"],
-		])("ignores an invalid %s = %j, and keeps the other values", async (key, value) => {
-			const { api, setValues, log } = setup()
-
-			// A hand-written value that the typed signature does not allow.
-			await api.setConfiguration({ [key]: value, soundEnabled: true } as unknown as RooCodeSettings)
-
-			expect(setValues).toHaveBeenCalledWith({ soundEnabled: true })
-			expect(log).toHaveBeenCalledWith(`[setConfiguration] Ignored an invalid value for ${key}`)
-		})
-	})
-
-	it("strips legacy retired-provider credential fields from the flattened surface", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "retired-view-profile",
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.anthropic,
-				groqApiKey: "legacy-groq-secret",
-				huggingFaceSecurityToken: "legacy-hf-secret",
-				openRouterModelId: "openai/gpt-4o",
+	it("does not refresh shared settings or sibling overlays when the profile save rejects", async () => {
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const saveConfig = vi.fn().mockRejectedValue(new Error("invalid profile"))
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
+		const setModeConfig = vi.fn().mockResolvedValue(undefined)
+		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getProviderProfileEntries: vi.fn().mockReturnValue([]),
+			getValues: vi.fn().mockReturnValue({}),
+			setValues,
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue(undefined),
+				setValues,
+				getProviderSettings: vi.fn().mockReturnValue({}),
+				setProviderSettings,
 			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		// Retired providers keep their legacy fields through passthrough; the
-		// credential-shaped names must not reach the public API.
-		expect(configuration).not.toHaveProperty("groqApiKey")
-		expect(configuration).not.toHaveProperty("huggingFaceSecurityToken")
-		expect(configuration.openRouterModelId).toBe("openai/gpt-4o")
-	})
-	it("drops shared flat provider settings when a view-local profile is present", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			// Flat provider keys belonging to whichever profile owns the shared store.
-			apiProvider: providerIdentifiers.anthropic,
-			apiModelId: "claude-sonnet-4-5",
-			anthropicBaseUrl: "https://shared.example/v1",
-			// A non-provider shared setting: must survive the strip.
-			customInstructions: "keep me",
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.openrouter,
-				openRouterModelId: "openai/gpt-4o",
+			providerSettingsManager: {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				saveConfig,
+				deleteConfig,
+				setModeConfig,
+				hasConfig: vi.fn().mockResolvedValue(false),
 			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		// The view-local snapshot wins outright; the shared store's provider keys
-		// the profile never defined must not leak through.
-		expect(configuration.apiProvider).toBe(providerIdentifiers.openrouter)
-		expect(configuration.apiModelId).toBeUndefined()
-		expect(configuration.anthropicBaseUrl).toBeUndefined()
-		expect(configuration.openRouterModelId).toBe("openai/gpt-4o")
-		expect(configuration.customInstructions).toBe("keep me")
-		expect(configuration.mode).toBe("code")
-		expect(configuration.currentApiConfigName).toBe("view-profile")
-	})
-
-	it("falls back to the shared provider when a view-local profile pins none", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			// The shared store's provider selection: a legacy/partial pinned
-			// profile carries no apiProvider, and getState() falls back to this.
-			apiProvider: providerIdentifiers.anthropic,
-			apiModelId: "claude-sonnet-4-5",
-			anthropicBaseUrl: "https://shared.example/v1",
-			apiConfiguration: {
-				apiModelId: "gpt-4o",
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
 			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		// The shared provider survives as the fallback (matching getState()),
-		// while every other shared provider-setting key stays stripped.
-		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
-		expect(configuration.apiModelId).toBe("gpt-4o")
-		expect(configuration.anthropicBaseUrl).toBeUndefined()
-	})
-
-	it("falls back to the shared provider when a view-local profile sets apiProvider to undefined", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			apiProvider: providerIdentifiers.anthropic,
-			// Explicit undefined in the nested profile: the flatten spread must not
-			// let it clobber the retained shared fallback (getState() uses ??).
-			apiConfiguration: {
-				apiProvider: undefined,
-				apiModelId: "gpt-4o",
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
 			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
+			postStateToWebview,
 		} as unknown as ClineProvider
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
 		const api = new API(outputChannel, provider, makeClineProviderFactory())
 
-		const configuration = api.getConfiguration()
+		await expect(api.setConfiguration({ currentApiConfigName: "pinned" })).rejects.toThrow("invalid profile")
 
-		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
-		expect(configuration.apiModelId).toBe("gpt-4o")
-	})
-
-	it("omits credential-bearing keys that SECRET_STATE_KEYS does not name", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.openai,
-				apiKey: "sk-secret",
-				openAiHeaders: { Authorization: "Bearer header-token" },
-				vertexJsonCredentials: JSON.stringify({ token: "svc" }),
-				vertexKeyFile: "C:/secrets/vertex.json",
-				zooSessionToken: "zoo-session-token",
-				mimoApiKey: "mimo-key",
-				poeApiKey: "poe-key",
-				qwenCodeOauthPath: "C:/secrets/qwen-oauth.json",
-				geminiCliOAuthPath: "C:/secrets/gemini-oauth.json",
-				modelTemperature: 0.5,
-			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		expect(configuration.apiKey).toBeUndefined()
-		expect(configuration.openAiHeaders).toBeUndefined()
-		expect(configuration.vertexJsonCredentials).toBeUndefined()
-		expect(configuration.vertexKeyFile).toBeUndefined()
-		expect(configuration.zooSessionToken).toBeUndefined()
-		expect(configuration.mimoApiKey).toBeUndefined()
-		expect(configuration.poeApiKey).toBeUndefined()
-		expect(configuration.qwenCodeOauthPath).toBeUndefined()
-		expect(configuration.geminiCliOAuthPath).toBeUndefined()
-		expect(configuration.modelTemperature).toBe(0.5)
-		expect(configuration.apiProvider).toBe(providerIdentifiers.openai)
-	})
-
-	it("keeps shared flat provider settings when no view-local profile is present", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "shared-profile",
-			apiProvider: providerIdentifiers.anthropic,
-			apiModelId: "claude-sonnet-4-5",
-		})
-		// Structural double: same pattern as the tests above.
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
-		expect(configuration.apiModelId).toBe("claude-sonnet-4-5")
-	})
-
-	it("strips legacy retired-provider credential fields from the flattened surface", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "retired-view-profile",
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.anthropic,
-				groqApiKey: "legacy-groq-secret",
-				huggingFaceSecurityToken: "legacy-hf-secret",
-				openRouterModelId: "openai/gpt-4o",
-			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		// Retired providers keep their legacy fields through passthrough; the
-		// credential-shaped names must not reach the public API.
-		expect(configuration).not.toHaveProperty("groqApiKey")
-		expect(configuration).not.toHaveProperty("huggingFaceSecurityToken")
-		expect(configuration.openRouterModelId).toBe("openai/gpt-4o")
-	})
-	it("drops shared flat provider settings when a view-local profile is present", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			// Flat provider keys belonging to whichever profile owns the shared store.
-			apiProvider: providerIdentifiers.anthropic,
-			apiModelId: "claude-sonnet-4-5",
-			anthropicBaseUrl: "https://shared.example/v1",
-			// A non-provider shared setting: must survive the strip.
-			customInstructions: "keep me",
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.openrouter,
-				openRouterModelId: "openai/gpt-4o",
-			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		// The view-local snapshot wins outright; the shared store's provider keys
-		// the profile never defined must not leak through.
-		expect(configuration.apiProvider).toBe(providerIdentifiers.openrouter)
-		expect(configuration.apiModelId).toBeUndefined()
-		expect(configuration.anthropicBaseUrl).toBeUndefined()
-		expect(configuration.openRouterModelId).toBe("openai/gpt-4o")
-		expect(configuration.customInstructions).toBe("keep me")
-		expect(configuration.mode).toBe("code")
-		expect(configuration.currentApiConfigName).toBe("view-profile")
-	})
-
-	it("falls back to the shared provider when a view-local profile pins none", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			// The shared store's provider selection: a legacy/partial pinned
-			// profile carries no apiProvider, and getState() falls back to this.
-			apiProvider: providerIdentifiers.anthropic,
-			apiModelId: "claude-sonnet-4-5",
-			anthropicBaseUrl: "https://shared.example/v1",
-			apiConfiguration: {
-				apiModelId: "gpt-4o",
-			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		// The shared provider survives as the fallback (matching getState()),
-		// while every other shared provider-setting key stays stripped.
-		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
-		expect(configuration.apiModelId).toBe("gpt-4o")
-		expect(configuration.anthropicBaseUrl).toBeUndefined()
-	})
-
-	it("falls back to the shared provider when a view-local profile sets apiProvider to undefined", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			apiProvider: providerIdentifiers.anthropic,
-			// Explicit undefined in the nested profile: the flatten spread must not
-			// let it clobber the retained shared fallback (getState() uses ??).
-			apiConfiguration: {
-				apiProvider: undefined,
-				apiModelId: "gpt-4o",
-			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
-		expect(configuration.apiModelId).toBe("gpt-4o")
-	})
-
-	it("omits credential-bearing keys that SECRET_STATE_KEYS does not name", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "view-profile",
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.openai,
-				apiKey: "sk-secret",
-				openAiHeaders: { Authorization: "Bearer header-token" },
-				vertexJsonCredentials: JSON.stringify({ token: "svc" }),
-				vertexKeyFile: "C:/secrets/vertex.json",
-				zooSessionToken: "zoo-session-token",
-				mimoApiKey: "mimo-key",
-				poeApiKey: "poe-key",
-				qwenCodeOauthPath: "C:/secrets/qwen-oauth.json",
-				geminiCliOAuthPath: "C:/secrets/gemini-oauth.json",
-				modelTemperature: 0.5,
-			},
-		})
-		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
-		// from the provider; the double assertion adapts this minimal shape to the
-		// constructor's ClineProvider parameter (same pattern as the tests above).
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		expect(configuration.apiKey).toBeUndefined()
-		expect(configuration.openAiHeaders).toBeUndefined()
-		expect(configuration.vertexJsonCredentials).toBeUndefined()
-		expect(configuration.vertexKeyFile).toBeUndefined()
-		expect(configuration.zooSessionToken).toBeUndefined()
-		expect(configuration.mimoApiKey).toBeUndefined()
-		expect(configuration.poeApiKey).toBeUndefined()
-		expect(configuration.qwenCodeOauthPath).toBeUndefined()
-		expect(configuration.geminiCliOAuthPath).toBeUndefined()
-		expect(configuration.modelTemperature).toBe(0.5)
-		expect(configuration.apiProvider).toBe(providerIdentifiers.openai)
-	})
-
-	it("keeps shared flat provider settings when no view-local profile is present", () => {
-		const getValues = vi.fn().mockReturnValue({
-			mode: "code",
-			currentApiConfigName: "shared-profile",
-			apiProvider: providerIdentifiers.anthropic,
-			apiModelId: "claude-sonnet-4-5",
-		})
-		// Structural double: same pattern as the tests above.
-		const provider = {
-			context: {},
-			on: vi.fn(),
-			getValues,
-		} as unknown as ClineProvider
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, provider, makeClineProviderFactory())
-
-		const configuration = api.getConfiguration()
-
-		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
-		expect(configuration.apiModelId).toBe("claude-sonnet-4-5")
+		// saveConfig validates before storing: a rejected save must leave the
+		// shared settings and the sibling overlays pinned to the profile
+		// untouched, so no sibling serves settings the stored profile lacks.
+		expect(setValues).not.toHaveBeenCalled()
+		// saveConfig validates before storing: a rejected save wrote nothing, so
+		// rollback must not run at all - no delete, no shared-settings restore.
+		expect(deleteConfig).not.toHaveBeenCalled()
+		expect(setProviderSettings).not.toHaveBeenCalled()
+		expect(postStateToWebview).not.toHaveBeenCalled()
 	})
 	it("restores the stored profile and shared settings when the refresh fails after the save", async () => {
 		const setValues = vi.fn().mockRejectedValue(new Error("refresh down"))
@@ -765,6 +327,16 @@ describe("API - configuration", () => {
 				getProfile,
 				setModeConfig,
 				runExclusiveAcrossInstances: runManagerSectionInline,
+			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
 			},
 			postStateToWebview,
 		} as unknown as ClineProvider
@@ -893,6 +465,16 @@ describe("API - configuration", () => {
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
 			postStateToWebview,
 		} as unknown as ClineProvider
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
@@ -947,6 +529,16 @@ describe("API - configuration", () => {
 				// config the failed fan-out chose.
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				runExclusiveAcrossInstances: runManagerSectionInline,
+			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
 			},
 			postStateToWebview,
 		} as unknown as ClineProvider
@@ -1164,6 +756,16 @@ describe("API - configuration", () => {
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				runExclusiveAcrossInstances: runManagerSectionInline,
 			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
 			postStateToWebview,
 		} as unknown as ClineProvider
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
@@ -1276,6 +878,16 @@ describe("API - configuration", () => {
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
 			postStateToWebview,
 		} as unknown as ClineProvider
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
@@ -1356,6 +968,16 @@ describe("API - configuration", () => {
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
 			postStateToWebview,
 		} as unknown as ClineProvider
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
@@ -1426,6 +1048,16 @@ describe("API - configuration", () => {
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				runExclusiveAcrossInstances: runManagerSectionInline,
 			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
 			postStateToWebview,
 		} as unknown as ClineProvider
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
@@ -1489,6 +1121,16 @@ describe("API - configuration", () => {
 				getProfile: vi.fn().mockResolvedValue(previousRecord),
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
 			},
 			postStateToWebview,
 		} as unknown as ClineProvider
@@ -1986,6 +1628,16 @@ describe("API - configuration", () => {
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
 			postStateToWebview,
 		} as unknown as ClineProvider
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
@@ -2001,5 +1653,495 @@ describe("API - configuration", () => {
 		expect(refreshSpy).toHaveBeenCalledWith("pinned", expect.objectContaining({ apiKey: "pinned-old-key" }))
 		expect(refreshSpy).toHaveBeenCalledWith("old-profile", expect.objectContaining({ apiKey: "old-profile-key" }))
 		expect(postStateToWebview).not.toHaveBeenCalled()
+	})
+
+	it("names the profile the snapshot was on when the payload never carried the pin", async () => {
+		// Which profile the views return to has to come from the snapshot the call captured. The
+		// replay map only holds the keys this call wrote, so a payload that never carried
+		// currentApiConfigName leaves the pin out of it: defaulting the name there refreshes the
+		// overlays pinned to "default" with another profile settings and skips the credential
+		// replay for the profile that was actually active.
+		const store: Record<string, unknown> = {
+			currentApiConfigName: "my-profile",
+			apiProvider: providerIdentifiers.openrouter,
+		}
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const profileStore = makeProfileStoreDouble({
+			"my-profile": {
+				id: "my-id",
+				settings: { apiProvider: providerIdentifiers.openrouter, apiKey: "my-profile-key" },
+			},
+		})
+		const setModeConfig = vi.fn().mockRejectedValue(new Error("mode write failed"))
+		const refreshSpy = vi.fn().mockResolvedValue(undefined)
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			getProviderProfileEntries: vi.fn().mockReturnValue([{ name: "my-profile", id: "my-id" }]),
+			// Live-backed so the snapshot is this view of the store at snapshot time.
+			getValues: vi.fn(() => ({ ...store })),
+			setValues,
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue(undefined),
+				setValues: vi.fn().mockResolvedValue(undefined),
+				getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.openrouter }),
+				setProviderSettings: vi.fn().mockResolvedValue(undefined),
+			},
+			refreshViewLocalStateForUpdatedProfile: refreshSpy,
+			providerSettingsManager: {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				hasConfig: profileStore.hasConfig,
+				getProfile: profileStore.getProfile,
+				saveConfig: profileStore.saveConfig,
+				deleteConfig: profileStore.deleteConfig,
+				setModeConfig,
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+			},
+			setModeConfig,
+			// The window-local mode mapping ClineProvider keeps beside the store. The two
+			// compensation seams delegate to the production methods instead of copying them.
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
+			postStateToWebview,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		// A payload that changes only a model setting: this call never touched the profile pin.
+		await expect(
+			api.setConfiguration({ apiModelId: "gpt-5-codex", modeApiConfigs: { code: "new-code-config" } }),
+		).rejects.toThrow("mode write failed")
+
+		// The saved profile falls back to "default" because the payload omitted the pin, but the
+		// profile the overlays must be considered on again is the one the snapshot names, and that
+		// profile overlays must be replayed from its own record.
+		expect(setValues).toHaveBeenLastCalledWith(expect.any(Object), { savedProfileName: "my-profile" })
+		expect(refreshSpy).toHaveBeenCalledWith("my-profile", expect.objectContaining({ apiKey: "my-profile-key" }))
+		expect(postStateToWebview).not.toHaveBeenCalled()
+	})
+
+	describe("the display settings", () => {
+		const setup = () => {
+			const setValues = vi.fn().mockResolvedValue(undefined)
+			const log = vi.fn()
+			const profileStore = makeProfileStoreDouble()
+			const provider = {
+				context: {},
+				on: vi.fn(),
+				log,
+				getValues: vi.fn().mockReturnValue({}),
+				getProviderProfileEntries: vi.fn().mockReturnValue([]),
+				// The settings write goes through the provider, which forwards to the shared store.
+				setValues,
+				contextProxy: {
+					getValue: vi.fn().mockReturnValue(undefined),
+					getProviderSettings: vi.fn().mockReturnValue({}),
+					setValues,
+				},
+				providerSettingsManager: {
+					// The store double answers the compensation re-read with the record this call saved,
+					// which a static hasConfig mock cannot do: it answers "absent" on both readings.
+					saveConfig: profileStore.saveConfig,
+					deleteConfig: profileStore.deleteConfig,
+					hasConfig: profileStore.hasConfig,
+					getProfile: profileStore.getProfile,
+					setModeConfig: vi.fn().mockResolvedValue(undefined),
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					runExclusiveAcrossInstances: runManagerSectionInline,
+				},
+				postStateToWebview: vi.fn().mockResolvedValue(undefined),
+			} as unknown as ClineProvider
+			const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+			return { api: new API(outputChannel, provider, makeClineProviderFactory()), setValues, log }
+		}
+
+		it.each([
+			["timeFormat", "24h"],
+			["dateFormat", "ymd"],
+			["showRelativeTimes", false],
+		])("stores a valid %s = %j", async (key, value) => {
+			const { api, setValues, log } = setup()
+
+			await api.setConfiguration({ [key]: value })
+
+			// The settings write goes through the provider, which also carries the profile name the
+			// sibling refresh has to agree with.
+			expect(setValues).toHaveBeenCalledWith({ [key]: value }, { savedProfileName: "default" })
+			expect(log).not.toHaveBeenCalled()
+		})
+
+		it("rejects when a setting cannot be stored, and writes nothing after the settings", async () => {
+			const { api, setValues } = setup()
+			setValues.mockRejectedValue(new Error("storage unavailable"))
+			const provider = api["sidebarProvider"]
+
+			await expect(api.setConfiguration({ timeFormat: "24h", currentApiConfigName: "default" })).rejects.toThrow(
+				"storage unavailable",
+			)
+
+			// This unit persists the profile record before the settings - saveConfig validates first, so a
+			// rejected save leaves every domain untouched - so the settings write is the one that fails
+			// here. Nothing after it is reached, and the record the save already made is rolled back.
+			expect(provider.providerSettingsManager.setModeConfig).not.toHaveBeenCalled()
+			expect(provider.postStateToWebview).not.toHaveBeenCalled()
+			expect(provider.providerSettingsManager.deleteConfig).toHaveBeenCalledWith("default")
+		})
+
+		it.each([
+			["timeFormat", "13h"],
+			["dateFormat", "dd/mm"],
+			["showRelativeTimes", "yes"],
+		])("ignores an invalid %s = %j, and keeps the other values", async (key, value) => {
+			const { api, setValues, log } = setup()
+
+			// A hand-written value that the typed signature does not allow.
+			await api.setConfiguration({ [key]: value, soundEnabled: true } as unknown as RooCodeSettings)
+
+			expect(setValues).toHaveBeenCalledWith({ soundEnabled: true }, { savedProfileName: "default" })
+			expect(log).toHaveBeenCalledWith(`[setConfiguration] Ignored an invalid value for ${key}`)
+		})
+	})
+
+	it("keeps shared flat provider settings when no view-local profile is present", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "code",
+			currentApiConfigName: "shared-profile",
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "claude-sonnet-4-5",
+		})
+		// Structural double: same pattern as the tests above.
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration()
+
+		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
+		expect(configuration.apiModelId).toBe("claude-sonnet-4-5")
+	})
+
+	it("omits credential-bearing keys that SECRET_STATE_KEYS does not name", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "code",
+			currentApiConfigName: "view-profile",
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.openai,
+				apiKey: "sk-secret",
+				openAiHeaders: { Authorization: "Bearer header-token" },
+				vertexJsonCredentials: JSON.stringify({ token: "svc" }),
+				vertexKeyFile: "C:/secrets/vertex.json",
+				zooSessionToken: "zoo-session-token",
+				mimoApiKey: "mimo-key",
+				poeApiKey: "poe-key",
+				qwenCodeOauthPath: "C:/secrets/qwen-oauth.json",
+				geminiCliOAuthPath: "C:/secrets/gemini-oauth.json",
+				modelTemperature: 0.5,
+			},
+		})
+		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
+		// from the provider; the double assertion adapts this minimal shape to the
+		// constructor's ClineProvider parameter (same pattern as the tests above).
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration()
+
+		expect(configuration.apiKey).toBeUndefined()
+		expect(configuration.openAiHeaders).toBeUndefined()
+		expect(configuration.vertexJsonCredentials).toBeUndefined()
+		expect(configuration.vertexKeyFile).toBeUndefined()
+		expect(configuration.zooSessionToken).toBeUndefined()
+		expect(configuration.mimoApiKey).toBeUndefined()
+		expect(configuration.poeApiKey).toBeUndefined()
+		expect(configuration.qwenCodeOauthPath).toBeUndefined()
+		expect((configuration as Record<string, unknown>)["geminiCliOAuthPath"]).toBeUndefined() // drift: key lives in the gemini-cli zod schema, not in the current RooCodeSettings union
+		expect(configuration.modelTemperature).toBe(0.5)
+		expect(configuration.apiProvider).toBe(providerIdentifiers.openai)
+	})
+
+	it("falls back to the shared provider when a view-local profile sets apiProvider to undefined", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "code",
+			currentApiConfigName: "view-profile",
+			apiProvider: providerIdentifiers.anthropic,
+			// Explicit undefined in the nested profile: the flatten spread must not
+			// let it clobber the retained shared fallback (getState() uses ??).
+			apiConfiguration: {
+				apiProvider: undefined,
+				apiModelId: "gpt-4o",
+			},
+		})
+		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
+		// from the provider; the double assertion adapts this minimal shape to the
+		// constructor's ClineProvider parameter (same pattern as the tests above).
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration()
+
+		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
+		expect(configuration.apiModelId).toBe("gpt-4o")
+	})
+
+	it("falls back to the shared provider when a view-local profile pins none", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "code",
+			currentApiConfigName: "view-profile",
+			// The shared store's provider selection: a legacy/partial pinned
+			// profile carries no apiProvider, and getState() falls back to this.
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "claude-sonnet-4-5",
+			anthropicBaseUrl: "https://shared.example/v1",
+			apiConfiguration: {
+				apiModelId: "gpt-4o",
+			},
+		})
+		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
+		// from the provider; the double assertion adapts this minimal shape to the
+		// constructor's ClineProvider parameter (same pattern as the tests above).
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration()
+
+		// The shared provider survives as the fallback (matching getState()),
+		// while every other shared provider-setting key stays stripped.
+		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
+		expect(configuration.apiModelId).toBe("gpt-4o")
+		expect(configuration.anthropicBaseUrl).toBeUndefined()
+	})
+
+	it("drops shared flat provider settings when a view-local profile is present", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "code",
+			currentApiConfigName: "view-profile",
+			// Flat provider keys belonging to whichever profile owns the shared store.
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "claude-sonnet-4-5",
+			anthropicBaseUrl: "https://shared.example/v1",
+			// A non-provider shared setting: must survive the strip.
+			customInstructions: "keep me",
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "openai/gpt-4o",
+			},
+		})
+		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
+		// from the provider; the double assertion adapts this minimal shape to the
+		// constructor's ClineProvider parameter (same pattern as the tests above).
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration()
+
+		// The view-local snapshot wins outright; the shared store's provider keys
+		// the profile never defined must not leak through.
+		expect(configuration.apiProvider).toBe(providerIdentifiers.openrouter)
+		expect(configuration.apiModelId).toBeUndefined()
+		expect(configuration.anthropicBaseUrl).toBeUndefined()
+		expect(configuration.openRouterModelId).toBe("openai/gpt-4o")
+		expect(configuration.customInstructions).toBe("keep me")
+		expect(configuration.mode).toBe("code")
+		expect(configuration.currentApiConfigName).toBe("view-profile")
+	})
+
+	it("strips legacy retired-provider credential fields from the flattened surface", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "code",
+			currentApiConfigName: "retired-view-profile",
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.anthropic,
+				groqApiKey: "legacy-groq-secret",
+				huggingFaceSecurityToken: "legacy-hf-secret",
+				openRouterModelId: "openai/gpt-4o",
+			},
+		})
+		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
+		// from the provider; the double assertion adapts this minimal shape to the
+		// constructor's ClineProvider parameter (same pattern as the tests above).
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration()
+
+		// Retired providers keep their legacy fields through passthrough; the
+		// credential-shaped names must not reach the public API.
+		expect(configuration).not.toHaveProperty("groqApiKey")
+		expect(configuration).not.toHaveProperty("huggingFaceSecurityToken")
+		expect(configuration.openRouterModelId).toBe("openai/gpt-4o")
+	})
+
+	it("flattens the nested view-local apiConfiguration and strips its secrets", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "architect",
+			currentApiConfigName: "view-profile",
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "openai/gpt-4o",
+				apiKey: "nested-secret-key",
+				openRouterApiKey: "nested-openrouter-secret",
+			},
+		})
+		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
+		// from the provider; the double assertion adapts this minimal shape to the
+		// constructor's ClineProvider parameter (same pattern as the tests above).
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeUnusedTabFactory())
+
+		const configuration = api.getConfiguration()
+
+		expect(getValues).toHaveBeenCalledOnce()
+		expect(configuration.mode).toBe("architect")
+		expect(configuration.currentApiConfigName).toBe("view-profile")
+		expect(configuration.apiProvider).toBe(providerIdentifiers.openrouter)
+		expect(configuration.openRouterModelId).toBe("openai/gpt-4o")
+		expect(configuration).not.toHaveProperty("apiConfiguration")
+		expect(configuration).not.toHaveProperty("apiKey")
+		expect(configuration).not.toHaveProperty("openRouterApiKey")
+	})
+
+	it("refuses a caller-supplied viewStates snapshot when writing configuration", async () => {
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const saveConfig = vi.fn().mockResolvedValue("default-id")
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			getProviderProfileEntries: vi.fn().mockReturnValue([]),
+			// The settled setConfiguration reads the pre-write snapshot through
+			// getConfiguration(), i.e. sidebarProvider.getValues(): the double hands it the same
+			// host-owned map the caller tried to smuggle in, so the test proves both legs strip
+			// the key - the payload the caller passed and the snapshot this call captured.
+			getValues: vi.fn().mockReturnValue({
+				currentApiConfigName: "default",
+				apiProvider: providerIdentifiers.openai,
+				viewStates: { "sidebar-1": { mode: "code", updatedAt: 1 } },
+			}),
+			setValues,
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue(undefined),
+				setValues,
+				getProviderSettings: vi.fn().mockReturnValue({}),
+			},
+			providerSettingsManager: {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				saveConfig,
+				hasConfig: vi.fn().mockResolvedValue(false),
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+			},
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({
+			currentApiConfigName: "default",
+			apiProvider: providerIdentifiers.openai,
+			viewStates: { "sidebar-1": { mode: "code", updatedAt: 1 } },
+		} as never)
+
+		// The stale per-view snapshot is dropped before storage: neither the shared
+		// write nor the profile save may carry it back in. The second argument is the
+		// sibling-refresh hint the settled write always passes.
+		expect(setValues).toHaveBeenCalledWith(expect.not.objectContaining({ viewStates: expect.anything() }), {
+			savedProfileName: "default",
+		})
+		expect(saveConfig).toHaveBeenCalledWith(
+			"default",
+			expect.not.objectContaining({ viewStates: expect.anything() }),
+		)
+	})
+
+	it("keeps per-view viewStates out of the configuration when no profile is nested", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "code",
+			apiProvider: providerIdentifiers.anthropic,
+			viewStates: { "sidebar-1": { mode: "architect", updatedAt: 5 } },
+		})
+		// Structural double: see the note on the double above.
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration() as Record<string, unknown>
+
+		expect(configuration.viewStates).toBeUndefined()
+		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
+	})
+
+	it("keeps per-view viewStates out of the flattened configuration", () => {
+		const getValues = vi.fn().mockReturnValue({
+			mode: "code",
+			currentApiConfigName: "view-profile",
+			viewStates: { "sidebar-1": { mode: "architect", updatedAt: 5 } },
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.openai,
+				apiModelId: "gpt-4o",
+			},
+		})
+		// Structural double: API.getConfiguration() only reads sidebarProvider.getValues()
+		// from the provider; the double assertion adapts this minimal shape to the
+		// constructor's ClineProvider parameter (same pattern as the tests above).
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getValues,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration() as Record<string, unknown>
+
+		// viewStates is per-view durable state owned by the extension host: a caller
+		// that round-trips the configuration must not see (and later write back) a
+		// snapshot that can clobber newer per-view selections.
+		expect(configuration.viewStates).toBeUndefined()
+		expect(configuration.mode).toBe("code")
+		expect(configuration.apiModelId).toBe("gpt-4o")
 	})
 })

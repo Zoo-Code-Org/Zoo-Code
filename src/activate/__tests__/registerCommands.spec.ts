@@ -1,12 +1,12 @@
 import type { Mock } from "vitest"
 import * as vscode from "vscode"
 import { TelemetryService } from "@roo-code/telemetry"
+import { WebviewFocusTracker } from "../../core/webview/WebviewFocusTracker"
+import { makeExtensionContext } from "../../test-utils/vscode"
 
 import { ContextProxy } from "../../core/config/ContextProxy"
 import { ClineProvider } from "../../core/webview/ClineProvider"
-import { WebviewFocusTracker } from "../../core/webview/WebviewFocusTracker"
-import { ContextProxy } from "../../core/config/ContextProxy"
-import { makeExtensionContext } from "../../test-utils/vscode"
+import { MdmService } from "../../services/mdm/MdmService"
 
 import {
 	__getLiveTabPanelCountForTests,
@@ -159,25 +159,24 @@ describe("registerCommands handlers", () => {
 	let mockVisibleProvider: {
 		postMessageToWebview: Mock
 		retryWebviewRecovery: Mock<() => Promise<void>>
-		evictCurrentTask?: Mock
-		refreshWorkspace?: Mock
 	}
 	let mockProvider: {
 		postMessageToWebview: Mock
-		webviewFocusTracker: WebviewFocusTracker
-		retryWebviewRecovery: Mock<() => Promise<void>>
 		evictCurrentTask: Mock
 		refreshWorkspace: Mock
+		webviewFocusTracker: WebviewFocusTracker
+		retryWebviewRecovery: Mock<() => Promise<void>>
 	}
 	let mockVisibleProviderInstance: ClineProvider
 	let handlers: Record<string, (...args: unknown[]) => unknown>
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		// clearAllMocks() keeps mock implementations: reset the instance-lookup
-		// return value so a preceding test's tab double cannot leak into the
-		// dead-tab drop assertions below.
-		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
+
+		// vi.clearAllMocks drops call history but keeps implementations, so a per-view
+		// lookup installed by an earlier test would still be in place here. Clear it so
+		// each test decides its own routing instead of inheriting the previous one.
+		;(ClineProvider.getInstanceForView as Mock).mockReset()
 		handlers = {}
 
 		mockOutputChannel = {
@@ -201,10 +200,10 @@ describe("registerCommands handlers", () => {
 		// The visible-provider double supplies message posting and explicit recovery retry.
 		mockVisibleProviderInstance = mockVisibleProvider as unknown as ClineProvider
 		mockProvider = {
-			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
-			refreshWorkspace: vi.fn().mockResolvedValue(undefined),
 			retryWebviewRecovery: vi.fn().mockResolvedValue(undefined),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+			refreshWorkspace: vi.fn().mockResolvedValue(undefined),
 			webviewFocusTracker: new WebviewFocusTracker(),
 		}
 		;(ClineProvider.getVisibleInstance as Mock).mockReturnValue(mockVisibleProvider)
@@ -233,6 +232,21 @@ describe("registerCommands handlers", () => {
 		// Reset module-level panel state to prevent leakage between tests.
 		setPanel(undefined, "sidebar")
 		setPanel(undefined, "tab")
+	})
+
+	it("creates diagnostics from all provider instances without requiring a visible provider", async () => {
+		const providers = [{}, {}]
+		;(ClineProvider.getAllInstances as Mock).mockReturnValue(providers)
+		;(ClineProvider.getVisibleInstance as Mock).mockReturnValue(undefined)
+
+		await handlers["zoo-code.createDiagnosticsReport"]()
+
+		const { createDiagnosticsReport } = await import("../../services/diagnostics")
+		expect(createDiagnosticsReport).toHaveBeenCalledWith({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			providers,
+		})
 	})
 
 	it("registers the ripgrep diagnostic command and stores its disposable in context.subscriptions", async () => {
@@ -290,21 +304,6 @@ describe("registerCommands handlers", () => {
 			expect(tabProvider.resolveWebviewView).toHaveBeenCalledExactlyOnceWith(panel)
 		},
 	)
-
-	it("creates diagnostics from all provider instances without requiring a visible provider", async () => {
-		const { createDiagnosticsReport } = await import("../../services/diagnostics")
-		const providers = [{}, {}]
-		;(ClineProvider.getAllInstances as Mock).mockReturnValue(providers)
-		;(ClineProvider.getVisibleInstance as Mock).mockReturnValue(undefined)
-
-		await handlers["zoo-code.createDiagnosticsReport"]()
-
-		expect(createDiagnosticsReport).toHaveBeenCalledWith({
-			context: mockContext,
-			outputChannel: mockOutputChannel,
-			providers,
-		})
-	})
 
 	// The sidebar title-bar handlers target the registered provider (the
 	// sidebar click origin) directly, not the visible-instance heuristic.
@@ -492,19 +491,15 @@ describe("registerCommands handlers", () => {
 		expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
 	})
 
-	it("focusInput logs the drop when a tab panel is tracked without a live tab instance", async () => {
+	it("focusInput does not post when a tab panel is tracked without a live tab instance", async () => {
 		setPanel({} as vscode.WebviewView, "sidebar")
 		setPanel({} as vscode.WebviewPanel, "tab")
 
 		await handlers["zoo-code.focusInput"]()
 
 		// The tab takes selection priority, so the sidebar must not receive
-		// the message; with no live tab instance the action is dropped and the
-		// drop is logged so the silent no-op stays diagnosable.
+		// the message; with no live tab instance there is no other target.
 		expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
-		expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
-			"focusInput: no live provider for the tracked tab panel; action dropped",
-		)
 	})
 
 	it("focusInput posts the focus message on the tab instance when a tab panel is tracked", async () => {
@@ -529,13 +524,9 @@ describe("registerCommands handlers", () => {
 		setPanel({} as vscode.WebviewView, "sidebar")
 		setPanel({} as vscode.WebviewPanel, "tab")
 
-		// The tab ref does not wipe the sidebar ref... (the dead-tab drop is
-		// logged, and the sidebar still must not receive the message).
+		// The tab ref does not wipe the sidebar ref...
 		await handlers["zoo-code.focusInput"]()
 		expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
-		expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
-			"focusInput: no live provider for the tracked tab panel; action dropped",
-		)
 
 		// ...and clearing only the tab ref re-enables the sidebar post.
 		setPanel(undefined, "tab")
@@ -664,11 +655,6 @@ describe("registerCommands handlers", () => {
 	})
 
 	it("plusButtonClicked calls evictCurrentTask on the registered sidebar provider", async () => {
-		const evictCurrentTask = vi.fn().mockResolvedValue(undefined)
-		const refreshWorkspace = vi.fn().mockResolvedValue(undefined)
-		mockVisibleProvider.evictCurrentTask = evictCurrentTask
-		mockVisibleProvider.refreshWorkspace = refreshWorkspace
-
 		await handlers["zoo-code.plusButtonClicked"]()
 
 		expect(TelemetryService.instance.captureTitleButtonClicked).toHaveBeenCalledWith("plus")
@@ -704,6 +690,30 @@ describe("registerCommands handlers", () => {
 		})
 		expect(mockTabProvider.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "focusInput" })
 	})
+
+	it("focusInput logs the drop when a tab panel is tracked without a live tab instance", async () => {
+		setPanel({} as vscode.WebviewView, "sidebar")
+		setPanel({} as vscode.WebviewPanel, "tab")
+		// No live instance for the tracked panel, so the tab path resolves no provider.
+
+		await handlers["zoo-code.focusInput"]()
+
+		// The tab takes selection priority, so the sidebar must not receive
+		// the message; with no live tab instance the action is dropped and the
+		// drop is logged so the silent no-op stays diagnosable.
+		expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
+		expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
+			"focusInput: no live provider for the tracked tab panel; action dropped",
+		)
+	})
+
+	// Determinism guard: vi.clearAllMocks keeps mockImplementation, so an implementation
+	// installed by an earlier handler test would decide which provider a later test
+	// resolves. The lookup must enter every test unset - this case fails on the residue of
+	// the tests above it, not on any behaviour of its own.
+	it("enters each test with no installed per-view provider lookup", () => {
+		expect((ClineProvider.getInstanceForView as Mock).getMockImplementation()).toBeUndefined()
+	})
 })
 
 describe("openClineInNewTab", () => {
@@ -712,10 +722,12 @@ describe("openClineInNewTab", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		// clearAllMocks() keeps mock implementations: reset the instance-lookup
-		// return value so a preceding test's tab double cannot leak into the
-		// reuse-path assertions below.
-		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
+		// Reset the instance-lookup double for every test of this suite: vi.clearAllMocks clears
+		// calls but keeps mockReturnValue and mockImplementation, so a provider installed by an
+		// earlier test would decide which provider the next test resolves - the leak the per-test
+		// mockReturnValue(undefined) lines below exist to dodge. The guard row at the end of this
+		// suite is what pins it.
+		vi.mocked(ClineProvider.getInstanceForView).mockReset()
 
 		mockOutputChannel = {
 			appendLine: vi.fn(),
@@ -737,6 +749,7 @@ describe("openClineInNewTab", () => {
 			webview: { postMessage: vi.fn() },
 			onDidChangeViewState: vi.fn(),
 			onDidDispose: vi.fn(),
+			dispose: vi.fn(),
 		}
 		;(vscode.window.createWebviewPanel as Mock).mockReturnValue(mockPanel)
 
@@ -802,7 +815,11 @@ describe("openClineInNewTab", () => {
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(mockExistingProvider)
 
-		const result = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		const result = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		expect(result).toBe(mockExistingProvider)
 		expect(mockPanel.reveal).toHaveBeenCalledTimes(1)
@@ -823,7 +840,11 @@ describe("openClineInNewTab", () => {
 		setPanel(mockPanel, "tab")
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		// The reuse path must resolve the tracked panel (not skip the lookup):
 		// without this assertion the test would also pass if the handler
@@ -842,7 +863,11 @@ describe("openClineInNewTab", () => {
 			onDidDispose: vi.fn(),
 		})
 		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelA)
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		// ...then panel B is created, which re-points the tracked tab ref.
 		const panelB = Object.assign({} as vscode.WebviewPanel, {
@@ -852,7 +877,11 @@ describe("openClineInNewTab", () => {
 			onDidDispose: vi.fn(),
 		})
 		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelB)
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		// Activating A must reassign the tracked tab ref to A's panel...
 		const stateChange = (panelA.onDidChangeViewState as Mock).mock.calls[0]![0] as (e: {
@@ -903,14 +932,25 @@ describe("openClineInNewTab", () => {
 			throw new Error("MDM service not initialized")
 		})
 
-		const provider = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		const provider = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		// The creation must survive the MDM lookup failure: the provider is
 		// constructed with an undefined MDM service and the tab panel is
 		// still created.
 		const ctor = vi.mocked(ClineProvider)
 		expect(ctor.mock.instances[0]).toBeDefined()
-		expect(ctor).toHaveBeenCalledWith(mockContext, mockOutputChannel, "editor", undefined, undefined)
+		expect(ctor).toHaveBeenCalledWith(
+			mockContext,
+			mockOutputChannel,
+			"editor",
+			undefined,
+			expect.any(WebviewFocusTracker),
+			undefined,
+		)
 		expect(provider).toBe(ctor.mock.instances[0])
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
 
@@ -925,7 +965,11 @@ describe("openClineInNewTab", () => {
 		// readonly public API type hides, so seed it through Object.assign.
 		Object.assign(vscode.window, { visibleTextEditors: [] })
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.newGroupRight")
 		expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.lockEditorGroup")
@@ -958,7 +1002,11 @@ describe("openClineInNewTab", () => {
 			visibleTextEditors: [editorWithoutColumn],
 		})
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		// lastCol falls back to 0, so the panel lands on column 1 instead of
 		// opening a new editor group.
@@ -981,7 +1029,11 @@ describe("openClineInNewTab", () => {
 			],
 		})
 
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		// lastCol is 3, so the panel lands on column 4 without opening a new
 		// editor group.
@@ -999,16 +1051,31 @@ describe("openClineInNewTab", () => {
 		const mockMdm = Object.assign({} as MdmService, { name: "mock-mdm" })
 		;(MdmService.getInstance as Mock).mockReturnValue(mockMdm)
 
-		const provider = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		const provider = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		const ctor = vi.mocked(ClineProvider)
 		expect(ctor).toHaveBeenCalledTimes(1)
-		expect(ctor).toHaveBeenCalledWith(mockContext, mockOutputChannel, "editor", undefined, mockMdm)
+		expect(ctor).toHaveBeenCalledWith(
+			mockContext,
+			mockOutputChannel,
+			"editor",
+			undefined,
+			expect.any(WebviewFocusTracker),
+			mockMdm,
+		)
 		expect(provider).toBe(ctor.mock.instances[0])
 	})
 
 	it("posts didBecomeVisible only for visible state changes and clears the tracked tab on dispose", async () => {
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		// Retain the panel returned during creation and pin the tracked tab
 		// against it with identity (not a weak defined check), so a wrong or
@@ -1047,7 +1114,11 @@ describe("openClineInNewTab", () => {
 			onDidDispose: vi.fn(),
 		})
 		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelA)
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		// ...then panel B opens in a different group: B becomes active, so the
 		// state-change handler re-points the tracked ref at B.
@@ -1058,7 +1129,11 @@ describe("openClineInNewTab", () => {
 			onDidDispose: vi.fn(),
 		})
 		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelB)
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 		Object.assign(panelB, { active: true, visible: true })
 		;(panelB.onDidChangeViewState as Mock).mock.calls[0]![0]!({ webviewPanel: panelB })
 		expect(getPanel()).toBe(panelB)
@@ -1070,106 +1145,117 @@ describe("openClineInNewTab", () => {
 		disposeB()
 		expect(getPanel()).toBe(panelA)
 
-		// The re-pointed panel must actually serve the tab-scoped commands: the
-		// command handler resolves the provider from the tracked panel, so panel
-		// A's provider receives the message even though B was created last.
-		const replacementProvider = { postMessageToWebview: vi.fn().mockResolvedValue(undefined) }
-		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(replacementProvider)
-		const commandHandlers: Record<string, (...args: unknown[]) => unknown> = {}
-		;(vscode.commands.registerCommand as Mock).mockImplementation(
-			(id: string, cb: (...args: unknown[]) => unknown) => {
-				commandHandlers[id] = cb
-				return { dispose: vi.fn() }
-			},
-		)
-		registerCommands({
-			context: mockContext,
-			outputChannel: mockOutputChannel,
-			provider: {} as ClineProvider,
-		})
-		await commandHandlers["zoo-code.historyButtonClickedInTab"]()
-		expect(replacementProvider.postMessageToWebview).toHaveBeenCalledWith({
-			type: "action",
-			action: "historyButtonClicked",
-		})
-		// The lookup must target the re-pointed tracked panel (A), not B or the
-		// sidebar: a lookup of the wrong panel would still reach the mock.
-		expect(ClineProvider.getInstanceForView as Mock).toHaveBeenCalledWith(panelA)
-
 		// Closing the last live tab clears the ref again.
 		const disposeA = (panelA.onDidDispose as Mock).mock.calls[0]![0] as () => void
 		disposeA()
 		expect(getPanel()).toBeUndefined()
 	})
 
-	it("re-points the tracked tab at the best remaining live panel on close", async () => {
-		const makePanel = (marker: string) =>
-			Object.assign({} as vscode.WebviewPanel, {
-				marker,
-				webview: { postMessage: vi.fn() },
-				onDidChangeViewState: vi.fn(),
-				onDidDispose: vi.fn(),
-			})
-		const openThree = async (p1: vscode.WebviewPanel, p2: vscode.WebviewPanel, p3: vscode.WebviewPanel) => {
-			;(vscode.window.createWebviewPanel as Mock)
-				.mockReturnValueOnce(p1)
-				.mockReturnValueOnce(p2)
-				.mockReturnValueOnce(p3)
-			// A preceding test's instance-lookup double must not leak into the reuse
-			// path: each open here creates a fresh panel.
-			;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
-			await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
-			await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
-			await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
-			// The last created panel becomes the tracked tab.
-			;(p3.onDidChangeViewState as Mock).mock.calls[0]![0]!({ webviewPanel: p3 })
-			expect(getPanel()).toBe(p3)
-			return p3
-		}
-		const disposeTracked = (p: vscode.WebviewPanel) => {
-			const handler = (p.onDidDispose as Mock).mock.calls[0]![0] as () => void
-			handler()
-		}
+	it("keeps a hidden live tab as the tracked ref when the tracked panel closes", async () => {
+		// A Zoo Code tab that sits open behind another editor in its group is neither active nor
+		// visible. It is still a live tab, so the tracked ref must keep resolving the tab-scoped
+		// commands and focusInput at it - clearing the reference is for when nothing remains.
+		const panelA = Object.assign({} as vscode.WebviewPanel, {
+			marker: "panel-A",
+			webview: { postMessage: vi.fn() },
+			onDidChangeViewState: vi.fn(),
+			onDidDispose: vi.fn(),
+		})
+		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelA)
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
-		// Phase 1 — an active remaining panel wins over a visible one, even
-		// while the active panel itself is not visible: during a view-state
-		// transition active and visible can diverge, and the active panel is
-		// the one the user was last looking at, so it must win the re-pointing.
-		const panelA = makePanel("phase-1-A")
-		const panelD = makePanel("phase-1-D")
-		const panelC = makePanel("phase-1-C")
-		await openThree(panelA, panelD, panelC)
-		Object.assign(panelA, { active: true, visible: false })
-		Object.assign(panelD, { active: false, visible: true })
-		disposeTracked(panelC)
+		const panelB = Object.assign({} as vscode.WebviewPanel, {
+			marker: "panel-B",
+			webview: { postMessage: vi.fn() },
+			onDidChangeViewState: vi.fn(),
+			onDidDispose: vi.fn(),
+		})
+		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelB)
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+		Object.assign(panelB, { active: true, visible: true })
+		;(panelB.onDidChangeViewState as Mock).mock.calls[0]![0]!({ webviewPanel: panelB })
+		expect(getPanel()).toBe(panelB)
+
+		// Closing the tracked panel leaves only the hidden tab: neither flag is set on it.
+		const disposeB = (panelB.onDidDispose as Mock).mock.calls[0]![0] as () => void
+		disposeB()
+		expect(panelA.active).toBeUndefined()
+		expect(panelA.visible).toBeUndefined()
 		expect(getPanel()).toBe(panelA)
 
-		// Phase 2 — a visible remaining panel wins over a hidden one.
-		__resetLiveTabPanelsForTests()
-		setPanel(undefined, "tab")
-		const panelE = makePanel("phase-2-E")
-		const panelV = makePanel("phase-2-V")
-		const panelC2 = makePanel("phase-2-C")
-		await openThree(panelE, panelV, panelC2)
-		Object.assign(panelE, { active: false, visible: false })
-		Object.assign(panelV, { active: false, visible: true })
-		disposeTracked(panelC2)
-		expect(getPanel()).toBe(panelV)
+		// Closing that tab too leaves nothing live, and only then is the ref cleared.
+		const disposeA = (panelA.onDidDispose as Mock).mock.calls[0]![0] as () => void
+		disposeA()
+		expect(getPanel()).toBeUndefined()
+	})
 
-		// Phase 3 — with no active or visible remaining panel, the first remaining
-		// panel keeps the tracked ref: a panel can be open but hidden behind another
-		// editor group (neither active nor visible), and dropping the ref here would
-		// let the next open create a second panel instead of revealing it.
-		__resetLiveTabPanelsForTests()
-		setPanel(undefined, "tab")
-		const panelH1 = makePanel("phase-3-H1")
-		const panelH2 = makePanel("phase-3-H2")
-		const panelC3 = makePanel("phase-3-C")
-		await openThree(panelH1, panelH2, panelC3)
-		Object.assign(panelH1, { active: false, visible: false })
-		Object.assign(panelH2, { active: false, visible: false })
-		disposeTracked(panelC3)
-		expect(getPanel()).toBe(panelH1)
+	it("prefers the active panel over a merely visible one when re-pointing the tracked tab ref", async () => {
+		// Panel A is created and tracked first and stays merely visible...
+		const panelA = Object.assign({} as vscode.WebviewPanel, {
+			marker: "panel-A",
+			webview: { postMessage: vi.fn() },
+			onDidChangeViewState: vi.fn(),
+			onDidDispose: vi.fn(),
+		})
+		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelA)
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+
+		// ...then panel B opens and becomes the active (tracked) panel.
+		const panelB = Object.assign({} as vscode.WebviewPanel, {
+			marker: "panel-B",
+			webview: { postMessage: vi.fn() },
+			onDidChangeViewState: vi.fn(),
+			onDidDispose: vi.fn(),
+		})
+		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelB)
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+		Object.assign(panelB, { active: true, visible: true })
+		;(panelB.onDidChangeViewState as Mock).mock.calls[0]![0]!({ webviewPanel: panelB })
+		expect(getPanel()).toBe(panelB)
+
+		// A third panel activates and becomes the tracked one...
+		const panelC = Object.assign({} as vscode.WebviewPanel, {
+			marker: "panel-C",
+			webview: { postMessage: vi.fn() },
+			onDidChangeViewState: vi.fn(),
+			onDidDispose: vi.fn(),
+		})
+		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelC)
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+		Object.assign(panelC, { active: true, visible: true })
+		Object.assign(panelA, { visible: true })
+		;(panelC.onDidChangeViewState as Mock).mock.calls[0]![0]!({ webviewPanel: panelC })
+		expect(getPanel()).toBe(panelC)
+
+		// ...so when it closes, the re-point must pick the active panel (B) over the
+		// merely visible one (A): the active tab is the current tab.
+		const disposeC = (panelC.onDidDispose as Mock).mock.calls[0]![0] as () => void
+		disposeC()
+		expect(getPanel()).toBe(panelB)
+
+		// Tidy up the still-live panels so module state does not leak into other tests.
+		;(panelA.onDidDispose as Mock).mock.calls[0]![0]!()
+		;(panelB.onDidDispose as Mock).mock.calls[0]![0]!()
 	})
 
 	it("disposes a tab panel whose webview resolution rejects so it cannot linger as a stale tracked tab", async () => {
@@ -1193,9 +1279,13 @@ describe("openClineInNewTab", () => {
 		disposeSpy.mockResolvedValue(undefined)
 
 		// The command surfaces the same failure as before the guard existed...
-		await expect(openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })).rejects.toThrow(
-			"resolve failed",
-		)
+		await expect(
+			openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			}),
+		).rejects.toThrow("resolve failed")
 
 		// ...the failed panel is disposed...
 		expect(broken.dispose).toHaveBeenCalledTimes(1)
@@ -1235,9 +1325,13 @@ describe("openClineInNewTab", () => {
 		const disposeSpy = vi.spyOn(ClineProvider.prototype, "dispose")
 		disposeSpy.mockRejectedValue(new Error("dispose failed"))
 
-		await expect(openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })).rejects.toThrow(
-			"resolve failed",
-		)
+		await expect(
+			openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			}),
+		).rejects.toThrow("resolve failed")
 
 		expect(broken.dispose).toHaveBeenCalledTimes(1)
 		expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
@@ -1251,8 +1345,16 @@ describe("openClineInNewTab", () => {
 
 	it("serializes concurrent opens so overlapping calls create one panel and share one provider", async () => {
 		const [first, second] = await Promise.all([
-			openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel }),
-			openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel }),
+			openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			}),
+			openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			}),
 		])
 
 		// Overlapping "Open in editor" calls must share the in-flight
@@ -1408,7 +1510,11 @@ describe("openClineInNewTab", () => {
 
 	it("creates a fresh panel for a new call once the previous creation settled and its provider disposed", async () => {
 		// The first open settles and tracks its panel.
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
 
 		// The tracked provider is disposed, so the next open cannot reuse the
@@ -1416,7 +1522,11 @@ describe("openClineInNewTab", () => {
 		// be returned, and a fresh panel is created.
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
 
-		const secondProvider = await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		const secondProvider = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 
 		const ctor = vi.mocked(ClineProvider)
 		const second = ctor.mock.instances[1]
@@ -1440,13 +1550,21 @@ describe("openClineInNewTab", () => {
 		})
 
 		// First open creates and tracks panel A.
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 		expect(getPanel()).toBe(createdPanels[0])
 
 		// Panel A's provider is disposed before the second open, so the
 		// second open creates the replacement panel B.
 		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
-		await openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(2)
 		expect(getPanel()).toBe(createdPanels[1])
 
@@ -1478,235 +1596,426 @@ describe("openClineInNewTab", () => {
 			action: "historyButtonClicked",
 		})
 	})
-})
 
-describe("openClineInNewTab initialization failure", () => {
-	let mockOutputChannel: vscode.OutputChannel
-	let mockContext: vscode.ExtensionContext
-
-	beforeEach(() => {
-		vi.clearAllMocks()
-
-		mockOutputChannel = {
-			appendLine: vi.fn(),
-			append: vi.fn(),
-			clear: vi.fn(),
-			hide: vi.fn(),
-			name: "mock",
-			replace: vi.fn(),
-			show: vi.fn(),
-			dispose: vi.fn(),
+	it("re-points the tracked tab at the best remaining live panel on close", async () => {
+		const makePanel = (marker: string) =>
+			Object.assign({} as vscode.WebviewPanel, {
+				marker,
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn(),
+			})
+		const openThree = async (p1: vscode.WebviewPanel, p2: vscode.WebviewPanel, p3: vscode.WebviewPanel) => {
+			;(vscode.window.createWebviewPanel as Mock)
+				.mockReturnValueOnce(p1)
+				.mockReturnValueOnce(p2)
+				.mockReturnValueOnce(p3)
+			// A preceding test's instance-lookup double must not leak into the reuse
+			// path: each open here creates a fresh panel.
+			;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
+			await openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			})
+			await openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			})
+			await openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			})
+			// The last created panel becomes the tracked tab.
+			;(p3.onDidChangeViewState as Mock).mock.calls[0]![0]!({ webviewPanel: p3 })
+			expect(getPanel()).toBe(p3)
+			return p3
+		}
+		const disposeTracked = (p: vscode.WebviewPanel) => {
+			const handler = (p.onDidDispose as Mock).mock.calls[0]![0] as () => void
+			handler()
 		}
 
-		mockContext = {
-			subscriptions: [],
-			extensionUri: { path: "/mock/ext" },
-		} as unknown as vscode.ExtensionContext
+		// Phase 1 — an active remaining panel wins over a visible one, even
+		// while the active panel itself is not visible: during a view-state
+		// transition active and visible can diverge, and the active panel is
+		// the one the user was last looking at, so it must win the re-pointing.
+		const panelA = makePanel("phase-1-A")
+		const panelD = makePanel("phase-1-D")
+		const panelC = makePanel("phase-1-C")
+		await openThree(panelA, panelD, panelC)
+		Object.assign(panelA, { active: true, visible: false })
+		Object.assign(panelD, { active: false, visible: true })
+		disposeTracked(panelC)
+		expect(getPanel()).toBe(panelA)
 
-		const mockPanel = {
-			webview: { postMessage: vi.fn() },
-			onDidChangeViewState: vi.fn(),
-			onDidDispose: vi.fn(),
-		}
-		;(vscode.window.createWebviewPanel as Mock).mockReturnValue(mockPanel)
-
-		// Reset module-level panel state.
-		setPanel(undefined, "sidebar")
-		setPanel(undefined, "tab")
+		// Phase 2 — a visible remaining panel wins over a hidden one.
 		__resetLiveTabPanelsForTests()
+		setPanel(undefined, "tab")
+		const panelE = makePanel("phase-2-E")
+		const panelV = makePanel("phase-2-V")
+		const panelC2 = makePanel("phase-2-C")
+		await openThree(panelE, panelV, panelC2)
+		Object.assign(panelE, { active: false, visible: false })
+		Object.assign(panelV, { active: false, visible: true })
+		disposeTracked(panelC2)
+		expect(getPanel()).toBe(panelV)
+
+		// Phase 3 — with no active or visible remaining panel, the first remaining
+		// panel keeps the tracked ref: a panel can be open but hidden behind another
+		// editor group (neither active nor visible), and dropping the ref here would
+		// let the next open create a second panel instead of revealing it.
+		__resetLiveTabPanelsForTests()
+		setPanel(undefined, "tab")
+		const panelH1 = makePanel("phase-3-H1")
+		const panelH2 = makePanel("phase-3-H2")
+		const panelC3 = makePanel("phase-3-C")
+		await openThree(panelH1, panelH2, panelC3)
+		Object.assign(panelH1, { active: false, visible: false })
+		Object.assign(panelH2, { active: false, visible: false })
+		disposeTracked(panelC3)
+		expect(getPanel()).toBe(panelH1)
 	})
 
-	it("cleans up the tracked refs and disposes the provider when initialization fails", async () => {
-		const resolveSpy = vi
-			.spyOn(ClineProvider.prototype, "resolveWebviewView")
-			.mockRejectedValue(new Error("init failed"))
-		const disposeSpy = vi.spyOn(ClineProvider.prototype, "dispose").mockResolvedValue(undefined)
-
-		await expect(openClineInNewTab({ context: mockContext, outputChannel: mockOutputChannel })).rejects.toThrow(
-			"init failed",
-		)
-
-		// The half-registered panel must not stay tracked: the live registry
-		// drops it, the tracked tab ref is cleared (identity-guarded), and the
-		// provider is disposed so the failed surface leaves no listeners or
-		// state behind.
-		expect(__getLiveTabPanelCountForTests()).toBe(0)
-		expect(getPanel()).toBeUndefined()
-		expect(disposeSpy).toHaveBeenCalledTimes(1)
-
-		resolveSpy.mockRestore()
-		disposeSpy.mockRestore()
-	})
-
-	it("cleans up the tracked refs and disposes the provider when initialization fails", async () => {
-		const resolveSpy = vi
-			.spyOn(ClineProvider.prototype, "resolveWebviewView")
-			.mockRejectedValue(new Error("init failed"))
-		// The real provider dispose disposes the panel, which fires the disposal
-		// handler installed by createClineTabPanel; the double mirrors that
-		// contract so the tracked-ref cleanup runs the production path.
-		let disposeHandler: (() => void) | undefined
-		const failingPanel = Object.assign({} as vscode.WebviewPanel, {
-			webview: { postMessage: vi.fn() },
-			onDidChangeViewState: vi.fn(),
-			onDidDispose: vi.fn((handler: () => void) => {
-				disposeHandler = handler
-			}),
-			dispose: vi.fn(() => disposeHandler?.()),
-		})
-		;(vscode.window.createWebviewPanel as Mock).mockReturnValue(failingPanel)
-		const disposeSpy = vi.spyOn(ClineProvider.prototype, "dispose").mockImplementation(async () => {
-			failingPanel.dispose()
+	it("tracks the activated older tab so tab commands target its provider", async () => {
+		// Capture each created panel: panel A is created first, panel B second,
+		// so B (the newest) is the tracked tab after creation.
+		const createdPanels: Array<{
+			webview: { postMessage: Mock }
+			onDidChangeViewState: Mock
+			onDidDispose: Mock
+			active?: boolean
+			visible?: boolean
+		}> = []
+		;(vscode.window.createWebviewPanel as Mock).mockImplementation(() => {
+			const panel = {
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn(),
+			}
+			createdPanels.push(panel)
+			return panel
 		})
 
-		await expect(createClineTabPanel({ context: mockContext, outputChannel: mockOutputChannel })).rejects.toThrow(
-			"init failed",
-		)
-
-		// The half-registered panel must not stay tracked: the live registry
-		// drops it and the provider is disposed - disposing the provider
-		// disposes the panel, whose disposal handler then clears the tracked
-		// ref (no other live panel remains here).
-		expect(__getLiveTabPanelCountForTests()).toBe(0)
-		expect(getPanel()).toBeUndefined()
-		expect(disposeSpy).toHaveBeenCalledTimes(1)
-
-		resolveSpy.mockRestore()
-		disposeSpy.mockRestore()
-	})
-	it("makes an overlapping caller await the pending creation instead of reusing its initializing provider", async () => {
-		// Hold the creation inside resolveWebviewView. By then the tab panel is tracked and the
-		// provider is registered on it, so the tracked-tab reuse branch would hand the second
-		// caller a provider whose creation can still reject.
-		let rejectCreation!: (error: unknown) => void
-		const creationGate = new Promise<void>((_resolve, reject) => {
-			rejectCreation = reject
-		})
-		const constructedProvider = {
-			resolveWebviewView: vi.fn().mockReturnValue(creationGate),
-			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
-			dispose: vi.fn().mockResolvedValue(undefined),
-		}
-		// A plain function, not an arrow: the production code calls this with `new`.
-		vi.mocked(ClineProvider).mockImplementationOnce(function () {
-			return constructedProvider
-		} as never)
-		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(constructedProvider)
-
-		const options = {
+		await openClineInNewTab({
 			context: mockContext,
 			outputChannel: mockOutputChannel,
 			webviewFocusTracker: new WebviewFocusTracker(),
-		}
+		})
+		;(ClineProvider.getInstanceForView as Mock).mockReturnValue(undefined)
+		await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+		expect(getPanel()).toBe(createdPanels[1])
 
-		// A panel double that supports the reuse branch, so the failure below shows which
-		// branch the overlapping caller took instead of tripping over a missing member.
-		const panel = {
-			reveal: vi.fn().mockResolvedValue(undefined),
-			onDidChangeViewState: vi.fn().mockImplementation(() => ({ dispose: vi.fn() })),
-			onDidDispose: vi.fn().mockImplementation(() => ({ dispose: vi.fn() })),
-			webview: { postMessage: vi.fn().mockResolvedValue(true) },
-			dispose: vi.fn(),
-		}
-		vi.mocked(vscode.window.createWebviewPanel).mockReturnValue(panel as never)
-		const first = openClineInNewTab({ ...options })
-		// Let the first call create and track the panel, then block on its provider.
-		await vi.waitFor(() => expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1))
+		// Activating the older panel A must re-track the tab to A. VS Code passes
+		// the panel whose view state changed, so the event carries panel A itself.
+		const stateHandlerA = createdPanels[0].onDidChangeViewState.mock.calls[0][0] as (event: {
+			webviewPanel: (typeof createdPanels)[number]
+		}) => void
+		Object.assign(createdPanels[0], { active: true, visible: true })
+		stateHandlerA({ webviewPanel: createdPanels[0] })
+		expect(getPanel()).toBe(createdPanels[0])
 
-		const second = openClineInNewTab({ ...options })
-		rejectCreation(new Error("webview initialization failed"))
+		// A tab command now resolves the provider through panel A, not B.
+		const makeProvider = () => ({
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+			refreshWorkspace: vi.fn().mockResolvedValue(undefined),
+		})
+		const providerA = makeProvider()
+		const providerB = makeProvider()
+		;(ClineProvider.getInstanceForView as Mock).mockImplementation((panel: unknown) =>
+			panel === createdPanels[0] ? providerA : providerB,
+		)
+		const commandHandlers: Record<string, (...args: unknown[]) => unknown> = {}
+		;(vscode.commands.registerCommand as Mock).mockImplementation(
+			(id: string, callback: (...args: unknown[]) => unknown) => {
+				commandHandlers[id] = callback
+				return { dispose: vi.fn() }
+			},
+		)
+		registerCommands({ context: mockContext, outputChannel: mockOutputChannel, provider: {} as ClineProvider })
 
-		// Both callers joined the one creation, so both see its failure; the overlapping caller
-		// never revealed a panel whose provider was still initializing.
-		await expect(first).rejects.toThrow("webview initialization failed")
-		await expect(second).rejects.toThrow("webview initialization failed")
-		expect(constructedProvider.postMessageToWebview).not.toHaveBeenCalledWith({
+		await commandHandlers["zoo-code.plusButtonClickedInTab"]()
+
+		expect(ClineProvider.getInstanceForView as Mock).toHaveBeenCalledWith(createdPanels[0])
+		expect((providerA as { postMessageToWebview: Mock }).postMessageToWebview).toHaveBeenCalledWith({
 			type: "action",
-			action: "didBecomeVisible",
+			action: "chatButtonClicked",
 		})
-		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
+		expect((providerB as { postMessageToWebview: Mock }).postMessageToWebview).not.toHaveBeenCalled()
+	})
+	describe("openClineInNewTab initialization failure", () => {
+		let mockOutputChannel: vscode.OutputChannel
+		let mockContext: vscode.ExtensionContext
+
+		beforeEach(() => {
+			vi.clearAllMocks()
+
+			mockOutputChannel = {
+				appendLine: vi.fn(),
+				append: vi.fn(),
+				clear: vi.fn(),
+				hide: vi.fn(),
+				name: "mock",
+				replace: vi.fn(),
+				show: vi.fn(),
+				dispose: vi.fn(),
+			}
+
+			mockContext = makeExtensionContext()
+
+			const mockPanel = {
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn(),
+				dispose: vi.fn(),
+			}
+			;(vscode.window.createWebviewPanel as Mock).mockReturnValue(mockPanel)
+
+			// Reset module-level panel state.
+			setPanel(undefined, "sidebar")
+			setPanel(undefined, "tab")
+			__resetLiveTabPanelsForTests()
+		})
+
+		it("cleans up the tracked refs and disposes the provider when initialization fails", async () => {
+			const resolveSpy = vi
+				.spyOn(ClineProvider.prototype, "resolveWebviewView")
+				.mockRejectedValue(new Error("init failed"))
+			// The real provider dispose disposes the panel, which fires the disposal
+			// handler installed by createClineTabPanel; the double mirrors that
+			// contract so the tracked-ref cleanup runs the production path.
+			let disposeHandler: (() => void) | undefined
+			const failingPanel = Object.assign({} as vscode.WebviewPanel, {
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn((handler: () => void) => {
+					disposeHandler = handler
+				}),
+				dispose: vi.fn(() => disposeHandler?.()),
+			})
+			;(vscode.window.createWebviewPanel as Mock).mockReturnValue(failingPanel)
+			const disposeSpy = vi.spyOn(ClineProvider.prototype, "dispose").mockImplementation(async () => {
+				failingPanel.dispose()
+			})
+
+			await expect(
+				openClineInNewTab({
+					context: mockContext,
+					outputChannel: mockOutputChannel,
+					webviewFocusTracker: new WebviewFocusTracker(),
+				}),
+			).rejects.toThrow("init failed")
+
+			// The half-registered panel must not stay tracked: the live registry
+			// drops it and the provider is disposed - disposing the provider
+			// disposes the panel, whose disposal handler then clears the tracked
+			// ref (no other live panel remains here).
+			expect(__getLiveTabPanelCountForTests()).toBe(0)
+			expect(getPanel()).toBeUndefined()
+			expect(disposeSpy).toHaveBeenCalledTimes(1)
+
+			resolveSpy.mockRestore()
+			disposeSpy.mockRestore()
+		})
+
+		it("re-points the tracked tab at the surviving panel when a new panel's initialization fails", async () => {
+			// Panel A opens fully and becomes the tracked tab.
+			const panelA = Object.assign({} as vscode.WebviewPanel, {
+				marker: "panel-A",
+				active: true,
+				visible: true,
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn(),
+				dispose: vi.fn(),
+			})
+			;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelA)
+			await openClineInNewTab({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			})
+			expect(getPanel()).toBe(panelA)
+
+			// Panel B's initialization fails. Its provider dispose mirrors the real
+			// contract: disposing the provider disposes the panel, which fires the
+			// disposal handler installed by createClineTabPanel.
+			let disposeHandlerB: (() => void) | undefined
+			const panelB = Object.assign({} as vscode.WebviewPanel, {
+				marker: "panel-B",
+				active: true,
+				visible: true,
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn((handler: () => void) => {
+					disposeHandlerB = handler
+				}),
+				dispose: vi.fn(() => disposeHandlerB?.()),
+			})
+			;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(panelB)
+			const resolveSpy = vi
+				.spyOn(ClineProvider.prototype, "resolveWebviewView")
+				.mockRejectedValueOnce(new Error("init failed"))
+			const disposeSpy = vi.spyOn(ClineProvider.prototype, "dispose").mockImplementation(async () => {
+				panelB.dispose()
+			})
+
+			await expect(
+				createClineTabPanel({
+					context: mockContext,
+					outputChannel: mockOutputChannel,
+					webviewFocusTracker: new WebviewFocusTracker(),
+				}),
+			).rejects.toThrow("init failed")
+
+			// The failed panel leaves the live registry, and the tracked ref follows
+			// the disposal handler to the surviving panel A instead of being cleared
+			// up front - clearing it first would make the handler skip the re-point
+			// and leave the tab surface without a provider.
+			expect(__getLiveTabPanelCountForTests()).toBe(1)
+			expect(getPanel()).toBe(panelA)
+			expect(disposeSpy).toHaveBeenCalledTimes(1)
+
+			// Tab-scoped commands resolve the provider from the tracked panel, so
+			// they target panel A's provider again.
+			const providerA = {
+				evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+				refreshWorkspace: vi.fn().mockResolvedValue(undefined),
+				postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			}
+			;(ClineProvider.getInstanceForView as Mock).mockImplementation((view: unknown) =>
+				view === panelA ? providerA : undefined,
+			)
+			const commandHandlers: Record<string, (...args: unknown[]) => unknown> = {}
+			;(vscode.commands.registerCommand as Mock).mockImplementation(
+				(id: string, cb: (...args: unknown[]) => unknown) => {
+					commandHandlers[id] = cb
+					return { dispose: vi.fn() }
+				},
+			)
+			registerCommands({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				provider: {} as ClineProvider,
+			})
+			await commandHandlers["zoo-code.plusButtonClickedInTab"]()
+			expect(providerA.evictCurrentTask).toHaveBeenCalledTimes(1)
+			expect(providerA.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "chatButtonClicked" })
+
+			resolveSpy.mockRestore()
+			disposeSpy.mockRestore()
+		})
 	})
 
-	it("clears the tracked tab and closes the panel when webview resolution rejects", async () => {
-		const initError = new Error("webview initialization failed")
-		const constructedProvider = {
-			resolveWebviewView: vi.fn().mockRejectedValue(initError),
-			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
-			dispose: vi.fn().mockResolvedValue(undefined),
-		}
-		// A plain function, not an arrow: the production code calls this with `new`.
-		vi.mocked(ClineProvider).mockImplementationOnce(function () {
-			return constructedProvider
-		} as never)
-		const panel = {
-			reveal: vi.fn().mockResolvedValue(undefined),
-			onDidChangeViewState: vi.fn().mockImplementation(() => ({ dispose: vi.fn() })),
-			onDidDispose: vi.fn().mockImplementation(() => ({ dispose: vi.fn() })),
-			webview: { postMessage: vi.fn().mockResolvedValue(true) },
-			dispose: vi.fn(),
-		}
-		vi.mocked(vscode.window.createWebviewPanel).mockReturnValue(panel as never)
+	describe("createClineTabPanel", () => {
+		let mockOutputChannel: vscode.OutputChannel
+		let mockContext: vscode.ExtensionContext
 
-		const thrown = await openClineInNewTab({
-			context: mockContext,
-			outputChannel: mockOutputChannel,
-			webviewFocusTracker: new WebviewFocusTracker(),
-		}).catch((error: unknown) => error)
+		beforeEach(() => {
+			vi.clearAllMocks()
 
-		expect(thrown).toBe(initError)
-		// A rejected initialization must not leave the failed panel tracked: the next
-		// "Open in editor" click would reuse the provider whose creation just failed, and
-		// the panel would stay tracked with nothing left to clear it.
-		expect(getPanel()).toBeUndefined()
-		expect(panel.dispose).toHaveBeenCalledTimes(1)
-		expect(constructedProvider.dispose).toHaveBeenCalledTimes(1)
-		// The listeners exist before the await, which is what makes the cleanup above
-		// and the dispose listener below apply to a panel that failed to initialize.
-		// Registered before the await: a creation that fails inside resolveWebviewView
-		// still has its panel listeners installed.
-		expect(panel.onDidDispose).toHaveBeenCalledTimes(1)
-		expect(panel.onDidChangeViewState).toHaveBeenCalledTimes(1)
-		expect(panel.onDidDispose.mock.invocationCallOrder[0]).toBeLessThan(
-			constructedProvider.resolveWebviewView.mock.invocationCallOrder[0],
-		)
-	})
+			mockOutputChannel = {
+				appendLine: vi.fn(),
+				append: vi.fn(),
+				clear: vi.fn(),
+				hide: vi.fn(),
+				name: "mock",
+				replace: vi.fn(),
+				show: vi.fn(),
+				dispose: vi.fn(),
+			}
 
-	it("keeps the initialization error when the failed tab's provider teardown rejects", async () => {
-		const initError = new Error("webview initialization failed")
-		const teardownError = new Error("provider teardown failed")
-		const constructedProvider = {
-			resolveWebviewView: vi.fn().mockRejectedValue(initError),
-			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
-			dispose: vi.fn().mockRejectedValue(teardownError),
-		}
-		vi.mocked(ClineProvider).mockImplementationOnce(function () {
-			return constructedProvider
-		} as never)
-		const panel = {
-			reveal: vi.fn().mockResolvedValue(undefined),
-			onDidChangeViewState: vi.fn().mockImplementation(() => ({ dispose: vi.fn() })),
-			onDidDispose: vi.fn().mockImplementation(() => ({ dispose: vi.fn() })),
-			webview: { postMessage: vi.fn().mockResolvedValue(true) },
-			dispose: vi.fn(),
-		}
-		vi.mocked(vscode.window.createWebviewPanel).mockReturnValue(panel as never)
+			mockContext = makeExtensionContext()
 
-		const thrown = await openClineInNewTab({
-			context: mockContext,
-			outputChannel: mockOutputChannel,
-			webviewFocusTracker: new WebviewFocusTracker(),
-		}).catch((error: unknown) => error)
+			const mockPanel = {
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn(),
+				dispose: vi.fn(),
+			}
+			;(vscode.window.createWebviewPanel as Mock).mockReturnValue(mockPanel)
 
-		// The rejection the caller sees is still the initialization failure; the teardown
-		// failure is logged beside it instead of taking its place.
-		expect(thrown).toBe(initError)
-		expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
-			expect.stringContaining(
-				"[openClineInNewTab] provider disposal failed after initialization failure: provider teardown failed (initialization error: webview initialization failed)",
-			),
-		)
-		expect(getPanel()).toBeUndefined()
-		expect(panel.dispose).toHaveBeenCalledTimes(1)
+			// Reset module-level panel state.
+			setPanel(undefined, "sidebar")
+			setPanel(undefined, "tab")
+			__resetLiveTabPanelsForTests()
+		})
+
+		it("always creates a fresh panel even when a tab is already tracked", async () => {
+			const mockTrackedPanel = {
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn(),
+				dispose: vi.fn(),
+				reveal: vi.fn().mockResolvedValue(undefined),
+			} as unknown as vscode.WebviewPanel
+			setPanel(mockTrackedPanel, "tab")
+			// The provider that owns the tab tracked before this call.
+			const trackedProvider = { postMessageToWebview: vi.fn() }
+			;(ClineProvider.getInstanceForView as Mock).mockReturnValue(trackedProvider)
+
+			const freshProvider = await createClineTabPanel({
+				context: mockContext,
+				outputChannel: mockOutputChannel,
+				webviewFocusTracker: new WebviewFocusTracker(),
+			})
+
+			expect(mockTrackedPanel.reveal).not.toHaveBeenCalled()
+			expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
+			// The creation must hand back the provider it just constructed for the new
+			// panel: returning the tracked provider would send API.startNewTask({ newTab: true })
+			// to the tab that was already there instead of the fresh one.
+			expect(freshProvider).toBeInstanceOf(ClineProvider)
+			expect(freshProvider).not.toBe(trackedProvider)
+		})
+
+		it("cleans up the tracked refs and disposes the provider when initialization fails", async () => {
+			const resolveSpy = vi
+				.spyOn(ClineProvider.prototype, "resolveWebviewView")
+				.mockRejectedValue(new Error("init failed"))
+			// The real provider dispose disposes the panel, which fires the disposal
+			// handler installed by createClineTabPanel; the double mirrors that
+			// contract so the tracked-ref cleanup runs the production path.
+			let disposeHandler: (() => void) | undefined
+			const failingPanel = Object.assign({} as vscode.WebviewPanel, {
+				webview: { postMessage: vi.fn() },
+				onDidChangeViewState: vi.fn(),
+				onDidDispose: vi.fn((handler: () => void) => {
+					disposeHandler = handler
+				}),
+				dispose: vi.fn(() => disposeHandler?.()),
+			})
+			;(vscode.window.createWebviewPanel as Mock).mockReturnValue(failingPanel)
+			const disposeSpy = vi.spyOn(ClineProvider.prototype, "dispose").mockImplementation(async () => {
+				failingPanel.dispose()
+			})
+
+			await expect(
+				createClineTabPanel({
+					context: mockContext,
+					outputChannel: mockOutputChannel,
+					webviewFocusTracker: new WebviewFocusTracker(),
+				}),
+			).rejects.toThrow("init failed")
+
+			// The half-registered panel must not stay tracked: the live registry
+			// drops it and the provider is disposed - disposing the provider
+			// disposes the panel, whose disposal handler then clears the tracked
+			// ref (no other live panel remains here).
+			expect(__getLiveTabPanelCountForTests()).toBe(0)
+			expect(getPanel()).toBeUndefined()
+			expect(disposeSpy).toHaveBeenCalledTimes(1)
+
+			resolveSpy.mockRestore()
+			disposeSpy.mockRestore()
+		})
 	})
 	// Determinism guard for this suite: vi.clearAllMocks clears calls but keeps
 	// mockReturnValue and mockImplementation, so an instance-lookup double installed by any

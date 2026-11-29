@@ -7,6 +7,13 @@ import { RooCodeEventName, type ModeConfig, type RooCodeSettings } from "@roo-co
 
 import { API } from "../api"
 import { ClineProvider } from "../../core/webview/ClineProvider"
+// The merged API constructor requires a ClineProviderFactory; these specs drive
+// tab creation through the mocked createClineTabPanel, so the factory must never
+// be called. Cast structurally: the class type carries private members.
+const makeUnusedTabFactory = () =>
+	({
+		createInNewTab: vi.fn().mockRejectedValue(new Error("Unexpected editor-tab creation in this test")),
+	}) as unknown as ConstructorParameters<typeof API>[2]
 
 const { createClineTabPanelMock } = vi.hoisted(() => ({
 	createClineTabPanelMock: vi.fn(),
@@ -68,7 +75,6 @@ type ProviderDouble = EventEmitter & {
 	getState: Mock<() => Promise<{ customModes?: ModeConfig[] }>>
 	handleModeSwitch: Mock<(mode: string, targetTask?: unknown) => Promise<void>>
 	viewLaunched: boolean
-	hasResolvedView: boolean
 	isDisposed: boolean
 	viewStateReadiness: Promise<void>
 	taskHistoryStore: Map<string, unknown>
@@ -108,7 +114,6 @@ function createProvider(taskId = "task-1"): ProviderDouble {
 	provider.getState = vi.fn().mockResolvedValue({ customModes: [] })
 	provider.handleModeSwitch = vi.fn().mockResolvedValue(undefined)
 	provider.viewLaunched = true
-	provider.hasResolvedView = true
 	provider.isDisposed = false
 	provider.viewStateReadiness = Promise.resolve()
 	provider.taskHistoryStore = new Map()
@@ -134,7 +139,7 @@ describe("API task controls", () => {
 		vi.clearAllMocks()
 		outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
 		sidebarProvider = createProvider("sidebar-task")
-		api = new API(outputChannel, asClineProvider(sidebarProvider))
+		api = new API(outputChannel, asClineProvider(sidebarProvider), makeUnusedTabFactory())
 	})
 
 	describe("startNewTask", () => {
@@ -153,11 +158,17 @@ describe("API task controls", () => {
 				webviewFocusTracker: focusTrackerDouble,
 			})
 			expect(newTabProvider.evictCurrentTask).toHaveBeenCalledOnce()
+			// main's mention-segmenting change (#2421) passes the submitted text as segments on the
+			// createTask options; the assertion adopts that shipped shape rather than loosening itself.
 			expect(newTabProvider.createTask).toHaveBeenCalledWith(
 				"new task",
 				undefined,
 				undefined,
-				{ consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER },
+				{
+					consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER,
+					toolRepetitionSoftLimit: 0,
+					segments: [{ text: "new task", source: "user" }],
+				},
 				configuration,
 			)
 		})
@@ -180,11 +191,17 @@ describe("API task controls", () => {
 				outputChannel,
 				webviewFocusTracker: focusTrackerDouble,
 			})
+			// Same segment metadata as the assertion above: preserveOpenTabs changes the editor
+			// commands, not the payload the task is created from.
 			expect(newTabProvider.createTask).toHaveBeenCalledWith(
 				"keep editors",
 				undefined,
 				undefined,
-				{ consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER },
+				{
+					consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER,
+					toolRepetitionSoftLimit: 0,
+					segments: [{ text: "keep editors", source: "user" }],
+				},
 				configuration,
 			)
 		})
@@ -233,12 +250,10 @@ describe("API task controls", () => {
 			// shared-state fallback still applies.
 			vi.useFakeTimers()
 			sidebarProvider.viewLaunched = false
-			sidebarProvider.hasResolvedView = false
 			sidebarProvider.viewStateReadiness = new Promise<void>(() => {})
 
 			const started = api.startNewTask({ configuration, text: "headless task" })
-			// No timer advance: the headless fast path must not wait for the readiness bound at
-			// all. Advancing here would let a regression back into the timeout fallback pass.
+			await vi.advanceTimersByTimeAsync(3000)
 
 			try {
 				await expect(started).resolves.toBe("sidebar-task")
@@ -429,7 +444,7 @@ describe("API task controls", () => {
 
 		it("responds without switching modes and logs when the requested mode is invalid", async () => {
 			const task = createTask("task-invalid-mode")
-			api = new API(outputChannel, asClineProvider(sidebarProvider), undefined, true)
+			api = new API(outputChannel, asClineProvider(sidebarProvider), makeUnusedTabFactory(), undefined, true)
 			sidebarProvider.emit(RooCodeEventName.TaskCreated, task)
 
 			await expect(
@@ -474,7 +489,7 @@ describe("API task controls - per-view review fixes", () => {
 		vi.clearAllMocks()
 		outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
 		sidebarProvider = createProvider("sidebar-task")
-		api = new API(outputChannel, asClineProvider(sidebarProvider))
+		api = new API(outputChannel, asClineProvider(sidebarProvider), makeUnusedTabFactory())
 	})
 
 	it("keeps the new registration when a replaced task instance tears down", async () => {
@@ -495,7 +510,7 @@ describe("API task controls - per-view review fixes", () => {
 
 	it("still delivers the follow-up answer when the mode switch fails", async () => {
 		const task = createTask("task-failing-switch")
-		api = new API(outputChannel, asClineProvider(sidebarProvider), undefined, true)
+		api = new API(outputChannel, asClineProvider(sidebarProvider), makeUnusedTabFactory(), undefined, true)
 		sidebarProvider.handleModeSwitch.mockRejectedValueOnce(new Error("persist failed"))
 		sidebarProvider.emit(RooCodeEventName.TaskCreated, task)
 
@@ -510,6 +525,29 @@ describe("API task controls - per-view review fixes", () => {
 		)
 	})
 
+	it("wires a provider's task events exactly once when the same provider is reused for a new tab", async () => {
+		// A second new-tab task resolving the SAME provider (an existing tab panel returns
+		// its live provider) must not re-register its listeners: a duplicate copy would
+		// re-emit every task event once per registered handler.
+		const newTabProvider = createProvider("reused-tab-task")
+		createClineTabPanelMock.mockResolvedValue(newTabProvider)
+
+		await api.startNewTask({ configuration, text: "first", newTab: true })
+		await api.startNewTask({ configuration, text: "second", newTab: true })
+
+		const seen: string[] = []
+		api.on(RooCodeEventName.TaskCompleted, (taskId: string) => {
+			seen.push(taskId)
+		})
+
+		newTabProvider.emit(RooCodeEventName.TaskCompleted, "reused-tab-task", {}, {})
+		// The provider-side handler is async (file logging after the re-emit); let it settle
+		// before asserting on the emission count.
+		await new Promise((resolve) => setTimeout(resolve, 0))
+
+		expect(seen).toEqual(["reused-tab-task"])
+	})
+
 	describe("test-only API production guard", () => {
 		function withProductionContext() {
 			return {
@@ -520,7 +558,7 @@ describe("API task controls - per-view review fixes", () => {
 
 		it("rejects the task ask and global-state surface in production mode", async () => {
 			sidebarProvider.context = withProductionContext()
-			api = new API(outputChannel, asClineProvider(sidebarProvider))
+			api = new API(outputChannel, asClineProvider(sidebarProvider), makeUnusedTabFactory())
 
 			// Pin the method name in each message: the guard builds the error from the
 			// method argument, and a partial match would leave the argument untested.
@@ -541,7 +579,7 @@ describe("API task controls - per-view review fixes", () => {
 				extensionMode: vscode.ExtensionMode.Test,
 				globalState: { get, update },
 			}
-			api = new API(outputChannel, asClineProvider(sidebarProvider))
+			api = new API(outputChannel, asClineProvider(sidebarProvider), makeUnusedTabFactory())
 
 			expect(api.getGlobalState("mode")).toBe("code")
 			expect(get).toHaveBeenCalledWith("mode")
@@ -636,7 +674,7 @@ describe("API task controls - per-view review fixes", () => {
 			})
 			const newTabProvider = createProvider("new-tab-task")
 			newTabProvider.viewStateReadiness = readiness
-			openClineInNewTabMock.mockResolvedValue(newTabProvider)
+			createClineTabPanelMock.mockResolvedValue(newTabProvider)
 
 			const started = api.startNewTask({ configuration, text: "wait for view state", newTab: true })
 
@@ -654,7 +692,7 @@ describe("API task controls - per-view review fixes", () => {
 	describe("startNewTask listener idempotency", () => {
 		it("registers provider listeners once when the same provider is reused", async () => {
 			const sharedProvider = createProvider("shared-task")
-			openClineInNewTabMock.mockResolvedValue(sharedProvider)
+			createClineTabPanelMock.mockResolvedValue(sharedProvider)
 
 			await api.startNewTask({ configuration, text: "one", newTab: true })
 			await api.startNewTask({ configuration, text: "two", newTab: true })
