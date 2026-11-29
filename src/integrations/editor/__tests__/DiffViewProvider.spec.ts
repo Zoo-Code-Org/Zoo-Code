@@ -3579,6 +3579,71 @@ describe("DiffViewProvider", () => {
 			expect(applyEdit).not.toHaveBeenCalled()
 		})
 
+		// The contract the owning-pass comment states - the session is closed once and only once - has
+		// to hold between joiners as well: runTeardown() returns the same false to every caller that
+		// waits on an in-flight pass, so without a claim each of them would run reset() and the pass
+		// would finalize as many times as there were cancellations.
+		it("two cancellations waiting on one save-owned pass finalize the session once", async () => {
+			let release: () => void = () => {}
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			let markEntered!: () => void
+			const entered = new Promise<void>((resolve) => {
+				markEntered = resolve
+			})
+			const closeAllDiffViews = vi.fn().mockImplementation(async () => {
+				markEntered()
+				await gate
+			})
+			diffViewProvider["closeAllDiffViews"] = closeAllDiffViews
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			const restorePreviewTabs = vi.fn().mockResolvedValue(undefined)
+			const reset = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = restorePreviewTabs
+			diffViewProvider["reset"] = reset
+			const applyEdit = vi.mocked(vscode.workspace.applyEdit)
+			applyEdit.mockResolvedValue(true)
+			diffViewProvider["relPath"] = "mock-target-file.ts"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
+			diffViewProvider["newContent"] = "content"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({
+					uri: makeUri(mockTargetPath),
+					getText: vi.fn().mockReturnValue("content"),
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				}),
+			})
+
+			const save = settleOutcome(diffViewProvider.saveChanges(false))
+			try {
+				expect(await raceCleanupEntry(entered, save)).toBe("entered")
+
+				// Task.disposeOnce() reaches revertChanges() while the save's pass owns the session, and a
+				// second disposal of the same session joins that very same pass.
+				const firstRevert = settleOutcome(diffViewProvider.revertChanges())
+				await new Promise((resolve) => setImmediate(resolve))
+				const secondRevert = settleOutcome(diffViewProvider.revertChanges())
+				await new Promise((resolve) => setImmediate(resolve))
+				expect(applyEdit).not.toHaveBeenCalled()
+
+				release()
+				const outcomes = await Promise.all([save, firstRevert, secondRevert])
+				expect(outcomes.map((outcome) => outcome.status)).toEqual(["resolved", "resolved", "resolved"])
+			} finally {
+				release()
+			}
+
+			// The owning pass restored the preview tabs once, and the session it left open is closed
+			// once: the pass that ran the tabs does not reset, so only the first waiting caller may
+			// finalize and the second must leave the session alone.
+			expect(restorePreviewTabs).toHaveBeenCalledTimes(1)
+			expect(reset).toHaveBeenCalledTimes(1)
+			expect(applyEdit).not.toHaveBeenCalled()
+		})
+
 		// The pre-merge row this covers: a cancellation or disposal that lands while the save owns
 		// its post-publish teardown used to leave the provider mid-edit. The save's pass closes the
 		// views and restores the tabs but never resets, the waiting revertChanges() returned without

@@ -58,6 +58,11 @@ export class DiffViewProvider {
 	 * session open for the waiting caller to close.
 	 */
 	private teardownPassResets = false
+	// Whether the session for the current teardown pass has already been claimed by a caller that
+	// joined the pass. runTeardown() returns the same false to every joiner, so without a claim
+	// each waiting cancellation would close the session once and the pass would finalize as many
+	// times as there were callers.
+	private teardownPassFinalized = false
 	// Counts the teardown passes this provider has actually run; a caller that awaited an
 	// in-flight pass does not count. A save uses it to tell its own post-publish cleanup apart
 	// from a teardown a cancellation or disposal started underneath it: once any teardown has
@@ -1008,7 +1013,13 @@ export class DiffViewProvider {
 			// save's discard cleanup - leaves the session open, and the tool caller whose error
 			// handling owns that reset may never come back after a cancellation or disposal. The
 			// owning pass has returned, so the session is closed once and only once.
-			await this.reset()
+			// Once and only once also holds between joiners: every caller that waited on this pass
+			// received the same false return, so the first of them claims the close before awaiting
+			// it and the rest leave the session alone.
+			if (!this.teardownPassFinalized) {
+				this.teardownPassFinalized = true
+				await this.reset()
+			}
 		}
 	}
 
@@ -1119,6 +1130,7 @@ export class DiffViewProvider {
 		// A pass starts clean: state recorded for an earlier pass must not leak into this one.
 		this.teardownCancellationRequested = false
 		this.teardownPassResets = false
+		this.teardownPassFinalized = false
 		let release!: () => void
 		const tracked = new Promise<void>((resolve) => {
 			release = resolve
