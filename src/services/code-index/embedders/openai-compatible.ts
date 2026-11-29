@@ -37,10 +37,9 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 	private readonly isFullUrl: boolean
 	private readonly maxItemTokens: number
 	readonly rateLimitScope: string
-	// Batches (with usage) done before a 429, reused by a paced rerun of the same call. A stopped
-	// paced wait or a non-429 failure never reruns, so those and any other call drop them.
+	// Batches done before a 429, keyed by content so a paced rerun skips them. After a stopped wait
+	// they stay until the next success or non-429 failure on this embedder clears the map.
 	private readonly completedEmbeddings = new Map<string, Required<EmbeddingResponse>>()
-	private completedCallKey = ""
 
 	/**
 	 * Creates a new OpenAI Compatible embedder
@@ -77,7 +76,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 		// Cache the URL type check for performance
 		this.isFullUrl = this.isFullEndpointUrl(baseUrl)
 		this.maxItemTokens = maxItemTokens || MAX_ITEM_TOKENS
-		this.rateLimitScope = makeRateLimitScope("openai-compatible", baseUrl, apiKey)
+		this.rateLimitScope = makeRateLimitScope("openai-compatible", baseUrl)
 	}
 
 	/**
@@ -114,9 +113,6 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 				})
 			: texts
 
-		const callKey = JSON.stringify([modelToUse, ...processedTexts])
-		if (callKey !== this.completedCallKey) this.completedEmbeddings.clear()
-		this.completedCallKey = callKey
 		const allEmbeddings: number[][] = []
 		const usage = { promptTokens: 0, totalTokens: 0 }
 		const remainingTexts = [...processedTexts]

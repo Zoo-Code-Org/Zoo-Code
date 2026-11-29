@@ -760,7 +760,7 @@ describe("OpenAICompatibleEmbedder", () => {
 					expect(result.usage).toEqual({ promptTokens: 30, totalTokens: 30 })
 				})
 
-				it("drops kept batches when the next call has other texts", async () => {
+				it("drops kept batches when a later call on the embedder succeeds", async () => {
 					const embedder = new OpenAICompatibleEmbedder(azureUrl, testApiKey, testModelId, MAX_BATCH_TOKENS)
 					const texts = ["a", "b"].map((letter) => letter.repeat((MAX_BATCH_TOKENS - 1) * 4))
 					const ok = (values: number[]) =>
