@@ -4505,24 +4505,41 @@ export class ClineProvider
 					values.apiConfiguration = replacementSettings
 				}
 
-				// Direct private access: compile-time safe across sibling instances.
-				await instance._saveViewLocalStateFromMutation(values)
-				// The active task of a view pinned to the deleted profile holds its own API
-				// handler and sticky profile name built from the deleted profile: rebuild
-				// the handler with the replacement's settings and re-point the sticky name,
-				// or the running conversation keeps sending the deleted profile's
-				// configuration even though the view's buffer was re-pointed (the posted
-				// state prefers the task's own apiConfiguration). Only re-point when the
-				// task actually runs under the deleted profile: a view pinned to it can
-				// hold a task that follows a different sticky profile, and forcing the
-				// replacement would silently switch that conversation and rewrite its
-				// persisted profile name without the user asking.
-				if (instance.getCurrentTask()?.taskApiConfigName === deletedProfileName) {
-					if (replacementSettings) {
-						instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
+				// Commit through the sibling's own mutation queue, with the pin re-checked at commit
+				// time: the sibling may have queued a selection of another profile between the
+				// filter above and this write, and completing that selection must not end up
+				// underneath the replacement - the user chose it after this deletion read the
+				// live pins. Direct private access: compile-time safe across sibling instances.
+				const repinned = await instance["enqueueProviderProfileMutation"](async () => {
+					if (instance.pinnedProfileName !== deletedProfileName) {
+						return false
 					}
-					await instance.persistStickyProviderProfileToCurrentTask(replacementName)
+
+					// Direct private access: compile-time safe across sibling instances.
+					await instance._saveViewLocalStateFromMutation(values)
+					// The active task of a view pinned to the deleted profile holds its own API
+					// handler and sticky profile name built from the deleted profile: rebuild
+					// the handler with the replacement's settings and re-point the sticky name,
+					// or the running conversation keeps sending the deleted profile's
+					// configuration even though the view's buffer was re-pointed (the posted
+					// state prefers the task's own apiConfiguration). Only re-point when the
+					// task actually runs under the deleted profile: a view pinned to it can
+					// hold a task that follows a different sticky profile, and forcing the
+					// replacement would silently switch that conversation and rewrite its
+					// persisted profile name without the user asking.
+					if (instance.getCurrentTask()?.taskApiConfigName === deletedProfileName) {
+						if (replacementSettings) {
+							instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
+						}
+						await instance.persistStickyProviderProfileToCurrentTask(replacementName)
+					}
+					return true
+				})
+
+				if (!repinned) {
+					return
 				}
+
 				try {
 					await instance.postStateToWebview()
 				} catch (error) {

@@ -6756,6 +6756,114 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("leaves a sibling that chose another profile while the deletion waited to re-pin views", async () => {
+			// Defensive: the doubles in this suite can leave console writes pending
+			// at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// Declared before the try below so its finally block can name them: a failed
+			// assertion must not leave the sibling mutation queue held for every later test.
+			let releaseChosenSelection!: () => void
+			const chosenSelectionGate = new Promise<void>((resolve) => {
+				releaseChosenSelection = resolve
+			})
+			try {
+				const oldProfile: ProviderSettingsEntry = {
+					name: "old-profile",
+					id: "old-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				// A stable id keys the sibling's durable entry, so the assertion below names the
+				// entry under test instead of sweeping every view's pin.
+				await sibling.setViewStateId("stable-sibling-view")
+				// The sibling pins the profile being deleted, so the deletion below selects it
+				// for re-pinning onto the surviving profile.
+				sibling["viewLocalState"].currentApiConfigName = "old-profile"
+				sibling["viewLocalState"].apiConfiguration = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "deleted-profile-secret",
+				}
+				vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				})
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+
+				// The sibling has queued a selection of a third profile of its own: this is the
+				// mutation the deletion must not overwrite, and it stays queued - holding the
+				// sibling mutation queue - until the deletion has had its turn at the sibling.
+				const chosenSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "chosen-profile-key" }
+				const siblingChoseProfile = sibling["enqueueProviderProfileMutation"](async () => {
+					await chosenSelectionGate
+					await sibling["_saveViewLocalStateFromMutation"]({
+						currentApiConfigName: "chosen-profile",
+						apiConfiguration: chosenSettings,
+					})
+				})
+
+				const deletion = provider.deleteProviderProfile(oldProfile)
+				// The surviving profile is resolved immediately before the live views are
+				// re-pinned: once that read has happened, hand the deletion the event-loop turns
+				// its own write path needs while the sibling choice is still queued.
+				await vi.waitFor(() => expect(provider.providerSettingsManager.getProfile).toHaveBeenCalled())
+				await new Promise((resolve) => setImmediate(resolve))
+				await new Promise((resolve) => setImmediate(resolve))
+
+				// The sibling choice is still in flight: the re-pin may not push the surviving
+				// profile onto that view, so its buffer still names the profile it holds.
+				expect(sibling["viewLocalState"].currentApiConfigName).not.toBe("keeper-profile")
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual({
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "deleted-profile-secret",
+				})
+
+				releaseChosenSelection()
+				await deletion
+				await siblingChoseProfile
+
+				// The newer choice survives the deletion: the live buffer and the sibling's own
+				// durable entry both follow that selection instead of the surviving profile.
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("chosen-profile")
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual(chosenSettings)
+				const durableStates = sibling.contextProxy.getValue("viewStates")
+				expect(durableStates?.["stable-sibling-view"]?.currentApiConfigName).toBe("chosen-profile")
+				// Wait on the serialized view-state write queue that every
+				// viewStates mutation goes through, so queued persistence finishes
+				// while the console spies are still installed and teardown has no
+				// pending writes.
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				releaseChosenSelection()
+				await sibling.dispose()
+				await provider.dispose()
+			}
+		})
+
 		it("leaves the view buffer untouched when the deleted profile is neither globally active nor view-pinned", async () => {
 			const provider = new ClineProvider(
 				mockContext,
