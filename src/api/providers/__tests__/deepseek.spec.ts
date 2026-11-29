@@ -2818,7 +2818,7 @@ describe("DeepSeekHandler", () => {
 			expect(params.unevaluatedItems).toBe(false)
 		})
 
-		it("keeps the array restriction when the retained branch kept an items rule (review 4732328331)", () => {
+		it("keeps the array restriction when a top-level items rule covers the array (review 4732328331)", () => {
 			// A retained items evaluates every index, so the stranded
 			// restriction stays ordinary even though the kept then branch
 			// lost its contains rule.
@@ -2887,7 +2887,12 @@ describe("DeepSeekHandler", () => {
 			}
 			const list = (params.properties ?? {}).list as Record<string, unknown>
 			expect(list.unevaluatedItems).toBe(true)
-			expect(list.then).not.toHaveProperty("contains")
+			// The exact compiled then: the lost contains leaves only the
+			// recorded hint, so the retained branch still accepts ["a"] -
+			// the one array the original accepted.
+			expect(list.then).toStrictEqual({
+				description: expect.stringContaining("contains"),
+			})
 		})
 
 		it("drops a not whose probe stops inside the emitted target (round 7)", () => {
@@ -2950,6 +2955,81 @@ describe("DeepSeekHandler", () => {
 			const tools = convert([tool])
 			const params = tools[0].function.parameters as unknown as Record<string, unknown>
 			expect((params.properties as Record<string, unknown>).x).toStrictEqual({ type: "string" })
+			assertNoDanglingLocalRefs(params)
+		})
+		it("inlines a repaired sibling reference whose target compilation rewrote (round 11)", () => {
+			// 4096 plain properties spend MAX_RELOCATION_NODES before the
+			// walk reaches x: the bounded repair pass used to keep the
+			// sibling not's pointer because its path still resolves, but
+			// compilation relaxed base's unevaluatedProperties false ->
+			// true, so the retained not negated true and rejected every
+			// string the original accepted. The repair now compares the
+			// compiled target with the declared one and inlines the
+			// declared false.
+			const properties: Record<string, unknown> = {}
+			for (let index = 0; index < 4096; index++) {
+				properties[`p${index}`] = { type: "string" }
+			}
+			properties.base = { patternProperties: { p: true }, unevaluatedProperties: false }
+			properties.x = { $ref: "#/patternProperties/y", not: { $ref: "#/properties/base/unevaluatedProperties" } }
+			const tool = {
+				type: "function",
+				function: {
+					name: "search_files",
+					description: "Search",
+					strict: true,
+					parameters: {
+						type: "object",
+						properties,
+						patternProperties: { y: { type: "string" } },
+						required: ["x"],
+					},
+				},
+			} satisfies Record<string, unknown>
+			const tools = convert([tool])
+			const params = tools[0].function.parameters as unknown as {
+				properties?: Record<string, Record<string, unknown>>
+			}
+			// base's own closure still relaxes: the patternProperties rule
+			// is gone, so the object must keep accepting its keys.
+			expect((params.properties ?? {}).base).toStrictEqual({
+				unevaluatedProperties: true,
+				description: expect.stringContaining("patternProperties"),
+			})
+			// The retained not keeps negating the DECLARED false, so x
+			// still accepts every string the original accepted.
+			expect((params.properties ?? {}).x).toStrictEqual({
+				allOf: [{ type: "string" }],
+				not: false,
+			})
+			assertNoDanglingLocalRefs(params)
+		})
+
+		it("visits a wide schema array without spreading it into a call (round 11)", () => {
+			// 200000 boolean allOf entries in a reference target: the
+			// depth probe pushed the whole array with a spread, and V8
+			// checks stack space for every spread argument, so the
+			// conversion died with a RangeError before the relocation
+			// budget could ever apply.
+			const wide = { allOf: Array.from({ length: 200000 }, () => true) }
+			const tool = {
+				type: "function",
+				function: {
+					name: "search_files",
+					description: "Search",
+					strict: true,
+					parameters: {
+						type: "object",
+						properties: { x: { $ref: "#/$defs/wide" } },
+						$defs: { wide },
+					},
+				},
+			} satisfies Record<string, unknown>
+			const tools = convert([tool])
+			const params = tools[0].function.parameters as unknown as {
+				properties?: Record<string, Record<string, unknown>>
+			}
+			expect((params.properties ?? {}).x).toStrictEqual({ $ref: "#/$defs/wide" })
 			assertNoDanglingLocalRefs(params)
 		})
 
@@ -3446,6 +3526,50 @@ describe("DeepSeekHandler", () => {
 			const arr = (params.properties ?? {}).values as Record<string, unknown>
 			expect(arr.unevaluatedItems).toBe(true)
 			expect((arr.allOf as unknown[])[1]).toStrictEqual({ $ref: "#/$defs/strings" })
+		})
+
+		it("keeps the array restriction when only a prefixItems entry's target lost contains (round 11)", () => {
+			// A prefixItems ENTRY applies to the item at one position:
+			// the entry's contains evaluated items of that sub-instance,
+			// never positions of the outer array, so losing it strands
+			// nothing at this level. The per-branch reference check used
+			// to relax the outer unevaluatedItems: false and accept
+			// [["a"],["b"],0] - position 2 is evaluated by nothing and
+			// the original rejects it.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							$defs: { inner: { contains: { type: "string" } } },
+							properties: {
+								values: {
+									type: "array",
+									prefixItems: [{ $ref: "#/$defs/inner" }, { minItems: 1 }],
+									unevaluatedItems: false,
+								},
+							},
+							required: ["values"],
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as {
+				properties?: Record<string, Record<string, unknown>>
+			}
+			const values = (params.properties ?? {}).values as Record<string, unknown>
+			expect(values.unevaluatedItems).toBe(false)
+			// Each entry still compiles per position: the minItems entry
+			// keeps its constraint as the recorded hint.
+			expect(values.prefixItems).toStrictEqual([
+				{ $ref: "#/$defs/inner" },
+				{ description: expect.stringContaining("minItems") },
+			])
+			assertNoDanglingLocalRefs(params)
 		})
 
 		it("keeps unevaluatedItems when items and prefixItems are both present (review 4725679660)", () => {

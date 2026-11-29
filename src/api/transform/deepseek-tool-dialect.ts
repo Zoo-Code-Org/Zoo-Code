@@ -211,7 +211,14 @@ function compiledSubtreeDepth(value: unknown): number {
 		for (const node of level) {
 			const entries: unknown[] = []
 			if (Array.isArray(node)) {
-				entries.push(...node)
+				// A wide array (a reference target with 200000 allOf
+				// entries) is appended per entry: the spread form checks
+				// stack space for every argument and the conversion dies
+				// with a RangeError before the relocation budget can
+				// apply (issue #547 round-11 review).
+				for (const entry of node) {
+					entries.push(entry)
+				}
 			} else if (isRecord(node)) {
 				for (const key of COMPILED_CONTAINER_KEYS) {
 					if (!(key in node)) {
@@ -986,6 +993,17 @@ function compileSchemaNode(schema: unknown, depth: number, root: unknown, memo: 
 							continue
 						}
 					}
+					if (key === "prefixItems") {
+						// A prefixItems ENTRY applies to the item at one
+						// position: a rule inside it evaluates that item's
+						// own sub-instances, never positions of the outer
+						// array, so the entry's evaluation loss relaxes
+						// nothing at this level (issue #547 round-11 review).
+						// The same-instance branches (allOf, anyOf, oneOf)
+						// apply to the outer instance and keep the
+						// propagation.
+						continue
+					}
 					childEvaluationLost =
 						childEvaluationLost || containsPatternProperties(branch, new Set(), root, memo.evalWalks)
 					childItemEvaluationLost =
@@ -1316,8 +1334,11 @@ function compileSchemaNode(schema: unknown, depth: number, root: unknown, memo: 
 /**
  * Repairs the references the relocation budget left dangling: a pointer
  * that resolves in the original document but not in the compiled one is
- * inlined with its compiled target, every repair drawing from one bounded
- * budget. Draft 2020-12 applies a reference beside its sibling keywords,
+ * inlined with its compiled target, and a pointer whose target
+ * compilation rewrote (a closed rule relaxed false -> true) is inlined
+ * with its declared target - path existence alone would keep a reference
+ * to the flipped value (issue #547 round-11 review, MAJOR). Every repair
+ * draws from one bounded budget. Draft 2020-12 applies a reference beside its sibling keywords,
  * so the siblings stay in place and the inlined target joins after the
  * existing allOf conjuncts (issue #547 review 4732328339); a bare
  * reference still returns the target directly. Literal values under
@@ -1356,8 +1377,19 @@ function repairDanglingRefs(
 	}
 	if (typeof node.$ref === "string") {
 		const ref: string = node.$ref
-		if (!resolveLocalRef(compiledRoot, ref).resolved) {
-			const inOriginal = resolveLocalRef(originalRoot, ref)
+		const inOriginal = resolveLocalRef(originalRoot, ref)
+		// Path existence is not enough: compilation can also REWRITE the
+		// target's value at a surviving path (a closed rule relaxes
+		// unevaluatedProperties false -> true), and a retained reference
+		// applies the flipped target - a sibling not over it inverts and
+		// rejects values the original accepted (issue #547 round-11
+		// review, MAJOR). The pointer survives only when the compiled
+		// target still equals the declared one; a rewritten target is
+		// inlined with the declared one like a dangling pointer.
+		const inCompiled = resolveLocalRef(compiledRoot, ref)
+		const targetRewritten =
+			inCompiled.resolved && inOriginal.resolved && !deepEqualJson(inCompiled.target, inOriginal.target)
+		if (!inCompiled.resolved || targetRewritten) {
 			if (inOriginal.resolved && budget.remaining > 0) {
 				const abandon = { hit: false }
 				const activeDepth = { count: 0 }
@@ -1491,7 +1523,10 @@ export function compileToolParametersForDeepSeek(schema: unknown): unknown {
 	// and the pointer dangles (issue #547 review 4725679720). The same
 	// relocation walk repairs them: a pointer that only resolves through a
 	// removed location is inlined with its compiled target, and pointers
-	// whose targets still resolve stay verbatim. Budget exhaustion stops
+	// whose compiled targets still equal the declared ones stay verbatim - a
+	// target compilation rewrote (a closed rule relaxed false -> true) is
+	// inlined with the declared value instead (round-11 review, MAJOR).
+	// Budget exhaustion stops
 	// the walk before it may have reached every retained pointer, so the
 	// dangling leftovers are repaired by a second bounded pass - and when
 	// even that budget abandons, the conversion fails with a clear error
