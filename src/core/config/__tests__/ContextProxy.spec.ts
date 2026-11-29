@@ -217,6 +217,14 @@ describe("ContextProxy", () => {
 
 	describe("updateGlobalState", () => {
 		it("restores the previous cached value when the durable write fails", async () => {
+			// A durable store, because the rollback reads globalState.get back: the rejected update
+			// never becomes what a later read reports.
+			const store: Record<string, unknown> = {}
+			mockGlobalState.get.mockImplementation((key: string) => store[key])
+			mockGlobalState.update.mockImplementation(async (key: string, value: unknown) => {
+				store[key] = value
+			})
+
 			await proxy.updateGlobalState("apiProvider", "deepseek")
 
 			mockGlobalState.update.mockRejectedValueOnce(new Error("storage failed"))
@@ -265,6 +273,13 @@ describe("ContextProxy", () => {
 			// B's rollback must restore the durable value X, not the cache value it
 			// captured at call time (Y): Y was only ever in the cache, never in storage,
 			// so restoring it would leave the cache ahead of storage.
+			// A durable store, because the rollback reads globalState.get back: an update changes a
+			// later read only once it resolves, so the two hanging writes leave the record untouched.
+			const store: Record<string, unknown> = {}
+			mockGlobalState.get.mockImplementation((key: string) => store[key])
+			mockGlobalState.update.mockImplementation(async (key: string, value: unknown) => {
+				store[key] = value
+			})
 			await proxy.updateGlobalState("apiProvider", "deepseek")
 
 			let failA!: (error: Error) => void
@@ -314,6 +329,13 @@ describe("ContextProxy", () => {
 			// Same double-failure scenario as the state case for storeSecret: the
 			// superseding write's rollback must restore the durable value, not the
 			// cache value it captured at call time.
+			// A durable store, because the rollback reads secrets.get back: the two in-flight writes
+			// below never resolve, so the store keeps only the one value storage ever accepted.
+			const secretStore: Record<string, unknown> = {}
+			mockSecrets.get.mockImplementation((key: string) => secretStore[key])
+			mockSecrets.store.mockImplementation(async (key: string, value: unknown) => {
+				secretStore[key] = value
+			})
 			await proxy.storeSecret("apiKey", "old-key")
 
 			let failA!: (error: Error) => void
@@ -344,6 +366,13 @@ describe("ContextProxy", () => {
 		})
 
 		it("restores the previous secret when the durable write fails", async () => {
+			// A durable store, because the rollback reads secrets.get back: a write only changes a
+			// later read once it resolves. Fresh per run.
+			const secretStore: Record<string, unknown> = {}
+			mockSecrets.get.mockImplementation((key: string) => secretStore[key])
+			mockSecrets.store.mockImplementation(async (key: string, value: unknown) => {
+				secretStore[key] = value
+			})
 			await proxy.storeSecret("apiKey", "old-key")
 			mockSecrets.store.mockRejectedValueOnce(new Error("secrets failed"))
 
@@ -629,15 +658,26 @@ describe("ContextProxy", () => {
 
 		it("does not roll a post-reset secret write back over the pre-reset durable value", async () => {
 			// Same window as the state case, for the secret durable record.
+			const secretStore: Record<string, unknown> = {}
+			mockSecrets.get.mockImplementation((key: string) => secretStore[key])
+			mockSecrets.store.mockImplementation(async (key: string, value: unknown) => {
+				secretStore[key] = value
+			})
 			await proxy.storeSecret("apiKey", "old-key")
 
 			let failDelete!: (error: Error) => void
-			mockSecrets.delete.mockImplementationOnce(
-				() =>
-					new Promise((_resolve, reject) => {
-						failDelete = reject
-					}),
-			)
+			mockSecrets.delete.mockImplementationOnce((key: string) => {
+				// The reset issues its first delete for apiKey (SECRET_STATE_KEYS[0]). This double models
+				// that issued delete as dropping the value at once, so a later read reports nothing; only
+				// the failure arrives late. Landed code cannot decide this window on its own: its rollback
+				// takes whatever the read-back reports and clears the cache only when the read-back itself
+				// fails, so stopping the value here is the double's choice, not a property of the
+				// production path.
+				delete secretStore[key]
+				return new Promise((_resolve, reject) => {
+					failDelete = reject
+				})
+			})
 			const resetPromise = proxy.resetAllState()
 
 			let failWrite!: (error: Error) => void
