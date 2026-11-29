@@ -2472,7 +2472,11 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				// its handler, so it must take them back out: the conversation is left on the exact settings
 				// object it was running and not a look-alike, on the profile name it actually had, and with a
 				// handler rebuilt from those settings - a different handler object than the one that threw,
-				// serving the model the handed-back settings name.
+				// serving the model the handed-back settings name. The distinctness check rests on the factory
+				// handing out a fresh handler per build: buildApiHandler returns a new provider object on every
+				// call (api/index.ts:211-240, and Task rebuilds through it at Task.ts:801 and :2572), which was
+				// true when this row was measured - if the factory ever caches a handler for identical settings,
+				// this assertion turns red on the cache rather than on a lost hand-back.
 				expect(actingTask.apiConfiguration).toBe(configurationBefore)
 				expect(taskRebuilds).toHaveBeenLastCalledWith(configurationBefore)
 				expect(actingTask.taskApiConfigName).toBe("doomed-profile")
