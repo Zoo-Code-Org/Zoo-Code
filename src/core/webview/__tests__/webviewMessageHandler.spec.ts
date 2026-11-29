@@ -151,6 +151,19 @@ const mockClineProvider = {
 	cwd: "/mock/workspace",
 } as unknown as ClineProvider
 
+// A promise this test releases by hand: park one awaited collaborator on it, run the assertions
+// that must hold while it is still pending, then release it and await the handler. Every other
+// double in this spec resolves on its own, so an invocation-order comparison between two mocks
+// proves only that the two calls happened in that order - it also holds for a handler that never
+// awaited the first one. Parking the awaited call is what makes the ordering provable.
+function deferred() {
+	let release!: () => void
+	const promise = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	return { promise, release }
+}
+
 describe("webviewMessageHandler - Copilot authentication", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -1729,7 +1742,13 @@ describe("webviewMessageHandler - deleteApiConfiguration", () => {
 
 	it("routes the deletion through deleteProviderProfile instead of the manager", async () => {
 		const profileToDelete = { name: "old-profile", id: "old-id", apiProvider: providerIdentifiers.openrouter }
-		vi.mocked(mockClineProvider.providerSettingsManager.listConfig).mockResolvedValue([profileToDelete])
+		// A survivor is listed ahead of the target on purpose: the handler has to pick out the profile
+		// the webview named from everything the store returns, so taking the first entry - or taking
+		// the target from a list of one - cannot pass this test by coincidence.
+		vi.mocked(mockClineProvider.providerSettingsManager.listConfig).mockResolvedValue([
+			{ name: "other-profile", id: "other-id", apiProvider: providerIdentifiers.openrouter },
+			profileToDelete,
+		])
 		vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
 
 		await webviewMessageHandler(mockClineProvider, { type: "deleteApiConfiguration", text: "old-profile" })
@@ -1806,17 +1825,32 @@ describe("webviewMessageHandler - deleteCustomMode", () => {
 		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(false)
 		vi.mocked(mockClineProvider.customModesManager.deleteCustomMode).mockResolvedValue(undefined)
 		vi.mocked(mockClineProvider.setValue).mockResolvedValue(undefined)
+		// Hold the acting view's own write open on a gate this test releases. The resolved double
+		// let the whole handler settle inside one microtask drain, so the invocation-order pair said
+		// only that the two calls were logged in that order: it held for a handler that fired the
+		// write, moved on without awaiting it, and cleared the siblings in the same run. Parking the
+		// write makes the handler wait on the assertion line below.
+		const gate = deferred()
+		vi.mocked(mockClineProvider.setValue).mockImplementationOnce(() => gate.promise)
 
-		await webviewMessageHandler(mockClineProvider, { type: "deleteCustomMode", slug })
+		// Kick the handler off without awaiting it. Every other double in this test resolves, so
+		// nothing rejects while the gate is closed, and the await below surfaces any failure.
+		const handled = webviewMessageHandler(mockClineProvider, { type: "deleteCustomMode", slug })
+
+		await vi.waitFor(() => {
+			expect(mockClineProvider.setValue).toHaveBeenCalledWith("mode", defaultModeSlug)
+		})
+		// The acting view is still inside its write, so the siblings have not been touched yet.
+		expect(mockClineProvider.clearViewLocalModeForDeletedSlug).not.toHaveBeenCalled()
+
+		gate.release()
+		await handled
 
 		// The acting view moves to the default through setValue above. That write does not reach
 		// a sibling that pinned the slug: its getState() would keep reporting a deleted mode and a
-		// task created there would store it, so the handler fans the clear out after its own write.
-		expect(mockClineProvider.setValue).toHaveBeenCalledWith("mode", defaultModeSlug)
+		// task created there would store it, so the handler fans the clear out only once its own
+		// write has settled.
 		expect(mockClineProvider.clearViewLocalModeForDeletedSlug).toHaveBeenCalledWith(slug)
-		expect(
-			vi.mocked(mockClineProvider.clearViewLocalModeForDeletedSlug).mock.invocationCallOrder[0],
-		).toBeGreaterThan(vi.mocked(mockClineProvider.setValue).mock.invocationCallOrder[0])
 	})
 
 	it("keeps the shared mode on a slug that exists when the per-view write fails", async () => {
@@ -1843,6 +1877,31 @@ describe("webviewMessageHandler - deleteCustomMode", () => {
 		expect(
 			vi.mocked(mockClineProvider.clearViewLocalModeForDeletedSlug).mock.invocationCallOrder[0],
 		).toBeGreaterThan(vi.mocked(mockClineProvider.setValue).mock.invocationCallOrder[0])
+	})
+
+	it("still clears every other live view when the acting view's refresh fails", async () => {
+		const slug = "test-failed-refresh-mode"
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockResolvedValue([
+			{ name: "Test Failed Refresh Mode", slug, roleDefinition: "Test Role", groups: [] } as ModeConfig,
+		])
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(false)
+		vi.mocked(mockClineProvider.customModesManager.deleteCustomMode).mockResolvedValue(undefined)
+		vi.mocked(mockClineProvider.setValue).mockResolvedValue(undefined)
+		// The acting view's own refresh is what fails here. Once: the rejection must not leak into
+		// the tests that follow, which reuse this double.
+		vi.mocked(mockClineProvider.postStateToWebview).mockRejectedValueOnce(new Error("webview is gone"))
+
+		await webviewMessageHandler(mockClineProvider, { type: "deleteCustomMode", slug })
+
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining("Refreshing the acting view failed after deleting"),
+		)
+		// That refresh only reaches the acting view. A sibling that pinned the slug keeps reporting a
+		// mode that no longer exists until the fan-out clears it, so a failed refresh of one view is
+		// no reason to skip the cleanup of all the others: the handler logs it and carries on, and
+		// this await is itself the assertion that the rejection was contained rather than thrown at
+		// the caller.
+		expect(mockClineProvider.clearViewLocalModeForDeletedSlug).toHaveBeenCalledWith(slug)
 	})
 
 	it("should delete a global mode and its rules folder", async () => {
@@ -2750,6 +2809,11 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 			saveConfig: ReturnType<typeof vi.fn>
 			deleteConfig: ReturnType<typeof vi.fn>
 			hasConfig: ReturnType<typeof vi.fn>
+			// Only the failed-activation compensation reaches for the manager's own current-profile
+			// selection, so these stay optional: the doubles in the rest of this suite never
+			// provide them, and only the two activation-failure tests below do.
+			getCurrentProfileName?: ReturnType<typeof vi.fn>
+			activateProfile?: ReturnType<typeof vi.fn>
 		}
 		repointViewLocalStateAfterProfileRename: ReturnType<typeof vi.fn>
 		activateProviderProfile: ReturnType<typeof vi.fn>
@@ -2773,34 +2837,48 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 	})
 
 	it("re-points views pinned to the old name before the old name is deleted", async () => {
-		const order: string[] = []
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
 		provider.providerSettingsManager = {
 			hasConfig: vi.fn().mockResolvedValue(false),
 			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
 			saveConfig: vi.fn().mockResolvedValue(undefined),
-			deleteConfig: vi.fn(async () => {
-				order.push("delete")
-			}),
+			deleteConfig,
 		}
-		const repoint = vi.fn(async () => {
-			order.push("repoint")
-		})
+		// Park the re-point on a gate this test releases. Both doubles used to push into one array,
+		// and an array that reads repoint-then-delete is exactly what a handler that never awaited
+		// the re-point produces as well: each double settled on its own before the next statement
+		// ran, so the marker order proved nothing about the awaits. A pending promise is what makes
+		// the handler wait here.
+		const gate = deferred()
+		const repoint = vi.fn().mockImplementation(() => gate.promise)
 		provider.repointViewLocalStateAfterProfileRename = repoint
 		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
 
-		await webviewMessageHandler(mockClineProvider, {
+		// Kick the handler off without awaiting it. Every other double in this test resolves, so
+		// nothing rejects while the gate is closed, and the await below surfaces any failure.
+		const handled = webviewMessageHandler(mockClineProvider, {
 			type: "renameApiConfiguration",
 			values: { oldName: "old-profile", newName: "new-profile" },
 			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
 		})
 
-		expect(repoint).toHaveBeenCalledWith("old-profile", "new-profile", {
-			apiProvider: providerIdentifiers.anthropic,
-			id: "profile-id",
+		await vi.waitFor(() => {
+			expect(repoint).toHaveBeenCalledWith("old-profile", "new-profile", {
+				apiProvider: providerIdentifiers.anthropic,
+				id: "profile-id",
+			})
 		})
-		// The re-point must precede the deletion: a pinned view switches while the
-		// old name still resolves, instead of dangling for a window.
-		expect(order).toEqual(["repoint", "delete"])
+		// The re-point is still pending. Until it lands, the old name is the record a pinned view
+		// is still reading, so the delete may not have started.
+		expect(deleteConfig).not.toHaveBeenCalled()
+
+		gate.release()
+		await handled
+
+		// The re-point must finish before the deletion: a pinned view switches while the old name
+		// still resolves, instead of dangling for a window.
+		expect(deleteConfig).toHaveBeenCalledWith("old-profile")
+		expect(provider.activateProviderProfile).toHaveBeenCalledWith({ name: "new-profile" })
 	})
 
 	it("restores the pre-rename profile when the activation after a rename fails", async () => {
@@ -2848,13 +2926,93 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		// 0-and-1 whichever way the handler orders the two calls. Vitest numbers
 		// mock.invocationCallOrder across every call, and that array is parallel to calls, so the
 		// index picks the call and the value read from it is the order the events really happened
-		// in - the same shape the deleteCustomMode test above uses.
+		// in - the same shape the deleteCustomMode per-view-write-failure test above uses. Ordering
+		// across two mocks still cannot show that anything was awaited, so the sibling-cleanup test
+		// next to it parks the acting view's write on a gate instead of comparing numbers.
 		expect(saveOldMock.mock.invocationCallOrder[restoreOldCall]).toBeGreaterThan(
 			deleteOldMock.mock.invocationCallOrder[deleteOldCall],
 		)
 		// The fallback must not move the shared selection on its own, and it must not resurrect a
 		// delete of the name it just restored.
 		expect(mockClineProvider.setValue).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
+	})
+
+	it("moves the manager's own selection back onto the old name before dropping the new record", async () => {
+		// One log for every collaborator, in the order the handler actually ran them. The two events
+		// whose ordering matters here live on different mocks, and an index into one mock's call array
+		// says nothing about the other's; in one shared array both are entries of the same sequence.
+		const calls: string[] = []
+		const activateProfile = vi.fn(async () => {
+			calls.push("activateProfile")
+		})
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn(async ({ name }: { name: string }) => {
+				calls.push(`getProfile:${name}`)
+				return { id: "profile-id", apiProvider: providerIdentifiers.anthropic }
+			}),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn(async (name: string) => {
+				calls.push(`deleteConfig:${name}`)
+			}),
+			// The rename's activation moved the manager's own current-profile selection onto newName,
+			// and the record under that name is the one this rollback is about to drop again.
+			getCurrentProfileName: vi.fn(async () => "new-profile"),
+			activateProfile,
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation failed"))
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		expect(provider.activateProviderProfile).toHaveBeenCalledWith({ name: "new-profile" })
+		expect(activateProfile).toHaveBeenCalledWith({ name: "old-profile" })
+		const selectionIndex = calls.indexOf("activateProfile")
+		const dropIndex = calls.indexOf("deleteConfig:new-profile")
+		expect(selectionIndex).toBeGreaterThan(-1)
+		expect(dropIndex).toBeGreaterThan(selectionIndex)
+		// The compensation put the shared selection, the shared settings and this view's pin back on
+		// old-profile, then goes on to delete the record under newName. If the manager still selected
+		// newName when that delete ran, its own current profile named a record nothing resolves -
+		// the next selection read, or the next profile switch, asks the store for a name it cannot
+		// answer. So the selection moves first, and only then does the guarded read and the drop.
+		expect(calls.slice(selectionIndex, dropIndex)).toEqual(["activateProfile", "getProfile:new-profile"])
+		expect(calls).toContain("deleteConfig:old-profile")
+	})
+
+	it("leaves a selection that no longer names the new profile alone when the activation fails", async () => {
+		const activateProfile = vi.fn().mockResolvedValue(undefined)
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			// Another view switched the shared selection after this rename ran. A compensation that
+			// moved the selection unconditionally would overwrite a choice it does not own.
+			getCurrentProfileName: vi.fn(async () => "someone-elses-profile"),
+			activateProfile,
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation failed"))
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		expect(activateProfile).not.toHaveBeenCalled()
+		// Skipping the selection does not skip the rest of the compensation: the old record is
+		// restored and the record this rename authored under newName is still dropped.
+		expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledWith(
+			"old-profile",
+			expect.objectContaining({ id: "profile-id" }),
+		)
+		expect(provider.providerSettingsManager.deleteConfig).toHaveBeenCalledWith("new-profile")
 	})
 	it("leaves another rename's record alone when its own compensation runs", async () => {
 		provider.providerSettingsManager = {
