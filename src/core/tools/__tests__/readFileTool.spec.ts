@@ -12,7 +12,7 @@
  * - Output structure formatting
  */
 
-import type { LegacyReadFileParams } from "@roo-code/types"
+import type { LegacyReadFileParams, ReadFileToolParams } from "@roo-code/types"
 import type { Stats } from "fs"
 import os from "os"
 import path from "path"
@@ -26,7 +26,11 @@ import { ObservationRegistry } from "../../task/observationRegistry"
 import { formatResponse } from "../../prompts/responses"
 import { validateImageForProcessing, processImageFile, isSupportedImageFormat } from "../helpers/imageHelpers"
 import { extractTextFromFile, getSupportedBinaryFormats } from "../../../integrations/misc/extract-text"
-import { readWithIndentation, readWithSlice } from "../../../integrations/misc/indentation-reader"
+import {
+	readWithIndentation,
+	readWithSlice,
+	type IndentationReadResult,
+} from "../../../integrations/misc/indentation-reader"
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -1803,6 +1807,231 @@ describe("ReadFileTool", () => {
 				const obs = reg.get(calledPath)
 				expect(obs).toBeDefined()
 				expect(obs!.version).toBe(calledVersion)
+			})
+
+			/**
+			 * Runs one native read through a given reader result and reports the completeness the
+			 * tool handed to observe. The readers are mocked here, so each row states the view the
+			 * model got and says nothing about the host filesystem.
+			 */
+			async function completenessOfNativeRead(
+				params: ReadFileToolParams,
+				readerResult: IndentationReadResult,
+			): Promise<boolean | undefined> {
+				const reg = new ObservationRegistry()
+				const mockTask = createMockTask({ observationRegistry: reg })
+				const callbacks = createMockCallbacks()
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				if ("mode" in params && params.mode === "indentation") {
+					mockedReadWithIndentation.mockReturnValue(readerResult)
+				} else {
+					mockedReadWithSlice.mockReturnValue(readerResult)
+				}
+
+				await readFileTool.execute(params, mockTask as unknown as Task, callbacks)
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const calledPath = observeSpy.mock.calls[0]?.[0]
+				return calledPath === undefined ? undefined : reg.get(calledPath)?.complete
+			}
+
+			it("passes completeness explicitly, and a whole-file slice read reports complete", async () => {
+				const view: IndentationReadResult = {
+					content: "1 | a\n2 | b",
+					returnedLines: 2,
+					totalLines: 2,
+					wasTruncated: false,
+					includedRanges: [[1, 2]],
+				}
+				await expect(completenessOfNativeRead({ path: "whole.txt" }, view)).resolves.toBe(true)
+			})
+
+			it("hands the completeness to observe as an argument instead of leaning on the default", async () => {
+				const reg = new ObservationRegistry()
+				const mockTask = createMockTask({ observationRegistry: reg })
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				await readFileTool.execute(
+					{ path: "slice.txt", offset: 10 },
+					mockTask as unknown as Task,
+					createMockCallbacks(),
+				)
+
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				// Three arguments: path, version token, and the completeness of the view the model
+				// got. Two would mean the registry default decided the answer.
+				expect(observeSpy.mock.calls[0]).toHaveLength(3)
+			})
+
+			it("records an incomplete observation for a read that started past the first line", async () => {
+				const view: IndentationReadResult = {
+					content: "10 | j\n11 | k",
+					returnedLines: 2,
+					totalLines: 20,
+					wasTruncated: true,
+					includedRanges: [[10, 11]],
+				}
+				await expect(completenessOfNativeRead({ path: "slice.txt", offset: 10, limit: 2 }, view)).resolves.toBe(
+					false,
+				)
+			})
+
+			it("records an incomplete observation for a whole-file read the line limit cut short", async () => {
+				const view: IndentationReadResult = {
+					content: "1 | a\n2 | b",
+					returnedLines: 2,
+					totalLines: 5,
+					wasTruncated: true,
+					includedRanges: [[1, 2]],
+				}
+				await expect(completenessOfNativeRead({ path: "cut.txt" }, view)).resolves.toBe(false)
+			})
+
+			it("records a complete observation for an indentation block that covers the whole file", async () => {
+				const view: IndentationReadResult = {
+					content: "1 | class Foo {",
+					returnedLines: 9,
+					totalLines: 9,
+					wasTruncated: false,
+					includedRanges: [[1, 9]],
+				}
+				await expect(
+					completenessOfNativeRead(
+						{ path: "flat.ts", mode: "indentation", indentation: { anchor_line: 1 } },
+						view,
+					),
+				).resolves.toBe(true)
+			})
+
+			it("records an incomplete observation for an indentation block that leaves lines out", async () => {
+				const view: IndentationReadResult = {
+					content: "3 |   method() {",
+					returnedLines: 2,
+					totalLines: 9,
+					wasTruncated: false,
+					includedRanges: [[3, 4]],
+				}
+				await expect(
+					completenessOfNativeRead(
+						{ path: "block.ts", mode: "indentation", indentation: { anchor_line: 3 } },
+						view,
+					),
+				).resolves.toBe(false)
+			})
+
+			it("records an incomplete observation when the ranges skip a line although they end at the last one", async () => {
+				const view: IndentationReadResult = {
+					content: "1 | a",
+					returnedLines: 8,
+					totalLines: 9,
+					wasTruncated: false,
+					includedRanges: [
+						[1, 4],
+						[6, 9],
+					],
+				}
+				await expect(
+					completenessOfNativeRead(
+						{ path: "gaps.ts", mode: "indentation", indentation: { anchor_line: 1 } },
+						view,
+					),
+				).resolves.toBe(false)
+			})
+
+			it("records an incomplete observation when the reader reports full coverage it also truncated", async () => {
+				// The ranges alone would read as complete; the truncation the reader reports names the
+				// line that was withheld, so both halves have to answer.
+				const view: IndentationReadResult = {
+					content: "1 | a",
+					returnedLines: 9,
+					totalLines: 9,
+					wasTruncated: true,
+					includedRanges: [[1, 9]],
+				}
+				await expect(
+					completenessOfNativeRead(
+						{ path: "told.txt", mode: "indentation", indentation: { anchor_line: 1 } },
+						view,
+					),
+				).resolves.toBe(false)
+			})
+
+			it("records a complete observation for an empty file: nothing was withheld", async () => {
+				const view: IndentationReadResult = {
+					content: "",
+					returnedLines: 0,
+					totalLines: 0,
+					wasTruncated: false,
+					includedRanges: [],
+				}
+				await expect(completenessOfNativeRead({ path: "empty.txt" }, view)).resolves.toBe(true)
+			})
+
+			/**
+			 * Runs one legacy-format (multi-file, line-range) read and reports the completeness it
+			 * recorded. The content is handed over as text because that branch slices it directly
+			 * instead of going through the mocked reader.
+			 */
+			async function completenessOfLegacyRead(
+				fileEntry: LegacyReadFileParams["files"][number],
+				fileContent: string,
+			): Promise<boolean | undefined> {
+				const reg = new ObservationRegistry()
+				const mockTask = createMockTask({ observationRegistry: reg })
+				const callbacks = createMockCallbacks()
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedFsReadFile.mockResolvedValue(fileContent)
+
+				const legacyParams: LegacyReadFileParams = { files: [fileEntry], _legacyFormat: true }
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const calledPath = observeSpy.mock.calls[0]?.[0]
+				return calledPath === undefined ? undefined : reg.get(calledPath)?.complete
+			}
+
+			it("records a complete observation for legacy ranges that cover every line", async () => {
+				await expect(
+					completenessOfLegacyRead({ path: "legacy.txt", lineRanges: [{ start: 1, end: 3 }] }, "l1\nl2\nl3"),
+				).resolves.toBe(true)
+			})
+
+			it("records a complete observation for adjacent legacy ranges that together cover every line", async () => {
+				await expect(
+					completenessOfLegacyRead(
+						{
+							path: "legacy.txt",
+							lineRanges: [
+								{ start: 1, end: 2 },
+								{ start: 3, end: 3 },
+							],
+						},
+						"l1\nl2\nl3",
+					),
+				).resolves.toBe(true)
+			})
+
+			it("records an incomplete observation for a legacy range that leaves the head of the file out", async () => {
+				await expect(
+					completenessOfLegacyRead({ path: "legacy.txt", lineRanges: [{ start: 2, end: 3 }] }, "l1\nl2\nl3"),
+				).resolves.toBe(false)
+			})
+
+			it("records an incomplete observation for a legacy range that stops short of the last line", async () => {
+				await expect(
+					completenessOfLegacyRead({ path: "legacy.txt", lineRanges: [{ start: 1, end: 2 }] }, "l1\nl2\nl3"),
+				).resolves.toBe(false)
+			})
+
+			it("records an incomplete observation for a legacy read the line limit cut short", async () => {
+				mockedReadWithSlice.mockReturnValue({
+					content: "1 | l1",
+					returnedLines: 1,
+					totalLines: 9,
+					wasTruncated: true,
+					includedRanges: [[1, 1]],
+				})
+				await expect(completenessOfLegacyRead({ path: "legacy.txt" }, "l1")).resolves.toBe(false)
 			})
 
 			it("a failed read (absent path) leaves the registry size 0 and does not throw", async () => {
