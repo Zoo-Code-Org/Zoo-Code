@@ -145,6 +145,28 @@ async function fileIsAbsent(absolutePath: string): Promise<boolean> {
 }
 
 /**
+ * The same question as fileIsAbsent, answered only from evidence about the target, for
+ * the callers that turn the answer into a guard verdict. "A denial says nothing" is a
+ * usable answer when the fallback is a publish that re-checks the file under the write
+ * lock - that is the create path, which defers to the version guard. It is not usable
+ * here: the completeness gate has no later check to defer to, so swallowing EACCES or
+ * EIO would replace the error the guarded publish was about to propagate with a refusal
+ * that sends the model to re-read a file the guard never managed to inspect. ENOENT is
+ * the only denial that means absent; every other one is rethrown unchanged.
+ */
+async function fileIsAbsentStrict(absolutePath: string): Promise<boolean> {
+	try {
+		await fs.access(absolutePath)
+		return false
+	} catch (error: unknown) {
+		if (errorCode(error) === "ENOENT") {
+			return true
+		}
+		throw error
+	}
+}
+
+/**
  * Publish content only if the target file does not exist.
  *
  * Rejects with a loud remediation error when the file already exists: the
@@ -463,8 +485,11 @@ export async function guardedWrite(
 			// A target that has since vanished is not a replacement of anything observed, so
 			// the version check below keeps answering for it -- hence the absence check, which
 			// is paid for only on this partial-read path (a "create" reaching here was already
-			// shown to exist by the branch above, so it short-circuits).
-			if (!obs.complete && (kind === "create" || !(await fileIsAbsent(absolutePath)))) {
+			// shown to exist by the branch above, so it short-circuits). The check is the
+			// strict one: an inspection that fails for a reason other than absence is rethrown
+			// rather than turned into a verdict about the read, because this gate has no later
+			// check to defer it to.
+			if (!obs.complete && (kind === "create" || !(await fileIsAbsentStrict(absolutePath)))) {
 				throw new GuardRejectedError(
 					`File was read only in part -- ${absolutePath} was last read as a slice, a line range or a truncated view, and this write replaces the whole file; read the file in full, then retry.`,
 					absolutePath,

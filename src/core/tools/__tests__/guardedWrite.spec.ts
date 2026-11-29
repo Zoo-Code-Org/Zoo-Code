@@ -391,6 +391,44 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 				preCommitVerify: expect.any(Function),
 			})
 		})
+		it("answers an inspection failure with the error itself, not with a verdict about the read", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("locked.txt"), "v1", false)
+			const task = createMockTask({ observationRegistry: reg })
+			// The completeness gate asks one question: is the observed target still there. A denied
+			// inspection does not answer it, and the write the gate stands in front of would have
+			// propagated this same error, so the error is what the caller has to receive - not a
+			// remediation that sends the model to re-read a file the guard never inspected.
+			const failure = Object.assign(new Error("EACCES: permission denied, access '" + abs("locked.txt") + "'"), {
+				code: "EACCES",
+			})
+			mockedFsAccess.mockRejectedValue(failure)
+			mockedComputeVersionToken.mockResolvedValue("v1")
+
+			await expect(guardedWrite(task, "locked.txt", "the whole file, rewritten", "update")).rejects.toBe(failure)
+			expect(mockedSafeWriteText).not.toHaveBeenCalled()
+			// A failed inspection is not a guard verdict either: the read is still the model's to use.
+			expect(reg.get(abs("locked.txt"))).toMatchObject({ version: "v1", complete: false })
+		})
+
+		it("keeps deferring a denied create-path check to the guard's own answer", async () => {
+			// The two absence questions have different strictness on purpose, so the create path's
+			// own answer has to survive the gate's stricter one. The create branch treats a denial
+			// as "not absent" and defers to the version guard - pinned for a complete read by
+			// "defers to the version guard when the access check is denied (not ENOENT)" above - and
+			// on a partial read the guard's answer for a target that has not gone is the
+			// completeness refusal. This row pins that the refusal still wins here rather than the
+			// gate's stricter rule reaching back into the create branch.
+			const reg = new ObservationRegistry()
+			reg.observe(abs("locked.txt"), "v1", false)
+			const task = createMockTask({ observationRegistry: reg })
+			mockedFsAccess.mockRejectedValue({ code: "EACCES" })
+
+			await expect(guardedWrite(task, "locked.txt", "whole file", "create")).rejects.toThrow(
+				"File was read only in part -- " + abs("locked.txt"),
+			)
+			expect(mockedSafeWriteText).not.toHaveBeenCalled()
+		})
 	})
 
 	describe("the observation is read when the write is issued", () => {
