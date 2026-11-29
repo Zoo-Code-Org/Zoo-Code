@@ -2420,5 +2420,102 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				await sibling.dispose()
 			}
 		})
+
+		it("keeps the settings an overlay-less restored sibling pin serves on the profile it names", async () => {
+			const sharedStore = (view: ClineProvider) => {
+				const values = view["contextProxy"].getValues()
+				const settings = view["contextProxy"].getProviderSettings() as
+					{ openRouterModelId?: string } | undefined
+				return { selection: values.currentApiConfigName, model: settings?.openRouterModelId }
+			}
+			const pairing = async (view: ClineProvider) => {
+				const overlay = view["viewLocalState"].apiConfiguration as { openRouterModelId?: string } | undefined
+				const state = await view["getState"]()
+				return {
+					pin: view.pinnedProfileName,
+					overlayModel: overlay?.openRouterModelId,
+					stateModel: (state as { apiConfiguration?: { openRouterModelId?: string } }).apiConfiguration
+						?.openRouterModelId,
+				}
+			}
+			await provider.resolveWebviewView(mockWebviewView)
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+			await provider.activateProviderProfile({ name: "default" })
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling.resolveWebviewView(mockWebviewView)
+			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			// A second profile is then activated through the acting view, so the shared store moves
+			// under this view's pin: the deletion this row drives is not deleting the profile the
+			// shared selection names, which is the arrangement the finding is about.
+			await provider.activateProviderProfile({ name: "default" })
+			// The state the finding describes, written directly: a live view whose pin names a
+			// profile it holds no overlay for - loadViewState leaves a view in this state when the
+			// pinned profile is not resolvable at load, and an activation clears the overlay of the
+			// view that activated it - so what this view serves comes from the fallback in getState
+			// rather than from a settings snapshot of its own.
+			sibling["viewLocalState"].apiConfiguration = undefined
+			const pre = await pairing(sibling)
+			const preShared = sharedStore(provider)
+			// Fail the deletion after the re-pin sweep: the sibling's modes cache is cooled and the
+			// first durable modes write that follows is refused, which is the refresh on top of the
+			// re-pin, so the compensation runs.
+			sibling["customModesManager"]["cachedModes"] = null
+			sibling["customModesManager"]["cachedAt"] = 0
+			let refused = false
+			const realUpdate = mockContext.globalState.update.bind(mockContext.globalState)
+			mockContext.globalState.update = vi.fn((key: string, value: unknown) => {
+				if (key === "customModes" && !refused) {
+					refused = true
+					return Promise.reject(new Error("sibling modes write gone"))
+				}
+				return realUpdate(key, value)
+			})
+			await expect(
+				provider.deleteProviderProfile({
+					name: "doomed-profile",
+					id: doomedId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).rejects.toThrow("sibling modes write gone")
+			const post = await pairing(sibling)
+			const postShared = sharedStore(provider)
+			// The compensation put this view's halves back as the sweep captured them: the pin on the
+			// deleted profile, and no overlay - and neither half changed on the way through.
+			expect(post).toEqual(pre)
+			expect(post.pin).toBe("doomed-profile")
+			expect(post.overlayModel).toBeUndefined()
+			// The reviewer's invariant: what this view serves names the profile its pin names. The
+			// acting view's shared store is on the other profile in both snapshots, so the model
+			// below is this view's own pairing and not the shared settings this deletion wrote and
+			// then rolled back.
+			expect(post.stateModel).toBe("openai/gpt-4o")
+			expect(preShared.selection).toBe("default")
+			expect(preShared.model).toBe("openai/gpt-4.1")
+			expect(postShared.selection).toBe("default")
+			expect(postShared.model).toBe("openai/gpt-4.1")
+			await sibling.dispose()
+		})
 	})
 })
