@@ -2359,13 +2359,24 @@ describe("ClineProvider - Sticky Mode", () => {
 
 			// Start initialization
 			const initPromise = provider.createTaskWithHistoryItem(historyItem)
+			// Latch the initialization state without awaiting it: the switch below is
+			// only a mid-restore race if the restore has not settled yet.
+			let initSettled = false
+			void initPromise.then(() => {
+				initSettled = true
+			})
 
 			// In production the user's switch is issued after the restore's early write, and
 			// both durable writes then land in that order, so the mid-init switch wins.
 			await earlyModeWriteSettled
 
 			// Try to switch mode during initialization
-			await provider.handleModeSwitch("code")
+			const switchPromise = provider.handleModeSwitch("code")
+			// Issued while the history restoration is still pending: only the early
+			// durable write had settled, so the outcome below is a race the restore
+			// lost rather than a value the restore never saw.
+			expect(initSettled).toBe(false)
+			await switchPromise
 
 			// Wait for initialization to complete
 			await initPromise
