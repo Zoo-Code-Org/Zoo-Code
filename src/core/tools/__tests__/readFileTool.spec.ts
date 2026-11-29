@@ -2458,6 +2458,44 @@ describe("ReadFileTool", () => {
 				expect(calledComplete).toBe(true)
 				expect(reg.get(path.resolve("/test/workspace", "legacy.ts"))?.complete).toBe(true)
 			})
+
+			it("a fractional legacy line range endpoint is rejected instead of recorded as a complete observation", async () => {
+				// The parser builds legacy ranges with Number(), so a JSON number like 1.5 survives into
+				// executeLegacy. On a two-line file these ranges index lines 0.5 and 0/1: the view the
+				// model got read "1.5 | undefined", and the coverage helper credited the fractional index
+				// a line of its own, so the observation claimed the whole file while line 2 never arrived.
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockImplementation(async () => "line 1\nline 2")
+
+				const legacyParams: LegacyReadFileParams = {
+					files: [
+						{
+							path: "legacy.ts",
+							lineRanges: [
+								{ start: 1.5, end: 2 },
+								{ start: 1, end: 1 },
+							],
+						},
+					],
+					_legacyFormat: true,
+				}
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("whole line numbers"))
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.not.stringContaining("undefined"))
+				// Rejected before the approval prompt: no ask, no read, and nothing for the guard to trust.
+				expect(mockTask.ask).toHaveBeenCalledTimes(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+				expect(observeSpy).toHaveBeenCalledTimes(0)
+				expect(reg.get(path.resolve("/test/workspace", "legacy.ts"))).toBeUndefined()
+			})
 		})
 	})
 })

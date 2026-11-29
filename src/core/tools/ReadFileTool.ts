@@ -712,6 +712,21 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				continue
 			}
 
+			// Reject unusable range endpoints before spending the approval prompt on them: the parser
+			// builds these ranges with Number(), so a fractional endpoint survives. It indexes the line
+			// array fractionally, which prints undefined content, and the coverage helper counts it as
+			// a covered line, so a partial view would have been recorded as a complete observation.
+			const invalidRange = invalidLegacyRange(entry)
+			if (invalidRange) {
+				const where = `start=${invalidRange.start}, end=${invalidRange.end}`
+				const errorMsg = `line range endpoints must be whole line numbers (got ${where})`
+				results.push(`File: ${relPath}\nError: ${errorMsg}`)
+				await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
+				// Mirror the native path: a failed read marks the tool turn as failed.
+				task.didToolFailInCurrentTurn = true
+				continue
+			}
+
 			// Request approval for single file
 			let lineSnippet = ""
 			if (entry.lineRanges && entry.lineRanges.length > 0) {
@@ -889,6 +904,19 @@ function readCoversWholeFile(result: IndentationReadResult): boolean {
 }
 
 /**
+ * The first legacy line range whose endpoints are not whole line numbers.
+ *
+ * Legacy ranges arrive as JSON numbers that the parser passes through Number(), so nothing in
+ * the type stops 1.5 or NaN. A fractional endpoint indexes the line array fractionally - the
+ * line it prints is undefined - and coverage counting would credit it as a line of its own.
+ * Callers reject such endpoints before reading; returning the offending range keeps the message
+ * concrete.
+ */
+function invalidLegacyRange(entry: FileEntry): LineRange | undefined {
+	return entry.lineRanges?.find((range) => !Number.isInteger(range.start) || !Number.isInteger(range.end))
+}
+
+/**
  * Whether explicit 1-based line ranges together cover every line of the file.
  *
  * The legacy read path lets a caller name its own ranges, so coverage is measured on the
@@ -901,6 +929,12 @@ function lineRangesCoverWholeFile(ranges: LineRange[], totalLines: number): bool
 	}
 	const covered = new Set<number>()
 	for (const range of ranges) {
+		if (!Number.isInteger(range.start) || !Number.isInteger(range.end)) {
+			// Not a line index, so it covers nothing. executeLegacy rejects these endpoints before
+			// the read; skipping here keeps a fractional range from handing a partial view
+			// full-file authority if another caller appears.
+			continue
+		}
 		const start = Math.max(1, range.start)
 		const end = Math.min(totalLines, range.end)
 		for (let line = start; line <= end; line++) {
