@@ -6,7 +6,7 @@ import * as vscode from "vscode"
 
 import { RooCodeEventName, type RooCodeAPI } from "@roo-code/types"
 
-import { isCompletedAsk, waitFor } from "./utils"
+import { clearViewStateBetweenSuites, isCompletedAsk, waitFor } from "./utils"
 import { authenticatedMockFetch } from "../mock-auth"
 
 export async function run() {
