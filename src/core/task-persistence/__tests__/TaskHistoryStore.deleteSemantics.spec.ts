@@ -561,6 +561,82 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 			expect(vi.mocked(fs.unlink)).not.toHaveBeenCalledWith(referentPath)
 		})
 
+		it("sweeps a backup named after the alias before unlinking the alias", async () => {
+			const store = createStore()
+			await store.initialize()
+			const history = makeHistoryItem({ id: "alias-backup" })
+			await store.upsert(history)
+			const aliasPath = historyFilePath(storagePath, "alias-backup")
+			const referentPath = path.join(storagePath, "tasks", "alias-backup", "referent-history.json")
+			// A writer that died mid-commit left a backup named after the alias itself, in the
+			// directory the alias sits in. The guard that sweeps the referent never matches this
+			// name, and recoverInterruptedReplacement restores exactly this file for the name.
+			const aliasBackup = path.join(path.dirname(aliasPath), `.${path.basename(aliasPath)}.bak_1_saved.tmp`)
+			await actualFs.writeFile(aliasBackup, JSON.stringify(history), "utf8")
+			const realpathSpy = vi
+				.spyOn(fs, "realpath")
+				.mockImplementation(async (target) =>
+					target === aliasPath ? referentPath : actualFs.realpath(String(target)),
+				)
+			try {
+				await expect(store.delete("alias-backup")).resolves.toBeUndefined()
+			} finally {
+				realpathSpy.mockRestore()
+			}
+
+			// The backup went first and the name went after it, so nothing recoverable was left
+			// beside a task file this delete had already removed.
+			const unlinkTargets = vi.mocked(fs.unlink).mock.calls.map((call) => String(call[0]))
+			const backupIndex = unlinkTargets.indexOf(aliasBackup)
+			const aliasIndex = unlinkTargets.indexOf(aliasPath)
+			expect(backupIndex).toBeGreaterThanOrEqual(0)
+			expect(aliasIndex).toBeGreaterThanOrEqual(0)
+			expect(backupIndex).toBeLessThan(aliasIndex)
+			await expect(actualFs.stat(aliasBackup)).rejects.toMatchObject({ code: "ENOENT" })
+			await expect(actualFs.stat(aliasPath)).rejects.toMatchObject({ code: "ENOENT" })
+			expect(store.get("alias-backup")).toBeUndefined()
+		})
+
+		it("keeps the alias and reports failure when its backup cannot be swept", async () => {
+			const store = createStore()
+			await store.initialize()
+			const history = makeHistoryItem({ id: "alias-blocked" })
+			await store.upsert(history)
+			const aliasPath = historyFilePath(storagePath, "alias-blocked")
+			const referentPath = path.join(storagePath, "tasks", "alias-blocked", "referent-history.json")
+			const aliasBackup = path.join(path.dirname(aliasPath), `.${path.basename(aliasPath)}.bak_1_blocked.tmp`)
+			await actualFs.writeFile(aliasBackup, JSON.stringify(history), "utf8")
+			const eacces = Object.assign(new Error("EACCES"), { code: "EACCES" })
+			const unlinkSpy = vi.spyOn(fs, "unlink").mockImplementation(async (target) => {
+				if (String(target) === aliasBackup) {
+					throw eacces
+				}
+				return actualFs.unlink(String(target))
+			})
+			const realpathSpy = vi
+				.spyOn(fs, "realpath")
+				.mockImplementation(async (target) =>
+					target === aliasPath ? referentPath : actualFs.realpath(String(target)),
+				)
+			let rejection: TaskHistoryDeleteError | undefined
+			try {
+				await store.delete("alias-blocked").catch((error: unknown) => {
+					rejection = error instanceof TaskHistoryDeleteError ? error : undefined
+				})
+			} finally {
+				realpathSpy.mockRestore()
+				unlinkSpy.mockRestore()
+			}
+
+			// The guard fires on the named backup just as it does on a referent one: the name keeps
+			// its file, the caller is told the deletion failed, and the recoverable copy survives.
+			expect(rejection?.taskIds).toEqual(["alias-blocked"])
+			expect(rejection?.reason).toContain("bak_1_blocked.tmp")
+			expect(storeInternals(store).cache.has("alias-blocked")).toBe(true)
+			await expect(actualFs.stat(aliasBackup)).resolves.toBeDefined()
+			await expect(actualFs.stat(aliasPath)).resolves.toBeDefined()
+		})
+
 		it("waits on the peer's lock at the referent when the link is dangling", async () => {
 			// delete() must resolve the chain itself: resolvePublishTarget refuses a
 			// dangling link, and the old code treated that rejection as "already deleted"

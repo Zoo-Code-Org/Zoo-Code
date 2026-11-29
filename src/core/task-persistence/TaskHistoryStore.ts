@@ -573,6 +573,43 @@ export class TaskHistoryStore {
 						return { outcome: "blocked", blockedOn: entry, error: leftoverError }
 					}
 				}
+				// The sweep above read the directory of the lock key, which is the directory the name
+				// resolves to. A name that resolves through an alias also sits in a directory of its own
+				// under a basename of its own, and a backup named after the name is one that a later
+				// recovery pass reads for the name: left beside a file this delete removed, it would
+				// resurrect content the deletion was asked to destroy. Sweep the name itself, in the same
+				// order deleteJsonFile uses, before the unlink below.
+				if (filePath !== absoluteFilePath) {
+					const namedDir = path.dirname(filePath)
+					let namedEntries: string[]
+					try {
+						namedEntries = await fs.readdir(namedDir)
+					} catch (namedReaddirError: unknown) {
+						if (errorCode(namedReaddirError) === "ENOENT") {
+							// The directory the name sits in is gone, so nothing is left beside the name to
+							// collect; the unlink below reports the name itself.
+							namedEntries = []
+						} else {
+							// Returned, not thrown: the lock was held, and the stage that failed is this
+							// directory read rather than the lock.
+							return { outcome: "enumeration-failed", error: namedReaddirError }
+						}
+					}
+					for (const entry of namedEntries) {
+						if (!isReplacementLeftover(filePath, entry)) {
+							continue
+						}
+						try {
+							await fs.unlink(path.join(namedDir, entry))
+						} catch (leftoverError: unknown) {
+							if (errorCode(leftoverError) === "ENOENT") {
+								// A peer already collected it, which is the outcome this sweep wanted.
+								continue
+							}
+							return { outcome: "blocked", blockedOn: entry, error: leftoverError }
+						}
+					}
+				}
 				try {
 					// The named path, not the lock key: an alias is removed as its caller named it.
 					await fs.unlink(filePath)
