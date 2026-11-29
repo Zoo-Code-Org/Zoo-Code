@@ -6195,6 +6195,50 @@ describe("ClineProvider", () => {
 				expect.stringContaining("Failed to restore API configuration for mode 'code'"),
 			)
 		})
+		test("restores the history task when the per-view mode pin write fails", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const mockCustomModesManager = {
+				getCustomModes: vi.fn().mockResolvedValue([]),
+				dispose: vi.fn(),
+			}
+			;(provider as MemberSwapTarget).customModesManager = mockCustomModesManager
+			const { getModeBySlug } = await import("../../../shared/modes")
+			vi.mocked(getModeBySlug).mockReturnValue({
+				slug: "code",
+				name: "Code Mode",
+				roleDefinition: "You are a code assistant",
+				groups: ["read", "edit"],
+			})
+			;(provider as MemberSwapTarget).providerSettingsManager = {
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+				listConfig: vi.fn().mockResolvedValue([]),
+			}
+			const logSpy = vi.spyOn(provider, "log")
+			const saveViewStateSpy = vi
+				.spyOn(provider, "saveViewState")
+				.mockRejectedValue(new Error("viewStates storage down"))
+
+			const historyItem = {
+				id: "test-id",
+				ts: Date.now(),
+				task: "Test task",
+				mode: "code",
+				number: 1,
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+			}
+			// The per-view mode pin is a persistence step: with the durable viewStates write
+			// rejected, the restore must still reach task construction instead of rejecting out
+			// through resumeTask after the previous task was already evicted.
+			const restored = await provider.createTaskWithHistoryItem(historyItem)
+			expect(saveViewStateSpy).toHaveBeenCalledWith("mode", "code")
+			expect(logSpy).toHaveBeenCalledWith(
+				expect.stringContaining("Failed to persist the restored mode 'code' for task test-id"),
+			)
+			expect(restored.taskId).toBe(historyItem.id)
+			expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("parent task test-id"))
+		})
 	})
 
 	describe("deleteProviderProfile", () => {

@@ -2063,7 +2063,19 @@ export class ClineProvider
 			// Persist the restored mode through this view's per-view pin rather than the
 			// shared global: a global write would leak the restored mode into other views
 			// in parallel mode, and a buffer-only write would be lost after a reload.
-			await this.saveViewState("mode", historyItem.mode)
+			// The mode pin is a persistence step, not part of the restoration itself: a failed
+			// viewStates write must not abort the restore. The previous task was already evicted
+			// above and resumeTask only logs rejections, so an uncaught failure here would lose
+			// the open task and leave the history item unopenable.
+			try {
+				await this.saveViewState("mode", historyItem.mode)
+			} catch (error) {
+				this.log(
+					`[createTaskWithHistoryItem] Failed to persist the restored mode '${historyItem.mode}' for task ${historyItem.id}: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				)
+			}
 
 			// Load the saved API config for the restored mode if it exists.
 			// Skip mode-based profile activation if historyItem.apiConfigName exists,
