@@ -158,7 +158,7 @@ describe("processor factories", () => {
 		const services = factory.createServices(options.context, watcherCache, options.ignoreInstance)
 
 		expect(configManager.getConfig).toHaveBeenCalledTimes(1)
-		expect(createEmbedder).toHaveBeenCalledExactlyOnceWith(config, pacers)
+		expect(createEmbedder).toHaveBeenCalledExactlyOnceWith(config)
 		expect(createVectorStore).toHaveBeenCalledExactlyOnceWith(config, options.workspacePath)
 		expect(services).toEqual({
 			embedder: options.embedder,
