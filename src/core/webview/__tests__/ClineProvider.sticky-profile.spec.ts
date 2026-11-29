@@ -2018,5 +2018,116 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			const stored = await provider.providerSettingsManager.listConfig()
 			expect(stored.some((config) => config.name === "doomed-profile")).toBe(true)
 		})
+		it("restores the conversation the deletion re-pointed when a replacement lands before the re-point", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+			await provider.activateProviderProfile({ name: "doomed-profile" })
+
+			// The conversation open when the deletion starts follows the survivor, so what method entry records
+			// about the acting task describes that conversation, not the one this deletion ends up re-pointing.
+			const staleTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			}
+			const staleTask = {
+				taskId: "shared-task-id",
+				_taskApiConfigName: "default",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, value: string) {
+					this._taskApiConfigName = value
+				}),
+				apiConfiguration: staleTaskConfiguration,
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+
+			// Restoring a conversation's history installs a new Task object under the same id. This one runs the
+			// profile being deleted, and it lands while the manager delete is in flight.
+			const replacementTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			}
+			const replacementTask = {
+				taskId: "shared-task-id",
+				_taskApiConfigName: "doomed-profile",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, value: string) {
+					this._taskApiConfigName = value
+				}),
+				apiConfiguration: replacementTaskConfiguration,
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+
+			const getCurrentTask = vi.spyOn(provider, "getCurrentTask").mockReturnValue(staleTask as unknown as Task)
+			await provider.taskHistoryStore.upsert({
+				id: staleTask.taskId,
+				ts: Date.now(),
+				task: "Acting conversation",
+				number: 1,
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+			})
+			vi.spyOn(provider, "updateTaskHistory").mockImplementation(() => Promise.resolve([]))
+
+			// The replacement conversation installs itself after entry has recorded the acting task and before the
+			// deletion re-points the running conversation.
+			const deleteConfigUnspied = provider.providerSettingsManager.deleteConfig.bind(
+				provider.providerSettingsManager,
+			)
+			vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockImplementationOnce(async (name: string) => {
+				getCurrentTask.mockReturnValue(replacementTask as unknown as Task)
+				return deleteConfigUnspied(name)
+			})
+			vi.spyOn(provider, "postStateToWebview").mockRejectedValue(new Error("webview gone"))
+
+			await expect(
+				provider.deleteProviderProfile({
+					name: "doomed-profile",
+					id: doomedId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).rejects.toThrow("webview gone")
+
+			// The rollback restores the conversation this deletion actually re-pointed. The guard has to compare the
+			// profile with the task captured at the moment of re-pointing; entry-time values describe a conversation
+			// that was never reconfigured, and a guard built from them skips the conversation that was.
+			expect(replacementTask.setTaskApiConfigName).toHaveBeenCalledWith("doomed-profile")
+			expect(replacementTask.taskApiConfigName).toBe("doomed-profile")
+			// The conversation's own configuration goes back with its name: the re-point handed it the survivor's
+			// settings, and the rollback must hand back what the conversation was actually sending.
+			expect(replacementTask.updateApiConfiguration).toHaveBeenLastCalledWith(replacementTaskConfiguration)
+			// The conversation that was open at entry was never reconfigured, so it stays untouched.
+			expect(staleTask.setTaskApiConfigName).not.toHaveBeenCalled()
+			expect(staleTask.taskApiConfigName).toBe("default")
+			// The shared half of the rollback still ran.
+			expect(provider.contextProxy.getValues().currentApiConfigName).toBe("doomed-profile")
+			const stored = await provider.providerSettingsManager.listConfig()
+			expect(stored.some((config) => config.name === "doomed-profile")).toBe(true)
+		})
 	})
 })

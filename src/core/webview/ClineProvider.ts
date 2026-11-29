@@ -3820,7 +3820,7 @@ export class ClineProvider
 		const viewWasPinnedToDeleted = this.viewLocalState.currentApiConfigName === profileToDelete.name
 		const viewOverlayBefore = this.viewLocalState.apiConfiguration
 		let actingTaskBefore = this.getCurrentTask()
-		const actingTaskProfileBefore = actingTaskBefore?.taskApiConfigName
+		let actingTaskProfileBefore = actingTaskBefore?.taskApiConfigName
 		// The configuration the acting task's handler was actually built from: the profile record
 		// can be saved again with different settings while the conversation keeps sending these,
 		// so restoring the record is not the same as restoring the conversation.
@@ -3990,7 +3990,10 @@ export class ClineProvider
 				// Task object under the same task id, so history navigation between method entry and here
 				// can have replaced the instance. The rollback must compare against the instance this
 				// deletion actually reconfigured, not against whatever task happened to be current at entry.
+				// The profile travels with it: an entry-time profile can describe the conversation that was
+				// replaced, and a guard built from it skips the conversation this write did change.
 				actingTaskBefore = this.getCurrentTask()
+				actingTaskProfileBefore = actingTaskBefore?.taskApiConfigName
 				actingTaskApiConfigurationBefore = actingTaskBefore?.apiConfiguration
 				if (survivingSettings) {
 					this.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
