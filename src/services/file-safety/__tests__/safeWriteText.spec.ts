@@ -1143,6 +1143,82 @@ describe("safeWriteText", () => {
 			expect(fs.unlink).not.toHaveBeenCalled()
 		})
 
+		it("win32: publishes a new target with the access rights of the directory it lands in", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			// The target is absent for real: no stat answer and no access answer, so there is
+			// no previous file whose rights this publish could carry over.
+			vi.mocked(fsSync.statSync).mockImplementation(() => {
+				throw Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" })
+			})
+			vi.mocked(fs.access).mockImplementation(async (p) => {
+				if (typeof p === "string" && p.endsWith("target.txt")) {
+					throw Object.assign(new Error("ENOENT: no such file or directory, access"), { code: "ENOENT" })
+				}
+				return undefined
+			})
+
+			await expect(safeWriteText(targetPath, "data", { platform: "win32" })).resolves.toBeUndefined()
+
+			const calls = vi.mocked(execFile).mock.calls.map(function (call) {
+				return (call[1] ?? []).map(String)
+			})
+			// The staged file inherited the single private ACE the staging grant left on its
+			// directory, and the commit is a move on the same volume, which keeps the file
+			// descriptor: without dropping that entry the published file stays readable to the
+			// writing account only, inside a directory whose own rights admit more.
+			const resets = calls.filter(function (args) {
+				return args.includes("/reset")
+			})
+			expect(resets).toHaveLength(1)
+			expect(resets[0]).toEqual([targetPath, "/reset"])
+			// The grant ran, so the staged bytes really did sit under a private directory.
+			expect(calls.filter((args) => args.includes("/inheritance:r"))).toHaveLength(1)
+			// Nothing was saved or restored: there was no previous file to carry rights from.
+			expect(calls.filter((args) => args.includes("/save") || args.includes("/restore"))).toEqual([])
+
+			// The reset is applied to the committed file. Rights reset while the file still sat in
+			// the private staging directory would inherit that directory again.
+			const resetIndex = calls.findIndex((args) => args.includes("/reset"))
+			expect(vi.mocked(execFile).mock.invocationCallOrder[resetIndex]).toBeGreaterThan(
+				vi.mocked(fs.rename).mock.invocationCallOrder[0]!,
+			)
+		})
+
+		it("win32: commits and reports a new target whose rights could not be reset", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			vi.mocked(fsSync.statSync).mockImplementation(() => {
+				throw Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" })
+			})
+			vi.mocked(fs.access).mockImplementation(async (p) => {
+				if (typeof p === "string" && p.endsWith("target.txt")) {
+					throw Object.assign(new Error("ENOENT: no such file or directory, access"), { code: "ENOENT" })
+				}
+				return undefined
+			})
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				// The staging grant succeeds; the machine refuses the rights reset on the
+				// published file, which is the state a plain host or a locked-down share reports.
+				if (typeof cb === "function") {
+					cb((args ?? []).map(String).includes("/reset") ? new Error("icacls reset error") : null, "", "")
+				}
+				return fakeChild
+			})
+			const warnings: string[] = []
+
+			await expect(
+				safeWriteText(targetPath, "data", { platform: "win32", onWarning: (m) => warnings.push(m) }),
+			).resolves.toBeUndefined()
+
+			// The content is committed either way: an icacls that cannot reapply rights must not
+			// leave the user unable to save.
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"), targetPath)
+			// And the narrower published file is reported instead of shipped silently.
+			expect(warnings.filter((m) => m.includes("could not be reset"))).toHaveLength(1)
+		})
 		it("win32: holds the staging write until the staging-directory grant has returned", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)

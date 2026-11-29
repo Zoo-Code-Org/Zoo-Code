@@ -159,6 +159,22 @@ async function _restoreDaclWindows(
 	}
 }
 
+/** Drop *filePath*'s own access entries so it carries only what its directory grants.
+ * `icacls <file> /reset` replaces the discretionary ACL with the inherited entries of the
+ * parent directory, which is the access a file created in that directory would have been
+ * given. Returns whether icacls succeeded; the caller reports a failure. */
+async function _resetInheritedDaclWindows(filePath: string, execFileRunner?: typeof execFile): Promise<boolean> {
+	const runner = execFileRunner ?? execFile
+	try {
+		await new Promise<void>((resolve, reject) => {
+			runner("icacls", [filePath, "/reset"], { windowsHide: true }, (err) => (err ? reject(err) : resolve()))
+		})
+		return true
+	} catch {
+		return false
+	}
+}
+
 /** Apply a restrictive Windows DACL to a freshly created staging directory.
  * `icacls <dir> /inheritance:r /grant:r "<account>:(OI)(CI)F"` drops every inherited
  * ACE and leaves one explicit ACE for the account running the write, so files created
@@ -411,6 +427,13 @@ export async function safeWriteText(
 	// Non-null only when the win32 step-2 block saved a successful DACL dump:
 	// it gates the step-5 restore and is tracked for the cleanup unlinks.
 	let daclDumpPath: string | null = null
+	// The two win32 facts step 5 needs after the commit: the target was absent, so there was
+	// no DACL to carry over, and the staging-directory grant really did make the staging
+	// directory private, so the staged file inherited that privacy. A same-volume move keeps
+	// the file descriptor with the file, so only step 5b can hand a new target the rights of
+	// the directory it now lives in.
+	let targetWasAbsent = false
+	let stagingDirWasMadePrivate = false
 	// The step-2 DACL handling and the staging-directory hardening in step 1 both key
 	// off this value, and the hardening has to report through the same sink, so both are
 	// resolved before the staging directory is created.
@@ -456,9 +479,12 @@ export async function safeWriteText(
 			// chmodSync does not establish a private DACL, so a staging directory created
 			// inside a parent whose DACL admits other accounts holds the staged content readable
 			// by those accounts until the step-5 restore. Make the directory private before the
-			// first byte is written; stagingDir is non-null exactly on this branch.
+			// first byte is written; stagingDir is non-null exactly on this branch. Whether the
+			// grant actually landed is remembered, because a new target published through such a
+			// directory inherits its privacy and only step 5b can take it back off.
 			if (platform === "win32" && stagingDir !== null) {
-				if (!(await _grantPrivateDaclWindows(stagingDir, options?.execFileRunner))) {
+				stagingDirWasMadePrivate = await _grantPrivateDaclWindows(stagingDir, options?.execFileRunner)
+				if (!stagingDirWasMadePrivate) {
 					warn(
 						`Staged content in ${stagingDir} may be readable by other accounts: the staging directory's Windows DACL could not be made restrictive before the content was written.`,
 					)
@@ -555,6 +581,10 @@ export async function safeWriteText(
 				warn(
 					`Could not check ${targetPath} for DACL preservation (${errorCode(accessError) ?? "unknown error"}); the replacement may inherit different access rights.`,
 				)
+			} else {
+				// Absent: there was no previous file to carry rights from, so no save and no
+				// restore. Step 5b owns the other half of this case.
+				targetWasAbsent = true
 			}
 		}
 		try {
@@ -653,10 +683,12 @@ export async function safeWriteText(
 				}
 			}
 
-			// -- Step 5 (win32): restore DACL AFTER commit rename ---------
+			// -- Step 5 (win32): rights AFTER the commit rename -----------
 			// daclDumpPath is non-null only when the win32 step-2 block saved a
 			// successful dump, so this gate is closed on every other platform
-			// and on every failed save.
+			// and on every failed save. The other win32 rights decision is the absent
+			// target below: nothing was saved because there was nothing to carry over,
+			// and the staged file still carries what the private staging directory gave it.
 			if (daclDumpPath !== null) {
 				const restoredDir = path.dirname(targetPath)
 				const restored = await _restoreDaclWindows(restoredDir, daclDumpPath, options?.execFileRunner)
@@ -669,6 +701,21 @@ export async function safeWriteText(
 					// rather than thrown.
 					warn(
 						`Content committed at ${targetPath}, but the saved DACL could not be restored from ${daclDumpPath}; the file may carry different access rights than the one it replaced.`,
+					)
+				}
+			} else if (targetWasAbsent && stagingDirWasMadePrivate) {
+				// The staged file inherited the single explicit ACE this write granted on the
+				// staging directory, and Node commits a same-volume publish with a move, which
+				// keeps the file security descriptor with the file. The new target would stay
+				// readable to the writing account only, inside a directory whose own rights
+				// admit more accounts, and no save or restore can fix that because there was
+				// no previous file. Resetting the published file drops what it inherited from
+				// the staging directory and re-derives its rights from the directory it now
+				// lives in. As with the restore above, a host where icacls cannot do this must
+				// not lose the ability to save, so the narrower publish is reported.
+				if (!(await _resetInheritedDaclWindows(targetPath, options?.execFileRunner))) {
+					warn(
+						`Content committed at ${targetPath}, but its access rights could not be reset to the ones its directory grants; the file may stay restricted to the account that wrote it.`,
 					)
 				}
 			}
