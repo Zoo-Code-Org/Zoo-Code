@@ -423,6 +423,10 @@ export async function assertWithinCanonicalRoot(cwd: string, absolutePath: strin
  *      read-it-in-full remediation instead of publishing over the lines off-screen.
  * 3. Runs the chosen guard on the per-path FIFO chain so concurrent writes to
  *    the same path are deterministically ordered.
+ * 4. Records the published token under the completeness the write was entitled to: a
+ *    full-file replacement records a whole-file observation, a targeted edit keeps the
+ *    completeness it was issued with, so an edit landing on a partial read cannot make a
+ *    later whole-file replacement look authorised.
  */
 export async function guardedWrite(
 	task: Task,
@@ -504,7 +508,18 @@ export async function guardedWrite(
 		// later guarded write must compare against it rather than the read-time (or,
 		// for a created file, missing) token, which is what the result message
 		// "you do not need to re-read the file" promises.
-		task.observationRegistry.observe(absolutePath, publishedVersion)
+		//
+		// Completeness travels with the write that published, and the two kinds differ. A
+		// full-file replacement leaves the disk holding exactly the content this write carried,
+		// so recording a whole-file observation there describes the file the write produced. A
+		// targeted edit publishes lines computed against the current file rather than replacing
+		// a view, so it carries no whole-file authority: refreshing to true here would hand the
+		// next full-file replacement an observation of the whole file the model was never shown,
+		// which is exactly what the gate above this line refuses. The snapshot the write was
+		// issued against is therefore the value an edit publish carries forward - the same
+		// reason a peer read must not lend completeness to a write parked in the queue.
+		const publishedComplete = kind === "edit" ? (obs?.complete ?? false) : true
+		task.observationRegistry.observe(absolutePath, publishedVersion, publishedComplete)
 	})
 }
 

@@ -356,11 +356,35 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("code.ts"), "lines the edit produced", {
 				preCommitVerify: expect.any(Function),
 			})
-			// The publish wrote the whole file, so what the registry now describes is that file:
-			// it records what was published, not how much of the earlier read the model saw.
-			// (Whether a later full-file write should be gated on the model's own read is an
-			// open product question, not something this row decides.)
-			expect(reg.get(abs("code.ts"))).toMatchObject({ version: "v1", complete: true })
+			// The edit published lines, not the file. Completeness describes what the model was shown, so
+			// the refresh carries the value the edit was issued with instead of claiming a whole-file
+			// read the model never had: the next full-file replacement still has to earn its way past
+			// the completeness gate, which is the row added below.
+			expect(reg.get(abs("code.ts"))).toMatchObject({ version: "v1", complete: false })
+		})
+
+		it("refuses a full-file write that follows an edit issued against a partial read", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("code.ts"), "v1", false)
+			const task = createMockTask({ observationRegistry: reg })
+			mockedComputeVersionToken.mockResolvedValue("v1")
+			// The target stays on disk, so the write that follows is a full-file replacement.
+			mockedFsAccess.mockResolvedValue(undefined)
+
+			await guardedWrite(task, "code.ts", "lines the edit produced", "edit")
+
+			// The edit was allowed: a targeted edit is gated on the version token, not on completeness.
+			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
+			expect(reg.get(abs("code.ts"))).toMatchObject({ version: "v1", complete: false })
+
+			// The model still holds the file only as far as the partial read showed it, so the whole-file
+			// replacement is refused on the completeness the edit carried forward, rather than accepted
+			// because an edit happened to publish.
+			await expect(guardedWrite(task, "code.ts", "the whole file, rewritten", "update")).rejects.toThrow(
+				"File was read only in part -- " + abs("code.ts"),
+			)
+			// Only the edit published.
+			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
 		})
 
 		it("lets a vanished partially-read target reach the version guard that answers for it", async () => {

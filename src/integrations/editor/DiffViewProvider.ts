@@ -144,8 +144,12 @@ export class DiffViewProvider {
 		// The diff view is the read for the guarded-write contract (epic #1375,
 		// #1400): record the on-disk version token for exactly what the user is
 		// about to review, so saveChanges' guarded publish CAS-checks against it.
-		// A change between opening the diff and accepting it fails the guard as
-		// stale instead of silently overwriting the newer content.
+		// The read above took the whole file, so this observation is a whole-file
+		// one: the default completeness is what that read earned rather than an
+		// assumption, and saveChanges publishes it back as a full-file replacement
+		// (kind "update"), so the publish-side refresh keeps the same claim. A change
+		// between opening the diff and accepting it fails the guard as stale instead
+		// of silently overwriting the newer content.
 		const openTask = this.taskRef.deref()
 		if (openTask) {
 			// A file created by this diff flow has no pre-read token: compute it now,
