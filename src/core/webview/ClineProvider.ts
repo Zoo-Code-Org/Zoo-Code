@@ -3120,25 +3120,57 @@ export class ClineProvider
 		// profile list from the store that performed the deletion - the Memento may
 		// retain the attempted list after a rejected write, so neither the filtered
 		// cache nor a later read back from storage is a trustworthy retry source - and
-		// persist it. If that repair fails too, keep going: the final error below
-		// reports that the profile was deleted and names the unfinished list repair.
-		if (listWriteFailure) {
+		// persist it. The re-read runs inside the repair try: its own rejection is a
+		// failed repair too, and must not abort the selection repair or replace the
+		// committed-deletion report with the raw store-read error. If the repair fails
+		// too, keep going: the final error below reports that the profile was deleted
+		// and names the unfinished list repair.
+		let reconciledEntries: ProviderSettingsEntry[] | undefined
+		if (listWriteFailure !== undefined) {
 			this.log(
 				`[deleteProviderProfile] Failed to write the profile list after deleting '${profileToDelete.name}': ${
 					listWriteFailure instanceof Error ? listWriteFailure.message : String(listWriteFailure)
 				}; reconciling from the profile store`,
 			)
-			const reconciled = await this.providerSettingsManager.listConfig()
 			try {
-				await this.contextProxy.setValue("listApiConfigMeta", reconciled)
-				// The repair persisted the store's list: the first failure is repaired.
+				reconciledEntries = await this.providerSettingsManager.listConfig()
+				await this.contextProxy.setValue("listApiConfigMeta", reconciledEntries)
+				// The repair persisted the store's list: the first failure is repaired. The
+				// failure carried as a cause below may be this re-read rejecting or a write
+				// rejecting - distinguishing them would need a second error channel.
 				listWriteFailure = undefined
 			} catch (repairError) {
 				// The first attempt is carried as the cause of the reported failure.
-				void listWriteFailure
 				listWriteFailure = repairError
 			}
 		}
+
+		// The re-read can also arrive later than a concurrent deletion: a survivor the
+		// reconciled list lacks must never become the persisted selection - a durable
+		// selection naming a profile the stored list does not contain is an invalid
+		// export whose import silently picks another profile. Follow the settings
+		// manager's own repair for an active profile that vanished (replace it with the
+		// first entry the store still has) rather than inventing a different policy, and
+		// when the stored list owns no profile at all skip the durable rewrite instead of
+		// fabricating a selection.
+		let selectionMatchesReconciled = true
+		if (reconciledEntries !== undefined) {
+			if (reconciledEntries.some((entry) => entry.name === profileToActivate)) {
+				selectionMatchesReconciled = true
+			} else if (reconciledEntries.length > 0) {
+				profileToActivate = reconciledEntries[0].name
+				this.log(
+					`[deleteProviderProfile] API profile '${profileToActivate}' replaced the vanished survivor as the re-point target for the repaired selection`,
+				)
+			} else {
+				selectionMatchesReconciled = false
+				this.log(
+					"[deleteProviderProfile] The reconciled profile list is empty; the selection could not be re-pointed",
+				)
+			}
+		}
+
+		let selectionRepairFailure: Error | undefined
 
 		// Resolve the surviving profile's settings so this view and any other
 		// live view still pinned to the deleted profile can be re-pinned with
@@ -3169,7 +3201,7 @@ export class ClineProvider
 		// profile list no longer contains (and import would silently pick another profile).
 		// Point the manager at the survivor too.
 		let managerNameUpdateFailure: Error | undefined
-		if (deletedWasGlobal) {
+		if (deletedWasGlobal && selectionMatchesReconciled) {
 			try {
 				await this.providerSettingsManager.activateProfile({ name: profileToActivate })
 			} catch (firstError) {
@@ -3194,96 +3226,129 @@ export class ClineProvider
 		}
 
 		if (deletedWasGlobal && !viewWasPinnedToDeleted) {
-			// The shared selection changed, but this view's own pin still names a
-			// surviving profile: update the shared store only, leaving the
-			// view-local pin untouched.
 			await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
 		}
 
-		if (deletedWasGlobal || viewWasPinnedToDeleted) {
+		if ((deletedWasGlobal || viewWasPinnedToDeleted) && selectionMatchesReconciled) {
 			if (survivingSettings) {
-				// The deleted profile was the active one (globally, or for this view), so
-				// the shared provider keys still carry its settings; replace them so
-				// getState() reports the surviving profile's configuration.
-				await this.contextProxy.setProviderSettings(survivingSettings)
-
-				if (viewWasPinnedToDeleted) {
-					// This view's pin now dangles: re-point it only after the survivor's settings
-					// landed. A settings write that rejects propagates from the line above, so the
-					// shared store cannot be left naming the survivor while it still carries the
-					// deleted profile's settings - the half-repair this flow cannot undo. setValue
-					// also persists the survivor to the shared store, which covers the
-					// deleted-was-global case for every other view as well as this one.
-					await this.setValue("currentApiConfigName", profileToActivate)
-
-					// This view's nested overlay (viewLocalState.apiConfiguration, seeded
-					// by loadViewState) still serves the deleted profile's configuration:
-					// replace it with the survivor's so the re-pointed pin serves matching
-					// settings. A view pinned to another profile keeps its own overlay.
-					await this._saveViewLocalStateFromMutation({ apiConfiguration: survivingSettings })
-				}
-
-				// A live task of this view that runs under the deleted profile keeps the handler
-				// built from its settings and the deleted sticky name until it is rebuilt - the same
-				// rule the activating-save branch applies.
-				if (this.getCurrentTask()?.taskApiConfigName === profileToDelete.name) {
-					this.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
-					await this.persistStickyProviderProfileToCurrentTask(profileToActivate)
+				try {
+					await this.contextProxy.setProviderSettings(survivingSettings)
+					if (viewWasPinnedToDeleted) {
+						// This view's pin now dangles: re-point it only after the survivor's settings
+						// landed. A rejected write now feeds the deferred selection failure below
+						// instead of aborting the repair.
+						if (deletedWasGlobal) {
+							// A concurrent deletion can move the shared selection before this
+							// re-point, so the store is re-pointed here rather than above.
+							await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
+						}
+						// This view's nested overlay (viewLocalState.apiConfiguration, seeded
+						// by loadViewState) still serves the deleted profile's configuration:
+						// replace it with the survivor's so the re-pointed pin serves matching
+						// settings. A view pinned to another profile keeps its own overlay.
+						await this._saveViewLocalStateFromMutation({ apiConfiguration: survivingSettings })
+					}
+					// A live task of this view that runs under the deleted profile keeps the handler
+					// built from its settings and the deleted sticky name until it is rebuilt - the same
+					// rule the activating-save branch applies.
+					if (this.getCurrentTask()?.taskApiConfigName === profileToDelete.name) {
+						this.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
+						await this.persistStickyProviderProfileToCurrentTask(profileToActivate)
+					}
+				} catch (selectionError) {
+					// A failed survivor re-point must not abort the sibling repair, the state
+					// post, or the list-repair report below: keep it for the final error, which
+					// combines it with a failed list repair so neither failure replaces the other.
+					selectionRepairFailure =
+						selectionError instanceof Error ? selectionError : new Error(String(selectionError))
 				}
 			} else if (viewWasPinnedToDeleted) {
-				// Nothing resolved to install, so the pin still has to move off the deleted profile,
-				// and it moves before the overlay is cleared, in the order the re-pointed pin can serve.
-				await this.setValue("currentApiConfigName", profileToActivate)
-				// The survivor's settings never resolved: this view's pin now names the survivor, so
-				// its overlay must stop serving the deleted profile's configuration and fall back to
-				// the shared settings instead.
-				await this._saveViewLocalStateFromMutation({ apiConfiguration: undefined })
+				// Nothing resolved to install, so the pin still has to move off the deleted
+				// profile, and it moves before the overlay is cleared, in the order the
+				// re-pointed pin can serve.
+				try {
+					await this.setValue("currentApiConfigName", profileToActivate)
+					// The survivor's settings never resolved: this view's pin now names the
+					// survivor, so its overlay must stop serving the deleted profile's
+					// configuration and fall back to the shared settings instead.
+					await this._saveViewLocalStateFromMutation({ apiConfiguration: undefined })
+				} catch (selectionError) {
+					selectionRepairFailure =
+						selectionError instanceof Error ? selectionError : new Error(String(selectionError))
+				}
 			}
 		}
 
 		// Re-pin other live views still buffered on the deleted profile: their buffer and
 		// durable viewStates entry would otherwise keep serving the deleted profile's name
-		// and configuration.
-		for (const instance of ClineProvider.getAllInstances()) {
-			if (instance === this || instance._disposed || instance.pinnedProfileName !== profileToDelete.name) {
-				continue
+		// and configuration. When the reconciled list owns no survivor to re-point at,
+		// sibling pins stay put rather than gaining a name the stored list lacks.
+		if (selectionMatchesReconciled) {
+			for (const instance of ClineProvider.getAllInstances()) {
+				if (instance === this || instance._disposed || instance.pinnedProfileName !== profileToDelete.name) {
+					continue
+				}
+				const values: Partial<RooCodeSettings> & Partial<ExtensionState> = {
+					currentApiConfigName: profileToActivate,
+					// Either the survivor's settings or an explicit clear: a view re-pointed away from the
+					// deleted profile must not keep serving that profile's configuration.
+					apiConfiguration: survivingSettings,
+				}
+				// Direct private access: compile-time safe across sibling instances.
+				await instance._saveViewLocalStateFromMutation(values)
+				// The re-pinned buffer alone does not reach a live task in that view: it still runs on a
+				// handler built from the deleted profile's settings and still names the deleted profile as
+				// its sticky profile.
+				if (survivingSettings && instance.getCurrentTask()?.taskApiConfigName === profileToDelete.name) {
+					instance.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
+					await instance.persistStickyProviderProfileToCurrentTask(profileToActivate)
+				}
+				await instance.postStateToWebview().catch((postError: unknown) => {
+					this.log(
+						`[deleteProviderProfile] failed to post re-pinned state to a sibling view: ${
+							postError instanceof Error ? postError.message : String(postError)
+						}`,
+					)
+				})
 			}
-			const values: Partial<RooCodeSettings> & Partial<ExtensionState> = {
-				currentApiConfigName: profileToActivate,
-				// Either the survivor's settings or an explicit clear: a view re-pointed away from the
-				// deleted profile must not keep serving that profile's configuration.
-				apiConfiguration: survivingSettings,
-			}
-			// Direct private access: compile-time safe across sibling instances.
-			await instance._saveViewLocalStateFromMutation(values)
-			// The re-pinned buffer alone does not reach a live task in that view: it still runs on a
-			// handler built from the deleted profile's settings and still names the deleted profile as
-			// its sticky profile.
-			if (survivingSettings && instance.getCurrentTask()?.taskApiConfigName === profileToDelete.name) {
-				instance.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
-				await instance.persistStickyProviderProfileToCurrentTask(profileToActivate)
-			}
-			await instance.postStateToWebview().catch((postError: unknown) => {
-				this.log(
-					`[deleteProviderProfile] failed to post re-pinned state to a sibling view: ${
-						postError instanceof Error ? postError.message : String(postError)
-					}`,
-				)
-			})
 		}
 
 		await this.postStateToWebview()
-		if (listWriteFailure) {
+		if (listWriteFailure !== undefined) {
 			// The deletion is committed and the state above reflects the survivor, but the
 			// durable profile list still names the deleted profile: tell the caller which
 			// repair did not finish instead of throwing the raw write error.
+			if (selectionRepairFailure) {
+				// Both repairs failed: report both instead of letting one failure replace
+				// the other. The selection failure is the reported error and the list repair
+				// failure its cause - a diagnostic pairing, not a merged error object.
+				throw new Error(
+					selectionRepairFailure.message + " The profile list was not updated after both write attempts.",
+					{ cause: listWriteFailure },
+				)
+			}
 			throw new Error(
 				`Profile '${profileToDelete.name}' was deleted but the profile list was not updated after both write attempts.`,
 				{ cause: listWriteFailure },
 			)
 		}
 		if (managerNameUpdateFailure) {
+			if (listWriteFailure !== undefined) {
+				// The manager sentence stays byte-identical and the unfinished list repair
+				// is appended: a double failure reports both repairs, not just one.
+				throw new Error(
+					managerNameUpdateFailure.message + " The profile list was not updated after both write attempts.",
+					{ cause: managerNameUpdateFailure },
+				)
+			}
+			// Without the list failure the manager error stands alone, byte-identical.
 			throw managerNameUpdateFailure
+		}
+
+		if (selectionRepairFailure) {
+			// The deletion committed and the list reconciled; only the survivor re-point
+			// failed, and the caller must learn about it after the post above ran.
+			throw selectionRepairFailure
 		}
 	}
 

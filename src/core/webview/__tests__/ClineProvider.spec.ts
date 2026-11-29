@@ -6623,6 +6623,545 @@ describe("ClineProvider", () => {
 		})
 	})
 
+	it("finishes the selection repair and the state post when the profile-list repair fails on its own read", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		const postStateSpy = vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		const readError = new Error("profile store read failed")
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		// This view pins the deleted profile too: the selection repair must re-point the pin,
+		// the overlay and (via the survivor re-point) the shared store.
+		await deleter.saveViewState("currentApiConfigName", "deleted")
+		const activateSpy = vi.fn().mockResolvedValue({ name: "survivor" })
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: activateSpy,
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}),
+			// The repair re-read rejects: a failed read is a failed repair too, not a reason to
+			// abort the committed-deletion flow.
+			listConfig: vi.fn().mockRejectedValue(readError),
+		}
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const durable: Record<string, unknown> = {}
+		let listWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown, value: unknown) => {
+			if (key === "listApiConfigMeta" && ++listWriteAttempts === 1) {
+				return Promise.reject(new Error("profile list write failed"))
+			}
+			durable[key as string] = value
+			return Promise.resolve(undefined)
+		})
+		let thrown: unknown = undefined
+		try {
+			await deleter.deleteProviderProfile(profileToDelete)
+		} catch (error) {
+			thrown = error
+		}
+		// The deletion is committed: the caller must still learn that the profile list was not
+		// updated, with the store-read rejection as the cause - not the raw read error.
+		expect((thrown as Error).message).toContain(
+			"was deleted but the profile list was not updated after both write attempts.",
+		)
+		expect((thrown as Error).cause).toBe(readError)
+		// Selection repair and the state post belong to the committed-deletion repair, not to
+		// the list write: they must run even though the repair failed.
+		expect(activateSpy).toHaveBeenCalledWith({ name: "survivor" })
+		expect(deleter.getValue("currentApiConfigName")).toBe("survivor")
+		expect(durable["currentApiConfigName"]).toBe("survivor")
+		expect(postStateSpy).toHaveBeenCalledOnce()
+		await deleter.dispose()
+	})
+	it("keeps the selection on the stored truth and reports it when the reconciled profile list is empty", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		const postStateSpy = vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		// This view pins the deleted profile too: the whole selection repair is in scope here.
+		await deleter.saveViewState("currentApiConfigName", "deleted")
+		const activateSpy = vi.fn().mockResolvedValue({ name: "survivor" })
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: activateSpy,
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}),
+			// A concurrent deletion emptied the store between the failed list write and the repair.
+			listConfig: vi.fn().mockResolvedValue([]),
+		}
+		// Both durable attempts at the list write reject, so the repair stays unfinished.
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const durable: Record<string, unknown> = {}
+		let listWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown, value: unknown) => {
+			if (key === "listApiConfigMeta" && ++listWriteAttempts <= 2) {
+				return Promise.reject(new Error("profile list write failed"))
+			}
+			durable[key as string] = value
+			return Promise.resolve(undefined)
+		})
+		let thrown: unknown = undefined
+		try {
+			await deleter.deleteProviderProfile(profileToDelete)
+		} catch (error) {
+			thrown = error
+		}
+		// The deletion is committed and the failure is reported as the unfinished list repair.
+		expect((thrown as Error).message).toContain(
+			"was deleted but the profile list was not updated after both write attempts.",
+		)
+		// An empty reconciled profile list owns no profile: the repair must not persist a
+		// selection the stored list lacks (an invalid export), nor fabricate a profile - the
+		// selection and this view's pin stay exactly where the stored truth left them.
+		expect(activateSpy).not.toHaveBeenCalled()
+		expect(durable["currentApiConfigName"]).toBeUndefined()
+		expect(durable["viewStates"]).toBeUndefined()
+		expect(deleter["viewLocalState"].currentApiConfigName).toBe("deleted")
+		// The deletion still posted its state; only the durable selection rewrite was withheld.
+		expect(postStateSpy).toHaveBeenCalledOnce()
+		await deleter.dispose()
+	})
+	it("re-points the selection to the first profile the reconciled list still has when the survivor vanished", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+			{ name: "second", id: "second-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		const reconciledTruth: ProviderSettingsEntry[] = [
+			{ name: "second", id: "second-id", apiProvider: providerIdentifiers.anthropic },
+		]
+		const activateSpy = vi.fn().mockResolvedValue({ name: "second" })
+		const getProfileSpy = vi.fn().mockImplementation(({ name }: { name: string }) => {
+			if (name === "survivor") {
+				// A concurrent deletion removed the survivor between the failed list write and the
+				// repair re-read, so its settings can no longer be resolved.
+				return Promise.reject(new Error("survivor settings unavailable"))
+			}
+			return Promise.resolve({ name, id: name + "-id", apiProvider: providerIdentifiers.anthropic })
+		})
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: activateSpy,
+			getProfile: getProfileSpy,
+			listConfig: vi.fn().mockResolvedValue(reconciledTruth),
+		}
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const durable: Record<string, unknown> = {}
+		let listWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown, value: unknown) => {
+			if (key === "listApiConfigMeta" && ++listWriteAttempts === 1) {
+				return Promise.reject(new Error("profile list write failed"))
+			}
+			durable[key as string] = value
+			return Promise.resolve(undefined)
+		})
+		await expect(deleter.deleteProviderProfile(profileToDelete)).resolves.toBeUndefined()
+		// The repair persisted the store's list; the selection may only name a profile that list
+		// owns, so it follows the reconciled truth to the first entry the store still has - the
+		// settings manager's own replacement rule - instead of pinning the durable selection to
+		// the vanished survivor.
+		expect(durable["listApiConfigMeta"]).toEqual(reconciledTruth)
+		expect(activateSpy).toHaveBeenCalledWith({ name: "second" })
+		expect(activateSpy.mock.calls[0][0]).not.toHaveProperty("name", "survivor")
+		expect(durable["currentApiConfigName"]).toBe("second")
+		expect(getProfileSpy).toHaveBeenCalledWith({ name: "second" })
+		await deleter.dispose()
+	})
+	it("reports both the failed profile-list repair and the failed selection repair in one error", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		const postStateSpy = vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		const readError = new Error("profile store read failed")
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		// The view pins the deleted profile too, so the unguarded pre-check write is skipped
+		// and the selection repair is the stage that fails here.
+		await deleter.saveViewState("currentApiConfigName", "deleted")
+		const reconcileSpy = vi.fn().mockRejectedValue(readError)
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: vi.fn().mockResolvedValue({ name: "survivor" }),
+			getProfile: vi.fn().mockRejectedValue(new Error("survivor settings unavailable")),
+			listConfig: reconcileSpy,
+		}
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		memento["update"] = vi.fn().mockRejectedValue(new Error("every write fails"))
+		let thrown: unknown = undefined
+		try {
+			await deleter.deleteProviderProfile(profileToDelete)
+		} catch (error) {
+			thrown = error
+		}
+		// Both repairs failed. The reported error names the selection failure and the list
+		// failure - one failure may not replace the other - and pairs them via the cause
+		// instead of merging them into a new error class.
+		const message = (thrown as Error).message
+		expect(message).toContain("every write fails")
+		expect(message).toContain(" The profile list was not updated after both write attempts.")
+		expect((thrown as Error).cause).toBe(readError)
+		// The list sentence occurs exactly once: the composition appends it to the selection
+		// message, it does not repeat the report.
+		expect(message.split("The profile list was not updated after both write attempts").length - 1).toBe(1)
+		expect(postStateSpy).toHaveBeenCalledOnce()
+		await deleter.dispose()
+	})
+	it("appends the unfinished list repair to the manager failure instead of dropping either report", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		const storeTruth: ProviderSettingsEntry[] = [
+			{ name: "survivor", id: "survivor-id", apiProvider: providerIdentifiers.anthropic },
+		]
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		const activateError = new Error("manager refuses the survivor")
+		const activateSpy = vi.fn().mockRejectedValue(activateError)
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: activateSpy,
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}),
+			listConfig: vi.fn().mockResolvedValue(storeTruth),
+		}
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		let listWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown) => {
+			if (key === "listApiConfigMeta" && ++listWriteAttempts === 1) {
+				return Promise.reject(new Error("profile list write failed"))
+			}
+			return Promise.resolve(undefined)
+		})
+		let thrown: unknown = undefined
+		try {
+			await deleter.deleteProviderProfile(profileToDelete)
+		} catch (error) {
+			thrown = error
+		}
+		// The manager failure keeps its sentence byte-identical and the unfinished list repair
+		// is appended: a double failure reports both repairs, not just the first one collected.
+		const message = (thrown as Error).message
+		expect(message).toContain("was deleted but the settings manager still names it as current.")
+		expect(message).toContain("was deleted but the settings manager still names it as current.")
+		// The list repair succeeded on the retry, so the manager failure stands alone -
+		// the appended sentence belongs to a double failure, not to this flow.
+		expect(message).not.toContain("was not updated after both write attempts.")
+		expect((thrown as Error).cause).toBeInstanceOf(Error)
+		expect(((thrown as Error).cause as Error).message).toBe("manager refuses the survivor")
+		expect(activateSpy).toHaveBeenCalledTimes(2)
+		await deleter.dispose()
+	})
+	it("keeps the view pin on the stored truth when a pinned view deletes while the selection points elsewhere", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		const postStateSpy = vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		// The shared selection points at the survivor; only this view pins the deleted profile.
+		await contextProxy.setValue("currentApiConfigName", "survivor")
+		// Pin this view onto the deleted profile while the shared selection points at the
+		// survivor: only the view-local re-point path could move it.
+		await deleter.saveViewState("currentApiConfigName", "deleted")
+		const reconcileSpy = vi.fn().mockResolvedValue([])
+		const activateSpy = vi.fn().mockResolvedValue({ name: "survivor" })
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: activateSpy,
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}),
+			listConfig: reconcileSpy,
+		}
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const durable: Record<string, unknown> = {}
+		let listWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown, value: unknown) => {
+			if (key === "listApiConfigMeta" && ++listWriteAttempts === 1) {
+				return Promise.reject(new Error("profile list write failed"))
+			}
+			durable[key as string] = value
+			return Promise.resolve(undefined)
+		})
+		await expect(deleter.deleteProviderProfile(profileToDelete)).resolves.toBeUndefined()
+		// An empty reconciled list owns no profile, so the pin may not be re-pointed: a
+		// survivor-named pin would join the durable selection in naming what the stored list
+		// lacks, and the overlay would serve settings for a profile the list no longer contains.
+		expect(deleter["viewLocalState"].currentApiConfigName).toBe("deleted")
+		expect(durable["viewStates"]).toBeUndefined()
+		// The view pinned the deleted profile, so the pre-check shared write is skipped by
+		// contract; with an empty reconciled profile list the pin write is withheld too - the
+		// durable selection keeps naming the profile the stored list still owns is the point, and
+		// a survivor-named pin entry would name what the stored list lacks.
+		expect(durable["currentApiConfigName"]).toBeUndefined()
+		expect(postStateSpy).toHaveBeenCalledOnce()
+		await deleter.dispose()
+	})
+	it("re-points a pinned view to the survivor when only the view followed the deleted profile", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		// The shared selection names another profile; only this view pins the deleted one.
+		await contextProxy.setValue("currentApiConfigName", "second")
+		const storeTruth: ProviderSettingsEntry[] = [
+			{ name: "survivor", id: "survivor-id", apiProvider: providerIdentifiers.anthropic },
+		]
+		const reconcileSpy = vi.fn().mockResolvedValue(storeTruth)
+		const activateSpy = vi.fn().mockResolvedValue({ name: "survivor" })
+		const getProfileSpy = vi.fn().mockRejectedValue(new Error("survivor settings unavailable"))
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: activateSpy,
+			getProfile: getProfileSpy,
+			listConfig: reconcileSpy,
+		}
+		await deleter["setViewStateId"]("reconciled-pinned-view")
+		// Pin this view onto the deleted profile through the real save path, so the pin is
+		// buffered and registered exactly as a live view would have it.
+		await deleter.saveViewState("currentApiConfigName", "deleted")
+		// Recorded from here on: only the repair's own mutation writes should reach this spy.
+		const saveSpy = vi.fn().mockResolvedValue(undefined)
+		deleter["_saveViewLocalStateFromMutation"] = saveSpy
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const durable: Record<string, unknown> = {}
+		let listWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown, value: unknown) => {
+			if (key === "listApiConfigMeta" && ++listWriteAttempts === 1) {
+				return Promise.reject(new Error("profile list write failed"))
+			}
+			durable[key as string] = value
+			return Promise.resolve(undefined)
+		})
+		await expect(deleter.deleteProviderProfile(profileToDelete)).resolves.toBeUndefined()
+		// The reconciled list owns the survivor, so the pinned view moves onto it: the pin
+		// write goes durable first, and the overlay clear rides on the same mutation write so
+		// the re-pointed pin never serves the deleted profile's configuration.
+		expect(saveSpy).toHaveBeenCalledWith(expect.objectContaining({ apiConfiguration: undefined }))
+		expect(durable["currentApiConfigName"]).toBe("survivor")
+		expect(deleter.getValue("currentApiConfigName")).toBe("survivor")
+		// The repaired list is reconciled from the store even though the pre-check write failed.
+		expect(durable["listApiConfigMeta"]).toEqual(storeTruth)
+		// The settings manager's own selection named another profile before the deletion and
+		// the survivor's settings never resolved: it is not re-activated.
+		expect(activateSpy).not.toHaveBeenCalled()
+		await deleter.dispose()
+	})
+	it("keeps sibling view pins on the deleted profile when the reconciled list owns no survivor", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		const postStateSpy = vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		const manager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: vi.fn().mockResolvedValue({ name: "survivor" }),
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}),
+			listConfig: vi.fn().mockResolvedValue([]),
+		}
+		;(deleter as MemberSwapTarget).providerSettingsManager = manager
+		const siblingProxy = new ContextProxy(mockContext)
+		const sibling = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			siblingProxy,
+			new WebviewFocusTracker(),
+		)
+		;(sibling as MemberSwapTarget).providerSettingsManager = manager
+		await deleter["setViewStateId"]("reconciling-view")
+		await deleter.saveViewState("currentApiConfigName", "deleted")
+		await sibling["setViewStateId"]("sibling-pinned-view")
+		// Seed the sibling's durable and buffered pin onto the deleted profile before the run.
+		await sibling["_saveViewLocalStateFromMutation"]({
+			currentApiConfigName: "deleted",
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "old" },
+		})
+		const seededStates = JSON.parse(JSON.stringify(mockContext.globalState.get("viewStates"))) as Record<
+			string,
+			Record<string, unknown>
+		>
+		const siblingPostSpy = vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		let listWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown) => {
+			if (key === "listApiConfigMeta" && ++listWriteAttempts === 1) {
+				return Promise.reject(new Error("profile list write failed"))
+			}
+			return Promise.resolve(undefined)
+		})
+		await expect(deleter.deleteProviderProfile(profileToDelete)).resolves.toBeUndefined()
+		// The reconciled list owns no survivor, so a sibling pin must not be re-pointed onto a
+		// name the stored list lacks: its durable entry and buffer stay exactly as seeded.
+		expect(mockContext.globalState.get("viewStates")).toEqual(seededStates)
+		expect(sibling["viewLocalState"].currentApiConfigName).toBe("deleted")
+		expect(siblingPostSpy).not.toHaveBeenCalled()
+		expect(postStateSpy).toHaveBeenCalledOnce()
+		await deleter.dispose()
+		await sibling.dispose()
+	})
+	it("re-points the shared store from the survivor re-point when the repair write succeeds", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		const storeTruth: ProviderSettingsEntry[] = [
+			{ name: "survivor", id: "survivor-id", apiProvider: providerIdentifiers.anthropic },
+		]
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		// Both the shared selection and this view's pin name the deleted profile, and the
+		// survivor's settings resolve: the full survivor re-point is the selection repair.
+		await deleter.saveViewState("currentApiConfigName", "deleted")
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: vi.fn().mockResolvedValue({ name: "survivor" }),
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}),
+			listConfig: vi.fn().mockResolvedValue(storeTruth),
+		}
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const durable: Record<string, unknown> = {}
+		let listWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown, value: unknown) => {
+			if (key === "listApiConfigMeta" && ++listWriteAttempts === 1) {
+				return Promise.reject(new Error("profile list write failed"))
+			}
+			durable[key as string] = value
+			return Promise.resolve(undefined)
+		})
+		await expect(deleter.deleteProviderProfile(profileToDelete)).resolves.toBeUndefined()
+		// The pin was on the deleted profile, so the pre-check write was skipped; the durable
+		// selection may only name the survivor because the survivor re-point inside the
+		// selection repair wrote it - after the survivor's settings landed.
+		const listWrites = (memento["update"] as { mock: { calls: unknown[][] } }).mock.calls.filter(
+			(call) => call[0] === "listApiConfigMeta",
+		)
+		expect(listWrites).toHaveLength(2)
+		expect(durable["listApiConfigMeta"]).toEqual(storeTruth)
+		expect(durable["currentApiConfigName"]).toBe("survivor")
+		expect(deleter.getValue("currentApiConfigName")).toBe("survivor")
+		// The view-local buffer is a pin, not a byproduct of the shared write: it keeps naming
+		// the profile the view pinned (the shipped rule), while the durable selection moved.
+		expect(deleter["viewLocalState"].currentApiConfigName).toBe("deleted")
+		await deleter.dispose()
+	})
+
 	describe("updateCustomMode", () => {
 		test("updates both file and state when updating custom mode", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
