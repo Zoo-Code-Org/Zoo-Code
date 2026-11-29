@@ -4742,10 +4742,20 @@ export class ClineProvider
 				// returning the entry left the rollback restoring the record and the shared stores while
 				// this live view stayed on a profile the deletion had only temporarily claimed.
 				let refreshRejection: DeletedProfileRePinUndo["refreshRejection"]
-				try {
-					await instance.postStateToWebview()
-				} catch (refreshError: unknown) {
-					refreshRejection = { reason: refreshError }
+				// A rebuild that threw leaves this view half moved: the conversation already holds the
+				// survivor settings while its sticky profile name still names the profile being deleted, and the
+				// state the host posts takes both from the running conversation (ClineProvider.ts:5638 and
+				// :5690). Posting now would hand the webview one profile name on another profile settings and
+				// only correct it with the post the rollback sends. So the forward post is skipped when the
+				// rebuild rejected. The undo entry is unchanged - it still carries taskBefore and
+				// taskRejection - and the reason still reaches the caller through rejections, so the deletion
+				// still reports the failure, still compensates, and its post carries the restored pair.
+				if (!taskRejection) {
+					try {
+						await instance.postStateToWebview()
+					} catch (refreshError: unknown) {
+						refreshRejection = { reason: refreshError }
+					}
 				}
 
 				return {

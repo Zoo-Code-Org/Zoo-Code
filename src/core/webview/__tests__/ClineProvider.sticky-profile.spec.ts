@@ -2500,6 +2500,145 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			}
 		})
 
+		it("posts the re-pointed sibling only with a name and a configuration from one profile", async () => {
+			// The reviewer point is the pair the webview is shown, not the number of posts. When the rebuild
+			// throws, the conversation already holds the survivor settings while its sticky name still names
+			// the profile being deleted, and the posted state takes both halves from the running conversation
+			// (apiConfiguration at ClineProvider.ts:5638, currentApiConfigName at :5690). A post between the
+			// rebuild and the rollback therefore delivers one profile name on another profile settings, and
+			// the webview has to act on it until the rollback posts again. This row reads the name and the
+			// configuration out of every message this view received.
+			await provider.resolveWebviewView(mockWebviewView)
+			// First survivor in the list, so this is the profile the deletion activates.
+			const cliId = await provider.providerSettingsManager.saveConfig("cli-profile", {
+				apiProvider: retiredProviderIdentifiers.geminiCli,
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "cli-profile", id: cliId, apiProvider: retiredProviderIdentifiers.geminiCli },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "cli-profile",
+			})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// Deliberately a different model from either profile stored above: a conversation keeps the
+			// settings its handler was built from, so the restored pair is this object, not the survivor
+			// settings and not the doomed record re-read from disk.
+			const siblingTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o-mini",
+			}
+			let taskApiConfiguration: { apiProvider?: string } = siblingTaskConfiguration
+			const siblingTask = {
+				taskId: "sibling-conversation",
+				_taskApiConfigName: "doomed-profile",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				get apiConfiguration(): { apiProvider?: string } {
+					return taskApiConfiguration
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
+					this._taskApiConfigName = name
+				}),
+				// Same order as a real conversation: assign the settings, then rebuild the handler, which a
+				// retired provider refuses (Task.ts:2565-2572, api/index.ts:218-220).
+				updateApiConfiguration: vi.fn(function (this: unknown, settings: { apiProvider?: string }) {
+					taskApiConfiguration = settings
+					if (settings.apiProvider === retiredProviderIdentifiers.geminiCli) {
+						throw new Error(
+							"Gemini CLI is no longer supported. Select a supported provider in your API profile settings.",
+						)
+					}
+				}),
+				emit: vi.fn(),
+			}
+			vi.spyOn(sibling, "getCurrentTask").mockReturnValue(siblingTask as unknown as Task)
+			// The pair is read out of each message this view received, so the assertion is about what the
+			// webview was shown rather than about what the host meant to send.
+			const delivered: { name: string | undefined; configuration: { apiProvider?: string } | undefined }[] = []
+			const siblingPostMessage = vi.fn(
+				(message: {
+					type?: string
+					state?: { apiConfiguration?: { apiProvider?: string }; currentApiConfigName?: string }
+				}) => {
+					if (message?.type === "state") {
+						delivered.push({
+							name: message.state?.currentApiConfigName,
+							configuration: message.state?.apiConfiguration,
+						})
+					}
+				},
+			)
+			const siblingWebviewView = {
+				webview: {
+					postMessage: siblingPostMessage,
+					html: "",
+					options: {},
+					onDidReceiveMessage: vi.fn(),
+					asWebviewUri: vi.fn(),
+					cspSource: "vscode-webview://test-csp-source",
+				},
+				visible: true,
+				onDidDispose: vi.fn().mockImplementation(() => {
+					return { dispose: vi.fn() }
+				}),
+				onDidChangeVisibility: vi.fn().mockImplementation(() => {
+					return { dispose: vi.fn() }
+				}),
+			} as unknown as vscode.WebviewView
+			await sibling.resolveWebviewView(siblingWebviewView)
+			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			// The survivor is the profile the shared store names, so the deletion has no reason to pick a
+			// different one.
+			await provider.contextProxy.setValue("currentApiConfigName", "cli-profile")
+			const configurationBefore = siblingTask.apiConfiguration
+
+			try {
+				await expect(
+					provider.deleteProviderProfile({
+						name: "doomed-profile",
+						id: doomedId,
+						apiProvider: providerIdentifiers.openrouter,
+					}),
+				).rejects.toThrow("Gemini CLI is no longer supported")
+
+				// The pair this view ends on: the restored name together with the configuration this
+				// conversation was actually sending, both halves handed back by the undo entry.
+				const last = delivered[delivered.length - 1]
+				expect(delivered.length).toBeGreaterThan(1)
+				expect(last?.name).toBe("doomed-profile")
+				expect(last?.configuration).toBe(configurationBefore)
+				// And no delivery ever crossed the two: the deleted profile name never carried the survivor
+				// provider settings, and the survivor name never carried anything else. The forward post this
+				// row guards against is exactly the first of these two crossings.
+				const crossedProfiles = delivered.filter(
+					(entry) =>
+						(entry.name === "doomed-profile" &&
+							entry.configuration?.apiProvider === retiredProviderIdentifiers.geminiCli) ||
+						(entry.name === "cli-profile" &&
+							entry.configuration?.apiProvider !== retiredProviderIdentifiers.geminiCli),
+				)
+				expect(crossedProfiles).toEqual([])
+				expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
+				expect(provider.contextProxy.getValues().currentApiConfigName).toBe("cli-profile")
+			} finally {
+				await sibling.dispose()
+			}
+		})
+
 		it("keeps the superseded profile settings out of the buffer when the pin is cleared during the load window", async () => {
 			const gate = (() => {
 				let release: () => void = () => {}
