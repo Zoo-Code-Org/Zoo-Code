@@ -760,6 +760,27 @@ describe("OpenAICompatibleEmbedder", () => {
 					expect(result.usage).toEqual({ promptTokens: 30, totalTokens: 30 })
 				})
 
+				it("counts one response once when identical batches reuse it, and kept usage once after a 429", async () => {
+					const embedder = new OpenAICompatibleEmbedder(azureUrl, testApiKey, testModelId, MAX_BATCH_TOKENS)
+					const [a, b] = ["a", "b"].map((letter) => letter.repeat((MAX_BATCH_TOKENS - 1) * 4))
+					const ok = (value: number) =>
+						createMockResponse({
+							data: [{ embedding: createBase64Embedding([value]) }],
+							usage: { prompt_tokens: 10 * value, total_tokens: 10 * value },
+						})
+					vi.mocked(global.fetch)
+						.mockResolvedValueOnce(ok(1))
+						.mockResolvedValueOnce(new Response("limited", { status: 429 }))
+						.mockResolvedValueOnce(ok(2))
+					await expect(embedder.createEmbeddings([a, a, b])).rejects.toMatchObject({ statusCode: 429 })
+					const result = await embedder.createEmbeddings([a, a, b])
+					expect(global.fetch).toHaveBeenCalledTimes(3)
+					expect(result.embeddings).toHaveLength(3)
+					expectEmbeddingValues(result.embeddings[1], [1])
+					expectEmbeddingValues(result.embeddings[2], [2])
+					expect(result.usage).toEqual({ promptTokens: 30, totalTokens: 30 })
+				})
+
 				it("drops kept batches when a later call on the embedder succeeds", async () => {
 					const embedder = new OpenAICompatibleEmbedder(azureUrl, testApiKey, testModelId, MAX_BATCH_TOKENS)
 					const texts = ["a", "b"].map((letter) => letter.repeat((MAX_BATCH_TOKENS - 1) * 4))
