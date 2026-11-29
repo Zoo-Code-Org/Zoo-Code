@@ -1284,24 +1284,124 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// A rejection carries no reason when the value thrown was not an Error, and the re-pin sweep
 			// reports exactly that as `[undefined]`. Reading the reason instead of counting the failed
 			// writes let this through: the deletion reported success while a live sibling stayed pinned
-			// to a profile that no longer resolves.
-			provider["rePinViewLocalStateForDeletedProfile"] = vi
-				.fn()
-				.mockResolvedValue({ rejections: [undefined], undo: [] })
+			// to a profile that no longer resolves. The sweep itself stays real here - only the durable
+			// view-state write underneath it is broken - so this row also proves the sweep collects the
+			// rejection rather than only the guard reacting to a stubbed outcome.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			const postSpy = vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+			// Direct private access: the durable view-state write is the seam a real storage failure hits.
+			sibling["savePersistedViewState"] = async () => {
+				throw undefined
+			}
 
-			await expect(
-				provider.deleteProviderProfile({
-					name: "doomed-profile",
-					id: doomedId,
-					apiProvider: providerIdentifiers.openrouter,
-				}),
-			).rejects.toThrow("re-pinning a live view away from the deleted profile failed with a non-error reason")
+			try {
+				await expect(
+					provider.deleteProviderProfile({
+						name: "doomed-profile",
+						id: doomedId,
+						apiProvider: providerIdentifiers.openrouter,
+					}),
+				).rejects.toThrow("re-pinning a live view away from the deleted profile failed with a non-error reason")
 
-			// And the compensation ran: the record is back in the manager and the shared list carries it
-			// again, so the reported failure is not a half-applied deletion.
-			expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
-			const values = provider.contextProxy.getValues()
-			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toContain("doomed-profile")
+				// And the compensation ran: the record is back in the manager and the shared list carries it
+				// again, so the reported failure is not a half-applied deletion.
+				expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
+				expect(provider.contextProxy.getValues().listApiConfigMeta?.map((entry) => entry.name)).toContain(
+					"doomed-profile",
+				)
+				// The sibling whose write failed was left exactly where it was: the durable write is awaited
+				// before the local buffer updates, so a failed re-pin cannot leave the view showing a name
+				// its storage never received, and it is not posted half-way either.
+				expect(sibling.pinnedProfileName).toBe("doomed-profile")
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("doomed-profile")
+				expect(postSpy).not.toHaveBeenCalled()
+			} finally {
+				await sibling.dispose()
+			}
+		})
+
+		it("posts a compensated sibling only after the shared settings are restored", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+
+			// Seed the shared provider settings the way the doomed profile's activation leaves them,
+			// so the rollback has a payload to put back and the read below has something to lose:
+			// every profile here was stored with a different model id.
+			await provider.contextProxy.setProviderSettings({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+
+			// A view can pin a profile without an apiConfiguration overlay - activation alone leaves none -
+			// and such a view reads the shared settings. Once the deletion hands it back its own name, the
+			// moment of the post decides which model it advertises: posted before the shared restore it
+			// pairs the restored profile's name with the survivor's model, and no later post corrects it.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			const postedModelIds: (string | undefined)[] = []
+			const sharedModelAtPost: (string | undefined)[] = []
+			vi.spyOn(sibling, "postStateToWebview").mockImplementation(async () => {
+				// The reviewer's point is about the shared store: the post must not happen while it still
+				// describes the survivor. Read it at post time, from the instance that owns the restore.
+				sharedModelAtPost.push(provider.contextProxy.getProviderSettings().openRouterModelId)
+				postedModelIds.push((await sibling.getState()).apiConfiguration?.openRouterModelId)
+			})
+			// Fail the deletion at its last step so the compensation path - and its posts - actually run.
+			vi.spyOn(provider, "postStateToWebview").mockRejectedValue(new Error("webview gone"))
+
+			try {
+				await expect(
+					provider.deleteProviderProfile({
+						name: "doomed-profile",
+						id: doomedId,
+						apiProvider: providerIdentifiers.openrouter,
+					}),
+				).rejects.toThrow("webview gone")
+
+				// The sweep posted the sibling onto the survivor; the rollback posted it back. The last post
+				// is the compensated one, and by then the shared store must already hold the restored
+				// profile's own payload - not the survivor's.
+				expect(sibling.pinnedProfileName).toBe("doomed-profile")
+				expect(postedModelIds.length).toBeGreaterThan(1)
+				expect(postedModelIds[postedModelIds.length - 1]).toBe("openai/gpt-4o")
+
+				// And when that last post ran, the shared store had already been put back onto the
+				// restored profile - the ordering the finding asks for.
+				expect(sharedModelAtPost[sharedModelAtPost.length - 1]).toBe("openai/gpt-4o")
+			} finally {
+				await sibling.dispose()
+			}
 		})
 
 		it("still refuses to delete the last stored profile when a stale list entry remains", async () => {
