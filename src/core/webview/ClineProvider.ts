@@ -3819,12 +3819,12 @@ export class ClineProvider
 		// changed - and nothing that moved on its own while the deletion was failing.
 		const viewWasPinnedToDeleted = this.viewLocalState.currentApiConfigName === profileToDelete.name
 		const viewOverlayBefore = this.viewLocalState.apiConfiguration
-		const actingTaskBefore = this.getCurrentTask()
+		let actingTaskBefore = this.getCurrentTask()
 		const actingTaskProfileBefore = actingTaskBefore?.taskApiConfigName
 		// The configuration the acting task's handler was actually built from: the profile record
 		// can be saved again with different settings while the conversation keeps sending these,
 		// so restoring the record is not the same as restoring the conversation.
-		const actingTaskApiConfigurationBefore = actingTaskBefore?.apiConfiguration
+		let actingTaskApiConfigurationBefore = actingTaskBefore?.apiConfiguration
 
 		// Whether this deletion moved the settings manager's own current-profile selection: the
 		// guard below only moves it while it names the profile being deleted, so the value the
@@ -3986,6 +3986,12 @@ export class ClineProvider
 			// the sticky name moves to the survivor as well, or a later reload re-resolves
 			// a profile that no longer exists.
 			if (this.getCurrentTask()?.taskApiConfigName === profileToDelete.name) {
+				// Re-capture at the moment of repointing. Restoring a conversation's history installs a new
+				// Task object under the same task id, so history navigation between method entry and here
+				// can have replaced the instance. The rollback must compare against the instance this
+				// deletion actually reconfigured, not against whatever task happened to be current at entry.
+				actingTaskBefore = this.getCurrentTask()
+				actingTaskApiConfigurationBefore = actingTaskBefore?.apiConfiguration
 				if (survivingSettings) {
 					this.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
 				}
@@ -4004,9 +4010,19 @@ export class ClineProvider
 			// undoable when another sibling's re-pin rejected, because that rejection is exactly the
 			// path the compensation below takes.
 			rePinUndo = rePin.undo
-			const [firstRejection] = rePin.rejections
-			if (firstRejection !== undefined) {
-				throw firstRejection
+			// Branch on how many re-pins failed rather than on the first rejection's value: the sweep
+			// records a write that rejected without an Error as `[undefined]`, and reading the reason
+			// would let that failure through - leaving a live sibling pinned to a profile that no
+			// longer exists. The rename path guards by array length for the same reason, so `[undefined]`
+			// counts as a rejection there; matching it here removes the only difference between them.
+			if (rePin.rejections.length > 0) {
+				const [firstRejection] = rePin.rejections
+				if (firstRejection instanceof Error) {
+					throw firstRejection
+				}
+				throw new Error(
+					`[deleteProviderProfile] re-pinning a live view away from the deleted profile failed with a non-error reason: ${String(firstRejection)}`,
+				)
 			}
 
 			// Closed views keep their durable viewStates entry after disposal: a pin
@@ -4039,6 +4055,22 @@ export class ClineProvider
 						}`,
 					)
 				}
+			}
+			// The profile list goes back before any compensated state is posted: a sibling whose pin
+			// is put back below must not be handed a state where its selected profile is missing from
+			// listApiConfigMeta, and this rollback does not send that sibling a corrected list afterwards.
+			try {
+				// Merge rather than clobber: another instance may have added
+				// profiles between the snapshot and the compensation.
+				const currentEntries = this.getProviderProfileEntries()
+				const deletedEntry = previousEntries.find((entry) => entry.name === profileToDelete.name)
+				if (deletedEntry && !currentEntries.some((entry) => entry.name === profileToDelete.name)) {
+					await this.contextProxy.setValue("listApiConfigMeta", [...currentEntries, deletedEntry])
+				}
+			} catch (restoreError) {
+				this.log(
+					`[deleteProviderProfile] failed to restore the profile list: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+				)
 			}
 			if (recordRestored) {
 				// The manager's own selection is part of what this deletion rewrote: undo the move
@@ -4097,19 +4129,6 @@ export class ClineProvider
 						)
 					}
 				}
-			}
-			try {
-				// Merge rather than clobber: another instance may have added
-				// profiles between the snapshot and the compensation.
-				const currentEntries = this.getProviderProfileEntries()
-				const deletedEntry = previousEntries.find((entry) => entry.name === profileToDelete.name)
-				if (deletedEntry && !currentEntries.some((entry) => entry.name === profileToDelete.name)) {
-					await this.contextProxy.setValue("listApiConfigMeta", [...currentEntries, deletedEntry])
-				}
-			} catch (restoreError) {
-				this.log(
-					`[deleteProviderProfile] failed to restore the profile list: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
-				)
 			}
 			try {
 				await this.contextProxy.setValue("currentApiConfigName", previousSelection)
