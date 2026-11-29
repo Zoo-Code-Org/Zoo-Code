@@ -132,14 +132,8 @@ export function bridgeExternalAbortSignal(
 		try {
 			hooks.onAbort(reason)
 		} catch (error) {
-			// A provider side effect must not be able to take the bridge's contract with
-			// it. The controller is already aborted before notify runs, so swallowing
-			// the hook's error cannot leave a request signal that never settles; what
-			// the guard buys is that `dispose` still reaches the caller on the
-			// already-aborted path (where a throw used to escape the call) and that both
-			// paths report the same way instead of one surfacing as an uncaught error
-			// inside the listener. Reported rather than dropped, matching the console.warn
-			// convention already used by provider-side cleanup in this folder.
+			// The controller is already aborted by the time notify runs here: the hook
+			// error is reported, not dropped, and dispose still reaches the caller.
 			console.warn("[abort-signal] bridge: onAbort hook threw", error)
 		}
 	}

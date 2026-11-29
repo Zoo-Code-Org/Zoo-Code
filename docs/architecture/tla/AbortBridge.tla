@@ -56,9 +56,10 @@
 \* asymmetry the review comment described.
 \* NotifyFirst violates HookSeesAbortFirst over 21 states: nothing in the structure
 \* forces controller.abort() before the hook; only the statement order does.
-\* SwallowAbort violates HookSeesAbortFirst and AbortNotLost over 21 states: an early
-\* hook error drops the controller abort as well, so the caller believes it stopped
-\* a request that never settled.
+\* SwallowAbort violates HookSeesAbortFirst over 21 states: an early
+\* hook error drops the controller abort as well. The gate reports the first
+\* violated invariant and TLC stops there, so the expected AbortNotLost failure for
+\* this variant is a design expectation, not a measurement read off the run.
 \* DoubleRun violates HookAtMostOnce over 29 states; DetachSkipped violates
 \* NoAbortAfterDispose over 42 states. Both are injected, not found: the guarded
 \* model produced no behavior that runs the hook twice and no behavior that leaves
@@ -74,10 +75,10 @@
 \* invocation per config, six configs. States explored per config are printed above.
 \* Host that ran the gate: WSL bash + WSL java (openjdk 21.0.13.1) + tlc2.TLC 2.19 of
 \* 08 August 2024 (rev 5a47802) from /mnt/c/tools/tla2tools.jar (2274532 bytes).
-\* Runner note: check.sh is absent at this base, so the gate ran the same java command
-\* line and the same two decision strings that check.sh uses, and additionally pinned
-\* which invariant each sabotage variant must fail (a variant that fails for an
-\* unrelated reason is not a sabotage check). See evidence/abortbridge-tlc-run.sh.
+\* Runner: check.sh AbortBridge. The run reproduced check.sh's java invocation and
+\* verdict strings (pass on "No error has been found", fail on "violated"); check.sh
+\* reports pass/fail only and never pins which invariant a variant violated, so the
+\* FOUND section below records what the gate could show, not more.
 \* Review: PR 2626 round 2 (edelauna), four inline findings: 4690260914 (should the
 \* bridge catch an onAbort error), 4690260919 (tests for a throwing hook on both
 \* paths), 4690260925 (record the request signal inside the hook), 4690260930
@@ -184,7 +185,8 @@ DisposeStable ==
                      ctrlAborted, returned, hookRan, hookSawAborted,
                      returnedController, abortAfterDispose>>
 
-\* Nothing. Once the caller disposed and no further abort arrives, nothing is left to do,\* so the model lets the behavior stop instead of reporting a dead end.
+\* Nothing. Once the caller disposed and no further abort arrives, nothing is left
+\* to do, so the model lets the behavior stop instead of reporting a dead end.
 Nothing == UNCHANGED(vars)
 
 Next ==
