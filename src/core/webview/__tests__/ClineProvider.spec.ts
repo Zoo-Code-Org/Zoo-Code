@@ -7764,7 +7764,7 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
-		it("keeps a pinned view on its own settings and on the store's endpoint when its profile carries none", async () => {
+		it("keeps each view on its own profile's credentials instead of routing one profile's key to another's endpoint", async () => {
 			const activating = new ClineProvider(
 				mockContext,
 				mockOutputChannel,
@@ -7772,14 +7772,39 @@ describe("ClineProvider", () => {
 				new ContextProxy(mockContext),
 				new WebviewFocusTracker(),
 			)
-			// View A carries a profile whose settings include an endpoint override. The override lands in
-			// the shared store and in A's own buffer, then A pins that profile.
-			await activating.setValues({
-				apiProvider: providerIdentifiers.openrouter,
-				openRouterApiKey: "profile-a-key",
-				openRouterBaseUrl: "https://profile-a.example",
+			// Profile A carries an explicit endpoint override; profile B carries its own key and no
+			// endpoint at all. The OpenRouter client uses key and endpoint together (providers/
+			// openrouter.ts resolves const baseURL = options.openRouterBaseUrl || the default), so
+			// pairing B's key with A's endpoint would silently route B's calls through A's relay - a
+			// cross-profile credential route that must not be recorded as the passing result.
+			const profiles: Record<string, Record<string, unknown>> = {
+				"profile-a": {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "profile-a-key",
+					openRouterBaseUrl: "https://profile-a.example",
+				},
+				"profile-b": { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "profile-b-key" },
+			}
+			const managerFor = () => ({
+				activateProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: `${name}-id`,
+					...profiles[name],
+				})),
+				listConfig: vi.fn(async () => [
+					{ name: "profile-a", id: "profile-a-id" },
+					{ name: "profile-b", id: "profile-b-id" },
+				]),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({ name, ...profiles[name] })),
+				setModeConfig: vi.fn(async () => undefined),
+				saveConfig: vi.fn(async (name: string) => `${name}-id`),
 			})
-			await activating.saveViewState("currentApiConfigName", "profile-a")
+			// Both views run the real activation flow - the only production path that installs a
+			// profile's settings (setProviderSettings clears keys the activated profile omits) and
+			// refreshes the activating view's own overlay.
+			;(activating as MemberSwapTarget).providerSettingsManager = managerFor()
+			vi.spyOn(activating, "postStateToWebview").mockResolvedValue(undefined)
+			await activating.activateProviderProfile({ name: "profile-a" }, { persistTaskHistory: false })
 			const pinned = new ClineProvider(
 				mockContext,
 				mockOutputChannel,
@@ -7787,35 +7812,99 @@ describe("ClineProvider", () => {
 				new ContextProxy(mockContext),
 				new WebviewFocusTracker(),
 			)
-			// B starts after A's write. initialize() is the only path in this repo that copies the
-			// Memento into a proxy cache (ContextProxy.ts:99-107); a proxy that never wrote a key reads
-			// the default for it, which is why B has to load the store the way a started view does.
+			// B starts the way a second view really starts: initialize() is the only path that copies
+			// the Memento into a proxy cache (ContextProxy.ts:99-107), so B begins holding A's endpoint
+			// in its own copy of the shared store. Activating its own endpoint-less profile must take
+			// that inherited relay away - otherwise B's key would run against A's relay.
 			await pinned.contextProxy.initialize()
-			// B pins a profile of its own whose settings carry no endpoint override.
-			await pinned.saveViewState("currentApiConfigName", "profile-b")
-			await pinned.saveViewState("apiConfiguration", {
-				apiProvider: providerIdentifiers.openrouter,
-				openRouterApiKey: "profile-b-key",
-			})
+			;(pinned as MemberSwapTarget).providerSettingsManager = managerFor()
+			vi.spyOn(pinned, "postStateToWebview").mockResolvedValue(undefined)
+			await pinned.activateProviderProfile({ name: "profile-b" }, { persistTaskHistory: false })
 			const activatingState = await activating.getState({ includeTaskHistory: false })
 			const pinnedState = await pinned.getState({ includeTaskHistory: false })
-			// Each view resolves the pair it pins, and neither adopts the other's.
+			// Each view resolves exactly its own profile's credential pair. B must not resolve its key
+			// against A's endpoint, and A must not adopt B's endpoint-less profile. B's intended endpoint
+			// is the OpenRouter client default, which in the resolved configuration is the absence of an
+			// override - the client substitutes the default only when the field is unset, so any
+			// resolved value here would be the other profile's relay.
 			expect(activating.pinnedProfileName).toBe("profile-a")
 			expect(pinned.pinnedProfileName).toBe("profile-b")
 			expect(activatingState.currentApiConfigName).toBe("profile-a")
 			expect(pinnedState.currentApiConfigName).toBe("profile-b")
 			expect(activatingState.apiConfiguration.openRouterApiKey).toBe("profile-a-key")
 			expect(pinnedState.apiConfiguration.openRouterApiKey).toBe("profile-b-key")
-			// A shows its own endpoint. B shows A's: getState layers this view's buffer over the store
-			// (ClineProvider.ts:4346) and the buffer records values, not key presence, so "the profile I
-			// pin sets no endpoint" and "this view never carried one" are one state. That is the leak the
-			// finding names, and this row records today's semantics instead of fixing them: making a
-			// complete pinned profile authoritative for absent optional fields needs the presence-keyed
-			// overlay (residual R2), which would make B's line below read undefined on purpose.
 			expect(activatingState.apiConfiguration.openRouterBaseUrl).toBe("https://profile-a.example")
-			expect(pinnedState.apiConfiguration.openRouterBaseUrl).toBe("https://profile-a.example")
+			expect(pinnedState.apiConfiguration.openRouterBaseUrl).toBeUndefined()
 			await activating.dispose()
 			await pinned.dispose()
+		})
+
+		it("keeps the credential pair on the view that activated last instead of the view that wrote an endpoint first", async () => {
+			const endpointView = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// Same two profiles as the routing test above, activated in this order: the endpoint-
+			// carrying profile first, the endpoint-less profile last from the sibling view. If the
+			// first activation's relay still showed up in the second view's resolved configuration,
+			// the pair would be decided by whichever profile happened to write last into a different
+			// view's shared copy - the cross-profile route the finding forbids. And the first view,
+			// pinned to the relay-carrying profile, must keep its endpoint even though the sibling's
+			// activation rewrote the shared keys: the pair follows the pin.
+			const profiles: Record<string, Record<string, unknown>> = {
+				"profile-a": {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "profile-a-key",
+					openRouterBaseUrl: "https://profile-a.example",
+				},
+				"profile-b": { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "profile-b-key" },
+			}
+			const managerFor = () => ({
+				activateProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: `${name}-id`,
+					...profiles[name],
+				})),
+				listConfig: vi.fn(async () => [
+					{ name: "profile-a", id: "profile-a-id" },
+					{ name: "profile-b", id: "profile-b-id" },
+				]),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({ name, ...profiles[name] })),
+				setModeConfig: vi.fn(async () => undefined),
+				saveConfig: vi.fn(async (name: string) => `${name}-id`),
+			})
+			;(endpointView as MemberSwapTarget).providerSettingsManager = managerFor()
+			vi.spyOn(endpointView, "postStateToWebview").mockResolvedValue(undefined)
+			await endpointView.activateProviderProfile({ name: "profile-a" }, { persistTaskHistory: false })
+			const defaultView = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// Started like a real sibling view: its store copy carries the first activation's relay
+			// until its own activation takes it away.
+			await defaultView.contextProxy.initialize()
+			;(defaultView as MemberSwapTarget).providerSettingsManager = managerFor()
+			vi.spyOn(defaultView, "postStateToWebview").mockResolvedValue(undefined)
+			await defaultView.activateProviderProfile({ name: "profile-b" }, { persistTaskHistory: false })
+			const endpointState = await endpointView.getState({ includeTaskHistory: false })
+			const defaultState = await defaultView.getState({ includeTaskHistory: false })
+			// The view that activated the endpoint-less profile last resolves its own pair: own key,
+			// client default (no override). Its sibling, pinned to the relay-carrying profile, keeps
+			// that relay despite the sibling's activation overwriting the shared keys.
+			expect(defaultState.currentApiConfigName).toBe("profile-b")
+			expect(defaultState.apiConfiguration.openRouterApiKey).toBe("profile-b-key")
+			expect(defaultState.apiConfiguration.openRouterBaseUrl).toBeUndefined()
+			expect(endpointState.currentApiConfigName).toBe("profile-a")
+			expect(endpointState.apiConfiguration.openRouterApiKey).toBe("profile-a-key")
+			expect(endpointState.apiConfiguration.openRouterBaseUrl).toBe("https://profile-a.example")
+			await endpointView.dispose()
+			await defaultView.dispose()
 		})
 
 		it("should apply setValue mutations to global state and keep or clear the right buffer fields", async () => {
