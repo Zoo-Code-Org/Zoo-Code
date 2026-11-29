@@ -1,5 +1,6 @@
 ---- MODULE DeepSeekRefRelocation ----
-\* Models relocateMovedRefs inside compileSchemaNode
+\* Models relocateMovedRefs and the bounded repair pass repairDanglingRefs
+\* inside compileSchemaNode
 \* (src/api/transform/deepseek-tool-dialect.ts). Compilation removes
 \* patternProperties and re-admits the removed rule at a retained
 \* schema-valued closed rule. Source: the moved pattern rule. Sink: the
@@ -36,17 +37,24 @@
 \*            "$ref"-shaped value that the sibling walk rewrites as a
 \*            schema - the literal changes and inputs the original
 \*            accepted break (review 4725307765).
+\* Failure 9: a repaired sibling reference keeps its pointer although
+\*            compilation rewrote its target (a closed rule relaxed
+\*            unevaluatedProperties false -> true) - the path still
+\*            resolves, so the retained sibling not negates the flipped
+\*            target and rejects values the original accepted (review
+\*            4732752823).
 \* Invariants: MovedRefResolvable, LiteralPreserved, ExpansionBounded,
 \*             MovedRefSiblingOuter, MovedConjunctResolvable,
 \*             MapEntryResolvable, SurvivingRefSiblingResolvable,
-\*             SurvivingRefLiteralPreserved.
+\*             SurvivingRefLiteralPreserved, RewrittenSiblingTargetDeclared.
 \* Expect: Fixed holds. KeepMovedRef fails MovedRefResolvable.
 \* RewriteLiteral fails LiteralPreserved. UnboundedDiamond fails
 \* ExpansionBounded. AbsorbRefSibling fails MovedRefSiblingOuter.
 \* KeepRefConjunct fails MovedConjunctResolvable. KeepMapEntryRef fails
 \* MapEntryResolvable. KeepSurvivingRefSibling fails
 \* SurvivingRefSiblingResolvable. RewriteSurvivingRefLiteral fails
-\* SurvivingRefLiteralPreserved.
+\* SurvivingRefLiteralPreserved. KeepRewrittenSiblingRef fails
+\* RewrittenSiblingTargetDeclared.
 \* This module holds the reference-relocation questions alone. The base
 \* dialect questions live in DeepSeekToolDialect.tla; the subsystem split
 \* keeps the relocation inputs out of the base state space (the 300-line
@@ -57,13 +65,14 @@
 \* ExpansionBounded; its constant is pinned by the branched-graph
 \* regression test (review 4723722021).
 \* Property tests: src/api/providers/__tests__/deepseek.spec.ts (tool dialect block).
-\* Result: Fixed holds in 1024 states. KeepMovedRef fails
+\* Result: Fixed holds in 2048 states. KeepMovedRef fails
 \* MovedRefResolvable. RewriteLiteral fails LiteralPreserved; UnboundedDiamond
 \* fails ExpansionBounded; AbsorbRefSibling fails MovedRefSiblingOuter;
 \* KeepRefConjunct fails MovedConjunctResolvable; KeepMapEntryRef fails
 \* MapEntryResolvable; KeepSurvivingRefSibling fails
 \* SurvivingRefSiblingResolvable; RewriteSurvivingRefLiteral fails
-\* SurvivingRefLiteralPreserved. TLC found no state outside the sabotages.
+\* SurvivingRefLiteralPreserved; KeepRewrittenSiblingRef fails
+\* RewrittenSiblingTargetDeclared. TLC found no state outside the sabotages.
 \* Cost: TLC runs in seconds. Agent time is not measured.
 \* Review: Round 12 (reviews 4725327182, 4725307765): the relocation
 \* subsystem moved here from DeepSeekToolDialect.tla (failures 15 to 21
@@ -78,11 +87,16 @@
 \* the eight sabotage runs each failing exactly its own invariant, and a
 \* transformation-level rebuild of the reviewed subsystem is out of scope
 \* for a fix round. 0 covered, 0 added, 1 gap.
+\* Round 20 (review 4732752823): 1 added - a repaired sibling reference
+\* whose target compilation rewrote inlines the declared target instead of
+\* keeping the pointer (RewrittenSiblingTargetDeclared); the repair-pass
+\* questions join this module. 0 covered, 0 gap.
 
 CONSTANT Variant
 \* "Fixed", "KeepMovedRef", "RewriteLiteral", "UnboundedDiamond",
 \* "AbsorbRefSibling", "KeepRefConjunct", "KeepMapEntryRef",
-\* "KeepSurvivingRefSibling", or "RewriteSurvivingRefLiteral"
+\* "KeepSurvivingRefSibling", "RewriteSurvivingRefLiteral", or
+\* "KeepRewrittenSiblingRef"
 
 VARIABLE in
 
@@ -91,22 +105,30 @@ Inputs == [closed2 : BOOLEAN, uepSchema2 : BOOLEAN,
            budgetDiamond2 : BOOLEAN, refSibling2 : BOOLEAN,
            refConjunct2 : BOOLEAN, mapKeyLiteral2 : BOOLEAN,
            survivingRefSibling2 : BOOLEAN,
-           survivingRefLiteral2 : BOOLEAN]
+           survivingRefLiteral2 : BOOLEAN,
+           rewrittenSiblingRef2 : BOOLEAN]
 
 \* The compiled decision for the moved rule: the reference through the
 \* removed location is inlined with its compiled target, literal values
 \* stay verbatim, a budget-busting graph relaxes the retained rule
 \* instead, sibling keywords stay on the outer schema, existing conjuncts
 \* relocate, schema-map entries relocate whatever their name, a surviving
-\* reference keeps its sibling schema-map walk, and a surviving
-\* reference's literal siblings stay verbatim.
+\* reference keeps its sibling schema-map walk, a surviving reference's
+\* literal siblings stay verbatim, and a reference whose target
+\* compilation rewrote is inlined with its declared target.
 \* KeepMovedRef keeps the pointer. RewriteLiteral rewrites literal values.
 \* UnboundedDiamond ships the expanded graph. AbsorbRefSibling moves the
 \* sibling keyword inside the conjunct. KeepRefConjunct leaves the
 \* conjunct pointer unrelocated. KeepMapEntryRef skips an entry named
 \* after a literal keyword. KeepSurvivingRefSibling stops the walk at a
 \* surviving reference. RewriteSurvivingRefLiteral rewrites the surviving
-\* reference's literal siblings.
+\* reference's literal siblings. KeepRewrittenSiblingRef keeps the
+\* pointer to a rewritten target.
+\* The repair pass runs only after the relocation walk abandoned (the
+\* budget hand-off), so budgetDiamond2 guards the rewritten-sibling
+\* invariant; the rewrite itself is the closed-rule relaxation (the
+\* boolean false -> true flip and the schema-valued re-admission alike),
+\* so the guard carries no uepSchema2 coupling.
 Decisions(i) ==
     LET fixed ==
         [movedRefInlined |-> i.closed2 /\ i.uepSchema2 /\ i.movedRef2,
@@ -116,7 +138,8 @@ Decisions(i) ==
          conjunctRelocated |-> TRUE,
          mapEntryRelocated |-> TRUE,
          survivingSiblingRelocated |-> TRUE,
-         survivingRefLiteralKept |-> TRUE]
+         survivingRefLiteralKept |-> TRUE,
+         rewrittenSiblingInlined |-> TRUE]
     IN CASE Variant = "KeepMovedRef" ->
         [fixed EXCEPT !["movedRefInlined"] = FALSE]
     [] Variant = "RewriteLiteral" ->
@@ -133,6 +156,8 @@ Decisions(i) ==
         [fixed EXCEPT !["survivingSiblingRelocated"] = FALSE]
     [] Variant = "RewriteSurvivingRefLiteral" ->
         [fixed EXCEPT !["survivingRefLiteralKept"] = FALSE]
+    [] Variant = "KeepRewrittenSiblingRef" ->
+        [fixed EXCEPT !["rewrittenSiblingInlined"] = FALSE]
     [] OTHER -> fixed
 
 TypeOK ==
@@ -144,6 +169,7 @@ TypeOK ==
     /\ Decisions(in).mapEntryRelocated \in BOOLEAN
     /\ Decisions(in).survivingSiblingRelocated \in BOOLEAN
     /\ Decisions(in).survivingRefLiteralKept \in BOOLEAN
+    /\ Decisions(in).rewrittenSiblingInlined \in BOOLEAN
 
 Init == in \in Inputs
 Next == UNCHANGED in
@@ -221,5 +247,18 @@ SurvivingRefSiblingResolvable ==
 SurvivingRefLiteralPreserved ==
     (in.closed2 /\ in.uepSchema2 /\ in.survivingRefLiteral2) =>
         Decisions(in).survivingRefLiteralKept
+
+\* Safety (review 4732752823): a reference the bounded repair pass keeps
+\* must apply the target the caller declared. Compilation can rewrite a
+\* surviving target's value - a closed rule relaxes unevaluatedProperties
+\* false -> true - and a retained pointer would apply the flipped target,
+\* inverting a sibling not. The repair pass compares the compiled target
+\* with the declared one and inlines the declared target when they
+\* differ; a pointer whose compiled target still equals the declared one
+\* keeps the pointer. The repair pass runs only after the relocation
+\* walk abandoned, so budgetDiamond2 models the hand-off.
+RewrittenSiblingTargetDeclared ==
+    (in.closed2 /\ in.budgetDiamond2 /\ in.rewrittenSiblingRef2) =>
+        Decisions(in).rewrittenSiblingInlined
 
 ====
