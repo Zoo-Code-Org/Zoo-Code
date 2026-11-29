@@ -2680,6 +2680,19 @@ export const webviewMessageHandler = async (
 					try {
 						await provider.activateProviderProfile({ name: newName })
 					} catch (error) {
+						// The activation can have been abandoned by its own mutation timeout while its group
+						// writes are still in flight. Those writes select newName, and they land after this catch
+						// has already run, so compensating immediately would drop the record the abandoned
+						// activation is about to select and leave the selection naming nothing.
+						try {
+							await provider.settleProviderProfileMutations()
+						} catch (drainError) {
+							provider.log(
+								`[renameApiConfiguration] Could not wait for the abandoned activation before compensating: ${
+									drainError instanceof Error ? drainError.message : String(drainError)
+								}`,
+							)
+						}
 						try {
 							await provider.providerSettingsManager.saveConfig(oldName, previousRecord)
 							await provider.repointViewLocalStateAfterProfileRename(newName, oldName, previousRecord)

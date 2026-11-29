@@ -487,6 +487,20 @@ export class ClineProvider
 		return callerResult
 	}
 
+	/**
+	 * Wait until the provider-profile mutation queue is idle.
+	 *
+	 * A mutation whose caller timed out keeps the queue until its writes settle, so a compensation that
+	 * starts the moment its caller sees the rejection can drop or re-point a record the abandoned
+	 * mutation is still about to select. Queuing an empty mutation behind the abandoned one waits for
+	 * exactly that settle, and the queue's own timeout bounds the wait.
+	 */
+	async settleProviderProfileMutations(): Promise<void> {
+		await this.enqueueProviderProfileMutation(async () => {
+			// Draining: taking the queue's turn is the whole job.
+		})
+	}
+
 	private withProviderProfileMutationTimeout<T>(operation: Promise<T>, onTimeout: () => void): Promise<T> {
 		let timeoutId: ReturnType<typeof setTimeout> | undefined
 		const timeout = new Promise<never>((_, reject) => {
@@ -3769,6 +3783,22 @@ export class ClineProvider
 			.filter((instance) => instance !== this && instance.pinnedProfileName === profileToDelete.name)
 			.map((instance) => ({ instance, apiConfiguration: instance.viewLocalState.apiConfiguration }))
 
+		// The acting view is reconfigured by this deletion as well: its pin, the overlay that
+		// serves that pin, and the task it is running. Capture what they hold now, outside the
+		// write group, so the compensation below can put back exactly what this deletion
+		// changed - and nothing that moved on its own while the deletion was failing.
+		const viewWasPinnedToDeleted = this.viewLocalState.currentApiConfigName === profileToDelete.name
+		const viewOverlayBefore = this.viewLocalState.apiConfiguration
+		const actingTaskBefore = this.getCurrentTask()
+		const actingTaskProfileBefore = actingTaskBefore?.taskApiConfigName
+
+		// Whether this deletion moved the settings manager's own current-profile selection: the
+		// guard below only moves it while it names the profile being deleted, so the value the
+		// rollback has to restore is that name, and no extra read of the manager is needed.
+		let managerSelectionMoved = false
+		let viewPinRewritten = false
+		let taskRepointed = false
+
 		// Remove the profile from the settings store (context.secrets) so it cannot be
 		// resurrected by a later listApiConfigMeta sync. A not-found rejection means
 		// the secret was already gone (e.g. pruned by an earlier run): branch on the
@@ -3811,11 +3841,9 @@ export class ClineProvider
 			const selectionAfterDelete = this.contextProxy.getValues().currentApiConfigName
 			const deletedWasGlobal = profileToDelete.name === selectionAfterDelete
 
-			// Capture this view's pin before any rewrite: a view pinned to the
-			// deleted profile while the global selection points elsewhere must still be
-			// reconfigured, or getState() would keep the deleted profile's settings under
-			// the surviving profile's name.
-			const viewWasPinnedToDeleted = this.viewLocalState.currentApiConfigName === profileToDelete.name
+			// The pin itself was read above, before the manager delete: the survivor choice and the
+			// compensation below both have to agree on what this view was doing when the deletion
+			// started.
 
 			// Whether anything is actually going to be re-pointed at the survivor: this view's
 			// own pin, the shared selection, a live sibling's pin, or a closed view's
@@ -3862,6 +3890,7 @@ export class ClineProvider
 				// survivor to the shared store, which covers the deleted-was-global case
 				// for every other view as well as this one.
 				await this.setValue("currentApiConfigName", profileToActivate)
+				viewPinRewritten = true
 			} else if (deletedWasGlobal) {
 				// The shared selection changed, but this view's own pin still names a
 				// surviving profile: update the shared store only, leaving the
@@ -3877,6 +3906,7 @@ export class ClineProvider
 			try {
 				if ((await this.providerSettingsManager.getCurrentProfileName()) === profileToDelete.name) {
 					await this.providerSettingsManager.activateProfile({ name: profileToActivate })
+					managerSelectionMoved = true
 				}
 			} catch (selectionError) {
 				this.log(
@@ -3914,6 +3944,7 @@ export class ClineProvider
 					this.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
 				}
 				await this.persistStickyProviderProfileToCurrentTask(profileToActivate)
+				taskRepointed = true
 			}
 			// Re-pin other live views still buffered on the deleted profile: their
 			// buffer and durable viewStates entry would otherwise keep serving the
@@ -3952,6 +3983,22 @@ export class ClineProvider
 				}
 			}
 			if (recordRestored) {
+				// The manager's own selection is part of what this deletion rewrote: undo the move
+				// while it still names the survivor, so a failed deletion does not leave the
+				// manager and the shared store selecting different profiles. A selection another
+				// view activated in the meantime is newer than this rollback and stays put.
+				try {
+					if (
+						managerSelectionMoved &&
+						(await this.providerSettingsManager.getCurrentProfileName()) === profileToActivate
+					) {
+						await this.providerSettingsManager.activateProfile({ name: profileToDelete.name })
+					}
+				} catch (restoreError) {
+					this.log(
+						`[deleteProviderProfile] failed to restore the provider-manager selection: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+					)
+				}
 				// The manager record is back, so a sibling may be pinned to the restored
 				// profile again. Undo only the re-pins this deletion made: a sibling that
 				// moved its own pin since then is newer than this rollback and is left alone.
@@ -4028,6 +4075,56 @@ export class ClineProvider
 			} catch (restoreError) {
 				this.log(
 					`[deleteProviderProfile] failed to restore the persisted view pins: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+				)
+			}
+			try {
+				// The deletion reconfigured this view as well: its pin moved to the survivor and the
+				// overlay that serves that pin was rewritten with the survivor's settings. The shared
+				// stores are back by now, so put this view back too - but only while its pin still
+				// names the survivor. A view that picked another profile during the failure window is
+				// newer than this rollback, and moving it back would resurrect a choice the user
+				// already replaced.
+				if (
+					recordRestored &&
+					viewWasPinnedToDeleted &&
+					viewPinRewritten &&
+					this.pinnedProfileName === profileToActivate
+				) {
+					await this._saveViewLocalStateFromMutation({
+						currentApiConfigName: profileToDelete.name,
+						apiConfiguration: viewOverlayBefore,
+					})
+				}
+			} catch (restoreError) {
+				this.log(
+					`[deleteProviderProfile] failed to restore the acting view's own pin: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+				)
+			}
+			try {
+				// And the task this view was running: the deletion rebuilt its api handler and moved
+				// the sticky profile name onto the survivor. Restore that same task only - a task that
+				// was closed and replaced during the failure window belongs to whoever opened it, not
+				// to this rollback.
+				const currentActingTask = this.getCurrentTask()
+				if (
+					recordRestored &&
+					taskRepointed &&
+					actingTaskBefore &&
+					actingTaskProfileBefore === profileToDelete.name &&
+					currentActingTask?.taskId === actingTaskBefore.taskId &&
+					currentActingTask.taskApiConfigName === profileToActivate
+				) {
+					if (previousRecord) {
+						const { name: _restoredName, ...restoredSettings } = previousRecord
+						this.updateTaskApiHandlerIfNeeded(restoredSettings, { forceRebuild: true })
+					}
+					await this.persistStickyProviderProfileToCurrentTask(profileToDelete.name, {
+						expectedCurrentTaskId: actingTaskBefore.taskId,
+					})
+				}
+			} catch (restoreError) {
+				this.log(
+					`[deleteProviderProfile] failed to restore the acting view's task profile: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
 				)
 			}
 			throw error
