@@ -12,6 +12,8 @@
  * - Output structure formatting
  */
 
+import type { LegacyReadFileParams } from "@roo-code/types"
+import type { Stats } from "fs"
 import os from "os"
 import path from "path"
 import * as vscode from "vscode"
