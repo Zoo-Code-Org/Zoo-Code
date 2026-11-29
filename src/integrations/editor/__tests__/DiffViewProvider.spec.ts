@@ -1335,6 +1335,21 @@ describe("DiffViewProvider", () => {
 			ctimeNs: BigInt(5_000_000_000n),
 		} as unknown as BigIntStats
 
+		// Synthetic post-adoption stat: VS Code autosave wrote the same bytes, so the size
+		// is unchanged and only the times moved. The adoption path records the token built
+		// from these stats, which must differ from the token the prior read seeded -
+		// otherwise a provider that adopted the content without re-recording the observation
+		// would still match the assertion.
+		const adoptedStats = {
+			isDirectory: () => false,
+			dev: BigInt(1),
+			ino: BigInt(2),
+			size: BigInt(300),
+			mtimeNs: BigInt(9_000_000_000n),
+			ctimeNs: BigInt(9_000_000_001n),
+		} as unknown as BigIntStats
+		const priorReadToken = "prior-read-token"
+
 		// Structural TextEditor double for the open()/saveChanges flow: only the
 		// members they touch. One documented unknown cast stands in for the full
 		// vscode.TextEditor type (avoids any casts; see AGENTS.md).
@@ -2567,23 +2582,34 @@ describe("DiffViewProvider", () => {
 			diffViewProvider.editType = "modify"
 			// A partial observation must stay partial: adopting content that is already on
 			// disk cannot upgrade it into authority for a full-file replacement.
-			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, versionTokenOfStat(previewStats), false)
-			vi.mocked(computeVersionToken).mockResolvedValue("moved")
-			vi.mocked(fs.stat).mockResolvedValue(previewStats)
+			// The prior read is seeded with its own, older token. Seeding it with the token the
+			// adoption is expected to record makes the version assertion pass even when nothing
+			// was re-recorded.
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorReadToken, false)
+			// The compare-and-swap and the paired stats both report the moved, stat-derived
+			// token, so the recorded version can only reach it through the adoption record.
+			vi.mocked(computeVersionToken).mockResolvedValue(versionTokenOfStat(adoptedStats))
+			vi.mocked(fs.stat).mockResolvedValue(adoptedStats)
 			vi.mocked(fs.readFile).mockResolvedValue("new content")
 
 			await expect(diffViewProvider.saveChanges(false)).resolves.toMatchObject({ newProblemsMessage: "" })
 
-			// The observation now points at the state that already matches, keeping the
-			// completeness of the original read.
+			// The observation now points at the autosaved state - a token the seed never
+			// held - while keeping the completeness of the original read. A provider that
+			// reported success without re-recording the observation leaves the prior token
+			// here and fails both version assertions.
 			const observation = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
-			expect(observation?.version).toBe(versionTokenOfStat(previewStats))
+			expect(observation?.version).toBe(versionTokenOfStat(adoptedStats))
+			expect(observation?.version).not.toBe(priorReadToken)
 			expect(observation?.complete).toBe(false)
 			// Nothing was clobbered, so the buffer is not reloaded and no placeholder is
 			// unlinked; the normal post-save close flow still ran.
 			expect(fs.unlink).not.toHaveBeenCalled()
 			expect(vi.mocked(vscode.window.showTextDocument)).not.toHaveBeenCalled()
 			expect(diffViewProvider["closeAllDiffViews"]).toHaveBeenCalled()
+			// Restore the module-level stat default this test replaced: vi.clearAllMocks()
+			// keeps implementations, and later tests in this file read the leaked value.
+			vi.mocked(fs.stat).mockResolvedValue(previewStats)
 		})
 
 		it("does not adopt an autosaved match for an edit that was never authorized", async () => {
@@ -2740,18 +2766,24 @@ describe("DiffViewProvider", () => {
 			} as unknown as vscode.TextEditor
 			diffViewProvider["activeDiffEditor"] = editor
 			diffViewProvider.editType = "modify"
-			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, versionTokenOfStat(previewStats), true)
-			vi.mocked(computeVersionToken).mockResolvedValue("moved")
-			vi.mocked(fs.stat).mockResolvedValue(previewStats)
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorReadToken, true)
+			vi.mocked(computeVersionToken).mockResolvedValue(versionTokenOfStat(adoptedStats))
+			vi.mocked(fs.stat).mockResolvedValue(adoptedStats)
 			vi.mocked(fs.readFile).mockResolvedValue("new content")
 
 			await expect(diffViewProvider.saveChanges(false)).resolves.toMatchObject({ newProblemsMessage: "" })
 			const observation = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
-			expect(observation?.version).toBe(versionTokenOfStat(previewStats))
+			// The completeness assertion below is the point of this test, so the version must
+			// be checked against something the seed did not already hold.
+			expect(observation?.version).toBe(versionTokenOfStat(adoptedStats))
+			expect(observation?.version).not.toBe(priorReadToken)
 			expect(observation?.complete).toBe(true)
 			// The stat that pairs with the read must be the bigint form, otherwise the
 			// token is built from truncated fields.
 			expect(fs.stat).toHaveBeenCalledWith(`${mockCwd}/test.ts`, { bigint: true })
+			// Restore the module-level stat default this test replaced (implementations survive
+			// vi.clearAllMocks).
+			vi.mocked(fs.stat).mockResolvedValue(previewStats)
 		})
 
 		it("keeps the rejection when the stat paired with the read is unavailable", async () => {
