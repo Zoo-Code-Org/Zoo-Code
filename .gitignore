@@ -21,6 +21,8 @@ bin/
 # Local prompts and rules
 /local-prompts
 AGENTS.local.md
+# Local tool state (the gh CLI writes .local/state/gh under a redirected HOME)
+.local/
 # Personal Roo configuration; shared templates live in contrib/roo/
 /.roo/
 /.roomodes
