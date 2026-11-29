@@ -6424,8 +6424,9 @@ describe("ClineProvider", () => {
 				new WebviewFocusTracker(),
 			)
 			const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
-			// Store truth: the survivor plus an entry another view added after this view cached the
-			// list. A repair that replayed this view's filtered cache would drop the extra entry.
+			// Store truth: the survivor plus a store-only entry another view added after this view
+			// cached the list - ghost is absent from this view's cache, so a repair that replayed the
+			// filtered cache would drop it.
 			const storeTruth: ProviderSettingsEntry[] = [
 				{ name: "survivor", id: "survivor-id", apiProvider: providerIdentifiers.anthropic },
 				{ name: "ghost", id: "ghost-id" },
@@ -6436,7 +6437,6 @@ describe("ClineProvider", () => {
 			await contextProxy.setValue("listApiConfigMeta", [
 				{ name: "deleted", id: "deleted-id" },
 				{ name: "survivor", id: "survivor-id" },
-				{ name: "ghost", id: "ghost-id" },
 			])
 			await contextProxy.setValue("currentApiConfigName", "deleted")
 
@@ -6453,13 +6453,17 @@ describe("ClineProvider", () => {
 
 			// Only the first profile-list write rejects; the repair write lands. VS Code's
 			// Memento.update signature is structurally incompatible with the mock spy's
-			// argument shape, hence the cast.
+			// argument shape, hence the cast. The replacement update supersedes the fixture's
+			// write-through implementation, so the durable trail is recorded here: successful
+			// writes land in the map, rejected ones do not.
 			const memento = mockContext.globalState as unknown as Record<string, unknown>
+			const durable: Record<string, unknown> = {}
 			let listWriteAttempts = 0
-			const mementoUpdate = vi.fn((key: unknown, _value: unknown) => {
+			const mementoUpdate = vi.fn((key: unknown, value: unknown) => {
 				if (key === "listApiConfigMeta" && ++listWriteAttempts === 1) {
 					return Promise.reject(new Error("profile list write failed"))
 				}
+				durable[key as string] = value
 				return Promise.resolve(undefined)
 			})
 			memento["update"] = mementoUpdate
@@ -6472,17 +6476,21 @@ describe("ClineProvider", () => {
 			// from this view's filtered cache or whatever the Memento retained after the failed write.
 			expect(deleter["providerSettingsManager"].listConfig).toHaveBeenCalled()
 			expect(contextProxy.getValue("listApiConfigMeta")).toEqual(storeTruth)
-			// The last profile-list write that reached the Memento is the repair: the payload
-			// that ends up durable is exactly the list read back from the profile store.
+			// The last profile-list write that reached durable storage is the repair: the payload
+			// the Memento ends up holding is exactly the list read back from the profile store -
+			// including the store-only ghost this view never cached.
 			const listWrites = mementoUpdate.mock.calls.filter(
 				(call): call is [string, unknown] => call[0] === "listApiConfigMeta",
 			)
 			expect(listWrites).toHaveLength(2)
 			expect(listWrites.at(-1)?.[1]).toEqual(storeTruth)
+			expect(durable["listApiConfigMeta"]).toEqual(storeTruth)
 
 			// The deletion is committed, so the selection repair must still re-point the shared
-			// store at the survivor instead of leaving it naming the deleted profile.
+			// store at the survivor instead of leaving it naming the deleted profile - durably,
+			// not only in the cache.
 			expect(deleter.getValue("currentApiConfigName")).toBe("survivor")
+			expect(durable["currentApiConfigName"]).toBe("survivor")
 
 			// And the repaired state must actually reach the webview.
 			expect(postStateSpy).toHaveBeenCalled()
@@ -6491,7 +6499,6 @@ describe("ClineProvider", () => {
 
 			await deleter.dispose()
 		})
-
 		it("reports the committed deletion with the unfinished list repair when the repair write fails too", async () => {
 			const contextProxy = new ContextProxy(mockContext)
 			const deleter = new ClineProvider(
@@ -6523,14 +6530,19 @@ describe("ClineProvider", () => {
 				listConfig: vi.fn().mockResolvedValue([{ name: "survivor", id: "survivor-id" }]),
 			}
 
-			// Both profile-list writes reject - the repair cannot recover the durable list.
-			;(mockContext.globalState as unknown as Record<string, unknown>)["update"] = vi
-				.fn()
-				.mockImplementation((key: unknown, _value: unknown) =>
-					key === "listApiConfigMeta"
-						? Promise.reject(new Error("profile store unavailable"))
-						: Promise.resolve(undefined),
-				)
+			// Both profile-list writes reject - the repair cannot recover the durable list. The
+			// replacement update supersedes the fixture's write-through implementation, so
+			// successful writes are recorded here; rejected ones are not.
+			const durable: Record<string, unknown> = {}
+			;(mockContext.globalState as unknown as Record<string, unknown>)["update"] = vi.fn(
+				(key: unknown, value: unknown) => {
+					if (key === "listApiConfigMeta") {
+						return Promise.reject(new Error("profile store unavailable"))
+					}
+					durable[key as string] = value
+					return Promise.resolve(undefined)
+				},
+			)
 
 			const failure = await deleter.deleteProviderProfile(profileToDelete).then(
 				() => undefined,
@@ -6549,6 +6561,8 @@ describe("ClineProvider", () => {
 			expect(activateSpy).toHaveBeenCalledWith({ name: "survivor" })
 			expect(contextProxy.getValue("currentApiConfigName")).toBe("survivor")
 			expect(deleter.getValue("currentApiConfigName")).toBe("survivor")
+			// The repaired selection also reaches the durable Memento behind the failed list writes.
+			expect(durable["currentApiConfigName"]).toBe("survivor")
 			expect(postStateSpy).toHaveBeenCalled()
 
 			await deleter.dispose()
