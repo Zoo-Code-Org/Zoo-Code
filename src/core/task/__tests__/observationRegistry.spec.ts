@@ -113,6 +113,11 @@ describe("ObservationRegistry", () => {
 			reg.close()
 
 			reg.observe("/late.ts", "v1")
+
+			// The assertion the name promises: a read that resumes after disposal must not
+			// repopulate the registry. Without it a registry that accepted entries after close
+			// would still pass this unit test.
+			expect(reg.get("/late.ts")).toBeUndefined()
 		})
 	})
 
