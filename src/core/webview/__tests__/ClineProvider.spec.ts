@@ -8482,6 +8482,72 @@ describe("ClineProvider", () => {
 			expect(entries).not.toContain("profile-old")
 			await provider.dispose()
 		})
+		it("keeps the sibling selection even when the name it moved to has no record either", async () => {
+			// The half of the decision the row above does not separate on its own: the sibling moves the
+			// shared selection onto profile-d, and profile-d is a name the store has no record for either.
+			// The re-read still shows that the selection moved, so it stays - the finding asks for the
+			// sibling selection to be kept, not for a name that happens to resolve to be preferred. A
+			// design that decided from whether the re-read name resolves would restore the captured name
+			// here, which costs one more trip to the store and deviates from what the finding asks for
+			// rather than reading it differently; this row is what tells those two shapes apart.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
+			await provider.contextProxy.setValue("listApiConfigMeta", [
+				{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			await provider.contextProxy.setProviderSettings({
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "old-model",
+			})
+			// profile-b is the profile the activation is moving to and the name the rollback reads;
+			// profile-d is the sibling choice, and nothing is ever stored under that name.
+			const storedNames = new Set(["profile-b"])
+			// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
+			// members the activation and its rollback await.
+			provider.providerSettingsManager = {
+				activateProfile: vi.fn().mockResolvedValue({
+					name: "profile-b",
+					id: "profile-b-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "d-key",
+				}),
+				listConfig: vi
+					.fn()
+					.mockResolvedValue([
+						{ name: "profile-b", id: "profile-b-id", apiProvider: providerIdentifiers.openrouter },
+					]),
+				// The rename and the re-selection land while the lookup of the displaced profile is in
+				// flight, and the answer comes back for a name that is gone by then.
+				hasConfig: vi.fn((name: string) => {
+					if (name !== "profile-b") {
+						return Promise.resolve(storedNames.has(name))
+					}
+					return Promise.resolve()
+						.then(() => {
+							storedNames.delete("profile-b")
+						})
+						.then(() => provider.contextProxy.setValue("currentApiConfigName", "profile-d"))
+						.then(() => storedNames.has(name))
+				}),
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+				setModeConfig: vi.fn().mockRejectedValue(new Error("mode binding refused")),
+			}
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			await expect(provider.activateProviderProfile({ name: "profile-b" })).rejects.toThrow(
+				"mode binding refused",
+			)
+			// Both candidate names resolve to nothing here, so the selection is the whole assertion:
+			// profile-d is the choice a sibling just made and is left alone, rather than being
+			// overwritten by the captured name this rollback holds.
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-d")
+			await provider.dispose()
+		})
 		it("restores the captured selection when the displaced profile is gone and nothing moved during the lookup", async () => {
 			// The guard the finding asks for must not become a blanket refusal to restore: the displaced
 			// profile resolves to nothing here too, but the selection has not moved while the rollback was
