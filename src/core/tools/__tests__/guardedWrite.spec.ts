@@ -393,6 +393,78 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 		})
 	})
 
+	describe("the observation is read when the write is issued", () => {
+		it("rejects a write whose validation window a peer publish landed in - stale, nothing published", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("doc.txt"), "v1")
+			const task = createMockTask({ observationRegistry: reg })
+			// A stand-in for the disk: the version token follows the bytes, so a publish moves it,
+			// and replaceIfVersion hands the moved token back for the registry to record.
+			let diskVersion = "v1"
+			mockedComputeVersionToken.mockImplementation(async () => diskVersion)
+			mockedSafeWriteText.mockImplementation(async (_path: string, _content: string) => {
+				// The commit-time verifier has its own describe; this row is about the check that
+				// runs before the queue, so the double only has to do what a publish does to the token.
+				diskVersion = "v2"
+			})
+			mockedFsAccess.mockResolvedValue(undefined)
+			// Hold the canonical-root check open: it is the await that yields, so a peer can
+			// publish while this write sits in it. mockImplementationOnce takes only the first
+			// call, which is this write's realpath of task.cwd.
+			let releaseValidation: () => void = () => {}
+			const held = new Promise<void>((resolve) => {
+				releaseValidation = resolve
+			})
+			const realpathSpy = vi.mocked(fs.realpath)
+			realpathSpy.mockImplementationOnce(() => held.then(() => WORKSPACE))
+
+			const first = guardedWrite(task, "doc.txt", "prepared against v1", "update")
+			await vi.waitFor(() => {
+				expect(realpathSpy).toHaveBeenCalledTimes(1)
+			})
+			// The peer is not queued behind this write - the write has not reached the per-path
+			// queue yet - so it publishes and refreshes the registry out from under it.
+			await guardedWrite(task, "doc.txt", "the peer content", "update")
+			expect(reg.get(abs("doc.txt"))?.version).toBe("v2")
+
+			releaseValidation()
+			// This write was issued against v1, so v1 is the state it has to answer for: the peer
+			// makes it stale. Reading the observation after the await instead would hand it the
+			// peer's own token, the compare-and-swap would pass, and the peer's content would be
+			// replaced by a write that was never issued against it.
+			await expect(first).rejects.toThrow(
+				"Stale version -- the file changed since you read it (expected v1, current v2); re-read the file, then retry.",
+			)
+			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
+			expect(reg.get(abs("doc.txt"))?.version).toBe("v2")
+		})
+
+		it("publishes when nothing publishes while the validation is held", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("doc.txt"), "v1")
+			const task = createMockTask({ observationRegistry: reg })
+			mockedComputeVersionToken.mockResolvedValue("v1")
+			mockedFsAccess.mockResolvedValue(undefined)
+			let releaseValidation: () => void = () => {}
+			const held = new Promise<void>((resolve) => {
+				releaseValidation = resolve
+			})
+			const realpathSpy = vi.mocked(fs.realpath)
+			realpathSpy.mockImplementationOnce(() => held.then(() => WORKSPACE))
+
+			const write = guardedWrite(task, "doc.txt", "new content", "update")
+			await vi.waitFor(() => {
+				expect(realpathSpy).toHaveBeenCalledTimes(1)
+			})
+			releaseValidation()
+
+			await expect(write).resolves.toBeUndefined()
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "new content", {
+				preCommitVerify: expect.any(Function),
+			})
+		})
+	})
+
 	describe("edit", () => {
 		it("fails read-first when the file was never observed - nothing published, no I/O", async () => {
 			const task = createMockTask()

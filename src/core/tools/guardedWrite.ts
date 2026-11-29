@@ -385,8 +385,10 @@ export async function assertWithinCanonicalRoot(cwd: string, absolutePath: strin
 /**
  * Guarded write entry point.
  *
- * 1. Resolves the absolute path against task.cwd.
- * 2. Consults the task's S2 observation registry to pick the guard:
+ * 1. Resolves the absolute path against task.cwd and snapshots the observation from the
+ *    task's S2 registry BEFORE the containment check's await, so a peer publish cannot
+ *    move the version token or the completeness flag out from under an issued write.
+ * 2. Picks the guard from that snapshot:
  *    - unobserved + edit: unobservedEditGuard;
  *    - unobserved + create/update: createIfAbsent (rejects if it exists);
  *    - observed + edit: replaceIfVersion on the read-time token. A targeted edit
@@ -407,16 +409,25 @@ export async function guardedWrite(
 	kind: GuardedWriteKind = "update",
 ): Promise<void> {
 	const absolutePath = resolveAbsolutePath(task, relPathOrAbsolute)
+	// Snapshot the observation when the write is issued, not when its link runs, and
+	// not across an await. The registry read is a map lookup with no I/O, so it costs
+	// nothing to take it before the containment check; the await below is a filesystem
+	// inspection that yields, and a peer write can publish and refresh the registry in
+	// that window. An observation taken after it would carry the PEER's version token,
+	// this write's compare-and-swap would match it, and content that was never issued
+	// against the peer's file would replace it - the lost update the token exists to
+	// prevent, arriving through the guard's own await instead of through the queue.
+	// The completeness flag moves the same way: a peer read that covers the whole file
+	// can replace a partial observation while this write is parked, and a write must not
+	// inherit completeness it was not issued with. A refresh after a publish must not
+	// retroactively validate a second write that was issued against the pre-publish
+	// state: two concurrent writes to one path still have exactly one winner.
+	const obs = task.observationRegistry.get(absolutePath)
+
 	// The approval and .rooignore decisions were made on the workspace
 	// spelling; verify the canonical target before any guarded I/O so a ".."
 	// escape or a symlinked ancestor cannot publish outside the workspace.
 	await assertWithinCanonicalRoot(task.cwd, absolutePath)
-
-	// Snapshot the observation when the write is issued, not when its link runs.
-	// A refresh after a publish must not retroactively validate a second write that
-	// was issued against the pre-publish state: two concurrent writes to one path
-	// still have exactly one winner.
-	const obs = task.observationRegistry.get(absolutePath)
 
 	return enqueue(absolutePath, async () => {
 		// The link can reach the head of the queue long after the task that issued it is
