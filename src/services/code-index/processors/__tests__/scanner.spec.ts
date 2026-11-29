@@ -284,7 +284,7 @@ describe("DirectoryScanner", () => {
 			)
 		}
 
-		it("reports an error and keeps the old hash when batch retries run out", async () => {
+		it("reports an error and drops the cached hash when batch retries run out", async () => {
 			const onError = vi.fn()
 			const pacedScanner = await createRetryScanner(100)
 			mockEmbedder.createEmbeddings.mockRejectedValue(new Error("down"))
@@ -293,7 +293,7 @@ describe("DirectoryScanner", () => {
 			await vi.advanceTimersByTimeAsync(600_000)
 			await pending
 			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledWith(["test/file1.js"])
-			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledWith("test/file1.js")
 			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 			expect(onError).toHaveBeenCalled()
 		})
