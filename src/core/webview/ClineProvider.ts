@@ -4377,6 +4377,24 @@ export class ClineProvider
 			this.getCurrentTask()?.taskApiConfigName !== undefined &&
 			this.getCurrentTask()?.taskApiConfigName !== name
 
+		// Once the manager has committed the profile, a failure keeps the switch, so before the error
+		// leaves this function the task is moved onto the profile that now stands; otherwise a pending
+		// message goes out on the handler of the profile the task started on. Both post-commit failure
+		// sites below use this, so the compensation is stated once. A launch-time pin repair is the
+		// exception - rebuilding there would move a foreign task's provider and credentials onto the
+		// activated profile while its sticky pin stays elsewhere - and so is a caller that asked for no
+		// task rebuild at all, which is the same decision the success path makes from the same flag.
+		const restoreHandlerToActivatedProfile = () => {
+			if (skipCurrentTaskRebuild || foreignTaskFollowed) {
+				return
+			}
+
+			this.updateTaskApiHandlerIfNeeded(providerSettings, {
+				forceRebuild: true,
+				expectedCurrentTaskId: options?.expectedCurrentTaskId,
+			})
+		}
+
 		if (!skipCurrentTaskRebuild) {
 			// See `upsertProviderProfile` for a description of what this is doing.
 			// Safety net only: the listing is read in the pre-commit block above under the same gate,
@@ -4411,18 +4429,9 @@ export class ClineProvider
 				}
 			} catch (error) {
 				// The manager has already written the activated profile, so the caller keeps the
-				// switch and delivers its pending message now. The task must run the activated
-				// profile's settings: without this rebuild the handler still belongs to the profile
-				// the task started on, and the message goes out on that handler in the new mode. A
-				// launch-time pin repair is the exception - rebuilding here would move a foreign
-				// task's provider and credentials onto the activated profile while its sticky pin
-				// stays elsewhere, which is the failure the guard below prevents on success.
-				if (!foreignTaskFollowed) {
-					this.updateTaskApiHandlerIfNeeded(providerSettings, {
-						forceRebuild: true,
-						expectedCurrentTaskId: options?.expectedCurrentTaskId,
-					})
-				}
+				// switch and delivers its pending message now: the shared compensation above moves
+				// the task onto this profile's handler before the failure leaves.
+				restoreHandlerToActivatedProfile()
 				throw error
 			}
 
@@ -4432,10 +4441,20 @@ export class ClineProvider
 			await this.refreshViewLocalStateForUpdatedProfile(name, providerSettings)
 		}
 
-		const { mode } = await this.getState()
-
+		// The state read feeds the per-mode default and is that read's only consumer, so it runs
+		// only when a mode default is actually going to be written. It is post-commit work like
+		// the writes above: a failure here keeps the switch, so it goes through the same
+		// compensation before rethrowing - otherwise the profile stays switched while the task
+		// still runs the handler of the profile it started on - and the mode it reports is the one
+		// that stands after those writes settled, which is what the per-mode default must record.
 		if (id && persistModeConfig) {
-			await this.setModeConfig(mode, id)
+			try {
+				const { mode } = await this.getState()
+				await this.setModeConfig(mode, id)
+			} catch (error) {
+				restoreHandlerToActivatedProfile()
+				throw error
+			}
 		}
 
 		// Change the provider for the current task. The pin-repair guard

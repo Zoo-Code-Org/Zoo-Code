@@ -502,6 +502,250 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				}
 			},
 		)
+		it("takes no extension-state read between the profile writes and the task handler update", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+
+			// The read whose only consumer is the per-mode default sits between this activation's own
+			// shared writes and its postStateToWebview tail, so both are used as seams: the window they
+			// enclose must hold that read on a caller that persists a mode, and must hold none on a caller
+			// that said it will not.
+			const realRefresh = provider.refreshViewLocalStateForUpdatedProfile.bind(provider)
+			const realPostState = provider.postStateToWebview.bind(provider)
+			const realGetState = provider.getState.bind(provider)
+			const events: string[] = []
+			let windowOpen = false
+			vi.spyOn(provider, "refreshViewLocalStateForUpdatedProfile").mockImplementation(
+				async (...args: Parameters<typeof provider.refreshViewLocalStateForUpdatedProfile>) => {
+					events.push("writesSettled")
+					windowOpen = true
+					return realRefresh(...args)
+				},
+			)
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(async () => {
+				windowOpen = false
+				events.push("posted")
+				return realPostState()
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				if (windowOpen) {
+					events.push("stateRead")
+				}
+				return realGetState()
+			})
+
+			await provider.activateProviderProfile(
+				{ name: "new-profile" },
+				{ persistModeConfig: false, persistTaskHistory: false },
+			)
+
+			// Witness that the window existed at all, so an empty window cannot be an artifact of a skipped
+			// activation, then that nothing read the state inside it. The manager has already committed the
+			// profile by then: a caller that will not persist the per-mode default - a task reopened from
+			// history, or a mode switch re-activating the new mode's profile - reads the custom-mode list and
+			// the stored settings for a value it throws away, and a failure inside that read would abort an
+			// activation that needed nothing from it.
+			expect(events).toEqual(["writesSettled", "posted"])
+			expect(setModeConfigSpy).not.toHaveBeenCalled()
+		})
+
+		it("still switches a reopened task onto the activated profile when an unneeded state read fails", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			const currentTask = {
+				taskId: "test-task-id",
+				setTaskApiConfigName: vi.fn<(name: string) => void>(),
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			// Supplies only the members that profile activation touches on the current task.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
+			vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
+			// Arm the failure in the window that opens after this activation's own shared writes have
+			// settled. The read it arms is the one this caller does not need at all, and only that first
+			// read is refused, so the activation's later state post still runs on the real implementation.
+			const stateFailure = new Error("state read refused")
+
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+			const realRefresh = provider.refreshViewLocalStateForUpdatedProfile.bind(provider)
+			const realPostState = provider.postStateToWebview.bind(provider)
+			const realGetState = provider.getState.bind(provider)
+			const events: string[] = []
+			let windowOpen = false
+			vi.spyOn(provider, "refreshViewLocalStateForUpdatedProfile").mockImplementation(
+				async (...args: Parameters<typeof provider.refreshViewLocalStateForUpdatedProfile>) => {
+					windowOpen = true
+					return realRefresh(...args)
+				},
+			)
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(async () => {
+				windowOpen = false
+				events.push("posted")
+				return realPostState()
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				if (windowOpen) {
+					windowOpen = false
+					events.push("stateRead")
+					return Promise.reject(stateFailure)
+				}
+				return realGetState()
+			})
+
+			await provider.activateProviderProfile(
+				{ name: "new-profile" },
+				{ persistModeConfig: false, persistTaskHistory: false, expectedCurrentTaskId: currentTask.taskId },
+			)
+
+			// The switch is the user-visible outcome: the reopened task runs the activated profile's handler,
+			// built from the settings the manager just committed. Only the per-mode default needed that state
+			// read, and this caller said it would not persist one, so a failure there must not undo the switch.
+			expect(currentTask.updateApiConfiguration).toHaveBeenCalledTimes(1)
+			expect(setModeConfigSpy).not.toHaveBeenCalled()
+		})
+
+		it("persists the mode that stood after the profile commit, not the one that stood before it", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+			await provider.contextProxy.setValue("mode", "code")
+			const realRefresh = provider.refreshViewLocalStateForUpdatedProfile.bind(provider)
+			const realPostState = provider.postStateToWebview.bind(provider)
+			const realGetState = provider.getState.bind(provider)
+			const events: string[] = []
+			let windowOpen = false
+			vi.spyOn(provider, "refreshViewLocalStateForUpdatedProfile").mockImplementation(
+				async (...args: Parameters<typeof provider.refreshViewLocalStateForUpdatedProfile>) => {
+					events.push("writesSettled")
+					windowOpen = true
+					return realRefresh(...args)
+				},
+			)
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(async () => {
+				windowOpen = false
+				events.push("posted")
+				return realPostState()
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				// Another writer moves the mode inside this window: architect replaces code after every shared
+				// write of the activation has settled and before the per-mode default is written, so only a
+				// read taken here can report it.
+				if (windowOpen) {
+					windowOpen = false
+					events.push("stateRead")
+					await provider.contextProxy.setValue("mode", "architect")
+				}
+				return realGetState()
+			})
+
+			await provider.activateProviderProfile({ name: "new-profile" }, { expectedCurrentTaskId: "test-task-id" })
+
+			// The per-mode default is written from the read that runs after this activation's own writes, so
+			// it persists the mode that actually stands then: a read hoisted above the profile commit would
+			// persist code and leave architect unwritten.
+			expect(setModeConfigSpy).toHaveBeenCalledWith("architect", "new-profile-id")
+			expect(events).toEqual(["writesSettled", "stateRead", "posted"])
+		})
+
+		it("moves the task onto the committed profile before rethrowing a failure in the post-commit state read", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+			const currentTask = {
+				taskId: "test-task-id",
+				setTaskApiConfigName: vi.fn<(name: string) => void>(),
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			// Supplies only the members that profile activation touches on the current task.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
+			vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
+			const stateFailure = new Error("state read refused")
+			const realRefresh = provider.refreshViewLocalStateForUpdatedProfile.bind(provider)
+			const realPostState = provider.postStateToWebview.bind(provider)
+			const realGetState = provider.getState.bind(provider)
+			const events: string[] = []
+			let windowOpen = false
+			vi.spyOn(provider, "refreshViewLocalStateForUpdatedProfile").mockImplementation(
+				async (...args: Parameters<typeof provider.refreshViewLocalStateForUpdatedProfile>) => {
+					windowOpen = true
+					return realRefresh(...args)
+				},
+			)
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(async () => {
+				windowOpen = false
+				events.push("posted")
+				return realPostState()
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				if (windowOpen) {
+					windowOpen = false
+					events.push("stateRead")
+					return Promise.reject(stateFailure)
+				}
+				return realGetState()
+			})
+
+			const switched = provider.activateProviderProfile(
+				{ name: "new-profile" },
+				{ expectedCurrentTaskId: currentTask.taskId },
+			)
+			await expect(switched).rejects.toBe(stateFailure)
+
+			// Every other failure after the commit puts the task onto the profile the manager already
+			// committed before rethrowing, so a pending message goes out on the activated profile's handler.
+			// A failure in the read that feeds the per-mode default must not be the one exception: without it
+			// the profile is switched while the task still runs the handler of the profile it started on.
+			expect(currentTask.updateApiConfiguration).toHaveBeenCalledTimes(1)
+			expect(setModeConfigSpy).not.toHaveBeenCalled()
+		})
+		it("leaves the rebuild alone for a caller that asked for no task rebuild when the post-commit read fails", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+			const currentTask = {
+				taskId: "test-task-id",
+				setTaskApiConfigName: vi.fn<(name: string) => void>(),
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			// Supplies only the members that profile activation touches on the current task.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
+			vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
+			// With no task rebuild asked for, the state read that feeds the per-mode default is this
+			// activation's only getState call, so refusing every call pins the failure there.
+			const stateFailure = new Error("state read refused")
+			vi.spyOn(provider, "getState").mockRejectedValue(stateFailure)
+
+			const switched = provider.activateProviderProfile(
+				{ name: "new-profile" },
+				{ expectedCurrentTaskId: currentTask.taskId, skipCurrentTaskRebuild: true },
+			)
+			await expect(switched).rejects.toBe(stateFailure)
+
+			// The same flag that makes the success path skip the rebuild must make the compensation skip it
+			// too: a caller that asked for no task rebuild when the profile was committed has not asked
+			// for one when the post-commit read failed, and forcing one here would move a task this
+			// activation was told to leave alone.
+			expect(currentTask.updateApiConfiguration).not.toHaveBeenCalled()
+			expect(setModeConfigSpy).not.toHaveBeenCalled()
+		})
 
 		it("should update task's taskApiConfigName property when switching profiles", async () => {
 			// Create a mock task with initial profile
