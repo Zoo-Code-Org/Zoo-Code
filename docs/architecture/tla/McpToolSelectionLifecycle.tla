@@ -102,6 +102,8 @@
 \* Result: null result. Fixed holds in 91 states. RawState, FalsyDefault and all faults fail.
 \* Replay: a getState without Resolve fails 3 ClineProvider tests. No reset on condense fails 3 Task tests.
 \* Cost: each TLC config takes under 1 second. Agent time was not measured.
+\* Review PR 2779 round 2: 2 covered, 0 added, 0 gap. The tooltip text was wrong, not the model.
+\*   Covered: Condense sets selection to {} (thread 4733444686). Turn 1 is the task message (thread 4733444681).
 \* Manual test, task 01a22a0e: 1 added, 2 gap. Four mcp_load calls named jira_search_tickets and got none.
 \* Failure 7: a load returns only attached tools, so an unattached relevant tool never comes.
 \* Invariant 7: LoadAddsNew. If a relevant tool is not attached, a load attaches a new relevant tool.
