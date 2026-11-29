@@ -621,19 +621,19 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			const revertSpy = vi.spyOn(task.diffViewProvider, "revertChanges").mockResolvedValue(undefined)
 
 			const disposing = task.dispose()
-			// No await before this one: dispose() sets the abort flag synchronously, so a retry moved
-			// in front of the teardown would park dispose() on the gated task-history write first and
-			// this would read false.
+			// No await before these three: dispose() sets the abort flag synchronously and starts the release
+			// synchronously, and abortTaskOnce() awaits that handle right after void dispose(), so it has
+			// to exist at this point. Reading it only after the first yield below would still pass if the
+			// release began one microtask later, which is exactly the ordering this test is about.
 			expect(task.abort).toBe(true)
+			expect(task["diffReversionPromise"]).toBeDefined()
+			expect(revertSpy).toHaveBeenCalledTimes(1)
 
 			await new Promise<void>((resolve) => setImmediate(resolve))
 
 			// The teardown completed without waiting for the task-history write.
 			expect(task.abort).toBe(true)
 			expect(revertSpy).toHaveBeenCalledTimes(1)
-			// Bracket access for the private field: abortTaskOnce() awaits this promise right after
-			// void dispose(), so it has to exist once the teardown has run.
-			expect(task["diffReversionPromise"]).toBeDefined()
 			// And the retry has actually started: historySpy is gated, so without this assertion the
 			// test cannot tell "the teardown ran first" from "the retry never ran at all".
 			expect(historySpy).toHaveBeenCalledTimes(1)
