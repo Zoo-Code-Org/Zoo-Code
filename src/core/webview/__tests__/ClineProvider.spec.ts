@@ -4906,6 +4906,55 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("keeps a settings overlay that was cleared during the load out of the served state", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+			// The shared store carries settings of its own: with no view-local overlay this is what the view
+			// serves, so the assertions below can tell the shared settings from the settings the lookup
+			// resolved for the pinned profile.
+			await provider.contextProxy.setProviderSettings({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "shared-key",
+				openRouterModelId: "shared-model",
+			})
+			// The buffer starts the load with a pinned name and no settings overlay: the only observation
+			// of the overlay on either side of the window is undefined.
+			await provider.saveViewState("currentApiConfigName", "cfg-a")
+			const load = provider["setViewStateId"]("stable-sidebar-view")
+
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+
+			// The user clears this view's settings overlay while the profile lookup is in flight. Clearing a
+			// field the buffer never held leaves it absent on both sides, so the value comparison that
+			// guards the overlay merge cannot see it, and the profile-name revision does not move either:
+			// nothing about the pin changed.
+			await provider.saveViewState("apiConfiguration", undefined)
+
+			resolveProfile({ name: "cfg-a", apiProvider: providerIdentifiers.openrouter, openRouterModelId: "model-x" })
+			await load
+
+			// The clear has to survive the load: the settings the lookup resolved belong to a profile whose
+			// overlay this view just gave up, and installing them undoes the clear. getState is what the view
+			// is served from, so the settings it reports are checked as well as the buffer.
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			expect((await provider.getState()).apiConfiguration).not.toEqual(
+				expect.objectContaining({ openRouterModelId: "model-x" }),
+			)
+			// The clear was about the settings buffer only: the pin the view held, and that the load also
+			// resolved, stays put.
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("cfg-a")
+			expect((await provider.getState()).apiConfiguration).toEqual(
+				expect.objectContaining({ openRouterModelId: "shared-model" }),
+			)
+			await provider.dispose()
+		})
+
 		it("should keep every persisted field authoritative when the load is untouched", async () => {
 			const provider = new ClineProvider(
 				mockContext,

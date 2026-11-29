@@ -608,10 +608,10 @@ export class ClineProvider
 	 */
 	private viewLocalModeMutations = 0
 	/**
-	 * How many times a write or a clear has touched the buffer's pinned profile name.
-	 * The name alone cannot tell a clear inside the load window from a buffer that never
-	 * held it - both read undefined - so the load compares this counter across its window,
-	 * exactly as it does for the mode field above.
+	 * How many times a write or a clear has touched the buffer's pinned profile name or the
+	 * settings overlay of that pin. Neither value can tell a clear inside the load window from a
+	 * buffer that never held the field - both read undefined - so the load compares this counter
+	 * across its window, exactly as it does for the mode field above.
 	 */
 	private viewLocalProfileMutations = 0
 
@@ -1425,7 +1425,14 @@ export class ClineProvider
 				}
 			}
 
-			if (!Object.is(preLoadBuffer.apiConfiguration, postLoadBuffer.apiConfiguration)) {
+			if (
+				!Object.is(preLoadBuffer.apiConfiguration, postLoadBuffer.apiConfiguration) ||
+				// Counted alongside the value, the way the pin above is: a view that explicitly gave up its
+				// settings overlay during the lookup window leaves that field undefined on both sides, and
+				// the value comparison alone would report the overlay as untouched - installing the settings
+				// this lookup resolved over a clear the user just made.
+				profileMutationsBeforeLoad !== this.viewLocalProfileMutations
+			) {
 				if (postLoadBuffer.apiConfiguration === undefined) {
 					delete mergedState.apiConfiguration
 				} else {
@@ -6285,6 +6292,11 @@ export class ClineProvider
 		}
 
 		if ("apiConfiguration" in values) {
+			// Counted into the profile revision, which is the one the load compares across its window for
+			// this field: an explicit clear of an overlay this buffer never held leaves the value
+			// undefined on both sides of that window, so without a touch here the clear is invisible
+			// to the merge below and the settings the lookup resolved are installed over it.
+			this.viewLocalProfileMutations++
 			const val = values.apiConfiguration
 			if (val === undefined || val === null) {
 				delete this.viewLocalState.apiConfiguration
