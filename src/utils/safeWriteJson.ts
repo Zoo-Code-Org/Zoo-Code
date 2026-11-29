@@ -75,6 +75,26 @@ export class ConfinedPathEscapeError extends Error {
 }
 
 /**
+ * Thrown when the publish target resolved under the lock belongs to a different lock
+ * key than the one this write acquired. The key is chosen before the write queues for
+ * the lock, so a name that is repointed while it waits resolves - under that lock - to a
+ * file this write holds no lock for, and recovery plus publish would act on it while its
+ * own writer is mid-flight.
+ */
+export class LockKeyMovedError extends Error {
+	constructor(
+		readonly requestedPath: string,
+		readonly acquiredLockKey: string,
+		readonly resolvedTargetPath: string,
+	) {
+		super(
+			`Refusing to write ${requestedPath}: the advisory lock is held for ${acquiredLockKey}, but the target now resolves to ${resolvedTargetPath}, which belongs to a different lock. Nothing was recovered or published.`,
+		)
+		this.name = "LockKeyMovedError"
+	}
+}
+
+/**
  * Canonicalize the directory a write is confined to. The publish target is fully
  * resolved through symlinks, so the scope has to be resolved the same way or a
  * scope path that itself runs through a symlink (macOS /var -> /private/var is the
@@ -238,6 +258,20 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 			recoveryTarget = await resolvePublishTarget(absoluteFilePath)
 		} catch {
 			recoveryTarget = absoluteFilePath
+		}
+		// The key above was chosen before this write queued for the lock. A name repointed during
+		// that wait resolves, under the lock, to a file this write holds no lock for: the recovery
+		// pass below would garbage-collect that file's leftovers and the publish below would replace
+		// its committed content while a concurrent writer to it is mid-flight. Deciding this costs
+		// no further filesystem lookup: a resolved publish target is fully canonical, and the lock
+		// key of a canonical path is that path itself, so an alias that still leads where the key
+		// says still produces the same string. Only a target that resolved to a DIFFERENT spelling
+		// than the caller named can be a moved alias - when resolution falls back because the target
+		// is not there yet, the target is the caller's own lexical spelling, which can differ from
+		// the canonical key through a symlinked ancestor, a short name or a drive-letter case alone,
+		// and refusing there would add a new failure to an ordinary first write to a new file.
+		if (recoveryTarget !== absoluteFilePath && recoveryTarget !== lockKey) {
+			throw new LockKeyMovedError(absoluteFilePath, lockKey, recoveryTarget)
 		}
 		const recovery = await recoverInterruptedReplacement(recoveryTarget).catch((error: unknown) => {
 			const code = getErrorCode(error) ?? "unknown"

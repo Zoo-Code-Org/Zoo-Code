@@ -5,7 +5,7 @@ import path from "path"
 import type { BigIntStats } from "fs"
 import * as fs from "fs/promises"
 import { acquireFileLock } from "../fileLock"
-import { safeWriteJson } from "../safeWriteJson"
+import { LockKeyMovedError, safeWriteJson } from "../safeWriteJson"
 import { resolveLockKey } from "../../services/file-safety/safeWriteText"
 
 vi.mock("../fileLock", () => ({
@@ -109,6 +109,83 @@ describe("safeWriteJson lock key under a peer commit", () => {
 		// resolved and nothing ran while the lock was unheld, which is the claim of this case.
 		expect(order).toEqual(["resolve-failed", "lstat", "resolve", "resolve", "lock", "resolve", "resolve"])
 		expect(JSON.parse(await fs.readFile(referent, "utf8"))).toEqual({ id: "task-1" })
+	})
+
+	it("refuses to heal and publish beside the file the alias moved to while holding the old key", async () => {
+		// The lock key is chosen before this write queues for the lock. An alias repointed during that
+		// wait resolves, under the lock, to a file whose lock this write does not hold: the recovery pass
+		// would then garbage-collect that file's leftovers and the publish would replace its committed
+		// content, while a concurrent writer to that file is mid-flight. The alias starts on the first
+		// file and is repointed to the second one inside the lock acquisition, which is the wait that is
+		// being raced here.
+		const dir = await makeDir("lockmoved-")
+		const firstTarget = path.join(dir, "history_item_first.json")
+		const secondTarget = path.join(dir, "history_item_second.json")
+		currentLink = path.join(dir, "alias.json")
+		let currentReferent = firstTarget
+		// Both files are real, so the recovery scan and the publish operate on real bytes and the
+		// assertions below name what happened to them instead of counting mock calls.
+		await fs.writeFile(firstTarget, JSON.stringify({ id: "first committed" }))
+		await fs.writeFile(secondTarget, JSON.stringify({ id: "second committed" }))
+		// A writer to the second file died between staging and commit, so its staged replacement sits
+		// beside that file, waiting for the next writer to take that file's own lock.
+		const stagedBesideSecond = path.join(dir, ".history_item_second.json.new_1700000000000_abcdef.tmp")
+		await fs.writeFile(stagedBesideSecond, JSON.stringify({ id: "second staged update" }))
+
+		const order: string[] = []
+		let released = false
+		mockedRealpath.mockImplementation(async (target) => {
+			if (target === currentLink) {
+				order.push(`resolve:${path.basename(currentReferent)}`)
+				return currentReferent
+			}
+			return String(target)
+		})
+		mockedLstat.mockImplementation(async (target) => symlinkStat(target))
+		mockedReadlink.mockImplementation(async (target) =>
+			target === currentLink ? firstTarget : Promise.reject(new Error("not a link")),
+		)
+		mockedAcquireFileLock.mockImplementation(async (lockPath) => {
+			order.push(`lock:${path.basename(String(lockPath))}`)
+			// The alias is repointed while this write is queued for the lock it asked for.
+			currentReferent = secondTarget
+			return async () => {
+				order.push("release")
+				released = true
+			}
+		})
+		const outcome = await safeWriteJson(currentLink, { id: "new" }).then(
+			() => "resolved" as const,
+			(error: unknown) => error,
+		)
+
+		// The staged replacement beside the second file is still there: the previous production had
+		// already run its recovery scan beside that file and unlinked a leftover that belongs to a
+		// writer this operation holds no lock for.
+		expect(await fs.readdir(dir)).toContain(path.basename(stagedBesideSecond))
+		// The second file still holds its own committed content rather than this write's payload.
+		expect(JSON.parse(await fs.readFile(secondTarget, "utf8"))).toEqual({ id: "second committed" })
+		// The refusal released the lock this write had actually taken. A refusal that left the
+		// lock held would strand every other writer to this file until the stale timeout, so this is
+		// asserted ahead of the trace below: it has to be the assertion that fails when the release
+		// is missing, not one hidden behind the trace that also records the release.
+		expect(released).toBe(true)
+		// The repoint is provably inside the window: the key was resolved against the first file,
+		// the lock was taken for the first file, and only after that did the alias start resolving
+		// to the second one.
+		expect(order).toEqual([
+			`resolve:${path.basename(firstTarget)}`,
+			`lock:${path.basename(firstTarget)}`,
+			`resolve:${path.basename(secondTarget)}`,
+			"release",
+		])
+		expect(outcome).toBeInstanceOf(LockKeyMovedError)
+		if (outcome instanceof LockKeyMovedError) {
+			// The refusal names both observable paths: the lock this write holds, and the target it
+			// would otherwise have published onto.
+			expect(outcome.acquiredLockKey).toBe(firstTarget)
+			expect(outcome.resolvedTargetPath).toBe(secondTarget)
+		}
 	})
 
 	it("releases the lock when the resolution under the lock rejects", async () => {
