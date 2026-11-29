@@ -2017,9 +2017,35 @@ describe("DiffViewProvider", () => {
 			// then moved past it, so the guard rejects the publish.
 			const placeholderToken = versionTokenOfStat(previewStats)
 			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, placeholderToken, true)
-			vi.mocked(fs.stat).mockResolvedValue(previewStats)
-			vi.mocked(computeVersionToken).mockResolvedValue("moved-past-placeholder")
 			diffViewProvider["placeholderVersion"] = placeholderToken
+			// Each advisory-lock acquisition records the filesystem ops that ran while its
+			// callback was on the stack. An op that runs after the release records nothing, so
+			// a cleanup that stats under the lock and unlinks outside it shows up as a window
+			// that never holds both.
+			const lockWindows: { key: string; ops: string[] }[] = []
+			const openWindows: { key: string; ops: string[] }[] = []
+			const recordOp = (op: string): void => {
+				openWindows[openWindows.length - 1]?.ops.push(op)
+			}
+			vi.mocked(fs.stat).mockImplementation(async () => {
+				recordOp("stat")
+				return previewStats
+			})
+			vi.mocked(fs.unlink).mockImplementation(async () => {
+				recordOp("unlink")
+				return undefined
+			})
+			vi.mocked(withFileLock).mockImplementation(async (lockKey, operation) => {
+				const window: { key: string; ops: string[] } = { key: lockKey, ops: [] }
+				lockWindows.push(window)
+				openWindows.push(window)
+				try {
+					return await operation(lockKey)
+				} finally {
+					openWindows.pop()
+				}
+			})
+			vi.mocked(computeVersionToken).mockResolvedValue("moved-past-placeholder")
 
 			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow("Stale version")
 
@@ -2037,7 +2063,24 @@ describe("DiffViewProvider", () => {
 			// The read must be attributed to the bigint stat that produced the token:
 			expect(vi.mocked(fs.stat).mock.calls[0][1]).toEqual({ bigint: true })
 			expect(fs.unlink).toHaveBeenCalledWith(`${mockCwd}/test.ts`)
+			// Two acquisitions: the guarded publish, then the discard cleanup.
+			expect(lockWindows.map((window) => window.key)).toEqual([`${mockCwd}/test.ts`, `${mockCwd}/test.ts`])
+			// Lock ownership, not just the unlink path: the cleanup took the matching stat
+			// and the unlink inside the *same* lock callback, in that order, and ran nothing
+			// else while it held the lock. Moving the unlink after the release drops it from
+			// the window and turns this red.
+			expect(lockWindows[lockWindows.length - 1]?.ops).toEqual(["stat", "unlink"])
+			// The publish never unlinks: only the discard cleanup may remove the placeholder.
+			expect(lockWindows[0]?.ops).not.toContain("unlink")
+			// A second unlink would hide an op outside the window behind the pair above.
+			expect(vi.mocked(fs.unlink)).toHaveBeenCalledTimes(1)
 			expect(diffViewProvider["closeOwnDiffView"]).toHaveBeenCalled()
+			// Restore the module-level doubles this test replaced: vi.clearAllMocks() drops
+			// calls but keeps implementations, so the next test in this file would inherit
+			// the recording versions.
+			vi.mocked(withFileLock).mockImplementation(async (filePath, operation) => operation(filePath))
+			vi.mocked(fs.stat).mockResolvedValue(previewStats)
+			vi.mocked(fs.unlink).mockResolvedValue(undefined)
 		})
 
 		it("disposes the active-editor listener before the programmatic revert", async () => {
