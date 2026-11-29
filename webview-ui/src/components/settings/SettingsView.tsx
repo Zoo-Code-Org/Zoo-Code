@@ -488,6 +488,26 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 				setPendingSaveId(saveId)
 			}
 
+			// Only the experiments the user toggled in this edit session are persisted, so a
+			// future default flip still reaches users who have saved other settings before.
+			const experimentChanges: Record<string, boolean> = {}
+			for (const id of changedExperiments.current) {
+				const value = experiments?.[id] ?? experimentDefault[id]
+				// Baseline: the last submitted value while the host has not confirmed it yet, then
+				// the live state/default. This keeps a follow-up edit made before the state round-trip
+				// from being compared against stale host values.
+				const baseline = submittedExperiments.current.has(id)
+					? submittedExperiments.current.get(id)
+					: (extensionState.experiments?.[id] ?? experimentDefault[id])
+				// A toggle the host has never seen is intent even when it lands on the current value:
+				// posting it stores the explicit choice instead of leaving it implicit in a default
+				// that a future experiment flip could move. A toggle already in flight (submitted and
+				// unchanged) stays out, so a follow-up save does not re-post the pending value.
+				if (value !== baseline || !submittedExperiments.current.has(id)) {
+					experimentChanges[id] = value
+				}
+			}
+
 			vscode.postMessage({
 				type: "updateSettings",
 				requestId: saveId,
@@ -577,6 +597,15 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			vscode.postMessage({ type: "telemetrySetting", text: telemetrySetting })
 			vscode.postMessage({ type: "debugSetting", bool: cachedState.debug })
 
+			// Remember what was submitted until the extension state confirms it.
+			for (const id of changedExperiments.current) {
+				const submitted = experimentChanges[id]
+				if (submitted === undefined) {
+					submittedExperiments.current.delete(id)
+				} else {
+					submittedExperiments.current.set(id, submitted)
+				}
+			}
 			// With a time or date edit the flag is cleared when the host reports the save (see below). A failed save
 			// leaves the user's edits in place to retry.
 			if (!saveId) setChangeDetected(false)
