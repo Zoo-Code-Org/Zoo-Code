@@ -490,8 +490,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 				}
 				success = true
 			} catch (error) {
-				// A stop is not a batch failure: do not retry or report it.
-				if (signal?.aborted) return
+				// A stop is not a failure. Points may be deleted already, so drop the hashes to re-index next scan.
+				if (signal?.aborted) return batchFileInfos.forEach((f) => this.cacheManager.deleteHash(f.filePath))
 				lastError = error as Error
 				console.error(
 					`[DirectoryScanner] Error processing batch (attempt ${attempts}) in workspace ${scanWorkspace}:`,

@@ -266,7 +266,7 @@ describe("DirectoryScanner", () => {
 			])
 		})
 
-		it("stops batch retries without reporting an error when the scan is stopped during a wait", async () => {
+		it("stops batch retries without an error and clears the cached hash when stopped during a wait", async () => {
 			const controller = new AbortController()
 			const onError = vi.fn()
 			const pacedScanner = new DirectoryScanner(
@@ -275,7 +275,7 @@ describe("DirectoryScanner", () => {
 				mockCodeParser,
 				mockCacheManager,
 				mockIgnoreInstance,
-				1,
+				100,
 				new ProviderPacerRegistry(),
 			)
 			const { listFiles } = await import("../../../glob/list-files")
@@ -283,6 +283,7 @@ describe("DirectoryScanner", () => {
 			mockCodeParser.parseFile.mockResolvedValue([
 				{ file_path: "test/file1.js", content: "c", start_line: 1, end_line: 2, segmentHash: "s" },
 			])
+			vi.mocked(mockCacheManager.getHash).mockReturnValue("old-hash")
 			mockEmbedder.createEmbeddings.mockRejectedValue(
 				Object.assign(new Error("limited"), { status: 429, retryAfterMs: 60_000 }),
 			)
@@ -294,6 +295,10 @@ describe("DirectoryScanner", () => {
 			await pending
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
 			expect(onError).not.toHaveBeenCalled()
+			// The modified file's old points were deleted before the wait; a next scan must re-index it.
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledWith(["test/file1.js"])
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledWith("test/file1.js")
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 		})
 
 		it("should clean up a threshold-triggered batch", async () => {
