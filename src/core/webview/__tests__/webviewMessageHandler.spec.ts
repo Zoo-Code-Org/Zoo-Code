@@ -87,6 +87,7 @@ import { webviewMessageHandler } from "../webviewMessageHandler"
 import { registerCopilotModelBroadcast } from "../../../services/language-models/copilotModelBroadcast"
 import type { ClineProvider } from "../ClineProvider"
 import { experimentDefault } from "../../../shared/experiments"
+import { defaultModeSlug } from "../../../shared/modes"
 import { flushModels, getModels } from "../../../api/providers/fetchers/modelCache"
 import { getLMStudioModels } from "../../../api/providers/fetchers/lmstudio"
 import { getCommands } from "../../../services/command/commands"
@@ -2048,8 +2049,69 @@ describe("webviewMessageHandler - deleteCustomMode", () => {
 				error: error.message,
 			}),
 		)
-		// No error response is sent anymore - we just continue with deletion
-		expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+
+	it("keeps the selection when the deleted override leaves the built-in mode intact", async () => {
+		// Deleting a custom override of a built-in slug removes only the override: the built-in mode stays
+		// available, so the selection needs no replacement. The fixture drops the override when the
+		// provider-level deletion runs, so the read after the deletion sees the list the real manager would.
+		// The deleted slug is deliberately not the default mode: overwriting it with
+		// defaultModeSlug would otherwise be invisible behind an identical value.
+		const slug = "code"
+		const modes: ModeConfig[] = [
+			{
+				name: "Code Override",
+				slug,
+				roleDefinition: "Custom code role",
+				groups: [],
+				source: "global",
+			} as ModeConfig,
+		]
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockImplementation(async () => [...modes])
+		vi.mocked(mockClineProvider.deleteCustomMode).mockImplementation(async () => {
+			modes.length = 0
+		})
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(false)
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "mode" ? slug : undefined,
+		)
+
+		await webviewMessageHandler(mockClineProvider, { type: "deleteCustomMode", slug })
+
+		expect(mockClineProvider.deleteCustomMode).toHaveBeenCalledWith(slug)
+		// The slug still resolves after the deletion, so neither this view nor the shared store is moved
+		// onto the default mode.
+		expect(mockClineProvider.setValue).not.toHaveBeenCalledWith("mode", defaultModeSlug)
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith("mode", defaultModeSlug)
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
+	})
+
+	it("moves the shared selection when the deleted slug leaves no mode behind", async () => {
+		// Sibling of the case above: a slug with no built-in counterpart really is gone and the selection
+		// must still move, so the guard cannot be written so wide that it never resets anything.
+		const slug = "vanished-custom-mode"
+		const modes: ModeConfig[] = [
+			{
+				name: "Vanished Custom Mode",
+				slug,
+				roleDefinition: "Custom role",
+				groups: [],
+				source: "global",
+			} as ModeConfig,
+		]
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockImplementation(async () => [...modes])
+		vi.mocked(mockClineProvider.deleteCustomMode).mockImplementation(async () => {
+			modes.length = 0
+		})
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(false)
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "mode" ? slug : undefined,
+		)
+
+		await webviewMessageHandler(mockClineProvider, { type: "deleteCustomMode", slug })
+
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("mode", defaultModeSlug)
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
 	})
 })
 

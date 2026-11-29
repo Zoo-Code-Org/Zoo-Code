@@ -11131,19 +11131,44 @@ describe("ClineProvider", () => {
 	// deleted mode goes on reporting a slug that no longer exists. The pinned and the
 	// unpinned view are held apart here instead of averaged into one case.
 	describe("custom-mode deletion and the mode pin", () => {
+		// The file-level shared/modes double answers getModeBySlug with one fixed truthy object whatever it
+		// is asked about, so every deleted slug would still read as resolving. This block needs the real
+		// lookup - installed here and restored afterwards the way the mode-switch tests do - because the
+		// deletion handler now asks whether the slug survives the deletion.
+		let restoreGetModeBySlug: (() => void) | undefined
+		beforeEach(async () => {
+			const modesModule = vi.mocked(await import("../../../shared/modes"))
+			const actualModes = await vi.importActual<typeof import("../../../shared/modes")>("../../../shared/modes")
+			// The stub answers every question with the same object, so reading it once is enough
+			// to be able to put it back afterwards (the mode-switch tests capture it the same way).
+			const stubbedReturn = modesModule.getModeBySlug("code")
+			modesModule.getModeBySlug.mockImplementation(actualModes.getModeBySlug)
+			restoreGetModeBySlug = () => modesModule.getModeBySlug.mockReturnValue(stubbedReturn)
+		})
+		afterEach(() => restoreGetModeBySlug?.())
 		beforeEach(() => {
 			// The harness CustomModesManager double has no deleteCustomMode member, so it is
-			// installed on the instance the way the mutation-queue test installs it.
+			// installed on the instance the way the mutation-queue test installs it. The list is mutable
+			// and the delete removes from it, because the handler reads the list again after the deletion
+			// to decide whether the slug still resolves: a static list would report a deleted mode as
+			// still available.
+			const modes = [
+				{
+					slug: "gone-mode",
+					name: "Gone Mode",
+					roleDefinition: "A mode that is about to be deleted",
+					groups: ["read"] as const,
+				},
+			]
 			Object.assign(provider.customModesManager, {
-				deleteCustomMode: vi.fn().mockResolvedValue(undefined),
-				getCustomModes: vi.fn().mockResolvedValue([
-					{
-						slug: "gone-mode",
-						name: "Gone Mode",
-						roleDefinition: "A mode that is about to be deleted",
-						groups: ["read"] as const,
-					},
-				]),
+				deleteCustomMode: vi.fn(async (slug: string) => {
+					for (let i = modes.length - 1; i >= 0; i--) {
+						if (modes[i].slug === slug) {
+							modes.splice(i, 1)
+						}
+					}
+				}),
+				getCustomModes: vi.fn(async () => [...modes]),
 			})
 		})
 
@@ -11159,21 +11184,30 @@ describe("ClineProvider", () => {
 		// Both slugs the cases below name, so the mode the provider validates against always
 		// carries the mode the view under test is pinned to.
 		const seedTwoModes = () => {
+			// Same mutable list as the beforeEach: the second read must reflect the deletion.
+			const modes = [
+				{
+					slug: "gone-mode",
+					name: "Gone Mode",
+					roleDefinition: "A mode that is about to be deleted",
+					groups: ["read"] as const,
+				},
+				{
+					slug: "keep-mode",
+					name: "Keep Mode",
+					roleDefinition: "A mode this view is pinned to",
+					groups: ["read"] as const,
+				},
+			]
 			Object.assign(provider.customModesManager, {
-				getCustomModes: vi.fn().mockResolvedValue([
-					{
-						slug: "gone-mode",
-						name: "Gone Mode",
-						roleDefinition: "A mode that is about to be deleted",
-						groups: ["read"] as const,
-					},
-					{
-						slug: "keep-mode",
-						name: "Keep Mode",
-						roleDefinition: "A mode this view is pinned to",
-						groups: ["read"] as const,
-					},
-				]),
+				deleteCustomMode: vi.fn(async (slug: string) => {
+					for (let i = modes.length - 1; i >= 0; i--) {
+						if (modes[i].slug === slug) {
+							modes.splice(i, 1)
+						}
+					}
+				}),
+				getCustomModes: vi.fn(async () => [...modes]),
 			})
 		}
 

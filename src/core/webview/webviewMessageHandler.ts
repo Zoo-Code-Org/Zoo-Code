@@ -2967,9 +2967,15 @@ export const webviewMessageHandler = async (
 				// do not resolve to a slug that no longer exists while this view keeps its own.
 				const pinnedMode = provider.pinnedModeName
 				const sharedMode = getGlobalState("mode")
-				if ((pinnedMode ?? sharedMode) === message.slug) {
+				// Deleting a custom override of a built-in slug removes only the override, and the built-in mode
+				// stays selectable. Read the list again after the deletion and move the selection only when the
+				// slug no longer resolves; a view that was on "code" must not be thrown to the default mode just
+				// because an override of "code" went away.
+				const remainingModes = await provider.customModesManager.getCustomModes()
+				const slugStillResolves = getModeBySlug(message.slug, remainingModes) !== undefined
+				if (!slugStillResolves && (pinnedMode ?? sharedMode) === message.slug) {
 					await provider.setValue("mode", defaultModeSlug)
-				} else if (sharedMode === message.slug) {
+				} else if (!slugStillResolves && sharedMode === message.slug) {
 					await updateGlobalState("mode", defaultModeSlug)
 				}
 				await provider.postStateToWebview()
