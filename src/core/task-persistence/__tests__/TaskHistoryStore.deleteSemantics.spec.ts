@@ -971,6 +971,54 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 			expect(onWrite).not.toHaveBeenCalled()
 		})
 
+		it("blocks on a leftover beside the name when the lock directory is gone and the name is absent", async () => {
+			// Same state as the case above, except nothing published onto the name. The name is
+			// absent and no lock can be created, and the old code concluded deleted from those two
+			// errno answers alone. A writer that died while this name was a regular file left its
+			// backup beside the name, in a directory that is still there; the locked certification
+			// already refuses such a leftover, so reporting success here evicted an item whose
+			// content jsonFileRecovery can still restore.
+			const store = createStore()
+			await store.initialize()
+			await store.upsert(makeHistoryItem({ id: "named-gap" }))
+			onWrite.mockClear()
+			const taskPath = historyFilePath(storagePath, "named-gap")
+			const referentDir = path.join(storagePath, "named-gap-away")
+			const referentFile = path.join(referentDir, "named-gap.json")
+			await actualFs.mkdir(referentDir, { recursive: true })
+			const realpathSpy = vi
+				.spyOn(fs, "realpath")
+				.mockImplementation(async (target) =>
+					String(target) === taskPath ? referentFile : actualFs.realpath(String(target)),
+				)
+			const namedBackup = path.join(path.dirname(taskPath), `.${path.basename(taskPath)}.bak_1_saved.tmp`)
+			await actualFs.writeFile(namedBackup, JSON.stringify(makeHistoryItem({ id: "named-gap" })), "utf8")
+			// The name is absent and the directory the lock would have been created in is gone, so
+			// both lock attempts answer ENOENT while the named directory is readable.
+			await actualFs.rm(taskPath)
+			await actualFs.rm(referentDir, { recursive: true, force: true })
+			const enoent = Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+			vi.mocked(withFileLock).mockRejectedValue(enoent)
+			let failure: unknown
+			try {
+				failure = await store
+					.delete("named-gap")
+					.then(() => null)
+					.catch((error: unknown) => error)
+			} finally {
+				realpathSpy.mockRestore()
+			}
+
+			// The named directory is asked before the deletion is called complete, and its leftover
+			// is the answer: the item stays served and the recoverable copy stays on disk.
+			expect(failure).toBeInstanceOf(TaskHistoryDeleteError)
+			expect(String((failure as TaskHistoryDeleteError).reason)).toContain(path.basename(namedBackup))
+			expect(storeInternals(store).cache.has("named-gap")).toBe(true)
+			expect(onWrite).not.toHaveBeenCalled()
+			await expect(fs.access(namedBackup)).resolves.toBeUndefined()
+			await expect(fs.access(taskPath)).rejects.toMatchObject({ code: "ENOENT" })
+		})
+
 		it("blocks on a leftover beside the target the name resolves to, not only beside the name", async () => {
 			// A writer stages its temp file and its old-content copy beside the target it resolves to and
 			// names them after that target's basename (src/services/file-safety/safeWriteText.ts:273-275).

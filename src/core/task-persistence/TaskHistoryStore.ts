@@ -795,6 +795,35 @@ export class TaskHistoryStore {
 							cause: retryStatError,
 						}
 					}
+					// Absence of the name is not yet absence of a recoverable copy. An interrupted write made
+					// while this name was a regular file stages its backup beside the name, and that directory
+					// survives the loss of the directory the lock would have been created in. The locked
+					// certification scans for exactly this leftover; answering a deleted here while the locked
+					// path answers blocked gives two verdicts for one state and lets the caller evict an item
+					// whose content the backup still holds. Ask the named directory before concluding.
+					let namedEntries: string[]
+					try {
+						namedEntries = await fs.readdir(path.dirname(filePath))
+					} catch (namedReadError: unknown) {
+						if (errorCode(namedReadError) !== "ENOENT") {
+							return {
+								deleted: false,
+								reason: `${lockReason}; the named directory could not be read (${errorCode(namedReadError) ?? "unknown error"})`,
+								cause: namedReadError,
+							}
+						}
+						// The directory the name sits in is gone as well: nothing is left beside the name to
+						// recover, which is the same answer an empty scan gives.
+						namedEntries = []
+					}
+					const namedLeftover = namedEntries.find((entry) => isReplacementLeftover(filePath, entry))
+					if (namedLeftover) {
+						return {
+							deleted: false,
+							reason: `${lockReason}; a leftover ${namedLeftover} from an interrupted write can still be recovered for the named path`,
+							cause: retryError,
+						}
+					}
 					// Absent when asked again, with no lock left to take and nothing published onto this name.
 					return { deleted: true }
 				}
