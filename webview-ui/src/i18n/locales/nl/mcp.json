@@ -66,7 +66,7 @@
 		"description": "Als een modus veel MCP-tools kan gebruiken, stuurt Zoo alleen de tools die bij de taak passen. Het model kan mcp_load aanroepen om meer tools toe te voegen. Zet Zoekbeurten op 0 om het dynamisch laden van tools uit te schakelen.",
 		"searchTurns": {
 			"label": "Zoekbeurten",
-			"tooltip": "Zet op 0 om het dynamisch laden van tools uit te schakelen. Zoo stuurt dan alle MCP-tools. Gedurende dit aantal gebruikersberichten na de start van de taak of het samenvatten van de context rangschikt Zoo de tools opnieuw voor elk nieuw bericht en voegt de beste overeenkomsten toe. Het taakbericht telt als bericht 1. Wanneer de context wordt samengevat, vervangt Zoo de gekoppelde tools door nieuwe overeenkomsten en begint de telling opnieuw bij 0. Deze automatische toevoegingen stoppen wanneer {{cap}} tools gekoppeld zijn. Zet op 1 om de toevoegingen voor nieuwe berichten te stoppen. Het model kan nog steeds mcp_load aanroepen om tools te koppelen."
+			"tooltip": "Zet op 0 om het dynamisch laden van tools uit te schakelen. Zoo stuurt dan alle toegestane MCP-tools. Gedurende dit aantal gebruikersberichten na de start van de taak of het samenvatten van de context rangschikt Zoo de tools opnieuw voor elk nieuw bericht en voegt de beste overeenkomsten toe. Het taakbericht telt als bericht 1. Wanneer de context wordt samengevat, vervangt Zoo de gekoppelde tools door nieuwe overeenkomsten en begint de telling opnieuw bij 0. Deze automatische toevoegingen stoppen wanneer {{cap}} tools gekoppeld zijn. Zet op 1 om de toevoegingen voor nieuwe berichten te stoppen. Het model kan nog steeds mcp_load aanroepen om tools te koppelen."
 		},
 		"threshold": {
 			"label": "Tooldrempel",
