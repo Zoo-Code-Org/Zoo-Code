@@ -138,7 +138,7 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/provi
 
 import { ContextProxy } from "../config/ContextProxy"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
-import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
+import { ProviderSettingsManager, ProviderSettingsNotFoundError } from "../config/ProviderSettingsManager"
 import { CustomModesManager } from "../config/CustomModesManager"
 import { PendingActionSettlementError, Task } from "../task/Task"
 
@@ -491,11 +491,31 @@ export class ClineProvider
 	private viewStateId: string
 
 	/**
+	 * Whether this instance wrote an entry under its own session-local temporary id.
+	 * Temporary ids restart from 0 on every extension host start, so an entry under the
+	 * same name can belong to a different session. Only re-key entries this instance wrote.
+	 */
+	// #1562 seam: `loadViewState(): Promise<boolean>` and its `return true` sites are this
+	// unit's delivery signal - true means the load ran or had nothing to load, false means
+	// the read failed and the caller must roll the registered id back so a retry can run.
+	// `wroteUnderTemporaryViewStateId` is main's authorship flag, rehydrated at the top of
+	// disposeInternal() below: a view that persisted state under its temporary id and then
+	// disposed before registering a stable id still has to load that entry, and #1562's
+	// early-return-true guard is what lets that load run instead of skipping it.
+	private wroteUnderTemporaryViewStateId = false
+
+	/**
 	 * Local state buffer for this specific view instance.
 	 * Used to isolate mode, apiConfiguration, and other fields from the shared ContextProxy singleton
 	 * when running in parallel (multi-tab) mode.
 	 */
 	private viewLocalState: Partial<ExtensionState> = {}
+	/**
+	 * Fields mutated after loadViewState cleared the set: a completed mutation (including a
+	 * clear) wins over the persisted values an in-flight load read, so a stale load can never
+	 * re-apply a value the user changed while the load was in flight.
+	 */
+	private viewLocalStateMutatedFields = new Set<"mode" | "currentApiConfigName" | "apiConfiguration">()
 
 	/**
 	 * Bumped whenever durable and in-memory view state are cleared as a unit (reset and
@@ -772,13 +792,9 @@ export class ClineProvider
 	}
 
 	/**
-	 * Reads the registered viewStates map, returning a defensive copy with corrupt
-	 * entries dropped.
+	 * Reads the registered viewStates map, returning a defensive copy.
 	 * When fresh is set, the map is read directly from globalState (bypassing the
 	 * ContextProxy cache) so serialized writes never observe a stale in-memory value.
-	 * A corrupt entry (null or a non-object) is dropped here rather than reaching the
-	 * prune sort (which dereferences updatedAt) or the repoint destructuring, both of
-	 * which would throw and reject the surrounding mutation.
 	 */
 	private getPersistedViewStates(options: { fresh?: boolean } = {}): Record<string, PersistedViewState> {
 		const viewStates = options.fresh
@@ -786,10 +802,14 @@ export class ClineProvider
 			: this.contextProxy.getValue("viewStates")
 
 		if (!viewStates || typeof viewStates !== "object" || Array.isArray(viewStates)) {
-			return {}
+			return Object.create(null)
 		}
 
-		const states: Record<string, PersistedViewState> = {}
+		// Copy onto a null prototype while dropping invalid entries: a view id that names an
+		// Object.prototype key ("constructor", "toString", "valueOf", ...) must not resolve
+		// through the prototype chain and be mistaken for a persisted entry, and corrupt
+		// entries must be reported so a rejecting write is never silently poisoned.
+		const states: Record<string, PersistedViewState> = Object.create(null)
 		let dropped = 0
 
 		for (const [viewId, entry] of Object.entries(viewStates)) {
@@ -830,7 +850,13 @@ export class ClineProvider
 		const viewStateId = this.viewStateId
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
 			const states = this.getPersistedViewStates({ fresh: true })
-			const current = states[viewStateId] ?? {}
+			// The first write to an unowned temporary id claims the slot instead of merging
+			// into it: temporary names restart from 0 on every host start, so an entry under
+			// this name can be a leftover from an earlier session, and merging would adopt its
+			// fields and later re-key them under the stable id. Entries under a stable id, or
+			// under the temporary id this instance already authored, keep the merge semantics.
+			const ownsTargetEntry = viewStateId !== this.viewId || this.wroteUnderTemporaryViewStateId
+			const current = ownsTargetEntry ? (states[viewStateId] ?? {}) : {}
 			const next: PersistedViewState = { ...current }
 
 			if ("mode" in values) {
@@ -849,14 +875,38 @@ export class ClineProvider
 				}
 			}
 
+			let wroteEntry = false
 			if (!next.mode && !next.currentApiConfigName) {
 				delete states[viewStateId]
 			} else {
 				next.updatedAt = values.updatedAt ?? Date.now()
 				states[viewStateId] = next
+				wroteEntry = true
 			}
 
-			await this.contextProxy.setValue("viewStates", this.prunePersistedViewStates(states))
+			try {
+				await this.contextProxy.setValue("viewStates", this.prunePersistedViewStates(states))
+			} catch (error) {
+				// updateGlobalState applies the new map to the in-memory cache before
+				// the durable write, so a rejected write leaves the cache claiming an
+				// entry that never reached disk. Restore the cache to the value durable
+				// storage actually holds (undefined when the key was never written); the
+				// cache update lands even if this compensating write also fails, so
+				// readers cannot observe the lost entry either way.
+				try {
+					await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
+				} catch {
+					// The cache is updated before the durable attempt: it matches the
+					// durable value regardless of whether this restore write landed.
+				}
+				throw error
+			}
+			// Authorship is recorded only after the durable write lands: a failed persistence
+			// must not mark the temporary id as owned, or a later load would adopt an entry
+			// that was never actually stored.
+			if (wroteEntry && viewStateId === this.viewId) {
+				this.wroteUnderTemporaryViewStateId = true
+			}
 		})
 
 		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})
@@ -972,6 +1022,13 @@ export class ClineProvider
 		const previousViewStateId = this.viewId
 
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
+			// An entry under this name can belong to a different session, because temporary
+			// ids restart from 0 on every extension host start. Only re-key entries this
+			// instance wrote, otherwise a stale entry from another session is adopted.
+			if (!this.wroteUnderTemporaryViewStateId) {
+				return
+			}
+
 			const states = this.getPersistedViewStates({ fresh: true })
 			const previous = states[previousViewStateId]
 
@@ -985,7 +1042,27 @@ export class ClineProvider
 				states[nextViewStateId] = previous
 			}
 
-			await this.contextProxy.setValue("viewStates", this.prunePersistedViewStates(states))
+			try {
+				await this.contextProxy.setValue("viewStates", this.prunePersistedViewStates(states))
+			} catch (error) {
+				// updateGlobalState applies the new map to the in-memory cache before
+				// the durable write, so a rejected re-key would leave the cache serving
+				// the stable entry while durable storage still holds the temporary one.
+				// Restore the cache to the value durable storage actually holds (the same
+				// rollback savePersistedViewState applies), so a later load or a retry of
+				// the registration sees the pre-rekey entry.
+				try {
+					await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
+				} catch {
+					// The cache is updated before the durable attempt: it matches the
+					// durable value regardless of whether this restore write landed.
+				}
+				throw error
+			}
+
+			// Only a successful write clears authorship: a failed attempt leaves the entry
+			// under the temporary name, and a retry must still be able to re-key it.
+			this.wroteUnderTemporaryViewStateId = false
 		})
 
 		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})
@@ -1016,16 +1093,6 @@ export class ClineProvider
 	public get isDisposed(): boolean {
 		return this._disposed
 	}
-
-	/**
-	 * True once a sidebar view or panel has been resolved for this provider. Headless API
-	 * callers can create tasks without any view: those must not wait on the webview
-	 * readiness barrier (nothing will ever launch), while a resolved view must.
-	 */
-	public get hasResolvedView(): boolean {
-		return this.view !== undefined
-	}
-
 	/**
 	 * Registers this provider's stable view identifier and loads any persisted selections it owns.
 	 * The identifier is sanitized so it remains a safe object key in the shared viewStates map.
@@ -1091,52 +1158,6 @@ export class ClineProvider
 			return
 		}
 
-		// Bound the key: the webview generates a UUID, so a much longer value is not a
-		// view id, and an unbounded key is unbounded growth in the shared viewStates map.
-		if (normalizedViewStateId.length > ClineProvider.MAX_VIEW_STATE_ID_LENGTH) {
-			this.log(
-				`[setViewStateId] Ignoring an oversized viewStateId (${normalizedViewStateId.length} chars) for view ${this.viewId}.`,
-			)
-			return
-		}
-
-		const claimant = ClineProvider.getAllInstances().find(
-			(instance) => instance !== this && instance.viewStateId === normalizedViewStateId,
-		)
-		if (claimant) {
-			// Ownership check: a key another live view holds must not be adopted. Doing so
-			// would load that view's pinned profile, nested overlay, and mode into this
-			// provider, and this webview could then overwrite that view's persisted entry.
-			// Staying on the temporary id keeps this view working against the shared state.
-			this.log(
-				`[setViewStateId] Refusing viewStateId ${normalizedViewStateId} for view ${this.viewId}: already claimed by live view ${claimant.viewId}.`,
-			)
-			return
-		}
-
-		// Bound the key: the webview generates a UUID, so a much longer value is not a
-		// view id, and an unbounded key is unbounded growth in the shared viewStates map.
-		if (normalizedViewStateId.length > ClineProvider.MAX_VIEW_STATE_ID_LENGTH) {
-			this.log(
-				`[setViewStateId] Ignoring an oversized viewStateId (${normalizedViewStateId.length} chars) for view ${this.viewId}.`,
-			)
-			return
-		}
-
-		const claimant = ClineProvider.getAllInstances().find(
-			(instance) => instance !== this && instance.viewStateId === normalizedViewStateId,
-		)
-		if (claimant) {
-			// Ownership check: a key another live view holds must not be adopted. Doing so
-			// would load that view's pinned profile, nested overlay, and mode into this
-			// provider, and this webview could then overwrite that view's persisted entry.
-			// Staying on the temporary id keeps this view working against the shared state.
-			this.log(
-				`[setViewStateId] Refusing viewStateId ${normalizedViewStateId} for view ${this.viewId}: already claimed by live view ${claimant.viewId}.`,
-			)
-			return
-		}
-
 		const previousViewStateId = this.viewStateId
 
 		this.viewStateId = normalizedViewStateId
@@ -1178,13 +1199,35 @@ export class ClineProvider
 	private async loadViewState(): Promise<boolean> {
 		// Capture the id this load is for: a newer id registered while an async
 		// profile lookup is in flight must not be overwritten by this stale load.
+		// #1562 seam: loadViewState returns whether the load delivered - true when it ran
+		// or had nothing to load, false only when the read failed and swallowed the error, so
+		// a false return is the caller-only signal that the registered id must roll back.
 		const loadedForViewId = this.viewStateId
-		// Clear the mutation marker before the async section: only mutations that
-		// complete while this load is in flight may supersede the values it read.
-		this.viewLocalStateMutatedFields.clear()
+
+		// Capture the clear generation too: a reset/import that clears view state as a
+		// unit does not change the id and is not a field mutation, so only the
+		// generation reveals that this load's reads are already stale.
+		const loadedForGeneration = this.viewStateLoadGeneration
+
+		// While the stable id has not been registered yet, the key is this instance's
+		// session-local name. Temporary names restart from 0 on every host start, so an
+		// entry under the same name can belong to a different session. Load only entries
+		// this instance authored.
+		if (loadedForViewId === this.viewId && !this.wroteUnderTemporaryViewStateId) {
+			return true
+		}
 		try {
 			const persisted = this.getPersistedViewStates()[loadedForViewId]
 			const loadedState: Partial<ExtensionState> = {}
+
+			// Snapshot the in-memory buffer before the async profile lookup. The
+			// mutation paths update viewLocalState in place, so a shallow copy is
+			// what makes fields mutated during the load window observable below.
+			const preLoadBuffer = { ...this.viewLocalState }
+
+			// Clear the mutation marker before the async section: only mutations that
+			// complete while this load is in flight may supersede the values it read.
+			this.viewLocalStateMutatedFields.clear()
 
 			if (persisted?.mode) {
 				// A persisted mode may reference a custom mode that was deleted after it was
@@ -1214,9 +1257,13 @@ export class ClineProvider
 			}
 
 			if (this.viewStateId !== loadedForViewId || this.viewStateLoadGeneration !== loadedForGeneration) {
+				// A newer id owns this provider now: the load was superseded, not failed, so the
+				// caller must keep the id the newer registration set.
 				this.log(`[loadViewState] Discarding stale state for superseded view id ${loadedForViewId}`)
 				return true
 			}
+			// #1562 seam: superseded is not failed. A newer registration owns the id now, so
+			// this load counts as delivered and the caller keeps the id that newer call set.
 
 			// Reapply the buffer fields that changed while the load was in flight,
 			// tracking the change instead of testing against undefined: a field cleared
@@ -1250,6 +1297,25 @@ export class ClineProvider
 				} else {
 					mergedState.apiConfiguration = postLoadBuffer.apiConfiguration
 				}
+			}
+			// A mutation recorded inside the load window that left the buffer holding the value
+			// it already held - a clear of an unset field, or a write of the same value - is
+			// invisible to the buffer comparison above, yet it is still a completed mutation
+			// and outranks the persisted values this read. Drop the loaded field in that case.
+			if (this.viewLocalStateMutatedFields.has("mode") && postLoadBuffer.mode === undefined) {
+				delete mergedState.mode
+			}
+			if (
+				this.viewLocalStateMutatedFields.has("currentApiConfigName") &&
+				postLoadBuffer.currentApiConfigName === undefined
+			) {
+				delete mergedState.currentApiConfigName
+			}
+			if (
+				this.viewLocalStateMutatedFields.has("apiConfiguration") &&
+				postLoadBuffer.apiConfiguration === undefined
+			) {
+				delete mergedState.apiConfiguration
 			}
 
 			// The profile name can move during the load window: the settings above were resolved for the
@@ -1286,7 +1352,7 @@ export class ClineProvider
 
 				if (this.viewStateId !== loadedForViewId) {
 					this.log(`[loadViewState] Discarding stale state for superseded view id ${loadedForViewId}`)
-					return
+					return true
 				}
 			}
 
@@ -1674,68 +1740,158 @@ export class ClineProvider
 		// see the provider as closing for the whole teardown window.
 		this._disposed = true
 
-		// A disposed provider will never register a stable view state id: release
-		// any API-driven task creation that is awaiting viewStateReadiness.
-		this.viewStateReadinessResolve()
-		this._postStateToWebviewThrottled.cancel()
-		this.stopWebviewWatchdog()
-		this.diagnosticsRecorder.record({ boundary: "provider", phase: "start", type: "dispose" })
-		this.log("Disposing ClineProvider...")
+		try {
+			await this.disposeInternal()
+		} finally {
+			// Released here rather than in the teardown body: a pending webview diagnostics
+			// request holds a resolver and a timeout that close over this provider, so a view that
+			// goes away mid-request must release them even when an earlier cleanup step threw.
+			this.diagnosticsRequestBroker.dispose()
 
-		// Reject any tasks still waiting for a scheduler permit so they don't
-		// hold the event loop after the provider is torn down.
-		this.taskScheduler.cancelQueued()
-
-		// Clear all tasks from the stack. The first pop goes through evictCurrentTask()
-		// so an active delegated child is marked interrupted before the extension shuts down,
-		// rather than being left persisted as "active" across the reload.
-		if (this.taskRegistry.length > 0) {
-			const task = this.taskRegistry.current!
-			await this.evictCurrentTask()
-			await this.drainTaskDisposal(task)
-		}
-		while (this.taskRegistry.length > 0) {
-			const task = this.taskRegistry.current!
-			await this.removeClineFromStack()
-			await this.drainTaskDisposal(task)
-		}
-
-		this.log("Cleared all tasks")
-
-		// Clear all pending edit operations to prevent memory leaks
-		this.clearAllPendingEditOperations()
-		this.log("Cleared pending operations")
-
-		if (this.view && "dispose" in this.view) {
-			this.view.dispose()
-			this.log("Disposed webview")
-		}
-
-		this.clearWebviewResources()
-
-		// Clean up cloud service event listener
-		if (CloudService.hasInstance()) {
-			CloudService.instance.off("settings-updated", this.handleCloudSettingsUpdate)
-		}
-
-		this._workspaceTracker?.dispose()
-		this._workspaceTracker = undefined
-		await this.mcpHub?.unregisterClient()
-		this.mcpHub = undefined
-		await this.skillsManager?.dispose()
-		this.skillsManager = undefined
-		await this.marketplaceManager?.cleanup()
-		this.customModesManager?.dispose()
-		this.taskTitleService.dispose()
-		this.taskHistoryStore.dispose()
-		this.log("Disposed all disposables")
-		ClineProvider.activeInstances.delete(this)
-		this.diagnosticsRequestBroker.dispose()
+			// Deregistration must not depend on the teardown completing: a failing task
+			// eviction, a throwing disposable or a rejecting MCP client would otherwise
+			// leave this provider registered while _disposed is already set, and the early
+			// return above means no later dispose() could repair the registry.
+			ClineProvider.activeInstances.delete(this)
 
 			// Clean up any event listeners attached to this provider
 			this.removeAllListeners()
 
 			McpServerManager.unregisterProvider(this)
+		}
+	}
+
+	/**
+	 * Teardown body for {@link dispose}. Kept separate so every step here - task eviction
+	 * included - runs under the caller's finally, which owns the deregistration.
+	 */
+	private async disposeInternal(): Promise<void> {
+		this._postStateToWebviewThrottled.cancel()
+		this.stopWebviewWatchdog()
+		this.diagnosticsRecorder.record({ boundary: "provider", phase: "start", type: "dispose" })
+		this.log("Disposing ClineProvider...")
+
+		// A disposed provider will never register a stable view state id: release
+		// any API-driven task creation that is awaiting viewStateReadiness.
+		this.viewStateReadinessResolve()
+
+		// Reject any tasks still waiting for a scheduler permit so they don't
+		// hold the event loop after the provider is torn down.
+		this.taskScheduler.cancelQueued()
+
+		// Cleanup steps (task eviction, MCP/skills/marketplace teardown) can
+		// reject. _disposed is already set, so no caller can retry disposal:
+		// each step runs independently so one failure cannot skip the later
+		// release steps, the first error is preserved, and it is reported once
+		// every step has run.
+		let cleanupError: unknown
+
+		const cleanupStep = async (label: string, fn: () => unknown | Promise<unknown>) => {
+			// #1562 seam: the constructor's `void this.loadViewState()` (construction-time hydrate)
+			// is the other #1562 consumer of the delivery signal; it has no caller to report to, so
+			// a false return there is intentionally dropped. Disposal does not re-hydrate: there is
+			// no live view left to deliver to, and a load started here would mutate the view-local
+			// state while the teardown is already running.
+			try {
+				await fn()
+			} catch (error) {
+				if (cleanupError === undefined) {
+					cleanupError = error
+				}
+				this.log(
+					`Provider cleanup step '${label}' failed: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+		}
+
+		// Clear all tasks from the stack. The first pop goes through evictCurrentTask()
+		// so an active delegated child is marked interrupted before the extension shuts down,
+		// rather than being left persisted as "active" across the reload.
+		await cleanupStep("tasks", async () => {
+			if (this.taskRegistry.length > 0) {
+				const task = this.taskRegistry.current!
+				await this.evictCurrentTask()
+				await this.drainTaskDisposal(task)
+			}
+			while (this.taskRegistry.length > 0) {
+				const task = this.taskRegistry.current!
+				await this.removeClineFromStack()
+				await this.drainTaskDisposal(task)
+			}
+			this.log("Cleared all tasks")
+		})
+
+		// Clear all pending edit operations to prevent memory leaks
+		await cleanupStep("pendingEdits", () => {
+			this.clearAllPendingEditOperations()
+			this.log("Cleared pending operations")
+		})
+
+		await cleanupStep("view", () => {
+			if (this.view && "dispose" in this.view) {
+				this.view.dispose()
+				this.log("Disposed webview")
+			}
+		})
+
+		await cleanupStep("webviewResources", () => this.clearWebviewResources())
+
+		await cleanupStep("cloudService", () => {
+			// Clean up cloud service event listener
+			if (CloudService.hasInstance()) {
+				CloudService.instance.off("settings-updated", this.handleCloudSettingsUpdate)
+			}
+		})
+
+		await cleanupStep("disposables", () => {
+			while (this.disposables.length) {
+				const x = this.disposables.pop()
+				if (x) {
+					// Isolate individual disposables: one throwing disposable must not
+					// strand the rest of the list.
+					try {
+						x.dispose()
+					} catch (error) {
+						if (cleanupError === undefined) {
+							cleanupError = error
+						}
+						this.log(
+							`Provider cleanup step 'disposable' failed: ${error instanceof Error ? error.message : String(error)}`,
+						)
+					}
+				}
+			}
+		})
+
+		await cleanupStep("workspaceTracker", () => {
+			this._workspaceTracker?.dispose()
+			this._workspaceTracker = undefined
+		})
+
+		await cleanupStep("mcpHub", async () => {
+			await this.mcpHub?.unregisterClient()
+			this.mcpHub = undefined
+		})
+
+		await cleanupStep("skillsManager", async () => {
+			await this.skillsManager?.dispose()
+			this.skillsManager = undefined
+		})
+
+		await cleanupStep("marketplace", () => this.marketplaceManager?.cleanup())
+
+		await cleanupStep("customModesManager", () => this.customModesManager?.dispose())
+
+		await cleanupStep("taskHistoryStore", () => this.taskHistoryStore.dispose())
+		await cleanupStep("taskTitleService", () => this.taskTitleService.dispose())
+
+		this.log("Disposed all disposables")
+		// The releases themselves live in dispose's finally, not here: the body used to duplicate
+		// all four after this log, so every dispose ran the broker release, the listener removal
+		// and the MCP unregistration twice.
+
+		if (cleanupError !== undefined) {
+			throw cleanupError
 		}
 	}
 
@@ -2486,14 +2642,23 @@ export class ClineProvider
 		// path (e.g. the trailing postStateToWebview in handleModeSwitchUnlocked gates the next
 		// turn after a mode switch). Message ordering is enforced by the message seq, not the ack.
 		// Promise.resolve() normalizes non-promise returns (e.g. test doubles) before the catch.
-		void Promise.resolve(webview.postMessage(message)).catch((error) => {
-			// Swallow: postMessage rejects when the webview is disposed in flight.
-			// Log the dropped message type so a wedged webview channel is diagnosable
-			// instead of silently losing state updates.
-			this.log(
-				`[postMessageToWebview] dropped message type=${message.type}: ${error instanceof Error ? error.message : String(error)}`,
-			)
-		})
+		void Promise.resolve(webview.postMessage(omitOriginalContentFromExtensionMessage(message)))
+			.then((delivered) => {
+				// VS Code resolves `false` when the message was not delivered (the page was
+				// torn down or never finished loading). That is a drop just like a rejection,
+				// so it is logged too instead of losing state updates silently.
+				if (delivered === false) {
+					this.log(`[postMessageToWebview] undelivered message type=${message.type}`)
+				}
+			})
+			.catch((error) => {
+				// Swallow: postMessage rejects when the webview is disposed in flight.
+				// Log the dropped message type so a wedged webview channel is diagnosable
+				// instead of silently losing state updates.
+				this.log(
+					`[postMessageToWebview] dropped message type=${message.type}: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			})
 	}
 
 	public requestWebviewThemeFixture(timeoutMs = 5_000): Promise<WebviewThemeFixture> {
@@ -2814,10 +2979,11 @@ export class ClineProvider
 	): Promise<void> {
 		const task = targetTask
 
-		// Captured for the reconcile below: the mode this task held before
+		// Captured for the pin-write rollback below: the mode this task held before
 		// the switch (bracket access: _taskMode is private to Task).
 		const previousTaskMode = task ? task["_taskMode"] : undefined
 		let rollbackTaskWrites: (() => Promise<void>) | undefined
+
 		// A cancelled or timed-out switch must not be partially applied: bail out
 		// before the task history / _taskMode writes as well as the durable mode
 		// write below. Aborts that land while the history write is in flight are
@@ -2877,10 +3043,10 @@ export class ClineProvider
 				// Only update the task's mode after successful persistence.
 				;(task as any)._taskMode = newMode
 
-				// If a later write fails after these task-side writes landed, restore
-				// them: the caller delivers the message on the caught error, and the
-				// new task mode must not run against the view's unchanged mode and
-				// mode-linked API configuration.
+				// If the view's durable mode pin below fails after these task-side writes
+				// landed, restore them: the caller delivers the message on the caught
+				// error, and the new task mode must not run against the view's unchanged
+				// mode and mode-linked API configuration.
 				const historyItemBefore = taskHistoryItem
 				rollbackTaskWrites = async () => {
 					task["_taskMode"] = previousTaskMode
@@ -2924,61 +3090,99 @@ export class ClineProvider
 			}
 		}
 
+		// A cancelled or timed-out switch must not write the mode or emit
+		// ModeChanged: check the mutation signal right before the durable write.
+		if (signal?.aborted) {
+			return
+		}
+
+		// The task writes above await (the history write first), so a custom mode can be deleted
+		// inside that window even while this switch owns the queue. Re-check before the first
+		// durable write so a slug that no longer resolves is never pinned to the view or written
+		// to the shared mode, and undo the task-side writes that already landed. The re-check reads
+		// custom modes through the manager itself, so it can reject after the built-in lookup has
+		// already approved the slug: the task-side writes have landed by then too, and letting the
+		// rejection escape without the undo leaves the task on a mode its view pin and profile
+		// never took. Roll back the task-side writes on a failed lookup and rethrow the original
+		// error; the deleted-mode path below keeps returning without throwing.
+		let slugResolves: boolean
+		try {
+			slugResolves = await this.modeSlugResolves(newMode)
+		} catch (lookupError) {
+			if (rollbackTaskWrites) {
+				try {
+					await rollbackTaskWrites()
+				} catch (rollbackError) {
+					this.log(
+						`[handleModeSwitch] Failed to roll back task mode writes after the mode lookup failed: ${
+							rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+						}`,
+					)
+				}
+			}
+			throw lookupError
+		}
+		if (!slugResolves) {
+			this.log(`[ClineProvider#handleModeSwitch] ignoring mode "${newMode}" deleted while the switch was pending`)
+
+			if (rollbackTaskWrites) {
+				try {
+					await rollbackTaskWrites()
+				} catch (rollbackError) {
+					this.log(
+						`[handleModeSwitch] Failed to roll back task mode writes after the mode was deleted: ${
+							rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+						}`,
+					)
+				}
+			}
+
+			return
+		}
+
 		// A mode switch requested for a task that is not this view's focused task applies
 		// only to that task (history entry + in-memory mode): pinning the view's durable
 		// mode, broadcasting ModeChanged, or activating a profile on behalf of a
 		// background task would clobber the focused task's selection.
 		const viewScopedSwitch = task === undefined || task === null || this.getCurrentTask() === task
+		// Captured for the reconcile below: the view's pre-switch durable mode pin
+		// (undefined means the view never pinned a mode) and the pre-switch shared
+		// mode. The pin write only touches the view buffer and the per-view store, so
+		// reading the shared value here is unaffected by it.
+		const previousViewMode = this.viewLocalState.mode
+		const previousMode = this.getValue("mode")
+		let pinLanded = false
+		let sharedAttempted = false
 
-		if (viewScopedSwitch) {
-			await this.saveViewState("mode", newMode)
-			this.emit(RooCodeEventName.ModeChanged, newMode)
-		}
-
-		// If workspace lock is on, keep the current API config — don't load mode-specific config
-		const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
-		if (lockApiConfigAcrossModes) {
-			// Keep the original post semantics: an explicit null target (pending child)
-			// posts its own state.
-			if (targetTask !== null) {
-				await this.postStateToWebview()
+		// Explicit partial-failure behavior: every failure after the task-mode write
+		// rolls back all writes this switch owns - shared mode, view pin, task mode,
+		// and the task-history entry - so the caller (Task#submitUserMessage) delivers
+		// the submitted message on the pre-switch mode and profile instead of a
+		// half-applied switch that runs the new mode against the unchanged profile.
+		// Each restore is awaited on its own and logged on failure, never swallowed.
+		const reconcileSwitchWrites = async () => {
+			if (sharedAttempted) {
+				// The shared write may have landed before its promise rejected: restore
+				// it unconditionally so getValues() cannot mix a fresh shared mode with
+				// the rolled-back view state.
+				try {
+					await this.contextProxy.setValue("mode", previousMode)
+				} catch (rollbackError) {
+					this.log(
+						`[handleModeSwitch] Failed to roll back shared mode after persistence failure: ${
+							rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+						}`,
+					)
+				}
 			}
-			return
-		}
-
-		if (signal?.aborted) return
-		if (!viewScopedSwitch) {
-			return
-		}
-
-		// Load the saved API config for the new mode if it exists.
-		const savedConfigId = await this.getModeConfigId(newMode)
-		const listApiConfig = await this.providerSettingsManager.listConfig()
-
-		if (signal?.aborted) return
-
-		// Update listApiConfigMeta first to ensure UI has latest data.
-		await this.updateGlobalState("listApiConfigMeta", listApiConfig)
-
-		// If this mode has a saved config, use it.
-		if (savedConfigId) {
-			const profile = listApiConfig.find(({ id }) => id === savedConfigId)
-
-			if (profile?.name) {
-				// Check if the profile has actual API configuration (not just an id).
-				// In CLI mode, the ProviderSettingsManager may return empty default profiles
-				// that only contain 'id' and 'name' fields. Activating such a profile would
-				// overwrite the CLI's working API configuration with empty settings.
-				// Skip activation if the profile has no apiProvider set - this indicates
-				// an unconfigured/empty profile.
-				const fullProfile = await this.providerSettingsManager.getProfile({ name: profile.name })
-				const hasActualSettings = !!fullProfile.apiProvider
-
-				if (hasActualSettings) {
-					await this.activateProviderProfileUnlocked(
-						{ name: profile.name },
-						{ persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
-						signal,
+			if (pinLanded) {
+				try {
+					await this.saveViewState("mode", previousViewMode)
+				} catch (rollbackError) {
+					this.log(
+						`[handleModeSwitch] Failed to roll back the view mode pin after persistence failure: ${
+							rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+						}`,
 					)
 				}
 			}
@@ -2993,6 +3197,7 @@ export class ClineProvider
 					)
 				}
 			}
+		}
 
 		// Once the mode-linked activation below has started writing shared state, a
 		// mode-only rollback would pair the old mode with the new profile: the catch must
@@ -3011,8 +3216,13 @@ export class ClineProvider
 				// buffer stays in sync with the durable global write: getValues() merges
 				// viewLocalState on top of the ContextProxy values, so an unsynced stale
 				// restored mode would otherwise shadow the fresh switch for consumers.
-				sharedAttempted = true
+				// Mark the shared write as attempted only once it resolved: a rejection
+				// is already compensated inside setValue (which restores the prior
+				// shared value before rethrowing), and reconciling again here would
+				// replay the same restore. A resolved write, by contrast, must be
+				// restored by the reconcile when a later write fails.
 				await this.setValue("mode", newMode)
+				sharedAttempted = true
 			}
 
 			// If workspace lock is on, keep the current API config: the mode-linked
@@ -3027,7 +3237,10 @@ export class ClineProvider
 				}
 
 				// Load the saved API config for the new mode if it exists.
-				const savedConfigId = await this.providerSettingsManager.getModeConfigId(newMode)
+				// Resolve the mode profile through getModeConfigId: the persisted mode map is
+				// shared by every window, so a bare manager read would let another window's
+				// profile selection drive this view's mode switch (#2110).
+				const savedConfigId = await this.getModeConfigId(newMode)
 				const listApiConfig = await this.providerSettingsManager.listConfig()
 
 				// The pin and shared mode writes above have committed the mode: an abort
@@ -3057,6 +3270,10 @@ export class ClineProvider
 								await this.activateProviderProfileUnlocked(
 									{ name: profile.name },
 									{
+										// A mode switch must not rewrite the shared mode map (#2110): the mapping this
+										// activation would persist is this mode's own saved choice, and writing it out
+										// here would publish this view's profile to the other windows.
+										persistModeConfig: false,
 										...(targetTask === null ? { skipCurrentTaskRebuild: true } : {}),
 										onSharedWriteStart: () => {
 											activationStarted = true
@@ -3071,21 +3288,22 @@ export class ClineProvider
 							// The task will continue with the current/default configuration.
 						}
 					} else {
-						// The task will continue with the current/default configuration.
-					}
-				} else {
-					// The task will continue with the current/default configuration.
-				}
-			}
-		} else {
-			// Keep an unmapped mode's default local; another window may already have saved a shared choice.
-			const currentApiConfigNameAfter = this.getGlobalState("currentApiConfigName")
+						// If no saved config for this mode, record this window's current profile as
+						// that mode's choice in the window-local map instead of the shared
+						// modeApiConfigs store: the shared write would publish this view's profile to
+						// every other window (#2110). The recorded profile is still this view's
+						// effective one, so a sibling view holding the shared pin cannot leak its
+						// profile into this one.
+						const currentApiConfigNameAfter = this.getValues().currentApiConfigName
 
 						if (currentApiConfigNameAfter) {
 							const config = listApiConfig.find((c) => c.name === currentApiConfigNameAfter)
 
-				if (config?.id) {
-					this.localModeConfigIds.set(newMode, config.id)
+							if (config?.id) {
+								this.localModeConfigIds.set(newMode, config.id)
+							}
+						}
+					}
 				}
 			}
 		} catch (error) {
@@ -3503,10 +3721,18 @@ export class ClineProvider
 
 			// `allSettled` so the caller's error path never races a write still in flight.
 			const activationResults = await Promise.allSettled([
-				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.updateGlobalState("currentApiConfigName", name),
+				this.updateGlobalState("listApiConfigMeta", listApiConfigMeta),
+				// Route through setValue so the in-memory viewLocalState buffer tracks the
+				// activated profile: a plain global write would leave a stale loaded
+				// currentApiConfigName shadowing the new value in getValues().
+				this.setValue("currentApiConfigName", name),
 				this.setModeConfig(mode, id),
-				this.contextProxy.setProviderSettings(providerSettings),
+				this.contextProxy.setProviderSettings(normalizedSettings),
+				// setProviderSettings writes the shared store directly, bypassing the
+				// view-local mutation path: clear this view's buffered apiConfiguration
+				// overlay (if any) so a stale loaded profile cannot keep shadowing the
+				// new settings in getState().
+				this._saveViewLocalStateFromMutation({ apiConfiguration: undefined }),
 			])
 			const failedActivation = activationResults.find(
 				(result): result is PromiseRejectedResult => result.status === "rejected",
@@ -3585,27 +3811,26 @@ export class ClineProvider
 		const previousSelection = globalSettings.currentApiConfigName
 		const previousSharedSettings = this.contextProxy.getProviderSettings()
 		const previousViewStates = this.getPersistedViewStates({ fresh: true })
-		// The activation path below can write this view's local pin and its durable viewStates
-		// entry (when the shared selection named the deleted profile): snapshot both so a later
-		// failure can restore them, including the absence of a pin.
-		const hadPreviousLocalPin = "currentApiConfigName" in this.viewLocalState
-		const previousLocalPin = this.viewLocalState.currentApiConfigName
-		const hadPreviousOverlay = "apiConfiguration" in this.viewLocalState
-		const previousOverlay = this.viewLocalState.apiConfiguration
-		const previousOwnViewState = previousViewStates[this.viewStateId]
+		// The manager owns a gate of its own - the profile its store selects and the mode ->
+		// profile mapping - and activating the replacement below rewrites both. It lives in the
+		// secrets-backed profiles file behind the manager lock, so none of the context-gate
+		// restores in the catch below can reach it: snapshot it here, before the delete commits,
+		// through the manager’s own read (a copy of the map, not the live object).
+		const previousManagerGate = await this.providerSettingsManager.getSelectionAndModeConfigs()
+		// What the activation below writes into that gate: the replacement’s name, and its id as
+		// the profile list records it (the mode mapping is keyed by id). The restore legs compare
+		// the manager’s current report against these, and only roll back while they still match.
+		const activatedManagerGateName = profileToActivate
+		const activatedManagerGateId = previousEntries.find((entry) => entry.name === profileToActivate)?.id
 
-		// Commit the secret deletion before the compensating writes. If the deletion
-		// fails, nothing else runs: the durable pins still reference the profile that
-		// still exists and the shared list still contains it. Staging the re-point or
-		// the list prune before the deletion would let a failed deleteConfig leave a
-		// shared list missing a profile that is still stored, with the pins already
-		// moved to the replacement.
-		// A not-found rejection means the secret was already gone (e.g. pruned by an
-		// earlier run): branch on the typed ProviderSettingsNotFoundError so the stale
-		// list entry is still pruned as an idempotent success, while any other failure
-		// (e.g. refusing to delete the last remaining configuration) propagates before
-		// the compensating writes run. Matching message text instead would let a
-		// profile whose name contains "not found" swallow an unrelated failure.
+		// Remove the profile from the settings store (context.secrets) so it cannot be
+		// resurrected by a later listApiConfigMeta sync. A not-found rejection means
+		// the secret was already gone (e.g. pruned by an earlier run): branch on the
+		// typed ProviderSettingsNotFoundError so the stale list entry below is still
+		// pruned as an idempotent success, while any other failure (e.g. refusing to
+		// delete the last remaining configuration) propagates. Matching message text
+		// instead would let a profile whose name contains "not found" swallow an
+		// unrelated failure.
 		try {
 			await this.providerSettingsManager.deleteConfig(profileToDelete.name)
 		} catch (error) {
@@ -3618,119 +3843,23 @@ export class ClineProvider
 		}
 
 		try {
-			// Only after the deletion has committed: re-point the durable view pins. A
-			// re-point failure now leaves at most a dangling pin naming a profile whose
-			// entry no longer exists, which the view load tolerates, instead of corrupting
-			// the shared list when the deletion itself failed.
-			await this.repointPersistedViewStates(profileToDelete.name, profileToActivate)
-
-			const viewPinsDeletedProfile =
-				this.viewLocalState.currentApiConfigName === profileToDelete.name ||
-				// No view-local pin: the view follows the shared selection, so it only needs the
-				// replacement activation when that shared selection referenced the deleted profile;
-				// an unrelated deletion must not rebuild this view's task handler.
-				(this.viewLocalState.currentApiConfigName === undefined &&
-					globalSettings.currentApiConfigName === profileToDelete.name)
-
-			// Prune the profile from the shared list after the deletion has committed when
-			// this view keeps an unrelated pin: the activation path below writes the list
-			// itself, because it re-reads the profile entries from the settings store.
-			if (!viewPinsDeletedProfile) {
-				const survivingEntries = this.getProviderProfileEntries().filter(
-					({ name }) => name !== profileToDelete.name,
-				)
-				await this.contextProxy.setValue("listApiConfigMeta", survivingEntries)
-			}
-
-			if (viewPinsDeletedProfile) {
-				// Apply the replacement through the activation path so this view's
-				// viewLocalState.apiConfiguration and the current task's api handler are
-				// refreshed; a name-only update would leave the deleted profile's settings
-				// behind in both.
-				await this.activateProviderProfile({ name: profileToActivate })
-
-				// The return below would otherwise skip the sibling re-pin further down:
-				// the activation's pinned-name refresh only selects siblings pinned to
-				// the replacement, so live views still buffered on the deleted profile
-				// must be re-pointed here as well, with the replacement's settings when
-				// they can be resolved (a name-only re-pin is still better than leaving
-				// the deleted name behind).
-				let replacementSettings: ProviderSettings | undefined
-				try {
-					const { name: _replacementName, ...settings } = await this.providerSettingsManager.getProfile({
-						name: profileToActivate,
-					})
-					replacementSettings = settings as ProviderSettings
-				} catch (error) {
-					this.log(
-						`[deleteProviderProfile] Unable to resolve API profile '${profileToActivate}': ${
-							error instanceof Error ? error.message : String(error)
-						}`,
-					)
-				}
-				await this.rePinViewLocalStateForDeletedProfile(
-					profileToDelete.name,
-					profileToActivate,
-					replacementSettings,
-				)
-				return
-			}
-
-			// This view pins an unrelated profile, which must survive the deletion. The shared
-			// list was already pruned above, after deleteConfig completed (see the prune guarded
-			// by !viewPinsDeletedProfile), so only the replacement wiring remains here:
-			// resolve the surviving profile's settings so the shared provider keys and any other
-			// live view still pinned to the deleted profile can be updated with a matching
-			// configuration.
-
-			let survivingSettings: ProviderSettings | undefined
-			try {
-				const { name: _survivingName, ...settings } = await this.providerSettingsManager.getProfile({
-					name: profileToActivate,
-				})
-				survivingSettings = settings as ProviderSettings
-			} catch (error) {
-				this.log(
-					`[deleteProviderProfile] Unable to resolve API profile '${profileToActivate}': ${
-						error instanceof Error ? error.message : String(error)
-					}`,
-				)
-			}
-
-		// This view pins an unrelated profile, which must survive the deletion: the
-		// shared list was already staged above. If the shared selection itself referenced
-		// the deleted profile, repair that slot through the proxy only — getValues() and
-		// getState() overlay this view's pin, so this view keeps it while sibling views
-		// read the replacement instead of the deleted name.
-		if (globalSettings.currentApiConfigName === profileToDelete.name) {
-			await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
-		}
-
-		if (profileToDelete.name === globalSettings.currentApiConfigName && survivingSettings) {
-			// The deleted profile was the shared current, so the shared provider
-			// keys still carry its settings; replace the shared slot so views
-			// that follow the shared current report the surviving profile's
-			// configuration. This view's buffer keeps its surviving pin.
-			await this.contextProxy.setProviderSettings(survivingSettings)
-		}
-
-		// Re-pin other live views still buffered on the deleted profile: their
-		// buffer and durable viewStates entry would otherwise keep serving the
-		// deleted profile's name and configuration.
-		await this.rePinViewLocalStateForDeletedProfile(profileToDelete.name, profileToActivate, survivingSettings)
-
-		try {
 			// Re-point any persisted view pin that referenced the deleted profile so views
 			// do not rehydrate a missing profile name after a reload.
 			await this.repointPersistedViewStates(profileToDelete.name, profileToActivate)
 
-			const viewPinsDeletedProfile =
-				this.viewLocalState.currentApiConfigName === profileToDelete.name ||
-				// No view-local pin: the view follows the shared selection, so it only needs the
-				// replacement activation when that shared selection referenced the deleted profile;
-				// an unrelated deletion must not rebuild this view's task handler.
-				(this.viewLocalState.currentApiConfigName === undefined &&
-					globalSettings.currentApiConfigName === profileToDelete.name)
+			// Whether this deletion has to re-anchor this view onto the replacement. The second leg
+			// is a view whose own pin names the deleted profile. The first leg is narrower than it
+			// reads: a view with no pin of its own does not resolve to the deleted profile, it
+			// follows the shared selection, and the deletion hands that selection to it through
+			// activation regardless of which profile was removed - the same hand-off the manager
+			// gate and the current task handler depend on. Measured both deletions: with the shared
+			// selection pointing at a survivor, deleting an unrelated profile still activates the
+			// selection for this view and leaves it pinned to it; deleting the profile the selection
+			// names activates the replacement. Either way what the view serves afterwards is the
+			// profile the shared store holds.
+			const viewFollowsDeletedProfile =
+				this.viewLocalState.currentApiConfigName === undefined ||
+				this.viewLocalState.currentApiConfigName === profileToDelete.name
 
 			if (viewFollowsDeletedProfile) {
 				// Apply the replacement through the activation path so this view's
@@ -3796,10 +3925,10 @@ export class ClineProvider
 				)
 			}
 
-			// This view does not pin the deleted profile here (that case returned
-			// above), so only the shared selection can dangle: when the deleted profile
-			// was the globally selected one, the shared slot and the shared provider
-			// settings still carry its configuration.
+			// This view's own pin names a surviving profile at this point: a view pinned
+			// to the deleted profile (or with no pin of its own) took the activation
+			// path above and returned, so only the shared selection can need re-pointing
+			// here, and this view's own overlay can be left alone.
 			const deletedWasGlobal = profileToDelete.name === globalSettings.currentApiConfigName
 
 			// The selection and provider-key writes below move shared state onto the surviving
@@ -3811,16 +3940,24 @@ export class ClineProvider
 			// settings into its overlay first, exactly as activation and upsert do before their
 			// shared writes.
 			if (deletedWasGlobal) {
-				// The shared selection changed, but this view's own pin (if any) still
-				// names a surviving profile: update the shared store only, leaving the
+				// This view is part of its own snapshot here: its pin can name a third surviving
+				// profile and carry no overlay of its own, and the shared writes below would then
+				// serve this view the replacement's settings under its own pin name - exactly the
+				// failure the helper guards for siblings. The helper excludes the calling view by
+				// default because activation and upsert own their own overlay handling; a deletion
+				// moves the shared store under an unrelated pin, so it opts this view in.
+				await this.snapshotSiblingOverlaysBeforeSharedSettingsWrite(profileToActivate, { includeSelf: true })
+
+				// The shared selection changed, but this view's own pin still names a
+				// surviving profile: update the shared store only, leaving the
 				// view-local pin untouched.
 				await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
 			}
 
 			if (deletedWasGlobal && survivingSettings) {
-				// The deleted profile was the globally active one, so the shared
-				// provider keys still carry its settings; replace them so getState()
-				// reports the surviving profile's configuration.
+				// The deleted profile was the globally active one, so the shared provider
+				// keys still carry its settings; replace them so getState() reports the
+				// surviving profile's configuration.
 				await this.contextProxy.setProviderSettings(survivingSettings)
 			}
 
@@ -4104,6 +4241,7 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
+			preserveForeignTask?: boolean
 			/** Rebuild and sticky-write only when this task is still current. */
 			expectedCurrentTaskId?: string
 		},
@@ -4119,6 +4257,11 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
+			preserveForeignTask?: boolean
+			// Fires once the activation has written the activated profile to shared
+			// state, so callers can mark the switch committed at the true point of no
+			// return (a profile lookup failure must stay reconcilable).
+			onSharedWriteStart?: () => void
 			expectedCurrentTaskId?: string
 		},
 		signal?: AbortSignal,
@@ -4187,25 +4330,51 @@ export class ClineProvider
 				listApiConfigMeta = await this.providerSettingsManager.listConfig()
 			}
 
-			await Promise.all([
-				this.contextProxy.setValue("listApiConfigMeta", listApiConfigMeta),
-				// Route through setValue so the in-memory viewLocalState buffer tracks the
-				// activated profile: a plain ContextProxy write would leave a stale loaded
-				// currentApiConfigName shadowing the new value in getValues().
-				this.setValue("currentApiConfigName", name),
-				this.contextProxy.setProviderSettings(providerSettings),
-				// setProviderSettings writes the shared store directly, bypassing the
-				// view-local mutation path: also refresh this view's buffer so a stale
-				// loaded apiConfiguration cannot keep shadowing the new settings in
-				// getState().
-				this._saveViewLocalStateFromMutation({ apiConfiguration: providerSettings }),
-			])
+			try {
+				// Settle every branch instead of awaiting Promise.all: Promise.all rejects on the first
+				// failure while another branch is still in flight, so the caller would release the
+				// mutation queue and run the compensation below while a write that started here could
+				// still land afterwards on top of a later activation's state.
+				const activationWrites = await Promise.allSettled([
+					this.contextProxy.setValue("listApiConfigMeta", listApiConfigMeta),
+					// Route through setValue so the in-memory viewLocalState buffer tracks the
+					// activated profile: a plain ContextProxy write would leave a stale loaded
+					// currentApiConfigName shadowing the new value in getValues().
+					this.setValue("currentApiConfigName", name),
+					this.contextProxy.setProviderSettings(providerSettings),
+					// setProviderSettings writes the shared store directly, bypassing the
+					// view-local mutation path: clear this view's buffered apiConfiguration
+					// overlay (if any) so a stale loaded profile cannot keep shadowing the
+					// new settings in getState().
+					this._saveViewLocalStateFromMutation({ apiConfiguration: undefined }),
+				])
+				const failedWrite = activationWrites.find((result) => result.status === "rejected")
+				if (failedWrite && failedWrite.status === "rejected") {
+					// Every branch has settled: nothing started here is still writing when the
+					// compensation below runs or when the caller's own activation follows.
+					throw failedWrite.reason
+				}
+			} catch (error) {
+				// The manager has already written the activated profile, so the caller keeps the
+				// switch and delivers its pending message now. The task must run the activated
+				// profile's settings: without this rebuild the handler still belongs to the profile
+				// the task started on, and the message goes out on that handler in the new mode. A
+				// launch-time pin repair is the exception - rebuilding here would move a foreign
+				// task's provider and credentials onto the activated profile while its sticky pin
+				// stays elsewhere, which is the failure the guard below prevents on success.
+				if (!foreignTaskFollowed) {
+					this.updateTaskApiHandlerIfNeeded(providerSettings, {
+						forceRebuild: true,
+						expectedCurrentTaskId: options?.expectedCurrentTaskId,
+					})
+				}
+				throw error
+			}
 
-			await this._saveViewLocalStateFromMutation({
-				listApiConfigMeta,
-				currentApiConfigName: name,
-				apiConfiguration: providerSettings,
-			})
+			// Other live views may have buffered this profile's settings earlier;
+			// refresh them so their getState() cannot report the activated profile's
+			// name with stale settings.
+			await this.refreshViewLocalStateForUpdatedProfile(name, providerSettings)
 		}
 
 		const { mode } = await this.getState()
@@ -4214,11 +4383,13 @@ export class ClineProvider
 			await this.setModeConfig(mode, id)
 		}
 
-		// Change the provider for the current task.
+		// Change the provider for the current task. The pin-repair guard
+		// (foreignTaskFollowed) is computed above, before the shared writes, so the failure path
+		// above and this call make the same decision from the same captured state.
 		const expectedCurrentTaskId = options?.expectedCurrentTaskId
 		this.updateTaskApiHandlerIfNeeded(providerSettings, {
 			forceRebuild: true,
-			skipCurrentTaskRebuild,
+			skipCurrentTaskRebuild: skipCurrentTaskRebuild || foreignTaskFollowed,
 			expectedCurrentTaskId,
 		})
 
@@ -4415,52 +4586,6 @@ export class ClineProvider
 						}`,
 					)
 				}
-			}),
-		)
-	}
-
-	/**
-	 * Re-point live views still pinned to a profile that is being renamed onto
-	 * the new name. A rename keeps the profile id, so a view pinned to the old
-	 * name should follow the record instead of falling back to the shared
-	 * selection: without this, the pin dangles at a name that no longer
-	 * resolves and the buffered overlay keeps serving the pre-rename copy.
-	 * Must run before the old name is deleted.
-	 */
-	public async repointViewLocalStateAfterProfileRename(
-		oldName: string,
-		newName: string,
-		renamedSettings: ProviderSettingsWithId | undefined,
-	): Promise<void> {
-		// Closed views keep their pin only in the persisted map: re-point those entries
-		// first so a view that launches after an intervening activation still follows the
-		// renamed profile instead of dangling at the deleted name.
-		await this.repointPersistedViewStates(oldName, newName)
-		const affected = ClineProvider.getAllInstances().filter((instance) => instance.pinnedProfileName === oldName)
-
-		if (affected.length === 0) {
-			return
-		}
-
-		await Promise.all(
-			affected.map(async (instance) => {
-				// Assigning the settings (even undefined) is what replaces or clears the
-				// overlay: the renamed record's current settings are the only correct
-				// overlay for a pin that now names the new profile.
-				await instance._saveViewLocalStateFromMutation({
-					currentApiConfigName: newName,
-					apiConfiguration: renamedSettings,
-				})
-				// A task running under the old name holds its own API handler and sticky
-				// profile name: re-point both, or the conversation keeps sending the
-				// pre-rename configuration under a name that no longer resolves.
-				if (instance.getCurrentTask()?.taskApiConfigName === oldName) {
-					if (renamedSettings) {
-						instance.updateTaskApiHandlerIfNeeded(renamedSettings, { forceRebuild: true })
-					}
-					await instance.persistStickyProviderProfileToCurrentTask(newName)
-				}
-				await instance.postStateToWebview()
 			}),
 		)
 	}
@@ -5521,17 +5646,15 @@ export class ClineProvider
 		// A view-local profile is a complete snapshot, not a patch over the shared store.
 		// Spreading it on top of providerSettings would let a key the profile never defined
 		// leak in from another profile, which ContextProxy.setProviderSettings deliberately
-		// prevents by clearing omitted keys. Use the view's own settings in place. A profile
-		// that never recorded a provider resolves to Anthropic - the same default the stored
-		// profile path applies (upsertProviderProfile) - rather than borrowing the shared
-		// provider, which would run a sibling's provider with this view's own fields.
+		// prevents by clearing omitted keys. Use the view's own settings in place and take
+		// only apiProvider from the shared state when the profile does not carry one.
 		// The overlay is read from the buffer itself: the raw apiConfiguration state key
 		// is a partial patch from shared-store paths, not a view snapshot.
 		const viewApiConfiguration = this.viewLocalState.apiConfiguration
 		const resolvedApiConfiguration = viewApiConfiguration
 			? {
 					...viewApiConfiguration,
-					apiProvider: viewApiConfiguration.apiProvider ?? providerIdentifiers.anthropic,
+					apiProvider: viewApiConfiguration.apiProvider ?? providerSettings.apiProvider,
 				}
 			: providerSettings
 
@@ -5600,21 +5723,21 @@ export class ClineProvider
 			experiments: mergedStateValues.experiments ?? experimentDefault,
 			autoApprovalEnabled: mergedStateValues.autoApprovalEnabled ?? false,
 			customModes,
-			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,
-			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? 200,
-			disabledTools: stateValues.disabledTools,
-			telemetrySetting: stateValues.telemetrySetting || "unset",
-			showRooIgnoredFiles: stateValues.showRooIgnoredFiles ?? false,
-			enableSubfolderRules: stateValues.enableSubfolderRules ?? false,
-			maxImageFileSize: stateValues.maxImageFileSize ?? 5,
-			maxTotalImageSize: stateValues.maxTotalImageSize ?? 20,
-			historyPreviewCollapsed: stateValues.historyPreviewCollapsed ?? false,
-			reasoningBlockCollapsed: stateValues.reasoningBlockCollapsed ?? true,
-			chatFontSize: stateValues.chatFontSize,
-			timeFormat: stateValues.timeFormat ?? "auto",
-			dateFormat: stateValues.dateFormat ?? "auto",
-			showRelativeTimes: stateValues.showRelativeTimes ?? true,
-			enterBehavior: stateValues.enterBehavior ?? "send",
+			maxOpenTabsContext: mergedStateValues.maxOpenTabsContext ?? 20,
+			maxWorkspaceFiles: mergedStateValues.maxWorkspaceFiles ?? 200,
+			disabledTools: mergedStateValues.disabledTools,
+			telemetrySetting: mergedStateValues.telemetrySetting || "unset",
+			showRooIgnoredFiles: mergedStateValues.showRooIgnoredFiles ?? false,
+			enableSubfolderRules: mergedStateValues.enableSubfolderRules ?? false,
+			maxImageFileSize: mergedStateValues.maxImageFileSize ?? 5,
+			maxTotalImageSize: mergedStateValues.maxTotalImageSize ?? 20,
+			historyPreviewCollapsed: mergedStateValues.historyPreviewCollapsed ?? false,
+			reasoningBlockCollapsed: mergedStateValues.reasoningBlockCollapsed ?? true,
+			chatFontSize: mergedStateValues.chatFontSize,
+			timeFormat: mergedStateValues.timeFormat ?? "auto",
+			dateFormat: mergedStateValues.dateFormat ?? "auto",
+			showRelativeTimes: mergedStateValues.showRelativeTimes ?? true,
+			enterBehavior: mergedStateValues.enterBehavior ?? "send",
 			cloudUserInfo,
 			cloudIsAuthenticated,
 			sharingEnabled,
@@ -5644,14 +5767,15 @@ export class ClineProvider
 			},
 			profileThresholds: mergedStateValues.profileThresholds ?? {},
 			lockApiConfigAcrossModes: this.context.workspaceState.get("lockApiConfigAcrossModes", false),
-			includeDiagnosticMessages: stateValues.includeDiagnosticMessages ?? true,
-			maxDiagnosticMessages: stateValues.maxDiagnosticMessages ?? 50,
-			includeTaskHistoryInEnhance: stateValues.includeTaskHistoryInEnhance ?? true,
-			taskTitleGenerationEnabled: stateValues.taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED,
-			taskTitleApiConfigId: stateValues.taskTitleApiConfigId,
-			includeCurrentTime: stateValues.includeCurrentTime ?? true,
-			includeCurrentCost: stateValues.includeCurrentCost ?? true,
-			maxGitStatusFiles: stateValues.maxGitStatusFiles ?? 0,
+			includeDiagnosticMessages: mergedStateValues.includeDiagnosticMessages ?? true,
+			maxDiagnosticMessages: mergedStateValues.maxDiagnosticMessages ?? 50,
+			includeTaskHistoryInEnhance: mergedStateValues.includeTaskHistoryInEnhance ?? true,
+			taskTitleGenerationEnabled:
+				mergedStateValues.taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+			taskTitleApiConfigId: mergedStateValues.taskTitleApiConfigId,
+			includeCurrentTime: mergedStateValues.includeCurrentTime ?? true,
+			includeCurrentCost: mergedStateValues.includeCurrentCost ?? true,
+			maxGitStatusFiles: mergedStateValues.maxGitStatusFiles ?? 0,
 			taskSyncEnabled,
 			imageGenerationProvider: mergedStateValues.imageGenerationProvider,
 			openRouterImageApiKey: mergedStateValues.openRouterImageApiKey,
@@ -5731,9 +5855,6 @@ export class ClineProvider
 	}
 
 	public async setValue<K extends keyof RooCodeSettings>(key: K, value: RooCodeSettings[K]) {
-		// Mirror the setValues guard for the single-key write path: the updateSettings
-		// webview handler routes every key through setValue, so an unknown mode must not
-		// bypass the shared validation and reach persistence via the viewStates write.
 		if (key === "mode" && value !== undefined) {
 			// The generic signature keeps the nominal RooCodeSettings[K] even after K is
 			// narrowed to "mode" (runtime type string | undefined); one assertion to the
@@ -5748,12 +5869,16 @@ export class ClineProvider
 			}
 		}
 
-		// Capture the previous shared value before the ContextProxy write so a failed
-		// durable viewStates write can roll it back: otherwise the shared mode/profile
-		// would remain persisted without this view's pin.
-		const previousValue = this.contextProxy.getValue(key)
+		const writtenSharedValues = { [key]: value } as RooCodeSettings
 
-		await this.contextProxy.setValue(key, value)
+		// A provider-key write replaces the shared store that a sibling view's pin falls back onto,
+		// so pin that sibling's own profile settings into its overlay first - the protection
+		// setValues takes before a multi-key provider write and the activation paths take before
+		// their shared write. This write is not tied to a saved profile, so no pin is exempt from
+		// the snapshot. Unrelated single-key writes do not touch the shared store and skip it.
+		if (PROVIDER_SETTINGS_KEYS.some((providerKey) => providerKey in writtenSharedValues)) {
+			await this.snapshotSiblingOverlaysBeforeSharedSettingsWrite(undefined)
+		}
 
 		// The value the rollback below restores is read after that snapshot awaits, immediately before
 		// this call writes: another view can complete a write to the same key while this one is inside
@@ -5762,10 +5887,54 @@ export class ClineProvider
 		const previousSharedValues = { [key]: this.contextProxy.getValue(key) } as RooCodeSettings
 
 		try {
+			await this.contextProxy.setValue(key, value)
+		} catch (error) {
+			// The shared write is inside the rollback scope too: ContextProxy persists
+			// keys one at a time, so a rejected initial write must not leave a durable
+			// subset behind without the compensating restore below.
+			await this._restoreSharedValuesAfterFailedViewWrite(previousSharedValues, writtenSharedValues)
+			throw error
+		}
+		try {
 			await this._saveViewLocalStateFromMutation({ [key]: value })
 		} catch (error) {
-			await this.contextProxy.setValue(key, previousValue)
+			// The per-view record did not land: restore the prior shared value so the two
+			// persistence layers cannot diverge, then surface the original failure.
+			await this._restoreSharedValuesAfterFailedViewWrite(previousSharedValues, writtenSharedValues)
 			throw error
+		}
+	}
+
+	/**
+	 * Restore shared values captured before a setter wrote them, used when the paired
+	 * per-view persistence failed so the shared store cannot move ahead of the per-view
+	 * record. Only keys that still hold the value this call wrote are replayed: the shared
+	 * store is host-wide, so a sibling view can write the same key while this call awaits,
+	 * and replaying this call's snapshot over the newer value would silently undo the
+	 * sibling's write. A failed rollback is logged; the original failure is what callers
+	 * see.
+	 */
+	private async _restoreSharedValuesAfterFailedViewWrite(
+		previous: RooCodeSettings,
+		written: RooCodeSettings,
+	): Promise<void> {
+		const current = this.contextProxy.getValues()
+		const restore = Object.fromEntries(
+			Object.entries(previous).filter(([key]) =>
+				deepEqual(current[key as keyof RooCodeSettings], written[key as keyof RooCodeSettings]),
+			),
+		) as RooCodeSettings
+
+		if (Object.keys(restore).length === 0) {
+			return
+		}
+
+		try {
+			await this.contextProxy.setValues(restore)
+		} catch (rollbackError) {
+			this.log(
+				`[ClineProvider] Shared-state rollback after failed per-view write failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+			)
 		}
 	}
 
@@ -5777,23 +5946,172 @@ export class ClineProvider
 		return { ...this.contextProxy.getValues(), ...this.viewLocalState }
 	}
 
-	public async setValues(values: RooCodeSettings) {
-		await this.contextProxy.setValues(
-			withoutInvalidDisplaySettings(values, (key) => this.log(`[setValues] Ignored an invalid value for ${key}`)),
+	public async setValues(values: RooCodeSettings, options?: { savedProfileName?: string }) {
+		const sanitizedValues = withoutInvalidDisplaySettings(values, (key) =>
+			this.log(`[setValues] Ignored an invalid value for ${key}`),
 		)
+
+		if (sanitizedValues.mode !== undefined) {
+			// An unknown or non-string mode (e.g. from an API payload) must not be persisted:
+			// a new Task would read it from getState() and persist it into task history.
+			// A payload that carries its own customModes (createTask and setConfiguration
+			// call setValues before registering them) validates against those too, so a
+			// brand-new custom mode in the same payload is not silently dropped.
+			if (
+				typeof sanitizedValues.mode !== "string" ||
+				!getModeBySlug(sanitizedValues.mode, [
+					...(await this.customModesManager.getCustomModes()),
+					...(sanitizedValues.customModes ?? []),
+				])
+			) {
+				this.log(`[ClineProvider#setValues] Ignoring invalid mode "${String(sanitizedValues.mode)}"`)
+				delete sanitizedValues.mode
+			}
+		}
+
+		// A flat provider write replaces the shared store: a sibling pinned to a
+		// profile whose settings are not part of this payload would serve the
+		// caller's provider, model, or credentials on its next task, so pin its
+		// overlay before the shared write (the protection the activation paths
+		// take). When the caller saves a profile with this payload, siblings
+		// pinned to that profile must not be pinned to the pre-save snapshot:
+		// the write carries their profile's new settings, and their overlays are
+		// refreshed from the payload after the write instead.
+		const touchesProviderKeys = PROVIDER_SETTINGS_KEYS.some((key) => key in sanitizedValues)
+		if (touchesProviderKeys) {
+			await this.snapshotSiblingOverlaysBeforeSharedSettingsWrite(options?.savedProfileName)
+		}
+
+		const previousSharedValues = Object.fromEntries(
+			Object.keys(sanitizedValues).map((key) => [key, this.contextProxy.getValue(key as keyof RooCodeSettings)]),
+		) as RooCodeSettings
+		try {
+			await this.contextProxy.setValues(sanitizedValues)
+		} catch (error) {
+			// Same scope rule as setValue: a multi-key write that fails partway has
+			// already persisted a durable subset, so the restore must cover the
+			// initial shared write, not only the per-view persistence below.
+			await this._restoreSharedValuesAfterFailedViewWrite(previousSharedValues, sanitizedValues)
+			throw error
+		}
+		try {
+			await this._saveViewLocalStateFromMutation(sanitizedValues)
+		} catch (error) {
+			// The per-view record did not land: restore the prior shared values so the two
+			// persistence layers cannot diverge, then surface the original failure.
+			await this._restoreSharedValuesAfterFailedViewWrite(previousSharedValues, sanitizedValues)
+			throw error
+		}
+
+		if (touchesProviderKeys && options?.savedProfileName !== undefined) {
+			// Siblings pinned to the profile this payload saves: the shared store now
+			// carries the saved settings; refresh their overlays so they serve the
+			// fresh copy instead of a pre-save snapshot.
+			const savedSettings = Object.fromEntries(
+				PROVIDER_SETTINGS_KEYS.map((key) => [key, sanitizedValues[key]]).filter(
+					([, value]) => value !== undefined,
+				),
+			) as ProviderSettings
+			await this.refreshViewLocalStateForUpdatedProfile(options.savedProfileName, savedSettings)
+		}
+	}
+
+	/**
+	 * Persists the view-local subset of a ContextProxy mutation, then updates the in-memory
+	 * viewLocalState buffer. Persistence is awaited first so a failed durable write cannot
+	 * leave the local cache ahead of the persisted state.
+	 */
+	private async _saveViewLocalStateFromMutation(
+		values: Partial<RooCodeSettings> & Partial<ExtensionState>,
+	): Promise<void> {
+		await this._persistViewLocalStateFromMutation(values)
+		this._updateViewLocalStateFromMutation(values)
+	}
+
+	/**
+	 * Update or invalidate viewLocalState when ContextProxy is mutated via setValues, setValue,
+	 * profile upsert/activation/deletion, or resetState. This ensures the local cache stays in
+	 * sync with global state changes that would otherwise be invisible behind mergedStateValues.
+	 */
+	private _updateViewLocalStateFromMutation(values: Partial<RooCodeSettings> & Partial<ExtensionState>): void {
+		if ("mode" in values) {
+			this.viewLocalStateMutatedFields.add("mode")
+			const val = values.mode
+			if (val === undefined || val === null) {
+				delete this.viewLocalState.mode
+			} else {
+				this.viewLocalState.mode = val
+			}
+		}
+
+		if ("currentApiConfigName" in values) {
+			this.viewLocalStateMutatedFields.add("currentApiConfigName")
+			const val = values.currentApiConfigName
+			if (val === undefined || val === null) {
+				delete this.viewLocalState.currentApiConfigName
+			} else {
+				this.viewLocalState.currentApiConfigName = val
+			}
+		}
+
+		if ("apiConfiguration" in values) {
+			this.viewLocalStateMutatedFields.add("apiConfiguration")
+			const val = values.apiConfiguration
+			if (val === undefined || val === null) {
+				delete this.viewLocalState.apiConfiguration
+			} else {
+				this.viewLocalState.apiConfiguration = val
+			}
+		}
+
+		// Flat provider-settings keys (PROVIDER_SETTINGS_KEYS) are shared settings:
+		// they are written through the ContextProxy above and must NOT be merged
+		// into viewLocalState.apiConfiguration, which would turn them into a
+		// per-view override masking later shared updates from other views. If the
+		// mutation carries such a key, drop this view's overlay instead so it cannot
+		// mask the just-written shared values in getState() (the overlay, seeded by
+		// a persisted pin or a sibling refresh, is older than this shared write).
+		if (PROVIDER_SETTINGS_KEYS.some((key) => key in values)) {
+			delete this.viewLocalState.apiConfiguration
+		}
+	}
+
+	/**
+	 * Writes the durably persisted subset of a mutation (mode and currentApiConfigName)
+	 * into the registered viewStates map for this view.
+	 */
+	private async _persistViewLocalStateFromMutation(
+		values: Partial<RooCodeSettings> & Partial<ExtensionState>,
+	): Promise<void> {
+		const persistedValues: Partial<PersistedViewState> = {}
+
+		if ("mode" in values) {
+			persistedValues.mode = values.mode as PersistedViewState["mode"]
+		}
+
+		if ("currentApiConfigName" in values) {
+			persistedValues.currentApiConfigName = values.currentApiConfigName
+		}
+
+		if ("mode" in persistedValues || "currentApiConfigName" in persistedValues) {
+			await this.savePersistedViewState(persistedValues)
+		}
+	}
+
+	/**
+	 * Clear view-local state cache so that getState() falls back to ContextProxy defaults.
+	 */
+	private _clearViewLocalState(): void {
+		// A clear is not a field mutation, so the loadViewState field tracking cannot see
+		// it: bump the generation the load captured instead (see the field comment).
+		this.viewStateLoadGeneration += 1
+		this.viewLocalState = {}
 	}
 
 	/**
 	 * Broadcast a reset/import invalidation to all live ClineProvider instances, clearing
 	 * both in-memory view-local caches and durable per-view selections so stale view state
 	 * cannot mask imported/reset shared state after reload.
-	 *
-	 * The durable clear runs on the serialized viewStates write queue so it is ordered
-	 * against every in-flight savePersistedViewState: a queued save that ran after a
-	 * direct clear would re-read the emptied map and re-create its captured per-view pin,
-	 * leaving a stale selection that rehydrates after a reload. The in-memory buffer is
-	 * cleared only after the queued clear has run, because a save enqueued before it
-	 * writes its captured value back into the buffer when its durable write completes.
 	 */
 	async broadcastResetToAllInstances(): Promise<void> {
 		const allInstances = ClineProvider.getAllInstances()
@@ -5845,15 +6163,9 @@ export class ClineProvider
 				}
 			}
 		}
-		// Flat provider-settings keys (PROVIDER_SETTINGS_KEYS) are shared settings:
-		// they are written through the ContextProxy above and must NOT be merged
-		// into viewLocalState.apiConfiguration, which would turn them into a
-		// per-view override masking later shared updates from other views. If the
-		// mutation carries such a key, drop this view's overlay instead so it cannot
-		// mask the just-written shared values in getState() (the overlay, seeded by
-		// a persisted pin or a sibling refresh, is older than this shared write).
-		if (PROVIDER_SETTINGS_KEYS.some((key) => key in values)) {
-			delete this.viewLocalState.apiConfiguration
+
+		if (durableClearError) {
+			throw durableClearError
 		}
 	}
 
@@ -6433,9 +6745,14 @@ export class ClineProvider
 			// per-view record while the payload's custom modes are still unregistered.
 			// The pin is read defensively because createTask is also driven through
 			// structural provider doubles that carry no view-local buffer.
+			const previousMode = this.contextProxy.getValue("mode")
+			// Whether the payload carried a mode of its own, and that value: the rollback
+			// below owns the mode layers only for a payload that wrote them, and only while
+			// they still hold this call's value. The pin is read defensively because
+			// createTask is also driven through structural provider doubles that carry no
+			// view-local buffer.
 			const modeWasProvided = Object.prototype.hasOwnProperty.call(configuration, "mode")
 			const requestedMode = configuration.mode
-			const previousMode = this.contextProxy.getValue("mode")
 			const previousViewMode = this.viewLocalState?.mode
 			await this.setValues(configuration)
 
@@ -6482,9 +6799,10 @@ export class ClineProvider
 					// logged on failure, never swallowed; the original failure is what
 					// callers see.
 					try {
-						// Restore each layer only while it still holds the value this call wrote:
-						// updateCustomMode awaits queued file I/O, so another view may have
-						// moved a layer in the meantime, and that newer value must survive.
+						// Restore each layer only while it still holds the value this call wrote,
+						// and only for a mode this payload actually carried: updateCustomMode awaits
+						// queued file I/O, so another view may have moved the layer in the meantime,
+						// and a payload that omitted mode never wrote one to roll back.
 						if (modeWasProvided && this.contextProxy.getValue("mode") === requestedMode) {
 							await this.contextProxy.setValue("mode", previousMode)
 						}
