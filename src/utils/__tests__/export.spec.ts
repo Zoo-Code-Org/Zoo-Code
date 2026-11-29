@@ -1,5 +1,6 @@
 // npx vitest utils/__tests__/export.spec.ts
 
+import * as os from "os"
 import * as path from "path"
 
 import { constants } from "fs/promises"
@@ -116,6 +117,52 @@ describe("resolveDefaultSaveUri", () => {
 		const resolved = await resolveWith(REMEMBERED, { useWorkspace: false, fallbackDir: FALLBACK })
 
 		expect(resolved).toBe(path.join(FALLBACK, "zoo-code-settings.json"))
+	})
+
+	// The cases above drive the resolver through the mocked fs, which pins the arguments it
+	// passes. These three drive it through a real temporary directory: the answer comes from
+	// the file system, so a check that quietly stopped asking the right question of the file
+	// system fails here rather than matching a double that agrees with it.
+	describe("against a real temporary directory", () => {
+		let realFs: typeof import("fs/promises")
+		let tmpDir = ""
+
+		beforeEach(async () => {
+			realFs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			mocks.stat.mockImplementation((dirPath: string) => realFs.stat(dirPath))
+			mocks.access.mockImplementation((dirPath: string, mode: number) => realFs.access(dirPath, mode))
+			tmpDir = await realFs.mkdtemp(path.join(os.tmpdir(), "zoo-export-path-"))
+		})
+
+		afterEach(async () => {
+			await realFs.rm(tmpDir, { recursive: true, force: true })
+		})
+
+		it("keeps a remembered directory the file system accepts", async () => {
+			const remembered = path.join(tmpDir, "zoo-code-settings.json")
+
+			const resolved = await resolveWith(remembered, { useWorkspace: false })
+
+			expect(resolved).toBe(remembered)
+		})
+
+		it("falls back when the remembered directory is missing on the file system", async () => {
+			const remembered = path.join(tmpDir, "gone", "zoo-code-settings.json")
+
+			const resolved = await resolveWith(remembered, { useWorkspace: false, fallbackDir: FALLBACK })
+
+			expect(resolved).toBe(path.join(FALLBACK, "zoo-code-settings.json"))
+		})
+
+		it("falls back when the remembered directory path is a real file", async () => {
+			const asFile = path.join(tmpDir, "not-a-directory")
+			await realFs.writeFile(asFile, "not a directory\n", "utf8")
+			const remembered = path.join(asFile, "zoo-code-settings.json")
+
+			const resolved = await resolveWith(remembered, { useWorkspace: false, fallbackDir: FALLBACK })
+
+			expect(resolved).toBe(path.join(FALLBACK, "zoo-code-settings.json"))
+		})
 	})
 
 	it("falls back when the remembered directory is read-only", async () => {
