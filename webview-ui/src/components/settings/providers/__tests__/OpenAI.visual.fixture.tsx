@@ -16,7 +16,7 @@ const translation = createFixtureTranslation({
 	"settings:providers.openAiNativeDeploymentNameDescription":
 		"Sent as the model in API requests instead of the selected model. Use it when your endpoint addresses models by deployment name, such as Azure AI Foundry. Capabilities and pricing still come from the selected model.",
 	"settings:providers.openAiApiKey": "OpenAI API Key",
-	"settings:providers.apiKeyStorageNotice": "API keys are stored securely in VS Code's Secret Storage",
+	"settings:providers.apiKeyStorageNotice": "API keys are stored securely in VSCode's Secret Storage",
 	"settings:placeholders.apiKey": "Enter API Key...",
 })
 

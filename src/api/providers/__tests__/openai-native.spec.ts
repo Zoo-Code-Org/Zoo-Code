@@ -215,21 +215,26 @@ describe("OpenAiNativeHandler", () => {
 		})
 
 		it.each([
-			["unset", undefined],
-			["an empty string", ""],
-			["whitespace only", "   "],
-		])("keeps the catalog model id when the deployment name is %s", async (_description, override) => {
-			mockResponsesCreate.mockResolvedValue(asyncStreamFrom([]))
+			[undefined, "gpt-5.6-sol"],
+			["", "gpt-5.6-sol"],
+			["   ", "gpt-5.6-sol"],
+			["  dep  ", "dep"],
+		])("normalizes deployment name %j on both request paths", async (override, expected) => {
 			handler = new OpenAiNativeHandler({
 				...mockOptions,
 				apiModelId: "gpt-5.6-sol",
 				openAiNativeDeploymentName: override,
 			})
-
+			mockResponsesCreate.mockResolvedValue(asyncStreamFrom([]))
 			await collectStream(handler.createMessage(systemPrompt, messages))
-
-			expect(mockResponsesCreate).toHaveBeenCalledWith(
-				expectRequestObjectContaining({ model: "gpt-5.6-sol" }),
+			expect(mockResponsesCreate).toHaveBeenLastCalledWith(
+				expectRequestObjectContaining({ model: expected }),
+				expect.any(Object),
+			)
+			mockResponsesCreate.mockResolvedValue({ output: [] })
+			await handler.completePrompt("Say hi")
+			expect(mockResponsesCreate).toHaveBeenLastCalledWith(
+				expectRequestObjectContaining({ model: expected }),
 				expect.any(Object),
 			)
 		})

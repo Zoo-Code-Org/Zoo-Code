@@ -28,16 +28,24 @@ vi.mock("vscrui", () => ({
 }))
 
 vi.mock("@src/components/ui", () => ({
-	Select: ({ children, value, onValueChange }: any) => (
+	Select: ({
+		children,
+		value,
+		onValueChange,
+	}: React.PropsWithChildren<{ value: string; onValueChange: (value: string) => void }>) => (
 		<select aria-label="Service tier" value={value} onChange={(event) => onValueChange(event.target.value)}>
 			{children}
 		</select>
 	),
-	SelectContent: ({ children }: any) => <>{children}</>,
-	SelectItem: ({ children, value }: any) => <option value={value}>{children}</option>,
+	SelectContent: ({ children }: React.PropsWithChildren) => <>{children}</>,
+	SelectItem: ({ children, value }: React.PropsWithChildren<{ value: string }>) => (
+		<option value={value}>{children}</option>
+	),
 	SelectTrigger: () => null,
 	SelectValue: () => null,
-	StandardTooltip: ({ children, content }: any) => <span title={content}>{children}</span>,
+	StandardTooltip: ({ children, content }: React.PropsWithChildren<{ content: string }>) => (
+		<span title={content}>{children}</span>
+	),
 }))
 
 const baseModelInfo: ModelInfo = {
@@ -112,10 +120,11 @@ describe("OpenAI custom deployment name", () => {
 	}
 
 	it("keeps the input hidden until the checkbox is checked", () => {
+		const setApiConfigurationField = vi.fn()
 		render(
 			<OpenAI
 				apiConfiguration={baseConfiguration}
-				setApiConfigurationField={vi.fn()}
+				setApiConfigurationField={setApiConfigurationField}
 				selectedModelInfo={baseModelInfo}
 			/>,
 		)
@@ -124,6 +133,7 @@ describe("OpenAI custom deployment name", () => {
 
 		fireEvent.click(screen.getByRole("checkbox", { name: "settings:providers.useCustomDeploymentName" }))
 
+		expect(setApiConfigurationField).not.toHaveBeenCalled()
 		expect(screen.getByTestId("openai-native-deployment-name-input")).toBeInTheDocument()
 		expect(screen.getByText("settings:providers.openAiNativeDeploymentNameDescription")).toBeInTheDocument()
 	})
@@ -147,10 +157,11 @@ describe("OpenAI custom deployment name", () => {
 
 		fireEvent.click(screen.getByRole("checkbox", { name: "settings:providers.useCustomDeploymentName" }))
 		expect(setApiConfigurationField).toHaveBeenLastCalledWith("openAiNativeDeploymentName", "")
+		expect(screen.queryByTestId("openai-native-deployment-name-input")).not.toBeInTheDocument()
 	})
 })
 
-// Spec: docs/architecture/tla/OpenAiDeploymentNameUi.tla (SavedNameVisible, NoStaleChecked).
+// Spec: docs/architecture/tla/OpenAiDeploymentNameUi.tla (SavedNameVisible, SwitchSyncs).
 describe.each([
 	{
 		field: "openAiNativeDeploymentName",
@@ -194,6 +205,14 @@ describe.each([
 		expect(checkbox()).not.toBeChecked()
 	})
 
+	it("returns to unchecked after empty, saved, empty external values", () => {
+		const view = render(ui(empty))
+		view.rerender(ui(saved))
+		expect(checkbox()).toBeChecked()
+		view.rerender(ui(empty))
+		expect(checkbox()).not.toBeChecked()
+	})
+
 	it("keeps a box the user checked when the same empty value renders again", () => {
 		const view = render(ui(empty))
 		fireEvent.click(checkbox())
@@ -220,6 +239,7 @@ describe.each([
 		fireEvent.click(checkbox())
 
 		fireEvent.input(input(), { target: { value: "typed" } })
+		expect(input()).toHaveValue("typed")
 		fireEvent.input(input(), { target: { value: "" } })
 
 		expect(checkbox()).toBeChecked()
