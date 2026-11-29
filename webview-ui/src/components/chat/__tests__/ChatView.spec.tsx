@@ -98,7 +98,15 @@ const mockTaskHeaderState = vi.hoisted(() => ({
 }))
 
 vi.mock("../TaskHeader", () => ({
-	default: function MockTaskHeader({ task, aggregatedCost }: { task: ClineMessage; aggregatedCost?: number }) {
+	default: function MockTaskHeader({
+		task,
+		aggregatedCost,
+		handleCondenseContext,
+	}: {
+		task: ClineMessage
+		aggregatedCost?: number
+		handleCondenseContext?: (taskId: string) => void
+	}) {
 		mockTaskHeaderState.renders.push({ taskId: task.text, aggregatedCost })
 
 		return (
@@ -106,8 +114,9 @@ vi.mock("../TaskHeader", () => ({
 				data-aggregated-cost={aggregatedCost ?? ""}
 				data-task-id={task.text}
 				data-task-ts={task.ts}
-				data-testid="task-header"
-			/>
+				data-testid="task-header">
+				<button data-testid="mock-condense" onClick={() => handleCondenseContext?.("test-task-id")} />
+			</div>
 		)
 	},
 }))
@@ -222,8 +231,8 @@ vi.mock("../common/TelemetryBanner", () => ({
 }))
 
 // Mock i18n
-vi.mock("react-i18next", () => ({
-	useTranslation: () => ({
+vi.mock("@src/i18n/TranslationContext", () => ({
+	useAppTranslation: () => ({
 		t: (key: string, options?: any) => {
 			if (key === "chat:versionIndicator.ariaLabel" && options?.version) {
 				return `Version ${options.version}`
@@ -231,10 +240,9 @@ vi.mock("react-i18next", () => ({
 			return key
 		},
 	}),
-	initReactI18next: {
-		type: "3rdParty",
-		init: () => {},
-	},
+}))
+
+vi.mock("react-i18next", () => ({
 	Trans: ({ i18nKey, children }: { i18nKey: string; children?: React.ReactNode }) => {
 		return <>{children || i18nKey}</>
 	},
@@ -1243,6 +1251,7 @@ describe("ChatView - Message Queueing Tests", () => {
 				type: "queueMessage",
 				text: "follow-up question during spinner",
 				images: [],
+				segments: [{ text: "follow-up question during spinner", source: "user" }],
 			})
 		})
 
@@ -1314,6 +1323,7 @@ describe("ChatView - Message Queueing Tests", () => {
 				askResponse: "messageResponse",
 				text: "follow-up after completion",
 				images: [],
+				segments: [{ text: "follow-up after completion", source: "user" }],
 			})
 		})
 
@@ -1373,6 +1383,7 @@ describe("ChatView - Message Queueing Tests", () => {
 				type: "queueMessage",
 				text: "message during queue drain",
 				images: [],
+				segments: [{ text: "message during queue drain", source: "user" }],
 			})
 		})
 
@@ -1436,6 +1447,7 @@ describe("ChatView - Message Queueing Tests", () => {
 				type: "queueMessage",
 				text: "message during command execution",
 				images: [],
+				segments: [{ text: "message during command execution", source: "user" }],
 			})
 		})
 
@@ -1556,6 +1568,52 @@ describe("ChatView - Follow-up Suggestions", () => {
 			askResponse: "messageResponse",
 			text: "Use code mode",
 			images: [],
+			segments: [{ text: "Use code mode", source: "generated" }],
+		})
+	})
+
+	it("keeps a shift-clicked suggestion generated and the typed draft user text", async () => {
+		const { getByRole, getByTestId } = renderChatView()
+
+		mockPostMessage({
+			mode: "ask",
+			customModes: [],
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 1000, text: "Initial task" },
+				{
+					type: "ask",
+					ask: "followup",
+					ts: Date.now(),
+					text: JSON.stringify({ question: "Next?", suggest: [{ answer: "Use @/secret" }] }),
+					partial: false,
+				},
+			],
+		})
+
+		const suggestion = await waitFor(() => getByRole("button", { name: "Use @/secret" }))
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "mine" } })
+		})
+		vscodePostMessageMock.cleanup()
+
+		await act(async () => {
+			fireEvent.click(suggestion, { shiftKey: true })
+		})
+		await act(async () => {
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					segments: [
+						{ text: "mine", source: "user" },
+						{ text: " \nUse @/secret", source: "generated" },
+					],
+				}),
+			)
 		})
 	})
 
@@ -1596,6 +1654,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				askResponse: "messageResponse",
 				text: "Use invalid mode",
 				images: [],
+				segments: [{ text: "Use invalid mode", source: "generated" }],
 			})
 		})
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
@@ -1656,6 +1715,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				askResponse: "messageResponse",
 				text: "Valid answer",
 				images: [],
+				segments: [{ text: "Valid answer", source: "generated" }],
 			})
 		})
 	})
@@ -1759,14 +1819,15 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 		vi.clearAllMocks()
 	})
 
-	it("should add a condensing message to groupedMessages when isCondensing is true", async () => {
-		// This test verifies that when the condenseTaskContextStarted message is received,
-		// the isCondensing state is set to true and a synthetic condensing message is added
-		// to the grouped messages list
+	it.each([
+		["test-task-id", true],
+		["other-task-id", false],
+	])("shows condensation progress only for the current task: %s", async (messageTaskId, expectedProgress) => {
 		const { getByTestId, container } = renderChatView()
 
 		// First hydrate state with an active task
 		mockPostMessage({
+			currentTaskId: "test-task-id",
 			clineMessages: [
 				{
 					type: "say",
@@ -1799,7 +1860,7 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 			const event = new MessageEvent("message", {
 				data: {
 					type: "condenseTaskContextStarted",
-					text: "test-task-id",
+					text: messageTaskId,
 				},
 			})
 			window.dispatchEvent(event)
@@ -1817,9 +1878,38 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 					const text = row.textContent || ""
 					return text.includes('"say":"condense_context"') && text.includes('"partial":true')
 				})
-				expect(condensingRow).toBeTruthy()
+				expect(Boolean(condensingRow)).toBe(expectedProgress)
 			},
 			{ timeout: 2000 },
 		)
+	})
+
+	it("keeps the manual wait until the matching response arrives", async () => {
+		const { getByTestId } = renderChatView()
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [{ type: "say", say: "task", ts: Date.now() - 2000, text: "Initial task" }],
+		})
+		await waitFor(() => expect(getByTestId("task-header")).toBeInTheDocument())
+		const input = () => getByTestId("chat-textarea").querySelector("input")!
+		const respond = async (taskId: string) =>
+			act(async () => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "condenseTaskContextResponse", text: taskId } }),
+				)
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			})
+
+		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
+		fireEvent.click(getByTestId("mock-condense"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "condenseTaskContextRequest", text: "test-task-id" })
+		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("true"))
+
+		await respond("other-task-id")
+		expect(input().getAttribute("data-sending-disabled")).toBe("true")
+
+		await respond("test-task-id")
+		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
 	})
 })
