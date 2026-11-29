@@ -3108,7 +3108,37 @@ export class ClineProvider
 		// captured above would also rewrite unrelated keys (including viewStates,
 		// which ClineProvider mutates directly in storage for concurrent views)
 		// with this view's stale cached copy.
-		await this.contextProxy.setValue("listApiConfigMeta", entries)
+		let listWriteFailure: unknown
+		try {
+			await this.contextProxy.setValue("listApiConfigMeta", entries)
+		} catch (error) {
+			listWriteFailure = error
+		}
+
+		// The deletion above has committed in the settings store, so a failed list write
+		// must not skip the selection repair and the state post below. Re-read the
+		// profile list from the store that performed the deletion - the Memento may
+		// retain the attempted list after a rejected write, so neither the filtered
+		// cache nor a later read back from storage is a trustworthy retry source - and
+		// persist it. If that repair fails too, keep going: the final error below
+		// reports that the profile was deleted and names the unfinished list repair.
+		if (listWriteFailure) {
+			this.log(
+				`[deleteProviderProfile] Failed to write the profile list after deleting '${profileToDelete.name}': ${
+					listWriteFailure instanceof Error ? listWriteFailure.message : String(listWriteFailure)
+				}; reconciling from the profile store`,
+			)
+			const reconciled = await this.providerSettingsManager.listConfig()
+			try {
+				await this.contextProxy.setValue("listApiConfigMeta", reconciled)
+				// The repair persisted the store's list: the first failure is repaired.
+				listWriteFailure = undefined
+			} catch (repairError) {
+				// The first attempt is carried as the cause of the reported failure.
+				void listWriteFailure
+				listWriteFailure = repairError
+			}
+		}
 
 		// Resolve the surviving profile's settings so this view and any other
 		// live view still pinned to the deleted profile can be re-pinned with
@@ -3243,6 +3273,15 @@ export class ClineProvider
 		}
 
 		await this.postStateToWebview()
+		if (listWriteFailure) {
+			// The deletion is committed and the state above reflects the survivor, but the
+			// durable profile list still names the deleted profile: tell the caller which
+			// repair did not finish instead of throwing the raw write error.
+			throw new Error(
+				`Profile '${profileToDelete.name}' was deleted but the profile list was not updated after both write attempts.`,
+				{ cause: listWriteFailure },
+			)
+		}
 		if (managerNameUpdateFailure) {
 			throw managerNameUpdateFailure
 		}
