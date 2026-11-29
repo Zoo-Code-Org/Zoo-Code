@@ -3279,64 +3279,74 @@ export class ClineProvider
 	 * strand the others. The caller rethrows the original failure.
 	 */
 	private async _restoreProfileActivationState(snapshot: ProfileActivationSnapshot): Promise<void> {
-		try {
-			await this.updateGlobalState("listApiConfigMeta", snapshot.listApiConfigMeta)
-		} catch (error) {
-			this.log(
-				`[ClineProvider] profile-activation rollback failed for the profile list: ${error instanceof Error ? error.message : String(error)}`,
-			)
-		}
-		try {
-			// Restore the shared selection through the ContextProxy directly:
-			// this.setValue would also write the shared value into this view's pin
-			// and its durable viewStates entry, replacing the view's own selection
-			// with another view's choice.
-			// Only while doing so cannot leave the selection naming less of a stored profile than the
-			// selection it replaces. A rename commits before it activates: it deletes the record this
-			// snapshot names, and when the activation it runs is abandoned to its own timeout that
-			// rollback lands after the rename handler has already given up compensating anything. Writing
-			// the captured name back there leaves the shared selection naming a profile no record
-			// resolves, while the name the activation wrote is the stored one - every view the rename
-			// re-pointed then disagrees with the selection, and the selection can point at nothing.
-			// Where the name being displaced resolves to nothing either, restoring is not a downgrade and
-			// it stays the behaviour; where the store cannot answer at all, the previous behaviour stands.
-			let restoresCapturedSelection = true
-			if (snapshot.currentApiConfigName !== undefined) {
-				try {
-					if (!(await this.providerSettingsManager.hasConfig(snapshot.currentApiConfigName))) {
-						const displacedSelection = this.contextProxy.getValue("currentApiConfigName")
-						restoresCapturedSelection =
-							displacedSelection === undefined ||
-							!(await this.providerSettingsManager.hasConfig(displacedSelection))
-						if (!restoresCapturedSelection) {
-							this.log(
-								`[ClineProvider] profile-activation rollback left the shared selection on '${displacedSelection}': '${snapshot.currentApiConfigName}' is no longer a stored profile`,
-							)
-						}
+		// The profile list and the shared settings belong to the selection, so the decision about which
+		// selection survives runs before them and gates them: three restores that are each decided on
+		// their own is what pairs a surviving name with the list and the settings of a profile a rename
+		// deleted (finding 4730249631). Where the selection is not restored, none of the three moves, even
+		// though the activation failed: the selection, the profile list and the shared settings that pair
+		// with the selection that stays are what the caller is left with, and the mode binding that
+		// failed is the only write this compensation gives back in that ending. The view-local pin, the
+		// durable view map and the manager store selection are still compensated - below, and by the
+		// caller - so in that ending the manager selection can return to a profile this shared selection
+		// no longer names, which is this rollback known limit rather than something new here.
+		// Restoring the captured selection happens only while doing so cannot leave the selection
+		// naming less of a stored profile than the selection it replaces. A rename commits before it
+		// activates: it deletes the record this
+		// snapshot names, and when the activation it runs is abandoned to its own timeout that
+		// rollback lands after the rename handler has already given up compensating anything. Writing
+		// the captured name back there leaves the shared selection naming a profile no record
+		// resolves, while the name the activation wrote is the stored one - every view the rename
+		// re-pointed then disagrees with the selection, and the selection can point at nothing.
+		// Where the name being displaced resolves to nothing either, restoring is not a downgrade and
+		// it stays the behaviour; where the store cannot answer at all, the previous behaviour stands.
+		let restoresCapturedSelection = true
+		if (snapshot.currentApiConfigName !== undefined) {
+			try {
+				if (!(await this.providerSettingsManager.hasConfig(snapshot.currentApiConfigName))) {
+					const displacedSelection = this.contextProxy.getValue("currentApiConfigName")
+					restoresCapturedSelection =
+						displacedSelection === undefined ||
+						!(await this.providerSettingsManager.hasConfig(displacedSelection))
+					if (!restoresCapturedSelection) {
+						this.log(
+							`[ClineProvider] profile-activation rollback left the shared selection on '${displacedSelection}': '${snapshot.currentApiConfigName}' is no longer a stored profile`,
+						)
 					}
-				} catch (error) {
-					// An unreadable store says nothing about either name, so this keeps the previous
-					// behaviour and restores what the activation captured.
-					this.log(
-						`[ClineProvider] profile-activation rollback cannot check whether '${snapshot.currentApiConfigName}' is still stored; restoring it: ${error instanceof Error ? error.message : String(error)}`,
-					)
-					restoresCapturedSelection = true
 				}
+			} catch (error) {
+				// An unreadable store says nothing about either name, so this keeps the previous
+				// behaviour and restores what the activation captured.
+				this.log(
+					`[ClineProvider] profile-activation rollback cannot check whether '${snapshot.currentApiConfigName}' is still stored; restoring it: ${error instanceof Error ? error.message : String(error)}`,
+				)
+				restoresCapturedSelection = true
 			}
-			if (restoresCapturedSelection) {
-				await this.contextProxy.setValue("currentApiConfigName", snapshot.currentApiConfigName)
-			}
-		} catch (error) {
-			this.log(
-				`[ClineProvider] profile-activation rollback failed for the current profile selection: ${error instanceof Error ? error.message : String(error)}`,
-			)
 		}
-		try {
-			await this.contextProxy.setProviderSettings(snapshot.providerSettings)
-		} catch (error) {
-			this.log(
-				`[ClineProvider] profile-activation rollback failed for the shared provider settings: ${error instanceof Error ? error.message : String(error)}`,
-			)
+		if (restoresCapturedSelection) {
+			try {
+				await this.updateGlobalState("listApiConfigMeta", snapshot.listApiConfigMeta)
+			} catch (error) {
+				this.log(
+					`[ClineProvider] profile-activation rollback failed for the profile list: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+			// The write goes through the ContextProxy rather than setValue: setValue would also write the
+			// shared value into this view's pin and its durable viewStates entry, replacing this view's
+			// own selection with another view's choice.
+			try {
+				await this.contextProxy.setValue("currentApiConfigName", snapshot.currentApiConfigName)
+			} catch (error) {
+				this.log(
+					`[ClineProvider] profile-activation rollback failed for the current profile selection: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+			try {
+				await this.contextProxy.setProviderSettings(snapshot.providerSettings)
+			} catch (error) {
+				this.log(
+					`[ClineProvider] profile-activation rollback failed for the shared provider settings: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
 		}
 		try {
 			// Restore this view's own pin and overlay together: an absent pin stays
