@@ -1874,17 +1874,26 @@ describe("resolveLockKey when the parent directory does not exist yet", () => {
 // The two re-checks of a caller-supplied staging name sit between a name that passed
 // validation and an inode nobody authorized: the permission pass and the commit each act on
 // whatever that name denotes at their own moment. These rows isolate one clause of the
-// discriminator at a time - link-ness, file type, dev, ino - so every field of the recorded
+// discriminator at a time - link-ness, file type, dev, ino, size, mtime - so every field of the recorded
 // identity has to earn the refusal on its own rather than ride along behind a field that
 // differs anyway, and they name the stage in the message because an operator triaging a
 // refused publish needs to know which look failed, not merely that one did. The vanished-name
 // rows drive the arm nothing else in this file reaches: the name is gone under a write that
 // is still holding it, and the typed refusal is the only thing that tells a caller so.
-function _identity(over: { dev?: number; ino?: number; isLink?: boolean; isFile?: boolean }): fsSync.Stats {
+function _identity(over: {
+	dev?: number
+	ino?: number
+	size?: number
+	mtimeMs?: number
+	isLink?: boolean
+	isFile?: boolean
+}): fsSync.Stats {
 	const s = Object.create(fsSync.Stats.prototype) as fsSync.Stats
 	Object.assign(s, {
 		dev: over.dev ?? 1,
 		ino: over.ino ?? 1,
+		size: over.size ?? 12,
+		mtimeMs: over.mtimeMs ?? 1_000,
 		isSymbolicLink: () => over.isLink === true,
 		isFile: () => over.isFile !== false,
 	})
@@ -1947,6 +1956,57 @@ describe("safeWriteText staging identity re-checks", () => {
 		expect(String(error)).toContain("Staging file changed before the mode and fsync pass")
 		expect(fsSync.openSync).not.toHaveBeenCalled()
 		expect(fs.rename).not.toHaveBeenCalled()
+	})
+
+	it("only the staging length differs: refuses before the mode pass", async () => {
+		// A peer re-created the name with other bytes. Where a filesystem hands the inode it just
+		// released to the next file in the same directory, dev and ino say nothing about that and
+		// only the length differs - the case the ubuntu lane hits and the Windows inode numbering
+		// hides, so without this row the guard looks correct on one runner and blind on the other.
+		_stagingLooks(RECHECK_TEMP, [_identity({ dev: 1, ino: 1, size: 12 }), _identity({ dev: 1, ino: 1, size: 17 })])
+		const error = await refuseBeforeTheModePass()
+		expect(String(error)).toContain("Staging file changed before the mode and fsync pass")
+		expect(fsSync.openSync).not.toHaveBeenCalled()
+		expect(fs.rename).not.toHaveBeenCalled()
+	})
+
+	it("only the staging modification time differs: refuses before the mode pass", async () => {
+		// Same length, same device, same inode: the modification time is the last field that can
+		// still see a replacement that kept the spelling and the size.
+		_stagingLooks(RECHECK_TEMP, [
+			_identity({ dev: 1, ino: 1, mtimeMs: 1_000 }),
+			_identity({ dev: 1, ino: 1, mtimeMs: 1_060 }),
+		])
+		const error = await refuseBeforeTheModePass()
+		expect(String(error)).toContain("Staging file changed before the mode and fsync pass")
+		expect(fsSync.openSync).not.toHaveBeenCalled()
+		expect(fs.rename).not.toHaveBeenCalled()
+	})
+
+	it("the staging name changes length after the mode pass: the refusal names the commit", async () => {
+		_stagingLooks(RECHECK_TEMP, [
+			_identity({ dev: 1, ino: 1, size: 12 }),
+			_identity({ dev: 1, ino: 1, size: 12 }),
+			_identity({ dev: 1, ino: 1, size: 17 }),
+		])
+		const error = await refuseBeforeTheModePass()
+		expect(String(error)).toContain("Staging file changed before the commit")
+		expect(fsSync.openSync).toHaveBeenCalledWith(RECHECK_TEMP, "r+")
+		expect(fs.rename).not.toHaveBeenCalled()
+	})
+
+	it("an unchanged record across the mode pass is not refused by the re-checks", async () => {
+		// The mode pass runs fchmodSync on the staging fd, which moves ctime and leaves mtime
+		// alone. The commit look compares mtime, so a write that had to preserve an existing
+		// target mode stays publishable: comparing ctime here would refuse every one of them.
+		_stagingLooks(RECHECK_TEMP, [
+			_identity({ dev: 1, ino: 1, size: 12, mtimeMs: 1_000 }),
+			_identity({ dev: 1, ino: 1, size: 12, mtimeMs: 1_000 }),
+			_identity({ dev: 1, ino: 1, size: 12, mtimeMs: 1_000 }),
+		])
+		const error = await refuseBeforeTheModePass()
+		expect(String(error)).not.toContain("Staging file changed before")
+		expect(fsSync.fchmodSync).toHaveBeenCalled()
 	})
 
 	it("the staging name stopped being a regular file: refuses on the file-type clause alone", async () => {

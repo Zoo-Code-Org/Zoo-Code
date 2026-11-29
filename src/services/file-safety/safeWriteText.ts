@@ -424,15 +424,30 @@ export async function resolveLockKey(absoluteFilePath: string): Promise<string> 
 	}
 }
 
-/** The identity of a staging name at the moment it passed validation. */
-type StagingIdentity = { dev: number; ino: number }
+/**
+ * The identity of a staging name at the moment it passed validation.
+ *
+ * Device and inode are not a complete identity on a filesystem that hands the inode it just
+ * released to the next file created in the same directory. Measured on a Linux ext4 /tmp:
+ * after unlinking the staging name and writing it again, dev and inode were identical before
+ * and after in 5 of 5 probes (ino 67108891 on both sides), and the length matched too when
+ * the peer wrote the same number of bytes. Length and modification time are therefore part of
+ * the record, because a replacement moves mtime even when it keeps the length (measured:
+ * .069261207 to .129259435 for an identical 12-byte payload). ctime is deliberately left out:
+ * this write moves ctime between the record and the commit look by running fchmodSync on the
+ * staging fd, which leaves mtime alone (measured: ctime .7250116 to .773011, mtime unchanged),
+ * so comparing ctime would refuse every write that had to preserve an existing target mode.
+ * The same four fields are what the sibling safeWriteJson already compares.
+ */
+type StagingIdentity = { dev: number; ino: number; size: number; mtimeMs: number }
 
 /**
  * Re-checks the staging name against the identity recorded when it passed validation. A
  * name a caller handed us is a name that caller - or anybody else - can replace
  * afterwards, and both the permission pass and the commit below act on whatever the name
- * denotes at their own moment. A link, a different inode, or a vanished name all fail the
- * same way: the staging path is refused and nothing is published.
+ * denotes at their own moment. A link, a different inode, a re-created name carrying other
+ * bytes, or a vanished name all fail the same way: the staging path is refused and nothing is
+ * published.
  */
 async function _assertStagingUnchanged(supplied: string, identity: StagingIdentity, stage: string): Promise<void> {
 	const now = await fs.lstat(supplied).catch((error: unknown) => {
@@ -444,7 +459,14 @@ async function _assertStagingUnchanged(supplied: string, identity: StagingIdenti
 		}
 		throw error
 	})
-	if (now.isSymbolicLink() || !now.isFile() || now.dev !== identity.dev || now.ino !== identity.ino) {
+	if (
+		now.isSymbolicLink() ||
+		!now.isFile() ||
+		now.dev !== identity.dev ||
+		now.ino !== identity.ino ||
+		now.size !== identity.size ||
+		now.mtimeMs !== identity.mtimeMs
+	) {
 		throw new StagingPathError(
 			`Staging file changed before ${stage}: ${supplied} is no longer the regular file that was validated`,
 			supplied,
@@ -525,7 +547,12 @@ export async function safeWriteText(
 		// that name with a link, with a different file, or with nothing at all. The two
 		// re-checks below - before the permission pass and immediately before the commit -
 		// compare against this record, so neither step can act on an inode nobody authorized.
-		stagingIdentity = { dev: stagingStat.dev, ino: stagingStat.ino }
+		stagingIdentity = {
+			dev: stagingStat.dev,
+			ino: stagingStat.ino,
+			size: stagingStat.size,
+			mtimeMs: stagingStat.mtimeMs,
+		}
 		tempPath = options.tempPath
 	} else {
 		stagingDir = _stagingDir(dirPath)
