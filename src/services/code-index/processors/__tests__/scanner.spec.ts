@@ -317,6 +317,7 @@ describe("DirectoryScanner", () => {
 			const pending = pacedScanner.scanDirectory("/test", onError)
 			await vi.advanceTimersByTimeAsync(600_000)
 			await pending
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
 			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
 			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
 			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
@@ -339,6 +340,7 @@ describe("DirectoryScanner", () => {
 			expect(onError).not.toHaveBeenCalled()
 		})
 
+		// Only threshold 100 can reach a deletion, so only it exercises the deletion order.
 		it.each([1, 100])(
 			"stops during the paced wait without an error and keeps the old points and hash (threshold %s)",
 			async (threshold) => {
@@ -369,11 +371,30 @@ describe("DirectoryScanner", () => {
 			const pacedScanner = await createRetryScanner(100)
 			mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.5]] })
 			mockVectorStore.deletePointsByMultipleFilePaths.mockImplementation(async () => controller.abort())
-			await pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal).catch(() => {})
+			await pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal)
 			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledWith(["test/file1.js"])
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
 			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", expect.any(String))
 			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(onError).not.toHaveBeenCalled()
+		})
+
+		it("retries the upsert with the same embeddings when stopped after a failed upsert", async () => {
+			const controller = new AbortController()
+			const onError = vi.fn()
+			const pacedScanner = await createRetryScanner(100)
+			mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.5]] })
+			mockVectorStore.upsertPoints.mockImplementationOnce(async () => {
+				controller.abort()
+				throw new Error("upsert down")
+			})
+			vi.useFakeTimers()
+			const pending = pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal)
+			await vi.advanceTimersByTimeAsync(600_000)
+			await pending
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(2)
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", expect.any(String))
 			expect(onError).not.toHaveBeenCalled()
 		})
 
