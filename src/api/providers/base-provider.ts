@@ -235,6 +235,16 @@ export abstract class BaseProvider implements ApiHandler {
 			return false
 		}
 
+		// A "const" pins one exact value (Draft 2020-12): it accepts null
+		// only when the pinned value IS null, exactly like a single-entry
+		// enum. Without this check a non-null pin falls through as
+		// unconstrained, a negated pin reports rejection, and the caller
+		// appends a null alternative that null itself also matches (review
+		// 4732432594).
+		if (alternative.const !== undefined && alternative.const !== null) {
+			return false
+		}
+
 		let unknownAcceptance = false
 
 		// A nested combinator is evaluated with its own semantics (a sibling

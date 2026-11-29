@@ -1195,6 +1195,29 @@ describe("stripUnsupportedStrictKeywords", () => {
 		expect(accepts(local, 5, branch)).toBe(false)
 	})
 
+	it("relocates inside the root $id resource the document itself declares (review 4732432596)", () => {
+		const schema: Schema = {
+			$id: "https://example.com/root",
+			type: "object",
+			properties: { pick: { $ref: "#/$defs/Choice/oneOf/0" } },
+			required: ["pick"],
+			$defs: { Choice: { oneOf: [{ type: "string", pattern: "^a$" }, { type: "integer" }] } },
+		}
+		const stripped = strip(schema)
+		const pick = (stripped.properties as Schema).pick as Schema
+		// The root resource's declared base is the document itself: its
+		// empty declared path serializes as "#" (not "#/", which decodes
+		// to a phantom segment matching neither the relocation prefix nor
+		// any node), so the rewrite applies and the reference follows the
+		// branches to their anyOf position instead of dangling on the
+		// removed oneOf.
+		expect(pick.$ref).toBe("#/$defs/Choice/anyOf/0")
+		// The rewritten pointer resolves in the emitted document, and the
+		// moved branch keeps its value contract.
+		expect(accepts(pick, "bb", stripped)).toBe(true)
+		expect(accepts(pick, 5, stripped)).toBe(false)
+	})
+
 	it("does not count a nested items rule as item evaluation of the array (review 4732167557)", () => {
 		const schema: Schema = {
 			type: "array",

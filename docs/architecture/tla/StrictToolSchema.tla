@@ -64,13 +64,17 @@
 \*   Hygiene: sabotage replacements to StrictToolSchemaMC.tla
 \*   (4729339427), DeepSeek header path (4729339421), module <300 lines
 \*   (4729339430).
+\* R19 (CodeRabbit on 8dff9a415): 1 added (4732432594 a negated const
+\*   pin evaluates exactly, so the negation keeps null accepted);
+\*   4732432596 gap pinned by unit tests (the root resource's declared
+\*   path serializes as "#", pointer serialization below the model).
 
 EXTENDS Naturals, TLC
 
 \* The name of the one modelled property.
 q == "q"
 
-VARIABLES declaredReq, qNullable, declaredPat, qEnum, nestedWrapper, nestedMatches, oneOfMultiNull, NestedIsOneOf, wrappedInner, patOneOf, notOneOf, notOneOfViaMap, notBranchPat, notBranchPatViaMap, condPat, notRefPat, condRefPat, oneOfRefPat, condShape, oneOfShape
+VARIABLES declaredReq, qNullable, declaredPat, qEnum, nestedWrapper, nestedMatches, oneOfMultiNull, NestedIsOneOf, wrappedInner, patOneOf, notOneOf, notOneOfViaMap, notBranchPat, notBranchPatViaMap, condPat, notRefPat, condRefPat, oneOfRefPat, condShape, oneOfShape, notConstPin
 
 Props == {q}
 Types == {"str", "null"}
@@ -122,6 +126,16 @@ DropsChangedNotViaMap(changed) == changed
 \* (review 4725679729).
 DropsChangedConditional(changed) == changed
 
+\* Fixed (4732432594): a const pin accepts null exactly when it pins
+\* null. The modeled pin is "str" (a pin ON null admits the value
+\* anyway), so the fixed verdict is rejection and the negation of the
+\* pin accepts null - the caller leaves the one-alternative oneOf
+\* untouched. A pin mis-reported as null-accepting makes the negation
+\* report rejection, the caller append an explicit null alternative,
+\* and null match BOTH oneOf alternatives: exactly-one rejects it.
+ConstVerdictAcceptsNull(pinIncludesNull) == pinIncludesNull
+NotConstPinNullable == ~ConstVerdictAcceptsNull(FALSE)
+
 DeclaredType == {"str"} \cup (IF qNullable THEN {"null"} ELSE {})
 
 \* TRUE when the property is constrained to an enum. The unconstrained
@@ -165,6 +179,7 @@ AcceptsNull ==
     /\ "null" \in EmittedType
     /\ (qEnum => "null" \in EmittedEnum)
     /\ ((nestedWrapper \/ oneOfMultiNull) => CombinatorGroundTruth)
+    /\ (notConstPin => NotConstPinNullable)
 
 \* The strict constraints the emitted wrapped original's inner schema
 \* carries. Object shape: the original itself. Array shape: its items
@@ -173,37 +188,6 @@ EmittedInnerStrict == NormalizesWrappedInner(wrappedInner)
 
 \* A nested wrapper and a multi-match oneOf are two shapes of the same
 \* property; the code normalizes at most one combinator route per property.
-TypeOK ==
-    /\ declaredReq \in {Props, {}}
-    /\ qNullable \in BOOLEAN
-    /\ declaredPat \in BOOLEAN
-    /\ qEnum \in BOOLEAN
-    /\ nestedWrapper \in BOOLEAN
-    /\ nestedMatches \in 0..2
-    /\ oneOfMultiNull \in BOOLEAN
-    /\ NestedIsOneOf \in {0, 1, 2}
-    /\ wrappedInner \in {"none", "object", "array"}
-    /\ patOneOf \in BOOLEAN
-    /\ notOneOf \in BOOLEAN
-    /\ notOneOfViaMap \in BOOLEAN
-    /\ notBranchPat \in BOOLEAN
-    /\ notBranchPatViaMap \in BOOLEAN
-    /\ condPat \in BOOLEAN
-    /\ notRefPat \in BOOLEAN
-    /\ condRefPat \in BOOLEAN
-    /\ oneOfRefPat \in BOOLEAN
-    /\ condShape \in BOOLEAN
-    /\ oneOfShape \in BOOLEAN
-    /\ (notBranchPat => notOneOf)
-    /\ (notBranchPatViaMap => notOneOfViaMap)
-    /\ (notRefPat => notOneOf)
-    /\ (condPat => condShape)
-    /\ (condRefPat => condShape)
-    /\ (patOneOf => oneOfShape)
-    /\ (oneOfRefPat => oneOfShape)
-    /\ ~(nestedWrapper /\ oneOfMultiNull)
-    /\ (wrappedInner # "none" => oneOfMultiNull)
-
 Init ==
     /\ declaredReq \in {Props, {}}
     /\ qNullable \in BOOLEAN
@@ -225,6 +209,7 @@ Init ==
     /\ oneOfRefPat \in BOOLEAN
     /\ condShape \in BOOLEAN
     /\ oneOfShape \in BOOLEAN
+    /\ notConstPin \in BOOLEAN
     /\ (notBranchPat => notOneOf)
     /\ (notBranchPatViaMap => notOneOfViaMap)
     /\ (notRefPat => notOneOf)
@@ -233,11 +218,16 @@ Init ==
     /\ (patOneOf => oneOfShape)
     /\ (oneOfRefPat => oneOfShape)
     /\ ~(nestedWrapper /\ oneOfMultiNull)
+    /\ (notConstPin => ~(nestedWrapper \/ oneOfMultiNull))
     /\ (wrappedInner # "none" => oneOfMultiNull)
 
-Next == UNCHANGED <<declaredReq, qNullable, declaredPat, qEnum, nestedWrapper, nestedMatches, oneOfMultiNull, NestedIsOneOf, wrappedInner, patOneOf, notOneOf, notOneOfViaMap, notBranchPat, notBranchPatViaMap, condPat, notRefPat, condRefPat, oneOfRefPat, condShape, oneOfShape>>
+\* The state predicate reuses Init's constraints - every variable
+\* constraint lives in exactly one place (module 300-line cap).
+TypeOK == Init
 
-Spec == Init /\ [][Next]_<<declaredReq, qNullable, declaredPat, qEnum, nestedWrapper, nestedMatches, oneOfMultiNull, NestedIsOneOf, wrappedInner, patOneOf, notOneOf, notOneOfViaMap, notBranchPat, notBranchPatViaMap, condPat, notRefPat, condRefPat, oneOfRefPat, condShape, oneOfShape>>
+Next == UNCHANGED <<declaredReq, qNullable, declaredPat, qEnum, nestedWrapper, nestedMatches, oneOfMultiNull, NestedIsOneOf, wrappedInner, patOneOf, notOneOf, notOneOfViaMap, notBranchPat, notBranchPatViaMap, condPat, notRefPat, condRefPat, oneOfRefPat, condShape, oneOfShape, notConstPin>>
+
+Spec == Init /\ [][Next]_<<declaredReq, qNullable, declaredPat, qEnum, nestedWrapper, nestedMatches, oneOfMultiNull, NestedIsOneOf, wrappedInner, patOneOf, notOneOf, notOneOfViaMap, notBranchPat, notBranchPatViaMap, condPat, notRefPat, condRefPat, oneOfRefPat, condShape, oneOfShape, notConstPin>>
 
 \* An optional property stays optional: the emitted schema accepts null.
 \* The oracle checks the whole schema, not only the type list.

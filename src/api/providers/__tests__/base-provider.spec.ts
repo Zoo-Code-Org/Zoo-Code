@@ -29,6 +29,25 @@ const schemaTypeOf = (value: unknown): string => {
 	return typeof value
 }
 
+// JSON Schema equality for a const pin: deep and order-sensitive for
+// arrays, key-set based for objects (Draft 2020-12 section 4.2.1).
+const constMatches = (pinned: unknown, value: unknown): boolean => {
+	if (pinned === value) {
+		return true
+	}
+	if (Array.isArray(pinned) && Array.isArray(value)) {
+		return pinned.length === value.length && pinned.every((entry, index) => constMatches(entry, value[index]))
+	}
+	if (isSchemaNode(pinned) && isSchemaNode(value) && !Array.isArray(pinned) && !Array.isArray(value)) {
+		const keys = Object.keys(pinned)
+		return (
+			keys.length === Object.keys(value).length &&
+			keys.every((key) => key in value && constMatches(pinned[key], value[key]))
+		)
+	}
+	return false
+}
+
 const acceptsValue = (schema: unknown, value: unknown): boolean => {
 	if (schema === true) {
 		return true
@@ -63,6 +82,14 @@ const acceptsValue = (schema: unknown, value: unknown): boolean => {
 		accepts = accepts && schema.allOf.every((conjunct) => acceptsValue(conjunct, value))
 	}
 	if (accepts && Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+		accepts = false
+	}
+	if (accepts && schema.const !== undefined && !constMatches(schema.const, value)) {
+		accepts = false
+	}
+	// A negation applies its inner schema inverted (Draft 2020-12): the
+	// negated schema accepting the value rejects it here.
+	if (accepts && schema.not !== undefined && acceptsValue(schema.not, value)) {
 		accepts = false
 	}
 	return accepts
@@ -534,6 +561,34 @@ describe("BaseProvider", () => {
 				anyOf: [{ not: { type: "null" } }, { type: "null" }],
 			})
 			expect(result.required).toContain("mode")
+		})
+
+		it("evaluates a negated const pin exactly: null stays usable (#2653 review 4732432594)", () => {
+			// {const: "read"} accepts only "read": it rejects null, so its
+			// negation ACCEPTS null and the single-alternative oneOf stays
+			// untouched. A pin mis-reported as null-accepting made the
+			// negation report rejection, the caller append an explicit null
+			// alternative, and oneOf reject null on two matches - with mode
+			// required by strict mode, no value stayed sendable.
+			const schema = {
+				type: "object",
+				properties: {
+					mode: { oneOf: [{ not: { const: "read" } }] },
+				},
+			}
+
+			const result = provider.testConvertToolSchemaForOpenAI(schema)
+
+			// No appended null alternative and no anyOf wrap: the negation's
+			// null acceptance was established statically.
+			expect(result.properties.mode).toStrictEqual({ oneOf: [{ not: { const: "read" } }] })
+			expect(result.required).toContain("mode")
+			// The controls: null and a value outside the pin stay accepted,
+			// the pinned value stays rejected exactly as declared.
+			const mode = result.properties.mode
+			expect(acceptsValue(mode, null)).toBe(true)
+			expect(acceptsValue(mode, "other")).toBe(true)
+			expect(acceptsValue(mode, "read")).toBe(false)
 		})
 
 		it("wraps an optional property whose negation cannot be checked statically (#2653 review 4732167535)", () => {

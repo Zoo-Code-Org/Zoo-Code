@@ -56,4 +56,11 @@ KeepsChangedNotViaMap(changed) == FALSE
 \* then rejects them. Must fail CondValuesKept.
 KeepsChangedConditional(changed) == FALSE
 
+\* ConstVerdict.cfg: the evaluator reports a const pin as null-accepting
+\* without checking the pinned value, so a negated pin reports
+\* rejection, the caller appends a null alternative, and null matches
+\* both oneOf branches. Must fail OptionalNullable (its negated-const
+\* case).
+SabotageConstAcceptsNull(pinIncludesNull) == TRUE
+
 ====

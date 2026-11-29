@@ -198,6 +198,15 @@ function declaredPathOfEmitted(emitted: string[], relocations: RefRelocation[]):
 	}
 	return declared
 }
+// The local fragment a decoded declared path serializes to: an empty path
+// is the document ROOT, whose fragment is "#", never "#/" - the
+// slashless root form re-decodes to no segments, while "#/" decodes to a
+// phantom empty segment that matches neither a relocation prefix nor a
+// node, so a root "$id" resource keeps its relocation and repair lookups
+// working (review 4732432596).
+function declaredFragmentOf(segments: string[]): string {
+	return segments.length === 0 ? "#" : `#/${segments.map(encodePointerSegment).join("/")}`
+}
 
 /**
  * Explicit own-property creation: a schema key like "__proto__" (legal in
@@ -515,7 +524,7 @@ function rewriteRelocatedRefs(
 	const base = typeof node.$id === "string" ? path : resourceEmitted
 	const declaredBase =
 		typeof node.$id === "string"
-			? `#/${declaredPathOfEmitted(decodePathSegments(path), relocations).map(encodePointerSegment).join("/")}`
+			? declaredFragmentOf(declaredPathOfEmitted(decodePathSegments(path), relocations))
 			: resourceDeclared
 	const result: Record<string, unknown> = {}
 	for (const [key, value] of Object.entries(node)) {
@@ -634,7 +643,7 @@ function inlineUnresolvableRefs(
 		const base = typeof value.$id === "string" ? path : resourceEmitted
 		const declaredBase =
 			typeof value.$id === "string"
-				? `#/${declaredPathOfEmitted(decodePathSegments(path), relocations).map(encodePointerSegment).join("/")}`
+				? declaredFragmentOf(declaredPathOfEmitted(decodePathSegments(path), relocations))
 				: resourceDeclared
 		const result: Record<string, unknown> = {}
 		let droppedRef: string | undefined
