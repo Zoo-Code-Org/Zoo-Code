@@ -4072,6 +4072,13 @@ export class ClineProvider
 					`[deleteProviderProfile] failed to restore the profile list: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
 				)
 			}
+			// A compensated sibling must not post while the shared selection and settings still describe
+			// the survivor: a view can pin a profile without an apiConfiguration overlay, and such a view
+			// reads the shared settings, so an early post hands it its own name paired with another
+			// profile's model and nothing posts again later. The re-pin writes themselves stay where
+			// they are; only the posts wait for the restores below.
+			const compensatedSiblings: ClineProvider[] = []
+
 			if (recordRestored) {
 				// The manager's own selection is part of what this deletion rewrote: undo the move
 				// while it still names the survivor, so a failed deletion does not leave the
@@ -4120,7 +4127,8 @@ export class ClineProvider
 								expectedCurrentTaskId: undo.taskBefore.task.taskId,
 							})
 						}
-						await undo.instance.postStateToWebview()
+						// Posted after the shared restores below; see compensatedSiblings.
+						compensatedSiblings.push(undo.instance)
 					} catch (restoreError) {
 						this.log(
 							`[deleteProviderProfile] failed to restore a sibling view pin: ${
@@ -4143,6 +4151,18 @@ export class ClineProvider
 				this.log(
 					`[deleteProviderProfile] failed to restore the shared provider settings: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
 				)
+			}
+
+			for (const sibling of compensatedSiblings) {
+				try {
+					await sibling.postStateToWebview()
+				} catch (postError) {
+					this.log(
+						`[deleteProviderProfile] failed to post a compensated sibling view: ${
+							postError instanceof Error ? postError.message : String(postError)
+						}`,
+					)
+				}
 			}
 			try {
 				const restore = ClineProvider.persistedViewStateWriteQueue.then(async () => {
