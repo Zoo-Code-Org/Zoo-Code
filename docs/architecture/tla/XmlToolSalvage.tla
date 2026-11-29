@@ -53,7 +53,9 @@ EXTENDS Naturals
 \* 1 gap (the API-history retention sink, recorded above). Round 4 (reviews
 \* 4716476962, 4716476967): 1 added (positional entity matching, amps input,
 \* DecodedFaithful), 0 covered, 1 gap (the decoding work count, recorded
-\* above).
+\* above). Round 7 (review 4729342929): DecodedFaithful is gated on positive
+\* promotion - it used to fail rejected responses that promote no value.
+\* 1 spec finding fixed, 0 added, 0 gap.
 
 CONSTANT Variant                  \* "Fixed", "PromoteProse", "PartialPromote",
                                   \* "IgnoreNative", "NestedPromote",
@@ -123,8 +125,10 @@ NestedNotPromoted == in.nested => PromotedCount(in) = 0
 \* execution, after the response text is gone. Such a response stays text.
 InvalidNotPromoted == in.badArgs => PromotedCount(in) = 0
 
-\* Safety: a promoted value preserves every entity the original text
-\* carried - a raw ampersand does not swallow a later supported entity.
-DecodedFaithful == in.amps => DecodedFaithfully(in)
+\* Safety: every PROMOTED value preserves the entities the original text
+\* carried - a raw ampersand does not swallow a later supported entity
+\* (review 4716476962). Nothing promoted means nothing to check: the
+\* invariant is gated on positive promotion (round-7 review).
+DecodedFaithful == PromotedCount(in) > 0 => (in.amps => DecodedFaithfully(in))
 
 ====
