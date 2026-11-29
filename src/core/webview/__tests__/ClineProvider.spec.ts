@@ -4907,52 +4907,59 @@ describe("ClineProvider", () => {
 		})
 
 		it("keeps a settings overlay that was cleared during the load out of the served state", async () => {
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
-			// The shared store carries settings of its own: with no view-local overlay this is what the view
-			// serves, so the assertions below can tell the shared settings from the settings the lookup
-			// resolved for the pinned profile.
-			await provider.contextProxy.setProviderSettings({
-				apiProvider: providerIdentifiers.openrouter,
-				openRouterApiKey: "shared-key",
-				openRouterModelId: "shared-model",
-			})
-			// The buffer starts the load with a pinned name and no settings overlay: the only observation
-			// of the overlay on either side of the window is undefined.
-			await provider.saveViewState("currentApiConfigName", "cfg-a")
-			const load = provider["setViewStateId"]("stable-sidebar-view")
+			try {
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+				// The shared store carries settings of its own: with no view-local overlay this is what the view
+				// serves, so the assertions below can tell the shared settings from the settings the lookup
+				// resolved for the pinned profile.
+				await provider.contextProxy.setProviderSettings({
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "shared-key",
+					openRouterModelId: "shared-model",
+				})
+				// The buffer starts the load with a pinned name and no settings overlay: the only observation
+				// of the overlay on either side of the window is undefined.
+				await provider.saveViewState("currentApiConfigName", "cfg-a")
+				const load = provider["setViewStateId"]("stable-sidebar-view")
 
-			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+				await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
 
-			// The user clears this view's settings overlay while the profile lookup is in flight. Clearing a
-			// field the buffer never held leaves it absent on both sides, so the value comparison that
-			// guards the overlay merge cannot see it, and the profile-name revision does not move either:
-			// nothing about the pin changed.
-			await provider.saveViewState("apiConfiguration", undefined)
+				// The user clears this view's settings overlay while the profile lookup is in flight. Clearing a
+				// field the buffer never held leaves it absent on both sides, so the value comparison that
+				// guards the overlay merge cannot see it, and the profile-name revision does not move either:
+				// nothing about the pin changed.
+				await provider.saveViewState("apiConfiguration", undefined)
 
-			resolveProfile({ name: "cfg-a", apiProvider: providerIdentifiers.openrouter, openRouterModelId: "model-x" })
-			await load
+				resolveProfile({
+					name: "cfg-a",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "model-x",
+				})
+				await load
 
-			// The clear has to survive the load: the settings the lookup resolved belong to a profile whose
-			// overlay this view just gave up, and installing them undoes the clear. getState is what the view
-			// is served from, so the settings it reports are checked as well as the buffer.
-			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
-			expect((await provider.getState()).apiConfiguration).not.toEqual(
-				expect.objectContaining({ openRouterModelId: "model-x" }),
-			)
-			// The clear was about the settings buffer only: the pin the view held, and that the load also
-			// resolved, stays put.
-			expect(provider["viewLocalState"].currentApiConfigName).toBe("cfg-a")
-			expect((await provider.getState()).apiConfiguration).toEqual(
-				expect.objectContaining({ openRouterModelId: "shared-model" }),
-			)
-			await provider.dispose()
+				// The clear has to survive the load: the settings the lookup resolved belong to a profile whose
+				// overlay this view just gave up, and installing them undoes the clear. getState is what the view
+				// is served from, so the settings it reports are checked as well as the buffer.
+				expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+				expect((await provider.getState()).apiConfiguration).not.toEqual(
+					expect.objectContaining({ openRouterModelId: "model-x" }),
+				)
+				// The clear was about the settings buffer only: the pin the view held, and that the load also
+				// resolved, stays put.
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("cfg-a")
+				expect((await provider.getState()).apiConfiguration).toEqual(
+					expect.objectContaining({ openRouterModelId: "shared-model" }),
+				)
+			} finally {
+				await provider.dispose()
+			}
 		})
 		// Findings 4730249597 (Major, ClineProvider.ts:1434, 2026-11-29T05:56:15Z) and 4730249637
 		// (Minor, ClineProvider.ts:6333, 2026-11-29T05:56:16Z). Both rows are deliberately red at this
@@ -5057,56 +5064,63 @@ describe("ClineProvider", () => {
 		})
 
 		it("does not let a reset finish inside a paused profile lookup restore a stale mode", async () => {
-			// A view that pinned a mode and a profile in its durable entry: the pin is what the next view
-			// to adopt this id loads, and the buffer of that view never held the mode itself.
-			const writer = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			await writer["setViewStateId"]("shared-view")
-			await writer.saveViewState("mode", "architect")
-			await writer.saveViewState("currentApiConfigName", "cfg-a")
-			// The ownership check requires the writer to release the id before the next view adopts it;
-			// the durable entry it wrote stays in storage.
-			await writer.dispose()
+			try {
+				// A view that pinned a mode and a profile in its durable entry: the pin is what the next view
+				// to adopt this id loads, and the buffer of that view never held the mode itself.
+				const writer = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				await writer["setViewStateId"]("shared-view")
+				await writer.saveViewState("mode", "architect")
+				await writer.saveViewState("currentApiConfigName", "cfg-a")
+				// The ownership check requires the writer to release the id before the next view adopts it;
+				// the durable entry it wrote stays in storage.
+				await writer.dispose()
 
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"editor",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
-			// This view's own buffer never held the pinned mode: it is the durable entry, not the
-			// buffer, that names it.
-			provider["viewLocalState"] = {}
-			// The durable entry lives in the shared viewStates map, so this view has to read the map the
-			// writer left behind before it adopts the id.
-			await provider.contextProxy.setValue(
-				"viewStates",
-				mockContext.globalState.get<RooCodeSettings["viewStates"]>("viewStates"),
-			)
-			const load = provider["setViewStateId"]("shared-view")
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+				// This view's own buffer never held the pinned mode: it is the durable entry, not the
+				// buffer, that names it.
+				provider["viewLocalState"] = {}
+				// The durable entry lives in the shared viewStates map, so this view has to read the map the
+				// writer left behind before it adopts the id.
+				await provider.contextProxy.setValue(
+					"viewStates",
+					mockContext.globalState.get<RooCodeSettings["viewStates"]>("viewStates"),
+				)
+				const load = provider["setViewStateId"]("shared-view")
 
-			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+				await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
 
-			// A reset elsewhere clears this view's local state while its lookup is paused - resetState runs
-			// exactly this on every live view, and its durable clear follows it, so the mode this lookup
-			// captured at its start names state the reset has already removed. Clearing is the one write to
-			// the mode field that leaves no value behind: the buffer held no mode, so both sides of the
-			// merge window read undefined and only a revision can report the reset.
-			provider["_clearViewLocalState"]()
+				// A reset elsewhere clears this view's local state while its lookup is paused - resetState runs
+				// exactly this on every live view, and its durable clear follows it, so the mode this lookup
+				// captured at its start names state the reset has already removed. Clearing is the one write to
+				// the mode field that leaves no value behind: the buffer held no mode, so both sides of the
+				// merge window read undefined and only a revision can report the reset.
+				provider["_clearViewLocalState"]()
 
-			resolveProfile({ name: "cfg-a", apiProvider: providerIdentifiers.openrouter, openRouterModelId: "model-x" })
-			await load
+				resolveProfile({
+					name: "cfg-a",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "model-x",
+				})
+				await load
 
-			expect(provider["viewLocalState"]).not.toHaveProperty("mode")
-			expect((await provider.getState()).mode).not.toBe("architect")
-			await provider.dispose()
+				expect(provider["viewLocalState"]).not.toHaveProperty("mode")
+				expect((await provider.getState()).mode).not.toBe("architect")
+			} finally {
+				await provider.dispose()
+			}
 		})
 
 		it("should keep every persisted field authoritative when the load is untouched", async () => {
@@ -8127,282 +8141,312 @@ describe("ClineProvider", () => {
 		})
 
 		it("keeps the shared selection naming a stored profile when an abandoned activation commits late", async () => {
-			// The rename that runs this activation has already committed by now: the renamed record is
-			// stored, the record it deleted is gone, and the shared selection still names the deleted
-			// profile because moving that selection is what the activation itself does. The caller here
-			// abandons the activation to its timeout, so every write below lands after that caller has
-			// given up on it - the rename handler has nothing left to compensate with. A late success
-			// leaves the name the activation selected, which is a name the store can resolve.
-			vi.useFakeTimers()
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			// The store behind the double holds only the renamed record: the profile the shared selection
-			// currently names has already been deleted by the committed rename.
-			const storedNames = new Set(["profile-new"])
-			await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
-			let releaseBinding!: () => void
-			const binding = new Promise<void>((resolve) => {
-				releaseBinding = resolve
-			})
-			// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
-			// members the activation path awaits.
-			provider.providerSettingsManager = {
-				activateProfile: vi.fn().mockResolvedValue({
-					name: "profile-new",
-					id: "profile-new-id",
-					apiProvider: providerIdentifiers.openrouter,
-					openRouterApiKey: "new-key",
-					openRouterModelId: "openai/gpt-4o",
-				}),
-				listConfig: vi
-					.fn()
-					.mockResolvedValue([
-						{ name: "profile-new", id: "profile-new-id", apiProvider: providerIdentifiers.openrouter },
-					]),
-				hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
-				getModeConfigId: vi.fn().mockResolvedValue(undefined),
-				// The mode binding is the last write of the activation: parking here keeps the group in
-				// flight across the caller-side timeout below.
-				setModeConfig: vi.fn(() => binding),
+			try {
+				// The rename that runs this activation has already committed by now: the renamed record is
+				// stored, the record it deleted is gone, and the shared selection still names the deleted
+				// profile because moving that selection is what the activation itself does. The caller here
+				// abandons the activation to its timeout, so every write below lands after that caller has
+				// given up on it - the rename handler has nothing left to compensate with. A late success
+				// leaves the name the activation selected, which is a name the store can resolve.
+				vi.useFakeTimers()
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				// The store behind the double holds only the renamed record: the profile the shared selection
+				// currently names has already been deleted by the committed rename.
+				const storedNames = new Set(["profile-new"])
+				await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
+				let releaseBinding!: () => void
+				const binding = new Promise<void>((resolve) => {
+					releaseBinding = resolve
+				})
+				// Keep the same doubles, but reach the manager the provider owns through typed spies rather
+				// than replacing it: the Pick binds the literal to the manager contract.
+				const manager = provider.providerSettingsManager
+				const doubles: Pick<
+					ProviderSettingsManager,
+					"activateProfile" | "listConfig" | "hasConfig" | "getModeConfigId" | "setModeConfig"
+				> = {
+					activateProfile: vi.fn().mockResolvedValue({
+						name: "profile-new",
+						id: "profile-new-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "new-key",
+						openRouterModelId: "openai/gpt-4o",
+					}),
+					listConfig: vi
+						.fn()
+						.mockResolvedValue([
+							{ name: "profile-new", id: "profile-new-id", apiProvider: providerIdentifiers.openrouter },
+						]),
+					hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					// The mode binding is the last write of the activation: parking here keeps the group in
+					// flight across the caller-side timeout below.
+					setModeConfig: vi.fn(() => binding),
+				}
+				vi.spyOn(manager, "activateProfile").mockImplementation(doubles.activateProfile)
+				vi.spyOn(manager, "listConfig").mockImplementation(doubles.listConfig)
+				vi.spyOn(manager, "hasConfig").mockImplementation(doubles.hasConfig)
+				vi.spyOn(manager, "getModeConfigId").mockImplementation(doubles.getModeConfigId)
+				vi.spyOn(manager, "setModeConfig").mockImplementation(doubles.setModeConfig)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+				const callerOutcome = provider
+					.activateProviderProfile({ name: "profile-new" })
+					.catch((error: unknown) => error as Error)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				// The caller has been told the activation failed; the mutation still owns the queue.
+				const drained = provider.settleProviderProfileMutations()
+				releaseBinding()
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await drained
+				expect((await callerOutcome)?.message).toContain("timed out")
+
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-new")
+				expect(await provider.providerSettingsManager.hasConfig("profile-new")).toBe(true)
+			} finally {
+				vi.useRealTimers()
+				await provider.dispose()
 			}
-			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-
-			const callerOutcome = provider
-				.activateProviderProfile({ name: "profile-new" })
-				.catch((error: unknown) => error as Error)
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			// The caller has been told the activation failed; the mutation still owns the queue.
-			const drained = provider.settleProviderProfileMutations()
-			releaseBinding()
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			await drained
-			expect((await callerOutcome)?.message).toContain("timed out")
-
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-new")
-			expect(await provider.providerSettingsManager.hasConfig("profile-new")).toBe(true)
-			vi.useRealTimers()
-			await provider.dispose()
 		})
 
 		it("keeps the shared selection naming a stored profile when an abandoned activation fails late", async () => {
-			// The same abandonment, the late failure instead of the late commit: the activation's own
-			// rollback runs after its caller has already reported failure, and it writes back the shared
-			// selection it captured at its start - the name of the record the committed rename deleted.
-			// A selection that names a profile no record resolves is what every view then has to serve,
-			// and the rename handler cannot repair it: its drain already gave up.
-			vi.useFakeTimers()
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			const storedNames = new Set(["profile-new"])
-			await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
-			const bindingFailure = new Error("mode binding refused")
-			let failBinding!: (error: Error) => void
-			const binding = new Promise<void>((_, reject) => {
-				failBinding = reject
-			})
-			// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
-			// members the activation path awaits.
-			provider.providerSettingsManager = {
-				activateProfile: vi.fn().mockResolvedValue({
-					name: "profile-new",
-					id: "profile-new-id",
-					apiProvider: providerIdentifiers.openrouter,
-					openRouterApiKey: "new-key",
-					openRouterModelId: "openai/gpt-4o",
-				}),
-				listConfig: vi
-					.fn()
-					.mockResolvedValue([
-						{ name: "profile-new", id: "profile-new-id", apiProvider: providerIdentifiers.openrouter },
-					]),
-				hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
-				getModeConfigId: vi.fn().mockResolvedValue(undefined),
-				// The mode binding is the activation's last write: parking the failure here keeps the group
-				// in flight across the caller-side timeout below, so the failure lands after the caller has
-				// already reported it - the selection, the profile list and the shared settings have all
-				// landed on profile-new by then, and this failure is what runs the rollback the row reads.
-				setModeConfig: vi.fn(() => binding),
+			try {
+				// The same abandonment, the late failure instead of the late commit: the activation's own
+				// rollback runs after its caller has already reported failure, and it writes back the shared
+				// selection it captured at its start - the name of the record the committed rename deleted.
+				// A selection that names a profile no record resolves is what every view then has to serve,
+				// and the rename handler cannot repair it: its drain already gave up.
+				vi.useFakeTimers()
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const storedNames = new Set(["profile-new"])
+				await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
+				const bindingFailure = new Error("mode binding refused")
+				let failBinding!: (error: Error) => void
+				const binding = new Promise<void>((_, reject) => {
+					failBinding = reject
+				})
+				// Keep the same doubles, but reach the manager the provider owns through typed spies rather
+				// than replacing it: the Pick binds the literal to the manager contract.
+				const manager = provider.providerSettingsManager
+				const doubles: Pick<
+					ProviderSettingsManager,
+					"activateProfile" | "listConfig" | "hasConfig" | "getModeConfigId" | "setModeConfig"
+				> = {
+					activateProfile: vi.fn().mockResolvedValue({
+						name: "profile-new",
+						id: "profile-new-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "new-key",
+						openRouterModelId: "openai/gpt-4o",
+					}),
+					listConfig: vi
+						.fn()
+						.mockResolvedValue([
+							{ name: "profile-new", id: "profile-new-id", apiProvider: providerIdentifiers.openrouter },
+						]),
+					hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					// The mode binding is the activation's last write: parking the failure here keeps the group
+					// in flight across the caller-side timeout below, so the failure lands after the caller has
+					// already reported it - the selection, the profile list and the shared settings have all
+					// landed on profile-new by then, and this failure is what runs the rollback the row reads.
+					setModeConfig: vi.fn(() => binding),
+				}
+				vi.spyOn(manager, "activateProfile").mockImplementation(doubles.activateProfile)
+				vi.spyOn(manager, "listConfig").mockImplementation(doubles.listConfig)
+				vi.spyOn(manager, "hasConfig").mockImplementation(doubles.hasConfig)
+				vi.spyOn(manager, "getModeConfigId").mockImplementation(doubles.getModeConfigId)
+				vi.spyOn(manager, "setModeConfig").mockImplementation(doubles.setModeConfig)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+				const callerOutcome = provider
+					.activateProviderProfile({ name: "profile-new" })
+					.catch((error: unknown) => error as Error)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				const drained = provider.settleProviderProfileMutations()
+				failBinding(bindingFailure)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await drained
+				expect((await callerOutcome)?.message).toContain("timed out")
+
+				// The rollback still owes this activation its mode mapping and its settings, but not a
+				// selection that resolves to nothing: after an activation rollback the shared selection has to
+				// name a stored profile, so it stays on the one the rename committed.
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-new")
+				expect(await provider.providerSettingsManager.hasConfig("profile-new")).toBe(true)
+				expect(provider.contextProxy.getValue("currentApiConfigName")).not.toBe("profile-old")
+			} finally {
+				vi.useRealTimers()
+				await provider.dispose()
 			}
-			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-
-			const callerOutcome = provider
-				.activateProviderProfile({ name: "profile-new" })
-				.catch((error: unknown) => error as Error)
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			const drained = provider.settleProviderProfileMutations()
-			failBinding(bindingFailure)
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			await drained
-			expect((await callerOutcome)?.message).toContain("timed out")
-
-			// The rollback still owes this activation its mode mapping and its settings, but not a
-			// selection that resolves to nothing: after an activation rollback the shared selection has to
-			// name a stored profile, so it stays on the one the rename committed.
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-new")
-			expect(await provider.providerSettingsManager.hasConfig("profile-new")).toBe(true)
-			expect(provider.contextProxy.getValue("currentApiConfigName")).not.toBe("profile-old")
-			vi.useRealTimers()
-			await provider.dispose()
 		})
 		// Findings 4730249631 (Major, Data Integrity and Integration, ClineProvider.ts:3312, posted
-		// 2026-11-29T05:56:16Z) and 4730249609 (Major, same file and area, posted 2026-11-29T05:56:15Z)
+		// 2026-11-29T05:56:16Z) and 4730249609 (Minor, Data Integrity and Integration, ClineProvider.ts:3294, posted 2026-11-29T05:56:15Z)
 		// ask that the profile list and the shared settings an activation rollback restores stay
 		// consistent with the selection that survives the rollback. The two rows below encode the two
 		// endings of that decision: where the selection the activation wrote survives, its list entry
 		// and its settings have to survive with it; where the captured profile is still a stored
 		// profile, the rollback the file already performs has to keep all three together.
 		it("keeps the profile list and the shared settings paired with the selection an activation rollback keeps", async () => {
-			// A rename has committed: profile-new is the only record in the store, the shared selection
-			// still names the record the rename deleted because moving that selection is the activation
-			// itself does, and the caller abandons the activation to its timeout. The mode binding - the
-			// activation's last write - then rejects, so the rollback runs after the caller already
-			// reported failure and the rename handler has nothing left to repair with.
-			vi.useFakeTimers()
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			// Everything the activation is about to displace: the selection names the deleted profile,
-			// the profile list carries only that profile, and the shared settings are its settings.
-			await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
-			await provider.contextProxy.setValue("listApiConfigMeta", [
-				{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
-			])
-			await provider.contextProxy.setProviderSettings({
-				apiProvider: providerIdentifiers.anthropic,
-				apiModelId: "old-model",
-			})
-			const storedNames = new Set(["profile-new"])
-			const bindingFailure = new Error("mode binding refused")
-			let failBinding!: (error: Error) => void
-			const binding = new Promise<void>((_, reject) => {
-				failBinding = reject
-			})
-			// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
-			// members the activation path awaits.
-			provider.providerSettingsManager = {
-				activateProfile: vi.fn().mockResolvedValue({
-					name: "profile-new",
-					id: "profile-new-id",
-					apiProvider: providerIdentifiers.openrouter,
-					openRouterApiKey: "new-key",
-					openRouterModelId: "openai/gpt-4o",
-				}),
-				listConfig: vi
-					.fn()
-					.mockResolvedValue([
-						{ name: "profile-new", id: "profile-new-id", apiProvider: providerIdentifiers.openrouter },
-					]),
-				hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
-				getModeConfigId: vi.fn().mockResolvedValue(undefined),
-				// The mode binding is the activation's last write: parking the failure here keeps the group
-				// in flight across the caller-side timeout, so the failure lands after the caller has
-				// reported it - by then the selection, the profile list and the shared settings have all
-				// landed on profile-new.
-				setModeConfig: vi.fn(() => binding),
+			try {
+				// A rename has committed: profile-new is the only record in the store, the shared selection
+				// still names the record the rename deleted because moving that selection is the activation
+				// itself does, and the caller abandons the activation to its timeout. The mode binding - the
+				// activation's last write - then rejects, so the rollback runs after the caller already
+				// reported failure and the rename handler has nothing left to repair with.
+				vi.useFakeTimers()
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				// Everything the activation is about to displace: the selection names the deleted profile,
+				// the profile list carries only that profile, and the shared settings are its settings.
+				await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
+				await provider.contextProxy.setValue("listApiConfigMeta", [
+					{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
+				])
+				await provider.contextProxy.setProviderSettings({
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "old-model",
+				})
+				const storedNames = new Set(["profile-new"])
+				const bindingFailure = new Error("mode binding refused")
+				let failBinding!: (error: Error) => void
+				const binding = new Promise<void>((_, reject) => {
+					failBinding = reject
+				})
+				// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
+				// members the activation path awaits.
+				provider.providerSettingsManager = {
+					activateProfile: vi.fn().mockResolvedValue({
+						name: "profile-new",
+						id: "profile-new-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "new-key",
+						openRouterModelId: "openai/gpt-4o",
+					}),
+					listConfig: vi
+						.fn()
+						.mockResolvedValue([
+							{ name: "profile-new", id: "profile-new-id", apiProvider: providerIdentifiers.openrouter },
+						]),
+					hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					// The mode binding is the activation's last write: parking the failure here keeps the group
+					// in flight across the caller-side timeout, so the failure lands after the caller has
+					// reported it - by then the selection, the profile list and the shared settings have all
+					// landed on profile-new.
+					setModeConfig: vi.fn(() => binding),
+				}
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const callerOutcome = provider
+					.activateProviderProfile({ name: "profile-new" })
+					.catch((error: unknown) => error as Error)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				const drained = provider.settleProviderProfileMutations()
+				failBinding(bindingFailure)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await drained
+				expect((await callerOutcome)?.message).toContain("timed out")
+				// The selection stays on the profile the rename committed: restoring the captured name would
+				// leave the selection naming a record nothing resolves. That decision has to carry the other
+				// two fields with it - an entry for the selection in the profile list, and the settings of
+				// that profile rather than the settings of the record that no longer exists. A task started in
+				// this state builds its conversation from the settings on hand while naming the renamed
+				// profile, and the settings on hand are the deleted profile's.
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-new")
+				expect(provider.hasProviderProfileEntry("profile-new")).toBe(true)
+				const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
+				expect(entries).not.toContain("profile-old")
+				expect(provider.contextProxy.getValues().apiProvider).toBe(providerIdentifiers.openrouter)
+				expect(provider.contextProxy.getValues().openRouterModelId).toBe("openai/gpt-4o")
+			} finally {
+				vi.useRealTimers()
+				await provider.dispose()
 			}
-			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			const callerOutcome = provider
-				.activateProviderProfile({ name: "profile-new" })
-				.catch((error: unknown) => error as Error)
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			const drained = provider.settleProviderProfileMutations()
-			failBinding(bindingFailure)
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			await drained
-			expect((await callerOutcome)?.message).toContain("timed out")
-			// The selection stays on the profile the rename committed: restoring the captured name would
-			// leave the selection naming a record nothing resolves. That decision has to carry the other
-			// two fields with it - an entry for the selection in the profile list, and the settings of
-			// that profile rather than the settings of the record that no longer exists. A task started in
-			// this state builds its conversation from the settings on hand while naming the renamed
-			// profile, and the settings on hand are the deleted profile's.
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-new")
-			expect(provider.hasProviderProfileEntry("profile-new")).toBe(true)
-			const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
-			expect(entries).not.toContain("profile-old")
-			expect(provider.contextProxy.getValues().apiProvider).toBe(providerIdentifiers.openrouter)
-			expect(provider.contextProxy.getValues().openRouterModelId).toBe("openai/gpt-4o")
-			vi.useRealTimers()
-			await provider.dispose()
 		})
 		it("restores the profile list and the shared settings along with the selection an activation rollback restores", async () => {
-			// The other ending of the same rollback: the profile the activation captured is still a stored
-			// profile, so the selection returns to it. The list and the settings belong to that same
-			// restoration - this row pins the triple returning together, so a change made for the ending
-			// above cannot start pairing a restored name with the activation's list and settings.
-			vi.useFakeTimers()
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
-			await provider.contextProxy.setValue("listApiConfigMeta", [
-				{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
-			])
-			await provider.contextProxy.setProviderSettings({
-				apiProvider: providerIdentifiers.anthropic,
-				apiModelId: "old-model",
-			})
-			// Both records exist, so nothing stands in the way of restoring the captured selection.
-			const storedNames = new Set(["profile-old", "profile-new"])
-			const bindingFailure = new Error("mode binding refused")
-			let failBinding!: (error: Error) => void
-			const binding = new Promise<void>((_, reject) => {
-				failBinding = reject
-			})
-			// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
-			// members the activation path awaits.
-			provider.providerSettingsManager = {
-				activateProfile: vi.fn().mockResolvedValue({
-					name: "profile-new",
-					id: "profile-new-id",
-					apiProvider: providerIdentifiers.openrouter,
-					openRouterApiKey: "new-key",
-					openRouterModelId: "openai/gpt-4o",
-				}),
-				listConfig: vi.fn().mockResolvedValue([
-					{ name: "profile-new", id: "profile-new-id", apiProvider: providerIdentifiers.openrouter },
+			try {
+				// The other ending of the same rollback: the profile the activation captured is still a stored
+				// profile, so the selection returns to it. The list and the settings belong to that same
+				// restoration - this row pins the triple returning together, so a change made for the ending
+				// above cannot start pairing a restored name with the activation's list and settings.
+				vi.useFakeTimers()
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
+				await provider.contextProxy.setValue("listApiConfigMeta", [
 					{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
-				]),
-				hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
-				getModeConfigId: vi.fn().mockResolvedValue(undefined),
-				setModeConfig: vi.fn(() => binding),
+				])
+				await provider.contextProxy.setProviderSettings({
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "old-model",
+				})
+				// Both records exist, so nothing stands in the way of restoring the captured selection.
+				const storedNames = new Set(["profile-old", "profile-new"])
+				const bindingFailure = new Error("mode binding refused")
+				let failBinding!: (error: Error) => void
+				const binding = new Promise<void>((_, reject) => {
+					failBinding = reject
+				})
+				// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
+				// members the activation path awaits.
+				provider.providerSettingsManager = {
+					activateProfile: vi.fn().mockResolvedValue({
+						name: "profile-new",
+						id: "profile-new-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "new-key",
+						openRouterModelId: "openai/gpt-4o",
+					}),
+					listConfig: vi.fn().mockResolvedValue([
+						{ name: "profile-new", id: "profile-new-id", apiProvider: providerIdentifiers.openrouter },
+						{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
+					]),
+					hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					setModeConfig: vi.fn(() => binding),
+				}
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const callerOutcome = provider
+					.activateProviderProfile({ name: "profile-new" })
+					.catch((error: unknown) => error as Error)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				const drained = provider.settleProviderProfileMutations()
+				failBinding(bindingFailure)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await drained
+				expect((await callerOutcome)?.message).toContain("timed out")
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-old")
+				expect(provider.hasProviderProfileEntry("profile-old")).toBe(true)
+				const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
+				expect(entries).toEqual(["profile-old"])
+				expect(provider.contextProxy.getValues().apiProvider).toBe(providerIdentifiers.anthropic)
+				expect(provider.contextProxy.getValues().apiModelId).toBe("old-model")
+			} finally {
+				vi.useRealTimers()
+				await provider.dispose()
 			}
-			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			const callerOutcome = provider
-				.activateProviderProfile({ name: "profile-new" })
-				.catch((error: unknown) => error as Error)
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			const drained = provider.settleProviderProfileMutations()
-			failBinding(bindingFailure)
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			await drained
-			expect((await callerOutcome)?.message).toContain("timed out")
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-old")
-			expect(provider.hasProviderProfileEntry("profile-old")).toBe(true)
-			const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
-			expect(entries).toEqual(["profile-old"])
-			expect(provider.contextProxy.getValues().apiProvider).toBe(providerIdentifiers.anthropic)
-			expect(provider.contextProxy.getValues().apiModelId).toBe("old-model")
-			vi.useRealTimers()
-			await provider.dispose()
 		})
 		// Finding 4730249609 (Minor, Data Integrity and Integration, ClineProvider.ts:3294, posted
 		// 2026-11-29T05:56:15Z) asks that the rollback re-read the shared selection after it has looked up
@@ -8412,194 +8456,206 @@ describe("ClineProvider", () => {
 		// selected = stored - quoted as their output; this checkout has no docs/architecture/tla directory,
 		// so no spec file of ours is added for it.
 		it("keeps the selection a sibling view moved while the rollback looked up the displaced profile", async () => {
-			// The activation captured profile-old and is switching to profile-b, and the rename that deleted
-			// profile-old committed earlier, so the rollback begins by asking whether profile-old is still a
-			// stored profile. It reads the shared selection - profile-b - and awaits whether that name resolves.
-			// While that lookup is in flight a sibling view renames profile-b to profile-c and selects
-			// profile-c, so the answer the rollback acts on is about a record that no longer exists, and the
-			// selection it is about to overwrite is a sibling choice naming a record that does.
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
-			await provider.contextProxy.setValue("listApiConfigMeta", [
-				{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
-			])
-			await provider.contextProxy.setProviderSettings({
-				apiProvider: providerIdentifiers.anthropic,
-				apiModelId: "old-model",
-			})
-			const storedNames = new Set(["profile-b"])
-			// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
-			// members the activation and its rollback await.
-			provider.providerSettingsManager = {
-				activateProfile: vi.fn().mockResolvedValue({
-					name: "profile-b",
-					id: "profile-b-id",
-					apiProvider: providerIdentifiers.openrouter,
-					openRouterApiKey: "b-key",
-					openRouterModelId: "openai/gpt-4o",
-				}),
-				listConfig: vi
-					.fn()
-					.mockResolvedValue([
-						{ name: "profile-b", id: "profile-b-id", apiProvider: providerIdentifiers.openrouter },
-					]),
-				// The lookup of the displaced profile is the one the finding is about, so the sibling commit is
-				// modelled inside it: the rename, then the re-selection, then the answer about the name the
-				// rollback asked for - false, because by then the record is gone.
-				hasConfig: vi.fn((name: string) => {
-					if (name !== "profile-b") {
-						return Promise.resolve(storedNames.has(name))
-					}
-					return Promise.resolve()
-						.then(() => {
-							storedNames.delete("profile-b")
-							storedNames.add("profile-c")
-						})
-						.then(() => provider.contextProxy.setValue("currentApiConfigName", "profile-c"))
-						.then(() => storedNames.has(name))
-				}),
-				getModeConfigId: vi.fn().mockResolvedValue(undefined),
-				setModeConfig: vi.fn().mockRejectedValue(new Error("mode binding refused")),
+			try {
+				// The activation captured profile-old and is switching to profile-b, and the rename that deleted
+				// profile-old committed earlier, so the rollback begins by asking whether profile-old is still a
+				// stored profile. It reads the shared selection - profile-b - and awaits whether that name resolves.
+				// While that lookup is in flight a sibling view renames profile-b to profile-c and selects
+				// profile-c, so the answer the rollback acts on is about a record that no longer exists, and the
+				// selection it is about to overwrite is a sibling choice naming a record that does.
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
+				await provider.contextProxy.setValue("listApiConfigMeta", [
+					{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
+				])
+				await provider.contextProxy.setProviderSettings({
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "old-model",
+				})
+				const storedNames = new Set(["profile-b"])
+				// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
+				// members the activation and its rollback await.
+				provider.providerSettingsManager = {
+					activateProfile: vi.fn().mockResolvedValue({
+						name: "profile-b",
+						id: "profile-b-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "b-key",
+						openRouterModelId: "openai/gpt-4o",
+					}),
+					listConfig: vi
+						.fn()
+						.mockResolvedValue([
+							{ name: "profile-b", id: "profile-b-id", apiProvider: providerIdentifiers.openrouter },
+						]),
+					// The lookup of the displaced profile is the one the finding is about, so the sibling commit is
+					// modelled inside it: the rename, then the re-selection, then the answer about the name the
+					// rollback asked for - false, because by then the record is gone.
+					hasConfig: vi.fn((name: string) => {
+						if (name !== "profile-b") {
+							return Promise.resolve(storedNames.has(name))
+						}
+						return Promise.resolve()
+							.then(() => {
+								storedNames.delete("profile-b")
+								storedNames.add("profile-c")
+							})
+							.then(() => provider.contextProxy.setValue("currentApiConfigName", "profile-c"))
+							.then(() => storedNames.has(name))
+					}),
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					setModeConfig: vi.fn().mockRejectedValue(new Error("mode binding refused")),
+				}
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				// The mode binding is the write that fails, so the rollback runs with the profile list, the
+				// selection and the shared settings already written by the activation.
+				await expect(provider.activateProviderProfile({ name: "profile-b" })).rejects.toThrow(
+					"mode binding refused",
+				)
+				// The selection a sibling just moved is the one that resolves, so it stays: restoring profile-old
+				// here would overwrite a name that resolves with one that resolves to nothing. The captured profile
+				// list follows the same decision - the rollback paired with a kept selection does not resurrect the
+				// list of the profile this selection no longer names.
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-c")
+				const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
+				expect(entries).not.toContain("profile-old")
+			} finally {
+				await provider.dispose()
 			}
-			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			// The mode binding is the write that fails, so the rollback runs with the profile list, the
-			// selection and the shared settings already written by the activation.
-			await expect(provider.activateProviderProfile({ name: "profile-b" })).rejects.toThrow(
-				"mode binding refused",
-			)
-			// The selection a sibling just moved is the one that resolves, so it stays: restoring profile-old
-			// here would overwrite a name that resolves with one that resolves to nothing. The captured profile
-			// list follows the same decision - the rollback paired with a kept selection does not resurrect the
-			// list of the profile this selection no longer names.
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-c")
-			const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
-			expect(entries).not.toContain("profile-old")
-			await provider.dispose()
 		})
 		it("keeps the sibling selection even when the name it moved to has no record either", async () => {
-			// The half of the decision the row above does not separate on its own: the sibling moves the
-			// shared selection onto profile-d, and profile-d is a name the store has no record for either.
-			// The re-read still shows that the selection moved, so it stays - the finding asks for the
-			// sibling selection to be kept, not for a name that happens to resolve to be preferred. A
-			// design that decided from whether the re-read name resolves would restore the captured name
-			// here, which costs one more trip to the store and deviates from what the finding asks for
-			// rather than reading it differently; this row is what tells those two shapes apart.
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
-			await provider.contextProxy.setValue("listApiConfigMeta", [
-				{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
-			])
-			await provider.contextProxy.setProviderSettings({
-				apiProvider: providerIdentifiers.anthropic,
-				apiModelId: "old-model",
-			})
-			// profile-b is the profile the activation is moving to and the name the rollback reads;
-			// profile-d is the sibling choice, and nothing is ever stored under that name.
-			const storedNames = new Set(["profile-b"])
-			// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
-			// members the activation and its rollback await.
-			provider.providerSettingsManager = {
-				activateProfile: vi.fn().mockResolvedValue({
-					name: "profile-b",
-					id: "profile-b-id",
-					apiProvider: providerIdentifiers.openrouter,
-					openRouterApiKey: "d-key",
-				}),
-				listConfig: vi
-					.fn()
-					.mockResolvedValue([
-						{ name: "profile-b", id: "profile-b-id", apiProvider: providerIdentifiers.openrouter },
-					]),
-				// The rename and the re-selection land while the lookup of the displaced profile is in
-				// flight, and the answer comes back for a name that is gone by then.
-				hasConfig: vi.fn((name: string) => {
-					if (name !== "profile-b") {
-						return Promise.resolve(storedNames.has(name))
-					}
-					return Promise.resolve()
-						.then(() => {
-							storedNames.delete("profile-b")
-						})
-						.then(() => provider.contextProxy.setValue("currentApiConfigName", "profile-d"))
-						.then(() => storedNames.has(name))
-				}),
-				getModeConfigId: vi.fn().mockResolvedValue(undefined),
-				setModeConfig: vi.fn().mockRejectedValue(new Error("mode binding refused")),
+			try {
+				// The half of the decision the row above does not separate on its own: the sibling moves the
+				// shared selection onto profile-d, and profile-d is a name the store has no record for either.
+				// The re-read still shows that the selection moved, so it stays - the finding asks for the
+				// sibling selection to be kept, not for a name that happens to resolve to be preferred. A
+				// design that decided from whether the re-read name resolves would restore the captured name
+				// here, which costs one more trip to the store and deviates from what the finding asks for
+				// rather than reading it differently; this row is what tells those two shapes apart.
+				// The state this row models, a selection naming a record the store does not have, is borrowed
+				// from the finding concern about the selection moving during the lookup window: whether the
+				// interface lets a view end up naming a name with no record was not measured here.
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
+				await provider.contextProxy.setValue("listApiConfigMeta", [
+					{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
+				])
+				await provider.contextProxy.setProviderSettings({
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "old-model",
+				})
+				// profile-b is the profile the activation is moving to and the name the rollback reads;
+				// profile-d is the sibling choice, and nothing is ever stored under that name.
+				const storedNames = new Set(["profile-b"])
+				// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
+				// members the activation and its rollback await.
+				provider.providerSettingsManager = {
+					activateProfile: vi.fn().mockResolvedValue({
+						name: "profile-b",
+						id: "profile-b-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "d-key",
+					}),
+					listConfig: vi
+						.fn()
+						.mockResolvedValue([
+							{ name: "profile-b", id: "profile-b-id", apiProvider: providerIdentifiers.openrouter },
+						]),
+					// The rename and the re-selection land while the lookup of the displaced profile is in
+					// flight, and the answer comes back for a name that is gone by then.
+					hasConfig: vi.fn((name: string) => {
+						if (name !== "profile-b") {
+							return Promise.resolve(storedNames.has(name))
+						}
+						return Promise.resolve()
+							.then(() => {
+								storedNames.delete("profile-b")
+							})
+							.then(() => provider.contextProxy.setValue("currentApiConfigName", "profile-d"))
+							.then(() => storedNames.has(name))
+					}),
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					setModeConfig: vi.fn().mockRejectedValue(new Error("mode binding refused")),
+				}
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				await expect(provider.activateProviderProfile({ name: "profile-b" })).rejects.toThrow(
+					"mode binding refused",
+				)
+				// Both candidate names resolve to nothing here, so the selection is the whole assertion:
+				// profile-d is the choice a sibling just made and is left alone, rather than being
+				// overwritten by the captured name this rollback holds.
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-d")
+			} finally {
+				await provider.dispose()
 			}
-			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			await expect(provider.activateProviderProfile({ name: "profile-b" })).rejects.toThrow(
-				"mode binding refused",
-			)
-			// Both candidate names resolve to nothing here, so the selection is the whole assertion:
-			// profile-d is the choice a sibling just made and is left alone, rather than being
-			// overwritten by the captured name this rollback holds.
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-d")
-			await provider.dispose()
 		})
 		it("restores the captured selection when the displaced profile is gone and nothing moved during the lookup", async () => {
-			// The guard the finding asks for must not become a blanket refusal to restore: the displaced
-			// profile resolves to nothing here too, but the selection has not moved while the rollback was
-			// asking, and the captured profile is the one this view activated from, so the rollback the file
-			// already performs - name, profile list and shared settings back together - is the behaviour.
-			const provider = new ClineProvider(
-				mockContext,
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy(mockContext),
-				new WebviewFocusTracker(),
-			)
-			await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
-			await provider.contextProxy.setValue("listApiConfigMeta", [
-				{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
-			])
-			await provider.contextProxy.setProviderSettings({
-				apiProvider: providerIdentifiers.anthropic,
-				apiModelId: "old-model",
-			})
-			// A sibling rename deleted both profile-old and profile-b before the rollback asked anything; the
-			// shared selection still names profile-b because the renaming view had its own selection.
-			const storedNames = new Set(["profile-c"])
-			// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
-			// members the activation and its rollback await.
-			provider.providerSettingsManager = {
-				activateProfile: vi.fn().mockResolvedValue({
-					name: "profile-b",
-					id: "profile-b-id",
-					apiProvider: providerIdentifiers.openrouter,
-					openRouterApiKey: "b-key",
-					openRouterModelId: "openai/gpt-4o",
-				}),
-				listConfig: vi
-					.fn()
-					.mockResolvedValue([
-						{ name: "profile-b", id: "profile-b-id", apiProvider: providerIdentifiers.openrouter },
-					]),
-				hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
-				getModeConfigId: vi.fn().mockResolvedValue(undefined),
-				setModeConfig: vi.fn().mockRejectedValue(new Error("mode binding refused")),
+			try {
+				// The guard the finding asks for must not become a blanket refusal to restore: the displaced
+				// profile resolves to nothing here too, but the selection has not moved while the rollback was
+				// asking, and the captured profile is the one this view activated from, so the rollback the file
+				// already performs - name, profile list and shared settings back together - is the behaviour.
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				await provider.contextProxy.setValue("currentApiConfigName", "profile-old")
+				await provider.contextProxy.setValue("listApiConfigMeta", [
+					{ name: "profile-old", id: "profile-old-id", apiProvider: providerIdentifiers.anthropic },
+				])
+				await provider.contextProxy.setProviderSettings({
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "old-model",
+				})
+				// A sibling rename deleted both profile-old and profile-b before the rollback asked anything; the
+				// shared selection still names profile-b because the renaming view had its own selection.
+				const storedNames = new Set(["profile-c"])
+				// @ts-ignore - Replace providerSettingsManager with a test double; the double backs only the
+				// members the activation and its rollback await.
+				provider.providerSettingsManager = {
+					activateProfile: vi.fn().mockResolvedValue({
+						name: "profile-b",
+						id: "profile-b-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "b-key",
+						openRouterModelId: "openai/gpt-4o",
+					}),
+					listConfig: vi
+						.fn()
+						.mockResolvedValue([
+							{ name: "profile-b", id: "profile-b-id", apiProvider: providerIdentifiers.openrouter },
+						]),
+					hasConfig: vi.fn((name: string) => Promise.resolve(storedNames.has(name))),
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					setModeConfig: vi.fn().mockRejectedValue(new Error("mode binding refused")),
+				}
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				await expect(provider.activateProviderProfile({ name: "profile-b" })).rejects.toThrow(
+					"mode binding refused",
+				)
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-old")
+				const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
+				expect(entries).toEqual(["profile-old"])
+				expect(provider.contextProxy.getValues().apiProvider).toBe(providerIdentifiers.anthropic)
+				expect(provider.contextProxy.getValues().apiModelId).toBe("old-model")
+			} finally {
+				await provider.dispose()
 			}
-			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			await expect(provider.activateProviderProfile({ name: "profile-b" })).rejects.toThrow(
-				"mode binding refused",
-			)
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-old")
-			const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
-			expect(entries).toEqual(["profile-old"])
-			expect(provider.contextProxy.getValues().apiProvider).toBe(providerIdentifiers.anthropic)
-			expect(provider.contextProxy.getValues().apiModelId).toBe("old-model")
-			await provider.dispose()
 		})
 
 		it("does not rewrite unrelated global keys when an activation rollback restores provider settings", async () => {

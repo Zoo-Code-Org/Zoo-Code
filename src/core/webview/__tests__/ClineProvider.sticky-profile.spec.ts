@@ -2813,41 +2813,54 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				apiProvider: providerIdentifiers.openrouter,
 			})
 
-			await vi.waitFor(() => {
-				if (sweepingPost.mock.calls.length === 0) {
-					throw new Error("the sweep has not reached the sibling refresh yet")
+			// The deletion can reject before this row reaches its poll, and its outcome is examined
+			// below: a handler attached here keeps that rejection from going unexamined meanwhile.
+			void deleting.catch(() => undefined)
+			// Everything from the poll on can throw - the poll can time out, the sibling refresh can
+			// reject - and the gate, the deletion and the other view have to be settled either way,
+			// so the releasing and the awaits below run in finally.
+			try {
+				await vi.waitFor(() => {
+					if (sweepingPost.mock.calls.length === 0) {
+						throw new Error("the sweep has not reached the sibling refresh yet")
+					}
+				})
+				// Parked there, this view, its overlay and its conversation all name the survivor with the
+				// survivor settings. The other view now saves that profile, and the refresh a save runs for every
+				// view pinned to it pushes newer settings into this very conversation and rebuilds its handler.
+				const newerSurvivorSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "mock-key",
+					openRouterModelId: "openai/gpt-4.1",
 				}
-			})
-			// Parked there, this view, its overlay and its conversation all name the survivor with the
-			// survivor settings. The other view now saves that profile, and the refresh a save runs for every
-			// view pinned to it pushes newer settings into this very conversation and rebuilds its handler.
-			const newerSurvivorSettings = {
-				apiProvider: providerIdentifiers.openrouter,
-				openRouterApiKey: "mock-key",
-				openRouterModelId: "openai/gpt-4.1",
+				await sibling["refreshViewLocalStateForUpdatedProfile"]("cli-profile", newerSurvivorSettings)
+				gate.release()
+
+				await expect(deleting).rejects.toThrow("sibling refresh refused")
+
+				// The conversation this deletion reconfigured is now running another view settings, which are
+				// newer than anything this rollback captured. It stays put: the instance and the profile name
+				// still match what this deletion wrote, so this is exactly the case an instance-and-name guard
+				// alone gets wrong, and putting the captured configuration back would drop the newer write.
+				expect(actingTask.apiConfiguration).toBe(newerSurvivorSettings)
+				// and it is no longer holding what this deletion captured at its own write: the newer view won
+				// the conversation, which is the outcome this guard exists to produce.
+				expect(actingTask.apiConfiguration).not.toBe(configurationBefore)
+				expect(actingTask.updateApiConfiguration).toHaveBeenLastCalledWith(newerSurvivorSettings)
+				expect(actingTask.taskApiConfigName).toBe("cli-profile")
+				// The shared half of the rollback still ran, so the failed deletion is still a failed deletion.
+				expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
+				expect(provider.contextProxy.getValues().currentApiConfigName).toBe("cli-profile")
+				// The view half is untouched by this change and stays as the rollback leaves it: the pin is back
+				// on the profile this deletion removed.
+				expect(provider.pinnedProfileName).toBe("doomed-profile")
+			} finally {
+				// Releasing a settled gate is a no-op: the release inside the try above and this one
+				// agree, and this one also runs when the row failed before reaching it.
+				gate.release()
+				await deleting.catch(() => undefined)
+				await sibling.dispose()
 			}
-			await sibling["refreshViewLocalStateForUpdatedProfile"]("cli-profile", newerSurvivorSettings)
-			gate.release()
-
-			await expect(deleting).rejects.toThrow("sibling refresh refused")
-
-			// The conversation this deletion reconfigured is now running another view settings, which are
-			// newer than anything this rollback captured. It stays put: the instance and the profile name
-			// still match what this deletion wrote, so this is exactly the case an instance-and-name guard
-			// alone gets wrong, and putting the captured configuration back would drop the newer write.
-			expect(actingTask.apiConfiguration).toBe(newerSurvivorSettings)
-			// and it is no longer holding what this deletion captured at its own write: the newer view won
-			// the conversation, which is the outcome this guard exists to produce.
-			expect(actingTask.apiConfiguration).not.toBe(configurationBefore)
-			expect(actingTask.updateApiConfiguration).toHaveBeenLastCalledWith(newerSurvivorSettings)
-			expect(actingTask.taskApiConfigName).toBe("cli-profile")
-			// The shared half of the rollback still ran, so the failed deletion is still a failed deletion.
-			expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
-			expect(provider.contextProxy.getValues().currentApiConfigName).toBe("cli-profile")
-			// The view half is untouched by this change and stays as the rollback leaves it: the pin is back
-			// on the profile this deletion removed.
-			expect(provider.pinnedProfileName).toBe("doomed-profile")
-			await sibling.dispose()
 		})
 
 		it("keeps the superseded profile settings out of the buffer when the pin is cleared during the load window", async () => {
