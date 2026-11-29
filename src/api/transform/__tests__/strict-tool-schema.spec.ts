@@ -24,17 +24,19 @@ function constraintNote(removed: Schema): string {
  */
 function resolveLocalPointer(root: unknown, ref: string): unknown {
 	let node: unknown = root
-	for (const rawSegment of ref.slice(2).split("/")) {
-		// A URI fragment percent-decodes first, then the JSON Pointer "~"
-		// escapes, so the definition named "A B" matches "A%20B" exactly
-		// like the production parser (review 4726391009).
-		let percentDecoded = rawSegment
-		try {
-			percentDecoded = decodeURIComponent(rawSegment)
-		} catch {
-			percentDecoded = rawSegment
-		}
-		const segment = percentDecoded.replace(/~1/g, "/").replace(/~0/g, "~")
+	// A URI fragment percent-decodes BEFORE the pointer splits (RFC 6901
+	// section 6), so a "%2F"-encoded slash names a separator exactly like
+	// the raw "/" it encodes; the JSON Pointer "~" escapes then unescape
+	// per token. The oracle mirrors the production parser (reviews
+	// 4726391009, 4729339481).
+	let pointer = ref.slice(2)
+	try {
+		pointer = decodeURIComponent(pointer)
+	} catch {
+		pointer = ref.slice(2)
+	}
+	for (const rawSegment of pointer.split("/")) {
+		const segment = rawSegment.replace(/~1/g, "/").replace(/~0/g, "~")
 		if (Array.isArray(node)) {
 			const index = Number(segment)
 			if (!Number.isInteger(index) || index < 0 || index >= node.length) {
@@ -72,6 +74,11 @@ function matchesType(type: string, value: unknown): boolean {
 }
 
 function accepts(schema: unknown, value: unknown, root?: unknown): boolean {
+	if (typeof schema === "boolean") {
+		// A Boolean Schema IS the verdict (Draft 2020-12): false rejects
+		// every value, true accepts everything (review 4729339450).
+		return schema
+	}
 	if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
 		return true
 	}
@@ -97,7 +104,9 @@ function accepts(schema: unknown, value: unknown, root?: unknown): boolean {
 		accepted = false
 	}
 	if (typeof s.pattern === "string") {
-		if (typeof value !== "string" || !new RegExp(s.pattern).test(value)) {
+		// Draft 2020-12 applies pattern to strings only: a non-string
+		// satisfies the keyword trivially (review 4729339453).
+		if (typeof value === "string" && !new RegExp(s.pattern).test(value)) {
 			accepted = false
 		}
 	}
@@ -588,7 +597,12 @@ describe("stripUnsupportedStrictKeywords", () => {
 			},
 			required: ["choice", "other"],
 			$defs: {
-				Choice: { oneOf: [{ type: "string", pattern: "^a$" }, { type: "integer" }] },
+				Choice: {
+					oneOf: [
+						{ type: "object", properties: { inner: { type: "string", pattern: "^i$" } } },
+						{ type: "integer" },
+					],
+				},
 				Plain: { type: "string" },
 			},
 		}
@@ -598,6 +612,18 @@ describe("stripUnsupportedStrictKeywords", () => {
 		// The pointer's suffix below the relocated position survives; a
 		// pointer naming an unrelocated position stays verbatim.
 		expect(inner.$ref).toBe("#/$defs/Choice/anyOf/0/properties/inner")
+		// The suffix names a real target: the moved branch still carries
+		// the inner property, and the emitted reference resolves to it and
+		// applies it (review 4729339459). A rewrite that left another
+		// dangling pointer would fail the resolution and the value checks.
+		const target = resolveLocalPointer(stripped, inner.$ref as string)
+		// The suffix names the inner property schema itself: it survives
+		// the move with its declared type and the recorded pattern hint.
+		expect(target).toStrictEqual({ type: "string", description: constraintNote({ pattern: "^i$" }) })
+		// The reference applies the moved branch's inner constraint at this
+		// position: a string passes the referenced type, a number fails it.
+		expect(accepts(inner, "ok", stripped)).toBe(true)
+		expect(accepts(inner, 5, stripped)).toBe(false)
 		const other = (stripped.properties as Schema).other as Schema
 		expect(other.$ref).toBe("#/$defs/Plain")
 	})
@@ -736,7 +762,10 @@ describe("stripUnsupportedStrictKeywords", () => {
 		// retained exactly-one rule would accept nothing, so the branches
 		// relax under anyOf.
 		expect(v).not.toHaveProperty("oneOf")
-		expect(v.anyOf).toBeDefined()
+		// The full alternative list survives the relaxation: the unchanged
+		// reference branch and the plain string branch both keep their position,
+		// so anyOf: [{}] or a lost alternative cannot pass (review 4729339463).
+		expect(v.anyOf).toStrictEqual([{ $ref: "#/$defs/P" }, { type: "string" }])
 		expect(accepts(v, "bb", stripped)).toBe(true)
 	})
 
@@ -800,6 +829,89 @@ describe("stripUnsupportedStrictKeywords", () => {
 		expect(w).not.toHaveProperty("description")
 	})
 
+	it("keeps an encoded unrelated reference verbatim beside a moving one (review 4729339490)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				move: { $ref: "#/$defs/Choice/oneOf/0" },
+				unrelated: { $ref: "#/%6Eowhere" },
+			},
+			required: ["move", "unrelated"],
+			$defs: { Choice: { oneOf: [{ type: "string", pattern: "^a$" }, { type: "integer" }] } },
+		}
+		const stripped = strip(schema)
+		const props = stripped.properties as Schema
+		expect((props.move as Schema).$ref).toBe("#/$defs/Choice/anyOf/0")
+		// The unrelated pointer was already broken and stays byte for byte:
+		// the rewrite encodes a destination only after a relocation
+		// matched, so it must not normalize this reference to "#/nowhere".
+		expect(props.unrelated).toStrictEqual({ $ref: "#/%6Eowhere" })
+	})
+
+	it("repairs a plain-name reference to a removed $anchor (review 4729339494)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				gate: { if: { pattern: "^a$" }, then: { $anchor: "branch", type: "string" } },
+				w: { $ref: "#branch" },
+			},
+			required: ["gate", "w"],
+		}
+		const stripped = strip(schema)
+		const props = stripped.properties as Schema
+		// The stripped predicate drops the then branch, and with it the
+		// "branch" anchor the plain-name fragment resolved to: the same
+		// relaxation-only repair as a pointer into a removed subtree.
+		const w = props.w as Schema
+		expect(w).not.toHaveProperty("$ref")
+		expect(w.description).toBe("Unresolvable reference #branch removed (its target was stripped)")
+	})
+
+	it("keeps a plain-name reference to a surviving $anchor (review 4729339494 control)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				gate: { if: { pattern: "^a$" }, then: { $anchor: "branch", type: "string" } },
+				keep: { $anchor: "kept", type: "string" },
+				w: { $ref: "#kept" },
+			},
+			required: ["gate", "keep", "w"],
+		}
+		const stripped = strip(schema)
+		const props = stripped.properties as Schema
+		// The "kept" anchor survives the strip, so its reference stays
+		// exactly as declared.
+		expect((props.w as Schema).$ref).toBe("#kept")
+		expect(props.gate).toHaveProperty("if")
+	})
+
+	it("repairs an anchor reference within its own resource only (review 4729339494)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				root: { $anchor: "branch", type: "string" },
+				embedded: {
+					$id: "https://example.com/embedded",
+					type: "object",
+					properties: {
+						gate: { if: { pattern: "^a$" }, then: { $anchor: "branch", type: "string" } },
+						w: { $ref: "#branch" },
+					},
+					required: ["gate", "w"],
+				},
+			},
+			required: ["root", "embedded"],
+		}
+		const stripped = strip(schema)
+		const props = stripped.properties as Schema
+		// The root anchor survives; the embedded resource's own "branch"
+		// anchor dropped with its conditional, and only the reference
+		// inside that resource is repaired.
+		expect((props.root as Schema).$anchor).toBe("branch")
+		const inner = (props.embedded as Schema).properties as Schema
+		expect(inner.w).not.toHaveProperty("$ref")
+	})
+
 	it("relaxes unevaluatedProperties when a dropped branch evaluated the extra key (review 4726391005)", () => {
 		const schema: Schema = {
 			type: "object",
@@ -851,6 +963,30 @@ describe("stripUnsupportedStrictKeywords", () => {
 		expect(accepts(pick, 5, stripped)).toBe(false)
 	})
 
+	it("rewrites both encodings of a reference to the same moved branch (review 4729339481)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				plain: { $ref: "#/$defs/Choice/oneOf/0" },
+				encoded: { $ref: "#/$defs%2FChoice/oneOf/0" },
+			},
+			required: ["plain", "encoded"],
+			$defs: { Choice: { oneOf: [{ type: "string", pattern: "^a$" }, { type: "integer" }] } },
+		}
+		const stripped = strip(schema)
+		const props = stripped.properties as Schema
+		// The fragment percent-decodes BEFORE the pointer splits (RFC 6901
+		// section 6), so "%2F" names the same separator the raw "/" does:
+		// both encodings follow the relocation to the same branch instead
+		// of emitting a "~1"-mangled pointer that repair cannot recognize.
+		expect((props.plain as Schema).$ref).toBe("#/$defs/Choice/anyOf/0")
+		expect((props.encoded as Schema).$ref).toBe("#/$defs/Choice/anyOf/0")
+		// Both pointers resolve to the moved string branch in the emitted
+		// document.
+		expect(accepts(props.encoded, "bb", stripped)).toBe(true)
+		expect(accepts(props.encoded, 5, stripped)).toBe(false)
+	})
+
 	it("keeps a property named __proto__ across a strip that repairs pointers (review 4726391002)", () => {
 		// The computed key makes "__proto__" an OWN data property, the way
 		// a caller's JSON.parse'd tool schema arrives - a plain literal
@@ -876,6 +1012,37 @@ describe("stripUnsupportedStrictKeywords", () => {
 		expect(props.__proto__).toStrictEqual({ type: "string", title: "legacy" })
 		expect(props.guarded).not.toHaveProperty("pattern")
 		expect((props.move as Schema).anyOf).toBeDefined()
+	})
+
+	it("keeps a relocation inside the resource that owns the reference (review 4729339486)", () => {
+		const schema: Schema = {
+			type: "object",
+			properties: {
+				root: { $ref: "#/$defs/Choice/oneOf/0" },
+				embedded: {
+					$id: "https://example.com/embedded",
+					type: "object",
+					properties: {
+						local: { $ref: "#/$defs/Choice/oneOf/0" },
+					},
+					required: ["local"],
+					$defs: { Choice: { type: "object" } },
+				},
+			},
+			required: ["root", "embedded"],
+			$defs: { Choice: { oneOf: [{ type: "string", pattern: "^a$" }, { type: "integer" }] } },
+		}
+		const stripped = strip(schema)
+		const props = stripped.properties as Schema
+		// Only the root's Choice.oneOf relocated: the root reference
+		// follows the move...
+		expect((props.root as Schema).$ref).toBe("#/$defs/Choice/anyOf/0")
+		// ...while the embedded resource carries its own $defs/Choice, so
+		// its fragment still resolves against the embedded resource - the
+		// root-recorded move must not rewrite it.
+		expect(((props.embedded as Schema).properties as Schema).local as Schema).toStrictEqual({
+			$ref: "#/$defs/Choice/oneOf/0",
+		})
 	})
 
 	it("applies every ancestor relocation to a nested moved reference (review 4728045843)", () => {
@@ -934,6 +1101,83 @@ describe("stripUnsupportedStrictKeywords", () => {
 		// branches stay, and the closed-array rule is an ordinary one.
 		expect(stripped.unevaluatedItems).toBe(false)
 		expect(stripped.then).toStrictEqual({ prefixItems: [true] })
+	})
+
+	it("does not relax unevaluatedItems for literal data in a dropped branch (review 4728409058)", () => {
+		const schema: Schema = {
+			type: "array",
+			if: { minItems: 2 },
+			then: { const: [{ items: "literal" }] },
+			unevaluatedItems: false,
+		}
+		const stripped = strip(schema)
+		// The branch dropped, but a const value is asserted data: the
+		// "items" key inside it evaluated nothing, so the closed rule is an
+		// ordinary one and stays - [] keeps its sole accepted shape.
+		expect(stripped.unevaluatedItems).toBe(false)
+		expect(stripped.then).toBeUndefined()
+		expect(accepts(stripped, [])).toBe(true)
+	})
+
+	it("does not relax unevaluatedProperties for literal data in a dropped branch (review 4728409058)", () => {
+		const schema: Schema = {
+			type: "object",
+			if: { minProperties: 1 },
+			then: { const: { properties: "literal" } },
+			unevaluatedProperties: false,
+		}
+		const stripped = strip(schema)
+		// Same literal rule for the key-evaluating detector: the
+		// "properties" key inside the const value is a value, not a rule.
+		expect(stripped.unevaluatedProperties).toBe(false)
+		expect(accepts(stripped, {})).toBe(true)
+	})
+
+	it("relaxes a closure when the dropped branch supplied unevaluatedProperties (review 4729339483)", () => {
+		const schema: Schema = {
+			type: "object",
+			if: { minProperties: 1 },
+			then: { unevaluatedProperties: true },
+			unevaluatedProperties: false,
+		}
+		// Declared ground truth: {"x":1} passes the predicate and the then
+		// branch's unevaluatedProperties: true evaluates x, so the outer
+		// closure accepts it.
+		const stripped = strip(schema)
+		// The dropped branch's unevaluatedProperties: true was what
+		// evaluated x; a retained closure would forbid every key, so it
+		// relaxes. The oracle does not model unevaluated*, so the relaxation
+		// itself is asserted structurally.
+		expect(stripped.unevaluatedProperties).toBe(true)
+		expect(stripped.then).toBeUndefined()
+		expect(String(stripped.description)).toContain("then")
+	})
+
+	it("relaxes unevaluatedItems when the dropped branch supplied it (review 4729339483)", () => {
+		const schema: Schema = {
+			type: "array",
+			if: { minItems: 2 },
+			then: { unevaluatedItems: true },
+			unevaluatedItems: false,
+		}
+		const stripped = strip(schema)
+		// The removed branch supplied the item evaluation through
+		// unevaluatedItems: true; the retained closure relaxes.
+		expect(stripped.unevaluatedItems).toBe(true)
+		expect(stripped.then).toBeUndefined()
+	})
+
+	it("keeps the closure when the dropped branch supplies no evaluation (review 4729339483 control)", () => {
+		const schema: Schema = {
+			type: "object",
+			if: { minProperties: 1 },
+			then: { unevaluatedProperties: false },
+			unevaluatedProperties: false,
+		}
+		const stripped = strip(schema)
+		// unevaluatedProperties: false accepts nothing, so the dropped
+		// branch supplied no evaluation and the closed rule stays.
+		expect(stripped.unevaluatedProperties).toBe(false)
 	})
 
 	it("propagates conditional evaluation loss to an enclosing allOf closure (review 4728045852)", () => {
@@ -999,5 +1243,23 @@ describe("stripUnsupportedStrictKeywords", () => {
 		// (Draft 2020-12): the acceptance oracle must never let a
 		// combinator's early verdict skip the sibling keywords.
 		expect(accepts(schema, value)).toBe(expected)
+	})
+	it("rejects a value against the boolean schema false (review 4729339450)", () => {
+		// The Boolean schema IS the verdict: false accepts nothing.
+		expect(accepts(false, 1)).toBe(false)
+		expect(accepts({ anyOf: [false] }, 1)).toBe(false)
+		// The passing control: the boolean true schema accepts everything.
+		expect(accepts({ anyOf: [true] }, 1)).toBe(true)
+	})
+
+	it("applies pattern only to strings in the oracle (review 4729339453)", () => {
+		// A non-string satisfies a pattern schema trivially.
+		expect(accepts({ pattern: "^a$" }, 5)).toBe(true)
+		// In the oneOf the number now matches BOTH alternatives, and the
+		// exactly-one rule rejects it.
+		expect(accepts({ oneOf: [{ pattern: "^a$" }, { type: "number" }] }, 5)).toBe(false)
+		// The string controls keep their verdicts.
+		expect(accepts({ oneOf: [{ pattern: "^a$" }, { type: "number" }] }, "a")).toBe(true)
+		expect(accepts({ oneOf: [{ pattern: "^a$" }, { type: "number" }] }, "b")).toBe(false)
 	})
 })

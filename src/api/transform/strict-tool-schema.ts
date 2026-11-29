@@ -91,25 +91,24 @@ function escapePointerToken(token: string): string {
 	return token.replace(/~/g, "~0").replace(/\//g, "~1")
 }
 
-// Splits a "#/..." pointer into decoded segments. Percent-escapes decode
-// first, then the "~" escapes, so a definition named "A/B" matches the
-// reference "#/$defs/A~1B" and a name with a space matches "A%20B". A
-// malformed percent-escape keeps the raw segment.
-function decodePointerSegments(ref: string): string[] | undefined {
+// Splits a "#/..." pointer into decoded segments. RFC 6901 section 6
+// percent-decodes the whole fragment BEFORE the pointer splits, so a
+// "%2F"-encoded slash separates tokens exactly like the raw "/" it encodes
+// ("#/$defs%2FChoice" and "#/$defs/Choice" name the same target); the JSON
+// Pointer "~" escapes then unescape per token, so "~1" inside a token
+// stays a literal slash. A fragment with a malformed percent-escape keeps
+// its raw form.
+export function decodePointerSegments(ref: string): string[] | undefined {
 	if (!ref.startsWith("#/")) {
 		return undefined
 	}
-	const segments: string[] = []
-	for (const rawSegment of ref.slice(2).split("/")) {
-		let decoded = rawSegment
-		try {
-			decoded = decodeURIComponent(rawSegment)
-		} catch {
-			decoded = rawSegment
-		}
-		segments.push(decoded.replace(/~1/g, "/").replace(/~0/g, "~"))
+	let pointer = ref.slice(2)
+	try {
+		pointer = decodeURIComponent(pointer)
+	} catch {
+		// A malformed percent-escape keeps the raw fragment.
 	}
-	return segments
+	return pointer.split("/").map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"))
 }
 
 // The strip pass builds document paths from the same escaped tokens, so a
@@ -164,14 +163,17 @@ function defineOwnKey(target: Record<string, unknown>, key: string, value: unkno
 	Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
-// Whether a subtree evaluates object keys through properties or
-// patternProperties rules: a dropped conditional branch that did takes
-// those evaluations with it, so a retained unevaluatedProperties rule at
-// the conditional's level would forbid a value the original accepted
-// (review 4726391005).
-function carriesPropertyEvaluation(value: unknown, seen: Set<unknown> = new Set()): boolean {
+// Whether a subtree evaluates object keys through properties,
+// patternProperties or a supplied unevaluatedProperties rule: a dropped
+// conditional branch that did takes those evaluations with it, so a
+// retained unevaluatedProperties rule at the conditional's level would
+// forbid a value the original accepted (review 4726391005). Literal data
+// under const, enum, default and examples is not a schema - keys named
+// "properties" inside it are asserted values, not rules - so the walk
+// skips those keywords outside name-to-schema maps (review 4728409058).
+function carriesPropertyEvaluation(value: unknown, insideSchemaMap = false, seen: Set<unknown> = new Set()): boolean {
 	if (Array.isArray(value)) {
-		return value.some((entry) => carriesPropertyEvaluation(entry, seen))
+		return value.some((entry) => carriesPropertyEvaluation(entry, insideSchemaMap, seen))
 	}
 	if (!isRecord(value) || seen.has(value)) {
 		return false
@@ -180,17 +182,33 @@ function carriesPropertyEvaluation(value: unknown, seen: Set<unknown> = new Set(
 	if ("properties" in value || "patternProperties" in value) {
 		return true
 	}
-	return Object.values(value).some((entry) => carriesPropertyEvaluation(entry, seen))
+	// An unevaluatedProperties rule inside the branch evaluates keys too:
+	// true evaluates every key and a schema object evaluates the keys it
+	// applies to, while false accepts nothing (review 4729339483).
+	const unevaluated = value.unevaluatedProperties
+	if (unevaluated === true || isRecord(unevaluated)) {
+		return true
+	}
+	for (const [key, entry] of Object.entries(value)) {
+		if (!insideSchemaMap && LITERAL_VALUE_KEYWORDS.has(key)) {
+			continue
+		}
+		if (carriesPropertyEvaluation(entry, insideSchemaMap ? false : entersSchemaMap(key, entry), seen)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether a subtree evaluates array items through items, prefixItems,
-// additionalItems or contains rules: a dropped conditional branch that did
-// takes those evaluations with it, so a retained unevaluatedItems rule at
-// the conditional's level would forbid an item the original accepted
-// (review 4728045848).
-function carriesItemEvaluation(value: unknown, seen: Set<unknown> = new Set()): boolean {
+// additionalItems, contains or a supplied unevaluatedItems rule: a dropped
+// conditional branch that did takes those evaluations with it, so a
+// retained unevaluatedItems rule at the conditional's level would forbid
+// an item the original accepted (reviews 4728045848, 4729339483). The
+// literal-keyword skip follows the property detector (review 4728409058).
+function carriesItemEvaluation(value: unknown, insideSchemaMap = false, seen: Set<unknown> = new Set()): boolean {
 	if (Array.isArray(value)) {
-		return value.some((entry) => carriesItemEvaluation(entry, seen))
+		return value.some((entry) => carriesItemEvaluation(entry, insideSchemaMap, seen))
 	}
 	if (!isRecord(value) || seen.has(value)) {
 		return false
@@ -199,7 +217,19 @@ function carriesItemEvaluation(value: unknown, seen: Set<unknown> = new Set()): 
 	if ("items" in value || "prefixItems" in value || "additionalItems" in value || "contains" in value) {
 		return true
 	}
-	return Object.values(value).some((entry) => carriesItemEvaluation(entry, seen))
+	const unevaluated = value.unevaluatedItems
+	if (unevaluated === true || isRecord(unevaluated)) {
+		return true
+	}
+	for (const [key, entry] of Object.entries(value)) {
+		if (!insideSchemaMap && LITERAL_VALUE_KEYWORDS.has(key)) {
+			continue
+		}
+		if (carriesItemEvaluation(entry, insideSchemaMap ? false : entersSchemaMap(key, entry), seen)) {
+			return true
+		}
+	}
+	return false
 }
 
 // True when the loss path reaches here through same-instance applicators
@@ -263,6 +293,15 @@ function collectLocalRefs(value: unknown, insideSchemaMap: boolean, out: string[
 	}
 }
 
+// True when a subtree mentions a "$ref" at a schema position: the
+// referenced target applies at validation time, so a static evaluation
+// cannot establish the subtree's acceptance (review 4729339446).
+export function mentionsSchemaRef(value: unknown): boolean {
+	const refs: string[] = []
+	collectLocalRefs(value, false, refs)
+	return refs.length > 0
+}
+
 // True when the reference points at a changed location: its target moved
 // under a recorded relocation or a changed node sits at, above or below
 // the target (review 4726104174).
@@ -292,23 +331,24 @@ function subtreeReachesChangedTarget(value: unknown, facts: StripFacts): boolean
 	return refs.some((ref) => refReachesChangedTarget(ref, facts))
 }
 
-// Resolves decoded pointer segments against a document root.
-function resolvePointerSegments(root: unknown, segments: string[]): boolean {
+// Resolves decoded pointer segments to the node they name, or undefined
+// when a hop is missing.
+function nodeAtSegments(root: unknown, segments: string[]): unknown {
 	let node: unknown = root
 	for (const segment of segments) {
 		if (Array.isArray(node)) {
 			if (!/^(0|[1-9][0-9]*)$/.test(segment) || Number(segment) >= node.length) {
-				return false
+				return undefined
 			}
 			node = node[Number(segment)]
 			continue
 		}
 		if (!isRecord(node) || !Object.prototype.hasOwnProperty.call(node, segment)) {
-			return false
+			return undefined
 		}
 		node = node[segment]
 	}
-	return true
+	return node
 }
 
 /**
@@ -341,27 +381,45 @@ function isUnsupportedKeyword(key: string, value: unknown): boolean {
  * location the branches occupy after the relaxation. Matching compares
  * DECODED pointer segments, so a reference written percent-encoded matches
  * the same location a raw name records, and the rewritten pointer is
- * re-encoded per segment (review 4726391009). Matching is segment-boundary
- * exact, so "#/$defs/a" does not collide with a property named with the
- * same prefix, and the longest prefix applies first - relocations arrive
- * pre-sorted once per strip. Every matching relocation applies: nested
- * moves compose, an ancestor move rewriting the updated segments of an
- * inner move, because the emitted schema only has the outermost new
- * location (review 4728045843). Literal values under const, enum, default
- * and examples stay verbatim at schema positions; entries of a
- * name-to-schema map are schemas and their references relocate with
- * everything else (review 4726104168).
+ * re-encoded per segment - but only once a relocation matched: an
+ * unrelated reference keeps its declared form verbatim, so an
+ * already-broken encoded pointer is not silently normalized (review
+ * 4729339490). Matching is segment-boundary exact, so "#/$defs/a" does not
+ * collide with a property named with the same prefix, and the longest
+ * prefix applies first - relocations arrive pre-sorted once per strip.
+ * Every matching relocation applies: nested moves compose, an ancestor
+ * move rewriting the updated segments of an inner move, because the
+ * emitted schema only has the outermost new location (review 4728045843).
+ * A relocation applies only inside the resource that owns the moved rule:
+ * a subtree with its own "$id" resolves its fragments against itself, so a
+ * root-recorded move never rewrites a reference of an embedded resource
+ * (review 4729339486). Literal values under const, enum, default and
+ * examples stay verbatim at schema positions; entries of a name-to-schema
+ * map are schemas and their references relocate with everything else
+ * (review 4726104168).
  */
-function rewriteRelocatedRefs(node: unknown, relocations: RefRelocation[], insideSchemaMap = false): unknown {
+function rewriteRelocatedRefs(
+	node: unknown,
+	relocations: RefRelocation[],
+	path = "#",
+	resourcePath = "#",
+	insideSchemaMap = false,
+): unknown {
 	if (relocations.length === 0) {
 		return node
 	}
 	if (Array.isArray(node)) {
-		return node.map((entry) => rewriteRelocatedRefs(entry, relocations, insideSchemaMap))
+		return node.map((entry, index) =>
+			rewriteRelocatedRefs(entry, relocations, `${path}/${index}`, resourcePath, insideSchemaMap),
+		)
 	}
 	if (!isRecord(node)) {
 		return node
 	}
+	// A subtree carrying its own "$id" starts an embedded schema resource:
+	// its fragments resolve against that subtree, so the resource base
+	// changes here (review 4729339486).
+	const base = typeof node.$id === "string" ? path : resourcePath
 	const result: Record<string, unknown> = {}
 	for (const [key, value] of Object.entries(node)) {
 		if (!insideSchemaMap && LITERAL_VALUE_KEYWORDS.has(key)) {
@@ -372,24 +430,35 @@ function rewriteRelocatedRefs(node: unknown, relocations: RefRelocation[], insid
 			let ref = value
 			const refSegments = decodePointerSegments(ref)
 			if (refSegments !== undefined) {
-				// Every matching relocation applies to the updated
-				// segments: a reference to a branch that moved inside a
-				// subtree which itself moved needs the ancestor move too,
-				// or the pointer would name the old outer location the
-				// emitted schema no longer has (review 4728045843).
+				const resourceSegments = decodePathSegments(base)
 				let segments = refSegments
+				let matched = false
 				for (const relocation of relocations) {
 					const oldSegments = decodePathSegments(relocation.oldPrefix)
-					if (!relocationMatches(segments, oldSegments)) {
+					// The move applies only when its old location lies
+					// inside this reference's own resource; the match
+					// then compares the segments relative to the
+					// resource root, still boundary-exact.
+					if (!relocationMatches(oldSegments, resourceSegments)) {
 						continue
 					}
-					// The new location's decoded segments plus the
+					const relativeOld = oldSegments.slice(resourceSegments.length)
+					if (!relocationMatches(segments, relativeOld)) {
+						continue
+					}
+					matched = true
+					// The new location's relative segments plus the
 					// untouched decoded tail, re-encoded as a fragment:
 					// the pointer keeps naming the same target constraint
 					// after the move (review 4726391009).
-					segments = [...decodePathSegments(relocation.newPrefix), ...segments.slice(oldSegments.length)]
+					segments = [
+						...decodePathSegments(relocation.newPrefix).slice(resourceSegments.length),
+						...segments.slice(relativeOld.length),
+					]
 				}
-				ref = `#/${segments.map(encodePointerSegment).join("/")}`
+				if (matched) {
+					ref = `#/${segments.map(encodePointerSegment).join("/")}`
+				}
 			}
 			defineOwnKey(result, key, ref)
 			continue
@@ -397,7 +466,13 @@ function rewriteRelocatedRefs(node: unknown, relocations: RefRelocation[], insid
 		defineOwnKey(
 			result,
 			key,
-			rewriteRelocatedRefs(value, relocations, insideSchemaMap ? false : entersSchemaMap(key, value)),
+			rewriteRelocatedRefs(
+				value,
+				relocations,
+				`${path}/${escapePointerToken(key)}`,
+				base,
+				insideSchemaMap ? false : entersSchemaMap(key, value),
+			),
 		)
 	}
 	return result
@@ -411,7 +486,9 @@ function rewriteRelocatedRefs(node: unknown, relocations: RefRelocation[], insid
  * rewrite cannot repair a deletion (review 4726104178). A pointer that
  * resolved in the declared schema but resolves nowhere in the stripped
  * document is dropped: the node keeps its remaining keywords and records
- * the repair in its description. Inlining the removed target is not an
+ * the repair in its description. A plain-name fragment gets the same
+ * repair when its "$anchor" target was stripped, tracked per schema
+ * resource (review 4729339494). Inlining the removed target is not an
  * option - its stripped form does not exist (the branch was never
  * stripped) or would re-tighten the referencing position - and keeping its
  * original form would ship the forbidden keyword the strict endpoint
@@ -425,55 +502,139 @@ function inlineUnresolvableRefs(
 	declaredRoot: unknown,
 	insideSchemaMap = false,
 ): unknown {
-	if (Array.isArray(node)) {
-		return node.map((entry) => inlineUnresolvableRefs(entry, strippedRoot, declaredRoot, insideSchemaMap))
-	}
-	if (!isRecord(node)) {
-		return node
-	}
-	const result: Record<string, unknown> = {}
-	let droppedRef: string | undefined
-	for (const [key, value] of Object.entries(node)) {
-		if (!insideSchemaMap && LITERAL_VALUE_KEYWORDS.has(key)) {
-			result[key] = value
-			continue
+	const declaredAnchors = collectAnchorsByResource(declaredRoot)
+	const strippedAnchors = collectAnchorsByResource(strippedRoot)
+	const walk = (value: unknown, insideSchemaMap: boolean, path: string, resourcePath: string): unknown => {
+		if (Array.isArray(value)) {
+			return value.map((entry, index) => walk(entry, insideSchemaMap, `${path}/${index}`, resourcePath))
 		}
-		if (!insideSchemaMap && key === "$ref" && typeof value === "string" && value.startsWith("#/")) {
-			const segments = decodePointerSegments(value)
-			const brokenByStrip =
-				segments !== undefined &&
-				!resolvePointerSegments(strippedRoot, segments) &&
-				resolvePointerSegments(declaredRoot, segments)
-			if (brokenByStrip) {
-				droppedRef = value
+		if (!isRecord(value)) {
+			return value
+		}
+		// A subtree carrying its own "$id" starts an embedded schema
+		// resource: pointer and plain-name fragments inside it resolve
+		// against that subtree, so the resource base changes here.
+		const base = typeof value.$id === "string" ? path : resourcePath
+		const result: Record<string, unknown> = {}
+		let droppedRef: string | undefined
+		for (const [key, entry] of Object.entries(value)) {
+			if (!insideSchemaMap && LITERAL_VALUE_KEYWORDS.has(key)) {
+				result[key] = entry
 				continue
 			}
-			result[key] = value
-			continue
+			if (!insideSchemaMap && key === "$ref" && typeof entry === "string" && entry.startsWith("#")) {
+				if (entry.startsWith("#/")) {
+					const segments = decodePointerSegments(entry)
+					// The pointer resolves against the reference's OWN
+					// resource: a fragment of an embedded "$id" resource
+					// never consults the document root, so a same-named
+					// rule outside it cannot make the reference look
+					// broken (review 4729339486).
+					const resourceSegments = decodePathSegments(base)
+					const strippedScope = nodeAtSegments(strippedRoot, resourceSegments)
+					const declaredScope = nodeAtSegments(declaredRoot, resourceSegments)
+					const brokenByStrip =
+						segments !== undefined &&
+						strippedScope !== undefined &&
+						declaredScope !== undefined &&
+						nodeAtSegments(strippedScope, segments) === undefined &&
+						nodeAtSegments(declaredScope, segments) !== undefined
+					if (brokenByStrip) {
+						droppedRef = entry
+						continue
+					}
+				} else if (anchorBrokenByStrip(entry, base, declaredAnchors, strippedAnchors)) {
+					// A plain-name fragment whose "$anchor" traveled out
+					// with a stripped branch: the same relaxation-only
+					// repair as a pointer into a removed subtree
+					// (review 4729339494).
+					droppedRef = entry
+					continue
+				}
+				result[key] = entry
+				continue
+			}
+			// Own-property creation: a schema key like "__proto__" must stay an
+			// own data property of the rebuilt copy - a plain assignment
+			// invokes the inherited setter and silently drops the entry
+			// (review 4726391002).
+			defineOwnKey(
+				result,
+				key,
+				walk(
+					entry,
+					insideSchemaMap ? false : entersSchemaMap(key, entry),
+					`${path}/${escapePointerToken(key)}`,
+					base,
+				),
+			)
 		}
-		// Own-property creation: a schema key like "__proto__" must stay an
-		// own data property of the rebuilt copy - a plain assignment
-		// invokes the inherited setter and silently drops the entry
-		// (review 4726391002).
-		defineOwnKey(
-			result,
-			key,
-			inlineUnresolvableRefs(
-				value,
-				strippedRoot,
-				declaredRoot,
-				insideSchemaMap ? false : entersSchemaMap(key, value),
-			),
-		)
+		if (droppedRef !== undefined) {
+			const note = `Unresolvable reference ${droppedRef} removed (its target was stripped)`
+			result.description =
+				typeof result.description === "string" && result.description.length > 0
+					? `${result.description}\n\n${note}`
+					: note
+		}
+		return result
 	}
-	if (droppedRef !== undefined) {
-		const note = `Unresolvable reference ${droppedRef} removed (its target was stripped)`
-		result.description =
-			typeof result.description === "string" && result.description.length > 0
-				? `${result.description}\n\n${note}`
-				: note
+	return walk(node, insideSchemaMap, "#", "#")
+}
+
+// True when a plain-name fragment names an "$anchor" the declared schema
+// carried in this resource and the stripped schema no longer does: the
+// strip removed the anchor's defining branch. A name still present, or one
+// the declared schema never carried, keeps the reference untouched.
+function anchorBrokenByStrip(
+	ref: string,
+	resourcePath: string,
+	declaredAnchors: Map<string, Set<string>>,
+	strippedAnchors: Map<string, Set<string>>,
+): boolean {
+	const name = ref.slice(1)
+	return (
+		declaredAnchors.get(resourcePath)?.has(name) === true && strippedAnchors.get(resourcePath)?.has(name) !== true
+	)
+}
+
+// Collects the "$anchor" names of every schema resource, keyed by the
+// resource's document path: a subtree with its own "$id" owns the anchors
+// inside it, so a reference repairs only within the resource that declared
+// its target (review 4729339494). Literal data under the literal-valued
+// keywords is not a schema and carries no anchors.
+function collectAnchorsByResource(root: unknown): Map<string, Set<string>> {
+	const anchors = new Map<string, Set<string>>()
+	const visit = (node: unknown, path: string, resourcePath: string, insideSchemaMap: boolean): void => {
+		if (Array.isArray(node)) {
+			node.forEach((entry, index) => visit(entry, `${path}/${index}`, resourcePath, insideSchemaMap))
+			return
+		}
+		if (!isRecord(node)) {
+			return
+		}
+		if (typeof node.$anchor === "string") {
+			let names = anchors.get(resourcePath)
+			if (names === undefined) {
+				names = new Set()
+				anchors.set(resourcePath, names)
+			}
+			names.add(node.$anchor)
+		}
+		const base = typeof node.$id === "string" ? path : resourcePath
+		for (const [key, entry] of Object.entries(node)) {
+			if (!insideSchemaMap && LITERAL_VALUE_KEYWORDS.has(key)) {
+				continue
+			}
+			visit(
+				entry,
+				`${path}/${escapePointerToken(key)}`,
+				base,
+				insideSchemaMap ? false : entersSchemaMap(key, entry),
+			)
+		}
 	}
-	return result
+	visit(root, "#", "#", false)
+	return anchors
 }
 
 /**
