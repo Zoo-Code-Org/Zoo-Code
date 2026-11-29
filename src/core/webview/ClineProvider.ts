@@ -316,6 +316,32 @@ function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, t
 	}
 }
 
+/**
+ * What one live view's re-pin during a profile deletion wrote, captured immediately
+ * before the write so the deletion's compensation can undo exactly this write and nothing
+ * newer: the pin, the overlay that served it, and the task instance whose api handler was
+ * rebuilt. Captured by the sweep itself rather than from a pre-delete snapshot, because the
+ * sweep re-runs after the manager delete and can re-point a view that pinned itself onto the
+ * deleted profile while the delete was in flight.
+ */
+type DeletedProfileRePinUndo = {
+	instance: ClineProvider
+	apiConfigurationBefore: ProviderSettings | undefined
+	apiConfigurationWritten: ProviderSettings | undefined
+	taskBefore?: {
+		task: Task
+		profileName: string
+		apiConfiguration: ProviderSettings
+	}
+}
+
+/**
+ * Outcome of the deletion re-pin sweep: the rejections it observed, and the undo entry for
+ * every write it completed. The caller records the undo list before re-throwing the first
+ * rejection, so a partial fan-out is still compensable.
+ */
+type DeletedProfileRePinOutcome = { rejections: unknown[]; undo: DeletedProfileRePinUndo[] }
+
 export class ClineProvider
 	extends EventEmitter<TaskProviderEvents>
 	implements vscode.WebviewViewProvider, TelemetryPropertiesProvider, TaskProviderLike
@@ -3775,13 +3801,17 @@ export class ClineProvider
 		const previousSharedSettings = this.contextProxy.getProviderSettings()
 		const previousViewStates = this.getPersistedViewStates({ fresh: true })
 
-		// Remember what each live sibling's overlay holds before anything is rewritten, so
-		// the compensation can undo the re-pin: leaving a sibling on the survivor after a
-		// deletion that failed is a state no caller asked for. Captured outside the write
-		// group so the catch below can reach it.
-		const rePinnedSiblings = ClineProvider.getAllInstances()
-			.filter((instance) => instance !== this && instance.pinnedProfileName === profileToDelete.name)
-			.map((instance) => ({ instance, apiConfiguration: instance.viewLocalState.apiConfiguration }))
+		// Whether any live view is pinned to the profile at all: the survivor's configuration
+		// has to be resolvable before anything is re-pointed, and this is the only signal
+		// available before the sweep runs. The compensation below does not use this snapshot -
+		// it undoes the captures the sweep records for itself - so a view that pins itself onto
+		// the deleted profile while the manager delete is in flight is still undone.
+		const siblingsOnDeletedProfileBeforeDelete = ClineProvider.getAllInstances().filter(
+			(instance) => instance !== this && instance.pinnedProfileName === profileToDelete.name,
+		)
+		// Per-instance undo entries for whatever the re-pin sweep writes, captured immediately
+		// before each write. Declared outside the write group so the compensation can reach them.
+		let rePinUndo: DeletedProfileRePinUndo[] = []
 
 		// The acting view is reconfigured by this deletion as well: its pin, the overlay that
 		// serves that pin, and the task it is running. Capture what they hold now, outside the
@@ -3791,6 +3821,10 @@ export class ClineProvider
 		const viewOverlayBefore = this.viewLocalState.apiConfiguration
 		const actingTaskBefore = this.getCurrentTask()
 		const actingTaskProfileBefore = actingTaskBefore?.taskApiConfigName
+		// The configuration the acting task's handler was actually built from: the profile record
+		// can be saved again with different settings while the conversation keeps sending these,
+		// so restoring the record is not the same as restoring the conversation.
+		const actingTaskApiConfigurationBefore = actingTaskBefore?.apiConfiguration
 
 		// Whether this deletion moved the settings manager's own current-profile selection: the
 		// guard below only moves it while it names the profile being deleted, so the value the
@@ -3862,7 +3896,7 @@ export class ClineProvider
 			const rePointsToSurvivor =
 				deletedWasGlobal ||
 				viewWasPinnedToDeleted ||
-				rePinnedSiblings.length > 0 ||
+				siblingsOnDeletedProfileBeforeDelete.length > 0 ||
 				lateSiblingsOnDeletedProfile.length > 0 ||
 				Object.values(previousViewStates).some((entry) => entry?.currentApiConfigName === profileToDelete.name)
 
@@ -3961,7 +3995,19 @@ export class ClineProvider
 			// Re-pin other live views still buffered on the deleted profile: their
 			// buffer and durable viewStates entry would otherwise keep serving the
 			// deleted profile's name and configuration.
-			await this.rePinViewLocalStateForDeletedProfile(profileToDelete.name, profileToActivate, survivingSettings)
+			const rePin = await this.rePinViewLocalStateForDeletedProfile(
+				profileToDelete.name,
+				profileToActivate,
+				survivingSettings,
+			)
+			// Record the undo list before re-throwing: a sibling whose re-pin succeeded must stay
+			// undoable when another sibling's re-pin rejected, because that rejection is exactly the
+			// path the compensation below takes.
+			rePinUndo = rePin.undo
+			const [firstRejection] = rePin.rejections
+			if (firstRejection !== undefined) {
+				throw firstRejection
+			}
 
 			// Closed views keep their durable viewStates entry after disposal: a pin
 			// naming the deleted profile would rehydrate a missing profile name on
@@ -4011,18 +4057,38 @@ export class ClineProvider
 						`[deleteProviderProfile] failed to restore the provider-manager selection: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
 					)
 				}
-				// The manager record is back, so a sibling may be pinned to the restored
-				// profile again. Undo only the re-pins this deletion made: a sibling that
-				// moved its own pin since then is newer than this rollback and is left alone.
-				for (const { instance, apiConfiguration } of rePinnedSiblings) {
-					if (instance.pinnedProfileName !== profileToActivate) {
+				// The manager record is back, so a view may be pinned to the restored profile
+				// again. Undo only the re-pins this deletion actually wrote: the captures taken inside
+				// the sweep, which include every sibling the sweep re-pointed - including one that
+				// pinned itself onto the deleted profile while the delete was in flight, which the
+				// pre-delete snapshot cannot see. A view that moved its pin or its overlay on its own
+				// since then is newer than this rollback and is left alone.
+				for (const undo of rePinUndo) {
+					if (
+						undo.instance.pinnedProfileName !== profileToActivate ||
+						undo.instance.viewLocalState.apiConfiguration !== undo.apiConfigurationWritten
+					) {
 						continue
 					}
 					try {
-						await instance._saveViewLocalStateFromMutation({
+						await undo.instance._saveViewLocalStateFromMutation({
 							currentApiConfigName: profileToDelete.name,
-							apiConfiguration,
+							apiConfiguration: undo.apiConfigurationBefore,
 						})
+						const activeTask = undo.instance.getCurrentTask()
+						if (
+							undo.taskBefore &&
+							activeTask === undo.taskBefore.task &&
+							activeTask.taskApiConfigName === profileToActivate
+						) {
+							undo.instance.updateTaskApiHandlerIfNeeded(undo.taskBefore.apiConfiguration, {
+								forceRebuild: true,
+							})
+							await undo.instance.persistStickyProviderProfileToCurrentTask(profileToDelete.name, {
+								expectedCurrentTaskId: undo.taskBefore.task.taskId,
+							})
+						}
+						await undo.instance.postStateToWebview()
 					} catch (restoreError) {
 						this.log(
 							`[deleteProviderProfile] failed to restore a sibling view pin: ${
@@ -4114,21 +4180,25 @@ export class ClineProvider
 			}
 			try {
 				// And the task this view was running: the deletion rebuilt its api handler and moved
-				// the sticky profile name onto the survivor. Restore that same task only - a task that
-				// was closed and replaced during the failure window belongs to whoever opened it, not
-				// to this rollback.
+				// the sticky profile name onto the survivor. Restore that same task *instance*: a task
+				// that was closed and replaced during the failure window belongs to whoever opened it,
+				// and comparing ids alone can grab a replacement instance - restoring a task's history
+				// installs a new Task object under the same id.
 				const currentActingTask = this.getCurrentTask()
 				if (
 					recordRestored &&
 					taskRepointed &&
 					actingTaskBefore &&
 					actingTaskProfileBefore === profileToDelete.name &&
-					currentActingTask?.taskId === actingTaskBefore.taskId &&
+					currentActingTask === actingTaskBefore &&
 					currentActingTask.taskApiConfigName === profileToActivate
 				) {
-					if (previousRecord) {
-						const { name: _restoredName, ...restoredSettings } = previousRecord
-						this.updateTaskApiHandlerIfNeeded(restoredSettings, { forceRebuild: true })
+					if (actingTaskApiConfigurationBefore) {
+						// Restore the configuration this conversation was actually sending, not the settings
+						// the restored record carries: a running task keeps the settings its handler was built
+						// from even after the profile record behind its name is saved again with different
+						// ones, so putting the record back does not put the conversation back.
+						this.updateTaskApiHandlerIfNeeded(actingTaskApiConfigurationBefore, { forceRebuild: true })
 					}
 					await this.persistStickyProviderProfileToCurrentTask(profileToDelete.name, {
 						expectedCurrentTaskId: actingTaskBefore.taskId,
@@ -4517,27 +4587,34 @@ export class ClineProvider
 		deletedProfileName: string,
 		replacementName: string,
 		replacementSettings: ProviderSettings | undefined,
-	): Promise<void> {
+	): Promise<DeletedProfileRePinOutcome> {
 		const affected = ClineProvider.getAllInstances().filter(
 			(instance) => instance !== this && instance.pinnedProfileName === deletedProfileName,
 		)
 
 		if (affected.length === 0) {
-			return
+			return { rejections: [], undo: [] }
 		}
 
 		// allSettled, not all: the caller compensates from the state it reads after this
 		// returns, so one sibling's rejection must not leave another sibling's re-pin
 		// still in flight when that rollback decides which pins to undo.
 		const settled = await Promise.allSettled(
-			affected.map(async (instance) => {
+			affected.map(async (instance): Promise<DeletedProfileRePinUndo> => {
+				// Capture this sibling's own state immediately before rewriting it, rather than from
+				// the snapshot taken before the manager delete: this sweep re-runs now, so a sibling
+				// that pinned itself onto the deleted profile while the delete was in flight is
+				// re-pointed by this pass, and only a capture taken here describes what this write
+				// actually changed. The entries below are the deletion's undo list.
+				const apiConfigurationBefore = instance.viewLocalState.apiConfiguration
+
 				const values: Partial<RooCodeSettings> & Partial<ExtensionState> = {
 					currentApiConfigName: replacementName,
 				}
 
 				// Assigning even when undefined is what clears the overlay: without a
-				// resolvable replacement the re-pointed pin names a profile whose settings
-				// are unknown, so the deleted profile's configuration must not survive under
+				// resolvable replacement the re-pointed pin names a profile whose settings are
+				// unknown, so the deleted profile's configuration must not survive under
 				// the new name.
 				values.apiConfiguration = replacementSettings
 
@@ -4553,19 +4630,37 @@ export class ClineProvider
 				// hold a task that follows a different sticky profile, and forcing the
 				// replacement would silently switch that conversation and rewrite its
 				// persisted profile name without the user asking.
-				if (instance.getCurrentTask()?.taskApiConfigName === deletedProfileName) {
+				const activeTask = instance.getCurrentTask()
+				const activeTaskProfileName = activeTask?.taskApiConfigName
+				let taskBefore: DeletedProfileRePinUndo["taskBefore"]
+				if (activeTask && activeTaskProfileName === deletedProfileName) {
+					taskBefore = {
+						task: activeTask,
+						profileName: activeTaskProfileName,
+						apiConfiguration: activeTask.apiConfiguration,
+					}
 					if (replacementSettings) {
 						instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
 					}
 					await instance.persistStickyProviderProfileToCurrentTask(replacementName)
 				}
+
 				await instance.postStateToWebview()
+
+				return { instance, apiConfigurationBefore, apiConfigurationWritten: replacementSettings, taskBefore }
 			}),
 		)
-		const firstRejection = settled.find((result) => result.status === "rejected")
-		if (firstRejection && firstRejection.status === "rejected") {
-			throw firstRejection.reason
-		}
+
+		const rejections = settled
+			.filter((result): result is PromiseRejectedResult => result.status === "rejected")
+			.map((result) => result.reason)
+		const undo = settled
+			.filter(
+				(result): result is PromiseFulfilledResult<DeletedProfileRePinUndo> => result.status === "fulfilled",
+			)
+			.map((result) => result.value)
+
+		return { rejections, undo }
 	}
 
 	/**

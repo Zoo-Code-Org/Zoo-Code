@@ -1148,6 +1148,20 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 	})
 
 	describe("deleteProviderProfile", () => {
+		// Every test in this file constructs a real ClineProvider, and the harness never
+		// disposes them: they stay in the static live set that profile operations sweep, and a
+		// stray from an earlier test still carries that test's mocked postStateToWebview - one of
+		// them rejects, and a fan-out that reaches it makes an unrelated deletion fail for
+		// someone else's stub. Close the strays before measuring this block's own deletion.
+		beforeEach(async () => {
+			const live = (ClineProvider as unknown as { getAllInstances: () => ClineProvider[] }).getAllInstances()
+			for (const stray of live) {
+				if (stray !== provider) {
+					await stray.dispose()
+				}
+			}
+		})
+
 		it("removes the stored profile so a dangling mode mapping can no longer re-activate it", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 
@@ -1465,6 +1479,16 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// is looking at - on a profile that failed to delete.
 			await provider.activateProviderProfile({ name: "doomed-profile" })
 
+			// The configuration this conversation was actually sending. It is deliberately a
+			// different model from the settings stored under the doomed profile's name below: a
+			// profile record can be saved again while the running task keeps the settings its
+			// handler was built from, and a rollback that rebuilds from the restored record would
+			// silently switch this conversation's model while looking like it restored it.
+			const actingTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			}
 			const currentTask = {
 				taskId: "doomed-task",
 				_taskApiConfigName: "doomed-profile",
@@ -1474,6 +1498,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
 					this._taskApiConfigName = name
 				}),
+				apiConfiguration: actingTaskConfiguration,
 				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
 				emit: vi.fn(),
 			}
@@ -1516,6 +1541,16 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			await expect(provider.providerSettingsManager.getCurrentProfileName()).resolves.toBe("doomed-profile")
 			const stored = await provider.providerSettingsManager.listConfig()
 			expect(stored.some((config) => config.name === "doomed-profile")).toBe(true)
+			// The rebuild order is the behavior this row is about: the deletion rebuilt the handler
+			// with the survivor's settings, and the rollback handed back the configuration this
+			// conversation was sending - the very object it started with, not the settings the
+			// restored record carries. Asserting only the restored profile name would pass a
+			// rollback that renamed the task and left it running another profile's model.
+			expect(currentTask.updateApiConfiguration).toHaveBeenNthCalledWith(
+				1,
+				expect.objectContaining({ openRouterModelId: "openai/gpt-4.1" }),
+			)
+			expect(currentTask.updateApiConfiguration).toHaveBeenLastCalledWith(actingTaskConfiguration)
 		})
 		it("re-points the selection when a sibling view activates the deleted profile mid-deletion", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
@@ -1650,6 +1685,183 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// moved onto 'other-survivor' mid-deletion, so the store must now hold that profile's payload -
 			// "openai/gpt-4o", a model id no other profile in this test was stored with.
 			expect(provider.contextProxy.getProviderSettings().openRouterModelId).toBe("openai/gpt-4o")
+		})
+		it("restores a view that pinned itself onto the deleted profile mid-deletion", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+
+			// A second live view pins itself onto the profile being deleted while the deletion is
+			// inside the record delete, so the re-pin sweep - not the pre-delete snapshot - is what
+			// notices it. The deletion then fails at its last step, and the compensation has to undo
+			// that view's re-pin as well: leaving it on the survivor while the record is restored is
+			// a state no caller asked for, and the pre-delete snapshot cannot see this view at all.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+			const manager = provider.providerSettingsManager
+			const deleteStoredConfig = manager.deleteConfig.bind(manager)
+			manager.deleteConfig = async (name: string) => {
+				await sibling.activateProviderProfile({ name: "doomed-profile" })
+				// Seed it after the activation, because the activation itself writes no overlay:
+				// a copy seeded before it would be erased by it. The deletion replaces this
+				// buffer with the survivor's settings and the rollback has to hand it back - without
+				// it the overlay half of the restore is unobservable.
+				await sibling["_saveViewLocalStateFromMutation"]({
+					apiConfiguration: {
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "mock-key",
+						openRouterModelId: "openai/gpt-4o",
+					},
+				})
+				return deleteStoredConfig(name)
+			}
+			vi.spyOn(provider, "postStateToWebview").mockRejectedValue(new Error("webview gone"))
+
+			try {
+				await expect(
+					provider.deleteProviderProfile({
+						name: "doomed-profile",
+						id: doomedId,
+						apiProvider: providerIdentifiers.openrouter,
+					}),
+				).rejects.toThrow("webview gone")
+
+				// The record is back and the shared selection is where it was.
+				expect(provider.contextProxy.getValues().currentApiConfigName).toBe("default")
+				const stored = await provider.providerSettingsManager.listConfig()
+				expect(stored.some((config) => config.name === "doomed-profile")).toBe(true)
+				// The view that pinned itself on mid-deletion was re-pointed by the sweep, so the
+				// rollback has to bring it back onto the restored profile together with the settings it
+				// was serving before - both halves, because a name restored over another profile's
+				// configuration pairs the two, and a cleared overlay leaves the restored pin with no
+				// settings at all.
+				expect(sibling.pinnedProfileName).toBe("doomed-profile")
+				expect(sibling["viewLocalState"].apiConfiguration?.openRouterModelId).toBe("openai/gpt-4o")
+				expect((await sibling.getState()).apiConfiguration?.openRouterModelId).toBe("openai/gpt-4o")
+			} finally {
+				await sibling.dispose()
+			}
+		})
+
+		it("leaves a replacement task instance alone when the deletion rolls back", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+			await provider.activateProviderProfile({ name: "doomed-profile" })
+
+			const actingTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			}
+			const actingTask = {
+				taskId: "shared-task-id",
+				_taskApiConfigName: "doomed-profile",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
+					this._taskApiConfigName = name
+				}),
+				apiConfiguration: actingTaskConfiguration,
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			// Same task id, different conversation: restoring a task's history installs a new Task
+			// object under the id the user still sees. The replacement is on the survivor and holds its
+			// own settings, so it belongs to whoever opened it and this rollback must not touch it.
+			const replacementTask = {
+				taskId: "shared-task-id",
+				_taskApiConfigName: "default",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
+					this._taskApiConfigName = name
+				}),
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "mock-key",
+					openRouterModelId: "openai/gpt-4.1",
+				},
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			const getCurrentTask = vi.spyOn(provider, "getCurrentTask").mockReturnValue(actingTask as unknown as Task)
+			await provider.taskHistoryStore.upsert({
+				id: actingTask.taskId,
+				ts: Date.now(),
+				task: "Acting task",
+				number: 1,
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+			})
+			vi.spyOn(provider, "updateTaskHistory").mockImplementation(() => Promise.resolve([]))
+			vi.spyOn(provider, "postStateToWebview").mockImplementationOnce(async () => {
+				getCurrentTask.mockReturnValue(replacementTask as unknown as Task)
+				return Promise.reject(new Error("webview gone"))
+			})
+
+			await expect(
+				provider.deleteProviderProfile({
+					name: "doomed-profile",
+					id: doomedId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).rejects.toThrow("webview gone")
+
+			// The instance the deletion actually re-pointed is gone, so the rollback leaves the
+			// conversation that replaced it exactly as it found it: comparing task ids alone would
+			// rewrite the new conversation's sticky profile and rebuild its handler from a profile the
+			// deletion never touched.
+			expect(replacementTask.setTaskApiConfigName).not.toHaveBeenCalled()
+			expect(replacementTask.updateApiConfiguration).not.toHaveBeenCalled()
+			expect(replacementTask.taskApiConfigName).toBe("default")
+			// The shared half of the rollback still ran: the selection is back on the profile this row
+			// started with, so the surviving conversation is not stranded on a profile that failed to
+			// delete. It is simply not this rollback's conversation to rewrite.
+			expect(provider.contextProxy.getValues().currentApiConfigName).toBe("doomed-profile")
+			const stored = await provider.providerSettingsManager.listConfig()
+			expect(stored.some((config) => config.name === "doomed-profile")).toBe(true)
 		})
 	})
 })
