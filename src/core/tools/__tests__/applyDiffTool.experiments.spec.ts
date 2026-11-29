@@ -88,6 +88,10 @@ vi.mock("vscode", () => ({
 	window: { showWarningMessage: vi.fn() },
 	env: { openExternal: vi.fn() },
 	Uri: { parse: vi.fn() },
+	// The write-approval path calls isPathOutsideWorkspace, which reads the workspace
+	// folders: with none recorded the guard reports the write as outside the workspace, and
+	// none of the routing assertions below turn on that answer.
+	workspace: { workspaceFolders: [] },
 }))
 
 describe("ApplyDiffTool focus-disruption routing (L2)", () => {
