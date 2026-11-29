@@ -14,7 +14,10 @@
 
 import os from "os"
 import path from "path"
+import type { Stats } from "fs"
 import * as vscode from "vscode"
+
+import type { LegacyReadFileParams } from "@roo-code/types"
 
 import type { ToolUse } from "../../../shared/tools"
 import type { Task, ToolExecutionContext } from "../../task/Task"
