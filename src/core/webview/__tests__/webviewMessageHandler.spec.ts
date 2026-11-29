@@ -3045,8 +3045,19 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		expect(deleteConfig).toHaveBeenCalledWith("new-profile")
 	})
 
-	it("keeps the new record when another view selects it after the post-drain read", async () => {
-		const saveConfig = vi.fn().mockResolvedValue(undefined)
+	it("keeps the new record when another view selects it while the rollback holds the old record", async () => {
+		// The pre-rename record is written back before anything is removed, so parking that write
+		// holds the rollback open. The flow then sits between the read that followed the drain and
+		// the read that guards the removal - exactly the window another view can commit its own
+		// selection into. The selection therefore changes while the rollback is in progress, not at
+		// the moment the guard reads it.
+		const restoreHold = deferred()
+		const saveConfig = vi.fn((name: string) => {
+			if (name === "old-profile") {
+				return restoreHold.promise
+			}
+			return Promise.resolve(undefined)
+		})
 		const deleteConfig = vi.fn().mockResolvedValue(undefined)
 		provider.providerSettingsManager = {
 			hasConfig: vi.fn().mockResolvedValue(false),
@@ -3059,11 +3070,12 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
 		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
 		provider.settleProviderProfileMutations = vi.fn().mockResolvedValue(undefined)
-		// The drain settles with the selection still on the old name, so compensation starts. A
-		// sibling activation then finishes and commits the shared selection onto the renamed
-		// profile - it does not rewrite the record, so the ownership check still passes. Dropping
-		// the record would leave the selection naming a profile that no longer resolves, so the
-		// second read of the selection is what decides the removal.
+		// The drain settles with the selection still on the old name, so compensation starts. A sibling
+		// activation then finishes and commits the shared selection onto the renamed profile - it does
+		// not rewrite the record, so the ownership check inside the removal still passes. Dropping the
+		// record would leave that selection naming a profile that no longer resolves, so the read that
+		// guards the removal has to see the newer value.
+		let sharedSelection = "old-profile"
 		let selectionReads = 0
 		provider.context = {
 			globalState: {
@@ -3072,19 +3084,37 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 						return undefined
 					}
 					selectionReads += 1
-					return selectionReads === 1 ? "old-profile" : "new-profile"
+					return sharedSelection
 				}),
 			},
 		}
-		await webviewMessageHandler(mockClineProvider, {
+		const handled = webviewMessageHandler(mockClineProvider, {
 			type: "renameApiConfiguration",
 			values: { oldName: "old-profile", newName: "new-profile" },
 			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
 		})
 
-		expect(saveConfig).toHaveBeenCalledWith("old-profile", expect.objectContaining({ id: "profile-id" }))
+		try {
+			// The rollback has begun - the old record is being written back - and nothing has been
+			// removed yet. Only the read that followed the drain has happened.
+			await vi.waitFor(() => {
+				expect(saveConfig).toHaveBeenCalledWith("old-profile", expect.objectContaining({ id: "profile-id" }))
+			})
+			expect(selectionReads).toBe(1)
+			expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
+			// A sibling view selects the renamed profile inside that window.
+			sharedSelection = "new-profile"
+		} finally {
+			// The held write is released and the handler awaited on every path, so a failing
+			// assertion above cannot leave this flow parked inside the file.
+			restoreHold.release()
+			await handled
+		}
+		// The read that guards the removal follows the release, so it sees the newer selection
+		// and the destination record is kept.
+		expect(selectionReads).toBe(2)
 		expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
-		expect(selectionReads).toBeGreaterThanOrEqual(2)
+		expect(sharedSelection).toBe("new-profile")
 	})
 	it("restores the pre-rename profile when the activation after a rename fails", async () => {
 		provider.providerSettingsManager = {
