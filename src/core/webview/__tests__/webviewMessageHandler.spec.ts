@@ -3624,6 +3624,71 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 			expect.stringContaining("no longer holds the settings this rename wrote"),
 		)
 	})
+
+	it("leaves the rename in place when the drain cannot say whether the activation committed", async () => {
+		const saveConfig = vi.fn().mockResolvedValue(undefined)
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
+		const repoint = vi.fn().mockResolvedValue(undefined)
+		const activateProfile = vi.fn().mockResolvedValue(undefined)
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig,
+			deleteConfig,
+			getCurrentProfileName: vi.fn().mockResolvedValue("new-profile"),
+			activateProfile,
+		}
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		// The rename committed, its re-activation was abandoned by its own mutation timeout, and
+		// the drain that would say whether the abandoned writes landed fails as well - so nothing
+		// here knows whether the shared selection still names the new name.
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("Provider profile mutation timed out"))
+		provider.settleProviderProfileMutations = vi
+			.fn()
+			.mockRejectedValue(new Error("Provider profile mutation queue timed out"))
+		// The durable store is parked on a name other than the renamed one, so a handler that
+		// compensated anyway would be visible here: it would write the pre-rename record back and
+		// drop the renamed one. The point of this row is that the handler cannot know that, because
+		// the drain that reveals it failed.
+		const selectionRead = vi.fn().mockReturnValue("old-profile")
+		provider.context = { globalState: { get: selectionRead } }
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The cause reaches the log together with the decision, so an operator can see why no
+		// rollback ran.
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringMatching(/Provider profile mutation queue timed out\); skipping compensation/),
+		)
+		// Not one compensation step ran, and the report below shows all of it at once: the decision
+		// read is of the outcome the drain could not deliver, so it is not reached either, and with
+		// it the four writes that follow - the pre-rename record written back, the re-point
+		// reversed, the settings-manager selection moved back, the renamed record dropped. The name
+		// every live view is following keeps resolving.
+		expect({
+			decisionReads: selectionRead.mock.calls.length,
+			restoredRecord: saveConfig.mock.calls.some((call: unknown[]) => call[0] === "old-profile"),
+			reversedRepoint: repoint.mock.calls.some((call: unknown[]) => call[0] === "new-profile"),
+			selectionRepaired: activateProfile.mock.calls.some(
+				(call: unknown[]) => JSON.stringify(call[0]) === JSON.stringify({ name: "old-profile" }),
+			),
+			renamedRecordDropped: deleteConfig.mock.calls.some((call: unknown[]) => call[0] === "new-profile"),
+		}).toEqual({
+			decisionReads: 0,
+			restoredRecord: false,
+			reversedRepoint: false,
+			selectionRepaired: false,
+			renamedRecordDropped: false,
+		})
+		// The failure still reaches the caller: this is a failed rename that the user is told
+		// about, not a silent one.
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration"))
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringMatching(/rename/i))
+	})
 })
 
 describe("webviewMessageHandler - kimiCodeSignIn", () => {

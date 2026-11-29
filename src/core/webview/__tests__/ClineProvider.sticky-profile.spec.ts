@@ -2325,6 +2325,11 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		// While that throw ran out of the sweep callback the sibling lost its undo entry even
 		// though its pin and its overlay had already been rewritten, so the rollback restored the
 		// record and the shared stores while this live view stayed on the survivor.
+		// The failure this row drives is the rule the real builder enforces on such a rebuild - it is
+		// asserted at its own layer in src/api/__tests__/index.spec.ts, where buildApiHandler on a
+		// retired provider identifier is expected to throw. This spec mocks the builder at module
+		// level, so a task double that follows the real order (assign the settings, then build the
+		// handler) is the narrowest layer that can show the deletion keeping the undo entry.
 		it("keeps the sibling undo entry when rebuilding its conversation on the survivor throws", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			// First survivor in the list, so this is the profile the deletion activates.

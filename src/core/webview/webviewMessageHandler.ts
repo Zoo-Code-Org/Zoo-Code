@@ -2687,11 +2687,22 @@ export const webviewMessageHandler = async (
 						try {
 							await provider.settleProviderProfileMutations()
 						} catch (drainError) {
+							// The drain is what makes everything below safe: it is the only way this handler learns
+							// whether the abandoned activations writes have landed, and the read, the keep decision
+							// and the four writes that follow - the pre-rename record written back, the re-point
+							// reversed, the settings-manager selection moved back, the renamed record dropped - all
+							// decide from that outcome. A drain that fails or times out says nothing about either
+							// outcome, and it has no compensation of its own, so the fail-closed choice is to leave
+							// the committed rename alone: the record, the name and the re-pointed views keep matching
+							// each other, instead of a rollback that could delete the record a live view is naming.
 							provider.log(
-								`[renameApiConfiguration] Could not wait for the abandoned activation before compensating: ${
+								`[renameApiConfiguration] Could not wait for the abandoned activation (${
 									drainError instanceof Error ? drainError.message : String(drainError)
+								}); skipping compensation so ${newName} stays stored, and reporting the rename failure: ${
+									error instanceof Error ? error.message : String(error)
 								}`,
 							)
+							throw error
 						}
 						// The drain says the abandoned activation's writes have landed. It does not say whether
 						// they committed: the activation can still have finished the switch after its own timeout
