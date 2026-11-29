@@ -2282,8 +2282,24 @@ describe("DiffViewProvider", () => {
 			// The publish captured the buffer text before awaiting the write; a keystroke
 			// typed during that wait is newer than the published bytes, so the buffer must
 			// stay dirty instead of being reverted to disk.
-			const getText = vi.fn()
-			getText.mockReturnValueOnce("new content").mockReturnValueOnce("new content typed during the publish")
+			// Gate the publish so the pending window is observable: the mock reports entry, the
+			// test types while the write is still in flight, and only then does the write
+			// resolve. Chained mockReturnValueOnce calls hand back the newer text whenever the
+			// provider asks, so they cannot tell a recheck after the write from a check before
+			// it - which is the shape that discards a keystroke typed during the publish.
+			const getText = vi.fn().mockReturnValue("new content")
+			let markEntered: () => void = () => {}
+			const entered = new Promise<void>((resolve) => {
+				markEntered = resolve
+			})
+			let release: () => void = () => {}
+			const publishGate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			vi.mocked(safeWriteText).mockImplementation(async () => {
+				markEntered()
+				await publishGate
+			})
 			const dirtyEditor = {
 				document: {
 					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
@@ -2299,12 +2315,34 @@ describe("DiffViewProvider", () => {
 			} as unknown as vscode.TextEditor
 			diffViewProvider["activeDiffEditor"] = dirtyEditor
 			revertClearsDirty(dirtyEditor.document)
+			// The handler is attached before the first yield, so a rejected save is reported by
+			// the await below instead of surfacing as an unhandled rejection mid-test.
+			const saving = diffViewProvider.saveChanges(false).then(
+				() => "resolved" as const,
+				(error: unknown) => error,
+			)
 
-			await diffViewProvider.saveChanges(false)
+			await entered
 
+			// The keystroke lands while the publish is still pending.
+			getText.mockReturnValue("new content typed while the publish is pending")
+			// Nothing has decided anything yet: the write has not even returned, so the revert
+			// command that would discard this keystroke may not have run.
+			expect(vi.mocked(vscode.commands.executeCommand)).not.toHaveBeenCalledWith("workbench.action.files.revert")
+			release()
+
+			const outcome = await saving
+			expect(outcome).toBe("resolved")
+			// The publish wrote the text the guard captured, not the later keystroke.
 			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"))
+			// The buffer moved on after that capture, so it stays dirty and is never reverted or
+			// activated: the keystroke survives in the editor.
 			expect(vi.mocked(vscode.commands.executeCommand)).not.toHaveBeenCalledWith("workbench.action.files.revert")
 			expect(vi.mocked(vscode.window.showTextDocument)).not.toHaveBeenCalled()
+			expect(dirtyEditor.document.isDirty).toBe(true)
+			// Restore the module-level publish double: implementations survive vi.clearAllMocks,
+			// so a gated one left in place would hang the next test in this file.
+			vi.mocked(safeWriteText).mockResolvedValue(undefined)
 		})
 
 		it("activates the document before the revert so the command is scoped to it, then restores the focus", async () => {
