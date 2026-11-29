@@ -122,17 +122,25 @@ vi.mock("../../diff/strategies/multi-search-replace", () => ({
 	}),
 }))
 
-vi.mock("@roo-code/cloud", () => ({
-	CloudService: {
-		hasInstance: vi.fn().mockReturnValue(true),
-		get instance() {
-			return {
-				isAuthenticated: vi.fn().mockReturnValue(false),
-			}
+vi.mock("@roo-code/cloud", () => {
+	// One stable double behind the getter: disposing a provider unsubscribes from the cloud
+	// service, and a fresh object on every access would make those listeners impossible to
+	// remove and unobservable to assert against.
+	const cloudService = {
+		isAuthenticated: vi.fn().mockReturnValue(false),
+		on: vi.fn(),
+		off: vi.fn(),
+	}
+	return {
+		CloudService: {
+			hasInstance: vi.fn().mockReturnValue(true),
+			get instance() {
+				return cloudService
+			},
 		},
-	},
-	getRooCodeApiUrl: vi.fn().mockReturnValue("https://app.roocode.com"),
-}))
+		getRooCodeApiUrl: vi.fn().mockReturnValue("https://app.roocode.com"),
+	}
+})
 
 vi.mock("../../../shared/modes", () => ({
 	modes: [
@@ -1530,28 +1538,53 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				currentApiConfigName: "default",
 			})
 
-			// A second view activates the profile this deletion is about to remove while the deletion is
-			// in flight. Both views share the extension host's ContextProxy, so from the moment the
-			// record is gone the shared selection genuinely names the deleted profile - the deletion has
-			// to notice that instead of trusting what it read at entry.
+			// A second view - a real provider instance with its own ContextProxy, its own pin and its
+			// own overlay - activates the profile this deletion is about to remove while the deletion
+			// pauses inside the record delete. Both views share the extension host's storage, so from
+			// the moment the record is gone the shared selection genuinely names the deleted profile and
+			// that view's own pin dangles: the deletion has to notice both instead of trusting what it
+			// read at entry, and the re-pin has to reach a live view rather than a hand-written
+			// selection write.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// Posting state to a webview this test never opens is not what is under test.
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
 			const manager = provider.providerSettingsManager
 			const deleteStoredConfig = manager.deleteConfig.bind(manager)
 			manager.deleteConfig = async (name: string) => {
-				await provider.contextProxy.setValue("currentApiConfigName", "subtask-child-profile")
+				await sibling.activateProviderProfile({ name: "subtask-child-profile" })
 				return deleteStoredConfig(name)
 			}
 
-			await provider.deleteProviderProfile({
-				name: "subtask-child-profile",
-				id: childId,
-				apiProvider: providerIdentifiers.openrouter,
-			})
+			try {
+				await provider.deleteProviderProfile({
+					name: "subtask-child-profile",
+					id: childId,
+					apiProvider: providerIdentifiers.openrouter,
+				})
 
-			const values = provider.contextProxy.getValues()
-			expect(values.currentApiConfigName).toBe("default")
-			// The shared provider keys still carried the deleted profile's settings when the selection
-			// moved onto it, so they must be replaced with the profile the selection now names.
-			expect(provider.contextProxy.getProviderSettings().openRouterModelId).toBe("openai/gpt-4.1")
+				const values = provider.contextProxy.getValues()
+				expect(values.currentApiConfigName).toBe("default")
+				// The shared provider keys still carried the deleted profile's settings when the selection
+				// moved onto it, so they must be replaced with the profile the selection now names.
+				expect(provider.contextProxy.getProviderSettings().openRouterModelId).toBe("openai/gpt-4.1")
+				// The view that pinned itself onto the deleted profile is the one whose pin dangles, so the
+				// re-pin has to give it both the survivor's name and the survivor's settings: a re-pin that
+				// moves the name while the view keeps the deleted profile's configuration - or loses any
+				// configuration of its own - pairs one profile's name with another profile's credentials.
+				expect(sibling.pinnedProfileName).toBe("default")
+				expect(sibling["viewLocalState"].apiConfiguration?.openRouterModelId).toBe("openai/gpt-4.1")
+				expect((await sibling.getState()).apiConfiguration?.openRouterModelId).toBe("openai/gpt-4.1")
+			} finally {
+				// Every provider a test constructs joins the static live-provider set the re-pin sweeps,
+				// so this one must not outlive the test that created it.
+				await sibling.dispose()
+			}
 		})
 
 		it("follows a selection a sibling view moved onto another survivor mid-deletion", async () => {
