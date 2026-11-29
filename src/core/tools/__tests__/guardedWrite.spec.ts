@@ -292,6 +292,107 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 		})
 	})
 
+	describe("full-file replacement over a partial read", () => {
+		it("refuses to overwrite a file the model only read part of - nothing published", async () => {
+			const reg = new ObservationRegistry()
+			// read_file answered with a slice of a larger file: the token still matches, so the
+			// only thing standing between this write and the lines the model never saw is the
+			// completeness the read recorded.
+			reg.observe(abs("doc.txt"), "v1", false)
+			const task = createMockTask({ observationRegistry: reg })
+			mockedFsAccess.mockResolvedValue(undefined)
+			mockedComputeVersionToken.mockResolvedValue("v1")
+
+			await expect(guardedWrite(task, "doc.txt", "the whole file, rewritten", "update")).rejects.toThrow(
+				"File was read only in part -- " +
+					abs("doc.txt") +
+					" was last read as a slice, a line range or a truncated view, and this write replaces the whole file; read the file in full, then retry.",
+			)
+			expect(mockedSafeWriteText).not.toHaveBeenCalled()
+			// Refusing must not spend the read either: the model re-reads in full and retries with
+			// the same token, so the observation stays as the read left it.
+			expect(reg.get(abs("doc.txt"))).toMatchObject({ version: "v1", complete: false })
+		})
+
+		it("refuses a create that lands on an existing file read only in part", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("doc.txt"), "v1", false)
+			const task = createMockTask({ observationRegistry: reg })
+			// The target is still there, so this create is a full-file replacement too.
+			mockedFsAccess.mockResolvedValue(undefined)
+			mockedComputeVersionToken.mockResolvedValue("v1")
+
+			await expect(guardedWrite(task, "doc.txt", "whole file", "create")).rejects.toThrow(
+				"File was read only in part -- " + abs("doc.txt"),
+			)
+			expect(mockedSafeWriteText).not.toHaveBeenCalled()
+		})
+
+		it("publishes the same write when the read covered the whole file", async () => {
+			// Same fixture, complete read: the partial flag is what the guard consults, not the
+			// kind or the mere fact of an observation.
+			const reg = new ObservationRegistry()
+			reg.observe(abs("doc.txt"), "v1")
+			const task = createMockTask({ observationRegistry: reg })
+			mockedFsAccess.mockResolvedValue(undefined)
+			mockedComputeVersionToken.mockResolvedValue("v1")
+
+			await guardedWrite(task, "doc.txt", "the whole file, rewritten", "update")
+
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "the whole file, rewritten", {
+				preCommitVerify: expect.any(Function),
+			})
+			expect(reg.get(abs("doc.txt"))?.complete).toBe(true)
+		})
+
+		it("leaves a targeted edit alone: an edit is not a replacement of an observed view", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("code.ts"), "v1", false)
+			const task = createMockTask({ observationRegistry: reg })
+			mockedComputeVersionToken.mockResolvedValue("v1")
+
+			await guardedWrite(task, "code.ts", "lines the edit produced", "edit")
+
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("code.ts"), "lines the edit produced", {
+				preCommitVerify: expect.any(Function),
+			})
+			// The publish wrote the whole file, so what the registry now describes is that file:
+			// it records what was published, not how much of the earlier read the model saw.
+			// (Whether a later full-file write should be gated on the model's own read is an
+			// open product question, not something this row decides.)
+			expect(reg.get(abs("code.ts"))).toMatchObject({ version: "v1", complete: true })
+		})
+
+		it("lets a vanished partially-read target reach the version guard that answers for it", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("gone.txt"), "v1", false)
+			const task = createMockTask({ observationRegistry: reg })
+			// Nothing observed is on disk any more, so this is not a replacement of a partial
+			// view: the delete-after-read remediation is the accurate one.
+			mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
+			mockedComputeVersionToken.mockRejectedValue({ code: "ENOENT" })
+
+			await expect(guardedWrite(task, "gone.txt", "next", "update")).rejects.toThrow(
+				"File was deleted after it was read",
+			)
+			expect(mockedSafeWriteText).not.toHaveBeenCalled()
+		})
+
+		it("lets a create recreate a partially-read target that vanished", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("gone.txt"), "v1", false)
+			const task = createMockTask({ observationRegistry: reg })
+			mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
+			mockedComputeVersionToken.mockResolvedValue("v2")
+
+			await guardedWrite(task, "gone.txt", "recreated", "create")
+
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("gone.txt"), "recreated", {
+				preCommitVerify: expect.any(Function),
+			})
+		})
+	})
+
 	describe("edit", () => {
 		it("fails read-first when the file was never observed - nothing published, no I/O", async () => {
 			const task = createMockTask()

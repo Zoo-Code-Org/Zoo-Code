@@ -387,10 +387,16 @@ export async function assertWithinCanonicalRoot(cwd: string, absolutePath: strin
  *
  * 1. Resolves the absolute path against task.cwd.
  * 2. Consults the task's S2 observation registry to pick the guard:
+ *    - unobserved + edit: unobservedEditGuard;
  *    - unobserved + create/update: createIfAbsent (rejects if it exists);
+ *    - observed + edit: replaceIfVersion on the read-time token. A targeted edit
+ *      publishes lines computed against the current file rather than replacing a
+ *      view the model is holding, so the read's completeness does not gate it;
  *    - observed + create on a file that vanished after the read: recreate;
- *    - observed otherwise: replaceIfVersion (CAS on the S1 version token);
- *    - unobserved + edit: unobservedEditGuard.
+ *    - observed otherwise: replaceIfVersion (CAS on the S1 version token), and a
+ *      full-file replacement of a target that is still there needs an observation of
+ *      the whole file: a read that covered only part of it is refused with a
+ *      read-it-in-full remediation instead of publishing over the lines off-screen.
  * 3. Runs the chosen guard on the per-path FIFO chain so concurrent writes to
  *    the same path are deterministically ordered.
  */
@@ -438,6 +444,21 @@ export async function guardedWrite(
 			// after the read recreates it.
 			publishedVersion = await createIfAbsent(absolutePath, content, task.cwd)
 		} else {
+			// Full-file replacement. The model is holding the whole file as its write's
+			// content, so it needs the whole file as its authority: a read that stopped at a
+			// slice, a line range or the line limit leaves the lines off-screen uncared for,
+			// and publishing over them silently deletes content nobody observed.
+			//
+			// A target that has since vanished is not a replacement of anything observed, so
+			// the version check below keeps answering for it -- hence the absence check, which
+			// is paid for only on this partial-read path (a "create" reaching here was already
+			// shown to exist by the branch above, so it short-circuits).
+			if (!obs.complete && (kind === "create" || !(await fileIsAbsent(absolutePath)))) {
+				throw new GuardRejectedError(
+					`File was read only in part -- ${absolutePath} was last read as a slice, a line range or a truncated view, and this write replaces the whole file; read the file in full, then retry.`,
+					absolutePath,
+				)
+			}
 			// Otherwise the version recorded at read time must still match the
 			// on-disk token.
 			publishedVersion = await replaceIfVersion(absolutePath, obs.version, content, task.cwd)
