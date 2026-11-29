@@ -2227,8 +2227,57 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				emit: vi.fn(),
 			}
 			vi.spyOn(sibling, "getCurrentTask").mockReturnValue(siblingTask as unknown as Task)
+			// The sibling needs a view of its own before its messages can be observed:
+			// postMessageToWebview drops a message when no view is bound.
+			const postedNames: (string | undefined)[] = []
+			const postedConfigurations: unknown[] = []
+			const siblingPostMessage = vi.fn(
+				(message: { type?: string; state?: { apiConfiguration?: unknown; currentApiConfigName?: string } }) => {
+					if (message?.type === "state") {
+						const state = message.state
+						postedNames.push(state?.currentApiConfigName)
+						postedConfigurations.push(state?.apiConfiguration)
+					}
+				},
+			)
+			const siblingWebviewView = {
+				webview: {
+					postMessage: siblingPostMessage,
+					html: "",
+					options: {},
+					onDidReceiveMessage: vi.fn(),
+					asWebviewUri: vi.fn(),
+					cspSource: "vscode-webview://test-csp-source",
+				},
+				visible: true,
+				onDidDispose: vi.fn().mockImplementation(() => {
+					return { dispose: vi.fn() }
+				}),
+				onDidChangeVisibility: vi.fn().mockImplementation(() => {
+					return { dispose: vi.fn() }
+				}),
+			} as unknown as vscode.WebviewView
+			await sibling.resolveWebviewView(siblingWebviewView)
 			await sibling.activateProviderProfile({ name: "doomed-profile" })
-			vi.spyOn(sibling, "postStateToWebview").mockRejectedValue(new Error("sibling refresh gone"))
+			// The failure has to come out of the flow, not out of a mock on the method under test:
+			// rejecting postStateToWebview here fails the forward refresh and the rollback refresh
+			// together, and the row would pass even if the rollback never posted the restored state.
+			// This view's modes cache is put back cold - direct private access, the manager only
+			// re-reads and re-writes the merged modes once its cached copy has expired - and the first
+			// durable write that follows, the one inside the re-pin refresh, refuses once. The rollback
+			// refresh runs the same write again and is allowed through.
+			const siblingModesCache = sibling["customModesManager"]
+			siblingModesCache["cachedModes"] = null
+			siblingModesCache["cachedAt"] = 0
+			let modesWriteRefused = false
+			const realUpdate = mockContext.globalState.update.bind(mockContext.globalState)
+			mockContext.globalState.update = vi.fn((key: string, value: unknown) => {
+				if (key === "customModes" && !modesWriteRefused) {
+					modesWriteRefused = true
+					return Promise.reject(new Error("custom modes write gone"))
+				}
+				return realUpdate(key, value)
+			})
 
 			try {
 				await expect(
@@ -2237,7 +2286,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 						id: doomedId,
 						apiProvider: providerIdentifiers.openrouter,
 					}),
-				).rejects.toThrow("sibling refresh gone")
+				).rejects.toThrow("custom modes write gone")
 
 				expect(sibling.pinnedProfileName).toBe("doomed-profile")
 				expect(sibling["viewLocalState"].currentApiConfigName).toBe("doomed-profile")
@@ -2253,6 +2302,16 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				expect(siblingTask.taskApiConfigName).toBe("doomed-profile")
 				expect(siblingTask.setTaskApiConfigName).toHaveBeenLastCalledWith("doomed-profile")
 				expect(siblingTask.updateApiConfiguration).toHaveBeenLastCalledWith(siblingTaskConfiguration)
+				// The restored state has to actually arrive at this view. Name and configuration are read
+				// out of one delivered message, so a rollback that rewrote the buffer without posting, or
+				// that posted the survivor payload under the restored name, fails here. The configuration
+				// in the message is the one this conversation runs on - the state the host posts prefers
+				// the running task's own configuration (ClineProvider.ts:5592) and its sticky name (:5644)
+				// - and it is asserted by identity, which is exactly what the undo entry handed back.
+				const lastPost = postedNames.length - 1
+				expect(postedNames.length).toBeGreaterThan(1)
+				expect(postedNames[lastPost]).toBe("doomed-profile")
+				expect(postedConfigurations[lastPost]).toBe(siblingTaskConfiguration)
 				expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
 				expect(provider.contextProxy.getValues().currentApiConfigName).toBe("doomed-profile")
 			} finally {
