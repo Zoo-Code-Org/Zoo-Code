@@ -1862,6 +1862,12 @@ describe("DiffViewProvider", () => {
 	describe("discardUnapprovedStream method", () => {
 		const mockTargetPath = `${mockCwd}/mock-target-file.ts`
 
+		// These cleanup tests spy console.error; restoring after each test keeps a failed
+		// assertion from leaking the no-op into later tests.
+		afterEach(() => {
+			vi.restoreAllMocks()
+		})
+
 		const makeAbandonedDocument = (callOrder: string[], isDirty = true) => ({
 			isDirty,
 			getText: () => "partial model output",
@@ -1898,12 +1904,29 @@ describe("DiffViewProvider", () => {
 				callOrder.push("applyEdit")
 				return true
 			})
-
-			await diffViewProvider.discardUnapprovedStream()
+			// Record the unlink too, and hold the save pending: while the buffer save has not
+			// completed, neither a tab close nor the placeholder delete may have started.
+			vi.mocked(fs.unlink).mockImplementation(async () => {
+				callOrder.push("unlink")
+			})
+			let settleSave: ((value: boolean) => void) | undefined
+			document.save = vi.fn(
+				() =>
+					new Promise<boolean>((resolve) => {
+						callOrder.push("save")
+						settleSave = resolve
+					}),
+			)
+			const discarding = diffViewProvider.discardUnapprovedStream()
+			await new Promise((resolveImmediate) => setImmediate(resolveImmediate))
+			expect(callOrder).toEqual(["applyEdit", "save"])
+			settleSave?.(true)
+			await discarding
 
 			// The diff tabs are closed only after the buffer is clean: closeAllDiffViews() skips
 			// dirty tabs, so closing first left the vscode.diff tab open over the unlink below.
-			expect(callOrder).toEqual(["applyEdit", "save", "closeDiffViews", "closeFileTab"])
+			// The placeholder delete follows both closes.
+			expect(callOrder).toEqual(["applyEdit", "save", "closeDiffViews", "closeFileTab", "unlink"])
 			// The only content the discard may write is an empty buffer, and it must be
 			// written to THIS document before the save that would otherwise persist the
 			// partial model output.
@@ -2173,6 +2196,14 @@ describe("DiffViewProvider", () => {
 			// The caller reports a rollback hazard from the thrown error, so the ORIGINAL failure
 			// is what must surface; the cleanup failure is still logged for the operator.
 			await expect(diffViewProvider.discardUnapprovedStream()).rejects.toThrow("close rejected")
+
+			// The cleanup failure must actually have happened, must target the placeholder this
+			// edit owns, and must be logged: an operator needs to see the EPERM delete failure.
+			expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining("mock-target-file.ts"))
+			expect(console.error).toHaveBeenCalledWith(
+				expect.stringContaining("abandoned write_to_file artifacts"),
+				expect.objectContaining({ code: "EPERM" }),
+			)
 		})
 
 		it("treats a save the editor did not perform as a rollback failure and keeps the artifacts", async () => {
@@ -2378,13 +2409,14 @@ describe("DiffViewProvider", () => {
 		})
 
 		it("keeps directories created before open() visible to the discard", async () => {
-			// handlePartial() creates the parent directories before the diff view exists and hands
-			// them over; open() then finds them already there and records none of its own. An
-			// assigning open() would overwrite the list and hand those directories back to the
-			// leak: the discard removes createdDirs and reset() just drops it.
-			const relPath = "early-directories.ts"
+			// handlePartial() hands over the directories it made before the diff view exists, and
+			// open() records the parent it creates for its own nested target. The discard must
+			// remove both: an overwriting open() would drop the adopted list, and an ignoring
+			// open() would leak the directory it just made.
+			const relPath = "parent/child/nested-created.ts"
 			const fsPath = `${mockCwd}/${relPath}`
 			const early = [`${mockCwd}/early/nested`]
+			const openCreated = [`${mockCwd}/parent/child`]
 			const mockEditor = {
 				document: {
 					uri: { fsPath, scheme: "file" },
@@ -2588,9 +2620,20 @@ describe("DiffViewProvider", () => {
 				closeAllDiffViews: vi.fn().mockResolvedValue(undefined),
 				closeFileTab: vi.fn().mockResolvedValue(undefined),
 			})
-			vi.mocked(fs.unlink).mockRejectedValueOnce(new Error("EBUSY: resource busy or locked"))
+			// Hold the delete pending: while it is in flight the revert still owns the placeholder,
+			// so a claim cleared before the attempt settled would let another discard steal it.
+			let settleUnlink: ((reason?: unknown) => void) | undefined
+			vi.mocked(fs.unlink).mockImplementationOnce(
+				() =>
+					new Promise<void>((_resolve, reject) => {
+						settleUnlink = reject
+					}),
+			)
+			const reverting = diffViewProvider.revertChanges()
+			expect(diffViewProvider["placeholderPath"]).toBe(fsPath)
+			settleUnlink?.(new Error("EBUSY: resource busy or locked"))
 
-			await expect(diffViewProvider.revertChanges()).rejects.toThrow("EBUSY")
+			await expect(reverting).rejects.toThrow("EBUSY")
 
 			expect(fs.unlink).toHaveBeenCalledWith(fsPath)
 			// The attempt ended the claim even though the delete failed.
