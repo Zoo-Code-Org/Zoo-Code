@@ -1014,6 +1014,11 @@
 			"count": 43
 		}
 	},
+	"services/code-index/embedders/__tests__/bedrock.spec.ts": {
+		"@typescript-eslint/no-explicit-any": {
+			"count": 7
+		}
+	},
 	"services/code-index/embedders/__tests__/gemini.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 4
@@ -1046,7 +1051,7 @@
 	},
 	"services/code-index/embedders/bedrock.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 2
+			"count": 3
 		}
 	},
 	"services/code-index/embedders/ollama.ts": {

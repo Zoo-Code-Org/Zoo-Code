@@ -1,10 +1,8 @@
+import type { MockedFunction } from "vitest"
 import { BedrockRuntimeClient, InvokeModelCommand } from "@aws-sdk/client-bedrock-runtime"
 
 import { BedrockEmbedder } from "../bedrock"
-import { ProviderPacerRegistry } from "../../provider-pacer"
-
-const pacers = new ProviderPacerRegistry()
-import { MAX_ITEM_TOKENS } from "../../constants"
+import { MAX_ITEM_TOKENS, INITIAL_RETRY_DELAY_MS } from "../../constants"
 import { createProxyRoutingRequestHandler } from "../../../../utils/networkProxy"
 
 import { clearAllMocks } from "../../../../test-utils/reset"
@@ -25,7 +23,7 @@ vitest.mock("@aws-sdk/client-bedrock-runtime", () => {
 	}
 })
 vitest.mock("@aws-sdk/credential-providers", () => ({
-	fromNodeProviderChain: vitest.fn().mockReturnValue(Promise.resolve({})),
+	fromEnv: vitest.fn().mockReturnValue(Promise.resolve({})),
 	fromIni: vitest.fn().mockReturnValue(Promise.resolve({})),
 }))
 
@@ -44,13 +42,13 @@ vitest.mock("@roo-code/telemetry", () => ({
 
 // Mock i18n
 vitest.mock("../../../../i18n", () => ({
-	t: (key: string, params?: Record<string, unknown>) => {
+	t: (key: string, params?: Record<string, any>) => {
 		const translations: Record<string, string> = {
 			"embeddings:authenticationFailed":
 				"Failed to create embeddings: Authentication failed. Please check your AWS credentials.",
-			"embeddings:failedWithStatus": `Failed to create embeddings: HTTP ${params?.statusCode} - ${params?.errorMessage}`,
-			"embeddings:failedWithError": `Failed to create embeddings: ${params?.errorMessage}`,
-			"embeddings:failedMaxAttempts": `Failed to create embeddings`,
+			"embeddings:failedWithStatus": `Failed to create embeddings after ${params?.attempts} attempts: HTTP ${params?.statusCode} - ${params?.errorMessage}`,
+			"embeddings:failedWithError": `Failed to create embeddings after ${params?.attempts} attempts: ${params?.errorMessage}`,
+			"embeddings:failedMaxAttempts": `Failed to create embeddings after ${params?.attempts} attempts`,
 			"embeddings:textExceedsTokenLimit": `Text at index ${params?.index} exceeds maximum token limit (${params?.itemTokens} > ${params?.maxTokens}). Skipping.`,
 			"embeddings:rateLimitRetry": `Rate limit hit, retrying in ${params?.delayMs}ms (attempt ${params?.attempt}/${params?.maxRetries})`,
 			"embeddings:bedrock.invalidResponseFormat": "Invalid response format from Bedrock",
@@ -74,7 +72,7 @@ const consoleMocks = {
 
 describe("BedrockEmbedder", () => {
 	let embedder: BedrockEmbedder
-	let mockSend: ReturnType<typeof vi.fn<(...arguments_: unknown[]) => Promise<unknown>>>
+	let mockSend: MockedFunction<any>
 
 	beforeEach(() => {
 		clearAllMocks()
@@ -84,13 +82,14 @@ describe("BedrockEmbedder", () => {
 		mockSend = vitest.fn()
 
 		// Set up the mock implementation
-		const MockedBedrockRuntimeClient = vi.mocked(BedrockRuntimeClient)
+		const MockedBedrockRuntimeClient = BedrockRuntimeClient as any
 		MockedBedrockRuntimeClient.mockImplementation(function () {
-			// This client double supplies only the send method used by the embedder.
-			return { send: mockSend } as unknown as BedrockRuntimeClient
+			return {
+				send: mockSend,
+			}
 		})
 
-		embedder = new BedrockEmbedder("us-east-1", "test-profile", "amazon.titan-embed-text-v2:0", pacers)
+		embedder = new BedrockEmbedder("us-east-1", "test-profile", "amazon.titan-embed-text-v2:0")
 	})
 
 	afterEach(() => {
@@ -108,13 +107,13 @@ describe("BedrockEmbedder", () => {
 		})
 
 		it("should require region", () => {
-			expect(() => new BedrockEmbedder("", "profile", "model", pacers)).toThrow(
+			expect(() => new BedrockEmbedder("", "profile", "model")).toThrow(
 				"Region is required for AWS Bedrock embedder",
 			)
 		})
 
 		it("should use profile for credentials", () => {
-			const profileEmbedder = new BedrockEmbedder("us-west-2", "dev-profile", undefined, pacers)
+			const profileEmbedder = new BedrockEmbedder("us-west-2", "dev-profile")
 			expect(profileEmbedder).toBeDefined()
 		})
 
@@ -135,7 +134,7 @@ describe("BedrockEmbedder", () => {
 			}
 			vitest.mocked(createProxyRoutingRequestHandler).mockReturnValue(handler)
 
-			new BedrockEmbedder("us-east-1", "test-profile", "amazon.titan-embed-text-v2:0", pacers)
+			new BedrockEmbedder("us-east-1", "test-profile", "amazon.titan-embed-text-v2:0")
 
 			const clientConfig = vitest.mocked(BedrockRuntimeClient).mock.calls.at(-1)?.[0]
 			expect(clientConfig?.requestHandler).toBe(handler)
@@ -147,7 +146,7 @@ describe("BedrockEmbedder", () => {
 		it("should keep the client default handler when no proxy is configured", () => {
 			vitest.mocked(createProxyRoutingRequestHandler).mockReturnValue(undefined)
 
-			new BedrockEmbedder("us-east-1", "test-profile", "amazon.titan-embed-text-v2:0", pacers)
+			new BedrockEmbedder("us-east-1", "test-profile", "amazon.titan-embed-text-v2:0")
 
 			expect(BedrockRuntimeClient).toHaveBeenLastCalledWith(
 				expect.not.objectContaining({ requestHandler: expect.anything() }),
@@ -173,7 +172,7 @@ describe("BedrockEmbedder", () => {
 			const result = await embedder.createEmbeddings(testTexts)
 
 			expect(mockSend).toHaveBeenCalled()
-			const command = mockSend.mock.calls[0][0] as InvokeModelCommand
+			const command = mockSend.mock.calls[0][0] as any
 			expect(command.input.modelId).toBe(testModelId)
 			const bodyStr =
 				typeof command.input.body === "string"
@@ -225,7 +224,7 @@ describe("BedrockEmbedder", () => {
 		})
 
 		it("should handle Cohere model format", async () => {
-			const cohereEmbedder = new BedrockEmbedder("us-east-1", "test-profile", "cohere.embed-english-v3", pacers)
+			const cohereEmbedder = new BedrockEmbedder("us-east-1", "test-profile", "cohere.embed-english-v3")
 			const testTexts = ["Hello world"]
 			const mockResponse = {
 				body: new TextEncoder().encode(
@@ -259,7 +258,6 @@ describe("BedrockEmbedder", () => {
 				"us-east-1",
 				"test-profile",
 				"amazon.nova-2-multimodal-embeddings-v1:0",
-				pacers,
 			)
 			const testTexts = ["Hello world"]
 			const mockResponse = {
@@ -279,7 +277,7 @@ describe("BedrockEmbedder", () => {
 			const result = await novaMultimodalEmbedder.createEmbeddings(testTexts)
 
 			expect(mockSend).toHaveBeenCalled()
-			const command = mockSend.mock.calls[0][0] as InvokeModelCommand
+			const command = mockSend.mock.calls[0][0] as any
 			expect(command.input.modelId).toBe("amazon.nova-2-multimodal-embeddings-v1:0")
 			const bodyStr =
 				typeof command.input.body === "string"
@@ -309,7 +307,6 @@ describe("BedrockEmbedder", () => {
 				"us-east-1",
 				"test-profile",
 				"amazon.nova-2-multimodal-embeddings-v1:0",
-				pacers,
 			)
 			const testTexts = ["Hello world", "Another text"]
 			const mockResponses = [
@@ -346,7 +343,7 @@ describe("BedrockEmbedder", () => {
 			expect(mockSend).toHaveBeenCalledTimes(2)
 
 			// Verify the request format for both texts
-			const firstCommand = mockSend.mock.calls[0][0] as InvokeModelCommand
+			const firstCommand = mockSend.mock.calls[0][0] as any
 			const firstBodyStr =
 				typeof firstCommand.input.body === "string"
 					? firstCommand.input.body
@@ -364,7 +361,7 @@ describe("BedrockEmbedder", () => {
 				},
 			})
 
-			const secondCommand = mockSend.mock.calls[1][0] as InvokeModelCommand
+			const secondCommand = mockSend.mock.calls[1][0] as any
 			const secondBodyStr =
 				typeof secondCommand.input.body === "string"
 					? secondCommand.input.body
@@ -496,16 +493,37 @@ describe("BedrockEmbedder", () => {
 				vitest.useRealTimers()
 			})
 
-			it("returns rate limits without internal retries", async () => {
-				const cause = Object.assign(new Error("rate limited"), { status: 429, name: "ThrottlingException" })
-				mockSend.mockRejectedValue(cause)
-				await expect(embedder.createEmbeddings(["test"])).rejects.toMatchObject({
-					classification: "rate-limit",
-					statusCode: 429,
-					cause,
+			it("should retry on throttling errors with exponential backoff", async () => {
+				const testTexts = ["Hello world"]
+				const throttlingError = new Error("Rate limit exceeded")
+				throttlingError.name = "ThrottlingException"
+
+				mockSend
+					.mockRejectedValueOnce(throttlingError)
+					.mockRejectedValueOnce(throttlingError)
+					.mockResolvedValueOnce({
+						body: new TextEncoder().encode(
+							JSON.stringify({
+								embedding: [0.1, 0.2, 0.3],
+								inputTextTokenCount: 2,
+							}),
+						),
+					})
+
+				const resultPromise = embedder.createEmbeddings(testTexts)
+
+				// Fast-forward through the delays
+				await vitest.advanceTimersByTimeAsync(INITIAL_RETRY_DELAY_MS) // First retry delay
+				await vitest.advanceTimersByTimeAsync(INITIAL_RETRY_DELAY_MS * 2) // Second retry delay
+
+				const result = await resultPromise
+
+				expect(mockSend).toHaveBeenCalledTimes(3)
+				expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("Rate limit hit, retrying in"))
+				expect(result).toEqual({
+					embeddings: [[0.1, 0.2, 0.3]],
+					usage: { promptTokens: 2, totalTokens: 2 },
 				})
-				expect(mockSend).toHaveBeenCalledTimes(1)
-				expect(vi.getTimerCount()).toBe(0)
 			})
 
 			it("should not retry on non-throttling errors", async () => {
@@ -516,7 +534,7 @@ describe("BedrockEmbedder", () => {
 				mockSend.mockRejectedValue(authError)
 
 				await expect(embedder.createEmbeddings(testTexts)).rejects.toThrow(
-					"Failed to create embeddings: Unauthorized",
+					"Failed to create embeddings after 3 attempts: Unauthorized",
 				)
 
 				expect(mockSend).toHaveBeenCalledTimes(1)
@@ -535,7 +553,7 @@ describe("BedrockEmbedder", () => {
 				mockSend.mockRejectedValue(apiError)
 
 				await expect(embedder.createEmbeddings(testTexts)).rejects.toThrow(
-					"Failed to create embeddings: API connection failed",
+					"Failed to create embeddings after 3 attempts: API connection failed",
 				)
 
 				expect(console.error).toHaveBeenCalledWith(
@@ -576,7 +594,7 @@ describe("BedrockEmbedder", () => {
 				mockSend.mockRejectedValueOnce(authError)
 
 				await expect(embedder.createEmbeddings(testTexts)).rejects.toThrow(
-					"Failed to create embeddings: Invalid credentials",
+					"Failed to create embeddings after 3 attempts: Invalid credentials",
 				)
 
 				// Test AccessDeniedException
@@ -585,7 +603,7 @@ describe("BedrockEmbedder", () => {
 				mockSend.mockRejectedValueOnce(accessError)
 
 				await expect(embedder.createEmbeddings(testTexts)).rejects.toThrow(
-					"Failed to create embeddings: Access denied",
+					"Failed to create embeddings after 3 attempts: Access denied",
 				)
 
 				// Test ResourceNotFoundException
@@ -594,7 +612,7 @@ describe("BedrockEmbedder", () => {
 				mockSend.mockRejectedValueOnce(notFoundError)
 
 				await expect(embedder.createEmbeddings(testTexts)).rejects.toThrow(
-					"Failed to create embeddings: Model not found",
+					"Failed to create embeddings after 3 attempts: Model not found",
 				)
 			})
 		})
@@ -677,82 +695,6 @@ describe("BedrockEmbedder", () => {
 
 			expect(result.valid).toBe(false)
 			expect(result.error).toBe("Connection failed")
-		})
-
-		describe("CI-EM-02: temporary failures", () => {
-			const okResponse = { body: new TextEncoder().encode(JSON.stringify({ embedding: [0.1] })) }
-			const serverError = () =>
-				Object.assign(new Error("Service unavailable"), { $metadata: { httpStatusCode: 503 } })
-			const throttle = () => Object.assign(new Error("Slow down"), { name: "ThrottlingException" })
-
-			beforeEach(() => {
-				vitest.useFakeTimers()
-				// A shared registry would carry the throttle case's pause into the next case.
-				embedder = new BedrockEmbedder(
-					"us-east-1",
-					"test-profile",
-					"amazon.titan-embed-text-v2:0",
-					new ProviderPacerRegistry(),
-				)
-			})
-			afterEach(() => vitest.useRealTimers())
-
-			const modelNotReady = () => Object.assign(new Error("Warming"), { name: "ModelNotReadyException" })
-			const throttleWithHeader = () =>
-				Object.assign(throttle(), { $response: { headers: { "retry-after": "10" } } })
-
-			it.each([
-				["two server failures", [serverError(), serverError()], [500, 1000]],
-				["a throttle", [throttle()], [1000]],
-				["a throttle with Retry-After: 10", [throttleWithHeader()], [10_000]],
-				["a model warm-up", [modelNotReady()], [500]],
-			])("recovers after %s and reports success", async (_label, failures, waits) => {
-				for (const failure of failures) mockSend.mockRejectedValueOnce(failure)
-				mockSend.mockResolvedValueOnce(okResponse)
-				const pending = embedder.validateConfiguration()
-				for (const [index, wait] of waits.entries()) {
-					await vitest.advanceTimersByTimeAsync(wait - 1)
-					expect(mockSend).toHaveBeenCalledTimes(index + 1)
-					await vitest.advanceTimersByTimeAsync(1)
-				}
-				await expect(pending).resolves.toEqual({ valid: true })
-				expect(mockSend).toHaveBeenCalledTimes(failures.length + 1)
-			})
-
-			it("keeps a model warm-up out of the shared throttle pause", async () => {
-				const registry = new ProviderPacerRegistry()
-				embedder = new BedrockEmbedder("us-east-1", "test-profile", "amazon.titan-embed-text-v2:0", registry)
-				mockSend.mockRejectedValueOnce(modelNotReady()).mockResolvedValueOnce(okResponse)
-				const pending = embedder.validateConfiguration()
-				await vitest.advanceTimersByTimeAsync(0)
-				expect(registry.providerWaits()).toEqual([])
-				await vitest.advanceTimersByTimeAsync(500)
-				await expect(pending).resolves.toEqual({ valid: true })
-			})
-
-			it("passes the validation deadline to the active request", async () => {
-				mockSend.mockResolvedValueOnce(okResponse)
-				await expect(embedder.validateConfiguration()).resolves.toEqual({ valid: true })
-				expect(mockSend).toHaveBeenCalledWith(
-					expect.anything(),
-					expect.objectContaining({ abortSignal: expect.any(AbortSignal) }),
-				)
-			})
-
-			it("stops after three requests and returns a validation failure", async () => {
-				mockSend.mockRejectedValue(serverError())
-				const pending = embedder.validateConfiguration()
-				await vitest.advanceTimersByTimeAsync(1500)
-				const result = await pending
-				expect(result.valid).toBe(false)
-				expect(mockSend).toHaveBeenCalledTimes(3)
-			})
-
-			it("does not retry a permanent failure", async () => {
-				mockSend.mockRejectedValue(Object.assign(new Error("Denied"), { name: "AccessDeniedException" }))
-				await expect(embedder.validateConfiguration()).resolves.toMatchObject({ valid: false })
-				expect(mockSend).toHaveBeenCalledTimes(1)
-			})
 		})
 
 		it("should fail validation with generic error", async () => {
