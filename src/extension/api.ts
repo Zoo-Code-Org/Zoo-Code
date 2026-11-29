@@ -4,7 +4,6 @@ import * as path from "path"
 import * as os from "os"
 
 import * as vscode from "vscode"
-import deepEqual from "fast-deep-equal"
 import pWaitFor from "p-wait-for"
 
 import {
@@ -43,7 +42,6 @@ import { Package } from "../shared/package"
 import type { Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
-import { isNonPortableSettingsKey } from "../core/config/ContextProxy"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"

@@ -155,8 +155,6 @@ describe("API - configuration", () => {
 		const saveConfig = vi.fn().mockResolvedValue("default-id")
 		const setModeConfig = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
-		const getProfile = vi.fn().mockRejectedValue(new Error("profile not found"))
-		const getModeConfigId = vi.fn().mockResolvedValue(undefined)
 		const provider = {
 			context: {},
 			on: vi.fn(),
@@ -258,8 +256,6 @@ describe("API - configuration", () => {
 		const saveConfig = vi.fn().mockResolvedValue("default-id")
 		const setModeConfig = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
-		const getProfile = vi.fn().mockRejectedValue(new Error("profile not found"))
-		const getModeConfigId = vi.fn().mockResolvedValue(undefined)
 		const provider = {
 			context: {},
 			on: vi.fn(),

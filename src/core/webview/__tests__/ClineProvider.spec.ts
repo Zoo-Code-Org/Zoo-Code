@@ -4932,7 +4932,6 @@ describe("ClineProvider", () => {
 
 		it("should reapply an independently mutated profile name when the load settles", async () => {
 			const provider = new ClineProvider(mockContext, mockOutputChannel, "sidebar", new ContextProxy(mockContext))
-			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
 			await provider.saveViewState("currentApiConfigName", "cfg-a")
 			let flipped = false
 			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (args) => {
@@ -7209,8 +7208,6 @@ describe("ClineProvider", () => {
 			// write then resolves immediately and is never held across the id switch, which
 			// is the in-flight behaviour this test claims to prove.
 			let releaseFirstViewStatesWrite!: () => void
-			let viewStatesWriteHeld = false
-			let markFirstWriteStarted!: () => void
 			const firstWriteStarted = new Promise<void>((resolve) => {
 				markFirstWriteStarted = resolve
 			})

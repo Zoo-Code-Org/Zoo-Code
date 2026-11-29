@@ -7,7 +7,6 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { Task } from "../../task/Task"
-import type { HistoryItem, RooCodeSettings } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
@@ -221,7 +220,6 @@ vi.mock("@roo-code/telemetry", async (importOriginal) => {
 // asserted as Partial<Task> so private members (_taskMode, saveClineMessages)
 // stay out of the Object.assign intersection type, which would otherwise
 // collapse to never.
-function createModeSwitchTask(overrides: Partial<Task> & Record<string, unknown> = {}): Task {
 	return Object.assign(
 		{} as Task,
 		{
@@ -238,7 +236,6 @@ function createModeSwitchTask(overrides: Partial<Task> & Record<string, unknown>
 	)
 }
 
-function createTaskHistoryItem(overrides: Partial<HistoryItem> = {}): HistoryItem {
 	return {
 		id: "test-task-id",
 		ts: Date.now(),
