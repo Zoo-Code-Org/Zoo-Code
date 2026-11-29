@@ -332,6 +332,18 @@ describe("ClineProvider - Sticky Mode", () => {
 		})
 	})
 
+	afterEach(async () => {
+		// A provider a test constructs joins the static live set that view-id and profile operations
+		// sweep, and it keeps the storage and webview stubs of the test that built it. Nothing in
+		// this file closed them - not the four locally constructed providers, and not the outer
+		// fixture - so every later test inherited both the stale membership and the stale double.
+		for (const stray of (
+			ClineProvider as unknown as { getAllInstances: () => ClineProvider[] }
+		).getAllInstances()) {
+			await stray.dispose()
+		}
+	})
+
 	describe("handleModeSwitch", () => {
 		beforeEach(async () => {
 			await provider.resolveWebviewView(mockWebviewView)

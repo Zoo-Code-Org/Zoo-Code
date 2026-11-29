@@ -342,11 +342,22 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		})
 	})
 
-	afterEach(() => {
+	afterEach(async () => {
 		if (originalRooCliRuntimeEnv === undefined) {
 			delete process.env.ROO_CLI_RUNTIME
 		} else {
 			process.env.ROO_CLI_RUNTIME = originalRooCliRuntimeEnv
+		}
+		// Every test in this file constructs a real ClineProvider, and nothing else closes it: an
+		// instance stays in the static live set that profile operations sweep, and it keeps the
+		// postStateToWebview stub of the test that built it. One test's double then decides another
+		// test's fan-out - a rejecting stub makes an unrelated deletion fail for someone else's
+		// setup. Disposing after each test covers every test, including the last one, which no
+		// later hook would clean up.
+		for (const stray of (
+			ClineProvider as unknown as { getAllInstances: () => ClineProvider[] }
+		).getAllInstances()) {
+			await stray.dispose()
 		}
 	})
 
@@ -1247,6 +1258,50 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			const values = provider.contextProxy.getValues()
 			expect(values.currentApiConfigName).toBe("default")
 			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toEqual(["default"])
+		})
+
+		it("reports failure when a sibling re-pin rejects without an error object", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1-mini",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+
+			// A rejection carries no reason when the value thrown was not an Error, and the re-pin sweep
+			// reports exactly that as `[undefined]`. Reading the reason instead of counting the failed
+			// writes let this through: the deletion reported success while a live sibling stayed pinned
+			// to a profile that no longer resolves.
+			provider["rePinViewLocalStateForDeletedProfile"] = vi
+				.fn()
+				.mockResolvedValue({ rejections: [undefined], undo: [] })
+
+			await expect(
+				provider.deleteProviderProfile({
+					name: "doomed-profile",
+					id: doomedId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).rejects.toThrow("re-pinning a live view away from the deleted profile failed with a non-error reason")
+
+			// And the compensation ran: the record is back in the manager and the shared list carries it
+			// again, so the reported failure is not a half-applied deletion.
+			expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
+			const values = provider.contextProxy.getValues()
+			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toContain("doomed-profile")
 		})
 
 		it("still refuses to delete the last stored profile when a stale list entry remains", async () => {
