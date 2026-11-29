@@ -15,6 +15,7 @@ describe("makeRateLimitScope (CI-PP-01)", () => {
 		["trailing slash", ["openai", "https://api.test/v1/"], ["openai", "https://api.test/v1"]],
 		["credentials in URL", ["openai", "https://u:p@api.test/v1"], ["openai", "https://api.test/v1"]],
 		["URL hash", ["openai", "https://api.test/v1#x"], ["openai", "https://api.test/v1"]],
+		["URL query", ["openai", "https://api.test/v1?api-key=secret"], ["openai", "https://api.test/v1"]],
 	])("gives equal scopes for %s", (_label, first, second) => {
 		expect(makeRateLimitScope(first[0], first[1])).toBe(makeRateLimitScope(second[0], second[1]))
 	})

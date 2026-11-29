@@ -9,7 +9,7 @@ vi.mock("openai")
 vi.mock("../../../../i18n", () => ({ t: (key: string) => key }))
 
 const factories = [
-	["OpenAI-compatible", () => new OpenAICompatibleEmbedder("https://example.test/v1", "test-key")],
+	["OpenAI-compatible", (apiKey: string) => new OpenAICompatibleEmbedder("https://example.test/v1", apiKey)],
 ] as const
 
 beforeEach(() => {
@@ -32,8 +32,8 @@ describe.each(factories)("%s rate-limit boundary", (_name, createEmbedder) => {
 			headers: new Headers({ "retry-after": "60" }),
 		})
 		request.mockRejectedValueOnce(cause).mockResolvedValue({ data: [{ embedding: [0.25] }] })
-		const first = createEmbedder()
-		const second = createEmbedder()
+		const first = createEmbedder("test-key")
+		const second = createEmbedder("other-key")
 		const registry = new ProviderPacerRegistry()
 		const pacer = registry.get(first.rateLimitScope)
 		const firstResult = pacer.run("first.ts", undefined, () => first.createEmbeddings(["first"]))
