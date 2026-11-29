@@ -10,7 +10,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Tem certeza de que deseja redefinir todo o estado e armazenamento secreto na extensão? Isso não pode ser desfeito.",
-		"delete_config_profile": "Tem certeza de que deseja excluir este perfil de configuração?"
+		"delete_config_profile": "Tem certeza de que deseja excluir este perfil de configuração?",
+		"requesty_deep_link": "Ativar credenciais do Requesty a partir de um link externo?",
+		"requesty_deep_link_detail": "Isso substituirá o provedor ativo. Solicitações subsequentes podem enviar o conteúdo da sua conversa e do workspace para:\n{{url}}\n\nContinue apenas se você solicitou essas credenciais e confia neste destino."
 	},
 	"errors": {
 		"invalid_data_uri": "Formato de URI de dados inválido",
@@ -54,6 +56,8 @@
 		"mistake_limit_guidance": "Isso pode indicar uma falha no processo de pensamento do modelo ou incapacidade de usar uma ferramenta adequadamente, o que pode ser mitigado com orientação do usuário (ex. \"Tente dividir a tarefa em etapas menores\").",
 		"violated_organization_allowlist": "Falha ao executar a tarefa: o perfil atual não é compatível com as configurações da sua organização",
 		"condense_failed": "Falha ao condensar o contexto",
+		"condense_failed_with_reason": "Falha ao condensar o contexto: {{reason}}",
+		"condense_task_unavailable": "A tarefa selecionada não está mais disponível",
 		"condense_not_enough_messages": "Não há mensagens suficientes para condensar o contexto",
 		"condensed_recently": "O contexto foi condensado recentemente; pulando esta tentativa",
 		"condense_handler_invalid": "O manipulador de API para condensar o contexto é inválido",
@@ -130,6 +134,7 @@
 		"rooHistoryImport": {
 			"nothingFound": "Nenhum histórico de tarefas do Roo Code encontrado para importar de {{domain}}.",
 			"alreadyImported_one": "O histórico de {{count}} tarefa do Roo Code já foi importado para o Zoo Code.",
+			"alreadyImported_many": "Todos os {{count}} históricos de tarefas do Roo Code já foram importados para o Zoo Code.",
 			"alreadyImported_other": "Todos os {{count}} históricos de tarefas do Roo Code já foram importados para o Zoo Code."
 		}
 	},
@@ -148,11 +153,13 @@
 		},
 		"rooHistoryImport": {
 			"success_one": "{{count}} histórico de tarefa do Roo Code importado para o Zoo Code.",
+			"success_many": "{{count}} históricos de tarefas do Roo Code importados para o Zoo Code.",
 			"success_other": "{{count}} históricos de tarefas do Roo Code importados para o Zoo Code."
 		}
 	},
 	"answers": {
-		"yes": "Sim"
+		"yes": "Sim",
+		"activate_requesty": "Ativar Requesty"
 	},
 	"buttons": {
 		"learn_more": "Saiba Mais"

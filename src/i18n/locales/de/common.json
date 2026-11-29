@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Möchtest du wirklich alle Zustände und geheimen Speicher in der Erweiterung zurücksetzen? Dies kann nicht rückgängig gemacht werden.",
-		"delete_config_profile": "Möchtest du dieses Konfigurationsprofil wirklich löschen?"
+		"delete_config_profile": "Möchtest du dieses Konfigurationsprofil wirklich löschen?",
+		"requesty_deep_link": "Requesty-Zugangsdaten aus einem externen Link aktivieren?",
+		"requesty_deep_link_detail": "Dies ersetzt den aktiven Anbieter. Nachfolgende Anfragen können deine Konversations- und Arbeitsbereichsinhalte senden an:\n{{url}}\n\nFahre nur fort, wenn du diese Zugangsdaten angefordert hast und diesem Ziel vertraust."
 	},
 	"errors": {
 		"invalid_data_uri": "Ungültiges Daten-URI-Format",
@@ -50,6 +52,8 @@
 		"mistake_limit_guidance": "Dies kann auf einen Fehler im Denkprozess des Modells oder die Unfähigkeit hinweisen, ein Tool richtig zu verwenden, was durch Benutzerführung behoben werden kann (z.B. \"Versuche, die Aufgabe in kleinere Schritte zu unterteilen\").",
 		"violated_organization_allowlist": "Aufgabe konnte nicht ausgeführt werden: Das aktuelle Profil ist nicht kompatibel mit den Einstellungen deiner Organisation",
 		"condense_failed": "Fehler beim Verdichten des Kontexts",
+		"condense_failed_with_reason": "Fehler beim Verdichten des Kontexts: {{reason}}",
+		"condense_task_unavailable": "Die ausgewählte Aufgabe ist nicht mehr verfügbar",
 		"condense_not_enough_messages": "Nicht genügend Nachrichten zum Verdichten des Kontexts",
 		"condensed_recently": "Kontext wurde kürzlich verdichtet; dieser Versuch wird übersprungen",
 		"condense_handler_invalid": "API-Handler zum Verdichten des Kontexts ist ungültig",
@@ -148,7 +152,8 @@
 		}
 	},
 	"answers": {
-		"yes": "Ja"
+		"yes": "Ja",
+		"activate_requesty": "Requesty aktivieren"
 	},
 	"buttons": {
 		"learn_more": "Mehr erfahren"
