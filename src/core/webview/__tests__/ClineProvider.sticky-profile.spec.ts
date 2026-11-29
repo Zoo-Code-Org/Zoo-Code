@@ -10,6 +10,9 @@ import type { Task } from "../../task/Task"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { HistoryItem, ProviderSettings } from "@roo-code/types"
 import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types/provider-identifiers"
+// The spec mocks this module at module level (below); rows that need the production
+// factory reach it through vi.importActual and install it on this same spy.
+import { buildApiHandler } from "../../../api"
 
 vi.mock("vscode", () => ({
 	ExtensionContext: vi.fn(),
@@ -2390,11 +2393,14 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		// While that throw ran out of the sweep callback the sibling lost its undo entry even
 		// though its pin and its overlay had already been rewritten, so the rollback restored the
 		// record and the shared stores while this live view stayed on the survivor.
-		// The failure this row drives is the rule the real builder enforces on such a rebuild - it is
-		// asserted at its own layer in src/api/__tests__/index.spec.ts, where buildApiHandler on a
-		// retired provider identifier is expected to throw. This spec mocks the builder at module
-		// level, so a task double that follows the real order (assign the settings, then build the
-		// handler) is the narrowest layer that can show the deletion keeping the undo entry.
+		// This row runs the conversation and the builder themselves. The acting view is asked to move
+		// its own conversation onto that survivor, so the refusal it has to survive is the rule
+		// buildApiHandler enforces on a retired provider rather than a rejection this row scripts,
+		// and what the rollback owes the conversation is read out of the conversation: the settings it
+		// is left holding and the handler those settings were rebuilt from. The spec mocks the
+		// builder at module level for the rest of the file, so the row installs the real factory on
+		// that same module-level spy for its own duration and puts the double back in its finally -
+		// no later row in the file sees the real factory.
 
 		it("restores the acting conversation when rebuilding it on the survivor throws before the name moves", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
@@ -2420,54 +2426,64 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				openRouterApiKey: "mock-key",
 				openRouterModelId: "openai/gpt-4o",
 			}
-			let taskApiConfiguration: { apiProvider?: string } = actingTaskConfiguration
-			// The acting view is running the doomed profile. Same order as a real conversation, which
-			// assigns the new configuration and only then rebuilds its handler (Task.ts:2565-2572), so a
-			// survivor the handler factory refuses leaves this task holding settings this deletion wrote
-			// into it while its handler is still the one it had (api/index.ts:218-220).
-			const actingTask = {
-				taskId: "acting-conversation",
-				_taskApiConfigName: "doomed-profile",
-				get taskApiConfigName(): string {
-					return this._taskApiConfigName
-				},
-				get apiConfiguration(): { apiProvider?: string } {
-					return taskApiConfiguration
-				},
-				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
-					this._taskApiConfigName = name
-				}),
-				updateApiConfiguration: vi.fn(function (this: unknown, settings: { apiProvider?: string }) {
-					taskApiConfiguration = settings
-					if (settings.apiProvider === retiredProviderIdentifiers.geminiCli) {
-						throw new Error(
-							"Gemini CLI is no longer supported. Select a supported provider in your API profile settings.",
-						)
-					}
-				}),
-				emit: vi.fn(),
-			}
-			vi.spyOn(provider, "getCurrentTask").mockReturnValue(actingTask as unknown as Task)
+			// The real conversation: only Task itself assigns the settings a reconfiguration hands it and
+			// then rebuilds its handler from them (Task.ts:2565-2573), so only the real object can show
+			// what this deletion left the acting view running on. Not started - a started task would open
+			// an api request loop nobody is asking about - and without checkpoints, which own a git
+			// service and a storage path of their own.
+			const { Task: RealTask } = await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
+			// The same swap at the builder's own layer: the real Task rebuilds through the module-level spy
+			// above, so installing the production factory on that spy is what makes the survivor refused
+			// here for the reason it is refused in production (api/index.ts:218-220).
+			const { buildApiHandler: buildRealApiHandler } =
+				await vi.importActual<typeof import("../../../api")>("../../../api")
+			const builderDouble = vi.mocked(buildApiHandler)
+			const builderImplementation = builderDouble.getMockImplementation?.()
+			builderDouble.mockImplementation(buildRealApiHandler)
+			const actingTask = new RealTask({
+				provider,
+				apiConfiguration: actingTaskConfiguration,
+				task: "conversation in the acting view",
+				startTask: false,
+				workspacePath: "/test/workspace",
+				enableCheckpoints: false,
+			})
+			// The acting view is running the profile this deletion removes, which is the state a pinned
+			// view is in when a deletion of that profile sweeps it.
+			actingTask.setTaskApiConfigName("doomed-profile")
+			const taskNameChanges = vi.spyOn(actingTask, "setTaskApiConfigName")
+			const taskRebuilds = vi.spyOn(actingTask, "updateApiConfiguration")
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(actingTask)
 			await provider.activateProviderProfile({ name: "doomed-profile" })
 			await provider.contextProxy.setValue("currentApiConfigName", "cli-profile")
-			// The configuration this conversation was sending when the deletion captured it.
+			// The configuration and the handler this conversation was actually running when the deletion
+			// captured it - both read out of the conversation rather than written down here.
 			const configurationBefore = actingTask.apiConfiguration
-			await expect(
-				provider.deleteProviderProfile({
-					name: "doomed-profile",
-					id: doomedId,
-					apiProvider: providerIdentifiers.openrouter,
-				}),
-			).rejects.toThrow("Gemini CLI is no longer supported")
-			// The deletion put the survivor settings into this conversation and then failed on the
-			// rebuild, so it must take them back out: the task instance this deletion reconfigured
-			// has to be left with the configuration it was actually sending and the name it actually
-			// had, rather than reporting a retired provider on a handler that never changed.
-			expect(actingTask.apiConfiguration).toEqual(configurationBefore)
-			expect(actingTask.taskApiConfigName).toBe("doomed-profile")
-			expect(
-				actingTask.setTaskApiConfigName.mock.calls.some((call: unknown[]) => call[0] === "doomed-profile"),
-			).toBe(true)
+			const handlerBefore = actingTask.api
+			try {
+				await expect(
+					provider.deleteProviderProfile({
+						name: "doomed-profile",
+						id: doomedId,
+						apiProvider: providerIdentifiers.openrouter,
+					}),
+				).rejects.toThrow("Gemini CLI is no longer supported")
+				// The deletion put the survivor settings into this conversation and then failed on rebuilding
+				// its handler, so it must take them back out: the conversation is left on the exact settings
+				// object it was running and not a look-alike, on the profile name it actually had, and with a
+				// handler rebuilt from those settings - a different handler object than the one that threw,
+				// serving the model the handed-back settings name.
+				expect(actingTask.apiConfiguration).toBe(configurationBefore)
+				expect(taskRebuilds).toHaveBeenLastCalledWith(configurationBefore)
+				expect(actingTask.taskApiConfigName).toBe("doomed-profile")
+				expect(taskNameChanges).toHaveBeenLastCalledWith("doomed-profile")
+				expect(actingTask.api).not.toBe(handlerBefore)
+				expect(actingTask.api.getModel().id).toBe(actingTaskConfiguration.openRouterModelId)
+			} finally {
+				if (builderImplementation) {
+					builderDouble.mockImplementation(builderImplementation)
+				}
+			}
 		})
 		it("keeps the sibling undo entry when rebuilding its conversation on the survivor throws", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
