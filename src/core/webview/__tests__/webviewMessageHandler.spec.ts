@@ -2819,6 +2819,9 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		repointViewLocalStateAfterProfileRename: ReturnType<typeof vi.fn>
 		activateProviderProfile: ReturnType<typeof vi.fn>
 		settleProviderProfileMutations: ReturnType<typeof vi.fn>
+		// Only the compensation decision reaches for the durable store: the abandoned
+		// activation's outcome is read from the shared selection, not from the rejection.
+		context: { globalState: { get: ReturnType<typeof vi.fn> } }
 	}
 	// Capture the pre-suite values for the members this suite reassigns:
 	// vi.clearAllMocks() only resets call history - it never restores property
@@ -2829,6 +2832,7 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		repointViewLocalStateAfterProfileRename: provider.repointViewLocalStateAfterProfileRename,
 		activateProviderProfile: provider.activateProviderProfile,
 		settleProviderProfileMutations: provider.settleProviderProfileMutations,
+		context: mockClineProvider.context,
 	}
 
 	afterEach(() => {
@@ -2918,6 +2922,68 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		gate.release()
 		await handled
 
+		expect(deleteConfig).toHaveBeenCalledWith("new-profile")
+	})
+
+	it("keeps the rename when the abandoned activation committed after the drain", async () => {
+		const saveConfig = vi.fn().mockResolvedValue(undefined)
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig,
+			deleteConfig,
+			getCurrentProfileName: vi.fn().mockResolvedValue("new-profile"),
+			activateProfile: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		provider.settleProviderProfileMutations = vi.fn().mockResolvedValue(undefined)
+		// The abandonment was its own timeout, not a failure to commit: by the time the drain
+		// returns the switch has finished, and the durable shared selection names the renamed
+		// profile. Compensating here would delete the very record the selection is naming and
+		// leave every view pointing at a profile that does not resolve.
+		provider.context = { globalState: { get: vi.fn().mockReturnValue("new-profile") } }
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
+		expect(saveConfig).not.toHaveBeenCalledWith("old-profile", expect.anything())
+		expect(provider.repointViewLocalStateAfterProfileRename).not.toHaveBeenCalledWith(
+			"new-profile",
+			"old-profile",
+			expect.anything(),
+		)
+	})
+
+	it("compensates when the drain settles with the selection still on the old name", async () => {
+		const saveConfig = vi.fn().mockResolvedValue(undefined)
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig,
+			deleteConfig,
+			getCurrentProfileName: vi.fn().mockResolvedValue("new-profile"),
+			activateProfile: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		provider.settleProviderProfileMutations = vi.fn().mockResolvedValue(undefined)
+		// Control for the row above: the same timeout, the same settled drain, and a shared
+		// selection that never moved. Without this row the keep-branch above would pass on an
+		// unreadable store as well, and the read would prove nothing about the outcome.
+		provider.context = { globalState: { get: vi.fn().mockReturnValue("old-profile") } }
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		expect(saveConfig).toHaveBeenCalledWith("old-profile", expect.objectContaining({ id: "profile-id" }))
 		expect(deleteConfig).toHaveBeenCalledWith("new-profile")
 	})
 

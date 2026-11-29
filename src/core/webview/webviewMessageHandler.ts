@@ -2693,6 +2693,34 @@ export const webviewMessageHandler = async (
 								}`,
 							)
 						}
+						// The drain says the abandoned activation's writes have landed. It does not say whether
+						// they committed: the activation can still have finished the switch after its own timeout
+						// fired, and a switch that finished wrote newName into the shared selection. Read that
+						// selection now - the durable store, because another view's activation can have moved it
+						// and only the store reflects every writer - and compensate only when it did not commit.
+						// If it still names newName the rename is live, and deleting the record the selection is
+						// naming would leave every view pointing at a profile that no longer resolves; the
+						// settings-manager selection repair below cannot change the shared value.
+						let sharedSelectionAfterDrain: string | undefined
+						try {
+							sharedSelectionAfterDrain = provider.context.globalState.get<string | undefined>(
+								"currentApiConfigName",
+							)
+						} catch (readError) {
+							// An unreadable store says nothing about the outcome, so this path keeps the previous
+							// behaviour and compensates.
+							provider.log(
+								`[renameApiConfiguration] Could not read the shared selection after the drain; compensating: ${
+									readError instanceof Error ? readError.message : String(readError)
+								}`,
+							)
+						}
+						if (sharedSelectionAfterDrain === newName) {
+							provider.log(
+								`[renameApiConfiguration] The abandoned activation committed after the drain; keeping the rename on ${newName} and not restoring ${oldName}`,
+							)
+							throw error
+						}
 						try {
 							await provider.providerSettingsManager.saveConfig(oldName, previousRecord)
 							await provider.repointViewLocalStateAfterProfileRename(newName, oldName, previousRecord)
