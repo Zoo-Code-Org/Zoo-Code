@@ -940,9 +940,8 @@ describe("bridgeExternalAbortSignal", () => {
 		expect(warnCalls[0]?.[1]).toBe(hookError)
 		expect(removeCalls.length).toBe(1)
 		expect(removeCalls[0]?.[0]).toBe("abort")
-		// The repo's own path instruction (.coderabbit.yaml line 86) asks that listener
-		// removal prove it detached the function it registered, not just that something left
-		// the "abort" event; a different callback would pass the two assertions above.
+		// dispose must remove the same function that was registered; a different
+		// callback would pass the two assertions above.
 		expect(removeCalls[0]?.[1]).toBe(addCalls[0]?.[1])
 	})
 
@@ -1000,6 +999,9 @@ describe("bridgeExternalAbortSignal", () => {
 			},
 		})
 		expect(bridge.controller.signal.aborted).toBe(true)
+		// The caller gets the very signal the bridge aborted: on this path a different
+		// (also-aborted) signal would pass every assertion above but be a different object.
+		expect(bridge.signal).toBe(bridge.controller.signal)
 		expect(seen.calls).toBe(1)
 		expect(seen.abortedDuringHook).toBe(true)
 		expect(seen.hookReason).toBe(reason)
