@@ -3838,7 +3838,11 @@ export class ClineProvider
 			// this read and before the
 			// writes below - needs a lock spanning ProviderSettingsManager instances, which is
 			// tracked as its own unit rather than widened into this method.
-			const selectionAfterDelete = this.contextProxy.getValues().currentApiConfigName
+			// The selection is what the extension host's storage says now, not what this view's proxy last
+			// saw: a sibling view has its own ContextProxy over the same storage and can move the
+			// selection onto this profile while the manager delete is in flight. Reading this view's cache
+			// made the deletion answer a question about the shared store from a private view of it.
+			const selectionAfterDelete = this.context.globalState.get("currentApiConfigName")
 			const deletedWasGlobal = profileToDelete.name === selectionAfterDelete
 
 			// The pin itself was read above, before the manager delete: the survivor choice and the
@@ -3848,10 +3852,18 @@ export class ClineProvider
 			// Whether anything is actually going to be re-pointed at the survivor: this view's
 			// own pin, the shared selection, a live sibling's pin, or a closed view's
 			// persisted pin. Only then does the survivor's configuration have to be known.
+			// The live sweep above ran before the manager delete, and the re-pin below sweeps live views
+			// again: a sibling can pin itself onto the deleted profile while the delete is in flight, and
+			// then its overlay has to be given the survivor's settings rather than cleared. The decision
+			// about resolving the survivor's configuration has to see that sibling.
+			const lateSiblingsOnDeletedProfile = ClineProvider.getAllInstances().filter(
+				(instance) => instance !== this && instance.pinnedProfileName === profileToDelete.name,
+			)
 			const rePointsToSurvivor =
 				deletedWasGlobal ||
 				viewWasPinnedToDeleted ||
 				rePinnedSiblings.length > 0 ||
+				lateSiblingsOnDeletedProfile.length > 0 ||
 				Object.values(previousViewStates).some((entry) => entry?.currentApiConfigName === profileToDelete.name)
 
 			// Resolve the surviving profile's settings so this view and any other live view
