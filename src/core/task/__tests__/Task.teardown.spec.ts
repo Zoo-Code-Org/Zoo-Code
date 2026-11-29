@@ -24,7 +24,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../Task"
 import { ClineProvider } from "../../webview/ClineProvider"
-import { ApiStreamChunk } from "../../../api/transform/stream"
+import { ApiStream, ApiStreamChunk } from "../../../api/transform/stream"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { ApiMessage } from "../../task-persistence"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
@@ -976,17 +976,17 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			errorLogSpy.mockRestore()
 		})
 
-		it("clears the release-failure record when the failed stream is retried", async () => {
-			// The product"s own way back into a request after a release failed is the mid-stream failure retry:
-			// the stream throws, the handler releases the diff view (which fails here), and the same content is
-			// pushed back onto the request stack, so the next iteration runs the reset block again after the
-			// failure is on the books. A user cancel cannot do this - the run-state abort latch is one-way
-			// (latches.abort is set by abortRequested and never cleared), and a new request throws at its own
-			// abort check - so this case rides the retry path instead of a second message.
+		it("clears the release-failure record at the start of the next request", async () => {
+			// Each request clears the release record of the session before it, so the request that follows a
+			// failed release reports its own outcome instead of inheriting this one. The mid-stream retry used
+			// to be the product's own way back into a request after a failed release; that retry is now ended
+			// by design (a failed restore stops the task, and the run-state abort latch is one-way: latches.abort
+			// is set by abortRequested and never cleared), so this reaches a second request the way a tool-path
+			// failure does - the abandoned stream records the failure through the claim while the run continues.
 			const task = new Task({
 				provider: mockProvider,
 				apiConfiguration: mockApiConfig,
-				task: "failed release, then a stream retry",
+				task: "failed release, then another request",
 				startTask: false,
 			})
 			// These two cases are about the release record, not about persistence, and every Task in this file
@@ -995,16 +995,14 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// the run found it.
 			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
 			vi.spyOn(getTaskTestAccess(task), "addToApiConversationHistory").mockResolvedValue(undefined)
-			// The request path awaits diffViewProvider.reset() immediately before the reset block, so it has to
-			// resolve; the release inside the failure handler is what fails.
 			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
-			vi.spyOn(task.diffViewProvider, "revertChanges").mockResolvedValue(undefined)
+			const revertSpy = vi.spyOn(task.diffViewProvider, "revertChanges").mockResolvedValue(undefined)
 			const discardSpy = vi
 				.spyOn(task.diffViewProvider, "discardUnapprovedStream")
 				.mockRejectedValue(new Error("placeholder could not be removed"))
-			// safeEnsureModelFetched is awaited directly after the reset block, so each call is a read of the
-			// record at exactly the point where the reset has just run, together with how many releases have
-			// happened by then.
+			// safeEnsureModelFetched is awaited in the request-start block, so each row is a read of the record
+			// at exactly the point where the clear has just run, together with how many releases have happened
+			// by then.
 			const recordAtModelFetch: { failed: boolean; releases: number }[] = []
 			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockImplementation(async () => {
 				recordAtModelFetch.push({
@@ -1013,47 +1011,40 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 				})
 				return stubModelInfo
 			})
-			// First call: one chunk, then the provider stream breaks, which is what routes the request through
-			// abortStream on the streaming_failed path rather than through a user cancel.
-			// Second call: a clean stream, cancelled at its first presentation so the run ends promptly.
-			let streamCalls = 0
-			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
-				streamCalls++
-				if (streamCalls === 1) {
-					return (async function* (): AsyncGenerator<ApiStreamChunk> {
-						yield { type: "text", text: "partial model output" }
-						throw new Error("provider stream broke mid-request")
-					})()
-				}
-				return asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "second attempt" }])
-			})
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() =>
+				asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "model output without a tool" }]),
+			)
 			let presentCalls = 0
 			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {
 				presentCalls++
-				if (presentCalls >= 2) {
+				if (presentCalls === 1) {
+					// The first request's abandoned stream releases through the claim, and that release fails.
+					void task.claimDiscardOnlyDiffViewRelease("Error releasing the abandoned write_to_file diff view:")
+				}
+				if (presentCalls >= 3) {
+					// Bound the run: end the second request at a presentation of its own.
 					void task.abortTask()
 				}
 			})
-			vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
 			task.diffViewProvider.isEditing = true
 			task.diffViewProvider.editType = "create"
 
-			await task.recursivelyMakeClineRequests([{ type: "text", text: "stream that fails" }]).catch(() => {})
+			await task["initiateTaskLoop"]([{ type: "text", text: "keep going" }]).catch(() => undefined)
 
-			// Two model fetches means the retry really re-entered the request path, and the first row shows that a
-			// failed release was already on the books before it did.
 			expect(recordAtModelFetch.length).toBeGreaterThanOrEqual(2)
 			expect(recordAtModelFetch[0]).toEqual({ failed: false, releases: 0 })
-			// The pin: at the retry"s model fetch - the first point after the reset block - the record is
-			// clear although exactly one failed release has run. Flip the reset from false to true and this row
-			// reads { failed: true } instead.
+			// The pin: at the second request's model fetch - the first point after the clear - the record is
+			// clear although exactly one failed release has run. Flip the clear to leaving the record set and
+			// this reads { failed: true } instead.
 			expect(recordAtModelFetch[1]).toEqual({ failed: false, releases: 1 })
-			// Exactly one release ran and it failed, and the retry opened no new one: the settled promise and its
-			// record were dropped together, so the session that follows starts clean and can report its own
-			// failure instead of inheriting this one.
-			expect(discardSpy).toHaveBeenCalledTimes(1)
-			expect(task["diffReversionFailed"]).toBe(false)
-			expect(task["diffReversionPromise"]).toBeUndefined()
+			// The second request's own abort released its own view: the session and the record were cleared,
+			// so the settled-but-failed release of the first request is neither awaited again nor reused.
+			expect(discardSpy).toHaveBeenCalledTimes(2)
+			expect(revertSpy).not.toHaveBeenCalled()
+			expect(task["diffReversionFailed"]).toBe(true)
+			expect(task["diffReversionPromise"]).toBeDefined()
+			revertSpy.mockRestore()
+			discardSpy.mockRestore()
 			discardSpy.mockRestore()
 		})
 
@@ -1207,6 +1198,164 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			consoleErrorSpy.mockRestore()
 			revertSpy.mockRestore()
 			discardSpy.mockRestore()
+		})
+
+		it("starts a fresh discard when open publishes a new view after the earlier release settled", async () => {
+			// The release record is scoped to one view. A second write_to_file in the same API request opens a
+			// new view, and joining the previous view's settled promise would leave that view holding content
+			// nobody approved with nothing left to release it - the post-release discard would be a no-op.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "abandoned stream releases a newly opened view",
+				startTask: false,
+			})
+			await task["taskApiConfigReady"]
+			task.diffViewProvider.isEditing = true
+			task.diffViewProvider.editType = "modify"
+			// The provider reports which view session it published (open() bumps it in production); the task
+			// only reads it, so the double reports it here instead of running the editor work.
+			let viewSession = 1
+			Object.defineProperty(task.diffViewProvider, "currentViewSession", {
+				configurable: true,
+				get: () => viewSession,
+			})
+			const discardSpy = vi.spyOn(task.diffViewProvider, "discardUnapprovedStream").mockResolvedValue(undefined)
+			const revertSpy = vi.spyOn(task.diffViewProvider, "revertChanges").mockResolvedValue(undefined)
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			expect(await task.claimDiscardOnlyDiffViewRelease()).toBe(true)
+			expect(discardSpy).toHaveBeenCalledTimes(1)
+
+			// open() publishes the next view, then that view's abandoned stream releases through the task.
+			viewSession = 2
+			discardSpy.mockRejectedValue(new Error("second discard failed"))
+			expect(
+				await task.claimDiscardOnlyDiffViewRelease("Error releasing the abandoned write_to_file diff view:"),
+			).toBe(false)
+
+			expect(discardSpy).toHaveBeenCalledTimes(2)
+			expect(revertSpy).not.toHaveBeenCalled()
+			// The record is re-armed for the new view: the earlier success must not hide this failure.
+			expect(task["diffReversionViewSession"]).toBe(2)
+			expect(task["diffReversionFailed"]).toBe(true)
+			const failureLogs = consoleErrorSpy.mock.calls.filter((call) =>
+				call.some((arg) => arg instanceof Error && arg.message === "second discard failed"),
+			)
+			expect(failureLogs).toHaveLength(1)
+			consoleErrorSpy.mockRestore()
+			revertSpy.mockRestore()
+			discardSpy.mockRestore()
+		})
+
+		it("does not retry the request when the release of an unapproved view failed", async () => {
+			// A stream failure retries the same request, and a new request begins with diffViewProvider.reset(),
+			// which drops editType, isEditing and originalContent. After that nothing could restore the preview,
+			// and the buffer still holds the streamed content, so a later save would write unapproved bytes to
+			// disk. The release's failure is recorded rather than thrown, so the retry needs to be stopped here.
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
+			fsReal.mkdirSync(taskDir, { recursive: true })
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "failed release stops the retry",
+				startTask: false,
+			})
+			await task["taskApiConfigReady"]
+			task.diffViewProvider.isEditing = true
+			task.diffViewProvider.editType = "modify"
+			const revertSpy = vi
+				.spyOn(task.diffViewProvider, "revertChanges")
+				.mockRejectedValue(new Error("revert failed"))
+			const resetSpy = vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			// The stream itself fails after one delta - that is the branch that retries the same request. The
+			// presenter is fire-and-forget and swallows its own errors (presentAssistantMessageSafe), so the
+			// failure has to arrive from the stream to reach the request's cancel handling.
+			const failingStream = (async function* (): ApiStream {
+				yield { type: "text", text: "partial model output" }
+				throw new Error("stream exploded")
+			})()
+			const requestSpy = vi.spyOn(task, "attemptApiRequest").mockReturnValue(failingStream)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => undefined)
+			// A retry would wait out the rate-limit backoff first; whether a retry happens at all is what is
+			// under test, so the delay is not part of it.
+			vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			await task
+				.recursivelyMakeClineRequests([{ type: "text", text: "stream that fails" }])
+				.catch(() => undefined)
+
+			expect(requestSpy).toHaveBeenCalledTimes(1)
+			expect(revertSpy).toHaveBeenCalledTimes(1)
+			expect(task["diffReversionFailed"]).toBe(true)
+			// A request resets the provider once on the way in - that is the reset that drops editType, isEditing
+			// and originalContent, i.e. everything a later release needs in order to restore the preview. The
+			// request that ran accounts for the only reset there is; a retry would add a second one.
+			expect(resetSpy).toHaveBeenCalledTimes(1)
+			expect(task.diffViewProvider.isEditing).toBe(true)
+			consoleErrorSpy.mockRestore()
+			resetSpy.mockRestore()
+			revertSpy.mockRestore()
+		})
+
+		it("ends the task instead of requesting again when the release of an unapproved view failed", async () => {
+			// The agent loop keeps requesting while the task is not aborted, so the request that could not
+			// restore its view has to stop the task itself: the next request would begin with
+			// diffViewProvider.reset(), which drops the fields a later release needs, and the buffer still
+			// holds content nobody approved. abortTask() is the documented route for a task to stop itself
+			// from inside a request, and it is what a failed restore effectively did before this release
+			// was made awaitable - its rejection ended the task.
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
+			fsReal.mkdirSync(taskDir, { recursive: true })
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "failed release ends the loop",
+				startTask: false,
+			})
+			await task["taskApiConfigReady"]
+			task.diffViewProvider.isEditing = true
+			task.diffViewProvider.editType = "modify"
+			// The request-start block awaits the provider reset and the abort path writes messages: both are
+			// VS Code / persistence boundaries rather than part of what this row is about, so they are stubbed
+			// the way the neighbouring rows stub them.
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(getTaskTestAccess(task), "addToApiConversationHistory").mockResolvedValue(undefined)
+			const revertSpy = vi
+				.spyOn(task.diffViewProvider, "revertChanges")
+				.mockRejectedValue(new Error("revert failed"))
+			// A fresh generator per attempt: the stream breaks after one delta, which is the branch that
+			// retries the same request rather than a user cancel.
+			const requestSpy = vi.spyOn(task, "attemptApiRequest").mockImplementation(() =>
+				(async function* (): ApiStream {
+					yield { type: "text", text: "partial model output" }
+					throw new Error("provider stream broke")
+				})(),
+			)
+			let presenterCalls = 0
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {
+				presenterCalls++
+				// Bounded either way: the fix stops after the first request, and without it the retry would loop
+				// on the same broken stream until the process runs out of heap, so end the run at the fourth
+				// presentation - one request plus two retries - to read the retry count cleanly.
+				if (presenterCalls >= 4) {
+					void task.abortTask()
+				}
+			})
+			vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			await task["initiateTaskLoop"]([{ type: "text", text: "continue the task" }])
+
+			expect(requestSpy).toHaveBeenCalledTimes(1)
+			expect(revertSpy).toHaveBeenCalledTimes(1)
+			expect(task["diffReversionFailed"]).toBe(true)
+			// The loop stopped because the task stopped itself, not because a request happened to succeed.
+			expect(task.abort).toBe(true)
+			consoleErrorSpy.mockRestore()
+			revertSpy.mockRestore()
 		})
 
 		it("does not start a release when no diff view is open", async () => {

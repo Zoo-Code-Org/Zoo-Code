@@ -1212,6 +1212,30 @@ describe("DiffViewProvider", () => {
 
 			expect(diffViewProvider["userTouchedDocument"]).toBe(true)
 		})
+
+		it("publishes a new view session on each open() so a settled release is not reused", async () => {
+			// A task may reuse a started release only for the view it was started for, which requires open() to
+			// report a new identity every time it publishes a view (currentViewSession, read by Task).
+			const sessionEditor = makeTextEditor({
+				document: makeTextDocument({ uri: makeUri(mockTargetPath) }),
+			})
+			vi.mocked(vscode.window).visibleTextEditors = [sessionEditor]
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(sessionEditor)
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementation((callback) => {
+				setTimeout(() => callback(makeTextDocument({ uri: makeUri(mockTargetPath) })), 0)
+				return { dispose: vi.fn() }
+			})
+			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
+			diffViewProvider.editType = "modify"
+			const before = diffViewProvider.currentViewSession
+
+			await diffViewProvider.open("mock-target-file.ts")
+			const first = diffViewProvider.currentViewSession
+			await diffViewProvider.open("mock-target-file.ts")
+
+			expect(first).toBe(before + 1)
+			expect(diffViewProvider.currentViewSession).toBe(first + 1)
+		})
 	})
 
 	describe("userTouchedDiffEditor keep/close behavior", () => {

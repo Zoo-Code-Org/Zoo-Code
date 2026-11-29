@@ -12,6 +12,7 @@ import { getReadablePath } from "../../../utils/path"
 import { unescapeHtmlEntities } from "../../../utils/text-normalization"
 import { everyLineHasLineNumbers, stripLineNumbers } from "../../../integrations/misc/extract-text"
 import { DiffViewProvider } from "../../../integrations/editor/DiffViewProvider"
+import { Task } from "../../task/Task"
 import { ToolUse, ToolResponse, AskApproval, HandleError, PushToolResult } from "../../../shared/tools"
 import { writeToFileTool } from "../WriteToFileTool"
 
@@ -261,26 +262,16 @@ describe("writeToFileTool", () => {
 				return "Tool result message"
 			}),
 		}
-		// The task owns the diff-view release: an abandoned stream joins the release the task already started
-		// instead of running a second rollback over the same buffer. This double mirrors that owner - the
-		// same memo and the same failure record - so the discard and reset order assertions below keep
-		// observing the mechanism that actually ran.
+		// The task owns the diff-view release, so the double runs the real claim method rather than a copy of
+		// it: a copy has to be kept in step by hand (this one predated the per-view scoping), and the discard
+		// and reset order assertions below are only worth what the production mechanism is worth.
 		mockCline.diffReversionPromise = undefined
 		mockCline.diffReversionFailed = false
-		mockCline.claimDiscardOnlyDiffViewRelease = vi.fn(async (failureLogContext?: string) => {
-			if (!mockCline.diffReversionPromise) {
-				// Ungated, like the real claim: the discard guards itself when nothing is open, and the stream
-				// contract is that it runs before the provider reset.
-				mockCline.diffReversionPromise = mockCline.diffViewProvider
-					.discardUnapprovedStream()
-					.catch((error: unknown) => {
-						mockCline.diffReversionFailed = true
-						console.error(failureLogContext ?? "Error releasing the unapproved diff view:", error)
-					})
-			}
-			await mockCline.diffReversionPromise
-			return !mockCline.diffReversionFailed
-		})
+		mockCline.diffReversionViewSession = undefined
+		const claimRelease = Task.prototype.claimDiscardOnlyDiffViewRelease
+		mockCline.claimDiscardOnlyDiffViewRelease = vi.fn((failureLogContext?: string) =>
+			claimRelease.call(mockCline, failureLogContext),
+		)
 		mockCline.api = {
 			getModel: vi.fn().mockReturnValue({ id: "claude-3" }),
 		}

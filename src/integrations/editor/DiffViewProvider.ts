@@ -32,6 +32,16 @@ export class DiffViewProvider {
 	editType?: "create" | "modify"
 	isEditing = false
 	originalContent: string | undefined
+	/**
+	 * Bumped by open() for every view session it publishes. A started release belongs to one session only:
+	 * reset() does not clear relPath and a second write_to_file in the same API request opens a new view,
+	 * so neither relPath nor an older settled release can tell a caller that the current buffer is covered.
+	 */
+	private viewSession = 0
+	/** The release-relevant identity of the view open() published last; changes on every open(). */
+	get currentViewSession(): number {
+		return this.viewSession
+	}
 	private createdDirs: string[] = []
 	/**
 	 * Absolute path of the empty placeholder open() created for a new-file edit, or undefined
@@ -106,6 +116,9 @@ export class DiffViewProvider {
 
 	async open(relPath: string): Promise<void> {
 		this.relPath = relPath
+		// A new view session starts here, so a release claimed for the previous view stops being reusable
+		// from this point on: see currentViewSession.
+		this.viewSession += 1
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, relPath)
 		this.isEditing = true

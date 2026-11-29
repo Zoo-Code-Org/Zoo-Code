@@ -553,6 +553,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// abortTaskOnce() documents that abort must always succeed and disposeOnce() awaits it unguarded, so
 	// a failed release is recorded here and surfaced at the abort site instead of rejected to every waiter.
 	private diffReversionFailed = false
+	// Which published diff view the release above covers (DiffViewProvider.currentViewSession). A release is
+	// reusable only for the view it was started for: a second write_to_file in the same API request opens a
+	// new view, and joining the previous view's settled release would leave that new view unreleased.
+	private diffReversionViewSession: number | undefined
 
 	// Checkpoints
 	enableCheckpoints: boolean
@@ -3972,12 +3976,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * session that has to be able to release itself.
 	 */
 	private releaseUnapprovedDiffView(): Promise<void> {
-		if (this.diffReversionPromise) {
+		const viewSession = this.diffViewProvider.currentViewSession
+		if (this.diffReversionPromise && this.diffReversionViewSession === viewSession) {
 			return this.diffReversionPromise
 		}
 		if (!this.diffViewProvider.isEditing) {
 			return Promise.resolve()
 		}
+		// Either nothing was released or the release on record belongs to an earlier view: re-arm the record
+		// for the view this release covers so its failure is not hidden behind the older one.
+		this.diffReversionViewSession = viewSession
+		this.diffReversionFailed = false
 		const releaseUnapprovedEdit =
 			this.diffViewProvider.editType === "modify"
 				? this.diffViewProvider.revertChanges()
@@ -4014,10 +4023,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	public async claimDiscardOnlyDiffViewRelease(
 		failureLogContext = "Error releasing the unapproved diff view:",
 	): Promise<boolean> {
-		if (!this.diffReversionPromise) {
+		const viewSession = this.diffViewProvider.currentViewSession
+		if (!this.diffReversionPromise || this.diffReversionViewSession !== viewSession) {
 			// No isEditing gate: the stream contract is that the discard runs before the provider reset,
 			// and discardUnapprovedStream() already guards itself when nothing is open, so an attempt is a
 			// no-op rather than a second rollback.
+			this.diffReversionViewSession = viewSession
+			// The failure record belongs to the view being released now, not to the one an earlier claim covered.
+			this.diffReversionFailed = false
 			this.diffReversionPromise = this.diffViewProvider.discardUnapprovedStream().catch((error) => {
 				// Shared with releaseUnapprovedDiffView(): the waiters must not reject, and the site that
 				// reports the outcome reads this record instead of treating a settled promise as success.
@@ -4470,6 +4483,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// The failure record belongs to the same release session: the next request has to be able to report
 				// its own failure rather than inherit this one.
 				this.diffReversionFailed = false
+				this.diffReversionViewSession = undefined
 
 				await this.safeEnsureModelFetched()
 
@@ -5015,6 +5029,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 						// Clean up partial state
 						await abortStream(cancelReason, streamingFailedMessage)
+
+						if (this.diffReversionFailed) {
+							// Restoring a view the user never approved failed. Retrying this request would begin with
+							// diffViewProvider.reset(), which drops editType, isEditing and originalContent, so nothing
+							// could restore that preview any more - and the buffer still holds the streamed content, which a
+							// later save would then write to disk. Ending the task is the fix: abortTask() is the documented
+							// route for a task to stop itself from inside a request, it leaves those fields in place for the
+							// disposal release (the one that can still restore them), and it is what a failed restore did
+							// before this release was made awaitable - its rejection ended the task instead of letting a
+							// retry run over the dirty preview.
+							this.setAbortReason("streaming_failed")
+							await this.abortTask()
+							break
+						}
 
 						if (this.abort) {
 							// A cancel can land during abortStream after cancelReason was computed; setAbortReason keeps the first reason.

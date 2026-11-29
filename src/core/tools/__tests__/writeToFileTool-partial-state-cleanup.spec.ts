@@ -3,7 +3,7 @@
 import { RooCodeEventName } from "@roo-code/types"
 import { vi, type MockedFunction } from "vitest"
 
-import { type Task } from "../../task/Task"
+import { Task } from "../../task/Task"
 import { writeToFileTool } from "../WriteToFileTool"
 
 // The cleanup primitives only read these members, so a structural double is enough;
@@ -19,39 +19,41 @@ interface CleanupTask {
 		revertChanges: MockedFunction<() => Promise<void>>
 		discardUnapprovedStream: MockedFunction<() => Promise<void>>
 		editType?: string
+		// Read by the real claim method to scope a release to one view; unset means the double has
+		// published no view identity, which the method treats as a single view session.
+		currentViewSession?: number
 	}
+	// The fields the real claim method reads and writes (private on Task, bracket-visible here).
+	diffReversionPromise?: Promise<void>
+	diffReversionFailed: boolean
+	diffReversionViewSession?: number
 	claimDiscardOnlyDiffViewRelease: MockedFunction<(failureLogContext?: string) => Promise<boolean>>
 	finalizePartialToolAsk: MockedFunction<() => Promise<void>>
 	say: MockedFunction<(...args: unknown[]) => Promise<void>>
 }
 
 function buildTask(taskId: string, instanceId: string): Task {
-	// The task owns the diff-view release, so the double carries the same owner the real class has:
-	// one settled release, one failure record, and the caller context on the single log line a
-	// release started here writes.
-	let diffReversionPromise: Promise<void> | undefined
-	let diffReversionFailed = false
+	// The task owns the diff-view release, so the double runs the real claim method instead of a copy of
+	// it: the copy had to be kept in step by hand and missed the per-view scoping, which is exactly the
+	// kind of drift a fixture review catches when it asks what the double is actually executing.
+	const claimRelease = Task.prototype.claimDiscardOnlyDiffViewRelease
 	const task: CleanupTask = {
 		taskId,
 		instanceId,
 		once: vi.fn(),
 		off: vi.fn(),
+		diffReversionPromise: undefined,
+		diffReversionFailed: false,
+		diffReversionViewSession: undefined,
 		diffViewProvider: {
 			reset: vi.fn().mockResolvedValue(undefined),
 			revertChanges: vi.fn().mockResolvedValue(undefined),
 			discardUnapprovedStream: vi.fn().mockResolvedValue(undefined),
 		},
-		claimDiscardOnlyDiffViewRelease: vi.fn(
-			async (failureLogContext = "Error releasing the unapproved diff view:") => {
-				if (!diffReversionPromise) {
-					diffReversionPromise = task.diffViewProvider.discardUnapprovedStream().catch((error) => {
-						diffReversionFailed = true
-						console.error(failureLogContext, error)
-					})
-				}
-				await diffReversionPromise
-				return !diffReversionFailed
-			},
+		claimDiscardOnlyDiffViewRelease: vi.fn((failureLogContext?: string) =>
+			// Structural double: the real method only touches the release fields above. The double assertion
+			// is this file's existing pattern for private-member tests (see the interface comment above).
+			claimRelease.call(task as unknown as Task, failureLogContext),
 		),
 		finalizePartialToolAsk: vi.fn().mockResolvedValue(undefined),
 		say: vi.fn().mockResolvedValue(undefined),
