@@ -3561,6 +3561,126 @@ describe("webviewMessageHandler - saveApiConfiguration", () => {
 	})
 })
 
+describe("webviewMessageHandler - deleteApiConfiguration", () => {
+	// Double assertion: the spec-wide provider double only declares the members
+	// most tests drive; this structural widening keeps these tests free of any.
+	const provider = mockClineProvider as unknown as {
+		providerSettingsManager: {
+			listConfig: ReturnType<typeof vi.fn>
+			deleteConfig: ReturnType<typeof vi.fn>
+			runExclusiveAcrossInstances: (cb: () => Promise<unknown>) => Promise<unknown>
+		}
+		activateProviderProfile: ReturnType<typeof vi.fn>
+	}
+	const originalDeleteMembers = {
+		providerSettingsManager: provider.providerSettingsManager,
+		activateProviderProfile: provider.activateProviderProfile,
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		vi.mocked(vscode.window.showInformationMessage).mockResolvedValue(t("common:answers.yes") as never)
+	})
+
+	afterEach(() => {
+		Object.assign(mockClineProvider, originalDeleteMembers)
+	})
+
+	// A promise-chain double, matching the real shared lock: a caller queues behind
+	// whoever holds the section instead of running inline.
+	let section: Promise<unknown> = Promise.resolve()
+	const runExclusiveAcrossInstances = <T>(cb: () => Promise<T>): Promise<T> => {
+		const run = section.then(cb)
+		section = run.then(
+			() => {},
+			() => {},
+		)
+		return run
+	}
+
+	it("waits for another view's critical section before deleting the profile record", async () => {
+		const events: string[] = []
+		let releaseOtherView!: () => void
+		const otherViewHold = new Promise<void>((resolve) => {
+			releaseOtherView = resolve
+		})
+		section = Promise.resolve()
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			listConfig: vi.fn(async () => {
+				events.push("listConfig")
+				return [
+					{ name: "old-profile", id: "old-id" },
+					{ name: "other-profile", id: "other-id" },
+				]
+			}),
+			deleteConfig: vi.fn(async () => {
+				events.push("deleteConfig")
+			}),
+		}
+		provider.activateProviderProfile = vi.fn(async () => {
+			events.push("activate")
+		})
+
+		// Another view's rename holds the section from its name check through its own delete
+		// of the same old name.
+		const heldSection = runExclusiveAcrossInstances(async () => {
+			events.push("otherViewEnter")
+			await otherViewHold
+			events.push("otherViewExit")
+		})
+		const deleteWrite = webviewMessageHandler(mockClineProvider, {
+			type: "deleteApiConfiguration",
+			text: "old-profile",
+		})
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// The rename re-points views pinned to oldName before deleting that record, so a delete
+		// landing inside its section takes away the name the rename is still rolling back to.
+		expect(events).toEqual(["otherViewEnter", "listConfig"])
+
+		releaseOtherView()
+		await deleteWrite
+		await heldSection
+
+		expect(events).toEqual(["otherViewEnter", "listConfig", "otherViewExit", "deleteConfig", "activate"])
+	})
+
+	it("leaves the profile activation outside the shared critical section", async () => {
+		const events: string[] = []
+		section = Promise.resolve()
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			listConfig: vi.fn(async () => [
+				{ name: "old-profile", id: "old-id" },
+				{ name: "other-profile", id: "other-id" },
+			]),
+			deleteConfig: vi.fn(async () => {
+				events.push("deleteConfig")
+			}),
+		}
+		provider.activateProviderProfile = vi.fn(async () => {
+			events.push("activateStart")
+			// A rival view asking for the section here gets in only if the delete released it.
+			const rivalSection = runExclusiveAcrossInstances(async () => {
+				events.push("rivalInSection")
+			})
+			await Promise.race([rivalSection, new Promise<string>((resolve) => setImmediate(() => resolve("queued")))])
+			events.push("activateEnd")
+			await rivalSection
+		})
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "deleteApiConfiguration",
+			text: "old-profile",
+		})
+
+		// Holding the shared lock across the activation would park that rival behind this
+		// view's own activation work: only the store write belongs inside the section.
+		expect(events).toEqual(["deleteConfig", "activateStart", "rivalInSection", "activateEnd"])
+	})
+})
+
 describe("webviewMessageHandler - kimiCodeSignIn", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()

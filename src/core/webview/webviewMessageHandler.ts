@@ -2739,7 +2739,15 @@ export const webviewMessageHandler = async (
 				}
 
 				try {
-					await provider.providerSettingsManager.deleteConfig(oldName)
+					// The rename holds the manager lock from its name check through its own delete
+					// of oldName, so an unlocked delete from another view could remove that record after
+					// the rename re-pointed views to newName: the rename then failed on the missing
+					// record, rolled those views back to a name that no longer resolved, and deleted
+					// the renamed profile. This delete joins the same section, and only the store write
+					// is wrapped, so the shared lock is never held across the activation below.
+					await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						await provider.providerSettingsManager.deleteConfig(oldName)
+					})
 					await provider.activateProviderProfile({ name: newName })
 				} catch (error) {
 					provider.log(
