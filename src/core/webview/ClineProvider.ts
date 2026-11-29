@@ -1050,10 +1050,64 @@ export class ClineProvider
 		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})
 		await write
 	}
+
 	/**
-	 * Keeps only the most recently updated entries of the persisted view states map,
-	 * bounded by MAX_PERSISTED_VIEW_STATES so the global key cannot grow unboundedly.
+	 * Drops the persisted `mode` override of every durable view entry that names a deleted
+	 * custom mode. A view that was closed while the mode was deleted is not in
+	 * getAllInstances(), so the live sweep cannot reach it: its entry would rehydrate the
+	 * missing mode the next time the view opens, and its first task would write that slug
+	 * into history. Entries left with no persistable selection are removed rather than
+	 * kept as a bare timestamp, the way savePersistedViewState does. Runs through the same
+	 * serialized write queue as every other viewStates mutation.
 	 */
+	private async clearPersistedModesForDeletedSlug(slug: string): Promise<void> {
+		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
+			const states = this.getPersistedViewStates({ fresh: true })
+			let changed = false
+
+			for (const [viewId, entry] of Object.entries(states)) {
+				if (entry?.mode !== slug) {
+					continue
+				}
+
+				changed = true
+				const { mode: _removed, ...rest } = entry
+				if (rest.currentApiConfigName) {
+					states[viewId] = { ...rest, updatedAt: Date.now() }
+				} else {
+					delete states[viewId]
+				}
+			}
+
+			if (!changed) {
+				return
+			}
+
+			const pruned = this.prunePersistedViewStates(states)
+			const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(pruned, viewId))
+			if (evicted.length > 0) {
+				this.prunedViewIdsDuringActivation.push(...evicted)
+			}
+
+			try {
+				await this.contextProxy.setValue("viewStates", pruned)
+			} catch (error) {
+				// updateGlobalState applies the new map to the in-memory cache before the durable
+				// write: restore the cache to what storage actually holds so a closed view cannot
+				// load a map whose mode was only cleared in memory, then let the caller report it.
+				try {
+					await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
+				} catch {
+					// The cache is updated before the durable attempt: it matches the durable value
+					// regardless of whether this restore write landed.
+				}
+				throw error
+			}
+		})
+
+		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})
+		await write
+	}
 	/**
 	 * Records a tombstone in the shared set and under this instance, so its lifetime is bounded by
 	 * the provider that wrote it rather than by the life of the host.
@@ -1113,6 +1167,10 @@ export class ClineProvider
 		}
 	}
 
+	/**
+	 * Keeps only the most recently updated entries of the persisted view states map,
+	 * bounded by MAX_PERSISTED_VIEW_STATES so the global key cannot grow unboundedly.
+	 */
 	private prunePersistedViewStates(states: Record<string, PersistedViewState>): Record<string, PersistedViewState> {
 		return Object.fromEntries(
 			Object.entries(states)
@@ -5921,7 +5979,8 @@ export class ClineProvider
 	}
 
 	/**
-	 * Clears the per-view `mode` override of every live view that pinned `slug`.
+	 * Clears the per-view `mode` override of every live view that pinned `slug`, and of the
+	 * durable entries belonging to views that are closed.
 	 *
 	 * Deleting a custom mode only moves the acting view to the default mode. A sibling that
 	 * pinned the deleted slug still holds it in its own overlay and in its own durable
@@ -5964,6 +6023,21 @@ export class ClineProvider
 					}`,
 				)
 			}
+		}
+
+		// The loop above only reaches views that are open right now. A view that was closed
+		// while the mode was deleted keeps the slug in its durable entry and rehydrates it
+		// on the next open, so the durable map is swept as well. A failure here is
+		// reported rather than fatal: the live overlays are already cleared, and the sweep
+		// restores its own cache before rethrowing.
+		try {
+			await this.clearPersistedModesForDeletedSlug(slug)
+		} catch (error) {
+			this.log(
+				`[clearViewLocalModeForDeletedSlug] failed to clear the persisted mode overrides for '${slug}': ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			)
 		}
 	}
 

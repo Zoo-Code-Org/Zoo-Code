@@ -4482,6 +4482,37 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("clears a closed view's persisted mode override when the mode is deleted", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("stable-sidebar-view")
+			// The two views that hold the deleted slug are closed, so the live sweep reaches
+			// neither of them: only the durable entry can carry the missing mode back into their
+			// next session, where getState() reports it and the first task writes it to history.
+			// The acting view serves another mode and keeps its own entry.
+			await provider.contextProxy.setValue("viewStates", {
+				"stable-sidebar-view": { mode: "code", updatedAt: 1 },
+				"stable-editor-view": { mode: "deleted-mode", currentApiConfigName: "profile-a", updatedAt: 2 },
+				"stable-panel-view": { mode: "deleted-mode", updatedAt: 3 },
+			})
+
+			await provider.clearViewLocalModeForDeletedSlug("deleted-mode")
+
+			// A pin travels with its own entry, so the editor view keeps the profile it pinned
+			// and loses only the mode; an entry left with nothing persistable is dropped rather
+			// than kept as a bare timestamp.
+			expect(provider["getPersistedViewStates"]({ fresh: true })).toEqual({
+				"stable-sidebar-view": { mode: "code", updatedAt: 1 },
+				"stable-editor-view": { currentApiConfigName: "profile-a", updatedAt: expect.any(Number) },
+			})
+			await provider.dispose()
+		})
+
 		it("should prune by updatedAt regardless of insertion order", async () => {
 			const provider = new ClineProvider(
 				mockContext,
