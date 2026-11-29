@@ -608,12 +608,24 @@ export class ClineProvider
 	 */
 	private viewLocalModeMutations = 0
 	/**
-	 * How many times a write or a clear has touched the buffer's pinned profile name or the
-	 * settings overlay of that pin. Neither value can tell a clear inside the load window from a
-	 * buffer that never held the field - both read undefined - so the load compares this counter
-	 * across its window, exactly as it does for the mode field above.
+	 * How many times a write or a clear has touched the buffer's pinned profile name. Neither value
+	 * can tell a clear inside the load window from a buffer that never held the field - both read
+	 * undefined - so the load compares this revision across its window, exactly as it does for the
+	 * mode field above.
 	 */
-	private viewLocalProfileMutations = 0
+	private viewLocalPinMutations = 0
+	/**
+	 * How many times a write or a clear has touched the buffer's settings overlay, counted apart from
+	 * the pin above: a write to the pin is not a touch of the overlay, and a write to the overlay is
+	 * not a touch of the pin (findings 4730249597 and 4730249637). An explicit clear of an overlay
+	 * this buffer never held leaves the value absent on both sides of the load window, and an absent
+	 * field cannot be told from a field that was never there by comparing values, nor by comparing
+	 * which keys are present - only by a touch recorded here. That touch has to be recorded per
+	 * field: counting an overlay write into the pin's revision lets a pin write restore an overlay
+	 * this view never touched, and lets an overlay clear read as a pin clear - the two states the
+	 * findings report. Replacing this revision with a value comparison would put them back.
+	 */
+	private viewLocalOverlayMutations = 0
 
 	/**
 	 * View ids evicted from the durable viewStates map by this instance's writes
@@ -1340,7 +1352,8 @@ export class ClineProvider
 			// Counted alongside the value copy: a clear of a field this buffer never held leaves both
 			// sides undefined, so only the counter can report that the field was touched mid-load.
 			const modeMutationsBeforeLoad = this.viewLocalModeMutations
-			const profileMutationsBeforeLoad = this.viewLocalProfileMutations
+			const pinMutationsBeforeLoad = this.viewLocalPinMutations
+			const overlayMutationsBeforeLoad = this.viewLocalOverlayMutations
 
 			if (persisted?.mode) {
 				// A persisted mode may reference a custom mode that was deleted after it was
@@ -1391,13 +1404,13 @@ export class ClineProvider
 			// store, which is the same outcome as any other unresolved view-local profile.
 			if (
 				persisted?.currentApiConfigName &&
-				// The pin is tracked by mutation count as well as by value, the way the mode merge
-				// below does it: clearing a pin this buffer never held leaves both observations
+				// The pin is tracked by its own mutation count as well as by value, the way the mode
+				// merge below does it: clearing a pin this buffer never held leaves both observations
 				// undefined, so the value comparison alone would report the pin as untouched and
 				// leave the settings from the superseded lookup in place under a view that no
 				// longer names that profile.
 				(!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName) ||
-					profileMutationsBeforeLoad !== this.viewLocalProfileMutations) &&
+					pinMutationsBeforeLoad !== this.viewLocalPinMutations) &&
 				!Object.is(persisted.currentApiConfigName, postLoadBuffer.currentApiConfigName)
 			) {
 				delete mergedState.apiConfiguration
@@ -1416,7 +1429,7 @@ export class ClineProvider
 
 			if (
 				!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName) ||
-				profileMutationsBeforeLoad !== this.viewLocalProfileMutations
+				pinMutationsBeforeLoad !== this.viewLocalPinMutations
 			) {
 				if (postLoadBuffer.currentApiConfigName === undefined) {
 					delete mergedState.currentApiConfigName
@@ -1427,11 +1440,14 @@ export class ClineProvider
 
 			if (
 				!Object.is(preLoadBuffer.apiConfiguration, postLoadBuffer.apiConfiguration) ||
-				// Counted alongside the value, the way the pin above is: a view that explicitly gave up its
-				// settings overlay during the lookup window leaves that field undefined on both sides, and
-				// the value comparison alone would report the overlay as untouched - installing the settings
-				// this lookup resolved over a clear the user just made.
-				profileMutationsBeforeLoad !== this.viewLocalProfileMutations
+				// Counted alongside the value, the way the pin above is, but against the overlay's own
+				// revision: a view that explicitly gave up its settings overlay during the lookup window
+				// leaves that field undefined on both sides, and the value comparison alone would report
+				// the overlay as untouched - installing the settings this lookup resolved over a clear the
+				// user just made. The pin revision is a different revision for the reason stated at its
+				// declaration, so a pin move alone cannot bring back an overlay this view never touched
+				// (finding 4730249597).
+				overlayMutationsBeforeLoad !== this.viewLocalOverlayMutations
 			) {
 				if (postLoadBuffer.apiConfiguration === undefined) {
 					delete mergedState.apiConfiguration
@@ -6316,7 +6332,7 @@ export class ClineProvider
 		}
 
 		if ("currentApiConfigName" in values) {
-			this.viewLocalProfileMutations++
+			this.viewLocalPinMutations++
 			const val = values.currentApiConfigName
 			if (val === undefined || val === null) {
 				delete this.viewLocalState.currentApiConfigName
@@ -6326,11 +6342,13 @@ export class ClineProvider
 		}
 
 		if ("apiConfiguration" in values) {
-			// Counted into the profile revision, which is the one the load compares across its window for
-			// this field: an explicit clear of an overlay this buffer never held leaves the value
-			// undefined on both sides of that window, so without a touch here the clear is invisible
-			// to the merge below and the settings the lookup resolved are installed over it.
-			this.viewLocalProfileMutations++
+			// Counted into the overlay's own revision: an explicit clear of an overlay this buffer never
+			// held leaves the value undefined on both sides of the load window, so without a touch here
+			// the clear is invisible to the merge below and the settings the lookup resolved are
+			// installed over it. The pin revision is deliberately left alone - nothing about the pin
+			// changed, and a clear of the settings must not read as a clear of the pin (finding
+			// 4730249637).
+			this.viewLocalOverlayMutations++
 			const val = values.apiConfiguration
 			if (val === undefined || val === null) {
 				delete this.viewLocalState.apiConfiguration
@@ -6372,13 +6390,14 @@ export class ClineProvider
 	 */
 	private _clearViewLocalState(): void {
 		this.viewLocalState = {}
-		// Clearing is a touch of both guarded fields: a load window that spans a resetState must
-		// see the buffer change even though the cleared buffer reads the same as an empty one. The
-		// mode field needs the touch on its own terms: a view that adopted a durable pin without
-		// ever holding that mode in its own buffer reads undefined on both sides of its load
-		// window, so only the counter can report that a reset removed the mode its lookup had
-		// already captured.
-		this.viewLocalProfileMutations++
+		// Clearing is a touch of each guarded field, on its own revision: a load window that spans a
+		// resetState must see the buffer change even though the cleared buffer reads the same as an
+		// empty one. The mode field needs the touch on its own terms: a view that adopted a durable
+		// pin without ever holding that mode in its own buffer reads undefined on both sides of its
+		// load window, so only the counter can report that a reset removed the mode its lookup had
+		// already captured. The same reasoning holds separately for the pin and for its overlay.
+		this.viewLocalPinMutations++
+		this.viewLocalOverlayMutations++
 		this.viewLocalModeMutations++
 	}
 
