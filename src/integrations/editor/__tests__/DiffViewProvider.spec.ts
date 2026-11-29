@@ -245,6 +245,16 @@ describe("DiffViewProvider", () => {
 	// snapshot path reads, so toEqual assertions stay exact.
 	const makeSnapshotUri = (fsPath: string): vscode.Uri => ({ fsPath, scheme: "file" }) as unknown as vscode.Uri
 
+	// Turn a promise into an observable outcome the moment the test starts the operation, so a
+	// rejection is handled at that point instead of several setImmediate yields later.
+	const settleOutcome = <T>(
+		promise: Promise<T>,
+	): Promise<{ status: "resolved"; value: T } | { status: "rejected"; error: unknown }> =>
+		promise.then(
+			(value: T) => ({ status: "resolved" as const, value }),
+			(error: unknown) => ({ status: "rejected" as const, error }),
+		)
+
 	// Task double provides providerRef.deref() -> getState() with provider settings, plus the
 	// two members the guarded save (S4b) consults: task.cwd, which the write resolves the
 	// target against, and a real in-memory S2 observation registry, so the save precondition
@@ -3264,6 +3274,13 @@ describe("DiffViewProvider", () => {
 	})
 
 	describe("userTouchedDocument close/keep behavior", () => {
+		// Both races in this suite park the teardown on a gate and then wait for the cleanup mock to
+		// report entry. A bare while-loop over setImmediate keeps rescheduling when the owner settles
+		// without ever entering the cleanup, so the test only fails as a timeout; racing the entry
+		// signal against the owner ends the wait with a named assertion instead.
+		const raceCleanupEntry = (entered: Promise<void>, owner: Promise<unknown>): Promise<"entered" | "settled"> =>
+			Promise.race([entered.then(() => "entered" as const), owner.then(() => "settled" as const)])
+
 		const mockTargetPath = `${mockCwd}/mock-target-file.ts`
 
 		const buildActiveDiffEditor = () =>
@@ -3441,9 +3458,14 @@ describe("DiffViewProvider", () => {
 			const gate = new Promise<void>((resolve) => {
 				release = resolve
 			})
-			let cleanupEntered = false
+			// The mock signals entry so the wait below can end on the save settlement instead of only
+			// seeing whether the cleanup was entered.
+			let markEntered!: () => void
+			const entered = new Promise<void>((resolve) => {
+				markEntered = resolve
+			})
 			const closeAllDiffViews = vi.fn().mockImplementation(async () => {
-				cleanupEntered = true
+				markEntered()
 				await gate
 			})
 			diffViewProvider["closeAllDiffViews"] = closeAllDiffViews
@@ -3464,19 +3486,27 @@ describe("DiffViewProvider", () => {
 				}),
 			})
 
-			const save = diffViewProvider.saveChanges(false)
-			while (!cleanupEntered) {
+			const save = settleOutcome(diffViewProvider.saveChanges(false))
+			try {
+				// The save has to enter the cleanup before it settles: an owner that exits first leaves no
+				// teardown to serialize against, and the loop this replaces spun until the test timeout.
+				expect(await raceCleanupEntry(entered, save)).toBe("entered")
+
+				const revert = settleOutcome(diffViewProvider.revertChanges())
 				await new Promise((resolve) => setImmediate(resolve))
+
+				// The revert has not touched the document: it is waiting for the save's cleanup.
+				expect(applyEdit).not.toHaveBeenCalled()
+
+				release()
+				const [saveOutcome, revertOutcome] = await Promise.all([save, revert])
+				expect(saveOutcome.status).toBe("resolved")
+				expect(revertOutcome.status).toBe("resolved")
+			} finally {
+				// Release the gate even when an assertion above failed: a cleanup still waiting on it would
+				// turn the assertion failure into a hung test.
+				release()
 			}
-
-			const revert = diffViewProvider.revertChanges()
-			await new Promise((resolve) => setImmediate(resolve))
-
-			// The revert has not touched the document: it is waiting for the save's cleanup.
-			expect(applyEdit).not.toHaveBeenCalled()
-
-			release()
-			await Promise.all([save, revert])
 
 			// One pass over the tabs, and the cancellation did not repeat the document revert.
 			expect(closeAllDiffViews).toHaveBeenCalledTimes(1)
@@ -3767,9 +3797,14 @@ describe("DiffViewProvider", () => {
 			const gate = new Promise<void>((resolve) => {
 				release = resolve
 			})
-			let cleanupEntered = false
+			// The mock signals entry so the wait below can end on the owner settlement instead of only
+			// seeing whether the teardown was entered.
+			let markEntered!: () => void
+			const entered = new Promise<void>((resolve) => {
+				markEntered = resolve
+			})
 			const closeAllDiffViews = vi.fn().mockImplementation(async () => {
-				cleanupEntered = true
+				markEntered()
 				await gate
 			})
 			const restorePreviewTabs = vi.fn().mockResolvedValue(undefined)
@@ -3798,19 +3833,22 @@ describe("DiffViewProvider", () => {
 
 			// The revert starts its pass first and is held inside it.
 			const revert = diffViewProvider.revertChanges()
-			while (!cleanupEntered) {
-				await new Promise((resolve) => setImmediate(resolve))
-			}
-
 			vi.mocked(safeWriteText).mockRejectedValue(new Error("guard rejected for test"))
 			let save: Promise<unknown> = Promise.resolve()
 			try {
+				// The revert has to enter the pass it owns before it settles: an owner that exits first
+				// leaves no teardown for the save to join, and the loop this replaces spun until the test
+				// timeout.
+				expect(await raceCleanupEntry(entered, revert)).toBe("entered")
 				save = diffViewProvider.saveChanges(false)
 				await new Promise((resolve) => setImmediate(resolve))
 				release()
 				await expect(save).rejects.toThrow("guard rejected for test")
 				await revert
 			} finally {
+				// Release the gate even when an assertion above failed: a revert left waiting on it would
+				// turn the failure into a hung test.
+				release()
 				vi.mocked(safeWriteText).mockReset()
 				vi.mocked(safeWriteText).mockResolvedValue(undefined)
 			}
