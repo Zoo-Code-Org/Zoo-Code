@@ -7,6 +7,7 @@ import { ApiStream } from "../transform/stream"
 import { sanitizeSurrogates, sanitizeSurrogatesDeep } from "../transform/sanitize-surrogates"
 import {
 	decodePointerSegments,
+	encodePointerSegment,
 	mentionsSchemaRef,
 	stripUnsupportedStrictKeywords,
 } from "../transform/strict-tool-schema"
@@ -93,9 +94,9 @@ function rewriteWrappedPropertyRefs(node: unknown, wrappedKeys: WrappedKeyRecord
 				// matches "display%20name" (review 4729339443). The
 				// boundary stays segment-exact, so "value" does not
 				// match "valueMeta". The pointer is rebuilt from the
-				// record's raw new prefix plus the reference's own raw
-				// tail, so the tail below the wrap keeps its declared
-				// encoding. wrappedKeys arrives sorted once per rewrite
+				// decoded segments and re-encoded per segment, so the
+				// emitted fragment stays valid (review 4732167533).
+				// wrappedKeys arrives sorted once per rewrite
 				// (longest prefix first), and every matching record
 				// applies, so nested wraps compose (review 4726390984).
 				let segments = refSegments
@@ -111,8 +112,13 @@ function rewriteWrappedPropertyRefs(node: unknown, wrappedKeys: WrappedKeyRecord
 					) {
 						continue
 					}
-					const rawTail = ref.slice(2).split("/").slice(oldSegments.length)
-					ref = `${wrapped.newPrefix}${rawTail.length > 0 ? `/${rawTail.join("/")}` : ""}`
+					const tailSegments = refSegments.slice(oldSegments.length)
+					// The emitted pointer is a URI fragment: the moved
+					// prefix and the decoded tail re-encode per segment
+					// (a space emits as %20, RFC 6901 section 6), so the
+					// rewritten fragment stays resolvable (review
+					// 4732167533).
+					ref = `#/${[...newSegments, ...tailSegments].map(encodePointerSegment).join("/")}`
 					segments = [...newSegments, ...segments.slice(oldSegments.length)]
 				}
 			}
@@ -269,6 +275,23 @@ export abstract class BaseProvider implements ApiHandler {
 				} else if (verdict === false) {
 					return false
 				}
+			}
+		}
+
+		// A "not" negates its inner schema: this alternative accepts null
+		// only when the inner schema statically REJECTS null. An inner
+		// verdict this evaluation cannot establish (an unchecked "$ref",
+		// a nested combinator) leaves the alternative's verdict unknown,
+		// so the caller adds the explicit null branch instead of
+		// reporting an unchecked negation as null-accepting (review
+		// 4732167535).
+		if (alternative.not !== undefined) {
+			const innerVerdict = BaseProvider.schemaAlternativeAcceptsNull(alternative.not)
+			if (innerVerdict === undefined) {
+				unknownAcceptance = true
+			} else if (innerVerdict) {
+				// The inner schema accepts null, so the negation rejects it.
+				return false
 			}
 		}
 

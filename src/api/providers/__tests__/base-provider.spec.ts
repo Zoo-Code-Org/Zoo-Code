@@ -516,6 +516,44 @@ describe("BaseProvider", () => {
 			},
 		)
 
+		it("gives an unchecked not-alternative an explicit null branch (#2653 review 4732167535)", () => {
+			// {not: {type: "null"}} statically rejects null: the alternative
+			// must not count as null-accepting, so the combinator gains an
+			// explicit null alternative and "read" keeps its only non-null
+			// match.
+			const schema = {
+				type: "object",
+				properties: {
+					mode: { anyOf: [{ not: { type: "null" } }] },
+				},
+			}
+
+			const result = provider.testConvertToolSchemaForOpenAI(schema)
+
+			expect(result.properties.mode).toStrictEqual({
+				anyOf: [{ not: { type: "null" } }, { type: "null" }],
+			})
+			expect(result.required).toContain("mode")
+		})
+
+		it("wraps an optional property whose negation cannot be checked statically (#2653 review 4732167535)", () => {
+			const schema = {
+				type: "object",
+				properties: {
+					gate: { anyOf: [{ not: { $ref: "#/$defs/gate" } }] },
+				},
+				$defs: { gate: { type: "string" } },
+			}
+
+			const result = provider.testConvertToolSchemaForOpenAI(schema)
+
+			// The negation's inner verdict is unknown (an unchecked $ref), so
+			// the property wraps in an outer anyOf with its own null branch
+			// instead of trusting the negation.
+			expect(result.properties.gate).toStrictEqual({
+				anyOf: [{ anyOf: [{ not: { $ref: "#/$defs/gate" } }] }, { type: "null" }],
+			})
+		})
 		it("wraps a $ref-only optional property in an outer anyOf with null (#2653 review 4729339446)", () => {
 			const schema = {
 				type: "object",
@@ -535,6 +573,12 @@ describe("BaseProvider", () => {
 			expect(result.properties.mode).toStrictEqual({
 				anyOf: [{ anyOf: [{ $ref: "#/$defs/mode" }] }, { type: "null" }],
 			})
+			// The wrap must not drop the strict-mode requirement or
+			// disturb the reference's target: "mode" stays required and
+			// $defs.mode keeps its declared string type (review
+			// 4732167527).
+			expect(result.required).toContain("mode")
+			expect(result.$defs.mode).toStrictEqual({ type: "string" })
 		})
 
 		it.each([
@@ -1859,6 +1903,9 @@ describe("BaseProvider", () => {
 									],
 									properties: { limit: { type: "number" } },
 								},
+								// A real declared target for the boundary reference
+								// (review 4732167533).
+								"display nameMeta": { type: "string" },
 								other: { $ref: "#/properties/display%20name/properties/limit" },
 								boundary: { $ref: "#/properties/display%20nameMeta" },
 							},
@@ -1874,7 +1921,10 @@ describe("BaseProvider", () => {
 			// The wrap record carries the raw property name; matching
 			// compares DECODED segments, so the percent-encoded pointer
 			// follows the wrapped subtree.
-			expect(parameters.properties.other.$ref).toBe("#/properties/display name/anyOf/0/properties/limit")
+			// follows the wrapped subtree - and the emitted fragment is
+			// valid: the space re-encodes as %20 (RFC 6901 section 6,
+			// review 4732167533).
+			expect(parameters.properties.other.$ref).toBe("#/properties/display%20name/anyOf/0/properties/limit")
 			// The boundary stays segment-exact: "display nameMeta" is a
 			// different property and its pointer keeps its declared form.
 			expect(parameters.properties.boundary.$ref).toBe("#/properties/display%20nameMeta")
