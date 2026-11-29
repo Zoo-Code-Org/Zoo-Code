@@ -3852,7 +3852,10 @@ export class ClineProvider
 		// rollback has to restore is that name, and no extra read of the manager is needed.
 		let managerSelectionMoved = false
 		let viewPinRewritten = false
-		let taskRepointed = false
+		// Whether this deletion reconfigured the acting conversation: set before the rebuild is
+		// attempted, because the rebuild writes into the task before it can fail, so the rollback
+		// has to be able to restore that task even when the attempt threw.
+		let taskReconfigured = false
 
 		// Remove the profile from the settings store (context.secrets) so it cannot be
 		// resurrected by a later listApiConfigMeta sync. A not-found rejection means
@@ -4016,11 +4019,16 @@ export class ClineProvider
 				actingTaskBefore = this.getCurrentTask()
 				actingTaskProfileBefore = actingTaskBefore?.taskApiConfigName
 				actingTaskApiConfigurationBefore = actingTaskBefore?.apiConfiguration
+				// The attempt is what the rollback has to know about, not its outcome: a conversation
+				// assigns the new configuration before its handler is rebuilt, so an attempt that throws
+				// mid-way - a survivor the handler factory refuses - leaves this task holding settings
+				// this deletion wrote into it, and taking them back out cannot depend on the attempt
+				// having finished. The name the persist below moves is recorded in the same spirit.
+				taskReconfigured = true
 				if (survivingSettings) {
 					this.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
 				}
 				await this.persistStickyProviderProfileToCurrentTask(profileToActivate)
-				taskRepointed = true
 			}
 			// Re-pin other live views still buffered on the deleted profile: their
 			// buffer and durable viewStates entry would otherwise keep serving the
@@ -4254,11 +4262,16 @@ export class ClineProvider
 				const currentActingTask = this.getCurrentTask()
 				if (
 					recordRestored &&
-					taskRepointed &&
+					taskReconfigured &&
 					actingTaskBefore &&
 					actingTaskProfileBefore === profileToDelete.name &&
 					currentActingTask === actingTaskBefore &&
-					currentActingTask.taskApiConfigName === profileToActivate
+					(currentActingTask.taskApiConfigName === profileToActivate ||
+						// A rebuild that threw before the sticky name moved leaves this conversation still
+						// naming the deleted profile while holding the survivor settings this deletion wrote
+						// into it, which is the state this rollback exists to undo: matching the survivor is
+						// one shape it accepts, not a precondition for restoring the conversation.
+						currentActingTask.taskApiConfigName === profileToDelete.name)
 				) {
 					if (actingTaskApiConfigurationBefore) {
 						// Restore the configuration this conversation was actually sending, not the settings

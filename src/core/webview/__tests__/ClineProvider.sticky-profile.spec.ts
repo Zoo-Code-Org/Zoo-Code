@@ -2330,6 +2330,80 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		// retired provider identifier is expected to throw. This spec mocks the builder at module
 		// level, so a task double that follows the real order (assign the settings, then build the
 		// handler) is the narrowest layer that can show the deletion keeping the undo entry.
+
+		it("restores the acting conversation when rebuilding it on the survivor throws before the name moves", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			// First survivor in the list, and the profile the shared store names, so this is the
+			// profile the deletion activates.
+			const cliId = await provider.providerSettingsManager.saveConfig("cli-profile", {
+				apiProvider: retiredProviderIdentifiers.geminiCli,
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "cli-profile", id: cliId, apiProvider: retiredProviderIdentifiers.geminiCli },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "cli-profile",
+			})
+			const actingTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			}
+			let taskApiConfiguration: { apiProvider?: string } = actingTaskConfiguration
+			// The acting view is running the doomed profile. Same order as a real conversation, which
+			// assigns the new configuration and only then rebuilds its handler (Task.ts:2565-2572), so a
+			// survivor the handler factory refuses leaves this task holding settings this deletion wrote
+			// into it while its handler is still the one it had (api/index.ts:218-220).
+			const actingTask = {
+				taskId: "acting-conversation",
+				_taskApiConfigName: "doomed-profile",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				get apiConfiguration(): { apiProvider?: string } {
+					return taskApiConfiguration
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
+					this._taskApiConfigName = name
+				}),
+				updateApiConfiguration: vi.fn(function (this: unknown, settings: { apiProvider?: string }) {
+					taskApiConfiguration = settings
+					if (settings.apiProvider === retiredProviderIdentifiers.geminiCli) {
+						throw new Error(
+							"Gemini CLI is no longer supported. Select a supported provider in your API profile settings.",
+						)
+					}
+				}),
+				emit: vi.fn(),
+			}
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(actingTask as unknown as Task)
+			await provider.activateProviderProfile({ name: "doomed-profile" })
+			await provider.contextProxy.setValue("currentApiConfigName", "cli-profile")
+			// The configuration this conversation was sending when the deletion captured it.
+			const configurationBefore = actingTask.apiConfiguration
+			await expect(
+				provider.deleteProviderProfile({
+					name: "doomed-profile",
+					id: doomedId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).rejects.toThrow("Gemini CLI is no longer supported")
+			// The deletion put the survivor settings into this conversation and then failed on the
+			// rebuild, so it must take them back out: the task instance this deletion reconfigured
+			// has to be left with the configuration it was actually sending and the name it actually
+			// had, rather than reporting a retired provider on a handler that never changed.
+			expect(actingTask.apiConfiguration).toEqual(configurationBefore)
+			expect(actingTask.taskApiConfigName).toBe("doomed-profile")
+			expect(
+				actingTask.setTaskApiConfigName.mock.calls.some((call: unknown[]) => call[0] === "doomed-profile"),
+			).toBe(true)
+		})
 		it("keeps the sibling undo entry when rebuilding its conversation on the survivor throws", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			// First survivor in the list, so this is the profile the deletion activates.
