@@ -2925,6 +2925,64 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		expect(deleteConfig).toHaveBeenCalledWith("new-profile")
 	})
 
+	it("reads the shared selection only after the drain, so a commit during the drain is seen", async () => {
+		const saveConfig = vi.fn().mockResolvedValue(undefined)
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig,
+			deleteConfig,
+			getCurrentProfileName: vi.fn().mockResolvedValue("new-profile"),
+			activateProfile: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("Provider profile mutation timed out"))
+		const gate = deferred()
+		const settle = vi.fn().mockImplementation(() => gate.promise)
+		provider.settleProviderProfileMutations = settle
+		// A getter that always returns the renamed profile cannot tell an early read from a late one:
+		// a handler that read before the drain would decide the same way by accident. The stored value
+		// is therefore held on the old name while the drain is pending, and only the abandoned
+		// activation moves it - so the decision has to follow the drain to be correct.
+		let sharedSelection = "old-profile"
+		let selectionReads = 0
+		provider.context = {
+			globalState: {
+				get: vi.fn((key: string) => {
+					if (key !== "currentApiConfigName") {
+						return undefined
+					}
+					selectionReads += 1
+					return sharedSelection
+				}),
+			},
+		}
+		const handled = webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		await vi.waitFor(() => {
+			expect(settle).toHaveBeenCalled()
+		})
+		expect(selectionReads).toBe(0)
+		expect(saveConfig).not.toHaveBeenCalledWith("old-profile", expect.anything())
+		expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
+		// The abandoned activation finishes while the drain is pending and moves the shared
+		// selection onto the renamed profile; the read that follows the drain has to see it.
+		sharedSelection = "new-profile"
+		gate.release()
+		await handled
+		// The drain has now covered the abandoned mutation, and the read that follows it sees
+		// the commit: the rename is live, so compensation must not restore the old record or
+		// drop the record the selection is naming.
+		expect(sharedSelection).toBe("new-profile")
+		expect(selectionReads).toBe(1)
+		expect(saveConfig).not.toHaveBeenCalledWith("old-profile", expect.anything())
+		expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
+	})
 	it("keeps the rename when the abandoned activation committed after the drain", async () => {
 		const saveConfig = vi.fn().mockResolvedValue(undefined)
 		const deleteConfig = vi.fn().mockResolvedValue(undefined)
