@@ -454,8 +454,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 							{ cause: deleteError },
 						)
 					}
-					// The old points are gone; without a hash the next scan re-indexes these files if this batch stops.
-					uniqueFilePaths.forEach((filePath) => this.cacheManager.deleteHash(filePath))
 				}
 				// --- End Deletion Step ---
 
