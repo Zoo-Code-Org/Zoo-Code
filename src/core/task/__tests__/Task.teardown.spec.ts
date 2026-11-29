@@ -213,7 +213,8 @@ vi.mock("../../mentions/processUserContentMentions", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../mentions/processUserContentMentions")>()
 	return {
 		...actual,
-		processUserContentMentions: vi.fn().mockImplementation(actual.processUserContentMentions),
+		expandUserMentions: vi.fn().mockImplementation(actual.expandUserMentions),
+		wrapUserMessage: vi.fn().mockImplementation(actual.wrapUserMessage),
 	}
 })
 
