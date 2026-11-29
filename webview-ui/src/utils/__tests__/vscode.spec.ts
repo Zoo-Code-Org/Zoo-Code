@@ -1,7 +1,18 @@
 import { VSCodeAPIWrapper } from "../vscode"
 
-const originalCrypto = globalThis.crypto
-const originalLocalStorage = globalThis.localStorage
+const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto")
+const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+
+// Object.defineProperty with a partial descriptor silently drops writable /
+// enumerable / accessor shape, so cleanup must write back the descriptor we
+// captured at module load, not just the previous value.
+const restoreGlobalProperty = (key: "crypto" | "localStorage", descriptor: PropertyDescriptor | undefined) => {
+	if (descriptor) {
+		Object.defineProperty(globalThis, key, descriptor)
+	} else {
+		Reflect.deleteProperty(globalThis, key)
+	}
+}
 
 // Minimal Storage surface for VSCodeAPIWrapper browser fallback tests. Typed
 // precisely (instead of casting to Storage) so each double only promises the
@@ -34,14 +45,8 @@ const createMockStorage = (initialState: Record<string, string> = {}): MockStora
 describe("VSCodeAPIWrapper", () => {
 	afterEach(() => {
 		vi.restoreAllMocks()
-		Object.defineProperty(globalThis, "crypto", {
-			configurable: true,
-			value: originalCrypto,
-		})
-		Object.defineProperty(globalThis, "localStorage", {
-			configurable: true,
-			value: originalLocalStorage,
-		})
+		restoreGlobalProperty("crypto", cryptoDescriptor)
+		restoreGlobalProperty("localStorage", localStorageDescriptor)
 	})
 
 	it("reuses the persisted webview viewStateId when browser storage is available", () => {
@@ -480,5 +485,9 @@ describe("VSCodeAPIWrapper", () => {
 		// it (flag cleared); a still-flagged wrapper would keep the in-memory copy.
 		backing.vscodeState = JSON.stringify({ mode: "code", viewStateId: "recovered-view", external: true })
 		expect(wrapper.getState()).toEqual({ mode: "code", viewStateId: "recovered-view", external: true })
+	})
+	it("restores the original global property descriptors after stubbing them", () => {
+		expect(Object.getOwnPropertyDescriptor(globalThis, "crypto")).toEqual(cryptoDescriptor)
+		expect(Object.getOwnPropertyDescriptor(globalThis, "localStorage")).toEqual(localStorageDescriptor)
 	})
 })
