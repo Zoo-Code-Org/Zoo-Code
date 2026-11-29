@@ -3856,6 +3856,11 @@ export class ClineProvider
 		// attempted, because the rebuild writes into the task before it can fail, so the rollback
 		// has to be able to restore that task even when the attempt threw.
 		let taskReconfigured = false
+		// The settings this deletion left in that conversation, read back from the conversation itself
+		// at the moment of the write. By the time the rollback runs, a second live view may have saved
+		// the survivor profile and pushed newer settings into this same conversation, and the guard below
+		// only restores while the conversation still holds the value recorded here.
+		let actingTaskApiConfigurationWritten: ProviderSettings | undefined
 
 		// Remove the profile from the settings store (context.secrets) so it cannot be
 		// resurrected by a later listApiConfigMeta sync. A not-found rejection means
@@ -4027,6 +4032,12 @@ export class ClineProvider
 				taskReconfigured = true
 				if (survivingSettings) {
 					this.updateTaskApiHandlerIfNeeded(survivingSettings, { forceRebuild: true })
+					// Read the conversation back rather than assuming the value the write was sent: this is the
+					// value the rollback compares against. An attempt that threw part way - a survivor the
+					// handler factory refuses - never reaches this line, and the guard below reads an absent
+					// value as nothing newer to protect, so the conversation this deletion reconfigured is still
+					// restored in that case.
+					actingTaskApiConfigurationWritten = this.getCurrentTask()?.apiConfiguration
 				}
 				await this.persistStickyProviderProfileToCurrentTask(profileToActivate)
 			}
@@ -4271,7 +4282,18 @@ export class ClineProvider
 						// naming the deleted profile while holding the survivor settings this deletion wrote
 						// into it, which is the state this rollback exists to undo: matching the survivor is
 						// one shape it accepts, not a precondition for restoring the conversation.
-						currentActingTask.taskApiConfigName === profileToDelete.name)
+						currentActingTask.taskApiConfigName === profileToDelete.name) &&
+					// The third condition, and neither the instance nor the profile name can imply it: only the
+					// settings this deletion left in the conversation are this rollback's to take back out. A second
+					// live view can save the survivor profile inside the failure window, and the refresh that save
+					// runs on every view pinned to it (refreshViewLocalStateForUpdatedProfile) rebuilds this very
+					// conversation on newer settings. Once the conversation holds another write, restoring what
+					// this deletion captured would roll that newer write back, which is not this rollback's to do.
+					// Where this deletion wrote nothing - the survivor settings could not be resolved, or the
+					// attempt threw before the read - there is nothing to compare and the conversation is restored
+					// as before.
+					(actingTaskApiConfigurationWritten === undefined ||
+						currentActingTask.apiConfiguration === actingTaskApiConfigurationWritten)
 				) {
 					if (actingTaskApiConfigurationBefore) {
 						// Restore the configuration this conversation was actually sending, not the settings

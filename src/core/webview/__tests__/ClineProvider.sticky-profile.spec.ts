@@ -2639,6 +2639,132 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			}
 		})
 
+		it("leaves a conversation another view moved onto the survivor holding those settings", async () => {
+			// The gap the review names sits in the rollback guard, not in the sweep. Between the moment this
+			// deletion re-points the acting conversation and the moment its rollback runs there is an awaited
+			// sweep, and a second live view can save the survivor profile in that window: the statement such a
+			// save runs for every view pinned to the profile (ClineProvider.ts:3743, and the same call after an
+			// activation at :4494) rebuilds the handler of a conversation running under it. The guard then
+			// still matches the task instance and the profile name, and neither of those says anything about the
+			// settings the conversation holds, so this deletion has to leave that conversation alone - restoring
+			// what it captured would roll a newer write back.
+			const gate = (() => {
+				let release: () => void = () => {}
+				const promise = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				return { promise, release }
+			})()
+			await provider.resolveWebviewView(mockWebviewView)
+			const cliId = await provider.providerSettingsManager.saveConfig("cli-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o-mini",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "cli-profile", id: cliId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "cli-profile",
+			})
+			// The acting conversation runs the profile this row deletes.
+			const actingTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o-mini",
+			}
+			let taskApiConfiguration: { apiProvider?: string } = actingTaskConfiguration
+			const actingTask = {
+				taskId: "acting-conversation",
+				_taskApiConfigName: "doomed-profile",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				get apiConfiguration(): { apiProvider?: string } {
+					return taskApiConfiguration
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
+					this._taskApiConfigName = name
+				}),
+				// A real conversation assigns the new settings here and rebuilds its handler in the same call
+				// (Task.ts:2565-2572), which is the value a later view overwrites.
+				updateApiConfiguration: vi.fn(function (this: unknown, settings: { apiProvider?: string }) {
+					taskApiConfiguration = settings
+				}),
+				emit: vi.fn(),
+			}
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(actingTask as unknown as Task)
+			await provider.activateProviderProfile({ name: "doomed-profile" })
+			// A second live view pinned onto the doomed profile: the sweep writes it away from the deleted
+			// profile, and the refresh on top of that write is where this row parks the deletion so the save
+			// below lands inside the rollback window rather than after it.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling.resolveWebviewView(mockWebviewView)
+			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			// The sibling activation moved the shared selection onto the doomed profile on its way here; put
+			// it back so the survivor this deletion activates is the profile the store named from the start.
+			await provider.contextProxy.setValue("currentApiConfigName", "cli-profile")
+			const sweepFailure = new Error("sibling refresh refused")
+			const sweepingPost = vi.spyOn(sibling, "postStateToWebview").mockImplementation(async () => {
+				await gate.promise
+				throw sweepFailure
+			})
+			const configurationBefore = actingTask.apiConfiguration
+			const deleting = provider.deleteProviderProfile({
+				name: "doomed-profile",
+				id: doomedId,
+				apiProvider: providerIdentifiers.openrouter,
+			})
+
+			await vi.waitFor(() => {
+				if (sweepingPost.mock.calls.length === 0) {
+					throw new Error("the sweep has not reached the sibling refresh yet")
+				}
+			})
+			// Parked there, this view, its overlay and its conversation all name the survivor with the
+			// survivor settings. The other view now saves that profile, and the refresh a save runs for every
+			// view pinned to it pushes newer settings into this very conversation and rebuilds its handler.
+			const newerSurvivorSettings = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			}
+			await sibling["refreshViewLocalStateForUpdatedProfile"]("cli-profile", newerSurvivorSettings)
+			gate.release()
+
+			await expect(deleting).rejects.toThrow("sibling refresh refused")
+
+			// The conversation this deletion reconfigured is now running another view settings, which are
+			// newer than anything this rollback captured. It stays put: the instance and the profile name
+			// still match what this deletion wrote, so this is exactly the case an instance-and-name guard
+			// alone gets wrong, and putting the captured configuration back would drop the newer write.
+			expect(actingTask.apiConfiguration).toBe(newerSurvivorSettings)
+			// and it is no longer holding what this deletion captured at its own write: the newer view won
+			// the conversation, which is the outcome this guard exists to produce.
+			expect(actingTask.apiConfiguration).not.toBe(configurationBefore)
+			expect(actingTask.updateApiConfiguration).toHaveBeenLastCalledWith(newerSurvivorSettings)
+			expect(actingTask.taskApiConfigName).toBe("cli-profile")
+			// The shared half of the rollback still ran, so the failed deletion is still a failed deletion.
+			expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
+			expect(provider.contextProxy.getValues().currentApiConfigName).toBe("cli-profile")
+			// The view half is untouched by this change and stays as the rollback leaves it: the pin is back
+			// on the profile this deletion removed.
+			expect(provider.pinnedProfileName).toBe("doomed-profile")
+			await sibling.dispose()
+		})
+
 		it("keeps the superseded profile settings out of the buffer when the pin is cleared during the load window", async () => {
 			const gate = (() => {
 				let release: () => void = () => {}
