@@ -204,6 +204,25 @@ function useTaskCwdAsWorkspace() {
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe("ReadFileTool", () => {
+	// The observation tests inspect the registry while the tool is still awaiting the post-read
+	// stat, so the promise they start has to carry its handler from the moment it starts: the
+	// test then reads the settled outcome instead of leaving the rejection to Node.
+	const settleOutcome = <T>(
+		promise: Promise<T>,
+	): Promise<{ status: "resolved"; value: T } | { status: "rejected"; error: unknown }> =>
+		promise.then(
+			(value: T) => ({ status: "resolved" as const, value }),
+			(error: unknown) => ({ status: "rejected" as const, error }),
+		)
+	// fs.stat is mocked per call, so the number of stat calls is the observable signal that the
+	// read has reached the post-read stat it is now waiting on. The wait is bounded: if the read
+	// never gets that far the test fails on the call count below rather than on a timeout.
+	const waitForStatCalls = async (expected: number): Promise<void> => {
+		for (let attempt = 0; attempt < 50 && mockedFsStat.mock.calls.length < expected; attempt++) {
+			await new Promise((resolve) => setImmediate(resolve))
+		}
+	}
+
 	afterEach(() => {
 		setWorkspaceFolders(originalWorkspaceFolders)
 	})
@@ -1878,18 +1897,39 @@ describe("ReadFileTool", () => {
 				// A mutation lands mid-read: the post-read stat differs.
 				const postStats = { ...preStats, size: BigInt(301) }
 
-				// Call order: directory check, pre-read stat, post-read stat.
+				// Call order: directory check, pre-read stat, post-read stat. The last one is held open by
+				// the test so that the registry can be inspected while the final validation is still pending.
+				let resolvePostReadStat!: (stats: Stats) => void
+				const postReadStat = new Promise<Stats>((resolve) => {
+					resolvePostReadStat = resolve
+				})
 				mockedFsStat
 					.mockResolvedValueOnce({ isDirectory: () => false } as unknown as Stats)
 					.mockResolvedValueOnce(preStats as unknown as Stats)
-					.mockResolvedValueOnce(postStats as unknown as Stats)
+					.mockImplementationOnce(() => postReadStat)
 				mockedIsBinaryFile.mockResolvedValue(false)
 
 				const reg = mockTask.observationRegistry!
 				const observeSpy = vi.spyOn(reg, "observe")
 
 				// Cast: the mock task only implements the members ReadFileTool.execute touches.
-				await readFileTool.execute({ path: "mutated.ts" }, mockTask as unknown as Task, callbacks)
+				const read = settleOutcome(
+					readFileTool.execute({ path: "mutated.ts" }, mockTask as unknown as Task, callbacks),
+				)
+				try {
+					// The window this test used to miss: the read has asked for the post-read stat and is
+					// waiting for it, so an observation recorded before validation completes is already visible.
+					await waitForStatCalls(3)
+					expect(mockedFsStat.mock.calls.length).toBe(3)
+					expect(observeSpy).not.toHaveBeenCalled()
+					expect(reg.size).toBe(0)
+
+					// A mutation landed mid-read: the post-read stat differs from the pre-read one.
+					resolvePostReadStat(postStats as unknown as Stats)
+					expect((await read).status).toBe("resolved")
+				} finally {
+					resolvePostReadStat(postStats as unknown as Stats)
+				}
 
 				// The read itself succeeded, but the target stays unobserved: the content the
 				// model received is not the on-disk state, so observing it would let a later
@@ -1897,6 +1937,63 @@ describe("ReadFileTool", () => {
 				expect(observeSpy).not.toHaveBeenCalled()
 				expect(reg.size).toBe(0)
 				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+			})
+
+			// The other half of the same window: holding the post-read stat open has to delay the
+			// observation, not prevent it, and the recorded token is the one the read was validated
+			// against.
+			it("records the observation only after the post-read stat answers with the matching token", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				const steadyStats = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(300),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+				}
+				let resolvePostReadStat!: (stats: Stats) => void
+				const postReadStat = new Promise<Stats>((resolve) => {
+					resolvePostReadStat = resolve
+				})
+				mockedFsStat
+					.mockResolvedValueOnce({ isDirectory: () => false } as unknown as Stats)
+					.mockResolvedValueOnce(steadyStats as unknown as Stats)
+					.mockImplementationOnce(() => postReadStat)
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				const read = settleOutcome(
+					readFileTool.execute({ path: "steady.ts" }, mockTask as unknown as Task, callbacks),
+				)
+				try {
+					await waitForStatCalls(3)
+					expect(mockedFsStat.mock.calls.length).toBe(3)
+					// Pending is pending: nothing is recorded before the validation completes, whichever way
+					// it is going to land.
+					expect(observeSpy).not.toHaveBeenCalled()
+					expect(reg.size).toBe(0)
+
+					resolvePostReadStat(steadyStats as unknown as Stats)
+					expect((await read).status).toBe("resolved")
+				} finally {
+					resolvePostReadStat(steadyStats as unknown as Stats)
+				}
+
+				// Both tokens match, so the read is authorized, and the token is the exact one derived from
+				// the validated stat rather than a timestamp-shaped string.
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, calledVersion, calledComplete] = observeSpy.mock.calls[0]
+				expect(calledVersion).toBe("1:2:300:4000000000:5000000000")
+				expect(reg.get(calledPath)!.version).toBe("1:2:300:4000000000:5000000000")
+				expect(calledComplete).toBe(true)
 			})
 
 			it("leaves the target unobserved without failing the read when the pre-read stat fails", async () => {
