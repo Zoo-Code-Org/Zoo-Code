@@ -35,8 +35,11 @@ let tabPanel: vscode.WebviewPanel | undefined = undefined
 // In-flight "open in editor" creation shared by overlapping calls: a
 // double-click starts before the first call tracks its new panel, so
 // concurrent callers must share one creation instead of racing to create
-// two tab panels.
-let pendingTabPanelCreation: Promise<ClineProvider> | undefined
+// two tab panels. The ticket names the creation that filled the slot, so
+// that creation - and only that creation - can give the slot up when its
+// panel closes before it settles: a caller that joined the slot would
+// otherwise receive a provider whose webview is already gone.
+let pendingTabPanelCreation: { promise: Promise<ClineProvider>; ticket: symbol } | undefined
 /**
  * Get the currently active panel.
  *
@@ -354,17 +357,18 @@ export const openClineInNewTab = async (options: OpenClineInNewTabOptions) => {
 	// sharing one would make both evict and re-create the task on the same webview. The
 	// non-forced callers - the title-bar reveal buttons - keep reusing the pending panel.
 	if (pendingTabPanelCreation && !options.forceNew) {
-		return pendingTabPanelCreation
+		return pendingTabPanelCreation.promise
 	}
 
-	const creation = createTabPanelUnlocked(options)
+	const ticket = Symbol("zoo-code:tab-panel-creation")
+	const creation = createTabPanelUnlocked(options, ticket)
 	// The forced call creates its own provider but only occupies the shared slot when the
 	// slot is free. A forced call that arrives while an ordinary creation is in flight must
 	// not evict it: an ordinary caller that starts afterwards is asking for the panel that
 	// creation is building, and giving it the forced promise would reject it for a failure of
 	// somebody else's creation while its own creation still opens a panel nobody awaits.
 	if (!pendingTabPanelCreation) {
-		pendingTabPanelCreation = creation
+		pendingTabPanelCreation = { promise: creation, ticket }
 	}
 
 	try {
@@ -372,24 +376,23 @@ export const openClineInNewTab = async (options: OpenClineInNewTabOptions) => {
 	} finally {
 		// Clear once settled (success or failure) so the next call starts
 		// fresh: the reuse path in createTabPanelUnlocked then takes over
-		// for the tracked panel. The equality check keeps this settlement from
+		// for the tracked panel. The ticket check keeps this settlement from
 		// clearing a slot it does not own, which is the normal outcome for a
 		// forced call that started while an ordinary creation held the slot: that
 		// forced call never stored anything, so the ordinary creation stays.
-		if (pendingTabPanelCreation === creation) {
+		if (pendingTabPanelCreation?.ticket === ticket) {
 			pendingTabPanelCreation = undefined
 		}
 	}
 }
 
-// The unserialized tab-creation body. Only openClineInNewTab may call it,
-// after it has stored the shared in-flight promise.
-const createTabPanelUnlocked = async ({
-	context,
-	outputChannel,
-	webviewFocusTracker,
-	forceNew,
-}: OpenClineInNewTabOptions) => {
+// The unserialized tab-creation body. Only openClineInNewTab may call it, after
+// it has stored the shared in-flight promise. The ticket names the slot this
+// creation filled, so disposing its panel invalidates that slot and no other.
+const createTabPanelUnlocked = async (
+	{ context, outputChannel, webviewFocusTracker, forceNew }: OpenClineInNewTabOptions,
+	ticket: symbol,
+) => {
 	// Reuse the tracked tab instead of opening a second one: a repeated
 	// "Open in editor" click reveals the existing tab's panel. A caller that
 	// needs a genuinely new tab (startNewTask closes the editors first) passes
@@ -455,7 +458,20 @@ const createTabPanelUnlocked = async ({
 		dark: vscode.Uri.joinPath(context.extensionUri, "assets", "icons", "panel_dark.png"),
 	}
 
-	await tabProvider.resolveWebviewView(newPanel)
+	try {
+		await tabProvider.resolveWebviewView(newPanel)
+	} catch (error) {
+		// A provider whose first resolve failed must not stay reachable through the
+		// reuse path above: it is still tracked by this panel, and reusing it would
+		// reveal a webview whose message handlers were never installed. Drop the
+		// tracked ref and dispose, which unregisters the instance and closes the
+		// panel, so the next call starts from scratch.
+		if (tabPanel === newPanel) {
+			setPanel(undefined, "tab")
+		}
+		await tabProvider.dispose()
+		throw error
+	}
 
 	// Add listener for visibility changes to notify webview
 	newPanel.onDidChangeViewState(
@@ -481,6 +497,12 @@ const createTabPanelUnlocked = async ({
 		() => {
 			// A recovery may already have installed a replacement panel.
 			if (tabPanel === newPanel) setPanel(undefined, "tab")
+			// A caller that joined this creation while it was still in flight must not
+			// receive a provider whose panel is closed, so this creation releases the
+			// slot. The ticket keeps a forced call's slot and an older creation's intact.
+			if (pendingTabPanelCreation?.ticket === ticket) {
+				pendingTabPanelCreation = undefined
+			}
 		},
 		null,
 		context.subscriptions, // Also register dispose listener

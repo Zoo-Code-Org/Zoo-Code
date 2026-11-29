@@ -940,7 +940,10 @@ describe("openClineInNewTab", () => {
 		const stateChange = (panelA.onDidChangeViewState as Mock).mock.calls[0]![0] as (e: {
 			webviewPanel: vscode.WebviewPanel
 		}) => void
-		stateChange({ webviewPanel: { ...panelA, active: true, visible: true } })
+		// The handler stores the panel object it is handed and later looks the provider up
+		// by that exact reference, so the event must carry panelA itself, not a copy of it.
+		Object.assign(panelA, { active: true, visible: true })
+		stateChange({ webviewPanel: panelA })
 
 		// ...so plusButtonClickedInTab targets A's provider, not B's.
 		const mockProviderA = {
@@ -948,8 +951,10 @@ describe("openClineInNewTab", () => {
 			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
 			refreshWorkspace: vi.fn().mockResolvedValue(undefined),
 		}
+		// Identity, exactly as the real lookup does it: only the panel the handler tracked
+		// resolves to a provider.
 		;(ClineProvider.getInstanceForView as Mock).mockImplementation((view: unknown) =>
-			(view as { marker?: string }).marker === "panel-A" ? mockProviderA : undefined,
+			view === panelA ? mockProviderA : undefined,
 		)
 		const handlers = new Map<string, (...args: unknown[]) => unknown>()
 		;(vscode.commands.registerCommand as Mock).mockImplementation(
@@ -972,6 +977,45 @@ describe("openClineInNewTab", () => {
 		expect(mockProviderA.evictCurrentTask).toHaveBeenCalledTimes(1)
 		expect(mockProviderA.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "chatButtonClicked" })
 		expect(mockProviderA.postMessageToWebview).toHaveBeenCalledWith({ type: "action", action: "focusInput" })
+	})
+
+	it("leaves no reusable tab behind when a panel's first resolve fails", async () => {
+		// The reuse path finds a tab by the tracked panel, so a provider whose first resolve
+		// failed must not stay reachable that way: the next "Open in editor" would reveal a
+		// webview whose message handlers were never installed.
+		const brokenPanel = Object.assign({} as vscode.WebviewPanel, {
+			marker: "broken",
+			webview: { postMessage: vi.fn() },
+			onDidChangeViewState: vi.fn(),
+			onDidDispose: vi.fn(),
+		})
+		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(brokenPanel)
+
+		const failedCall = openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+		// One tick: the creation body resumes from its first await, constructs the provider,
+		// and stops again at the group-lock command - so the provider exists but has not been
+		// asked to resolve its webview yet.
+		await Promise.resolve()
+		const failedProvider = vi.mocked(ClineProvider).mock.instances[0]!
+		;(failedProvider.resolveWebviewView as Mock).mockRejectedValueOnce(new Error("webview failed"))
+
+		await expect(failedCall).rejects.toThrow("webview failed")
+		expect(failedProvider.dispose).toHaveBeenCalledOnce()
+		expect(getPanel()).not.toBe(brokenPanel)
+
+		const recovered = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+
+		// A fresh tab, not the half-loaded one.
+		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(2)
+		expect(recovered).not.toBe(failedProvider)
 	})
 
 	it("falls back to an undefined MdmService when MdmService.getInstance throws", async () => {
@@ -1177,6 +1221,42 @@ describe("openClineInNewTab", () => {
 		expect(first).toBe(constructed)
 		expect(second).toBe(constructed)
 		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(1)
+	})
+
+	it("does not hand a later caller a creation whose panel closed before it settled", async () => {
+		// The creation is still in flight - it is inside the group-lock delay - when its panel
+		// closes. A caller that starts in that window must open its own tab: joining the
+		// doomed creation would finish without any open tab.
+		const dyingPanel = Object.assign({} as vscode.WebviewPanel, {
+			marker: "dying",
+			webview: { postMessage: vi.fn() },
+			onDidChangeViewState: vi.fn(),
+			onDidDispose: vi.fn(),
+		})
+		;(vscode.window.createWebviewPanel as Mock).mockReturnValueOnce(dyingPanel)
+
+		const inFlight = openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+
+		// Advance until the creation is waiting inside delay(100).
+		await new Promise((resolve) => setImmediate(resolve))
+		await new Promise((resolve) => setImmediate(resolve))
+		const onDispose = vi.mocked(dyingPanel.onDidDispose).mock.calls[0]![0] as () => void
+		onDispose()
+
+		const later = await openClineInNewTab({
+			context: mockContext,
+			outputChannel: mockOutputChannel,
+			webviewFocusTracker: new WebviewFocusTracker(),
+		})
+		const shared = await inFlight
+
+		expect(vscode.window.createWebviewPanel).toHaveBeenCalledTimes(2)
+		expect(later).not.toBe(shared)
+		expect(getPanel()).not.toBe(dyingPanel)
 	})
 
 	it("gives each overlapping forced call its own provider", async () => {
