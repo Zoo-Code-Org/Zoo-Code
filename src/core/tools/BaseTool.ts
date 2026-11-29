@@ -167,7 +167,15 @@ export abstract class BaseTool<TName extends ToolName> {
 		try {
 			if (block.nativeArgs !== undefined) {
 				// Native: typed args provided by NativeToolCallParser.
-				params = this.normalizeNullSentinels(block.nativeArgs as ToolParams<TName>)
+				// use_mcp_tool distinguishes a null `arguments` from an omitted
+				// one: its own validation reports null as an invalid argument,
+				// and a stripped sentinel would present an approved MCP call as
+				// argument-less (review 4729342947) - so it keeps its null
+				// while every other tool's omission sentinels are normalized.
+				params =
+					this.name === "use_mcp_tool"
+						? (block.nativeArgs as ToolParams<TName>)
+						: this.normalizeNullSentinels(block.nativeArgs as ToolParams<TName>)
 			} else {
 				// If legacy/XML markup was provided via params, surface a clear error.
 				const paramsText = (() => {

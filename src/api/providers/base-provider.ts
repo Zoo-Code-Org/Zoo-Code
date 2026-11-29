@@ -5,7 +5,11 @@ import { DEFAULT_OPEN_AI_STRICT_TOOL_SCHEMAS, type ModelInfo } from "@roo-code/t
 import type { ApiHandler, ApiHandlerCreateMessageMetadata, ModelCacheScope } from "../index"
 import { ApiStream } from "../transform/stream"
 import { sanitizeSurrogates, sanitizeSurrogatesDeep } from "../transform/sanitize-surrogates"
-import { stripUnsupportedStrictKeywords } from "../transform/strict-tool-schema"
+import {
+	decodePointerSegments,
+	mentionsSchemaRef,
+	stripUnsupportedStrictKeywords,
+} from "../transform/strict-tool-schema"
 import { countTokens } from "../../utils/countTokens"
 import { isMcpTool } from "../../utils/mcp-name"
 import { detachOnAbort } from "./utils/abort-signal"
@@ -60,7 +64,9 @@ type WrappedKeyRecord = { oldPrefix: string; newPrefix: string }
  * "#/properties/value" never matches a nested wrap (review 4726104157).
  * Matching is segment-boundary exact, so a property named "value" does not
  * rewrite a pointer into "valueMeta", and pointers to unrelocated
- * properties stay verbatim. wrappedKeys must arrive sorted longest-prefix
+ * properties stay verbatim. Both sides compare DECODED segments, so a
+ * percent-encoded reference follows a wrap recorded with the raw property
+ * name (review 4729339443). wrappedKeys must arrive sorted longest-prefix
  * first - the sort runs once per rewrite, before the walk.
  */
 function rewriteWrappedPropertyRefs(node: unknown, wrappedKeys: WrappedKeyRecord[], insideSchemaMap = false): unknown {
@@ -79,12 +85,35 @@ function rewriteWrappedPropertyRefs(node: unknown, wrappedKeys: WrappedKeyRecord
 		}
 		if (!insideSchemaMap && key === "$ref" && typeof value === "string") {
 			let ref = value
-			// wrappedKeys arrives sorted once per rewrite (longest prefix
-			// first), so every recursion reuses the same order without
-			// re-sorting per reference (review 4726390984).
-			for (const wrapped of wrappedKeys) {
-				if (ref === wrapped.oldPrefix || ref.startsWith(`${wrapped.oldPrefix}/`)) {
-					ref = `${wrapped.newPrefix}${ref.slice(wrapped.oldPrefix.length)}`
+			const refSegments = decodePointerSegments(ref)
+			if (refSegments !== undefined) {
+				// Matching compares DECODED pointer segments, so a
+				// reference written percent-encoded follows a wrap
+				// recorded with the raw property name - "display name"
+				// matches "display%20name" (review 4729339443). The
+				// boundary stays segment-exact, so "value" does not
+				// match "valueMeta". The pointer is rebuilt from the
+				// record's raw new prefix plus the reference's own raw
+				// tail, so the tail below the wrap keeps its declared
+				// encoding. wrappedKeys arrives sorted once per rewrite
+				// (longest prefix first), and every matching record
+				// applies, so nested wraps compose (review 4726390984).
+				let segments = refSegments
+				for (const wrapped of wrappedKeys) {
+					const oldSegments = decodePointerSegments(wrapped.oldPrefix)
+					const newSegments = decodePointerSegments(wrapped.newPrefix)
+					if (oldSegments === undefined || newSegments === undefined) {
+						continue
+					}
+					if (
+						segments.length < oldSegments.length ||
+						!oldSegments.every((segment, index) => segments[index] === segment)
+					) {
+						continue
+					}
+					const rawTail = ref.slice(2).split("/").slice(oldSegments.length)
+					ref = `${wrapped.newPrefix}${rawTail.length > 0 ? `/${rawTail.join("/")}` : ""}`
+					segments = [...newSegments, ...segments.slice(oldSegments.length)]
 				}
 			}
 			defineOwnKey(result, key, ref)
@@ -170,9 +199,13 @@ export abstract class BaseProvider implements ApiHandler {
 	 * Evaluates whether one combinator alternative (an anyOf/oneOf entry)
 	 * accepts null, applying the alternative's sibling constraints together
 	 * (Draft 2020-12): a type constraint must admit null AND an enum
-	 * constraint, when present, must include null (#547 review).
+	 * constraint, when present, must include null (#547 review). Returns
+	 * undefined when acceptance cannot be established statically: the
+	 * alternative mentions a "$ref" whose target this evaluation cannot
+	 * see, so the caller never counts it as null-accepting (review
+	 * 4729339446).
 	 */
-	private static schemaAlternativeAcceptsNull(alt: unknown): boolean {
+	private static schemaAlternativeAcceptsNull(alt: unknown): boolean | undefined {
 		if (alt === true) {
 			return true
 		}
@@ -181,24 +214,22 @@ export abstract class BaseProvider implements ApiHandler {
 		}
 		const alternative = alt as Record<string, unknown>
 
-		// Sibling constraints apply together (Draft 2020-12): the alternative
-		// accepts null only when EVERY present constraint admits it — the
-		// type list, the enum, and a nested combinator wrapper, which
-		// recursively admits null exactly when one of its own alternatives
-		// does (#2653 review 4674816413: {anyOf:[{anyOf:[...]}]} must not
-		// report acceptance because the wrapper alone has no type/enum).
-		let accepts = true
-
+		// Sibling constraints apply together (Draft 2020-12): a type list
+		// without "null" or an enum without null rejects null through this
+		// alternative no matter what a sibling "$ref" resolves to, while an
+		// unchecked "$ref" leaves the remaining verdict unknown.
 		if (alternative.type !== undefined) {
 			const types = Array.isArray(alternative.type) ? alternative.type : [alternative.type]
 			if (!types.includes("null")) {
-				accepts = false
+				return false
 			}
 		}
 
 		if (Array.isArray(alternative.enum) && !alternative.enum.includes(null)) {
-			accepts = false
+			return false
 		}
+
+		let unknownAcceptance = false
 
 		// A nested combinator is evaluated with its own semantics (a sibling
 		// constraint applies under its own combining rule): anyOf accepts
@@ -210,10 +241,18 @@ export abstract class BaseProvider implements ApiHandler {
 			if (!Array.isArray(alternative[combinator])) {
 				continue
 			}
-			const acceptingCount = (alternative[combinator] as unknown[]).filter((nested) =>
+			const verdicts = (alternative[combinator] as unknown[]).map((nested) =>
 				BaseProvider.schemaAlternativeAcceptsNull(nested),
-			).length
-			accepts = accepts && (combinator === "oneOf" ? acceptingCount === 1 : acceptingCount > 0)
+			)
+			if (verdicts.some((verdict) => verdict === undefined)) {
+				unknownAcceptance = true
+				continue
+			}
+			const acceptingCount = verdicts.filter((verdict) => verdict === true).length
+			const combinatorAccepts = combinator === "oneOf" ? acceptingCount === 1 : acceptingCount > 0
+			if (!combinatorAccepts) {
+				return false
+			}
 		}
 
 		// An allOf conjunct applies alongside every other sibling: the
@@ -223,14 +262,20 @@ export abstract class BaseProvider implements ApiHandler {
 		// carries no type, and the parent anyOf gains a null alternative
 		// (review 4726390986).
 		if (Array.isArray(alternative.allOf)) {
-			accepts =
-				accepts &&
-				(alternative.allOf as unknown[]).every((conjunct) =>
-					BaseProvider.schemaAlternativeAcceptsNull(conjunct),
-				)
+			for (const conjunct of alternative.allOf as unknown[]) {
+				const verdict = BaseProvider.schemaAlternativeAcceptsNull(conjunct)
+				if (verdict === undefined) {
+					unknownAcceptance = true
+				} else if (verdict === false) {
+					return false
+				}
+			}
 		}
 
-		return accepts
+		if (unknownAcceptance || mentionsSchemaRef(alternative)) {
+			return undefined
+		}
+		return true
 	}
 
 	/**
@@ -327,9 +372,22 @@ export abstract class BaseProvider implements ApiHandler {
 								continue
 							}
 							const alternatives = normalizedProp[combinator] as unknown[]
-							const nullAccepting = alternatives.filter((alt) =>
-								BaseProvider.schemaAlternativeAcceptsNull(alt),
-							)
+							const verdicts = alternatives.map((alt) => BaseProvider.schemaAlternativeAcceptsNull(alt))
+							if (verdicts.some((verdict) => verdict === undefined)) {
+								// An alternative whose acceptance cannot be
+								// established statically (an unchecked "$ref")
+								// counts neither as null-accepting nor as
+								// null-rejecting: the COMPLETE property wraps
+								// in an outer anyOf with its own null branch.
+								// The reference survives and the combinator's
+								// inner match counts stay untouched (review
+								// 4729339446).
+								normalizedProp = { anyOf: [normalizedProp, { type: "null" }] }
+								wrappedForOneOf = true
+								wrappedKeys.push({ oldPrefix: propPointer, newPrefix: `${propPointer}/anyOf/0` })
+								break
+							}
+							const nullAccepting = alternatives.filter((_alt, index) => verdicts[index] === true)
 							if (nullAccepting.length === 0) {
 								// No alternative admits null: append one. For
 								// oneOf the appended alternative is the only
@@ -526,6 +584,19 @@ export abstract class BaseProvider implements ApiHandler {
 				const sortedKeys = [...wrappedKeys].sort((a, b) => b.oldPrefix.length - a.oldPrefix.length)
 				for (const [propKey, propSchema] of Object.entries(newProps)) {
 					newProps[propKey] = rewriteWrappedPropertyRefs(propSchema, sortedKeys)
+				}
+				// The rewrite runs on the COMPLETE converted node: a root
+				// $defs entry, a patternProperties schema or an
+				// additionalProperties schema can reference a wrapped
+				// property exactly like a sibling property does (review
+				// 4729339448). The walker itself keeps literal-valued
+				// keywords verbatim, and own-key creation keeps names like
+				// "__proto__" data properties (review 4726391002).
+				for (const [resultKey, resultValue] of Object.entries(result)) {
+					if (resultKey === "properties" || resultValue === null || typeof resultValue !== "object") {
+						continue
+					}
+					defineOwnKey(result, resultKey, rewriteWrappedPropertyRefs(resultValue, sortedKeys))
 				}
 			}
 			result.properties = newProps

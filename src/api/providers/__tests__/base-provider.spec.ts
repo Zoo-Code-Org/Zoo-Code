@@ -463,6 +463,10 @@ describe("BaseProvider", () => {
 			expect(original.items.additionalProperties).toBe(false)
 			expect(original.items.required).toEqual(["limit"])
 			expect(original.items.properties.limit.type).toEqual(["integer", "null"])
+			// The emitted item type is part of the contract: the oracle
+			// below does not inspect items, so only this assertion sees a
+			// conversion that corrupted it (review 4729339434).
+			expect(original.items.type).toBe("object")
 			// Null stays accepted through the outer alternative only.
 			expect(prop.anyOf[1]).toEqual({ type: "null" })
 			expect(acceptsValue(prop, null)).toBe(true)
@@ -511,6 +515,27 @@ describe("BaseProvider", () => {
 				expect(acceptsValue(converted, null)).toBe(true)
 			},
 		)
+
+		it("wraps a $ref-only optional property in an outer anyOf with null (#2653 review 4729339446)", () => {
+			const schema = {
+				type: "object",
+				properties: {
+					mode: { anyOf: [{ $ref: "#/$defs/mode" }] },
+				},
+				$defs: { mode: { type: "string" } },
+			}
+
+			const result = provider.testConvertToolSchemaForOpenAI(schema)
+
+			// The unchecked reference is neither null-accepting nor
+			// null-rejecting: the complete property wraps in an outer anyOf
+			// with its own null branch, so the reference and the inner
+			// combinator survive unchanged and null keeps its single
+			// alternative.
+			expect(result.properties.mode).toStrictEqual({
+				anyOf: [{ anyOf: [{ $ref: "#/$defs/mode" }] }, { type: "null" }],
+			})
+		})
 
 		it.each([
 			{
@@ -1781,6 +1806,78 @@ describe("BaseProvider", () => {
 			// "#/properties/value/anyOf/0".
 			expect(settings.properties.alias.$ref).toBe("#/properties/value")
 			expect(parameters.properties.value).toStrictEqual({ type: "string" })
+		})
+
+		it("rewrites root $defs references into a wrapped property (review 4729339448)", () => {
+			const tools = [
+				{
+					type: "function",
+					function: {
+						name: "defs_wrap_ref_tool",
+						parameters: {
+							type: "object",
+							properties: {
+								value: {
+									type: ["object", "null"],
+									oneOf: [
+										{ type: ["object", "null"], properties: { limit: { type: "number" } } },
+										{ type: ["object", "null"] },
+									],
+									properties: { limit: { type: "number" } },
+								},
+							},
+							$defs: { alias: { $ref: "#/properties/value/properties/limit" } },
+						},
+					},
+				},
+			]
+
+			const result = provider.testConvertToolsForOpenAI(tools)
+			const parameters = result?.[0].function.parameters
+
+			// The wrap moves value's subtree under anyOf/0; the rewrite runs
+			// on the complete converted node, so a root $defs entry that
+			// names the wrapped subtree follows the move like a sibling
+			// property does.
+			expect(parameters.$defs.alias.$ref).toBe("#/properties/value/anyOf/0/properties/limit")
+		})
+
+		it("follows a wrap recorded for a percent-encoded reference (review 4729339443)", () => {
+			const tools = [
+				{
+					type: "function",
+					function: {
+						name: "encoded_wrap_ref_tool",
+						parameters: {
+							type: "object",
+							properties: {
+								"display name": {
+									type: ["object", "null"],
+									oneOf: [
+										{ type: ["object", "null"], properties: { limit: { type: "number" } } },
+										{ type: ["object", "null"] },
+									],
+									properties: { limit: { type: "number" } },
+								},
+								other: { $ref: "#/properties/display%20name/properties/limit" },
+								boundary: { $ref: "#/properties/display%20nameMeta" },
+							},
+							required: ["other", "boundary"],
+						},
+					},
+				},
+			]
+
+			const result = provider.testConvertToolsForOpenAI(tools)
+			const parameters = result?.[0].function.parameters
+
+			// The wrap record carries the raw property name; matching
+			// compares DECODED segments, so the percent-encoded pointer
+			// follows the wrapped subtree.
+			expect(parameters.properties.other.$ref).toBe("#/properties/display name/anyOf/0/properties/limit")
+			// The boundary stays segment-exact: "display nameMeta" is a
+			// different property and its pointer keeps its declared form.
+			expect(parameters.properties.boundary.$ref).toBe("#/properties/display%20nameMeta")
 		})
 	})
 

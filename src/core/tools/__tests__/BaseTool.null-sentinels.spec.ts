@@ -83,4 +83,27 @@ describe("BaseTool null-sentinel normalization (#2653 review 4674816417)", () =>
 		// reference, not rebuilt into a copy.
 		expect(tool.lastParams).toBe(nativeArgs)
 	})
+
+	it("keeps a null arguments block for use_mcp_tool (#2653 review 4729342947)", async () => {
+		class NullDistinguishingTool extends BaseTool<"use_mcp_tool"> {
+			name = "use_mcp_tool" as const
+
+			lastParams: unknown
+
+			async execute(params: unknown): Promise<void> {
+				this.lastParams = params
+			}
+		}
+		const tool = new NullDistinguishingTool()
+		const block = {
+			partial: false,
+			nativeArgs: { server_name: "s", tool_name: "t", arguments: null },
+		} as unknown as ToolUse<"use_mcp_tool">
+		await tool.handle(task, block, callbacks)
+
+		// use_mcp_tool validates a null arguments value itself and reports
+		// it as an invalid argument; stripping the sentinel would reach
+		// execution as an omitted value instead.
+		expect(tool.lastParams).toStrictEqual({ server_name: "s", tool_name: "t", arguments: null })
+	})
 })
