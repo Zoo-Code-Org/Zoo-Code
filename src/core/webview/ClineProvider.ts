@@ -1391,7 +1391,13 @@ export class ClineProvider
 			// store, which is the same outcome as any other unresolved view-local profile.
 			if (
 				persisted?.currentApiConfigName &&
-				!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName) &&
+				// The pin is tracked by mutation count as well as by value, the way the mode merge
+				// below does it: clearing a pin this buffer never held leaves both observations
+				// undefined, so the value comparison alone would report the pin as untouched and
+				// leave the settings from the superseded lookup in place under a view that no
+				// longer names that profile.
+				(!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName) ||
+					profileMutationsBeforeLoad !== this.viewLocalProfileMutations) &&
 				!Object.is(persisted.currentApiConfigName, postLoadBuffer.currentApiConfigName)
 			) {
 				delete mergedState.apiConfiguration

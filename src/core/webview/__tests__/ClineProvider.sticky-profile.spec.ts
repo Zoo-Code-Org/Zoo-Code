@@ -2426,6 +2426,147 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			}
 		})
 
+		it("keeps the superseded profile settings out of the buffer when the pin is cleared during the load window", async () => {
+			const gate = (() => {
+				let release: () => void = () => {}
+				const promise = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				return { promise, release }
+			})()
+			const pinnedId = await provider.providerSettingsManager.saveConfig("pinned-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			const sharedId = await provider.providerSettingsManager.saveConfig("shared-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "pinned-profile", id: pinnedId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "shared-profile", id: sharedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "shared-profile",
+			})
+			// The shared store carries the survivor settings: with no view-local overlay this is what
+			// the view serves, and the row compares it against the settings the lookup resolves.
+			await provider.contextProxy.setProviderSettings({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			// The entry this view hydrates from: a pinned profile and a mode, so the load awaits the
+			// custom modes lookup before it reads the profile record - that await is the window.
+			await provider.contextProxy.setValue("viewStates", {
+				"stable-view": { mode: "code", currentApiConfigName: "pinned-profile" },
+			})
+			const getCustomModes = vi
+				.spyOn(provider.customModesManager, "getCustomModes")
+				.mockImplementationOnce(() => gate.promise.then(() => []))
+			const finishing = provider.setViewStateId("stable-view")
+			await vi.waitFor(() => {
+				expect(getCustomModes).toHaveBeenCalledTimes(1)
+			})
+
+			// The pin is cleared through the normal path while the load is paused. Clearing a pin this
+			// buffer never held leaves the name undefined on both sides of the window, so the value
+			// comparison alone reports it as untouched; the mutation count is what says otherwise.
+			await provider.saveViewState("currentApiConfigName", undefined)
+			gate.release()
+			await finishing
+			getCustomModes.mockRestore()
+			expect(provider.pinnedProfileName).toBeUndefined()
+			// The settings the superseded lookup resolved are gone rather than carried under a view
+			// that no longer names that profile: what this view serves is the profile the shared
+			// store selects, which is also the name it reports.
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			const state = await provider.getState()
+			expect((state.apiConfiguration as { openRouterModelId?: string } | undefined)?.openRouterModelId).toBe(
+				"openai/gpt-4.1",
+			)
+			expect(state.currentApiConfigName).toBe("shared-profile")
+		})
+		it("hydrates the pin its entry captured before a deletion that lands while hydration is paused", async () => {
+			const gate = (() => {
+				let release: () => void = () => {}
+				const promise = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				return { promise, release }
+			})()
+			const pinnedId = await provider.providerSettingsManager.saveConfig("pinned-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			const sharedId = await provider.providerSettingsManager.saveConfig("shared-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "pinned-profile", id: pinnedId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "shared-profile", id: sharedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "shared-profile",
+			})
+			// The shared store carries the survivor settings: with no view-local overlay this is what
+			// the view serves, and the row compares it against the settings the lookup resolves.
+			await provider.contextProxy.setProviderSettings({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			// The entry this view hydrates from: a pinned profile and a mode, so the load awaits the
+			// custom modes lookup before it reads the profile record - that await is the window.
+			await provider.contextProxy.setValue("viewStates", {
+				"stable-view": { mode: "code", currentApiConfigName: "pinned-profile" },
+			})
+			const getCustomModes = vi
+				.spyOn(provider.customModesManager, "getCustomModes")
+				.mockImplementationOnce(() => gate.promise.then(() => []))
+			const finishing = provider.setViewStateId("stable-view")
+			await vi.waitFor(() => {
+				expect(getCustomModes).toHaveBeenCalledTimes(1)
+			})
+
+			// The order the finding describes, against the real provider and the real ContextProxy:
+			// the pinned profile is deleted through this same provider while the load is paused and
+			// before this view has any pin, so nothing guards the name the load has already
+			// captured, and the durable re-point moves the entry underneath it.
+			expect(provider.pinnedProfileName).toBeUndefined()
+			await provider.deleteProviderProfile({
+				name: "pinned-profile",
+				id: pinnedId,
+				apiProvider: providerIdentifiers.openrouter,
+			})
+			const entryDuringWindow = JSON.parse(JSON.stringify(provider["getPersistedViewStates"]())) as {
+				"stable-view"?: { currentApiConfigName?: string }
+			}
+			expect(entryDuringWindow["stable-view"]?.currentApiConfigName).toBe("shared-profile")
+			gate.release()
+			await finishing
+			getCustomModes.mockRestore()
+			// What installs afterwards is the name the captured entry named, with no settings behind
+			// it: the lookup could not resolve the deleted profile. That is the landed contract the
+			// row should keep the persisted profile name and log when the profile lookup fails pins
+			// in ClineProvider.spec.ts - the name stays, the settings do not, and the view serves
+			// the survivor the shared store selects.
+			expect(provider.pinnedProfileName).toBe("pinned-profile")
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			const state = await provider.getState()
+			expect((state.apiConfiguration as { openRouterModelId?: string } | undefined)?.openRouterModelId).toBe(
+				"openai/gpt-4.1",
+			)
+			// The finding was authored against this order without running it, and registering a
+			// stable view id at launch is separate follow-up work, so this row claims the method-
+			// level order only - not that the current UI can reach it.
+		})
+
 		it("keeps the settings an overlay-less restored sibling pin serves on the profile it names", async () => {
 			const sharedStore = (view: ClineProvider) => {
 				const values = view["contextProxy"].getValues()
