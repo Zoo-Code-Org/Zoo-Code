@@ -574,21 +574,26 @@ async function _streamDataToFile(targetPath: string, data: unknown, prettyPrint 
 
 /**
  * Copies the existing target's permission mode onto the staged file so the publish
- * does not silently widen it. Two of the three outcomes below are deliberately not
- * fatal and one is, and the difference is what each failure leaves behind, not how
- * atomic the publish is: the commit rename makes the publish atomic whatever the mode
- * ends up being, so atomicity is not a property a mode copy can supply or withhold.
- * A missing target has no mode to copy, and a mode that cannot be read says nothing
- * about the target's confidentiality - both proceed on the staged file's own mode and
- * say so in the log. A mode that was read and could not be set aborts the write,
- * because this step runs before the commit rename: aborting here publishes nothing,
- * the teardown unlinks the staged file and the target still holds its previous
- * content, whereas publishing at the staged mode has already made a 0o600 credential
- * file readable by anyone who can read the directory, and it stays that way until the
- * next write. The sibling writer in services/file-safety/safeWriteText.ts takes the
- * same position for the same property: it rethrows a mode it could not read unless the
- * target is simply absent, and applies the mode to the descriptor because openSync's
- * creation mode is narrowed by the process umask.
+ * does not silently widen it. A missing target has no mode to copy; a stat that fails
+ * for a reason of its own is logged and the write proceeds on the staged file's own
+ * mode, because the replacement protocol - not the mode - is what makes the publish
+ * atomic.
+ *
+ * A refused chmod is the one outcome that has to be answered by the staged file itself
+ * rather than by the refusal. Publishing over a restricted target at a wider staged mode
+ * makes a 0o600 credential file readable by anyone who can read the directory, and it
+ * stays that way until the next write, so this step re-reads what the staged file
+ * actually ended up with and aborts - before the commit rename, so nothing is published
+ * and the teardown unlinks the staged file - unless the staged file already carries the
+ * target's mode, in which case nothing was widened and refusing would throw away a write
+ * that is otherwise complete.
+ *
+ * The sibling writer in services/file-safety/safeWriteText.ts guards the same property
+ * by a different route, and the reason is the staging: it opens the file it is about to
+ * commit and applies the mode with fchmodSync on that descriptor (openSync's creation
+ * mode is narrowed by the process umask), so a mode failure there is a failure of the
+ * write itself, whereas this step chmods a file the serializer staged separately, where
+ * a denial can be cosmetic.
  */
 async function _copyTargetMode(targetPath: string, stagedPath: string): Promise<void> {
 	let mode: number
@@ -605,12 +610,22 @@ async function _copyTargetMode(targetPath: string, stagedPath: string): Promise<
 	try {
 		await fs.chmod(stagedPath, mode)
 	} catch (chmodError: unknown) {
+		// A mode this write could not reproduce is not cosmetic. Publishing over a 0o600
+		// target with the staged file's own 0o644 widens who can read the file, and the
+		// rename would then report success. Re-read what the staged file actually ended up
+		// with: refuse the publish unless the mode matches anyway, because a filesystem
+		// that ignores POSIX modes, or a umask that already produced the target mode, is
+		// not a widening. The staged file is cleaned by the caller's failure path, so the
+		// target is left exactly as it was.
+		const stagedMode = await fs.stat(stagedPath).catch(() => undefined)
+		if (stagedMode === undefined || (Number(stagedMode.mode) & 0o777) !== mode) {
+			console.error(`Failed to copy mode ${mode.toString(8)} from ${targetPath} onto ${stagedPath}:`, chmodError)
+			throw chmodError
+		}
+		console.error(
+			`Copied no mode onto ${stagedPath}; its own mode ${String((Number(stagedMode.mode) & 0o777).toString(8))} already matches the target ${targetPath}.`,
+		)
 		console.error(`Failed to copy mode ${mode.toString(8)} from ${targetPath} onto ${stagedPath}:`, chmodError)
-		// Fail closed. The commit rename is the next step and has not run, so the target
-		// still holds its previous content and the outer teardown unlinks the staged file;
-		// publishing instead would land the staged mode on a file that was 0o600 and would
-		// keep it widened until some later write happened to copy the mode again.
-		throw chmodError
 	}
 }
 

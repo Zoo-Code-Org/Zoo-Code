@@ -12,6 +12,7 @@ const fsPromisesActuals = vi.hoisted(() => ({
 	rename: undefined as (typeof import("fs/promises"))["rename"] | undefined,
 	unlink: undefined as (typeof import("fs/promises"))["unlink"] | undefined,
 	writeFile: undefined as (typeof import("fs/promises"))["writeFile"] | undefined,
+	stat: undefined as (typeof import("fs/promises"))["stat"] | undefined,
 }))
 
 vi.mock("fs/promises", async () => {
@@ -19,6 +20,9 @@ vi.mock("fs/promises", async () => {
 	fsPromisesActuals.rename = actual.rename
 	fsPromisesActuals.unlink = actual.unlink
 	fsPromisesActuals.writeFile = actual.writeFile
+	// The mode-copy rows need the target's real stats to stay reachable while fs.stat answers
+	// something else for the staged file; captured here so they are never wrapped by vi.fn().
+	fsPromisesActuals.stat = actual.stat
 	// Start with all actual implementations.
 	const mockedFs = {
 		...actual,
@@ -1071,15 +1075,20 @@ describe("safeWriteJson", () => {
 			expect(await readFileContent(currentTestFilePath)).toEqual({ after: true })
 		},
 	)
-	// The two failure paths of _copyTargetMode are not one decision, and the two rows below are
-	// not interchangeable. A target whose mode cannot be read is not evidence about that target's
-	// confidentiality, so the writer logs and publishes on the staged file's own mode. A staged
-	// file whose mode cannot be set is a publish that would land the wrong mode on a file the
-	// caller had restricted, so it aborts before the commit rename and the row asserts the whole
-	// teardown: the target keeps its previous content and no staged file is left beside it. Both
-	// are driven through the fs/promises mocks rather than a real EACCES/EPERM, because forcing
-	// either one for real needs privileges a developer box and a CI runner neither have. That is
-	// also why these two run on every platform while the symlink and mode rows above skip windows.
+	// _copyTargetMode has three outcomes, and the three rows below are not interchangeable. A target
+	// whose mode cannot be read is not evidence about that target's confidentiality, so the writer logs
+	// and publishes on the staged file's own mode. A refused mode copy says nothing on its own: what
+	// decides it is the mode the staged file actually ended up with. A staged mode that differs from
+	// the target's is a publish that would land a wider mode on a file the caller had restricted, so
+	// that write aborts before the commit rename and its row asserts the whole teardown - the target
+	// keeps its previous content and no staged file is left beside it. A staged mode that already
+	// matches means nothing was widened, and refusing then throws away a write that is otherwise
+	// complete, so that writer logs both lines and publishes. All three rows run on every platform
+	// because they are driven through the fs/promises doubles rather than a real EACCES/EPERM -
+	// forcing either one for real needs privileges a developer box and a CI runner neither have -
+	// and because the mode numbers they compare are supplied here rather than asked of the host.
+	// That is also why the 0o600-preservation row above is test.skipIf(process.platform === "win32")
+	// and these are not.
 	test("logs and still publishes when the target's mode cannot be read", async () => {
 		await fsPromisesActuals.writeFile!(currentTestFilePath, JSON.stringify({ before: true }))
 		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -1111,31 +1120,107 @@ describe("safeWriteJson", () => {
 		consoleErrorSpy.mockRestore()
 	}, 20_000)
 
-	test("aborts before the publish when the staged file's mode cannot be set", async () => {
+	test("refuses the publish when the staged file will not take the target's mode", async () => {
 		await fsPromisesActuals.writeFile!(currentTestFilePath, JSON.stringify({ before: true }))
-		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
-		// chmod is a vi.fn() in the factory above for the same reason.
-		await vi.mocked(fs.chmod).mockImplementationOnce(async () => {
-			const error: NodeJS.ErrnoException = new Error(
-				`EPERM: operation not permitted, chmod '${currentTestFilePath}'`,
-			)
-			error.code = "EPERM"
-			throw error
+		const targetStats = await fsPromisesActuals.stat!(currentTestFilePath)
+		const targetMode = targetStats.mode & 0o777
+		// A mode the publish cannot reproduce, picked so that it differs from whatever the host
+		// reports for the target on any platform.
+		const otherMode = targetMode ^ 0o077
+		const refusal = Object.assign(new Error("EPERM: operation not permitted, chmod"), { code: "EPERM" })
+		// The mode copy reads only .mode off the stats object, so a copy of the target's real stats
+		// carrying a different mode is enough to drive the branch.
+		const statsWithMode = (mode: number): Awaited<ReturnType<typeof fs.stat>> => ({ ...targetStats, mode })
+
+		let stagedPath = ""
+		// The module-level chmod double keeps its call history across rows in this file, so the
+		// count below is measured from here and not from the start of the run.
+		const chmodSpy = vi
+			.mocked(fs.chmod)
+			.mockClear()
+			.mockImplementation(async (filePath) => {
+				stagedPath = String(filePath)
+				throw refusal
+			})
+		const statSpy = vi.mocked(fs.stat).mockImplementation(async (filePath) => {
+			// The target is stat'd first, so the mode the publish tries to copy is the real one; the
+			// staged file is stat'd only inside the refused-copy branch, where this answers.
+			if (stagedPath !== "" && String(filePath) === stagedPath) {
+				return statsWithMode(otherMode)
+			}
+			return fsPromisesActuals.stat!(filePath)
 		})
+		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 
-		await expect(safeWriteJson(currentTestFilePath, { after: true })).rejects.toThrow("EPERM")
+		await expect(safeWriteJson(currentTestFilePath, { after: true })).rejects.toThrow(refusal)
 
-		// The abort is only worth having if it leaves nothing behind. The target still holds
-		// the content it had before the write, and the staged file - which carries the new
-		// bytes at the umask-derived mode - is gone rather than sitting beside it. The mode
-		// copy runs before the commit rename, so this is a teardown and not a rollback: the
-		// target was never replaced.
+		// One attempt, on the staged file, asking for the mode the target carries.
+		expect(chmodSpy).toHaveBeenCalledTimes(1)
+		expect(chmodSpy.mock.calls[0]?.[1]).toBe(targetMode)
+		expect(stagedPath).not.toBe(currentTestFilePath)
+		expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining("Failed to copy mode"), expect.anything())
+		// The refusal is only worth having if it leaves nothing behind. The target still holds the
+		// content it had before the write, and the staged file - which carries the new bytes at a
+		// mode that does not match - is gone rather than sitting beside it. The mode copy runs
+		// before the commit rename, so this is a teardown and not a rollback: the target was
+		// never replaced.
 		expect(await readFileContent(currentTestFilePath)).toEqual({ before: true })
 		const stagedLeftovers = (await fs.readdir(path.dirname(currentTestFilePath))).filter((entry) =>
 			entry.startsWith(`.${path.basename(currentTestFilePath)}.new_`),
 		)
 		expect(stagedLeftovers).toEqual([])
-		expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining("Failed to copy mode"), expect.anything())
+
+		chmodSpy.mockRestore()
+		statSpy.mockRestore()
+		consoleErrorSpy.mockRestore()
+	}, 20_000)
+
+	test("publishes when the copy is refused but the staged file already carries the target's mode", async () => {
+		await fsPromisesActuals.writeFile!(currentTestFilePath, JSON.stringify({ before: true }))
+		const targetStats = await fsPromisesActuals.stat!(currentTestFilePath)
+		const targetMode = targetStats.mode & 0o777
+		const refusal = Object.assign(new Error("EPERM: operation not permitted, chmod"), { code: "EPERM" })
+		const statsWithMode = (mode: number): Awaited<ReturnType<typeof fs.stat>> => ({ ...targetStats, mode })
+
+		let stagedPath = ""
+		const chmodSpy = vi
+			.mocked(fs.chmod)
+			.mockClear()
+			.mockImplementation(async (filePath) => {
+				stagedPath = String(filePath)
+				throw refusal
+			})
+		const statSpy = vi.mocked(fs.stat).mockImplementation(async (filePath) => {
+			// The staged file reports the target's own mode, as a umask that already produced it or a
+			// filesystem that ignores POSIX modes would.
+			if (stagedPath !== "" && String(filePath) === stagedPath) {
+				return statsWithMode(targetMode)
+			}
+			return fsPromisesActuals.stat!(filePath)
+		})
+		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+		await expect(safeWriteJson(currentTestFilePath, { after: true })).resolves.toBeUndefined()
+
+		expect(chmodSpy).toHaveBeenCalledTimes(1)
+		// Both lines the publish emits on this path, in the order it emits them: the
+		// already-matches line, then the failed-copy line.
+		const messages = consoleErrorSpy.mock.calls.map((call) => String(call[0]))
+		const copiedNoMode = messages.findIndex((message) => message.includes("Copied no mode onto"))
+		const failedCopy = messages.findIndex((message) => message.includes("Failed to copy mode"))
+		expect(copiedNoMode).toBeGreaterThanOrEqual(0)
+		expect(failedCopy).toBeGreaterThanOrEqual(0)
+		expect(copiedNoMode).toBeLessThan(failedCopy)
+		// Issue #2406 is this row: a denied chmod that changed nothing must not throw away the
+		// overwrite. The publish still landed, and the staged file is not left beside the target.
+		expect(await readFileContent(currentTestFilePath)).toEqual({ after: true })
+		const stagedLeftovers = (await fs.readdir(path.dirname(currentTestFilePath))).filter((entry) =>
+			entry.startsWith(`.${path.basename(currentTestFilePath)}.new_`),
+		)
+		expect(stagedLeftovers).toEqual([])
+
+		chmodSpy.mockRestore()
+		statSpy.mockRestore()
 		consoleErrorSpy.mockRestore()
 	}, 20_000)
 
