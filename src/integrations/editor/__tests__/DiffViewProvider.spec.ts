@@ -2180,12 +2180,18 @@ describe("DiffViewProvider", () => {
 			diffViewProvider["placeholderVersion"] = placeholderToken
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
+			// Seed the directories open() made. With none recorded the directory check would
+			// have been vacuous, and a cleanup that removed directories after a failed unlink
+			// passed on the tab assertion alone.
+			diffViewProvider["createdDirs"] = [`${mockCwd}/new`, `${mockCwd}/new/dir`]
 			vi.mocked(fs.unlink).mockRejectedValueOnce(new Error("EACCES: permission denied, unlink"))
 
 			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow("Stale version")
 
-			// Nothing was deleted, so there is no deleted-file tab to close.
+			// Nothing was deleted: no deleted-file tab to close, and no directory may go either,
+			// because the placeholder still sits in the innermost one.
 			expect(closeFileTab).not.toHaveBeenCalled()
+			expect(fs.rmdir).not.toHaveBeenCalled()
 		})
 
 		it("removes the directories open() created, innermost first, after the placeholder unlink", async () => {
@@ -2219,12 +2225,22 @@ describe("DiffViewProvider", () => {
 			vi.mocked(fs.rmdir).mockImplementation(async (p) => {
 				order.push("rmdir:" + p)
 			})
+			// The unlink itself belongs in the trace: the claim under test is that the
+			// directories only go after a *successful* unlink. A trace that started at the tab
+			// closure passed even when the cleanup removed the directories without ever removing
+			// the placeholder.
+			vi.mocked(fs.unlink).mockImplementation(async () => {
+				order.push("unlink")
+			})
 
 			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow("Stale version")
 
 			// The empty directories open() made for the rejected new file go with the
 			// placeholder, innermost first, and only after the unlink succeeded.
-			expect(order).toEqual(["closeTab", "rmdir:" + `${mockCwd}/new/dir`, "rmdir:" + `${mockCwd}/new`])
+			expect(order).toEqual(["unlink", "closeTab", "rmdir:" + `${mockCwd}/new/dir`, "rmdir:" + `${mockCwd}/new`])
+			// Restore the module-level unlink double: vi.clearAllMocks() drops calls but keeps
+			// implementations, so the next test in this file would inherit this recording one.
+			vi.mocked(fs.unlink).mockResolvedValue(undefined)
 		})
 
 		it("stops removing created directories when one cannot be removed", async () => {
