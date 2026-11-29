@@ -1260,6 +1260,176 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toEqual(["default", "ghost-profile"])
 		})
 
+		it("deletes a stored profile while the shared selection is unset", async () => {
+			// The selection is unset on a store where nobody has picked a profile yet, while the
+			// store holds several of them. Deleting one is an ordinary request; reading the unset
+			// selection as "this must be the last profile" refused it.
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const extraId = await provider.providerSettingsManager.saveConfig("unset-selection-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1-mini",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{
+						name: "unset-selection-profile",
+						id: extraId,
+						apiProvider: providerIdentifiers.openrouter,
+					},
+				],
+				currentApiConfigName: undefined,
+			})
+
+			await expect(
+				provider.deleteProviderProfile({
+					name: "unset-selection-profile",
+					id: extraId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).resolves.not.toThrow()
+
+			const remaining = await provider.providerSettingsManager.listConfig()
+			expect(remaining.some((config) => config.name === "unset-selection-profile")).toBe(false)
+			const values = provider.contextProxy.getValues()
+			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toEqual(["default"])
+			// Nothing picked a profile on the user's behalf: an unset selection stays unset.
+			expect(values.currentApiConfigName).toBeUndefined()
+		})
+
+		it("still refuses an unset selection when the store holds no survivor", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const onlyId = await provider.providerSettingsManager.saveConfig("only-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [{ name: "only-profile", id: onlyId, apiProvider: providerIdentifiers.openrouter }],
+				currentApiConfigName: undefined,
+			})
+
+			await expect(
+				provider.deleteProviderProfile({
+					name: "only-profile",
+					id: onlyId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).rejects.toThrow("You cannot delete the last profile")
+
+			const values = provider.contextProxy.getValues()
+			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toEqual(["only-profile"])
+		})
+
+		it("moves the settings manager's own selection off a profile it was naming", async () => {
+			// The settings manager keeps a current-profile selection of its own beside the
+			// shared one, and deleting the profile it names leaves it holding a record that no
+			// longer exists: every later rollback reads it, and a dangling name makes the next
+			// restore skip silently.
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const activeId = await provider.providerSettingsManager.saveConfig("manager-selected-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1-mini",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{
+						name: "manager-selected-profile",
+						id: activeId,
+						apiProvider: providerIdentifiers.openrouter,
+					},
+				],
+				currentApiConfigName: "manager-selected-profile",
+			})
+			await provider.providerSettingsManager.activateProfile({ name: "manager-selected-profile" })
+
+			// Record every activation the deletion performs, while keeping the real store
+			// behaviour intact so the assertions below read the manager's own state.
+			const activations: ({ name: string } | { id: string })[] = []
+			const activateProfile = provider.providerSettingsManager.activateProfile.bind(
+				provider.providerSettingsManager,
+			)
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation((params) => {
+				activations.push(params)
+				return activateProfile(params)
+			})
+
+			await provider.deleteProviderProfile({
+				name: "manager-selected-profile",
+				id: activeId,
+				apiProvider: providerIdentifiers.openrouter,
+			})
+
+			expect(activations.some((params) => "name" in params && params.name === "default")).toBe(true)
+			await expect(provider.providerSettingsManager.getCurrentProfileName()).resolves.toBe("default")
+		})
+
+		it("leaves a newer manager selection alone when another profile is deleted", async () => {
+			// The manager has already been moved by someone else: this deletion must not
+			// overwrite a selection that is newer than it.
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const goneId = await provider.providerSettingsManager.saveConfig("deleted-elsewhere-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1-mini",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{
+						name: "deleted-elsewhere-profile",
+						id: goneId,
+						apiProvider: providerIdentifiers.openrouter,
+					},
+				],
+				currentApiConfigName: "deleted-elsewhere-profile",
+			})
+			await provider.providerSettingsManager.activateProfile({ name: "default" })
+
+			const activations: ({ name: string } | { id: string })[] = []
+			const activateProfile = provider.providerSettingsManager.activateProfile.bind(
+				provider.providerSettingsManager,
+			)
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation((params) => {
+				activations.push(params)
+				return activateProfile(params)
+			})
+
+			await provider.deleteProviderProfile({
+				name: "deleted-elsewhere-profile",
+				id: goneId,
+				apiProvider: providerIdentifiers.openrouter,
+			})
+
+			expect(activations).toEqual([])
+			expect(provider.providerSettingsManager.activateProfile).not.toHaveBeenCalled()
+			await expect(provider.providerSettingsManager.getCurrentProfileName()).resolves.toBe("default")
+			const remaining = await provider.providerSettingsManager.listConfig()
+			expect(remaining.some((config) => config.name === "deleted-elsewhere-profile")).toBe(false)
+		})
+
 		it("re-points the selection when a sibling view activates the deleted profile mid-deletion", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 

@@ -2683,6 +2683,23 @@ export const webviewMessageHandler = async (
 						try {
 							await provider.providerSettingsManager.saveConfig(oldName, previousRecord)
 							await provider.repointViewLocalStateAfterProfileRename(newName, oldName, previousRecord)
+							// The rename also moved the settings manager's own current-profile selection to
+							// newName, and the record behind that name is the one this rollback is about to
+							// drop again: move the selection back onto the restored oldName first, but only
+							// while it still names newName, so a newer selection is not ours to move.
+							try {
+								if ((await provider.providerSettingsManager.getCurrentProfileName()) === newName) {
+									await provider.providerSettingsManager.activateProfile({ name: oldName })
+								}
+							} catch (selectionError) {
+								provider.log(
+									`Rename compensation could not restore the provider-manager selection: ${
+										selectionError instanceof Error
+											? selectionError.message
+											: String(selectionError)
+									}`,
+								)
+							}
 							await removeOwnRenameRecord()
 						} catch (rollbackError) {
 							provider.log(
@@ -2957,7 +2974,18 @@ export const webviewMessageHandler = async (
 						)
 					}
 				}
-				await provider.postStateToWebview()
+				// The sibling cleanup below is the point of this branch, so a failed refresh of the
+				// acting view must not skip it: the siblings would keep reporting a mode that no
+				// longer exists.
+				try {
+					await provider.postStateToWebview()
+				} catch (postError) {
+					provider.log(
+						`[deleteCustomMode] Refreshing the acting view failed after deleting ${message.slug}: ${
+							postError instanceof Error ? postError.message : String(postError)
+						}`,
+					)
+				}
 
 				// Sibling views are not covered by the write above: a view that pinned the deleted
 				// slug still holds it in its own per-view state, so its getState() reports a mode

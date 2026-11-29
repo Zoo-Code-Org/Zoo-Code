@@ -552,6 +552,13 @@ export class ClineProvider
 	 * undefined - so the load compares this counter across its window instead.
 	 */
 	private viewLocalModeMutations = 0
+	/**
+	 * How many times a write or a clear has touched the buffer's pinned profile name.
+	 * The name alone cannot tell a clear inside the load window from a buffer that never
+	 * held it - both read undefined - so the load compares this counter across its window,
+	 * exactly as it does for the mode field above.
+	 */
+	private viewLocalProfileMutations = 0
 
 	/**
 	 * View ids evicted from the durable viewStates map by this instance's writes
@@ -1220,6 +1227,7 @@ export class ClineProvider
 			// Counted alongside the value copy: a clear of a field this buffer never held leaves both
 			// sides undefined, so only the counter can report that the field was touched mid-load.
 			const modeMutationsBeforeLoad = this.viewLocalModeMutations
+			const profileMutationsBeforeLoad = this.viewLocalProfileMutations
 
 			if (persisted?.mode) {
 				// A persisted mode may reference a custom mode that was deleted after it was
@@ -1287,7 +1295,10 @@ export class ClineProvider
 				}
 			}
 
-			if (!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName)) {
+			if (
+				!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName) ||
+				profileMutationsBeforeLoad !== this.viewLocalProfileMutations
+			) {
 				if (postLoadBuffer.currentApiConfigName === undefined) {
 					delete mergedState.currentApiConfigName
 				} else {
@@ -2933,7 +2944,11 @@ export class ClineProvider
 				}
 			}
 			try {
-				await this.contextProxy.setValue("mode", previousMode)
+				// Ownership-aware restore: write the old mode back only while the shared store still
+				// holds what this switch wrote. Another view may have committed a newer mode inside
+				// the failure window, and clobbering it with this view's previous value would undo
+				// their change to fix ours.
+				await this._restoreSharedValuesAfterFailedViewWrite({ mode: previousMode }, { mode: newMode })
 			} catch (rollbackError) {
 				this.log(
 					`[handleModeSwitch] Failed to roll back shared mode after persistence failure: ${
@@ -3657,6 +3672,13 @@ export class ClineProvider
 		}
 
 		if (!profileToActivate) {
+			// The shared selection is unset on a store where nobody has picked a profile yet,
+			// while the store can still hold several of them. Only a store with no survivor left
+			// is really the last profile: pick one, as deleting a profile has always done.
+			profileToActivate = this.getProviderProfileEntries().find(({ name }) => name !== profileToDelete.name)?.name
+		}
+
+		if (!profileToActivate) {
 			throw new Error("You cannot delete the last profile")
 		}
 
@@ -3787,6 +3809,23 @@ export class ClineProvider
 				// surviving profile: update the shared store only, leaving the
 				// view-local pin untouched.
 				await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
+			}
+
+			// The settings manager keeps its own current-profile selection beside the shared
+			// one, and deleting the profile it names leaves it holding a record that no
+			// longer exists: every later rollback reads it, and a dangling name makes the
+			// next restore skip silently. Move it to the survivor, but only while it still
+			// names the profile this deletion removed - a newer selection is not ours to move.
+			try {
+				if ((await this.providerSettingsManager.getCurrentProfileName()) === profileToDelete.name) {
+					await this.providerSettingsManager.activateProfile({ name: profileToActivate })
+				}
+			} catch (selectionError) {
+				this.log(
+					`[deleteProviderProfile] failed to move the provider-manager selection: ${
+						selectionError instanceof Error ? selectionError.message : String(selectionError)
+					}`,
+				)
 			}
 
 			if ((deletedWasGlobal || viewWasPinnedToDeleted) && survivingSettings) {
@@ -4320,7 +4359,10 @@ export class ClineProvider
 			return
 		}
 
-		await Promise.all(
+		// allSettled, not all: the caller compensates from the state it reads after this
+		// returns, so one sibling's rejection must not leave another sibling's re-pin
+		// still in flight when that rollback decides which pins to undo.
+		const settled = await Promise.allSettled(
 			affected.map(async (instance) => {
 				const values: Partial<RooCodeSettings> & Partial<ExtensionState> = {
 					currentApiConfigName: replacementName,
@@ -4353,6 +4395,10 @@ export class ClineProvider
 				await instance.postStateToWebview()
 			}),
 		)
+		const firstRejection = settled.find((result) => result.status === "rejected")
+		if (firstRejection && firstRejection.status === "rejected") {
+			throw firstRejection.reason
+		}
 	}
 
 	/**
@@ -4378,7 +4424,9 @@ export class ClineProvider
 			return
 		}
 
-		await Promise.all(
+		// See the deletion fan-out above: every sibling must finish writing before the
+		// rename's caller reads the state it compensates from.
+		const settled = await Promise.allSettled(
 			affected.map(async (instance) => {
 				// Assigning the settings (even undefined) is what replaces or clears the
 				// overlay: the renamed record's current settings are the only correct
@@ -4399,6 +4447,10 @@ export class ClineProvider
 				await instance.postStateToWebview()
 			}),
 		)
+		const firstRejection = settled.find((result) => result.status === "rejected")
+		if (firstRejection && firstRejection.status === "rejected") {
+			throw firstRejection.reason
+		}
 	}
 
 	async updateCustomInstructions(instructions?: string) {
@@ -5385,7 +5437,11 @@ export class ClineProvider
 
 		// Merge viewLocalState on top of global state so a provider can serve
 		// state values scoped to its own view while preserving ContextProxy defaults.
-		const mergedStateValues = { ...stateValues, ...this.viewLocalState }
+		// Copied once: the awaits below (custom modes, the organization allow list) let another
+		// view rewrite this view's buffer mid-getState, and reading the live buffer again for the
+		// profile settings would pair this snapshot's profile name with that view's settings.
+		const viewBufferSnapshot = { ...this.viewLocalState }
+		const mergedStateValues = { ...stateValues, ...viewBufferSnapshot }
 
 		const customModes = await this.customModesManager.getCustomModes()
 
@@ -5459,9 +5515,10 @@ export class ClineProvider
 		// leak in from another profile, which ContextProxy.setProviderSettings deliberately
 		// prevents by clearing omitted keys. Use the view's own settings in place and take
 		// only apiProvider from the shared state when the profile does not carry one.
-		// The overlay is read from the buffer itself: the raw apiConfiguration state key
-		// is a partial patch from shared-store paths, not a view snapshot.
-		const viewApiConfiguration = this.viewLocalState.apiConfiguration
+		// The overlay is read from the same snapshot as the profile name above, and from the
+		// buffer itself rather than the raw apiConfiguration state key: that key is a partial
+		// patch from shared-store paths, not a view snapshot.
+		const viewApiConfiguration = viewBufferSnapshot.apiConfiguration
 		const resolvedApiConfiguration = viewApiConfiguration
 			? {
 					...viewApiConfiguration,
@@ -5807,6 +5864,7 @@ export class ClineProvider
 		}
 
 		if ("currentApiConfigName" in values) {
+			this.viewLocalProfileMutations++
 			const val = values.currentApiConfigName
 			if (val === undefined || val === null) {
 				delete this.viewLocalState.currentApiConfigName
@@ -5857,6 +5915,9 @@ export class ClineProvider
 	 */
 	private _clearViewLocalState(): void {
 		this.viewLocalState = {}
+		// Clearing is a touch of both guarded fields: a load window that spans a resetState must
+		// see the buffer change even though the cleared buffer reads the same as an empty one.
+		this.viewLocalProfileMutations++
 	}
 
 	/**
@@ -5892,7 +5953,17 @@ export class ClineProvider
 				continue
 			}
 
-			await instance.postStateToWebview()
+			// A failed refresh for one sibling must not abort the sweep: the siblings after it
+			// still hold the deleted slug in their own buffers.
+			try {
+				await instance.postStateToWebview()
+			} catch (postError) {
+				instance.log(
+					`[clearViewLocalModeForDeletedSlug] failed to refresh a sibling after clearing '${slug}': ${
+						postError instanceof Error ? postError.message : String(postError)
+					}`,
+				)
+			}
 		}
 	}
 
@@ -6485,24 +6556,42 @@ export class ClineProvider
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
 		if (configuration) {
+			// Register the payload's custom modes before any setting is written: setValues accepts
+			// a mode whose definition arrives in the same payload, and a definition the manager
+			// refuses (no workspace, a failed write) would otherwise leave the selection naming a
+			// mode nobody registered with the write already committed. Persisting through
+			// updateCustomMode also keeps the modes across the manager's next merge of
+			// .roomodes with global settings.
+			if (configuration.customModes?.length) {
+				for (const mode of configuration.customModes) {
+					await this.customModesManager.updateCustomMode(mode.slug, mode)
+				}
+			}
+
 			await this.setValues(configuration)
 
 			// A flat provider payload reaches the shared store only: _updateViewLocalStateFromMutation
 			// deliberately does not merge PROVIDER_SETTINGS_KEYS into this view's apiConfiguration
 			// overlay. A view that pinned a profile would keep serving that profile's settings, so
 			// getState() and the new Task would receive the overlay instead of the configuration the
-			// caller supplied. Drop this view's overlay - and only this view's - so an explicit
-			// configuration wins. The payload is what makes a drop meaningful, so it is checked
-			// first: a createTask carrying no provider settings has nothing to override, and its
-			// own buffer is then never touched. When the payload names a profile,
-			// setProviderProfile below pins and seeds the overlay from the stored record, so it
-			// has to run after this.
+			// caller supplied. A pin and its settings travel together, so drop the whole pairing -
+			// and only for this view: keeping the name while its settings are gone would report
+			// this view's old profile name on top of settings that are no longer its own, the
+			// pairing this method takes care to preserve everywhere else, and the stored record
+			// would re-seed the same mismatch on the next launch. The payload is what makes a drop
+			// meaningful, so it is checked first: a createTask carrying no provider settings has
+			// nothing to override, and its own buffer is then never touched. When the payload
+			// names a profile, setProviderProfile below pins and seeds the overlay from the
+			// stored record, so it has to run after this.
 			if (
 				!configuration.currentApiConfigName &&
 				PROVIDER_SETTINGS_KEYS.some((key) => configuration[key] !== undefined) &&
-				this.viewLocalState.apiConfiguration
+				(this.viewLocalState.apiConfiguration || this.viewLocalState.currentApiConfigName)
 			) {
-				await this._saveViewLocalStateFromMutation({ apiConfiguration: undefined })
+				await this._saveViewLocalStateFromMutation({
+					currentApiConfigName: undefined,
+					apiConfiguration: undefined,
+				})
 			}
 
 			if (configuration.allowedCommands) {
@@ -6531,15 +6620,7 @@ export class ClineProvider
 				await this.setProviderProfile(configuration.currentApiConfigName)
 			}
 
-			// Register custom modes so the CustomModesManager knows about them.
-			// setValues writes to global state, but the manager overwrites that
-			// when it merges .roomodes + global settings on refresh.  Persisting
-			// via updateCustomMode ensures modes survive the merge cycle.
-			if (configuration.customModes?.length) {
-				for (const mode of configuration.customModes) {
-					await this.customModesManager.updateCustomMode(mode.slug, mode)
-				}
-			}
+			// (The payload's custom modes were registered above, before the settings write.)
 		}
 
 		const {

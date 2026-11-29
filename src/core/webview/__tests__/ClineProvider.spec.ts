@@ -9443,7 +9443,9 @@ describe("ClineProvider", () => {
 			// A pinned profile seeds a view-local apiConfiguration overlay. A createTask configuration
 			// that carries flat provider settings writes the shared store only, so an overlay left in
 			// place would mask it: getState(), and the Task built from it, would serve the pinned
-			// profile instead of the configuration the caller supplied.
+			// profile instead of the configuration the caller supplied. A pin and its settings travel
+			// together, so the pairing is dropped as a unit - the name alone would report a profile
+			// whose settings are no longer its own.
 			provider["viewLocalState"].apiConfiguration = {
 				apiProvider: providerIdentifiers.anthropic,
 				apiModelId: "claude-pin",
@@ -9461,6 +9463,7 @@ describe("ClineProvider", () => {
 				)
 				.catch(() => undefined)
 			expect(provider["viewLocalState"].apiConfiguration).toBeUndefined()
+			expect(provider["viewLocalState"].currentApiConfigName).toBeUndefined()
 			expect(taskSpy.mock.calls.at(-1)?.[0]).toMatchObject({
 				apiConfiguration: expect.objectContaining({
 					apiProvider: providerIdentifiers.openrouter,
