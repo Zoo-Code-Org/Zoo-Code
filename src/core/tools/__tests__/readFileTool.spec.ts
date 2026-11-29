@@ -27,6 +27,7 @@ import { isBinaryFile } from "isbinaryfile"
 import { readFileTool } from "../ReadFileTool"
 import { ObservationRegistry } from "../../task/observationRegistry"
 import { formatResponse } from "../../prompts/responses"
+import { MAX_LINE_LENGTH } from "../../prompts/tools/native-tools/read_file"
 import { validateImageForProcessing, processImageFile, isSupportedImageFormat } from "../helpers/imageHelpers"
 import { extractTextFromFile, getSupportedBinaryFormats } from "../../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../../integrations/misc/indentation-reader"
@@ -2185,6 +2186,20 @@ describe("ReadFileTool", () => {
 		})
 
 		describe("read completeness scope (S4b follow-up #46)", () => {
+			// The completeness contract belongs to the reader, so these cases hand the read to the real
+			// readWithSlice and keep what it answered. The tool then has to record the completeness the
+			// reader produced, not the completeness a fixture written by the same test claimed.
+			let readerAnswer: ReturnType<typeof readWithSlice> | undefined
+			const readThroughRealReader = async (): Promise<void> => {
+				const actual = await vi.importActual<{ readWithSlice: typeof readWithSlice }>(
+					"../../../integrations/misc/indentation-reader",
+				)
+				readerAnswer = undefined
+				mockedReadWithSlice.mockImplementation((content, offset, limit) => {
+					readerAnswer = actual.readWithSlice(content, offset, limit)
+					return readerAnswer
+				})
+			}
 			// The stat mock only implements the members the tool and versionToken read.
 			const bigintStats = (): Stats =>
 				({
@@ -2264,22 +2279,24 @@ describe("ReadFileTool", () => {
 				})
 				const callbacks = createMockCallbacks()
 
+				await readThroughRealReader()
+				// A line longer than the per-line cap (MAX_LINE_LENGTH from native-tools/read_file) is what
+				// the reader clips on; short lines are not clipped, however the fixture labels them.
+				const longLine = "x".repeat(MAX_LINE_LENGTH + 200)
 				mockedFsStat.mockResolvedValue(bigintStats())
 				mockedIsBinaryFile.mockResolvedValue(false)
-				mockedFsReadFile.mockResolvedValue(Buffer.from("a\nb\n"))
-				mockedReadWithSlice.mockReturnValue({
-					content: "1 | a\n2 | b",
-					returnedLines: 2,
-					totalLines: 2,
-					wasTruncated: false,
-					hasClippedLines: true,
-					includedRanges: [[1, 2]],
-				})
+				mockedFsReadFile.mockResolvedValue(Buffer.from(["a", longLine, "b"].join("\n")))
 
 				const reg = mockTask.observationRegistry!
 				const observeSpy = vi.spyOn(reg, "observe")
 
 				await readFileTool.execute({ path: "clipped.ts" }, mockTask as unknown as Task, callbacks)
+
+				// The reader itself says a line was clipped and that no line was left out.
+				expect(readerAnswer!.hasClippedLines).toBe(true)
+				expect(readerAnswer!.wasTruncated).toBe(false)
+				expect(readerAnswer!.returnedLines).toBe(3)
+				expect(readerAnswer!.includedRanges).toEqual([[1, 3]])
 
 				const [, , calledComplete] = observeSpy.mock.calls[0]
 				expect(calledComplete).toBe(false)
@@ -2288,7 +2305,39 @@ describe("ReadFileTool", () => {
 				const pushed = callbacks.pushToolResult.mock.calls[0][0]
 				expect(pushed).toContain("clipped in this view")
 				expect(pushed).not.toContain("To read more")
-				// The notice is added on top of the read, it does not replace it.
+				// The notice is added on top of the read, it does not replace it. The clipped line reaches
+				// the model shortened, which is exactly why the observation is partial.
+				expect(pushed).toContain("1 | a")
+				expect(pushed).not.toContain(longLine)
+				expect(pushed).toContain(longLine.slice(0, 40))
+			})
+
+			// The same reader over short lines says nothing was clipped, and the tool records the read as
+			// complete. A fixture that labelled short lines as clipped - which the reader never does -
+			// could not make this claim.
+			it("native: short lines read through the real reader record a complete observation", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				await readThroughRealReader()
+				mockedFsStat.mockResolvedValue(bigintStats())
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(Buffer.from("a\nb\n"))
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				await readFileTool.execute({ path: "steady-lines.ts" }, mockTask as unknown as Task, callbacks)
+
+				expect(readerAnswer!.hasClippedLines).toBe(false)
+				expect(readerAnswer!.wasTruncated).toBe(false)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
+				expect(calledComplete).toBe(true)
+				expect(reg.get(calledPath)!.complete).toBe(true)
+				const pushed = callbacks.pushToolResult.mock.calls[0][0]
+				expect(pushed).not.toContain("clipped in this view")
 				expect(pushed).toContain("1 | a")
 			})
 
