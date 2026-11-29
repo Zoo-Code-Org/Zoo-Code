@@ -292,7 +292,10 @@ describe("API - configuration", () => {
 		expect(configuration.mimoApiKey).toBeUndefined()
 		expect(configuration.poeApiKey).toBeUndefined()
 		expect(configuration.qwenCodeOauthPath).toBeUndefined()
-		expect(configuration.geminiCliOAuthPath).toBeUndefined()
+		// The upstream refactor retired the Gemini CLI provider, so its credential path is no
+		// longer a key of the settings type. The flattened surface must still not carry it, which
+		// is a claim about the object's keys rather than a typed property.
+		expect(Object.hasOwn(configuration, "geminiCliOAuthPath")).toBe(false)
 		expect(configuration.modelTemperature).toBe(0.5)
 		expect(configuration.apiProvider).toBe(providerIdentifiers.openai)
 	})

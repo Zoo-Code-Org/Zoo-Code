@@ -50,7 +50,6 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../../api/pr
 import { makeCompositeDisposable, makeEventEmitter } from "../../../test-utils/vscode"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { resolveChatProvider } from "../../../activate/resolveChatProvider"
-import { t } from "../../../i18n"
 
 // Mock setup must come before imports.
 vi.mock("../../prompts/sections/custom-instructions")
