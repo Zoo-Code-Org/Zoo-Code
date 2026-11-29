@@ -1,5 +1,6 @@
 // npx vitest services/code-index/processors/__tests__/scanner.spec.ts
 
+import { createHash } from "crypto"
 import { DirectoryScanner } from "../scanner"
 import { ProviderPacerRegistry } from "../../provider-pacer"
 import { stat } from "fs/promises"
@@ -288,6 +289,9 @@ describe("DirectoryScanner", () => {
 			)
 		}
 
+		// Matches the scanner's hash of the mocked vscode.workspace.fs.readFile content.
+		const newFileHash = createHash("sha256").update("test content").digest("hex")
+
 		const expectBatchError = (onError: ReturnType<typeof vi.fn>, cause: string) => {
 			expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(Error))
 			expect(onError.mock.calls[0][0].message).toBe(
@@ -374,7 +378,7 @@ describe("DirectoryScanner", () => {
 			await pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal)
 			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledWith(["test/file1.js"])
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
-			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", expect.any(String))
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", newFileHash)
 			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
 			expect(onError).not.toHaveBeenCalled()
 		})
@@ -394,7 +398,7 @@ describe("DirectoryScanner", () => {
 			await pending
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(2)
-			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", expect.any(String))
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", newFileHash)
 			expect(onError).not.toHaveBeenCalled()
 		})
 
