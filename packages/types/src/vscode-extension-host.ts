@@ -418,6 +418,7 @@ export type ExtensionState = Pick<
 	"mcp.dynamicLoad.threshold"?: number
 	"mcp.dynamicLoad.initialK"?: number
 	"mcp.dynamicLoad.searchTurns"?: number
+	"mcp.dynamicLoad.searchK"?: number
 	/** `null` clears the webview value. An absent key keeps it. */
 	mcpToolStatus?: McpToolStatus | null
 

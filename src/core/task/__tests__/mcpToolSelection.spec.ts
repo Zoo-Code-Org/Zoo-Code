@@ -384,3 +384,124 @@ describe("selection review invariants", () => {
 		else expect(rank).not.toHaveBeenCalled()
 	})
 })
+
+describe("mcp_load", () => {
+	const jira: ToolDoc[] = Array.from({ length: 70 }, (_, i) => ({
+		serverName: "jira",
+		toolName: `t${i}`,
+		description: "jira",
+	}))
+	const slack: ToolDoc = { serverName: "slack", toolName: "send", description: "slack\nsecond line" }
+	const scope = [...jira, slack]
+	const nameOf = (tool: ToolDoc) => buildMcpToolName(tool.serverName, tool.toolName)
+	const slackName = nameOf(slack)
+	const byTopic = async (query: string, docs: ToolDoc[], k: number) =>
+		docs
+			.filter((tool) => query.includes(tool.description.split("\n")[0]))
+			.slice(0, k)
+			.map(nameOf)
+	const userTurn = (text: string): ApiMessage => ({
+		role: "user",
+		content: [{ type: "text", text: `<user_message>\n${text}\n</user_message>` }],
+	})
+	const limits = { initialK: 30, searchTurns: 7 }
+
+	async function built(size: number, turns: number) {
+		const history = Array.from({ length: turns }, () => userTurn("jira"))
+		const rank = vi.fn(byTopic)
+		const selection = new McpToolSelection(jira.slice(0, size).map(nameOf), rank, 0, turns - 1)
+		const persist = vi.fn().mockResolvedValue(undefined)
+		await selection.initialize(scope, limits, "jira", history, persist)
+		return { rank, selection, persist, history }
+	}
+
+	// LoadReachable: the window and the cap do not limit a load.
+	it.each([0, 59, 60, 70].flatMap((size) => [1, 7, 8].map((turns) => ({ size, turns }))))(
+		"attaches the requested tool with $size selected after $turns user messages",
+		async ({ size, turns }) => {
+			const { rank, selection, persist } = await built(size, turns)
+			expect(rank).not.toHaveBeenCalled()
+			const first = await selection.load("slack", 10, persist)
+			expect(first).toEqual([{ name: slackName, description: slack.description, added: true }])
+			expect(selection.names.size).toBe(size + 1)
+			expect(rank.mock.calls[0][1]).toBe(scope)
+			const again = await selection.load("slack", 10, persist)
+			expect(again).toEqual([{ name: slackName, description: slack.description, added: false }])
+			expect(selection.names.size).toBe(size + 1)
+			expect(persist).toHaveBeenCalledTimes(1)
+			expect(selection.lastRankedMessage).toBe(turns - 1)
+		},
+	)
+
+	it("leaves the next user message its supplemental rank", async () => {
+		const { rank, selection, persist, history } = await built(30, 1)
+		await selection.load("slack", 10, persist)
+		await selection.initialize(scope, limits, "jira", [...history, userTurn("jira again")], persist)
+		expect(rank).toHaveBeenCalledTimes(2)
+		expect(rank.mock.calls[1][2]).toBe(7)
+		expect(selection.lastRankedMessage).toBe(1)
+	})
+
+	it("returns undefined before the first gated build", async () => {
+		const rank = vi.fn(byTopic)
+		const selection = new McpToolSelection(undefined, rank)
+		expect(await selection.load("slack", 10, vi.fn())).toBeUndefined()
+		expect(rank).not.toHaveBeenCalled()
+	})
+
+	it("returns undefined after a reset until the next build", async () => {
+		const { rank, selection, persist } = await built(0, 1)
+		selection.reset()
+		expect(await selection.load("slack", 10, persist)).toBeUndefined()
+		expect(rank).not.toHaveBeenCalled()
+		expect(persist).not.toHaveBeenCalled()
+		expect(selection.names.size).toBe(0)
+	})
+
+	it("ignores ranked names outside the scope", async () => {
+		const selection = new McpToolSelection([], async () => ["mcp--gone--tool", slackName])
+		const persist = vi.fn().mockResolvedValue(undefined)
+		await selection.initialize(scope, limits, "jira", [], persist)
+		expect((await selection.load("slack", 10, persist))?.map((match) => match.name)).toEqual([slackName])
+		expect(selection.names.has("mcp--gone--tool")).toBe(false)
+	})
+
+	it("discards a load that completes after a reset", async () => {
+		const persist = vi.fn().mockResolvedValue(undefined)
+		let finish!: (names: string[]) => void
+		const deferred = new McpToolSelection(
+			[],
+			() =>
+				new Promise<string[]>((resolve) => {
+					finish = resolve
+				}),
+		)
+		await deferred.initialize(scope, limits, "jira", [], persist)
+		const load = deferred.load("slack", 10, persist)
+		await vi.waitFor(() => expect(finish).toBeDefined())
+		deferred.reset()
+		finish([slackName])
+		expect(await load).toBeUndefined()
+		expect([...deferred.names]).toEqual([])
+		expect(persist).not.toHaveBeenCalled()
+	})
+
+	it("waits for a pending selection before it ranks", async () => {
+		const order: string[] = []
+		let finish!: (names: string[]) => void
+		const selection = new McpToolSelection(undefined, async (query, docs, k) => {
+			order.push(query)
+			if (query === "jira") return new Promise<string[]>((resolve) => (finish = resolve))
+			return byTopic(query, docs, k)
+		})
+		const persist = vi.fn().mockResolvedValue(undefined)
+		const build = selection.initialize(scope, limits, "jira", [], persist)
+		const load = selection.load("slack", 10, persist)
+		await vi.waitFor(() => expect(finish).toBeDefined())
+		expect(order).toEqual(["jira"])
+		finish([nameOf(jira[0])])
+		await build
+		expect((await load)?.map((match) => match.name)).toEqual([slackName])
+		expect(order).toEqual(["jira", "slack"])
+	})
+})

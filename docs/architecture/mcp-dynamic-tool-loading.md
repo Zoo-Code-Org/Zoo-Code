@@ -22,6 +22,7 @@ messages. Supplemental ranks stop after `mcp.dynamicLoad.searchTurns` (default 7
 user messages since the last summary. A value of 0 turns dynamic loading off.
 A value of 1 keeps only the initial selection.
 Supplemental ranks also stop at 60 attached tools (`MAX_ATTACHED_DURING_ROLLING`).
+The `mcp_load` tool can attach more tools past this cap.
 Recovered historical names count against the room for a supplemental rank.
 History recovery can exceed this cap when provider compatibility requires it.
 
@@ -31,7 +32,10 @@ previous generation with an absent selection, so a reload also ranks again. Name
 because the fresh-start history no longer sends their `tool_use` blocks.
 
 Any change to the tools array, an append too, ends the provider prompt cache. The
-search window limits that cost to one cache rewrite for each searched turn.
+search window limits that cost to one cache rewrite for each searched turn. Each
+`mcp_load` call that attaches a new tool costs one more rewrite, at any turn. A
+repeated query costs none. Anthropic `defer_loading` with `tool_reference` results
+can keep the prefix, but this design does not use them.
 `docs/architecture/tla/McpToolSelectionLifecycle.tla` models these rules.
 
 If saving fails, the task retains its in-memory selection and continues. Later
@@ -53,8 +57,31 @@ The gate limits advertised definitions; it does not add an execution permission
 boundary. Existing tool authorization still applies to calls by name.
 
 The settings schema and extension-state round trip are implemented for
-`threshold`, `initialK`, and `searchTurns`. SettingsView controls are deferred
-to #583. The `mcp_load` escape hatch is deferred to #579.
+`threshold`, `initialK`, `searchTurns`, and `searchK`. SettingsView controls are
+deferred to #583.
+
+## Loading more tools
+
+A gated build also declares the native `mcp_load` tool. The model calls it with a
+query when it needs an MCP tool that is not attached. `McpToolSelection.load`
+ranks the scope of the newest gated build and attaches up to
+`mcp.dynamicLoad.searchK` (default 10) matches. The next build declares them.
+
+A load ignores the search window and the 60-tool cap. Before #578, every scoped
+tool was attached, so a load cannot attach more than the old behavior did. A load
+does not count as a user message and does not move the ranked message index. A
+repeated query attaches nothing new and does not save. Condensation removes loaded
+tools with the rest of the selection. A load that starts or completes after a
+condensation, before the next build, does not commit. The result tells the model
+to call `mcp_load` again in its next request.
+
+The next build intersects the selection with the current scope, so a load cannot
+declare a tool that the mode or the tool policy removes. `mcp_load` is declared
+only when the gate is on. It stays declared when the gate is on and every allowed
+MCP tool is attached. A call then lists the matches as already attached. A call
+when the gate is off does no harm, because that build declares every allowed MCP
+tool. `docs/architecture/tla/McpToolSelectionLoadMC.tla`
+checks that a load reaches the current topic at the cap and after the window.
 
 ## Tool status in the chat
 

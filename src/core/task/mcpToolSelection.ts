@@ -15,6 +15,12 @@ export interface McpSelectionLimits {
 	searchTurns: number
 }
 
+export interface McpToolMatch {
+	name: string
+	description: string
+	added: boolean
+}
+
 interface CatalogEntry {
 	name: string
 	serverName: string
@@ -25,7 +31,8 @@ interface CatalogEntry {
 export class McpToolSelection {
 	readonly names: Set<string>
 	initialized: boolean
-	private pending?: Promise<void>
+	private pending?: Promise<unknown>
+	private scope: ToolDoc[] = []
 
 	constructor(
 		savedNames?: string[],
@@ -52,10 +59,38 @@ export class McpToolSelection {
 		history: ApiMessage[],
 		persist: () => Promise<void>,
 	): Promise<void> {
+		await this.serialize(() => {
+			this.scope = scope
+			return this.select(scope, limits, taskText.trim(), history, persist)
+		})
+	}
+
+	/** Spec: Load. Rank the scope of the newest gated build. Returns undefined after a reset. */
+	async load(query: string, k: number, persist: () => Promise<void>): Promise<McpToolMatch[] | undefined> {
+		return this.serialize(async () => {
+			if (!this.initialized) return undefined
+			const epoch = this.epoch
+			const scope = this.scope
+			const ranked = await this.rank(query, scope, k)
+			if (this.epoch !== epoch) return undefined
+			const firstByName = new Map<string, ToolDoc>()
+			for (const tool of scope) if (!firstByName.has(toolName(tool))) firstByName.set(toolName(tool), tool)
+			const matches = ranked.flatMap((name) => {
+				const tool = firstByName.get(name)
+				return tool ? [{ name, description: tool.description, added: !this.names.has(name) }] : []
+			})
+			for (const match of matches) this.names.add(match.name)
+			if (matches.some((match) => match.added)) await persist()
+			return matches
+		})
+	}
+
+	private async serialize<T>(work: () => Promise<T>): Promise<T> {
 		while (this.pending) await this.pending
-		this.pending = this.select(scope, limits, taskText.trim(), history, persist)
+		const run = work()
+		this.pending = run
 		try {
-			await this.pending
+			return await run
 		} finally {
 			this.pending = undefined
 		}
