@@ -173,19 +173,51 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockTask.didEditFile).toBe(false)
 		expect(mockPushToolResult).not.toHaveBeenCalledWith("Saved file")
 	})
-	it("records the version the diff was computed against so the guarded edit is authorized", async () => {
-		await tool.execute({ path: "src/thing.ts", diff: "unified diff" }, mockTask as Task, {
+	it("records the version the diff was computed against before the guarded save runs", async () => {
+		// Path instruction: check the behavior while the call is still pending. A real guarded save
+		// reads the registry the moment saveDirectly runs, so the publish is held open on a gate
+		// and the registry is sampled from inside the double. Sampling only after execute returned
+		// would still pass if the observation moved to after the save, where the guard would
+		// already have refused for want of a token.
+		const absolutePath = path.resolve("/workspace/project", "src/thing.ts")
+		let releaseSave: () => void = () => {}
+		const saveHeld = new Promise<void>((resolve) => {
+			releaseSave = resolve
+		})
+		const versionsAtPublish: (string | undefined)[] = []
+		mockSaveDirectly.mockImplementation(async () => {
+			versionsAtPublish.push(mockTask.observationRegistry.get(absolutePath)?.version)
+			await saveHeld
+			return { newProblemsMessage: "", userEdits: undefined, finalContent: "new content" }
+		})
+
+		const running = tool.execute({ path: "src/thing.ts", diff: "unified diff" }, mockTask as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
 			toolCallId: "test-call",
 		})
 
-		// The focus-disruption save has no diff view to observe the file, so the tool read
-		// itself must leave an observation for the version the hunks were computed against -
-		// otherwise saveDirectly("edit") rejects with "File not read yet".
-		const observed = mockTask.observationRegistry.get(path.resolve("/workspace/project", "src/thing.ts"))
-		expect(observed?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
+		try {
+			await vi.waitFor(() => {
+				if (versionsAtPublish.length === 0) {
+					throw new Error("the guarded save has not been entered yet")
+				}
+			})
+			// The focus-disruption save has no diff view to observe the file, so the tool read
+			// itself must leave an observation for the version the hunks were computed against -
+			// otherwise saveDirectly("edit") rejects with "File not read yet".
+			expect(versionsAtPublish).toEqual(["7:4242:1234:1700000000123456789:1700000000789999999"])
+		} finally {
+			// Release the held publish on every exit path so a failing row cannot hang the suite.
+			releaseSave()
+			await running
+		}
+
+		expect(versionsAtPublish).toHaveLength(1)
+		expect(mockTask.observationRegistry.get(absolutePath)?.version).toBe(
+			"7:4242:1234:1700000000123456789:1700000000789999999",
+		)
 		expect(mockSaveDirectly).toHaveBeenCalledWith(
 			"src/thing.ts",
 			"modified file content\n",
@@ -487,5 +519,56 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(diffViewStub.revertChanges).toHaveBeenCalled()
 		expect(mockTask.observationRegistry.has(absolutePath)).toBe(false)
 		expect(mockTask.observationRegistry.has(otherPath)).toBe(true)
+	})
+
+	it("retires the observation even when the rollback itself rejects", async () => {
+		// The stale rejection retires this path inside a finally. A rollback that rejects -
+		// revertChanges saves, unlinks and rmdirs, any of which can throw - used to skip it, and
+		// reset() in the catch does not touch the registry, so the newer token open() recorded
+		// stayed current: the next guarded write to this path passed its version check and could
+		// publish content this tool never diffed.
+		const absolutePath = path.resolve("/workspace/project", "src/thing.ts")
+		const rollbackError = new Error("Failed to save the reverted document")
+
+		const diffViewStub = mockTask.diffViewProvider as unknown as Record<string, unknown>
+		diffViewStub.open = vi.fn().mockImplementation(async () => {
+			diffViewStub.originalContent = "written by another process\n"
+			// What production open() does after re-reading the file: observe the newer token.
+			mockTask.observationRegistry.observe(absolutePath, "7:4242:1234:1700000000123456799:1700000000789000001")
+		})
+		diffViewStub.update = vi.fn().mockResolvedValue(undefined)
+		diffViewStub.scrollToFirstDiff = vi.fn()
+		diffViewStub.revertChanges = vi.fn().mockRejectedValue(rollbackError)
+		diffViewStub.saveChanges = vi.fn().mockResolvedValue({
+			newProblemsMessage: "",
+			userEdits: undefined,
+			finalContent: "new content",
+		})
+		mockTask.providerRef = {
+			deref: vi.fn().mockReturnValue({
+				getState: vi.fn().mockResolvedValue({
+					diagnosticsEnabled: true,
+					writeDelayMs: 1000,
+					experiments: {},
+				}),
+			}),
+		} as unknown as Task["providerRef"]
+
+		await tool.execute({ path: "src/thing.ts", diff: "unified diff" }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(diffViewStub.revertChanges).toHaveBeenCalled()
+		// The finally ran despite the rollback rejecting: nothing is left for the next guarded
+		// write on this path to spend.
+		expect(mockTask.observationRegistry.has(absolutePath)).toBe(false)
+		// The rollback failure reaches the handler unchanged, and nothing is reported as saved.
+		expect(mockHandleError).toHaveBeenCalledWith("applying diff", rollbackError)
+		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(vi.mocked(mockTask.diffViewProvider.reset)).toHaveBeenCalled()
 	})
 })

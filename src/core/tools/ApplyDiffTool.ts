@@ -243,13 +243,19 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 					const staleError = `The file ${relPath} changed after it was read for this diff, so the diff was not applied. Read the file again and reapply the diff to its current content.`
 					await task.say("error", staleError)
 					task.didToolFailInCurrentTurn = true
-					await task.diffViewProvider.revertChanges()
-					// The rollback retires the editor buffer, but open() had already recorded the
-					// newer on-disk version as this flow's observation (DiffViewProvider.ts:149-157).
-					// Leaving it current would let a later write - write_to_file with the
-					// focus-disruption save - publish on a read this tool abandoned, so retire that
-					// path only; other files keep what their own reads recorded.
-					task.observationRegistry.forget(absolutePath)
+					try {
+						await task.diffViewProvider.revertChanges()
+					} finally {
+						// The rollback retires the editor buffer, but open() had already recorded the
+						// newer on-disk version as this flow's observation (DiffViewProvider.ts:149-157).
+						// Leaving it current would let a later write - write_to_file with the
+						// focus-disruption save - publish on a read this tool abandoned, so retire that
+						// path only; other files keep what their own reads recorded. It runs in finally
+						// because a rollback that itself rejects (revertChanges saves, unlinks and rmdirs)
+						// must not leave that newer token in the task-wide registry for the next guarded
+						// write to spend; the original error still reaches handleError unchanged.
+						task.observationRegistry.forget(absolutePath)
+					}
 					task.processQueuedMessages()
 					pushToolResult(staleError)
 					return
