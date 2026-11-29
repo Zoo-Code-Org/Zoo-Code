@@ -246,19 +246,51 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockHandleError).not.toHaveBeenCalled()
 	})
 
-	it("update: observes the hunk read so the guarded publish is not unobserved", async () => {
-		await tool.execute({ patch: updatePatch }, mockTask as Task, {
+	it("update: observes the hunk read before the guarded publish runs", async () => {
+		// Path instruction: check the behavior while the call is still pending. The guard reads
+		// the registry the moment saveDirectly runs, so the publish is held open on a gate and
+		// the registry is sampled from inside the double; sampling only after execute returned
+		// would also pass if the observe moved to after the save, where a real guard had
+		// already refused the unobserved write.
+		const absolutePath = path.resolve("/workspace/project", "src/thing.ts")
+		let releaseSave: () => void = () => {}
+		const saveHeld = new Promise<void>((resolve) => {
+			releaseSave = resolve
+		})
+		const versionsAtPublish: (string | undefined)[] = []
+		mockSaveDirectly.mockImplementation(async () => {
+			versionsAtPublish.push(mockTask.observationRegistry.get(absolutePath)?.version)
+			await saveHeld
+			return { newProblemsMessage: "", userEdits: undefined, finalContent: "new content" }
+		})
+
+		const running = tool.execute({ patch: updatePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
 			toolCallId: "test-call",
 		})
 
-		// The hunk read doubles as the S2 observation (ReadFileTool contract):
-		// stable pre/post stats record the version token, so the in-place modify
-		// publish is not rejected as an unobserved write.
-		const observed = mockTask.observationRegistry.get(path.resolve("/workspace/project", "src/thing.ts"))
-		expect(observed?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
+		try {
+			await vi.waitFor(() => {
+				if (versionsAtPublish.length === 0) {
+					throw new Error("the guarded publish has not been entered yet")
+				}
+			})
+			// The hunk read doubles as the S2 observation (ReadFileTool contract):
+			// stable pre/post stats record the version token, so the in-place modify
+			// publish is not rejected as an unobserved write.
+			expect(versionsAtPublish).toEqual(["7:4242:1234:1700000000123456789:1700000000789999999"])
+		} finally {
+			// Release the held publish on every exit path so a failing row cannot hang the suite.
+			releaseSave()
+			await running
+		}
+
+		expect(versionsAtPublish).toHaveLength(1)
+		expect(mockTask.observationRegistry.get(absolutePath)?.version).toBe(
+			"7:4242:1234:1700000000123456789:1700000000789999999",
+		)
 	})
 
 	it("update: does not observe when the pre- and post-read tokens disagree", async () => {
@@ -283,6 +315,42 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 
 		expect(mockTask.observationRegistry.has(path.resolve("/workspace/project", "src/thing.ts"))).toBe(false)
 		expect(mockHandleError).toHaveBeenCalledWith("apply patch", guardError)
+	})
+
+	it("update: refuses the publish when the read left no token and an earlier observation would authorize it", async () => {
+		// The row's scenario, which no row here covered: the hunk read straddled a write so it
+		// recorded nothing, while an earlier read still left this path observed. guardedWrite
+		// consults the entry it finds and does not know which read produced it, so with the
+		// disk back on the earlier token (the stat double reports that version on every other
+		// call) replaceIfVersion would have accepted content derived from the transient read.
+		// The tool has to refuse it: the guard alone is not the backstop here.
+		const absolutePath = path.resolve("/workspace/project", "src/thing.ts")
+		const earlierToken = "7:4242:1234:1700000000123456789:1700000000789999999"
+		mockTask.observationRegistry.observe(absolutePath, earlierToken)
+
+		const statMock = mockedFsPromises.default.stat
+		statMock.mockResolvedValueOnce({ dev: 7n, ino: 4242n, size: 1234n, mtimeNs: 1n, ctimeNs: 2n })
+		statMock.mockResolvedValueOnce({ dev: 7n, ino: 4242n, size: 9999n, mtimeNs: 3n, ctimeNs: 4n })
+
+		await tool.execute({ patch: updatePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-call",
+		})
+
+		// Nothing reached the publish primitive, so the file is untouched.
+		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockTask.didEditFile).toBe(false)
+		expect(mockPushToolResult).not.toHaveBeenCalledWith("Saved file")
+		const [reportedWhere, reportedError] = mockHandleError.mock.calls[0] ?? []
+		expect(reportedWhere).toBe("apply patch")
+		expect(reportedError instanceof Error ? reportedError.message : "").toContain(
+			"changed while it was being read for this patch",
+		)
+		// The earlier read's observation stays: this row is about not publishing on its
+		// authority, not about retiring it.
+		expect(mockTask.observationRegistry.get(absolutePath)?.version).toBe(earlierToken)
 	})
 
 	it.each(["pre-read", "post-read"])(

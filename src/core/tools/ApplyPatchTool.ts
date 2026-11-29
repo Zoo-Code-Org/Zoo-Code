@@ -481,6 +481,17 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// that consumes it, so a failed patch, a rejection, and the diff-view
 				// branch leave no token in the task-wide registry.
 				const readToken = readTokens.get(absolutePath)
+				if (readToken === undefined && task.observationRegistry.has(absolutePath)) {
+					// This hunk read straddled a write (or one of its stats failed), so it left no token of
+					// its own, yet an earlier read left this path observed. The create-style publish below
+					// would then CAS against that other read's token - guardedWrite trusts the entry it finds,
+					// so nothing stops content this tool never verified from landing. Fail closed the way
+					// apply_diff does. With nothing observed the patch still runs and the guard's own
+					// remediation answers, which is what the stat-failure rows lock.
+					throw new Error(
+						`The file ${relPath} changed while it was being read for this patch, so nothing was saved. Read the file again and reapply the patch against the current content.`,
+					)
+				}
 				if (readToken !== undefined) {
 					task.observationRegistry.observe(absolutePath, readToken)
 				}
