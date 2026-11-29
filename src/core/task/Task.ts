@@ -53,6 +53,7 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	MAX_CHECKPOINT_TIMEOUT_SECONDS,
 	MIN_CHECKPOINT_TIMEOUT_SECONDS,
+	DEFAULT_PER_WRITE_CHECKPOINTS,
 	MAX_MCP_TOOLS_THRESHOLD,
 	countEnabledMcpTools,
 	providerIdentifiers,
@@ -498,7 +499,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	public lastMessageTs?: number
 	private autoApprovalTimeoutRef?: NodeJS.Timeout
 
-	// B1: task-start baseline, recorded at most once (initiateTaskLoop also runs on resume).
+	// B1: task-start baseline, recorded at most once (initiateTaskLoop also runs on resume) and left
+	// open until a baseline save returns a commit (see recordTaskStartCheckpointBaseline).
 	private taskStartBaselineDone = false
 
 	// Tool Use
@@ -3969,6 +3971,77 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return content
 	}
 
+	/**
+	 * The task-start checkpoint baseline (B1): the rollback point for the first write of the request
+	 * loop. Recorded at most once, because `initiateTaskLoop` also runs on resume. The wait is bounded
+	 * by the task's `checkpointTimeout` so a stalled `git add`/commit cannot hold startup past the
+	 * window the save itself is allowed to take; a save that is still running when the window closes
+	 * is left to the per-task checkpoint queue (see `enqueueCheckpointWork` in
+	 * src/core/checkpoints/index.ts), which serializes it with the first per-write save and declines to
+	 * publish content whose premise no longer holds. Only a save that returned a commit settles the
+	 * baseline: one that resolved with no commit (no service, a dropped save, a declined premise) leaves
+	 * it open so a later loop entry takes it. `initiateTaskLoop` is awaited on a single path per task,
+	 * so a later entry sees what the earlier one settled to.
+	 */
+	private async recordTaskStartCheckpointBaseline(): Promise<void> {
+		if (this.taskStartBaselineDone || this.abort || this.abandoned) {
+			return
+		}
+
+		// The switch is read here rather than taken from the constructor copy so that a user who turns B1
+		// on after the task was created still gets a baseline. A settings read that rejects
+		// (ClineProvider.getState awaits custom-mode loading) must not stop task startup: the setting is
+		// treated as absent, which is default-on.
+		let perWriteCheckpoints = DEFAULT_PER_WRITE_CHECKPOINTS
+		try {
+			const state = await this.providerRef.deref()?.getState()
+			perWriteCheckpoints = state?.perWriteCheckpoints ?? DEFAULT_PER_WRITE_CHECKPOINTS
+		} catch {
+			// The read failed: the default above stands.
+		}
+
+		if (!perWriteCheckpoints || this.abort || this.abandoned) {
+			return
+		}
+
+		const timeoutMs = Math.max(1, this.checkpointTimeout * 1000)
+		const baseline = this.checkpointSave(true, true)
+		// The task stops waiting at its own checkpoint window, but the save keeps running behind the
+		// per-task queue: a rejection that lands after we stopped waiting must not reach the process.
+		void baseline.catch(() => {})
+		const stillRunning = Symbol("task-start checkpoint baseline still running")
+		let waitTimer: NodeJS.Timeout | undefined
+		let outcome: typeof stillRunning | Awaited<typeof baseline>
+		try {
+			outcome = await Promise.race([
+				baseline,
+				new Promise<typeof stillRunning>((resolve) => {
+					waitTimer = setTimeout(() => resolve(stillRunning), timeoutMs)
+				}),
+			])
+		} catch (error) {
+			console.error("[Task] task-start checkpoint baseline failed:", error)
+			return
+		} finally {
+			clearTimeout(waitTimer)
+		}
+
+		if (outcome === stillRunning) {
+			console.warn(
+				"[Task] task-start checkpoint baseline still running past " +
+					timeoutMs +
+					"ms; startup continues and the save is left to the per-task checkpoint queue",
+			)
+			return
+		}
+
+		if (!outcome?.commit) {
+			// Nothing reached the shadow git, so the baseline stays open for a later loop entry.
+			return
+		}
+
+		this.taskStartBaselineDone = true
+	}
 	private async initiateTaskLoop(
 		userContent: Anthropic.Messages.ContentBlockParam[] | Promise<Anthropic.Messages.ContentBlockParam[]>,
 	): Promise<void> {
@@ -3982,6 +4055,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// The loop awaits a pending value later. Mark it handled so an early rejection
 		// does not reach the process as unhandled.
 		if (!Array.isArray(userContent)) userContent.catch(() => {})
+
+		// The baseline describes the workspace before any agent write, so it is taken before
+		// TaskStarted: a task that resumes through this loop gets it on this entry too.
+		await this.recordTaskStartCheckpointBaseline()
 
 		let nextUserContent = userContent
 		let includeFileDetails = true
