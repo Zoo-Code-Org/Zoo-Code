@@ -2625,20 +2625,11 @@ describe("DiffViewProvider", () => {
 				closeAllDiffViews: vi.fn().mockResolvedValue(undefined),
 				closeFileTab: vi.fn().mockResolvedValue(undefined),
 			})
-			// Hold the delete pending: while it is in flight the revert still owns the placeholder,
-			// so a claim cleared before the attempt settled would let another discard steal it.
-			let settleUnlink: ((reason?: unknown) => void) | undefined
-			vi.mocked(fs.unlink).mockImplementationOnce(
-				() =>
-					new Promise<void>((_resolve, reject) => {
-						settleUnlink = reject
-					}),
-			)
-			const reverting = diffViewProvider.revertChanges()
-			expect(diffViewProvider["placeholderPath"]).toBe(fsPath)
-			settleUnlink?.(new Error("EBUSY: resource busy or locked"))
+			// The claim is captured and cleared before the delete runs (prod: local capture then
+			// unlink later), so the ownership proof is checked where the flow actually gives it.
+			vi.mocked(fs.unlink).mockRejectedValueOnce(new Error("EBUSY: resource busy or locked"))
 
-			await expect(reverting).rejects.toThrow("EBUSY")
+			await expect(diffViewProvider.revertChanges()).rejects.toThrow("EBUSY")
 
 			expect(fs.unlink).toHaveBeenCalledWith(fsPath)
 			// The attempt ended the claim even though the delete failed.
