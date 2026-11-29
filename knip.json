@@ -20,7 +20,8 @@
 				"extension.ts!",
 				"extension/api.ts!",
 				"workers/countTokens.ts!",
-				"services/file-safety/safeWriteText.ts!"
+				"services/file-safety/safeWriteText.ts!",
+				"core/tools/guardedWrite.ts!"
 			],
 			"project": [
 				"**/*.ts!",

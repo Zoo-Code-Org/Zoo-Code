@@ -46,8 +46,39 @@ export interface SafeWriteJsonOptions {
 	 * to emit diagnostic trace lines; it never influences the write itself.
 	 */
 	trace?: SafeWriteJsonTrace
+	/**
+	 * Refuse to publish through a symlink at the target path.
+	 *
+	 * The commit is a rename, and a rename replaces the directory entry it is given
+	 * instead of writing through a link: by default a symlink at the target path is
+	 * replaced and its referent never receives the payload. That is the wrong default
+	 * for a payload whose destination the caller chose by name - a settings export
+	 * carries API credentials, and a project-scoped MCP settings file sits under a
+	 * workspace whose links a local process owns - where landing the payload at a
+	 * referent the caller never named writes data into a file nobody picked. When
+	 * this is set, a symlink at the final path component or at any ancestor directory
+	 * is an error instead.
+	 *
+	 * The refusal is not a one-time inspection: the final entry and every ancestor
+	 * directory identity are re-derived inside the publication, immediately before
+	 * the commit rename, so a directory swapped for a link during the staging
+	 * sequence is caught before it can redirect the payload. Node exposes no
+	 * handle-relative rename, so the window that remains is the commit rename
+	 * itself, not the checks before it.
+	 */
+	refuseSymlinkTarget?: boolean
 }
 
+/**
+ * An ancestor directory that passed the symlink refusal, recorded with the
+ * bigint device and inode it had at that moment so the publication can tell
+ * whether it is still the same directory before committing.
+ */
+interface CheckedDirectory {
+	dir: string
+	dev: bigint
+	ino: bigint
+}
 function createTempFilePath(absoluteFilePath: string, kind: "new" | "bak"): string {
 	return path.join(
 		path.dirname(absoluteFilePath),
@@ -88,6 +119,146 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 	} catch (dirError: unknown) {
 		console.error(`Failed to create or access directory for ${absoluteFilePath}:`, dirError)
 		throw dirError
+	}
+
+	// Every existing ancestor must be checked too, not just the final component: a symlinked
+	// directory above the target redirects the payload without leaving a trace on the target path
+	// itself (e.g. <workspace>/.roo -> a directory outside the workspace). Only ENOENT stops the
+	// walk - a missing ancestor means nothing deeper exists to be a link. Any other inspection
+	// error fails closed, because "could not inspect" is not evidence that the path is safe.
+	// Each directory that passes is recorded with its bigint device and inode: a walk the
+	// publication does not re-derive is a refusal an attacker retires by swapping the directory
+	// after the walk ran, so the identities feed the pre-commit re-check below.
+	async function _refuseSymlinkedAncestors(absoluteFilePath: string): Promise<CheckedDirectory[]> {
+		const checked: CheckedDirectory[] = []
+		let current = path.dirname(absoluteFilePath)
+		for (;;) {
+			let st: fsSync.BigIntStats
+			try {
+				st = await fs.lstat(current, { bigint: true })
+			} catch (error: unknown) {
+				const code = getErrorCode(error)
+				if (code === "ENOENT") {
+					// Fail closed: a directory that vanishes mid-walk leaves no identity to re-check
+					// before publication, and a path that reappears as a symlink afterwards would be
+					// followed by the path-based commit rename. Refuse rather than publish blind.
+					throw new Error(
+						`safeWriteJson: refusing to write to ${absoluteFilePath}: ${current} does not exist, so the destination ancestry cannot be verified.`,
+					)
+				}
+				throw error
+			}
+			if (st.isSymbolicLink()) {
+				throw new Error(
+					`safeWriteJson: refusing to write to ${absoluteFilePath}: ${current} is a symlink, and the payload would be written outside the directory the caller named.`,
+				)
+			}
+			checked.push({ dir: current, dev: st.dev, ino: st.ino })
+			const parent = path.dirname(current)
+			if (parent === current) {
+				return checked
+			}
+			current = parent
+		}
+	}
+
+	// A credential-bearing payload must not be redirected through a link the user
+	// never chose: check the final path component before anything is staged or locked.
+	let checkedAncestors: CheckedDirectory[] = []
+	if (options?.refuseSymlinkTarget) {
+		let targetStat: fsSync.Stats | undefined
+		try {
+			targetStat = await fs.lstat(absoluteFilePath)
+		} catch (error: unknown) {
+			const code = getErrorCode(error)
+			// Only a missing target means there is no link to refuse. Anything else -
+			// a permission error on the parent directory, for example - is not evidence
+			// that the destination is safe to publish into.
+			if (code !== "ENOENT") {
+				throw error
+			}
+		}
+		if (targetStat?.isSymbolicLink()) {
+			throw new Error(
+				`safeWriteJson: refusing to write through the symlink at ${absoluteFilePath}; the payload would land on its referent instead of the destination the user chose.`,
+			)
+		}
+
+		// The final component alone is not enough: a symlinked ancestor redirects the payload while
+		// leaving the target path looking ordinary. Checked before anything is resolved, staged or
+		// locked, and it fails closed on any inspection error that is not ENOENT. The identities it
+		// records are re-derived by the publication hook below - this walk alone leaves the whole
+		// staging window open to an ancestor swap.
+		checkedAncestors = await _refuseSymlinkedAncestors(absoluteFilePath)
+	}
+
+	// The commit is a rename onto the path the caller named, so the publish target is that path
+	// itself: a rename replaces the directory entry there instead of writing through a link
+	// planted at it. The staged file inherits this path's mode (see _streamDataToFile) so the
+	// commit rename can neither widen a 0o600 target nor narrow a shared one.
+	const publishTargetPath = absoluteFilePath
+
+	// The initial refusal and the pre-commit re-check are separated by the whole staging
+	// sequence, so a local writer could replace the final component with a link in between;
+	// re-check the entry the caller named so the refusal stays effective through publication.
+	const assertFinalComponentNotReplaced = async (stage: string): Promise<void> => {
+		// Fail closed: only ENOENT (nothing there that could be a link) is tolerated. A lstat
+		// failing for another reason - EACCES on the parent directory, for example - says
+		// nothing about whether the entry is safe, so the write stops instead of publishing
+		// blind through an unexamined destination.
+		let nowStat: fsSync.Stats | undefined
+		try {
+			nowStat = await fs.lstat(absoluteFilePath)
+		} catch (error: unknown) {
+			const code = getErrorCode(error)
+			if (code !== "ENOENT") {
+				throw error
+			}
+		}
+		if (nowStat?.isSymbolicLink()) {
+			throw new Error(
+				`safeWriteJson: refusing to write through the symlink now at ${absoluteFilePath} (${stage}): the entry the caller named became a link after the initial refusal checked it.`,
+			)
+		}
+	}
+
+	// The initial checks and the commit rename are separated by the whole staging sequence, and
+	// Node exposes no handle-relative rename (no renameat): a local writer that swaps an
+	// inspected ancestor for a link - or for a different directory - during that window would
+	// still redirect the path-based commit rename, and no recheck of the final component would
+	// notice, because the swap is one directory up. The publication therefore re-derives the
+	// complete ancestry itself - the final entry and every recorded ancestor identity -
+	// immediately before the commit rename, so the refusal is enforced at the action it guards.
+	// What cannot be closed without a native renameat is stated rather than claimed as
+	// protection: the window that remains is the commit rename itself.
+	const assertAncestryUnchangedBeforeCommit = async (): Promise<void> => {
+		await assertFinalComponentNotReplaced("before publication")
+		for (const expected of checkedAncestors) {
+			let nowStat: fsSync.BigIntStats
+			try {
+				nowStat = await fs.lstat(expected.dir, { bigint: true })
+			} catch (error: unknown) {
+				const code = getErrorCode(error)
+				// The directory the walk recorded is gone: the ancestry the refusal was based on
+				// no longer exists, and a path-based rename would resolve a chain nobody checked.
+				if (code === "ENOENT") {
+					throw new Error(
+						`safeWriteJson: refusing to publish to ${absoluteFilePath}: ${expected.dir} no longer exists; an ancestor of the destination was replaced after it was checked.`,
+					)
+				}
+				throw error
+			}
+			if (nowStat.isSymbolicLink()) {
+				throw new Error(
+					`safeWriteJson: refusing to publish to ${absoluteFilePath}: ${expected.dir} is now a symlink; the payload would be written outside the directory the caller named.`,
+				)
+			}
+			if (nowStat.dev !== expected.dev || nowStat.ino !== expected.ino) {
+				throw new Error(
+					`safeWriteJson: refusing to publish to ${absoluteFilePath}: ${expected.dir} is no longer the directory that was checked; an ancestor of the destination was replaced after it was checked.`,
+				)
+			}
+		}
 	}
 
 	// Acquire the lock before any file operations. `acquireFileLock` owns the
