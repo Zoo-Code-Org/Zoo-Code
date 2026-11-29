@@ -303,7 +303,7 @@ describe("DirectoryScanner", () => {
 			const pending = pacedScanner.scanDirectory("/test", onError)
 			await vi.advanceTimersByTimeAsync(600_000)
 			await pending
-			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledWith(["test/file1.js"])
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
 			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
 			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 			expectBatchError(onError, "down")
@@ -317,8 +317,9 @@ describe("DirectoryScanner", () => {
 			const pending = pacedScanner.scanDirectory("/test", onError)
 			await vi.advanceTimersByTimeAsync(600_000)
 			await pending
-			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
 			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 			expectBatchError(onError, "Failed to delete points for 1 files. Workspace: . store down")
 		})
 
@@ -338,13 +339,9 @@ describe("DirectoryScanner", () => {
 			expect(onError).not.toHaveBeenCalled()
 		})
 
-		// At threshold 1 the batch is sent before its file info is added, so no points are deleted.
-		it.each([
-			[1, 0],
-			[100, 1],
-		])(
-			"stops batch retries without an error and keeps the cached hash (threshold %s)",
-			async (threshold, deleteCalls) => {
+		it.each([1, 100])(
+			"stops during the paced wait without an error and keeps the old points and hash (threshold %s)",
+			async (threshold) => {
 				const controller = new AbortController()
 				const onError = vi.fn()
 				const pacedScanner = await createRetryScanner(threshold)
@@ -359,11 +356,26 @@ describe("DirectoryScanner", () => {
 				await pending
 				expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
 				expect(onError).not.toHaveBeenCalled()
-				expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledTimes(deleteCalls)
+				expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
+				expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
 				expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
 				expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 			},
 		)
+
+		it("upserts the points and stores the new hash when stopped after the deletion", async () => {
+			const controller = new AbortController()
+			const onError = vi.fn()
+			const pacedScanner = await createRetryScanner(100)
+			mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.5]] })
+			mockVectorStore.deletePointsByMultipleFilePaths.mockImplementation(async () => controller.abort())
+			await pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal).catch(() => {})
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledWith(["test/file1.js"])
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", expect.any(String))
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(onError).not.toHaveBeenCalled()
+		})
 
 		it("should clean up a threshold-triggered batch", async () => {
 			const thresholdScanner = new DirectoryScanner(
