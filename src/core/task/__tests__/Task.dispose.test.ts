@@ -323,7 +323,12 @@ describe("Task dispose method", () => {
 		await expect(task.dispose()).resolves.toBeUndefined()
 
 		expect(consoleErrorSpy).toHaveBeenCalledWith(reversionError)
-		expect(saveMessages).toHaveBeenCalledOnce()
+		// Persistence still runs after a rejected reversion, and it now runs twice on this path: publishing the
+		// release-failure warning goes through addToClineMessages, which saves the message list itself, and
+		// the abort tail saves it again. Asserting a single save here described the earlier shape, in which
+		// the warning never reached the message list because say() rejected on the abort latch.
+		expect(saveMessages).toHaveBeenCalled()
+		expect(saveMessages.mock.calls.length).toBe(2)
 		consoleErrorSpy.mockRestore()
 	})
 

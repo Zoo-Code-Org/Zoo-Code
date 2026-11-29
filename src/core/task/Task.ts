@@ -3765,13 +3765,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// The release this abort waited for failed. Report it the way a failed rollback is reported
 				// elsewhere - through the error say path - instead of letting the abort complete as if the
 				// workspace had been restored.
-				await this.say(
-					"error",
-					"The diff view could not be released after the stream was aborted, so the editor may still show content this task never approved.",
-				).catch((sayError) => {
+				// Publish it around say(): say() rejects as soon as the abort latch is set, which abortTask()
+				// set before this ran, so routing the only reporter through it logged the failure and told
+				// nobody. addToClineMessages is the abort-safe path the other teardown warnings use - it
+				// appends to the message list, posts to the webview and persists - and the latch stays set,
+				// because abort must always succeed.
+				await this.addToClineMessages({
+					ts: Date.now(),
+					type: "say",
+					say: "error",
+					text: "The diff view could not be released after the stream was aborted, so the editor may still show content this task never approved.",
+				}).catch((publishError) => {
 					console.error(
 						`Error reporting the failed diff release for ${this.taskId}.${this.instanceId}:`,
-						sayError,
+						publishError,
 					)
 				})
 			}

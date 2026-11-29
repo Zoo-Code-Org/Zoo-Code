@@ -835,9 +835,8 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			const discardSpy = vi
 				.spyOn(task.diffViewProvider, "discardUnapprovedStream")
 				.mockRejectedValue(new Error("placeholder could not be removed"))
-			// Observed, not replaced: replacing say() would change the streaming path this test runs through,
-			// so the spy keeps the real implementation and only records the calls.
-			const saySpy = vi.spyOn(task, "say")
+			// Nothing wraps say() here: the assertion below reads the message list the user actually
+			// sees, which stays empty when say() rejects on the abort latch.
 			task.diffViewProvider.isEditing = true
 			task.diffViewProvider.editType = "create"
 			// Isolation as in the two tests above: disposal's own trigger is disabled on the way in, so the
@@ -864,21 +863,26 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			const sharedRelease = task["diffReversionPromise"]
 			expect(sharedRelease).toBeDefined()
 			await sharedRelease
-			// Exactly one error say carries this release failure; a second would mean the abort reported the
-			// same hazard twice.
-			const releaseFailureSays = saySpy.mock.calls.filter(
-				(call: unknown[]) => call[0] === "error" && String(call[1]).includes("diff view could not be released"),
+			// Exactly one error message in the user-visible list carries this release failure; a second copy
+			// would mean the abort reported the same hazard twice. Counting say() calls instead would pass
+			// even when say() rejected, because a spy records the call before the real method throws.
+			const releaseFailureMessages = task.clineMessages.filter(
+				(message) =>
+					message.say === "error" && String(message.text ?? "").includes("diff view could not be released"),
 			)
-			expect(releaseFailureSays.length).toBe(1)
-			saySpy.mockRestore()
+			expect(releaseFailureMessages.length).toBe(1)
+			// The latch stays set: the requirement is to publish around say(), not to clear abort so that
+			// say() succeeds.
+			expect(task.abort).toBe(true)
 			discardSpy.mockRestore()
 			disposeSpy.mockRestore()
 		})
 
-		it("reports the release failure through the log when the error say itself fails", async () => {
-			// The surfacing block wraps its own say in a catch, so that a failed report does not turn the abort into
-			// a rejection either. That fallback only runs when say rejects, so it needs its own case: the first
-			// failing-release test leaves say with its real implementation and never reaches it.
+		it("reports the release failure through the log when publishing it fails", async () => {
+			// The surfacing block wraps its own publish in a catch, so that a failed report does not turn the abort
+			// into a rejection either. The fallback needs its own case, and forcing it has to fail the publisher
+			// the product actually uses: wrapping say() here could only describe a world in which say() had
+			// accepted the call, which is the reading the earlier version of this test pair gave.
 			const task = new Task({
 				provider: mockProvider,
 				apiConfiguration: mockApiConfig,
@@ -903,15 +907,15 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			const discardSpy = vi
 				.spyOn(task.diffViewProvider, "discardUnapprovedStream")
 				.mockRejectedValue(new Error("placeholder could not be removed"))
-			// Only the release-failure report rejects. Every other say keeps the real implementation, because
-			// replacing say() outright changes the streaming path this test runs through.
-			const sayReal = task.say.bind(task)
-			const saySpy = vi
-				.spyOn(task, "say")
-				.mockImplementation((...args) =>
-					args[0] === "error" && String(args[1] ?? "").includes("diff view could not be released")
-						? Promise.reject(new Error("the error say itself failed"))
-						: sayReal(...args),
+			// Only the release-failure report rejects. Every other publish keeps the real implementation, so
+			// the failure under test is the report itself and not the whole message path.
+			const publishReal = getTaskTestAccess(task).addToClineMessages.bind(task)
+			const publishSpy = vi
+				.spyOn(getTaskTestAccess(task), "addToClineMessages")
+				.mockImplementation((message) =>
+					message.say === "error" && String(message.text ?? "").includes("diff view could not be released")
+						? Promise.reject(new Error("the release-failure report could not be published"))
+						: publishReal(message),
 				)
 			const errorLogSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 			task.diffViewProvider.isEditing = true
@@ -930,21 +934,22 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			expect(disposeCalls).toBeGreaterThan(0)
 			expect(discardSpy).toHaveBeenCalledTimes(1)
 			expect(task["diffReversionFailed"]).toBe(true)
-			// The report was attempted once and failed. The abort still ran to the end of its try block, which is
-			// what the awaited abortTask() above proves, and the report's own failure went to the log rather than
-			// out through abortTask().
+			// The report was attempted once, and its own failure went to the log rather than out through
+			// abortTask(); the awaited abortTask() above is what proves the abort still ran to the end of its
+			// try block.
 			expect(
-				saySpy.mock.calls.filter(
-					(call: unknown[]) =>
-						call[0] === "error" && String(call[1]).includes("diff view could not be released"),
+				publishSpy.mock.calls.filter(
+					(call: [import("@roo-code/types").ClineMessage]) =>
+						call[0].say === "error" &&
+						String(call[0].text ?? "").includes("diff view could not be released"),
 				).length,
 			).toBe(1)
 			const reportedFailures = errorLogSpy.mock.calls.filter((call: unknown[]) =>
 				String(call[0]).includes("Error reporting the failed diff release"),
 			)
 			expect(reportedFailures.length).toBe(1)
-			expect(String(reportedFailures[0][1])).toContain("the error say itself failed")
-			saySpy.mockRestore()
+			expect(String(reportedFailures[0][1])).toContain("could not be published")
+			publishSpy.mockRestore()
 			discardSpy.mockRestore()
 			disposeSpy.mockRestore()
 			errorLogSpy.mockRestore()
