@@ -412,12 +412,16 @@ export class DirectoryScanner implements IDirectoryScanner {
 		let attempts = 0
 		let success = false
 		let lastError: Error | null = null
+		let embeddings: number[][] | undefined
 
 		while (attempts < MAX_BATCH_RETRIES && !success) {
 			attempts++
 			try {
-				// Embed before the deletion, so a Stop during the paced wait keeps the old points.
-				const { embeddings } = await createPacedEmbeddings(this.embedder, this.pacers, batchTexts, signal)
+				// Embed once, before the deletion: a Stop during the paced wait keeps the old points,
+				// and retries after a deletion have no cancellable wait.
+				const batchEmbeddings = (embeddings ??= (
+					await createPacedEmbeddings(this.embedder, this.pacers, batchTexts, signal)
+				).embeddings)
 
 				// --- Deletion Step ---
 				const uniqueFilePaths = [
@@ -469,7 +473,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 					return {
 						id: pointId,
-						vector: embeddings[index],
+						vector: batchEmbeddings[index],
 						payload: {
 							filePath: generateRelativeFilePath(normalizedAbsolutePath, scanWorkspace),
 							codeChunk: block.content,
@@ -490,8 +494,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 				}
 				success = true
 			} catch (error) {
-				// A stop is not a failure, so it skips the retry and the error report.
-				if (signal?.aborted) return
+				// A stop before the embeddings exist is not a failure. After that, finish the store steps.
+				if (signal?.aborted && !embeddings) return
 				lastError = error as Error
 				console.error(
 					`[DirectoryScanner] Error processing batch (attempt ${attempts}) in workspace ${scanWorkspace}:`,
