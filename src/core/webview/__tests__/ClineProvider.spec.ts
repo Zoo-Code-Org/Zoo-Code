@@ -712,6 +712,11 @@ describe("ClineProvider", () => {
 			const disposal = provider.dispose()
 			await vi.waitFor(() => expect(provider["_disposed"]).toBe(true))
 
+			// Still registered at this moment: the undefined below must come from the
+			// disposal gate inside getInstanceForView, not from the registry having
+			// already dropped the instance.
+			expect(ClineProvider.getAllInstances()).toContain(provider)
+			expect(provider["view"]).toBe(mockWebviewView)
 			expect(ClineProvider.getInstanceForView(mockWebviewView)).toBeUndefined()
 
 			releaseDisposal()
