@@ -60,7 +60,7 @@ function runTurbo(task, extraArgs = [], env) {
 	const windows = process.platform === "win32"
 	const launcher = process.env.npm_execpath
 	if (windows && (!launcher || !/(?:^|[\\/])pnpm(?:\.c?js|\.exe)?$/i.test(launcher))) {
-		console.error("[test:local] Cannot locate a supported pnpm launcher. Use pnpm.cjs or pnpm.exe.")
+		console.error("[test:local] Cannot locate a supported pnpm launcher. Run pnpm test:local.")
 		process.exit(1)
 	}
 	const standalone = windows && /\.exe$/i.test(launcher)

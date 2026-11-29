@@ -1,8 +1,8 @@
 -------------------------- MODULE LocalTestRunner --------------------------
-(* Sources: scripts/test-local.mjs runTurbo and turbo.json. Sinks: actual Turbo parsing and the installed Vitest worker.
+(* Sources: scripts/test-local.mjs runTurbo, turboOption, concurrency selection, and turbo.json. Sinks: actual Turbo parsing and the installed Vitest worker.
 Failures: tests start before bundling, worker limits are lost, duplicate default flags reject the test step, or logs misreport it. *)
 (* Current review: 16 summary findings and inline CodeQL thread PRRT_kwDOSK-bwM68n0NV on PR #2757.
-Cumulative ratchet totals: added 6, covered 1, gap 21 across 28 findings. This round adds 1, covers 1, and records 15 gaps. *)
+Cumulative ratchet totals: added 6, covered 3, gap 30 across 39 findings. The prior round added 1, covered 1, and recorded 15 gaps. *)
 (* Finding 1 adds option-count and concurrency-log invariants. Finding 16 is covered by the existing no-CI reader input.
 Other findings concern process launch APIs, parser oracles, test construction, CI wiring, model structure, prose, or PR scope. *)
 (* Expectation: injecting a default when a caller already supplied the option makes actual Turbo reject the test step.
@@ -17,6 +17,19 @@ The model does not prove dependency code, native Windows execution, elapsed time
 Replay: the old runner fails three real integration cases. All 16 runtime and configuration mutations fail their tests. *)
 (* Validation: all 52 workflow, runner, and integration tests pass. The fixture starts real pnpm, Turbo, and Vitest.
 Cost: one agent, no delegates; two focused model runs, one pre-fix integration replay, and 16 mutation replays. *)
+(* Review ratchet, PR #2757 summary findings 1-11: covered 2 (#3, #5); gap 9.
+#3 uses BundleBeforeTests; #5 uses TurboOptionsAreUnique. Worker and warning text in #9 is outside the model. *)
+(* Gaps #1, #2, #4, #6, #7, #8, #9, #10, #11 concern scope, text, parser oracles, launch APIs, CI, or model sources.
+The supplied summary has no thread links. Negative inputs and launcher names are checked on the real runner. *)
+(* Expectation for this round: no new model failure. Failure outcomes and caller options are already input cases.
+Failures to prevent: failed bundles start tests; package boundaries add options; logs show the wrong selected limit. *)
+(* This round adds real-tool failure cases and focused input checks. No new invariant is needed for covered findings.
+Results: 36 states pass all eight invariants; all ten sabotage configs fail. TLC found no new runtime defect. *)
+(* Cost: one agent, no delegates; one successful model gate, 61 passing tests, and ten caught runtime mutations. *)
+(* Follow-up expectation: no new model failure. CI launcher context, worker log text, and header totals are model gaps.
+Failures: CI loses npm_execpath; the worker log ignores overrides; cumulative review totals omit a round. *)
+(* Tests check the pnpm run source, both runner test sinks, and worker log values for every limit case.
+These follow-up corrections refine the existing gaps. Native Windows execution remains a CI check. *)
 EXTENDS Naturals
 CONSTANTS WorkerValues, TaskValues, ReaderCases, RequireBundle, PassWorkers, PassConcurrency, RespectCI, ForwardThroughTurbo, ReportSpawnError, PreserveArgs, AvoidDuplicateFlags, ReportEffectiveConcurrency, RespectBoundary, FlagCases, Args
 VARIABLES bundle, tests, workers, tasks, emittedWorkers, emittedTasks, emittedArgs, spawnError, reported

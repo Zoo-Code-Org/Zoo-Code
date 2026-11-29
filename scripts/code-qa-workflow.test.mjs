@@ -26,6 +26,19 @@ const parseWorkflowStep = (name) => {
 }
 
 describe("platform unit-test workflow", () => {
+	it("runs the local runner checks on both platforms", () => {
+		const job = workflow.slice(workflow.indexOf("\n    unit-test:"))
+		assert.match(job, /os: windows-latest/)
+		assert.match(job, /os: ubuntu-latest/)
+		assert.match(job, /- name: Validate local test runner\n +run: pnpm test:local-runner/)
+		assert.doesNotMatch(workflowStep("Validate local test runner"), /if:|continue-on-error/)
+		const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "package.json"), "utf8"))
+		assert.equal(
+			manifest.scripts["test:local-runner"],
+			"node --test scripts/test-local.test.mjs scripts/test-local.integration.test.mjs",
+		)
+	})
+
 	it("keeps coverage authoritative on Ubuntu and runs equivalent uninstrumented Windows tests", () => {
 		assert.match(workflow, /name: ubuntu-latest[\s\S]*?collect-coverage: true/)
 		assert.match(workflow, /name: windows-latest[\s\S]*?collect-coverage: false/)

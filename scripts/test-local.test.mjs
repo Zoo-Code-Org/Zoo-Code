@@ -29,7 +29,7 @@ function runRunner(args = [], statuses = [0, 0], options = {}) {
 			const signals = JSON.parse(process.env.LOCAL_RUNNER_SIGNALS);
 			childProcess.spawnSync = (command, args, options) => {
 				appendFileSync(process.env.LOCAL_RUNNER_LOG, JSON.stringify({
-					command, args, workers: options.env.VITEST_MAX_WORKERS, shell: Boolean(options.shell)
+					command, args, workers: options.env.VITEST_MAX_WORKERS, shell: Boolean(options.shell), stdio: options.stdio
 				}) + "\\n");
 				const current = index++;
 				return { status: statuses[current], signal: signals[current], error: errors[current] ? new Error(errors[current]) : undefined };
@@ -90,6 +90,8 @@ describe("local test runner contract", () => {
 			assert.equal(result.status, 0, result.stderr)
 			assert.equal(result.calls.length, 2)
 			const [bundle, tests] = result.calls
+			assert.equal(bundle.stdio, "inherit")
+			assert.equal(tests.stdio, "inherit")
 			assert.equal(bundle.command, "pnpm")
 			assert.deepEqual(bundle.args.slice(0, 4), ["exec", "turbo", "run", "bundle"])
 			assert.equal(bundle.workers, undefined)
@@ -98,6 +100,7 @@ describe("local test runner contract", () => {
 			assert.equal(tests.command, "pnpm")
 			assert.deepEqual(tests.args.slice(0, 4), ["exec", "turbo", "run", "test"])
 			assert.equal(tests.workers, workers)
+			assert.ok(result.stdout.includes(`VITEST_MAX_WORKERS=${workers} and turbo concurrency`))
 			assert.equal(tests.args[tests.args.indexOf("--concurrency") + 1], tasks)
 			assert.deepEqual(tests.args.slice(-2), ["--force", "--filter=zoo-code"])
 			assert.ok(
@@ -136,6 +139,24 @@ describe("local test runner contract", () => {
 		})
 	}
 
+	it("keeps a Turbo option directly before the package separator", () => {
+		const result = runRunner(["--", "--concurrency=1", "--", "--reporter=dot"])
+		assert.equal(result.status, 0, result.stderr)
+		assert.equal(
+			result.calls[1].args.filter((arg) => arg === "--concurrency" || arg.startsWith("--concurrency=")).length,
+			1,
+		)
+		assert.deepEqual(result.calls[1].args.slice(-3), ["--concurrency=1", "--", "--reporter=dot"])
+	})
+
+	it("consumes a negative worker value and uses the default", () => {
+		const result = runRunner(["--vitest-workers", "-1"])
+		assert.equal(result.status, 0, result.stderr)
+		assert.equal(result.calls[1].workers, "4")
+		assert.ok(!result.calls[1].args.includes("-1"))
+		assert.match(result.stderr, /Invalid --vitest-workers value "-1". Using 4\./)
+	})
+
 	it("ignores package options after the separator when selecting Turbo defaults", () => {
 		const packageArgs = ["--", "--log-order=package", "--output-logs=package", "--concurrency=package"]
 		// The first separator normally comes from pnpm. Supply it explicitly before the package separator.
@@ -171,7 +192,9 @@ describe("local test runner contract", () => {
 		assert.equal(result.status, 0, result.stderr)
 		assert.equal(result.calls[1].workers, "4")
 		assert.match(result.stdout, /turbo concurrency 2(?:\r?\n|$)/)
-		assert.match(result.stderr, /Invalid --vitest-workers/)
+		assert.match(result.stdout, /VITEST_MAX_WORKERS=4/)
+		assert.match(result.stderr, /Invalid --vitest-workers value "invalid". Using 4\./)
+		assert.match(result.stderr, /Invalid --turbo-concurrency value "invalid". Using 2\./)
 	})
 
 	it("replaces an inherited worker limit only for tests", () => {
@@ -206,6 +229,9 @@ describe("local test runner contract", () => {
 	})
 
 	for (const [launcher, executable] of [
+		["C:/pnpm/pnpm.cjs", false],
+		["C:/pnpm/pnpm.EXE", true],
+		["C:/pnpm/pnpm", false],
 		[String.raw`C:\Program Files\pnpm\pnpm.cjs`, false],
 		[String.raw`C:\Program Files\pnpm\pnpm.js`, false],
 		[String.raw`C:\Program Files\pnpm\pnpm.exe`, true],
@@ -224,6 +250,7 @@ describe("local test runner contract", () => {
 
 	for (const launcher of [
 		null,
+		"C:/pnpm/notpnpm.exe",
 		String.raw`C:\pnpm\pnpm.cmd`,
 		String.raw`C:\node\npm-cli.js`,
 		String.raw`C:\pnpm\other.exe`,
@@ -232,7 +259,7 @@ describe("local test runner contract", () => {
 			const result = runRunner([], [], { platform: "win32", launcher })
 			assert.equal(result.status, 1)
 			assert.equal(result.calls.length, 0)
-			assert.match(result.stderr, /supported pnpm launcher/)
+			assert.match(result.stderr, /Cannot locate a supported pnpm launcher\. Run pnpm test:local\./)
 		})
 	}
 

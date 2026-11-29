@@ -187,6 +187,8 @@ jobs:
               uses: ./.github/actions/setup-node-pnpm
               with:
                   install-args: "--frozen-lockfile"
+            - name: Validate local test runner
+              run: pnpm test:local-runner
             - name: Restore Turbo cache
               id: turbo-cache
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

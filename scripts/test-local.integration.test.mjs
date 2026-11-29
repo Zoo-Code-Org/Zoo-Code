@@ -15,7 +15,15 @@ const command = scriptLauncher ? process.execPath : (launcher ?? "pnpm")
 const prefix = scriptLauncher ? [launcher] : []
 
 // Run the unmodified runner, installed Turbo, and installed Vitest. Fixture data never becomes source code.
-for (const { name, workers, args, concurrency, packageArgs } of [
+for (const { name, workers, args, concurrency, packageArgs, failure } of [
+	...["bundle", "test"].map((failure) => ({
+		name: `failed ${failure}`,
+		workers: 4,
+		args: [],
+		concurrency: "2",
+		packageArgs: [],
+		failure,
+	})),
 	{ name: "defaults", workers: 4, args: [], concurrency: "2", packageArgs: [] },
 	{
 		name: "equals Turbo overrides",
@@ -90,6 +98,7 @@ for (const { name, workers, args, concurrency, packageArgs } of [
 					vitest: path.join(root, "src/node_modules/vitest/vitest.mjs"),
 					output,
 					workers,
+					failure,
 				}),
 			)
 			const result = spawnSync(command, [...prefix, "run", "test:local", "--", ...args], {
@@ -105,6 +114,15 @@ for (const { name, workers, args, concurrency, packageArgs } of [
 				timeout: 60_000,
 			})
 			assert.ifError(result.error)
+			if (failure) {
+				assert.notEqual(result.status, null, result.stdout + result.stderr)
+				assert.notEqual(result.status, 0, result.stdout + result.stderr)
+				assert.match(result.stdout + result.stderr, new RegExp(`fixture ${failure} failure`))
+				if (failure === "bundle") assert.doesNotMatch(result.stdout, /worker receives limit|RUN.*vitest/i)
+				assert.equal(fs.existsSync(output), failure === "test")
+				assert.equal(fs.existsSync(path.join(probe, "package-args.json")), failure === "test")
+				return
+			}
 			assert.equal(result.status, 0, result.stdout + result.stderr)
 			assert.match(result.stdout, new RegExp(String.raw`turbo concurrency ${concurrency}(?:\r?\n|$)`))
 			assert.deepEqual(JSON.parse(fs.readFileSync(output, "utf8")), {
