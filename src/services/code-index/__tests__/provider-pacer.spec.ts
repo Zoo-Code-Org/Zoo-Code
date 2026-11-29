@@ -11,34 +11,28 @@ async function settle(promise: Promise<unknown>) {
 
 describe("makeRateLimitScope (CI-PP-01)", () => {
 	it.each([
-		["same configuration", ["openai", "https://api.test/v1", "key"], ["openai", "https://api.test/v1", "key"]],
-		["trailing slash", ["openai", "https://api.test/v1/", "key"], ["openai", "https://api.test/v1", "key"]],
-		["credentials in URL", ["openai", "https://u:p@api.test/v1", "key"], ["openai", "https://api.test/v1", "key"]],
-		["URL hash", ["openai", "https://api.test/v1#x", "key"], ["openai", "https://api.test/v1", "key"]],
+		["same configuration", ["openai", "https://api.test/v1"], ["openai", "https://api.test/v1"]],
+		["trailing slash", ["openai", "https://api.test/v1/"], ["openai", "https://api.test/v1"]],
+		["credentials in URL", ["openai", "https://u:p@api.test/v1"], ["openai", "https://api.test/v1"]],
+		["URL hash", ["openai", "https://api.test/v1#x"], ["openai", "https://api.test/v1"]],
 	])("gives equal scopes for %s", (_label, first, second) => {
-		const [provider, url, key] = first
-		const [provider2, url2, key2] = second
-		expect(makeRateLimitScope(provider, url, key)).toBe(makeRateLimitScope(provider2, url2, key2))
+		expect(makeRateLimitScope(first[0], first[1])).toBe(makeRateLimitScope(second[0], second[1]))
 	})
 
 	it.each([
-		["API key", ["openai", "https://api.test", "a"], ["openai", "https://api.test", "b"]],
-		["endpoint", ["openai", "https://a.test", "k"], ["openai", "https://b.test", "k"]],
-		["provider", ["openai", "https://a.test", "k"], ["mistral", "https://a.test", "k"]],
+		["endpoint", ["openai", "https://a.test"], ["openai", "https://b.test"]],
+		["provider", ["openai", "https://a.test"], ["mistral", "https://a.test"]],
 	])("gives unequal scopes for a different %s", (_label, first, second) => {
-		expect(makeRateLimitScope(first[0], first[1], first[2])).not.toBe(
-			makeRateLimitScope(second[0], second[1], second[2]),
-		)
+		expect(makeRateLimitScope(first[0], first[1])).not.toBe(makeRateLimitScope(second[0], second[1]))
 	})
 
 	it("rejects an invalid base URL", () => {
-		expect(() => makeRateLimitScope("openai", "not a URL", "key")).toThrow(TypeError)
+		expect(() => makeRateLimitScope("openai", "not a URL")).toThrow(TypeError)
 	})
 
-	it("distinguishes extra inputs and never embeds the key", () => {
-		const scope = makeRateLimitScope("bedrock", undefined, undefined, "us-east-1|default")
-		expect(scope).not.toBe(makeRateLimitScope("bedrock", undefined, undefined, "us-west-2|default"))
-		expect(makeRateLimitScope("openai", "https://api.test", "secret-key")).not.toContain("secret-key")
+	it("distinguishes extra inputs", () => {
+		const scope = makeRateLimitScope("bedrock", undefined, "us-east-1|default")
+		expect(scope).not.toBe(makeRateLimitScope("bedrock", undefined, "us-west-2|default"))
 		expect(scope.startsWith("bedrock:")).toBe(true)
 	})
 })

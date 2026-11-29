@@ -86,7 +86,7 @@ export class OpenRouterEmbedder implements IEmbedder {
 		}
 
 		this.defaultModelId = modelId || getDefaultModelId("openrouter")
-		this.rateLimitScope = makeRateLimitScope("openrouter", this.baseUrl, apiKey)
+		this.rateLimitScope = makeRateLimitScope("openrouter", this.baseUrl)
 		this.maxItemTokens = maxItemTokens || MAX_ITEM_TOKENS
 	}
 

@@ -59,7 +59,7 @@ export class BedrockEmbedder implements IEmbedder {
 		})
 
 		this.defaultModelId = modelId || getDefaultModelId("bedrock")
-		this.rateLimitScope = makeRateLimitScope("bedrock", undefined, undefined, `${region}|${profile ?? ""}`)
+		this.rateLimitScope = makeRateLimitScope("bedrock", undefined, `${region}|${profile ?? ""}`)
 	}
 
 	/**

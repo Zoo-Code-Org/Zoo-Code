@@ -1,4 +1,3 @@
-import { pbkdf2Sync, randomBytes } from "crypto"
 import type { Disposable, Event } from "vscode"
 import { PACER_MAX_BACKOFF_MS } from "./constants"
 import { classifyIndexingError, EmbeddingError } from "./shared/indexing-errors"
@@ -24,10 +23,7 @@ function serviceLabel(scope: string): string {
 	return /^[a-z][a-z0-9-]{0,63}$/i.test(prefix) ? prefix : "provider"
 }
 
-// A salted one-way key so the map never retains a raw API key. One PBKDF2 round: this is a lookup
-// key, not password storage, and a costly KDF blocked the extension host ~64 ms per embedder.
 const scopeIds = new Map<string, number>()
-const scopeSalt = randomBytes(16)
 
 function notify(listeners: Iterable<() => void>): void {
 	for (const listener of listeners) {
@@ -39,7 +35,9 @@ function notify(listeners: Iterable<() => void>): void {
 	}
 }
 
-export function makeRateLimitScope(provider: string, baseUrl?: string, apiKey?: string, extra?: string): string {
+// No API key in the scope: the registry is per workspace with one embedder config, so keys on one
+// endpoint share a scope. A new key may inherit a running pause, which errs toward waiting.
+export function makeRateLimitScope(provider: string, baseUrl?: string, extra?: string): string {
 	let normalizedUrl = ""
 	if (baseUrl) {
 		const parsedUrl = new URL(baseUrl)
@@ -48,8 +46,7 @@ export function makeRateLimitScope(provider: string, baseUrl?: string, apiKey?: 
 		parsedUrl.hash = ""
 		normalizedUrl = parsedUrl.toString().replace(/\/+$/, "")
 	}
-	const secret = apiKey ? pbkdf2Sync(apiKey, scopeSalt, 1, 32, "sha256").toString("base64") : ""
-	const key = JSON.stringify([provider, normalizedUrl, secret, extra ?? ""])
+	const key = JSON.stringify([provider, normalizedUrl, extra ?? ""])
 	let id = scopeIds.get(key)
 	if (id === undefined) {
 		id = scopeIds.size + 1
