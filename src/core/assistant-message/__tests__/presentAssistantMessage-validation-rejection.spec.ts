@@ -168,7 +168,9 @@ describe("presentAssistantMessage - a rejected write_to_file releases its stream
 		// but this branch.
 		mockValidate.mockReturnValue(undefined)
 		mockTask.toolRepetitionDetector.check = vi.fn().mockReturnValue({
-			allowExecution: false,
+			// The presenter branches on the detector result's `action`; without it neither
+			// block-refusal branch is reached.
+			action: "hard_block",
 			askUser: { messageKey: "mistake_limit_reached", messageDetail: "repeated" },
 		})
 		mockTask.assistantMessageContent = writeBlock()
