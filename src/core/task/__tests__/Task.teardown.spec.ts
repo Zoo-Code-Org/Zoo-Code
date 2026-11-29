@@ -293,15 +293,23 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 	let mockApiConfig: ProviderSettings
 	let mockOutputChannel: vscode.OutputChannel
 	let mockExtensionContext: vscode.ExtensionContext
+	// Storage root for the test that is currently running. The mocked uuid makes every Task land in the
+	// same tasks directory, so a fixed root would let one test read back files an earlier test left
+	// behind; a fresh temporary root per test removes that coupling, and afterEach deletes it.
+	let teardownTempDir: string
+	let teardownStorageRoot: string
 
 	beforeEach(async () => {
+		teardownTempDir = fsReal.mkdtempSync(path.join(os.tmpdir(), "roo-task-teardown-"))
+		teardownStorageRoot = path.join(teardownTempDir, "test-storage")
+
 		if (!TelemetryService.hasInstance()) {
 			TelemetryService.createInstance([])
 		}
 
 		// Setup mock extension context
 		const storageUri = {
-			fsPath: path.join(os.tmpdir(), "test-storage"),
+			fsPath: teardownStorageRoot,
 		}
 
 		mockExtensionContext = {
@@ -420,6 +428,9 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 		// Reading the registry back is the assertion that the disposal actually happened: the set is
 		// package-private, but getAllInstances() is the public view of it.
 		expect(ClineProvider.getAllInstances().includes(mockProvider)).toBe(false)
+		// The temporary root goes with it: leaving it behind would hand the next test the files this one
+		// persisted, which is the coupling the fresh root above removes.
+		fsReal.rmSync(teardownTempDir, { force: true, maxRetries: 3, recursive: true })
 	})
 
 	describe("early-return and teardown cleanup", () => {
@@ -440,7 +451,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// one retry before the task stops serving, so a task torn down after a partially
 			// successful save does not leave its history entry behind the messages that are
 			// already on disk.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			// The retry is held open by a gate. Ungated it settles the moment it starts, so the
 			// call-count assertions below would pass whether or not dispose() awaited it. Holding
@@ -506,7 +517,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// Tasks saved before the api config was recorded have apiConfigName undefined. Their
 			// initialization has completed, so the dispose-time repair must still run: gating it on
 			// the value rather than on the settled promise drops the retry for every such task.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const historySpy = vi
 				.spyOn(mockProvider, "updateTaskHistory")
@@ -540,7 +551,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// two history calls optional-chain to nothing, persistTaskMetadata() returns true and
 			// CLEARS pendingTaskMetadataRepair: the history entry then stays behind the messages that
 			// are already on disk and disposeOnce() has nothing left to retry on.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const historySpy = vi.spyOn(mockProvider, "updateTaskHistory").mockResolvedValue([])
 			const task = new Task({
@@ -574,7 +585,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// lands, the flag disposeOnce() keys off is cleared rather than left alone, and the stage
 			// reports success for itself - deliberately separate from the message write's own result,
 			// which saveClineMessages() reports on its own.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const historySpy = vi.spyOn(mockProvider, "updateTaskHistory").mockResolvedValue([])
 			const task = new Task({
@@ -603,7 +614,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// below false, and direct dispose() callers rely on the abort flag being set
 			// synchronously. A task-history write that never settles turns any of those three
 			// regressions into an observable hang.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			let releaseHistory: (() => void) | undefined
 			const historyGate = new Promise<void>((resolve) => {
@@ -661,7 +672,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// streamed and nobody approved - before deleting the file, so a failed delete leaves
 			// unapproved bytes on disk. A cancelled stream never reached approval, so disposal has to
 			// take the discard path, which empties the buffer first.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const task = new Task({
 				provider: mockProvider,
@@ -687,7 +698,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 		it("still reverts a cancelled modify preview, whose restore is the content already on disk", async () => {
 			// The pair of the test above: a modify has prior content, and disposal keeps reverting it
 			// so the editor shows what was on disk before the stream started.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const task = new Task({
 				provider: mockProvider,
@@ -715,7 +726,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// and revertChanges()'s create branch SAVES the dirty buffer - the partial model output -
 			// before deleting the file, so a failed delete left unapproved bytes on disk. The abort
 			// path now shares disposal's release, so this pins it to the discard.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const task = new Task({
 				provider: mockProvider,
@@ -770,7 +781,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 		it("reverts a modify preview from the stream abort path, whose restore is the content on disk", async () => {
 			// The pair of the test above: a modify has prior content, so the shared release keeps
 			// reverting it and shows what was on disk before the stream started.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const task = new Task({
 				provider: mockProvider,
@@ -825,7 +836,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// is the chosen shape - propagating it would make dispose() itself begin rejecting on the path whose
 			// own comment says abort must always succeed - so the proof is that the abort still completes AND the
 			// user is told the rollback did not happen.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000009")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000009")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const task = new Task({
 				provider: mockProvider,
@@ -1102,7 +1113,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// The interleaving the single-owner promise exists for: the abort teardown released the
 			// view, then disposal runs while isEditing is still true (the mocked release does not reset
 			// the provider) and must await that release instead of starting a second one.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const task = new Task({
 				provider: mockProvider,
@@ -1130,7 +1141,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// persistTaskMetadata() awaits taskApiConfigReady. For a task whose async api-config
 			// initialization never settles, an unconditional dispose-time retry would hang the
 			// teardown, so the retry is skipped until that promise settles.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const task = new Task({
 				provider: mockProvider,
@@ -1159,7 +1170,7 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			// setTaskApiConfigName), the retry cannot block teardown - so skipping it because the
 			// promise has not settled leaves the history entry stale for a task that was perfectly
 			// able to repair it.
-			const taskDir = path.join(os.tmpdir(), "test-storage", "tasks", "00000000-0000-7000-8000-000000000000")
+			const taskDir = path.join(teardownStorageRoot, "tasks", "00000000-0000-7000-8000-000000000000")
 			fsReal.mkdirSync(taskDir, { recursive: true })
 			const historySpy = vi.spyOn(mockProvider, "updateTaskHistory").mockResolvedValue([])
 			const task = new Task({
