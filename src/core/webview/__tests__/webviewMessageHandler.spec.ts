@@ -4368,4 +4368,31 @@ describe("webviewMessageHandler - updateCustomMode", () => {
 		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 		expect(mockClineProvider.postStateToWebview).not.toHaveBeenCalled()
 	})
+
+	it("refreshes the mode list while the failed-selection notice is still open", async () => {
+		// VS Code resolves showErrorMessage only once the user dismisses the notification, so awaiting it held
+		// the refresh hostage: the mode file was saved, the notice sat on screen, and the webview kept offering
+		// the previous mode list until somebody clicked it away.
+		vi.mocked(mockClineProvider.setValue).mockImplementation(async (key: string) => {
+			if (key === "mode") {
+				throw new Error("selection write down")
+			}
+		})
+		let dismissNotice: (() => void) | undefined
+		vi.mocked(vscode.window.showErrorMessage).mockReturnValue(
+			new Promise<undefined>((resolve) => {
+				dismissNotice = () => resolve(undefined)
+			}),
+		)
+
+		const handling = webviewMessageHandler(mockClineProvider, { type: "updateCustomMode", modeConfig })
+
+		// The notice is deliberately still pending: the refresh must not depend on the dismissal.
+		await vi.waitFor(() => expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1))
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("could not be selected"))
+
+		// Close the notice so the handler settles before the test ends.
+		dismissNotice?.()
+		await handling
+	})
 })

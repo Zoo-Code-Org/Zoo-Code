@@ -2877,7 +2877,12 @@ export const webviewMessageHandler = async (
 						// actually stored.
 						const errorMessage = error instanceof Error ? error.message : String(error)
 						provider.log(`[updateCustomMode] mode ${modeSlug} saved but not selected: ${errorMessage}`)
-						await vscode.window.showErrorMessage(
+						// Fire the notice and keep going. The call returns a Thenable that resolves to
+						// undefined once the user dismisses it (vscode 1.100 types it as a Thenable, which
+						// carries no catch), so awaiting it held the refresh hostage: the mode file was
+						// already on disk while the webview kept offering the previous mode list until
+						// somebody clicked the notice away.
+						void vscode.window.showErrorMessage(
 							`Custom mode saved, but it could not be selected: ${errorMessage}`,
 						)
 						try {
