@@ -4954,6 +4954,107 @@ describe("ClineProvider", () => {
 			)
 			await provider.dispose()
 		})
+		// Findings 4730249597 (Major, ClineProvider.ts:1434, 2026-11-29T05:56:15Z) and 4730249637
+		// (Minor, ClineProvider.ts:6333, 2026-11-29T05:56:16Z). Both rows are deliberately red at this
+		// commit: they encode the two requirements before the fix, and the fix follows in the next
+		// commit. The suite is known to carry these two failing rows in between.
+		it("keeps a settings overlay the pin left behind from being restored under the new pin", async () => {
+			// Finding 4730249597: the view starts the load naming profile A and holding A settings overlay;
+			// only the pin moves while the profile lookup is in flight.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+			// The shared store carries settings of its own, so the settings this view ends up serving can be
+			// told apart from the overlay and from the settings the lookup resolves for profile A.
+			await provider.contextProxy.setProviderSettings({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "shared-key",
+				openRouterModelId: "shared-model",
+			})
+			await provider.saveViewState("currentApiConfigName", "cfg-a")
+			const overlayOfA = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "overlay-key",
+				openRouterModelId: "model-a",
+			}
+			await provider.saveViewState("apiConfiguration", overlayOfA)
+			const load = provider["setViewStateId"]("stable-sidebar-view")
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+			// Only the pin is saved during the lookup window. The overlay is not written at all: both sides
+			// of the merge window hold the same overlay object.
+			await provider.saveViewState("currentApiConfigName", "cfg-b")
+			resolveProfile({ name: "cfg-a", apiProvider: providerIdentifiers.openrouter, openRouterModelId: "model-x" })
+			await load
+			// The lookup result for the superseded profile is already dropped by the stale-overlay guard, so
+			// the only thing that could still put settings under the new pin is this reapply, and it may not
+			// fire on a pin write alone: an overlay this view never touched during the window belongs to the
+			// profile the pin left behind. Naming B while serving A settings would let a new task run A model
+			// and A credentials under B name.
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("cfg-b")
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			expect((await provider.getState()).currentApiConfigName).toBe("cfg-b")
+			expect((await provider.getState()).apiConfiguration?.openRouterModelId).toBe("shared-model")
+			await provider.dispose()
+		})
+
+		it("keeps a durable profile pin from being cancelled by an overlay clear during the load", async () => {
+			// Finding 4730249637: hydration starts with a durable pin A, a shared selection B and an empty
+			// local buffer; the only write during the lookup window is a clear of the settings overlay.
+			const writer = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await writer["setViewStateId"]("shared-profile-view")
+			await writer.saveViewState("currentApiConfigName", "cfg-a")
+			// The writer releases the id; the entry it pinned stays in storage for the next view to adopt.
+			await writer.dispose()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+			// The shared store selects another profile: lose the durable pin and this is the name the view
+			// is served with, alongside settings of its own.
+			await provider.contextProxy.setValues({
+				currentApiConfigName: "cfg-b",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "shared-key",
+				openRouterModelId: "shared-model",
+			})
+			// The buffer never held the pin and never held the overlay: the pin lives in the durable entry,
+			// and the overlay clear below removes a field that reads absent on both sides of the window.
+			provider["viewLocalState"] = {}
+			await provider.contextProxy.setValue(
+				"viewStates",
+				mockContext.globalState.get<RooCodeSettings["viewStates"]>("viewStates"),
+			)
+			const load = provider["setViewStateId"]("shared-profile-view")
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+			// An overlay clear, and nothing else, completes during the lookup.
+			await provider.saveViewState("apiConfiguration", undefined)
+			resolveProfile({ name: "cfg-a", apiProvider: providerIdentifiers.openrouter, openRouterModelId: "model-x" })
+			await load
+			// The clear concerns the settings only: the profile this view is served has to stay the one its
+			// durable entry names, and the entry itself is untouched. The clear still stands - no overlay is
+			// installed over it - so the settings served are the shared ones.
+			expect((await provider.getState()).currentApiConfigName).toBe("cfg-a")
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("cfg-a")
+			expect(provider["getPersistedViewStates"]()["shared-profile-view"]?.currentApiConfigName).toBe("cfg-a")
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			expect((await provider.getState()).apiConfiguration?.openRouterModelId).toBe("shared-model")
+			await provider.dispose()
+		})
 
 		it("does not let a reset finish inside a paused profile lookup restore a stale mode", async () => {
 			// A view that pinned a mode and a profile in its durable entry: the pin is what the next view
