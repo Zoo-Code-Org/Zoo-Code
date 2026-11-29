@@ -1,0 +1,89 @@
+name: Coding task evaluations
+
+# First stage of #2085. Candidate results only. No baseline promotion or publishing.
+# Trust boundaries: docs/architecture/tla/EvalWorkflow.tla.
+on:
+    workflow_dispatch:
+    # Temporary live validation before merge. Remove this trigger before merging.
+    push:
+        branches: [issue/2085]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: agent-evals
+    cancel-in-progress: false
+
+jobs:
+    evaluate:
+        # Remove the branch exception after the approved validation run.
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/issue/2085')
+        runs-on: ubuntu-24.04
+        timeout-minutes: 120
+        environment: final-vscode-review-smoke
+        steps:
+            - name: Checkout exact approved revision
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+
+            - name: Setup Node.js and pnpm
+              uses: ./.github/actions/setup-node-pnpm
+              with:
+                  install-args: "--frozen-lockfile"
+
+            - name: Install display dependencies
+              timeout-minutes: 5
+              run: sudo apt-get update && sudo apt-get install -y xvfb libasound2t64
+
+            - name: Prepare trust policy
+              env:
+                  CANDIDATE_SHA: ${{ github.sha }}
+                  TRUST_FILE: ${{ runner.temp }}/agent-evals-trust.json
+              run: |
+                  set -euo pipefail
+                  docker info > /dev/null
+                  node --import tsx --input-type=module -e '
+                    import { safeWriteJson } from "./src/utils/safeWriteJson.ts";
+                    const sha = process.env.CANDIDATE_SHA;
+                    if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("Invalid candidate SHA");
+                    await safeWriteJson(process.env.TRUST_FILE, { version: 1, approvedCommits: [sha] });
+                  '
+
+            # The side builds its own isolated worktree. Do not build a second copy here.
+            - name: Evaluate candidate
+              id: candidate
+              timeout-minutes: 105
+              env:
+                  SOLHEIM_API_KEY: ${{ secrets.FINAL_SMOKE_OPENAI_API_KEY }}
+                  CODING_EVALS_SIDE: candidate
+                  CANDIDATE_SHA: ${{ github.sha }}
+                  TRUST_FILE: ${{ runner.temp }}/agent-evals-trust.json
+                  EVAL_OUT: ${{ runner.temp }}/agent-evals
+              run: |
+                  set -euo pipefail
+                  test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+                  test -z "$(git status --porcelain --untracked-files=all)"
+                  xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
+                    pnpm coding-evals:side --reps 3 --trust-file "$TRUST_FILE" --out "$EVAL_OUT"
+
+            - name: Write candidate summary
+              if: ${{ !cancelled() && (steps.candidate.outcome == 'success' || steps.candidate.outcome == 'failure') }}
+              env:
+                  CANDIDATE_SHA: ${{ github.sha }}
+                  EVAL_OUT: ${{ runner.temp }}/agent-evals
+              run: bash scripts/agent-evals-summary.sh
+
+            - name: Upload candidate results and traces
+              if: ${{ !cancelled() && (steps.candidate.outcome == 'success' || steps.candidate.outcome == 'failure') }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: agent-evals-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      ${{ runner.temp }}/agent-evals/side-results.json
+                      ${{ runner.temp }}/agent-evals/candidate-report.md
+                      ${{ runner.temp }}/agent-evals/artifacts
+                  if-no-files-found: error
+                  retention-days: 90

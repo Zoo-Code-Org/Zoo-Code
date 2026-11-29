@@ -126,6 +126,8 @@ jobs:
               run: pnpm solheim-smoke:check-types
             - name: Test agent evals units
               run: pnpm test:agent-evals:unit
+            - name: Validate coding evaluation workflow
+              run: node --test scripts/agent-evals-workflow.test.mjs
             - name: Check agent evals types
               run: pnpm agent-evals:check-types
             - name: Model-check task lifecycle protocols
