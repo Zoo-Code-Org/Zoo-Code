@@ -37,8 +37,8 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 	private readonly isFullUrl: boolean
 	private readonly maxItemTokens: number
 	readonly rateLimitScope: string
-	// Batches done before a 429, keyed by content so a paced rerun skips them. After a stopped wait
-	// they stay until the next success or non-429 failure on this embedder clears the map.
+	// Batches done before a 429, keyed by content so a paced rerun skips them. After a call that ends
+	// on a 429 or a stopped wait, they stay until the next success or non-429 failure clears the map.
 	private readonly completedEmbeddings = new Map<string, Required<EmbeddingResponse>>()
 
 	/**

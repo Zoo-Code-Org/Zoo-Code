@@ -37,6 +37,7 @@ function notify(listeners: Iterable<() => void>): void {
 
 // No API key in the scope: the registry is per workspace with one embedder config, so keys on one
 // endpoint share a scope. A new key may inherit a running pause, which errs toward waiting.
+// The query is dropped because it can carry a key; Azure api-version variants then share a scope.
 export function makeRateLimitScope(provider: string, baseUrl?: string, extra?: string): string {
 	let normalizedUrl = ""
 	if (baseUrl) {
@@ -44,6 +45,7 @@ export function makeRateLimitScope(provider: string, baseUrl?: string, extra?: s
 		parsedUrl.username = ""
 		parsedUrl.password = ""
 		parsedUrl.hash = ""
+		parsedUrl.search = ""
 		normalizedUrl = parsedUrl.toString().replace(/\/+$/, "")
 	}
 	const key = JSON.stringify([provider, normalizedUrl, extra ?? ""])
