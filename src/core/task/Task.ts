@@ -798,6 +798,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const savedMcpToolNames = attachedMcpToolNamesSchema.parse(historyItem?.attachedMcpToolNames)
 		this.mcpToolSelection = new McpToolSelection(
 			savedMcpToolNames,
+			() => this.persistMcpToolSelection(),
 			undefined,
 			historyItem?.mcpToolSelectionEpoch,
 			historyItem?.mcpToolSelectionMessageIndex,
@@ -3134,7 +3135,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			limits,
 			this.metadata.task ?? "",
 			this.apiConversationHistory,
-			() => this.persistMcpToolSelection(),
 		)
 	}
 
@@ -3146,7 +3146,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			undefined,
 			state?.["mcp.dynamicLoad.searchK"],
 		)
-		return this.mcpToolSelection.load(query, searchK, () => this.persistMcpToolSelection())
+		return this.mcpToolSelection.load(query, searchK)
 	}
 
 	private async persistMcpToolSelection(): Promise<void> {
