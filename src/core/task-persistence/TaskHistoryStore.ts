@@ -1011,7 +1011,22 @@ export class TaskHistoryStore {
 							liveIds.add(taskId)
 						}
 					} catch {
-						// No lock file — file is genuinely absent
+						// No lock to find. A publish can land in this window too, not only before the
+						// stat: the writer publishes before it releases the lock, so the record can be
+						// back on disk by the time the probe asks, and nothing is left to tell the two
+						// apart. Ask the file once more before evicting, the way this pass asked it the
+						// first time; a re-read after the probe cannot miss a publish that already landed.
+						try {
+							await fs.stat(await this.getTaskFilePath(taskId))
+							liveIds.add(taskId)
+						} catch (recheckError: unknown) {
+							if (getErrorCode(recheckError) !== "ENOENT") {
+								// Unreadable says nothing about absence, so it keeps the record live just as
+								// an unreadable file does earlier in this pass.
+								liveIds.add(taskId)
+								console.warn("[TaskHistoryStore] Failed to recheck an absent task file:", recheckError)
+							}
+						}
 					}
 				}
 			}

@@ -1390,6 +1390,47 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 			// reached after the bounded hops, found no lock there, and evicted the task.
 			expect(storeInternals(store).cache.has("cycle-live")).toBe(false)
 		})
+
+		it("keeps the cached record when the peer publishes between the file stat and the lock probe", async () => {
+			// A writer publishes before it releases its lock, so a publish that lands after the
+			// stat and while the probe is still computing the key leaves no lock behind: the empty
+			// probe answers the way a deleted task does, and the record was evicted although the
+			// file the peer published is on disk (CodeRabbit 4732135490).
+			const store = createStore()
+			await store.initialize()
+			await store.upsert(makeHistoryItem({ id: "published-after-probe", ts: 1000 }))
+			const taskPath = historyFilePath(storagePath, "published-after-probe")
+			const lockPath = (await canonicalKey(taskPath)) + ".lock"
+			const publishedItem = makeHistoryItem({ id: "published-after-probe", ts: 2000 })
+			let probeReached = false
+			const statSpy = vi.spyOn(fs, "stat").mockImplementation(async (target) => {
+				const filePath = String(target)
+				if (filePath === lockPath) {
+					// The publish lands mid-probe, so the lock the writer held is already
+					// released by the time the probe asks for it.
+					probeReached = true
+					await actualFs.writeFile(taskPath, JSON.stringify(publishedItem))
+					throw Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" })
+				}
+				if (filePath === taskPath && !probeReached) {
+					// The rename window: the peer has not published yet.
+					throw Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" })
+				}
+				return actualFs.stat(filePath)
+			})
+			try {
+				await actualFs.rm(taskPath)
+				await store.reconcile()
+				// Assert inside the try: mockRestore clears the flag set by the mock itself.
+				expect(probeReached).toBe(true)
+				expect(storeInternals(store).cache.has("published-after-probe")).toBe(true)
+			} finally {
+				statSpy.mockRestore()
+			}
+
+			// Evicting would have been wrong: the published record is on disk.
+			await expect(fs.access(taskPath)).resolves.toBeUndefined()
+		})
 	})
 
 	describe("deleteMany()", () => {
