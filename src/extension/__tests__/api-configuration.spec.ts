@@ -47,6 +47,80 @@ describe("API - configuration", () => {
 		expect(postStateToWebview).toHaveBeenCalledOnce()
 	})
 
+	it("applies an explicit mode through the provider so the view override agrees", async () => {
+		// Two layers, as in the provider: the shared values the ContextProxy holds, and
+		// this view's own override that getValues() merges on top of them.
+		const shared: Record<string, unknown> = { mode: "architect" }
+		const viewOverride: Record<string, unknown> = { mode: "architect" }
+		const setValues = vi.fn((values: RooCodeSettings) => {
+			Object.assign(shared, values)
+			return Promise.resolve()
+		})
+		const setValue = vi.fn((key: string, value: unknown) => {
+			shared[key] = value
+			viewOverride[key] = value
+			return Promise.resolve()
+		})
+		const saveConfig = vi.fn().mockResolvedValue("default-id")
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			providerSettingsManager: { saveConfig },
+			postStateToWebview,
+			setValue,
+			// getValues merges the view override over the shared values, as ClineProvider does.
+			getValues: () => ({ ...shared, ...viewOverride }),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({ mode: "code" })
+
+		// Writing the mode straight to the ContextProxy leaves the override saying
+		// "architect", and getConfiguration() reads the merged view.
+		expect(setValue).toHaveBeenCalledWith("mode", "code")
+		expect(api.getConfiguration().mode).toBe("code")
+	})
+
+	it("leaves the view's own mode alone when the caller does not name one", async () => {
+		// Two layers, as in the provider: the shared values the ContextProxy holds, and
+		// this view's own override that getValues() merges on top of them.
+		const shared: Record<string, unknown> = { mode: "architect" }
+		const viewOverride: Record<string, unknown> = { mode: "architect" }
+		const setValues = vi.fn((values: RooCodeSettings) => {
+			Object.assign(shared, values)
+			return Promise.resolve()
+		})
+		const setValue = vi.fn((key: string, value: unknown) => {
+			shared[key] = value
+			viewOverride[key] = value
+			return Promise.resolve()
+		})
+		const saveConfig = vi.fn().mockResolvedValue("default-id")
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			providerSettingsManager: { saveConfig },
+			postStateToWebview,
+			setValue,
+			// getValues merges the view override over the shared values, as ClineProvider does.
+			getValues: () => ({ ...shared, ...viewOverride }),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({ soundEnabled: true })
+
+		expect(setValue).not.toHaveBeenCalled()
+		expect(api.getConfiguration().mode).toBe("architect")
+	})
+
 	it("does not persist mode mappings when none are supplied", async () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		const saveConfig = vi.fn().mockResolvedValue("default-id")

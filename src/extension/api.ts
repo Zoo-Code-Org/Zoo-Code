@@ -685,6 +685,14 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 				),
 			)
 		}
+		// A mode written straight through the ContextProxy stays invisible to this view while
+		// the view carries its own mode overlay: getValues() merges the overlay over the
+		// shared values, so getConfiguration() would keep reporting the overlay's mode. An
+		// explicit mode therefore goes through the provider, which writes both layers; a
+		// caller that omits mode leaves the view's own choice untouched.
+		if (values.mode !== undefined) {
+			await this.sidebarProvider.setValue("mode", values.mode)
+		}
 		await this.sidebarProvider.postStateToWebview()
 	}
 
