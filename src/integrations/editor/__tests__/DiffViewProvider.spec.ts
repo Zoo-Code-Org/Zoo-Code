@@ -2370,6 +2370,75 @@ describe("DiffViewProvider", () => {
 			vi.mocked(safeWriteText).mockResolvedValue(undefined)
 		})
 
+		it("leaves the buffer dirty when a keystroke lands while the revert activation is pending", async () => {
+			// The caller checks that the buffer still matches the bytes the guard published before the
+			// activation the workbench revert needs, and showTextDocument yields. A keystroke typed during
+			// that activation is text no guard ever published, and the revert command discards whatever the
+			// buffer holds, so the helper has to ask the buffer again once the activation has returned. The
+			// publish itself still wrote what the guard captured, so the save flow completes.
+			const getText = vi.fn().mockReturnValue("new content")
+			const dirtyEditor = {
+				document: {
+					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+					getText,
+					lineCount: 0,
+					encoding: "utf8",
+					isDirty: true,
+					save: vi.fn().mockResolvedValue(undefined),
+				},
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			const order: string[] = []
+			let markEntered: () => void = () => {}
+			const entered = new Promise<void>((resolve) => {
+				markEntered = resolve
+			})
+			let release: () => void = () => {}
+			const activationGate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			// Only the activation of the document under test waits, so the trace below cannot borrow some
+			// other showTextDocument call from the same save: any later activation resolves on the spot.
+			// The mock signature picks the Uri overload, so the parameter is typed for both overloads here.
+			vi.mocked(vscode.window.showTextDocument).mockImplementation(
+				async (target: vscode.TextDocument | vscode.Uri) => {
+					if (target === dirtyEditor.document) {
+						order.push("show")
+						markEntered()
+						await activationGate
+					}
+					return mockTextEditor(`${mockCwd}/test.ts`)
+				},
+			)
+			diffViewProvider["activeDiffEditor"] = dirtyEditor
+			revertClearsDirty(dirtyEditor.document, () => order.push("revert"))
+
+			const saving = diffViewProvider.saveChanges(false).then(
+				() => "resolved" as const,
+				(error: unknown) => error,
+			)
+
+			await entered
+
+			// The keystroke lands while the document is being activated: after the capture of the buffer the
+			// guard published, and before the revert command could run.
+			getText.mockReturnValue("new content typed while the document was activating")
+			order.push("type")
+			release()
+
+			const outcome = await saving
+			expect(outcome).toBe("resolved")
+			// The activation really was in flight when the keystroke landed, and the forced revert never ran,
+			// so the keystroke is still in the editor instead of being discarded from disk.
+			expect(order).toEqual(["show", "type"])
+			expect(dirtyEditor.document.isDirty).toBe(true)
+			expect(vi.mocked(vscode.commands.executeCommand)).not.toHaveBeenCalledWith("workbench.action.files.revert")
+			// The bytes the guard captured are what reached the file, so nothing was published twice.
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"))
+		})
+
 		it("activates the document before the revert so the command is scoped to it, then restores the focus", async () => {
 			// workbench.action.files.revert takes no resource argument: with the Open
 			// Editors view focused it force-reverts every selected editor, otherwise the

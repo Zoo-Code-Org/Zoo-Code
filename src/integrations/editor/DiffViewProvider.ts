@@ -460,12 +460,23 @@ export class DiffViewProvider {
 	 * force-reverts every selected editor, otherwise the active editor. Activate
 	 * the target first so only this document is reverted, then give the user
 	 * their focus back.
+	 * The buffer is asked again once that activation has returned: text typed while the
+	 * document was being activated was published by no guard, so it stays in the editor and
+	 * the caller is told the discard did not complete.
 	 */
 	private async revertDocument(document: vscode.TextDocument): Promise<boolean> {
 		const previous = vscode.window.activeTextEditor
+		// The command below discards whatever the buffer holds, so the buffer is asked again once
+		// it is the active editor. The caller's check that the buffer still matches the published
+		// bytes was made before this activation, and showTextDocument yields: a keystroke typed in
+		// that gap is text no guard ever published, and a buffer that moved on stays dirty with its
+		// text intact, which every close helper skips.
+		const contentBeforeActivation = document.getText()
 		try {
 			await vscode.window.showTextDocument(document, { preserveFocus: false, preview: false })
-			await vscode.commands.executeCommand("workbench.action.files.revert")
+			if (document.getText() === contentBeforeActivation) {
+				await vscode.commands.executeCommand("workbench.action.files.revert")
+			}
 		} catch {
 			// best-effort: a document that cannot be reverted stays dirty
 		}
