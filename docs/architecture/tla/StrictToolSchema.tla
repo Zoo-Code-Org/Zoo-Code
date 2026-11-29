@@ -1,6 +1,8 @@
 ---- MODULE StrictToolSchema ----
 \* Models the strict tool schema path of issue #547 (DeepSeek tool calling).
-\* Source: a tool schema declared by the repo or an MCP server. Properties
+\* Source: a tool schema declared by the repo - an MCP server schema is
+\* NOT modeled: convertToolsForOpenAI disables strict mode for MCP tools
+\* and bypasses both transforms (4732167523). Properties
 \* are required or optional, a property can hold a forbidden keyword, a type
 \* can already hold "null", and a property can hold an enum. The model uses
 \* one property q; the forced rule "required = every key" is true by
@@ -52,17 +54,16 @@
 \*   relocation composition, 4728045848 and 4728045852 unevaluated*
 \*   interplay - all unit regressions).
 \* R17 (CodeRabbit on 2de20769d): 0 added, 14 gap, all unit regressions:
-\*   pointer-map family (4729339481 fragment decode before split,
-\*   4729339486 per-resource moves, 4729339490 verbatim unmatched,
-\*   4729339494 $anchor repair, 4729339443 decoded wrap matching,
-\*   4729339448 root $defs rewrite), unevaluated* family (4728409058
-\*   literal-keyword detectors, 4729339483 unevaluated* counting), wrap
-\*   route (4729339446 unchecked-$ref outer wrap), execution layer
-\*   (4729342947 null-sentinel scoping), oracle strengthenings
-\*   (4729339450, 4729339453, 4729339459, 4729339463, 4729339434).
-\*   Hygiene: sabotage replacements moved to StrictToolSchemaMC.tla
-\*   (4729339427), DeepSeek header path corrected (4729339421), module
-\*   kept under 300 lines (4729339430).
+\*   pointer-map family (4729339481/86/90/94, 4729339443/48), unevaluated*
+\*   family (4728409058, 4729339483), wrap route (4729339446), execution
+\*   layer (4729342947), oracle strengthenings (4729339450/53/59/63/34).
+\* R18 (CodeRabbit on bc4e7e63a): 0 added, 9 gap, all unit regressions
+\*   and header input-scope edits (wrap evaluator 4732167527/33/35,
+\*   oracle 4732167541/48, pointers 4732167554/57/64, header
+\*   4732167523).
+\*   Hygiene: sabotage replacements to StrictToolSchemaMC.tla
+\*   (4729339427), DeepSeek header path (4729339421), module <300 lines
+\*   (4729339430).
 
 EXTENDS Naturals, TLC
 
