@@ -2741,7 +2741,32 @@ export const webviewMessageHandler = async (
 									}`,
 								)
 							}
-							await removeOwnRenameRecord()
+							// A sibling activation can commit the shared selection onto newName between the read
+							// above and the removal below. It does not rewrite the record, so the ownership check
+							// inside removeOwnRenameRecord still passes, and dropping newName would leave that
+							// selection naming a profile that no longer resolves. Re-read the durable selection and
+							// keep the record when something else has already selected it.
+							let selectionBeforeRemoval: string | undefined
+							try {
+								selectionBeforeRemoval = provider.context.globalState.get<string | undefined>(
+									"currentApiConfigName",
+								)
+							} catch (readError) {
+								// An unreadable store says nothing about a newer selection, so this keeps the
+								// previous behaviour and removes the record.
+								provider.log(
+									`[renameApiConfiguration] Could not re-read the shared selection before removing ${newName}: ${
+										readError instanceof Error ? readError.message : String(readError)
+									}`,
+								)
+							}
+							if (selectionBeforeRemoval === newName) {
+								provider.log(
+									`[renameApiConfiguration] Another view selected ${newName} after the drain; keeping its record so the selection still resolves`,
+								)
+							} else {
+								await removeOwnRenameRecord()
+							}
 						} catch (rollbackError) {
 							provider.log(
 								`Rename activation failed and the pre-rename state could not be restored: ${JSON.stringify(rollbackError, Object.getOwnPropertyNames(rollbackError), 2)}`,

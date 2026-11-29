@@ -2987,6 +2987,47 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		expect(deleteConfig).toHaveBeenCalledWith("new-profile")
 	})
 
+	it("keeps the new record when another view selects it after the post-drain read", async () => {
+		const saveConfig = vi.fn().mockResolvedValue(undefined)
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
+		provider.providerSettingsManager = {
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig,
+			deleteConfig,
+			getCurrentProfileName: vi.fn().mockResolvedValue("new-profile"),
+			activateProfile: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		provider.settleProviderProfileMutations = vi.fn().mockResolvedValue(undefined)
+		// The drain settles with the selection still on the old name, so compensation starts. A
+		// sibling activation then finishes and commits the shared selection onto the renamed
+		// profile - it does not rewrite the record, so the ownership check still passes. Dropping
+		// the record would leave the selection naming a profile that no longer resolves, so the
+		// second read of the selection is what decides the removal.
+		let selectionReads = 0
+		provider.context = {
+			globalState: {
+				get: vi.fn((key: string) => {
+					if (key !== "currentApiConfigName") {
+						return undefined
+					}
+					selectionReads += 1
+					return selectionReads === 1 ? "old-profile" : "new-profile"
+				}),
+			},
+		}
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		expect(saveConfig).toHaveBeenCalledWith("old-profile", expect.objectContaining({ id: "profile-id" }))
+		expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
+		expect(selectionReads).toBeGreaterThanOrEqual(2)
+	})
 	it("restores the pre-rename profile when the activation after a rename fails", async () => {
 		provider.providerSettingsManager = {
 			hasConfig: vi.fn().mockResolvedValue(false),
