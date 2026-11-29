@@ -60,5 +60,25 @@
 		"returns": "Devuelve",
 		"unknownMimeType": "Desconocido"
 	},
-	"toggleServerAriaLabel": "Activar o desactivar el servidor {{serverName}}"
+	"toggleServerAriaLabel": "Activar o desactivar el servidor {{serverName}}",
+	"dynamicLoad": {
+		"title": "Carga dinámica de herramientas",
+		"description": "Cuando un modo puede usar muchas herramientas MCP, Zoo envía solo las herramientas que coinciden con la tarea. El modelo puede llamar a mcp_load para añadir más herramientas. Para desactivar la carga dinámica de herramientas, pon Turnos de búsqueda en 0.",
+		"searchTurns": {
+			"label": "Turnos de búsqueda",
+			"tooltip": "Pon 0 para desactivar la carga dinámica de herramientas. Zoo envía entonces todas las herramientas MCP. Durante este número de mensajes del usuario después de que empiece la tarea o se condense el contexto, Zoo vuelve a clasificar las herramientas para cada mensaje nuevo y añade las mejores coincidencias. Zoo no elimina herramientas. Pon 1 para mantener solo la primera selección."
+		},
+		"threshold": {
+			"label": "Umbral de herramientas",
+			"tooltip": "La carga dinámica de herramientas empieza cuando el modo puede usar más herramientas MCP que este número. Pon 0 para activarla con cualquier número de herramientas MCP."
+		},
+		"initialK": {
+			"label": "Herramientas iniciales",
+			"tooltip": "El número de herramientas que Zoo añade al inicio de una tarea y después de que se condense el contexto. Zoo clasifica las herramientas según el último mensaje del usuario con la búsqueda por palabras clave BM25."
+		},
+		"searchK": {
+			"label": "Herramientas por llamada a mcp_load",
+			"tooltip": "El número máximo de herramientas que añade una llamada a mcp_load. El modelo llama a mcp_load con una consulta cuando necesita una herramienta que no está añadida."
+		}
+	}
 }

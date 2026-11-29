@@ -60,5 +60,25 @@
 		"returns": "Retorna",
 		"unknownMimeType": "Desconegut"
 	},
-	"toggleServerAriaLabel": "Activa o desactiva el servidor {{serverName}}"
+	"toggleServerAriaLabel": "Activa o desactiva el servidor {{serverName}}",
+	"dynamicLoad": {
+		"title": "Càrrega dinàmica d'eines",
+		"description": "Quan un mode pot utilitzar moltes eines MCP, Zoo envia només les eines que coincideixen amb la tasca. El model pot cridar mcp_load per afegir més eines. Per desactivar la càrrega dinàmica d'eines, posa Torns de cerca a 0.",
+		"searchTurns": {
+			"label": "Torns de cerca",
+			"tooltip": "Posa 0 per desactivar la càrrega dinàmica d'eines. Llavors Zoo envia totes les eines MCP. Durant aquest nombre de missatges de l'usuari després que la tasca comenci o el context es condensi, Zoo torna a classificar les eines per a cada missatge nou i afegeix les millors coincidències. Zoo no elimina eines. Posa 1 per mantenir només la primera selecció."
+		},
+		"threshold": {
+			"label": "Llindar d'eines",
+			"tooltip": "La càrrega dinàmica d'eines comença quan el mode pot utilitzar més eines MCP que aquest nombre. Posa 0 per activar-la amb qualsevol nombre d'eines MCP."
+		},
+		"initialK": {
+			"label": "Eines inicials",
+			"tooltip": "El nombre d'eines que Zoo afegeix a l'inici d'una tasca i després que el context es condensi. Zoo classifica les eines segons l'últim missatge de l'usuari amb la cerca per paraules clau BM25."
+		},
+		"searchK": {
+			"label": "Eines per crida a mcp_load",
+			"tooltip": "El nombre màxim d'eines que afegeix una crida a mcp_load. El model crida mcp_load amb una consulta quan necessita una eina que no està afegida."
+		}
+	}
 }

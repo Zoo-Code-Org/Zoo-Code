@@ -60,5 +60,25 @@
 		"returns": "Retourneert",
 		"unknownMimeType": "Onbekend"
 	},
-	"toggleServerAriaLabel": "Server {{serverName}} in- of uitschakelen"
+	"toggleServerAriaLabel": "Server {{serverName}} in- of uitschakelen",
+	"dynamicLoad": {
+		"title": "Dynamisch laden van tools",
+		"description": "Als een modus veel MCP-tools kan gebruiken, stuurt Zoo alleen de tools die bij de taak passen. Het model kan mcp_load aanroepen om meer tools toe te voegen. Zet Zoekbeurten op 0 om het dynamisch laden van tools uit te schakelen.",
+		"searchTurns": {
+			"label": "Zoekbeurten",
+			"tooltip": "Zet op 0 om het dynamisch laden van tools uit te schakelen. Zoo stuurt dan alle MCP-tools. Gedurende dit aantal gebruikersberichten na de start van de taak of het samenvatten van de context rangschikt Zoo de tools opnieuw voor elk nieuw bericht en voegt de beste overeenkomsten toe. Zoo verwijdert geen tools. Zet op 1 om alleen de eerste selectie te houden."
+		},
+		"threshold": {
+			"label": "Tooldrempel",
+			"tooltip": "Het dynamisch laden van tools start als de modus meer MCP-tools kan gebruiken dan dit aantal. Zet op 0 om het te starten bij elk aantal MCP-tools."
+		},
+		"initialK": {
+			"label": "Initiële tools",
+			"tooltip": "Het aantal tools dat Zoo toevoegt aan het begin van een taak en na het samenvatten van de context. Zoo rangschikt de tools ten opzichte van het laatste gebruikersbericht met BM25-zoeken op trefwoorden."
+		},
+		"searchK": {
+			"label": "Tools per mcp_load-aanroep",
+			"tooltip": "Het maximale aantal tools dat één mcp_load-aanroep toevoegt. Het model roept mcp_load aan met een zoekopdracht als het een tool nodig heeft die niet is toegevoegd."
+		}
+	}
 }

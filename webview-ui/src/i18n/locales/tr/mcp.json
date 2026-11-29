@@ -60,5 +60,25 @@
 		"returns": "Döndürür",
 		"unknownMimeType": "Bilinmiyor"
 	},
-	"toggleServerAriaLabel": "{{serverName}} sunucusunu aç/kapat"
+	"toggleServerAriaLabel": "{{serverName}} sunucusunu aç/kapat",
+	"dynamicLoad": {
+		"title": "Dinamik araç yükleme",
+		"description": "Bir mod çok sayıda MCP aracı kullanabildiğinde, Zoo yalnızca görevle eşleşen araçları gönderir. Model daha fazla araç eklemek için mcp_load çağırabilir. Dinamik araç yüklemeyi kapatmak için Arama turları değerini 0 yap.",
+		"searchTurns": {
+			"label": "Arama turları",
+			"tooltip": "Dinamik araç yüklemeyi kapatmak için 0 yap. Zoo bu durumda tüm MCP araçlarını gönderir. Görev başladıktan veya bağlam yoğunlaştırıldıktan sonra bu sayıda kullanıcı mesajı boyunca, Zoo her yeni mesaj için araçları yeniden sıralar ve en iyi eşleşmeleri ekler. Zoo araç kaldırmaz. Yalnızca ilk seçimi tutmak için 1 yap."
+		},
+		"threshold": {
+			"label": "Araç eşiği",
+			"tooltip": "Mod bu sayıdan daha fazla MCP aracı kullanabildiğinde dinamik araç yükleme başlar. Herhangi bir sayıda MCP aracı için başlatmak üzere 0 yap."
+		},
+		"initialK": {
+			"label": "Başlangıç araçları",
+			"tooltip": "Zoo'nun bir görevin başında ve bağlam yoğunlaştırıldıktan sonra eklediği araç sayısı. Zoo, araçları BM25 anahtar kelime aramasıyla en son kullanıcı mesajına göre sıralar."
+		},
+		"searchK": {
+			"label": "mcp_load çağrısı başına araç",
+			"tooltip": "Bir mcp_load çağrısının eklediği en fazla araç sayısı. Model, eklenmemiş bir araca ihtiyaç duyduğunda bir sorguyla mcp_load çağırır."
+		}
+	}
 }

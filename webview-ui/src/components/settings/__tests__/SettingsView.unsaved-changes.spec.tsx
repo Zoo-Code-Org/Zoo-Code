@@ -170,13 +170,20 @@ vi.mock("@src/components/modes/ModesView", () => ({
 }))
 
 vi.mock("@src/components/mcp/McpView", () => ({
-	default: ({ mcpEnabled, setMcpEnabled }: any) => (
-		<button
-			data-testid="mcp-enabled-toggle"
-			data-mcp-enabled={String(mcpEnabled)}
-			onClick={() => setMcpEnabled(!mcpEnabled)}>
-			Toggle MCP
-		</button>
+	default: ({ mcpEnabled, setMcpEnabled, setDynamicLoadValue }: any) => (
+		<>
+			<button
+				data-testid="mcp-enabled-toggle"
+				data-mcp-enabled={String(mcpEnabled)}
+				onClick={() => setMcpEnabled(!mcpEnabled)}>
+				Toggle MCP
+			</button>
+			<button
+				data-testid="mcp-dynamic-load-off"
+				onClick={() => setDynamicLoadValue("mcp.dynamicLoad.searchTurns", 0)}>
+				Turn off dynamic loading
+			</button>
+		</>
 	),
 }))
 
@@ -603,6 +610,36 @@ describe("SettingsView - Unsaved Changes Detection", () => {
 			expect.objectContaining({
 				type: "updateSettings",
 				updatedSettings: expect.objectContaining({ mcpEnabled: true }),
+			}),
+		)
+	})
+
+	// Spec: McpDynamicLoadSettings, RoundTrip. The Omitted variant drops a key from this payload.
+	it("buffers dynamic tool loading settings until Save and sends each one", async () => {
+		;(useExtensionState as any).mockReturnValue({
+			...defaultExtensionState,
+			"mcp.dynamicLoad.threshold": 50,
+			"mcp.dynamicLoad.initialK": 30,
+			"mcp.dynamicLoad.searchTurns": 7,
+			"mcp.dynamicLoad.searchK": 10,
+		})
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="mcp" />, { queryClient })
+
+		fireEvent.click(await screen.findByTestId("mcp-dynamic-load-off"))
+
+		expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "updateSettings" }))
+		await waitFor(() => expect(screen.getByTestId("save-button")).toBeEnabled())
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({
+					"mcp.dynamicLoad.threshold": 50,
+					"mcp.dynamicLoad.initialK": 30,
+					"mcp.dynamicLoad.searchTurns": 0,
+					"mcp.dynamicLoad.searchK": 10,
+				}),
 			}),
 		)
 	})

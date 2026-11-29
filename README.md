@@ -102,6 +102,28 @@ Zoo Code adapts to how you work:
 Learn more: [Using Modes](https://docs.zoocode.dev/basic-usage/using-modes) •
 [Custom Modes](https://docs.zoocode.dev/advanced-usage/custom-modes)
 
+## Dynamic MCP Tool Loading
+
+When a mode can use many MCP tools, Zoo Code sends only the tools that match the task. This keeps each request small.
+
+> **Kill-switch:** to turn off dynamic tool loading, set **Search turns** (`mcp.dynamicLoad.searchTurns`) to `0`. Zoo Code then sends all MCP tools.
+
+1. At the start of a task, Zoo Code ranks the MCP tools against the task text with BM25 keyword search. It attaches the best matches.
+2. For each new user message in the search window, Zoo Code ranks the tools again and adds the best new matches. It does not remove tools.
+3. After the search window, the selection does not grow by itself. The model can call the `mcp_load` tool with a query to attach more tools.
+4. When the context condenses, the selection starts again from step 1.
+
+Set these values in **Settings > MCP Servers > Dynamic tool loading**:
+
+| Setting                                               | Default | Meaning                                                                                                |
+| ----------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| Search turns (`mcp.dynamicLoad.searchTurns`)          | 7       | User messages in the search window. `0` turns off dynamic loading. `1` keeps only the first selection. |
+| Tool threshold (`mcp.dynamicLoad.threshold`)          | 50      | Dynamic loading starts when the mode can use more MCP tools than this number.                          |
+| Initial tools (`mcp.dynamicLoad.initialK`)            | 30      | Tools attached at the start of a task and after the context condenses.                                 |
+| Tools per `mcp_load` call (`mcp.dynamicLoad.searchK`) | 10      | The maximum number of tools that one `mcp_load` call attaches.                                         |
+
+The search window stops adding tools at 60 attached tools. `mcp_load` can attach more. See [the design notes](docs/architecture/mcp-dynamic-tool-loading.md).
+
 ## Resources
 
 - **[Documentation](https://docs.zoocode.dev):** The official guide to

@@ -60,5 +60,25 @@
 		"returns": "Restituisce",
 		"unknownMimeType": "Sconosciuto"
 	},
-	"toggleServerAriaLabel": "Attiva/disattiva il server {{serverName}}"
+	"toggleServerAriaLabel": "Attiva/disattiva il server {{serverName}}",
+	"dynamicLoad": {
+		"title": "Caricamento dinamico degli strumenti",
+		"description": "Quando una modalità può usare molti strumenti MCP, Zoo invia solo gli strumenti che corrispondono all'attività. Il modello può chiamare mcp_load per aggiungere altri strumenti. Per disattivare il caricamento dinamico degli strumenti, imposta Turni di ricerca a 0.",
+		"searchTurns": {
+			"label": "Turni di ricerca",
+			"tooltip": "Imposta 0 per disattivare il caricamento dinamico degli strumenti. Zoo invia quindi tutti gli strumenti MCP. Per questo numero di messaggi dell'utente dopo l'avvio dell'attività o la condensazione del contesto, Zoo riordina gli strumenti per ogni nuovo messaggio e aggiunge le corrispondenze migliori. Zoo non rimuove strumenti. Imposta 1 per mantenere solo la prima selezione."
+		},
+		"threshold": {
+			"label": "Soglia strumenti",
+			"tooltip": "Il caricamento dinamico degli strumenti si avvia quando la modalità può usare più strumenti MCP di questo numero. Imposta 0 per avviarlo con qualsiasi numero di strumenti MCP."
+		},
+		"initialK": {
+			"label": "Strumenti iniziali",
+			"tooltip": "Il numero di strumenti che Zoo aggiunge all'inizio di un'attività e dopo la condensazione del contesto. Zoo ordina gli strumenti in base all'ultimo messaggio dell'utente con la ricerca per parole chiave BM25."
+		},
+		"searchK": {
+			"label": "Strumenti per chiamata mcp_load",
+			"tooltip": "Il numero massimo di strumenti che una chiamata mcp_load aggiunge. Il modello chiama mcp_load con una query quando ha bisogno di uno strumento non ancora aggiunto."
+		}
+	}
 }

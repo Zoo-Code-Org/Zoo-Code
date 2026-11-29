@@ -461,6 +461,10 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					terminalProfile: terminalProfile ?? "", // "" clears a saved profile; undefined is dropped by JSON.stringify
 					terminalOutputPreviewSize: terminalOutputPreviewSize ?? "medium",
 					mcpEnabled,
+					"mcp.dynamicLoad.threshold": cachedState["mcp.dynamicLoad.threshold"],
+					"mcp.dynamicLoad.initialK": cachedState["mcp.dynamicLoad.initialK"],
+					"mcp.dynamicLoad.searchTurns": cachedState["mcp.dynamicLoad.searchTurns"],
+					"mcp.dynamicLoad.searchK": cachedState["mcp.dynamicLoad.searchK"],
 					maxOpenTabsContext: Math.min(Math.max(0, maxOpenTabsContext ?? 20), 500),
 					maxWorkspaceFiles: Math.min(Math.max(0, maxWorkspaceFiles ?? 200), 500),
 					showRooIgnoredFiles: showRooIgnoredFiles ?? true,
@@ -984,6 +988,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 							<McpView
 								mcpEnabled={mcpEnabled}
 								setMcpEnabled={(value) => setCachedStateField("mcpEnabled", value)}
+								dynamicLoadValues={cachedState}
+								setDynamicLoadValue={setCachedStateField}
 							/>
 						)}
 

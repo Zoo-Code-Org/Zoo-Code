@@ -553,6 +553,30 @@ export const stories: Record<string, Story> = {
 			await import("@/components/settings/__tests__/ExperimentalSettings.visual.fixture")
 		return <ExperimentalSettingsStory />
 	},
+	"mcp-dynamic-load-settings": async () => {
+		const [{ AppProviders }, { McpDynamicLoadSettings }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/mcp/McpDynamicLoadSettings"),
+		])
+		function Settings() {
+			const [values, setValues] = useState({})
+			return (
+				<div
+					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
+					data-testid="mcp-dynamic-load-settings-story">
+					<McpDynamicLoadSettings
+						values={values}
+						setValue={(key, value) => setValues((previous) => ({ ...previous, [key]: value }))}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Settings />
+			</AppProviders>
+		)
+	},
 	"ui-settings-long-locale": async () => {
 		const { UISettingsStory } = await import("@/components/settings/__tests__/UISettings.visual.fixture")
 		return <UISettingsStory initialState={{ language: "ru" }} />

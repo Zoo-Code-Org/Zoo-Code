@@ -60,5 +60,25 @@
 		"returns": "Retorna",
 		"unknownMimeType": "Desconhecido"
 	},
-	"toggleServerAriaLabel": "Ativar/desativar o servidor {{serverName}}"
+	"toggleServerAriaLabel": "Ativar/desativar o servidor {{serverName}}",
+	"dynamicLoad": {
+		"title": "Carregamento dinâmico de ferramentas",
+		"description": "Quando um modo pode usar muitas ferramentas MCP, o Zoo envia apenas as ferramentas que correspondem à tarefa. O modelo pode chamar mcp_load para anexar mais ferramentas. Para desativar o carregamento dinâmico de ferramentas, defina Rodadas de busca como 0.",
+		"searchTurns": {
+			"label": "Rodadas de busca",
+			"tooltip": "Defina 0 para desativar o carregamento dinâmico de ferramentas. O Zoo então envia todas as ferramentas MCP. Durante este número de mensagens do usuário após o início da tarefa ou a condensação do contexto, o Zoo classifica as ferramentas novamente para cada nova mensagem e adiciona as melhores correspondências. O Zoo não remove ferramentas. Defina 1 para manter apenas a primeira seleção."
+		},
+		"threshold": {
+			"label": "Limite de ferramentas",
+			"tooltip": "O carregamento dinâmico de ferramentas começa quando o modo pode usar mais ferramentas MCP do que este número. Defina 0 para iniciá-lo com qualquer número de ferramentas MCP."
+		},
+		"initialK": {
+			"label": "Ferramentas iniciais",
+			"tooltip": "O número de ferramentas que o Zoo anexa no início de uma tarefa e após a condensação do contexto. O Zoo classifica as ferramentas em relação à mensagem mais recente do usuário com a busca por palavras-chave BM25."
+		},
+		"searchK": {
+			"label": "Ferramentas por chamada de mcp_load",
+			"tooltip": "O número máximo de ferramentas que uma chamada de mcp_load anexa. O modelo chama mcp_load com uma consulta quando precisa de uma ferramenta que não está anexada."
+		}
+	}
 }

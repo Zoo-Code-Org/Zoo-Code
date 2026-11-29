@@ -52,6 +52,10 @@ vi.mock("../McpEnabledToggle", () => ({
 	),
 }))
 
+vi.mock("../McpDynamicLoadSettings", () => ({
+	McpDynamicLoadSettings: () => <div data-testid="mcp-dynamic-load-settings" />,
+}))
+
 describe("McpView", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -69,5 +73,20 @@ describe("McpView", () => {
 		fireEvent.click(screen.getByTestId("mcp-enabled-toggle"))
 
 		expect(setMcpEnabled).toHaveBeenCalledWith(false)
+	})
+
+	it("shows the dynamic tool loading settings only when SettingsView buffers them", () => {
+		const { rerender } = render(<McpView mcpEnabled={true} setMcpEnabled={setMcpEnabled} />)
+		expect(screen.queryByTestId("mcp-dynamic-load-settings")).not.toBeInTheDocument()
+
+		rerender(
+			<McpView
+				mcpEnabled={true}
+				setMcpEnabled={setMcpEnabled}
+				dynamicLoadValues={{}}
+				setDynamicLoadValue={vi.fn()}
+			/>,
+		)
+		expect(screen.getByTestId("mcp-dynamic-load-settings")).toBeInTheDocument()
 	})
 })
