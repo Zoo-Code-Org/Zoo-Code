@@ -1248,6 +1248,55 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			discardSpy.mockRestore()
 		})
 
+		it("clears a failed release when open publishes a new view", async () => {
+			// The other direction of the same record: a release that failed for one view must not carry its
+			// failure onto the next view, or the next view's successful discard would still be reported as a
+			// failure and the task would end instead of retrying a request that is safe to retry.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "abandoned stream recovers on the next view",
+				startTask: false,
+			})
+			await task["taskApiConfigReady"]
+			task.diffViewProvider.isEditing = true
+			task.diffViewProvider.editType = "modify"
+			// The provider reports which view session it published (open() bumps it in production); the task
+			// only reads it, so the double reports it here instead of running the editor work.
+			let viewSession = 1
+			Object.defineProperty(task.diffViewProvider, "currentViewSession", {
+				configurable: true,
+				get: () => viewSession,
+			})
+			const discardSpy = vi
+				.spyOn(task.diffViewProvider, "discardUnapprovedStream")
+				.mockRejectedValue(new Error("first discard failed"))
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			expect(
+				await task.claimDiscardOnlyDiffViewRelease("Error releasing the abandoned write_to_file diff view:"),
+			).toBe(false)
+			expect(task["diffReversionFailed"]).toBe(true)
+			expect(discardSpy).toHaveBeenCalledTimes(1)
+
+			// open() publishes the next view, and this time the discard for it succeeds.
+			viewSession = 2
+			discardSpy.mockResolvedValue(undefined)
+			expect(await task.claimDiscardOnlyDiffViewRelease()).toBe(true)
+
+			// Starting a release for a new view clears the earlier failure, so the settled success reads
+			// as success instead of inheriting the previous view's outcome.
+			expect(task["diffReversionViewSession"]).toBe(2)
+			expect(task["diffReversionFailed"]).toBe(false)
+			expect(discardSpy).toHaveBeenCalledTimes(2)
+			const failureLogs = consoleErrorSpy.mock.calls.filter((call) =>
+				call.some((arg) => arg instanceof Error && arg.message === "first discard failed"),
+			)
+			expect(failureLogs).toHaveLength(1)
+			consoleErrorSpy.mockRestore()
+			discardSpy.mockRestore()
+		})
+
 		it("does not retry the request when the release of an unapproved view failed", async () => {
 			// A stream failure retries the same request, and a new request begins with diffViewProvider.reset(),
 			// which drops editType, isEditing and originalContent. After that nothing could restore the preview,
