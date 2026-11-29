@@ -868,9 +868,12 @@ describe("DeepSeekHandler", () => {
 		})
 	})
 	// Issue #547: DeepSeek tool dialect. DeepSeek cannot compile strict-mode
-	// schemas (Draft 2020-12 rejects pattern/minLength and forces every property
-	// into required), so the handler must send strict: false, keep declared
-	// optionality, and still strip the keywords its gateway rejects.
+	// schemas (its API rejects minLength, the gateways in front of it -
+	// OpenRouter and Cerebras per the issue - additionally reject pattern,
+	// and strict mode - not Draft 2020-12, which defines both keywords -
+	// forces every declared property into required), so the handler must
+	// send strict: false, keep declared optionality, and still strip the
+	// keywords its gateway rejects.
 	describe("tool dialect (issue #547)", () => {
 		type ConvertedTool = {
 			type: unknown
@@ -1368,8 +1371,10 @@ describe("DeepSeekHandler", () => {
 				expect(JSON.stringify(tools[0].function.parameters)).toStrictEqual(JSON.stringify(expected))
 				// Deterministic work count: with the memo the repeated targets
 				// compile once per depth; the unmemoized chain recompiles the
-				// shared target 2^18 times.
-				expect(memoGetSpy.mock.calls.length).toBeLessThan(2000)
+				// shared target 2^18 times. Round 7 added a target probe per
+				// retained reference node, so the constant grew - the count
+				// stays linear in the node count instead of 2^18.
+				expect(memoGetSpy.mock.calls.length).toBeLessThan(4000)
 			} finally {
 				memoGetSpy.mockRestore()
 			}
@@ -1884,18 +1889,31 @@ describe("DeepSeekHandler", () => {
 				return
 			}
 			const record = node as Record<string, unknown>
-			if (typeof record.$ref === "string" && record.$ref.startsWith("#/")) {
-				let cursor: unknown = root
-				for (const rawSegment of record.$ref.slice(2).split("/")) {
-					const segment = rawSegment.replace(/~1/g, "/").replace(/~0/g, "~")
-					if (
-						typeof cursor !== "object" ||
-						cursor === null ||
-						!Object.prototype.hasOwnProperty.call(cursor, segment)
-					) {
-						throw new Error(`dangling local reference ${record.$ref}`)
+			if (typeof record.$ref === "string" && record.$ref.startsWith("#")) {
+				// The fragment is a URI fragment: percent-escapes decode
+				// before the pointer splits (RFC 6901 section 6), so a valid
+				// "#/$defs/a%20b" resolves the key named "a b" instead of
+				// failing on the raw spelling (round-7 review). The "~"
+				// escapes decode after the split.
+				let fragment = record.$ref.slice(1)
+				try {
+					fragment = decodeURIComponent(fragment)
+				} catch {
+					fragment = record.$ref.slice(1)
+				}
+				if (fragment.startsWith("/")) {
+					let cursor: unknown = root
+					for (const rawSegment of fragment.slice(1).split("/")) {
+						const segment = rawSegment.replace(/~1/g, "/").replace(/~0/g, "~")
+						if (
+							typeof cursor !== "object" ||
+							cursor === null ||
+							!Object.prototype.hasOwnProperty.call(cursor, segment)
+						) {
+							throw new Error(`dangling local reference ${record.$ref}`)
+						}
+						cursor = (cursor as Record<string, unknown>)[segment]
 					}
-					cursor = (cursor as Record<string, unknown>)[segment]
 				}
 			}
 			for (const [key, value] of Object.entries(record)) {
@@ -2131,11 +2149,15 @@ describe("DeepSeekHandler", () => {
 			const params = tools[0].function.parameters as unknown as Record<string, unknown>
 			// An existing allOf sibling was a conjunct before the rewrite and
 			// stays one: only the inlined target joins the conjunct array, the
-			// other keywords keep their outer position.
+			// other keywords keep their outer position. The inlined target
+			// APPENDS after the existing conjuncts (round 7): a retained
+			// pointer to "#/.../allOf/0" resolves against the compiled
+			// document, and prepending would re-point that index at a
+			// different schema.
 			expect(params.additionalProperties).toStrictEqual({
 				anyOf: [
 					{ type: "number" },
-					{ allOf: [{ type: "string" }, { required: ["y"] }], $defs: { v: { type: "string" } } },
+					{ allOf: [{ required: ["y"] }, { type: "string" }], $defs: { v: { type: "string" } } },
 				],
 			})
 			assertNoDanglingLocalRefs(params)
@@ -2467,6 +2489,9 @@ describe("DeepSeekHandler", () => {
 			// of itself instead of being relaxed as reference-unstable.
 			expect(name).toStrictEqual({ if: { $ref: "#/$defs/a%20b" }, then: { type: "string" } })
 			expect(name).not.toHaveProperty("description")
+			// The reference assertion resolves the same encoded spelling:
+			// it decodes the fragment before splitting the pointer.
+			assertNoDanglingLocalRefs(params)
 		})
 
 		it("resolves an array index in a local pointer and inlines the retained reference (reviews 4725679704, 4725679720)", () => {
@@ -2528,12 +2553,320 @@ describe("DeepSeekHandler", () => {
 			assertNoDanglingLocalRefs(params)
 		})
 
+		it("inlines a percent-encoded spelling of a pointer through a removed location (round 7)", () => {
+			// "#%2FpatternProperties%2Fy" is the URI-fragment spelling of
+			// "/patternProperties/y": the fragment decodes before the
+			// pointer splits, so the retained property\'s reference through
+			// the removed location is inlined with its compiled target
+			// instead of shipping a pointer the compiled document cannot
+			// resolve.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							patternProperties: { y: { type: "string" } },
+							properties: { x: { $ref: "#%2FpatternProperties%2Fy" } },
+							required: ["x"],
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect((params.properties as Record<string, unknown>).x).toStrictEqual({ type: "string" })
+			assertNoDanglingLocalRefs(params)
+		})
+
+		it("keeps existing allOf conjunct indices when inlining a retained reference (round 7)", () => {
+			// The inlined target appends AFTER the existing conjuncts: the
+			// retained pointer "#/$defs/base/allOf/0" resolves against the
+			// COMPILED document, and prepending would re-point index 0 at
+			// the inlined string schema, so the value 1 the original
+			// accepted would fail the const beside the reference.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							patternProperties: { y: { type: "string" } },
+							$defs: { base: { $ref: "#/patternProperties/y", allOf: [{}] } },
+							properties: { x: { $ref: "#/$defs/base/allOf/0", const: 1 } },
+							required: ["x"],
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			const base = (params.$defs as Record<string, Record<string, unknown>>).base
+			expect(base.allOf).toStrictEqual([{}, { type: "string" }])
+			// The referenced value still validates: index 0 holds the empty
+			// conjunct the pointer named, and the sibling const stays.
+			expect((params.properties as Record<string, unknown>).x).toStrictEqual({
+				$ref: "#/$defs/base/allOf/0",
+				const: 1,
+			})
+		})
+
+		it("relaxes a stranded unevaluatedProperties rule when a changed dependent schema lost its pattern rule (round 7)", () => {
+			// The dependent schema applies to the SAME object instance: its
+			// removed patternProperties evaluated the required key, so the
+			// retained restriction would forbid it. The rule relaxes.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							required: ["x"],
+							dependentSchemas: { x: { patternProperties: { "^x$": { type: "string" } } } },
+							unevaluatedProperties: false,
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect(params.unevaluatedProperties).toBe(true)
+		})
+
+		it("keeps the restriction when only an ordinary properties entry changed (round 7)", () => {
+			// A properties entry evaluates a SUB-instance, so its lost
+			// patternProperties strands nothing at this level: the retained
+			// unevaluatedProperties rule keeps its place.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							required: ["x"],
+							properties: { x: { patternProperties: { "^v$": { type: "string" } } } },
+							unevaluatedProperties: false,
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect(params.unevaluatedProperties).toBe(false)
+		})
+
+		it("relaxes a stranded restriction when a direct $ref target lost its pattern rule (round 7)", () => {
+			// The direct reference applies its target at validation time:
+			// the target\'s removed patternProperties evaluated the required
+			// key, so the retained unevaluatedProperties: false would forbid
+			// it. The restriction relaxes.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							required: ["x"],
+							$ref: "#/$defs/base",
+							unevaluatedProperties: false,
+							$defs: { base: { type: "object", patternProperties: { "^x$": { type: "string" } } } },
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect(params.unevaluatedProperties).toBe(true)
+		})
+
+		it("relaxes a stranded unevaluatedItems rule when a direct $ref target lost its contains rule (round 7)", () => {
+			// The same loss through the array route: the target\'s removed
+			// contains evaluated the items, so the retained
+			// unevaluatedItems: false would forbid them. The rule relaxes.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "array",
+							$ref: "#/$defs/base",
+							unevaluatedItems: false,
+							$defs: { base: { type: "array", contains: { type: "string" } } },
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect(params.unevaluatedItems).toBe(true)
+		})
+
+		it("relaxes a stranded unevaluatedItems rule when a dropped conditional branch carried the item evaluations (round 7)", () => {
+			// The dropped then branch carried the items rule that evaluated
+			// every item: the retained unevaluatedItems: false would forbid
+			// the only array the original accepted. The rule relaxes.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "array",
+							const: ["a"],
+							if: { minItems: 1 },
+							then: { items: { type: "string" } },
+							unevaluatedItems: false,
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect(params.unevaluatedItems).toBe(true)
+		})
+
+		it("keeps the array restriction when a retained items rule still covers the array (round 7)", () => {
+			// A retained items evaluates every remaining index, so the
+			// restriction stays ordinary even though the conditional branch
+			// dropped.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "array",
+							const: ["a"],
+							if: { minItems: 1 },
+							then: { items: { type: "string" } },
+							items: { type: "string" },
+							unevaluatedItems: false,
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect(params.unevaluatedItems).toBe(false)
+		})
+
+		it("drops a not whose probe stops inside the emitted target (round 7)", () => {
+			// The negation sits 31 properties levels deep: the target probe
+			// enters at depth 32 but skips the allOf child at 33, while the
+			// emitted $defs entry compiles at depth 1 and loses the pattern.
+			// A probe that skips part of the target is inconclusive: the
+			// retained not would negate a schema without the pattern and
+			// reject strings the original accepted.
+			let node: Record<string, unknown> = { not: { $ref: "#/$defs/tmp" } }
+			for (let level = 0; level < 31; level++) {
+				node = { type: "object", properties: { k: node }, required: ["k"] }
+			}
+			const tool = {
+				type: "function",
+				function: {
+					name: "search_files",
+					description: "Search",
+					strict: true,
+					parameters: { ...node, $defs: { tmp: { allOf: [{ pattern: "^tmp" }] } } },
+				},
+			} satisfies Record<string, unknown>
+			const tools = convert([tool])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			let cursor: Record<string, unknown> = params
+			for (let level = 0; level < 31; level++) {
+				cursor = (cursor.properties as Record<string, Record<string, unknown>>).k as Record<string, unknown>
+			}
+			expect(cursor).not.toHaveProperty("not")
+			expect(String(cursor.description)).toContain("not")
+			assertNoDanglingLocalRefs(params)
+		})
+
+		it("repairs retained references the relocation budget left dangling (round 7)", () => {
+			// 4096 plain properties spend MAX_RELOCATION_NODES before the
+			// walk reaches x: the final pass used to return the compiled
+			// document with x\'s pointer to the removed patternProperties
+			// location still in it. The bounded repair pass inlines the
+			// pointer with its compiled target, so the request never carries
+			// a reference the gateway cannot resolve.
+			const properties: Record<string, unknown> = {}
+			for (let index = 0; index < 4096; index++) {
+				properties[`p${index}`] = { type: "string" }
+			}
+			properties.x = { $ref: "#/patternProperties/y" }
+			const tool = {
+				type: "function",
+				function: {
+					name: "search_files",
+					description: "Search",
+					strict: true,
+					parameters: {
+						type: "object",
+						properties,
+						patternProperties: { y: { type: "string" } },
+						required: ["x"],
+					},
+				},
+			} satisfies Record<string, unknown>
+			const tools = convert([tool])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect((params.properties as Record<string, unknown>).x).toStrictEqual({ type: "string" })
+			assertNoDanglingLocalRefs(params)
+		})
+
+		it("fails the conversion when even the bounded repair cannot keep references resolvable (round 7)", () => {
+			// x sits behind 4096 plain properties, so the walk abandons
+			// before reaching it, and its pointer targets a 120000-link
+			// chain through the removed location: even a fresh repair budget
+			// abandons, and the compiler must fail the conversion with a
+			// clear error instead of sending an unresolvable reference.
+			const links: Record<string, unknown> = {}
+			for (let level = 1; level < 120000; level++) {
+				links[`l${level}`] = { $ref: `#/patternProperties/y/l${level + 1}` }
+			}
+			links.l120000 = { type: "string" }
+			const properties: Record<string, unknown> = {}
+			for (let index = 0; index < 4096; index++) {
+				properties[`p${index}`] = { type: "string" }
+			}
+			properties.x = { $ref: "#/patternProperties/y/l1" }
+			const tool = {
+				type: "function",
+				function: {
+					name: "search_files",
+					description: "Search",
+					strict: true,
+					parameters: {
+						type: "object",
+						properties,
+						patternProperties: { y: links },
+						required: ["x"],
+					},
+				},
+			} satisfies Record<string, unknown>
+			expect(() => convert([tool])).toThrow(/unresolvable \$ref/)
+		})
+
 		it("drops a not whose reference target probe passes the depth limit (review 4725679706)", () => {
-			// The negation sits 32 properties levels deep: its target probe
-			// compiles past MAX_SCHEMA_DEPTH and returns unchanged, while
-			// the SAME target emits from the root $defs at depth 1 with its
-			// pattern stripped - a retained not would negate a schema
-			// without the pattern and reject strings the original accepted.
+			// The negation sits 32 properties levels deep: the probe cannot
+			// see the whole target inside MAX_SCHEMA_DEPTH, so it is
+			// inconclusive, while the SAME target emits from the root $defs
+			// at depth 1 with its pattern stripped - a retained not would
+			// negate a schema without the pattern and reject strings the
+			// original accepted.
 			let node: Record<string, unknown> = { not: { $ref: "#/$defs/tmp" } }
 			for (let level = 0; level < 32; level++) {
 				node = { type: "object", properties: { k: node }, required: ["k"] }
