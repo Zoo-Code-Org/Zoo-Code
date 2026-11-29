@@ -235,8 +235,10 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// The token is captured before AND after the read; the target is observed only
 					// when both match — a mutation between the two stats means the content the model
 					// received is not the on-disk state, and observing it would let a later write
-					// match a token the model never saw. A stat failure leaves the target
-					// unobserved and never fails the read.
+					// match a token the model never saw. A stat failure refreshes nothing: the
+					// read still succeeds and any observation that already stands stays in force
+					// with the completeness it earned - deliberately, because dropping it would
+					// authorize a later write against no prior view at all.
 					const postReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
 					if (preReadStats && postReadStats) {
 						const preReadToken = versionTokenOfStat(preReadStats)
