@@ -2084,6 +2084,17 @@ describe("API - configuration", () => {
 		// The stale per-view snapshot is dropped before storage: neither the shared
 		// write nor the profile save may carry it back in. The second argument is the
 		// sibling-refresh hint the settled write always passes.
+		// Every recorded write is checked, not just one matching call: the settled
+		// configuration path records the shared write and the profile save, and each
+		// of them must carry the per-view snapshot out.
+		expect(setValues.mock.calls.length).toBeGreaterThan(0)
+		for (const [payload] of setValues.mock.calls) {
+			expect(payload).not.toHaveProperty("viewStates")
+		}
+		expect(saveConfig.mock.calls.length).toBeGreaterThan(0)
+		for (const [, payload] of saveConfig.mock.calls) {
+			expect(payload).not.toHaveProperty("viewStates")
+		}
 		expect(setValues).toHaveBeenCalledWith(expect.not.objectContaining({ viewStates: expect.anything() }), {
 			savedProfileName: "default",
 		})
