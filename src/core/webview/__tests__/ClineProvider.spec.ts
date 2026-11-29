@@ -9450,12 +9450,13 @@ describe("ClineProvider", () => {
 				updateCustomMode: vi.fn().mockResolvedValue(undefined),
 				dispose: vi.fn(),
 			}
-			// The file-level modes mock accepts every slug; narrow it to the list it is handed, as the
-			// real lookup does, so the payload's own definition is what makes a slug known.
+			// The file-level modes mock accepts every slug. Swap in the real lookup rather than a copy of
+			// its predicate, so what makes a slug known is the payload's own definition plus the real
+			// built-in table: a hand-written find() here would drift from the module it stands in for.
 			const modesModule = vi.mocked(await import("../../../shared/modes"))
+			const realModes = await vi.importActual<typeof import("../../../shared/modes")>("../../../shared/modes")
 			const originalMode = modesModule.getModeBySlug("code")
-			modesModule.getModeBySlug.mockImplementation(((slug: string, modes?: { slug: string }[]) =>
-				(modes ?? []).find((mode) => mode.slug === slug)) as typeof modesModule.getModeBySlug)
+			modesModule.getModeBySlug.mockImplementation(realModes.getModeBySlug)
 			// The definition lacks roleDefinition, so modeConfigSchema refuses it and the registration
 			// in createTask would throw. Accepting the slug anyway would leave this view selecting a
 			// mode nothing ever registers, and its tasks would carry that mode into their history.
