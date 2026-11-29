@@ -68,3 +68,28 @@ it("keeps only current generation names through every order of reset and delayed
 				}
 			}
 })
+
+// MergeValid: invalid disk cursors cannot remove a valid snapshot cursor.
+it.each([undefined, null, "bad", "99", {}, [], -2, 0.5, NaN, Infinity, -1, 0, 4])(
+	"preserves valid snapshot cursors when the raw disk cursor is %j",
+	(rawCursor) => {
+		const base: HistoryItem = {
+			id: "cursor",
+			number: 1,
+			ts: 1,
+			task: "search",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+		}
+		for (const snapshotCursor of [-1, 0, 2, 5]) {
+			const incoming = { ...base, mcpToolSelectionMessageIndex: snapshotCursor }
+			const disk = { ...base, mcpToolSelectionMessageIndex: rawCursor }
+			const result = mergeHistoryDelta(disk, incoming, computeHistoryDelta(base, incoming))
+			const valid = typeof rawCursor === "number" && Number.isInteger(rawCursor) && rawCursor >= -1
+			expect(result.mcpToolSelectionMessageIndex).toBe(
+				valid ? Math.max(rawCursor, snapshotCursor) : snapshotCursor,
+			)
+		}
+	},
+)

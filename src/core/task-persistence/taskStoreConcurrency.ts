@@ -1,5 +1,5 @@
 import deepEqual from "fast-deep-equal"
-import { attachedMcpToolNamesSchema, type HistoryItem } from "@roo-code/types"
+import { attachedMcpToolNamesSchema, historyItemSchema, type HistoryItem } from "@roo-code/types"
 
 import { type HistoryItemStatus, VALID_TASK_STATUS_TRANSITIONS } from "./taskLifecycle"
 
@@ -54,7 +54,7 @@ export function mergeHistoryDelta(existing: unknown, incoming: HistoryItem, delt
 		merged.mcpToolSelectionEpoch = disk.mcpToolSelectionEpoch
 		merged.attachedMcpToolNames = diskNames
 	} else if (snapshotEpoch === diskEpoch) {
-		const diskCursor = disk.mcpToolSelectionMessageIndex
+		const diskCursor = historyItemSchema.shape.mcpToolSelectionMessageIndex.parse(disk.mcpToolSelectionMessageIndex)
 		const snapshotCursor = normalizedDelta.mcpToolSelectionMessageIndex
 		merged.mcpToolSelectionMessageIndex =
 			diskCursor === undefined ? snapshotCursor : Math.max(diskCursor, snapshotCursor ?? -1)

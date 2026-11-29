@@ -42,6 +42,9 @@
 \* Simplification result: null result. Fixed state counts stay 128 (epoch) and 43 (selection); all 13 fault configs fail.
 \* Replay: all 158 focused selection and persistence tests pass, including bounded-history and snapshot-order properties.
 \* Cost: focused tests take 4.6 seconds. Agent time and gate wall time were not measured.
+\* Review PR 2323 discussion_r4729239722 and discussion_r4729239726 extends cursor coverage in McpRankCursor.
+\* That submodel checks raw merge inputs and replacement input at one index without multiplying epoch states.
+\* Round: 0 covered, 2 added, 0 gap. The epoch invariants and all seven fault verdicts remain unchanged.
 EXTENDS Naturals
 CONSTANT Variant
 VARIABLES epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch

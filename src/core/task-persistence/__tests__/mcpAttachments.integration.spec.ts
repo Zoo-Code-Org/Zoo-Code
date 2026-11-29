@@ -85,6 +85,7 @@ describe("MCP attachment history round trip", () => {
 			const message = { role: "user" as const, content: "<user_message>search</user_message>" }
 			await selection.initialize(scope, { initialK: 1, searchTurns }, "search", [message], async () => {})
 			expect(rank).not.toHaveBeenCalled()
+			expect([...selection.names]).toEqual(["mcp--catalog--initial"])
 			await selection.initialize(
 				scope,
 				{ initialK: 1, searchTurns },
@@ -93,6 +94,9 @@ describe("MCP attachment history round trip", () => {
 				async () => {},
 			)
 			expect(rank).toHaveBeenCalledTimes(searchTurns === 1 ? 0 : 1)
+			expect([...selection.names]).toEqual(
+				searchTurns === 1 ? ["mcp--catalog--initial"] : ["mcp--catalog--initial", "mcp--catalog--new"],
+			)
 		} finally {
 			store.dispose()
 			restored.dispose()

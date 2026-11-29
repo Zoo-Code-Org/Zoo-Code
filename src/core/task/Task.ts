@@ -3439,6 +3439,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					throw new Error(`[Task#resumeTaskFromHistory] task ${this.taskId}.${this.instanceId} aborted`)
 				}
 				// Replace history before the loop appends the combined user content.
+				// Resume replaces the trailing input at the same index. Rank the replacement once.
+				if (modifiedApiConversationHistory.length < existingApiConversationHistory.length) {
+					this.mcpToolSelection.lastRankedMessage = -1
+				}
 				await this.overwriteApiConversationHistory(modifiedApiConversationHistory)
 				const blocks: Anthropic.Messages.ContentBlockParam[] = [...modifiedOldUserContent, ...content]
 

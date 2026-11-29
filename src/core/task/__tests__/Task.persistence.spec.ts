@@ -350,6 +350,37 @@ describe("Task persistence", () => {
 			},
 		)
 
+		it.each([0, 2])("ranks replacement input at saved index %s once after resume", async (messageIndex) => {
+			const rank = vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue(["mcp--github--search"])
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: {
+					...legacyHistory(),
+					attachedMcpToolNames: ["mcp--github--issues"],
+					mcpToolSelectionMessageIndex: messageIndex,
+				},
+				startTask: false,
+			})
+			const message: ApiMessage = { role: "user", content: "<user_message>old topic</user_message>" }
+			const history: ApiMessage[] =
+				messageIndex === 0 ? [message] : [message, { role: "assistant", content: "reply" }, message]
+			mockReadApiMessages.mockResolvedValue(history)
+			mockProvider.taskHistoryStore.get = vi.fn().mockReturnValue({ id: task.taskId, status: "interrupted" })
+			vi.spyOn(task, "ask").mockResolvedValue({ response: "messageResponse", text: "new topic" })
+			const initiate = vi.spyOn(getTaskPersistenceAccess(task), "initiateTaskLoop").mockResolvedValue(undefined)
+			await getTaskPersistenceAccess(task).resumeTaskFromHistory()
+			const content = await initiate.mock.calls[0][0]
+			task.apiConversationHistory.push({ role: "user", content })
+			expect(task.apiConversationHistory).toHaveLength(messageIndex + 1)
+			const catalog = [...scope, { ...scope[0], toolName: "search" }]
+			await task.initializeAttachedMcpTools(catalog, limits(1))
+			await task.initializeAttachedMcpTools(catalog, limits(1))
+			expect(rank).toHaveBeenCalledTimes(1)
+			expect(rank.mock.calls[0][0]).toContain("new topic")
+			expect([...task.attachedMcpToolNames]).toEqual(["mcp--github--issues", "mcp--github--search"])
+		})
+
 		it("restores and saves the ranked message cursor", async () => {
 			const rank = vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue([])
 			const task = new Task({

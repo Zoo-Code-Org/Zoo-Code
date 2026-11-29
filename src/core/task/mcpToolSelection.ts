@@ -71,14 +71,13 @@ export class McpToolSelection {
 		const epoch = this.epoch
 		let rankedMessage = this.lastRankedMessage
 		const catalog = buildCatalog(scope)
-		const available = new Set(catalog.map((entry) => entry.name))
-		if (available.size === 0 && !this.initialized) return
+		if (catalog.length === 0 && !this.initialized) return
 
 		const selected = new Set(this.names)
 		recoverSinceLastSummary(selected, catalog, history)
 
-		const scopeOverlaps = this.names.size === 0 || [...this.names].some((n) => available.has(n))
-		const fullRank = !this.initialized || !scopeOverlaps
+		const fullRank =
+			!this.initialized || (this.names.size > 0 && !catalog.some((entry) => this.names.has(entry.name)))
 		const { messageIndex, text, turnsSinceSummary } = readUserHistory(history)
 		const query = text || (fullRank ? taskText : "")
 		const { initialK, searchTurns } = resolveMcpDynamicLoadSettings(undefined, limits.initialK, limits.searchTurns)
