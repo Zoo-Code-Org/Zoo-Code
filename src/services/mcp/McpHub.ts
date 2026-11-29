@@ -1915,10 +1915,18 @@ export class McpHub {
 			// ledger scope first, then end the previous one, so a build
 			// racing into the window records under the live scope. A
 			// renamed or removed server's pair stops being advertised and
-			// no longer conflicts with its replacement.
-			const previousScope = this.aliasScopeId
-			this.aliasScopeId = createMcpToolAliasScope()
-			endMcpToolAliasScope(previousScope)
+			// no longer conflicts with its replacement. A disposed hub
+			// must not rotate: dispose() already ended its scope, and a
+			// scope created inside the awaited cleanup would stay live
+			// with nobody to end it, so builds racing through cleanup
+			// would record pairs that stay advertised after disposal (CR
+			// thread 4729026198). The ledger refuses records under the
+			// ended scope, which getToolAliasScopeId() still returns.
+			if (!this.isDisposed) {
+				const previousScope = this.aliasScopeId
+				this.aliasScopeId = createMcpToolAliasScope()
+				endMcpToolAliasScope(previousScope)
+			}
 			this.serverListKey = key
 			this.serverListEvents.emit("changed")
 		}

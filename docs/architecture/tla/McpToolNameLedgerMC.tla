@@ -54,10 +54,14 @@ ReadLStale(f) ==
     ELSE IF Cardinality(pairs[f]) = 1 THEN CHOOSE p \in pairs[f] : TRUE
     ELSE SplitOnly(f)
 
-\* Sabotage (CR thread 4728243023): the ended-scope guard is gone. A build
-\* that raced past its scope's end still records under the ended scope, as
-\* the unfixed ledger did: the stale triple counts as advertised and no
-\* later end ever strips it, which fails HoldsAreLive.
-AdvertiseStale(nm, tl) == \E sc \in Scopes : AdvertiseUnder(nm, tl, sc)
+\* Sabotage (CR thread 4728243023): the ended-scope guard is gone. A
+\* build that raced past its scope's end records under the scope it
+\* read, even when that scope already ended: the stale triple counts as
+\* advertised and no later end ever strips it, which fails HoldsAreLive.
+\* The selection stays inside the scopes builds actually read, and
+\* NewScope never revives an ended token, so the failing trace is
+\* create, end, late record - never a token that was never created (CR
+\* thread 4729026195).
+RecordAttemptNoGuard(nm, tl, sc) == AdvertiseUnder(nm, tl, sc)
 
 ====

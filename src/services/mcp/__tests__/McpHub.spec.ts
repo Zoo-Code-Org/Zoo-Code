@@ -14,6 +14,7 @@ import { ServerConfigSchema, McpHub } from "../McpHub"
 import { McpOAuthClientProvider } from "../McpOAuthClientProvider"
 import { OAUTH_FLOW_TIMEOUT_MS } from "../constants"
 import { t } from "../../../i18n"
+import { clearMcpToolAliases, recordMcpToolAlias, resolveMcpToolAlias } from "../../../utils/mcp-name-ledger"
 
 type McpHubPrivate = {
 	watchMcpSettingsFile: () => Promise<void>
@@ -258,6 +259,85 @@ describe("McpHub", () => {
 		expect(console.error).toHaveBeenCalledWith("[McpHub] Failed to watch MCP settings file:", watcherError)
 		await failingHub.dispose()
 		watchSpy.mockRestore()
+	})
+
+	describe("alias scope rotation", () => {
+		it("keeps the disposed scope when a transport close fires during cleanup", async () => {
+			// The ledger is process-wide: isolate this test's records.
+			clearMcpToolAliases()
+
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					mcpServers: {
+						"dispose-server": {
+							type: "stdio",
+							command: "node",
+							args: ["test.js"],
+						},
+					},
+				}),
+			)
+
+			const stdioModule = await import("@modelcontextprotocol/sdk/client/stdio.js")
+			const StdioClientTransport = stdioModule.StdioClientTransport as ReturnType<typeof vi.fn>
+
+			const mockTransport = {
+				start: vi.fn().mockResolvedValue(undefined),
+				// The SDK fires the hub's onclose handler when the transport
+				// closes. dispose() awaits this close call, so the handler's
+				// notification work runs inside dispose's cleanup window,
+				// exactly like a real transport close during teardown.
+				close: vi.fn(async () => {
+					const onclose = mockTransport.onclose as (() => Promise<void>) | null
+					if (onclose) {
+						await onclose()
+					}
+				}),
+				stderr: {
+					on: vi.fn(),
+				},
+				onerror: null,
+				onclose: null as null | (() => Promise<void>),
+			}
+			StdioClientTransport.mockImplementation(function () {
+				return mockTransport
+			})
+
+			const clientModule = await import("@modelcontextprotocol/sdk/client/index.js")
+			const Client = clientModule.Client as ReturnType<typeof vi.fn>
+			const mockClient = {
+				connect: vi.fn().mockResolvedValue(undefined),
+				close: vi.fn().mockResolvedValue(undefined),
+				getInstructions: vi.fn().mockReturnValue("test instructions"),
+				request: vi.fn().mockResolvedValue({ tools: [], resources: [], resourceTemplates: [] }),
+			}
+			Client.mockImplementation(function () {
+				return mockClient
+			})
+
+			const hub = new McpHub(mockProvider as ClineProvider)
+			await hub.waitUntilReady()
+
+			// The racing build's snapshot: the scope the hub owns now, the
+			// one dispose() will end.
+			const scopeAtBuildTime = hub.getToolAliasScopeId()
+
+			await hub.dispose()
+			expect(mockTransport.close).toHaveBeenCalled()
+
+			// The close ran the hub's onclose handler inside the cleanup
+			// window, and its server-list notification must not rotate to a
+			// fresh scope nobody will end: after disposal the hub's scope
+			// stays the one dispose() ended (CR thread 4729026198).
+			expect(hub.getToolAliasScopeId()).toBe(scopeAtBuildTime)
+
+			// A build that raced past the end records under the scope
+			// dispose() ended; the ledger refuses it, so the pair never
+			// counts as advertised.
+			const functionName = "mcp--dispose-server--test-tool"
+			recordMcpToolAlias(functionName, "dispose-server", "test-tool", hub.getToolAliasScopeId())
+			expect(resolveMcpToolAlias(functionName)).toBeUndefined()
+		})
 	})
 
 	describe("getMcpSettingsFilePath", () => {
