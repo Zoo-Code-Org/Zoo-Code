@@ -501,6 +501,10 @@ describe("ContextProxy", () => {
 			// stale restore.
 			mockSecrets.get.mockResolvedValue(undefined)
 			await proxy.resetAllState()
+			// Read back inside the write-owner window, after the reset cleared the
+			// secret token: sampling only after the rejection lets a stale value
+			// surface while the window is still held and still pass this test.
+			expect(proxy.getSecret("apiKey")).toBeUndefined()
 
 			failStore(new Error("secrets failed"))
 			await expect(pending).rejects.toThrow("secrets failed")
