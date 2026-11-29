@@ -11,9 +11,13 @@
 \* Host readers of searchTurns are checked in McpToolSelectionLifecycle (SharedDefault). This file is the webview.
 \* Expect: Raw and Omitted fail RoundTrip. NoZero fails ValidReachable. Fixed holds.
 \* Expect: a null result for the fixed code. The UI uses the same schema as the host.
-\* Assumption: React restores a controlled input after a rejected edit. So the shown value is cachedState.
+\* Assumption: React restores a controlled input after a rejected edit. So the panel shows Resolve of cachedState.
 \* Result: Fixed holds in 150 states. Raw and Omitted fail RoundTrip. NoZero fails ValidReachable.
 \* Result: null result for the fixed code. The first Fixed run failed TypeOK. It was a spec error, not a code defect.
+\* False alarm: RoundTrip first compared the raw cache. Raw failed on -1 over an unset value, but the panel showed 3.
+\* Result after that fix: Raw fails on -1 over a stored 0. The panel shows 3 and the host keeps 0.
+\* Review PR 2779 round 1: 1 added (spec file, RoundTrip), 0 covered, 5 gap.
+\*   Gap: McpView test mock, tooltip keyboard focus and 3 tooltip texts. No state or input expresses them.
 \* Replay: parseInt in parseMcpDynamicLoadInput (Raw) fails 7 tests. A minimum of 1 (NoZero) fails 3 tests.
 \* Replay: removal of initialK from handleSubmit (Omitted) fails the SettingsView save test.
 \* Property test: McpDynamicLoadSettings.spec.tsx. Accepted values resolve to themselves. Rejected integers resolve to the default.
@@ -35,8 +39,11 @@ UiAccepts(k, v) ==
       [] Variant = "NoZero" -> v # Cleared /\ v >= 1
       [] OTHER -> SchemaAccepts(k, v)
 Sent == IF Variant = "Omitted" THEN Keys \ {"initialK"} ELSE Keys
-Effective(k) == IF stored[k] = Unset THEN Default[k] ELSE stored[k]
-Posted == [k \in Keys |-> Effective(k)]
+\* resolveMcpDynamicLoadSettings. The host posts it and the panel renders it.
+Resolve(k, v) == IF v # Unset /\ SchemaAccepts(k, v) THEN v ELSE Default[k]
+Posted == [k \in Keys |-> Resolve(k, stored[k])]
+\* PR 2779 thread 4732337414: compare the rendered value, not the raw cache.
+Displayed == [k \in Keys |-> Resolve(k, cached[k])]
 
 Init == /\ stored \in [Keys -> {Unset} \cup (Typed \ {Cleared})]
         /\ \A k \in Keys : IF stored[k] = Unset THEN TRUE ELSE SchemaAccepts(k, stored[k])
@@ -73,6 +80,6 @@ TypeOK == /\ stored \in [Keys -> {Unset} \cup Shown]
           /\ cached \in [Keys -> Shown]
           /\ dirty \in BOOLEAN
           /\ rejectedValid \in BOOLEAN
-RoundTrip == ~dirty => cached = Posted
+RoundTrip == ~dirty => Displayed = Posted
 ValidReachable == ~rejectedValid
 ====

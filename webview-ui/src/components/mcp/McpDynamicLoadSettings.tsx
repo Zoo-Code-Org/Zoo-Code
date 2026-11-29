@@ -1,16 +1,16 @@
-import { globalSettingsSchema, resolveMcpDynamicLoadSettings, type ExtensionState } from "@roo-code/types"
+import {
+	globalSettingsSchema,
+	MAX_ATTACHED_DURING_ROLLING,
+	MCP_DYNAMIC_LOAD_KEYS,
+	resolveMcpDynamicLoadSettings,
+	type ExtensionState,
+	type McpDynamicLoadKey,
+} from "@roo-code/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { Input, StandardTooltip } from "@src/components/ui"
 
-const FIELDS = [
-	{ key: "mcp.dynamicLoad.searchTurns", name: "searchTurns" },
-	{ key: "mcp.dynamicLoad.threshold", name: "threshold" },
-	{ key: "mcp.dynamicLoad.initialK", name: "initialK" },
-	{ key: "mcp.dynamicLoad.searchK", name: "searchK" },
-] as const
-
-export type McpDynamicLoadKey = (typeof FIELDS)[number]["key"]
+export type { McpDynamicLoadKey }
 export type McpDynamicLoadValues = Pick<ExtensionState, McpDynamicLoadKey>
 
 /** Spec: McpDynamicLoadSettings, UiAccepts. webviewMessageHandler validates with the same schema. */
@@ -26,12 +26,7 @@ interface McpDynamicLoadSettingsProps {
 
 export const McpDynamicLoadSettings = ({ values, setValue }: McpDynamicLoadSettingsProps) => {
 	const { t } = useAppTranslation()
-	const resolved = resolveMcpDynamicLoadSettings(
-		values["mcp.dynamicLoad.threshold"],
-		values["mcp.dynamicLoad.initialK"],
-		values["mcp.dynamicLoad.searchTurns"],
-		values["mcp.dynamicLoad.searchK"],
-	)
+	const resolved = resolveMcpDynamicLoadSettings(values)
 
 	return (
 		<div className="mt-5 flex flex-col gap-3" data-testid="mcp-dynamic-load-settings">
@@ -41,29 +36,39 @@ export const McpDynamicLoadSettings = ({ values, setValue }: McpDynamicLoadSetti
 					{t("mcp:dynamicLoad.description")}
 				</p>
 			</div>
-			{FIELDS.map(({ key, name }) => (
-				<label key={key} className="flex items-center justify-between gap-4">
-					<span className="flex items-center gap-1">
-						{t(`mcp:dynamicLoad.${name}.label`)}
-						<StandardTooltip content={t(`mcp:dynamicLoad.${name}.tooltip`)}>
-							<span className="codicon codicon-info text-vscode-descriptionForeground" />
-						</StandardTooltip>
-					</span>
-					<Input
-						type="number"
-						min={globalSettingsSchema.shape[key].unwrap().minValue ?? undefined}
-						step={1}
-						className="w-24 rounded px-2 py-1 text-right"
-						value={resolved[name]}
-						onChange={(e) => {
-							const value = parseMcpDynamicLoadInput(key, e.target.value)
-							if (value !== undefined) setValue(key, value)
-						}}
-						onClick={(e) => e.currentTarget.select()}
-						data-testid={`mcp-dynamic-load-${name}`}
-					/>
-				</label>
-			))}
+			{MCP_DYNAMIC_LOAD_KEYS.map((key) => {
+				const name = key.slice("mcp.dynamicLoad.".length)
+				const inputId = `mcp-dynamic-load-${name}`
+				const tooltip = t(`mcp:dynamicLoad.${name}.tooltip`, { cap: MAX_ATTACHED_DURING_ROLLING })
+				return (
+					<div key={key} className="flex items-center justify-between gap-4">
+						<span className="flex items-center gap-1">
+							<label htmlFor={inputId}>{t(`mcp:dynamicLoad.${name}.label`)}</label>
+							<StandardTooltip content={tooltip}>
+								<button
+									type="button"
+									aria-label={tooltip}
+									className="codicon codicon-info cursor-help border-0 bg-transparent p-0 text-vscode-descriptionForeground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder"
+								/>
+							</StandardTooltip>
+						</span>
+						<Input
+							id={inputId}
+							type="number"
+							min={globalSettingsSchema.shape[key].unwrap().minValue ?? undefined}
+							step={1}
+							className="w-24 rounded px-2 py-1 text-right"
+							value={resolved[key]}
+							onChange={(e) => {
+								const value = parseMcpDynamicLoadInput(key, e.target.value)
+								if (value !== undefined) setValue(key, value)
+							}}
+							onClick={(e) => e.currentTarget.select()}
+							data-testid={inputId}
+						/>
+					</div>
+				)
+			})}
 		</div>
 	)
 }

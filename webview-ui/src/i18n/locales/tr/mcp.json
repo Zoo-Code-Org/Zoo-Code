@@ -66,7 +66,7 @@
 		"description": "Bir mod çok sayıda MCP aracı kullanabildiğinde, Zoo yalnızca görevle eşleşen araçları gönderir. Model daha fazla araç eklemek için mcp_load çağırabilir. Dinamik araç yüklemeyi kapatmak için Arama turları değerini 0 yap.",
 		"searchTurns": {
 			"label": "Arama turları",
-			"tooltip": "Dinamik araç yüklemeyi kapatmak için 0 yap. Zoo bu durumda tüm MCP araçlarını gönderir. Görev başladıktan veya bağlam yoğunlaştırıldıktan sonra bu sayıda kullanıcı mesajı boyunca, Zoo her yeni mesaj için araçları yeniden sıralar ve en iyi eşleşmeleri ekler. Zoo araç kaldırmaz. Yalnızca ilk seçimi tutmak için 1 yap."
+			"tooltip": "Dinamik araç yüklemeyi kapatmak için 0 yap. Zoo bu durumda tüm MCP araçlarını gönderir. Görev başladıktan veya bağlam yoğunlaştırıldıktan sonra bu sayıda kullanıcı mesajı boyunca, Zoo her yeni mesaj için araçları yeniden sıralar ve en iyi eşleşmeleri ekler. Zoo araç kaldırmaz. Bu otomatik eklemeler {{cap}} araç eklendiğinde durur. Yeni mesajlar için eklemeleri durdurmak için 1 yap. Model araç eklemek için yine de mcp_load çağırabilir."
 		},
 		"threshold": {
 			"label": "Araç eşiği",

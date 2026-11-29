@@ -66,7 +66,7 @@
 		"description": "Quand un mode peut utiliser beaucoup d'outils MCP, Zoo envoie uniquement les outils qui correspondent à la tâche. Le modèle peut appeler mcp_load pour ajouter d'autres outils. Pour désactiver le chargement dynamique des outils, règle Tours de recherche sur 0.",
 		"searchTurns": {
 			"label": "Tours de recherche",
-			"tooltip": "Règle sur 0 pour désactiver le chargement dynamique des outils. Zoo envoie alors tous les outils MCP. Pendant ce nombre de messages de l'utilisateur après le début de la tâche ou la condensation du contexte, Zoo reclasse les outils pour chaque nouveau message et ajoute les meilleures correspondances. Zoo ne retire aucun outil. Règle sur 1 pour garder uniquement la première sélection."
+			"tooltip": "Règle sur 0 pour désactiver le chargement dynamique des outils. Zoo envoie alors tous les outils MCP. Pendant ce nombre de messages de l'utilisateur après le début de la tâche ou la condensation du contexte, Zoo reclasse les outils pour chaque nouveau message et ajoute les meilleures correspondances. Zoo ne retire aucun outil. Ces ajouts automatiques s'arrêtent quand {{cap}} outils sont attachés. Règle sur 1 pour arrêter les ajouts pour les nouveaux messages. Le modèle peut toujours appeler mcp_load pour attacher des outils."
 		},
 		"threshold": {
 			"label": "Seuil d'outils",

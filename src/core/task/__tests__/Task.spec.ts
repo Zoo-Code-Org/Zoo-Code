@@ -2936,7 +2936,7 @@ describe("Cline", () => {
 			expect(promptSpy.mock.calls[2][2]).toBeUndefined()
 			expect(warningCalls(saySpy)).toHaveLength(1)
 
-			task["armInstructionRefresh"]()
+			task["onContextCondensed"]()
 			await task.attemptApiRequest(0).next()
 			expect(Array.isArray(promptSpy.mock.calls[3][2])).toBe(true)
 			expect(warningCalls(saySpy)).toHaveLength(2)
@@ -3052,7 +3052,7 @@ describe("Cline", () => {
 			promptSpy
 				.mockImplementationOnce(async (_state, _modelInfo, collector) => {
 					collector?.push({ sourcePath: "/workspace/old.roorules", code: "EACCES" })
-					task["armInstructionRefresh"]()
+					task["onContextCondensed"]()
 					return "superseded prompt"
 				})
 				.mockImplementation(async (_state, _modelInfo, collector) => {
@@ -6157,8 +6157,10 @@ describe("Cline", () => {
 								expect(options).toEqual(
 									expect.objectContaining({
 										task,
-										mcpDynamicLoadThreshold: 2,
-										mcpDynamicLoadInitialK: 1,
+										mcpDynamicLoad: expect.objectContaining({
+											"mcp.dynamicLoad.threshold": 2,
+											"mcp.dynamicLoad.initialK": 1,
+										}),
 									}),
 								)
 							}

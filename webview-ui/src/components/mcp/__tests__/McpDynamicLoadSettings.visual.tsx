@@ -16,7 +16,7 @@ for (const theme of visualThemes) {
 test("shows the kill-switch in the search turns tooltip", async ({ mount, page }) => {
 	const component = mountedStory(await mount("mcp-dynamic-load-settings"))
 	const story = component.getByTestId("mcp-dynamic-load-settings-story")
-	await story.getByText("Search turns").locator(".codicon-info").hover()
+	await story.getByRole("button", { name: /^Set 0 to turn off dynamic tool loading/ }).hover()
 	const tooltip = page.getByRole("tooltip")
 	await expect(tooltip).toContainText("Set 0 to turn off dynamic tool loading")
 	await expect(page).toHaveScreenshot("mcp-dynamic-load-settings-kill-switch-tooltip.png")

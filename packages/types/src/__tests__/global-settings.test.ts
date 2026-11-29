@@ -4,7 +4,7 @@ import {
 	GLOBAL_SETTINGS_KEYS,
 	globalSettingsSchema,
 } from "../global-settings.js"
-import { resolveMcpDynamicLoadSettings } from "../mcp.js"
+import { MCP_DYNAMIC_LOAD_KEYS, resolveMcpDynamicLoadSettings } from "../mcp.js"
 
 describe("destructive command guard global setting", () => {
 	it("is opt-in by default", () => {
@@ -74,21 +74,24 @@ describe.each([
 	})
 })
 
+const everyKey = (value: unknown) => Object.fromEntries(MCP_DYNAMIC_LOAD_KEYS.map((key) => [key, value]))
+
 describe("runtime MCP routing defaults", () => {
 	it.each([undefined, null, -1, 1.5, NaN, Infinity, "30", {}])("replaces invalid input %j", (value) => {
-		expect(resolveMcpDynamicLoadSettings(value, value, value, value)).toEqual({
-			threshold: 50,
-			initialK: 30,
-			searchTurns: 7,
-			searchK: 10,
+		expect(resolveMcpDynamicLoadSettings(everyKey(value))).toEqual({
+			"mcp.dynamicLoad.threshold": 50,
+			"mcp.dynamicLoad.initialK": 30,
+			"mcp.dynamicLoad.searchTurns": 7,
+			"mcp.dynamicLoad.searchK": 10,
 		})
 	})
 	it("preserves a zero threshold, a positive limit and zero search turns", () => {
-		expect(resolveMcpDynamicLoadSettings(0, 1, 0, 1)).toEqual({
-			threshold: 0,
-			initialK: 1,
-			searchTurns: 0,
-			searchK: 1,
-		})
+		const values = {
+			"mcp.dynamicLoad.threshold": 0,
+			"mcp.dynamicLoad.initialK": 1,
+			"mcp.dynamicLoad.searchTurns": 0,
+			"mcp.dynamicLoad.searchK": 1,
+		}
+		expect(resolveMcpDynamicLoadSettings(values)).toEqual(values)
 	})
 })

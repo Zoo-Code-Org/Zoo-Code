@@ -3,7 +3,7 @@ import path from "path"
 import type OpenAI from "openai"
 
 import type { ProviderSettings, ModeConfig, ModelInfo } from "@roo-code/types"
-import { resolveMcpDynamicLoadSettings } from "@roo-code/types"
+import { resolveMcpDynamicLoadSettings, type McpDynamicLoadSettings } from "@roo-code/types"
 import { customToolRegistry, formatNative } from "@roo-code/core"
 
 import type { ClineProvider } from "../webview/ClineProvider"
@@ -21,9 +21,8 @@ import {
 
 interface BuildToolsOptions {
 	task?: Pick<Task, "attachedMcpToolNames" | "initializeAttachedMcpTools" | "mcpToolStatus">
-	mcpDynamicLoadThreshold?: number
-	mcpDynamicLoadInitialK?: number
-	mcpDynamicLoadSearchTurns?: number
+	/** The resolved values from ClineProvider.getState. Absent values use the defaults. */
+	mcpDynamicLoad?: McpDynamicLoadSettings
 	provider: ClineProvider
 	cwd: string
 	mode: string | undefined
@@ -126,13 +125,11 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		disabledTools,
 		modelInfo,
 	})
-	const { threshold, initialK, searchTurns } = resolveMcpDynamicLoadSettings(
-		options.mcpDynamicLoadThreshold,
-		options.mcpDynamicLoadInitialK,
-		options.mcpDynamicLoadSearchTurns,
-	)
+	const mcpDynamicLoad = options.mcpDynamicLoad ?? resolveMcpDynamicLoadSettings({})
+	const searchTurns = mcpDynamicLoad["mcp.dynamicLoad.searchTurns"]
 	const totalScoped = filteredMcpTools.length
-	const gated = options.task !== undefined && searchTurns > 0 && totalScoped > threshold
+	const gated =
+		options.task !== undefined && searchTurns > 0 && totalScoped > mcpDynamicLoad["mcp.dynamicLoad.threshold"]
 
 	// Check if the model supports images for read_file tool description.
 	const supportsImages = modelInfo?.supportsImages ?? false
@@ -163,7 +160,10 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		const scopedTools = getMcpToolCatalog(mcpHub, allowedMcpServers)
 			.filter(({ name }) => scopedNames.has(name))
 			.map(({ serverName, tool }) => ({ serverName, toolName: tool.name, description: tool.description ?? "" }))
-		await options.task.initializeAttachedMcpTools(scopedTools, { initialK, searchTurns })
+		await options.task.initializeAttachedMcpTools(scopedTools, {
+			initialK: mcpDynamicLoad["mcp.dynamicLoad.initialK"],
+			searchTurns,
+		})
 		// This gate limits advertised definitions. Existing execution authorization
 		// still decides whether a requested tool call is permitted.
 		const attached = options.task.attachedMcpToolNames

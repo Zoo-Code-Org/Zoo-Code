@@ -32,6 +32,7 @@ import {
 	isTelemetryOptedIn,
 	type MentionSegment,
 	globalSettingsSchema,
+	isMcpDynamicLoadKey,
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
 import { customToolRegistry } from "@roo-code/core"
@@ -888,12 +889,7 @@ export const webviewMessageHandler = async (
 						}
 					} else if (key === "execaShellPath") {
 						Terminal.setExecaShellPath(value as string | undefined)
-					} else if (
-						key === "mcp.dynamicLoad.threshold" ||
-						key === "mcp.dynamicLoad.initialK" ||
-						key === "mcp.dynamicLoad.searchTurns" ||
-						key === "mcp.dynamicLoad.searchK"
-					) {
+					} else if (isMcpDynamicLoadKey(key)) {
 						const parsed = globalSettingsSchema.shape[key].safeParse(value)
 						if (!parsed.success) {
 							console.warn(
