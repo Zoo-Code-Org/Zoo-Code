@@ -59,6 +59,19 @@
 \* Simplification result: null result. Fixed state counts stay 128 (epoch) and 43 (selection); all 13 fault configs fail.
 \* Replay: all 158 focused selection and persistence tests pass, including bounded-history and snapshot-order properties.
 \* Cost: focused tests take 4.6 seconds. Agent time and gate wall time were not measured.
+\* Review ratchet: PR 2323 discussion_r4729239711 adds the window-1 input in McpToolSelectionWindowOneMC.
+\* TopicReachable now requires an enabled supplemental window. Window 2 keeps its reachability check.
+\* Review discussion_r4729239716 is a gap: a behavior model cannot check the strength of test assertions.
+\* The disk reload test now checks the complete selected set after both builds. Round: 0 covered, 1 added, 1 gap.
+\* Result: Fixed holds in 43 states. All six faults fail. The window-1 check holds in 36 states.
+\* Scope refactor expectation: null result. Derive overlap directly from the catalog and selected names.
+\* Failure to prevent: a live scope loses all selected tools without a full rank, or an empty selection reranks.
+\* Source: McpToolSelection.select scope. Sink: fullRank. Existing scope-pair properties check both cases.
+\* Keep initialized, epoch, and ranked cursor. Empty selections and delayed ranks need distinct state.
+\* Scope refactor result: null result. All 20 TLC verdicts stay unchanged; all 175 focused tests pass.
+\* The production scope model passes 530 states and 80 scenarios. All four selection fault injections fail.
+\* Root tests pass all 14 tasks. Types and lint pass. Suppression counts are unchanged. Focused tests take 5.5 seconds.
+\* Cost: each TLC config takes under 1 second. Agent time was not measured.
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -179,7 +192,7 @@ Next == InitialRank \/ UserMessage \/ SupplementalRank \/ Condense
 Spec == Init /\ [][Next]_vars
 
 TopicReachable ==
-    (phase = "model_ready" /\ InWindow /\ Cardinality(selection) < MaxAttached)
+    (phase = "model_ready" /\ InWindow /\ SearchTurns > 1 /\ Cardinality(selection) < MaxAttached)
         => RelevantTools \cap selection # {}
 
 PrunedSinceCondense == Cardinality(selection) <= InitialK + SupplementalK * (turn - condensedTurn)

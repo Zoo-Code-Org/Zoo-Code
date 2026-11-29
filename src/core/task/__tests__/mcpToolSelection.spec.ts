@@ -185,6 +185,20 @@ describe("ranking on the latest user message", () => {
 		}
 	})
 
+	// WindowReachable: window 1 keeps the initial topic after a summary; window 2 can add the new topic.
+	it.each([1, 2])("keeps the topic contract after condensation with window %s", async (searchTurns) => {
+		const { rank, selection, select } = setup(undefined, searchTurns)
+		rank.mockResolvedValue(jiraNames)
+		await select([userTurn("jira")])
+		selection.reset()
+		await select([userTurn("jira"), summary])
+		expect([...selection.names]).toEqual(jiraNames)
+		rank.mockResolvedValue(slackNames)
+		await select([userTurn("jira"), summary, userTurn("slack")])
+		expect([...selection.names]).toEqual(searchTurns === 1 ? jiraNames : [...jiraNames, ...slackNames])
+		expect(rank).toHaveBeenCalledTimes(searchTurns === 1 ? 2 : 3)
+	})
+
 	it.each([undefined, []])("saves an empty initial rank only when selection is absent (%s)", async (saved) => {
 		const persist = vi.fn(async () => {})
 		const rank = vi.fn(async () => [])
