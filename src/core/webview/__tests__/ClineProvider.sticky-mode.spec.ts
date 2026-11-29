@@ -2434,6 +2434,12 @@ describe("ClineProvider - Sticky Mode", () => {
 			// post-write assertion read the seed no matter what the provider wrote.
 			await provider.contextProxy.setValue("viewStates", { "stable-test-view": { mode: "architect" } })
 
+			// Give the registration an entry to re-key. A mode saved while the view still holds its
+			// temporary pre-launch id is durable under that id, so the registration below has to move
+			// it. Without such an entry the rekey returns before it ever looks at the destination, and
+			// the assertions below could not catch a registration that dropped the temporary entry.
+			await provider.saveViewState("mode", "debug")
+
 			const states = provider["getPersistedViewStates"]({ fresh: true })
 			expect(Object.getPrototypeOf(states)).toBeNull()
 			// A view id such as "constructor" must read as an absent entry, not as the
@@ -2441,12 +2447,18 @@ describe("ClineProvider - Sticky Mode", () => {
 			// and never writes it under the stable key.
 			expect(states["constructor"]).toBeUndefined()
 			expect(states["stable-test-view"]).toEqual({ mode: "architect" })
+			// The entry the registration is about to re-key, held under this instance's temporary id.
+			expect(states[provider["viewId"]]).toMatchObject({ mode: "debug" })
 
-			// Registering such an id must not make an inherited member look like a
-			// persisted entry: the lookup still reports an absent entry, so the rekey keeps the
-			// temporary entry instead of deleting it.
+			// Registering such an id must not make an inherited member look like a persisted entry:
+			// the destination still reads as absent, so the rekey moves this view's temporary entry
+			// onto the registered id instead of dropping it.
 			await provider["setViewStateId"]("constructor")
-			expect(provider["getPersistedViewStates"]({ fresh: true })["constructor"]).toBeUndefined()
+			const registered = provider["getPersistedViewStates"]({ fresh: true })
+			expect(registered["constructor"]).toMatchObject({ mode: "debug" })
+			expect(registered["stable-test-view"]).toEqual({ mode: "architect" })
+			// The temporary entry is gone rather than left orphaned beside the new one.
+			expect(registered[provider["viewId"]]).toBeUndefined()
 		})
 
 		it("drops a persisted entry whose fields hydration cannot use", async () => {
