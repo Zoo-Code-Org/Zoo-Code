@@ -263,6 +263,79 @@ describe("safeWriteJson lock key under a peer commit", () => {
 		}
 	})
 
+	it("publishes an ordinary first write whose key differs from its own spelling only by normalization", async () => {
+		// The lock key is canonical while the caller's spelling need not be: an ancestor directory reached
+		// through a link makes the key and the requested path differ with nothing moved and no file
+		// repointed. Both guards on this path therefore exempt the state where the target is not there
+		// yet, because that fallback is the caller's own spelling and the canonical key of that spelling is
+		// the key already held. Simplifying either half into a plain comparison would refuse this write -
+		// a brand new file in a writable directory - which is the new failure the exemptions exist to keep
+		// away. The named directory is real, so the absent-target resolution below is a real ENOENT; only
+		// what the directory resolves to is supplied by the double, exactly as the link cases above do.
+		const canonicalDir = await makeDir("normkey-canonical-")
+		const namedDir = await makeDir("normkey-named-")
+		const callerPath = path.join(namedDir, "task.json")
+		const canonicalKey = path.join(canonicalDir, "task.json")
+		// The real resolution is still what answers for the file itself: the target is genuinely
+		// absent from the named directory, so the fallback below is a real ENOENT and not a double.
+		const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		currentLink = namedDir
+		const order: string[] = []
+		let released = false
+		mockedRealpath.mockImplementation(async (target) => {
+			const text = String(target)
+			if (text === namedDir) {
+				order.push(`resolve:ancestor`)
+				return canonicalDir
+			}
+			order.push(`resolve:caller`)
+			// Real absence, not a double: the file is not in the named directory, so the resolution
+			// falls back to the spelling the caller was given.
+			return actual.realpath(text)
+		})
+		mockedLstat.mockImplementation(async (target) => {
+			order.push(`lstat:caller`)
+			if (String(target) === namedDir) {
+				// The directory is the only part whose meaning the double supplies: it resolves through
+				// a link, which is what makes the key differ from the spelling the caller named.
+				return symlinkStat(target)
+			}
+			throw enoent
+		})
+		mockedAcquireFileLock.mockImplementation(async () => {
+			order.push(`lock:canonical`)
+			return async () => {
+				order.push(`release`)
+				released = true
+			}
+		})
+		const outcome = await safeWriteJson(callerPath, { id: "written" }).then(
+			() => "resolved" as const,
+			(error: unknown) => error,
+		)
+
+		// The harm this row protects against is a new refusal on an ordinary path: a write that is
+		// allowed today would start throwing LockKeyMovedError because the key and the spelling differ.
+		expect(outcome).toBe("resolved")
+		// And the write really landed where the caller named it, with the intended content.
+		expect(JSON.parse(await fs.readFile(callerPath, "utf8"))).toEqual({ id: "written" })
+		expect(released).toBe(true)
+		// The two states the exemptions separate are pinned here: the key really was the canonical
+		// spelling of a different directory, while the recovery and publish resolutions both reported
+		// the caller's own spelling because the target was absent.
+		expect(mockedAcquireFileLock).toHaveBeenCalledWith(canonicalKey)
+		expect(order).toEqual([
+			`resolve:caller`,
+			`lstat:caller`,
+			`resolve:ancestor`,
+			`lock:canonical`,
+			`resolve:caller`,
+			`lstat:caller`,
+			`resolve:caller`,
+			`lstat:caller`,
+			`release`,
+		])
+	})
 	it("releases the lock when the resolution under the lock rejects", async () => {
 		const order: string[] = []
 		let released = false
