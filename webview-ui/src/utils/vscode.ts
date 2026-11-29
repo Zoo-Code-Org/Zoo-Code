@@ -128,7 +128,12 @@ export class VSCodeAPIWrapper {
 		try {
 			if (typeof localStorage?.getItem === "function") {
 				const state = localStorage.getItem("vscodeState")
-				return state ? JSON.parse(state) : this.fallbackState
+				// A read that succeeds and finds no key means the record was cleared outside this wrapper (another
+				// tab, a storage reset): report it as absent rather than serve the in-memory copy of data
+				// durable storage no longer holds, which would keep this view claiming a removed id until
+				// the next reload. The fallback stays authoritative only where storage itself failed - a
+				// read error, or the unpersisted write flagged above.
+				return state === null ? undefined : JSON.parse(state)
 			}
 		} catch {
 			return this.fallbackState

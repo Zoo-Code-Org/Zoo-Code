@@ -486,6 +486,33 @@ describe("VSCodeAPIWrapper", () => {
 		backing.vscodeState = JSON.stringify({ mode: "code", viewStateId: "recovered-view", external: true })
 		expect(wrapper.getState()).toEqual({ mode: "code", viewStateId: "recovered-view", external: true })
 	})
+	it("reports no state when a successful read finds the key removed", () => {
+		const randomUUID = vi.fn().mockReturnValueOnce("reclaim-view").mockReturnValueOnce("fresh-view")
+		Object.defineProperty(globalThis, "crypto", {
+			configurable: true,
+			value: { randomUUID },
+		})
+		const storage = createMockStorage()
+		Object.defineProperty(globalThis, "localStorage", {
+			configurable: true,
+			value: storage,
+		})
+		const wrapper = new VSCodeAPIWrapper()
+
+		// The write lands, so the persisted record - not the in-memory copy - is what later reads serve.
+		expect(wrapper.getViewStateId()).toBe("reclaim-view")
+		expect(JSON.parse(storage.getItem("vscodeState")!)).toMatchObject({ viewStateId: "reclaim-view" })
+
+		// Browser storage is cleared outside the wrapper (another tab, a storage reset): the next read
+		// succeeds and finds no key. Serving the in-memory copy there would keep this wrapper claiming
+		// an id whose durable record is gone, and it would only notice after a reload - by which time
+		// it mints a different id for the same view.
+		storage.removeItem("vscodeState")
+		expect(wrapper.getState()).toBeUndefined()
+		expect(wrapper.getViewStateId()).toBe("fresh-view")
+		expect(JSON.parse(storage.getItem("vscodeState")!)).toMatchObject({ viewStateId: "fresh-view" })
+	})
+
 	it("restores the original global property descriptors after stubbing them", () => {
 		expect(Object.getOwnPropertyDescriptor(globalThis, "crypto")).toEqual(cryptoDescriptor)
 		expect(Object.getOwnPropertyDescriptor(globalThis, "localStorage")).toEqual(localStorageDescriptor)
