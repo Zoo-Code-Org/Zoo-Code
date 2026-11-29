@@ -116,6 +116,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 		const allEmbeddings: number[][] = []
 		const usage = { promptTokens: 0, totalTokens: 0 }
 		const remainingTexts = [...processedTexts]
+		const countedBatches = new Set<string>()
 
 		while (remainingTexts.length > 0) {
 			const currentBatch: string[] = []
@@ -162,8 +163,11 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 					}))
 				this.completedEmbeddings.set(batchKey, batchResult)
 				allEmbeddings.push(...batchResult.embeddings)
-				usage.promptTokens += batchResult.usage.promptTokens
-				usage.totalTokens += batchResult.usage.totalTokens
+				// A repeated batch reuses one provider response, so its usage counts once per call.
+				const isFirstUse = Number(!countedBatches.has(batchKey))
+				countedBatches.add(batchKey)
+				usage.promptTokens += isFirstUse * batchResult.usage.promptTokens
+				usage.totalTokens += isFirstUse * batchResult.usage.totalTokens
 			}
 		}
 
