@@ -164,10 +164,10 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
 				this.completedEmbeddings.set(batchKey, batchResult)
 				allEmbeddings.push(...batchResult.embeddings)
 				// A repeated batch reuses one provider response, so its usage counts once per call.
-				const isFirstUse = Number(!countedBatches.has(batchKey))
+				const isFirstUse = !countedBatches.has(batchKey)
 				countedBatches.add(batchKey)
-				usage.promptTokens += isFirstUse * batchResult.usage.promptTokens
-				usage.totalTokens += isFirstUse * batchResult.usage.totalTokens
+				if (isFirstUse) usage.promptTokens += batchResult.usage.promptTokens
+				if (isFirstUse) usage.totalTokens += batchResult.usage.totalTokens
 			}
 		}
 
