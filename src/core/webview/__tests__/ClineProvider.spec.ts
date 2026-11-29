@@ -8446,6 +8446,64 @@ describe("ClineProvider", () => {
 			expect(provider["viewLocalState"].mode).toBeUndefined()
 		})
 
+		it("restores the mode that stood when setValues wrote after custom-mode registration fails", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+
+			// This file mocks getModeBySlug to resolve every slug. Stand in the production lookup so the
+			// payload own definition is what makes reviewer valid, exactly as createTask hands it over.
+			const actualModes = await vi.importActual<typeof import("../../../shared/modes")>("../../../shared/modes")
+			const modesModule = vi.mocked(await import("../../../shared/modes"))
+			const originalMode = modesModule.getModeBySlug("code")
+			modesModule.getModeBySlug.mockImplementation(actualModes.getModeBySlug)
+
+			try {
+				await provider.setValues({ mode: "code" })
+				delete provider["viewLocalState"].mode
+
+				// setValues awaits the registered custom-mode list while it validates the mode the payload
+				// asks for. Another view completes a shared-mode write inside that wait, so the value this
+				// call owns is the one standing at its own write - debug - not the code it read before.
+				let competingWriteRan = false
+				vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementation(async () => {
+					if (!competingWriteRan) {
+						competingWriteRan = true
+						await provider.contextProxy.setValue("mode", "debug")
+					}
+					return []
+				})
+				provider.customModesManager.updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+
+				await expect(
+					provider.createTask(
+						undefined,
+						undefined,
+						undefined,
+						{},
+						{
+							mode: "reviewer",
+							customModes: [
+								{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
+							],
+						},
+					),
+				).rejects.toThrow("registration down")
+
+				// The shared store must land on the mode the other view wrote, not on the value this call
+				// read before it awaited validation.
+				expect(provider.contextProxy.getValue("mode")).toBe("debug")
+			} finally {
+				modesModule.getModeBySlug.mockReturnValue(originalMode)
+			}
+
+			await provider.dispose()
+		})
+
 		it("deregisters the provider even when MCP cleanup rejects during dispose", async () => {
 			const provider = new ClineProvider(
 				mockContext,

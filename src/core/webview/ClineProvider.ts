@@ -5946,7 +5946,14 @@ export class ClineProvider
 		return { ...this.contextProxy.getValues(), ...this.viewLocalState }
 	}
 
-	public async setValues(values: RooCodeSettings, options?: { savedProfileName?: string }) {
+	/**
+	 * Write a group of settings through the shared store and this view's record, rolling both
+	 * halves back when either one fails. Returns what the shared store held immediately before
+	 * this call's own write group: another view can complete a write to the same key while this
+	 * call awaits the custom-mode validation below, so a later compensation must restore that
+	 * snapshot rather than anything read before the wait.
+	 */
+	public async setValues(values: RooCodeSettings, options?: { savedProfileName?: string }): Promise<RooCodeSettings> {
 		const sanitizedValues = withoutInvalidDisplaySettings(values, (key) =>
 			this.log(`[setValues] Ignored an invalid value for ${key}`),
 		)
@@ -6014,6 +6021,8 @@ export class ClineProvider
 			) as ProviderSettings
 			await this.refreshViewLocalStateForUpdatedProfile(options.savedProfileName, savedSettings)
 		}
+
+		return previousSharedValues
 	}
 
 	/**
@@ -6754,7 +6763,17 @@ export class ClineProvider
 			const modeWasProvided = Object.prototype.hasOwnProperty.call(configuration, "mode")
 			const requestedMode = configuration.mode
 			const previousViewMode = this.viewLocalState?.mode
-			await this.setValues(configuration)
+			// What the shared store held at setValues' own write group, which that call reports
+			// itself. Take it from there rather than trusting the read above: another view can
+			// complete a shared-mode write while setValues awaits mode validation, and restoring
+			// the pre-validation read would undo it. The empty stand-in covers a structural
+			// provider double whose setValues stub answers no value, and the read above stays the
+			// fallback for a payload whose mode never reached the write group (validation dropped
+			// an unknown slug), where this call owns nothing to restore.
+			const sharedValuesBeforeWrite: RooCodeSettings = (await this.setValues(configuration)) ?? {}
+			const rollbackSharedMode = Object.prototype.hasOwnProperty.call(sharedValuesBeforeWrite, "mode")
+				? sharedValuesBeforeWrite.mode
+				: previousMode
 
 			if (configuration.allowedCommands) {
 				await vscode.workspace
@@ -6804,7 +6823,7 @@ export class ClineProvider
 						// queued file I/O, so another view may have moved the layer in the meantime,
 						// and a payload that omitted mode never wrote one to roll back.
 						if (modeWasProvided && this.contextProxy.getValue("mode") === requestedMode) {
-							await this.contextProxy.setValue("mode", previousMode)
+							await this.contextProxy.setValue("mode", rollbackSharedMode)
 						}
 					} catch (rollbackError) {
 						this.log(
