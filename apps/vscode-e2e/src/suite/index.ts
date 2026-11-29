@@ -23,7 +23,7 @@ export async function run() {
 		)
 	}
 
-	const extension = vscode.extensions.getExtension<RooCodeAPI>("ZooCodeOrganization.zoo-code")
+	const extension = vscode.extensions.getExtension<E2eApi>("ZooCodeOrganization.zoo-code")
 
 	if (!extension) {
 		throw new Error("Extension not found")
