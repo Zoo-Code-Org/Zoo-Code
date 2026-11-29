@@ -2233,6 +2233,50 @@ describe("ReadFileTool", () => {
 				expect(reg.get(calledPath)?.complete).toBe(false)
 			})
 
+			it("an untruncated slice that starts past line 1 is recorded as an incomplete observation", async () => {
+				// Every fixture above pairs a partial view with wasTruncated, so none of them can show
+				// that completeness is a claim about coverage rather than about truncation. The local
+				// mock cannot produce the untruncated-past-line-1 shape on its own, so this runs the
+				// real slice reader through the tool: the lowest layer that reaches the observation.
+				const realReader = await vi.importActual<
+					typeof import("../../../integrations/misc/indentation-reader")
+				>("../../../integrations/misc/indentation-reader")
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(Buffer.from("line 1\nline 2\nline 3\nline 4\nline 5"))
+				// One call only: the tool slices exactly once per read, so the real reader stays scoped
+				// to this test.
+				mockedReadWithSlice.mockImplementationOnce(realReader.readWithSlice)
+
+				// Five lines, offset 2, limit 10: lines 2-5 come back whole and nothing is cut off, yet
+				// line 1 never reaches the model.
+				await readFileTool.execute(
+					{ path: "existing.ts", mode: "slice", offset: 2, limit: 10 },
+					mockTask as unknown as Task,
+					callbacks,
+				)
+
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("2 | line 2"))
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("5 | line 5"))
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+					expect.not.stringContaining("IMPORTANT: File content truncated."),
+				)
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.not.stringContaining("1 | line 1"))
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
+				expect(calledPath).toBe(path.resolve("/test/workspace", "existing.ts"))
+				expect(calledComplete).toBe(false)
+				// Not truncated is not the same as complete: a view still must not authorize a
+				// full-file replacement.
+				expect(reg.get(calledPath)?.complete).toBe(false)
+			})
+
 			it("a read that returned every line is recorded as a complete observation", async () => {
 				const mockTask = createMockTask({
 					observationRegistry: new ObservationRegistry(),
@@ -2257,6 +2301,73 @@ describe("ReadFileTool", () => {
 				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
 				expect(calledComplete).toBe(true)
 				expect(reg.get(calledPath)?.complete).toBe(true)
+			})
+
+			it("an indentation read that returned every line is recorded as a complete observation", async () => {
+				// The real reader again, so the range shape comes from the reader and not from a
+				// fixture: a single top-level block means the extraction returned the whole file, so
+				// the observation may carry full-file authority.
+				const realReader = await vi.importActual<
+					typeof import("../../../integrations/misc/indentation-reader")
+				>("../../../integrations/misc/indentation-reader")
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(Buffer.from("line 1\n    line 2\n    line 3"))
+				mockedReadWithIndentation.mockImplementationOnce(realReader.readWithIndentation)
+
+				await readFileTool.execute(
+					{ path: "existing.ts", mode: "indentation", indentation: { anchor_line: 1 } },
+					mockTask as unknown as Task,
+					callbacks,
+				)
+
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
+				expect(calledPath).toBe(path.resolve("/test/workspace", "existing.ts"))
+				expect(calledComplete).toBe(true)
+				expect(reg.get(calledPath)?.complete).toBe(true)
+			})
+
+			it("an indentation read that stopped short of the last line is recorded as an incomplete observation", async () => {
+				// The indentation twin of the case above: a second top-level block makes sibling
+				// exclusion stop the expansion at line 4 of 5, and the reader reports no truncation. So
+				// this row fails on coverage, not on wasTruncated.
+				const realReader = await vi.importActual<
+					typeof import("../../../integrations/misc/indentation-reader")
+				>("../../../integrations/misc/indentation-reader")
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(Buffer.from("line 1\n    line 2\nline 3\n    line 4\nline 5"))
+				mockedReadWithIndentation.mockImplementationOnce(realReader.readWithIndentation)
+
+				await readFileTool.execute(
+					{ path: "existing.ts", mode: "indentation", indentation: { anchor_line: 1 } },
+					mockTask as unknown as Task,
+					callbacks,
+				)
+
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				// The reader keeps the original leading whitespace, so the pin includes it.
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("4 |     line 4"))
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+					expect.stringContaining("Included ranges: 1-4 (total: 5 lines)"),
+				)
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.not.stringContaining("5 | line 5"))
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
+				expect(calledPath).toBe(path.resolve("/test/workspace", "existing.ts"))
+				expect(calledComplete).toBe(false)
+				expect(reg.get(calledPath)?.complete).toBe(false)
 			})
 
 			it("a legacy read whose line ranges leave lines out is recorded as an incomplete observation", async () => {
