@@ -2162,6 +2162,32 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				new ContextProxy(mockContext),
 				new WebviewFocusTracker(),
 			)
+			// The reviewer's point is the conversation, not only the view buffer: a live task under a
+			// pinned view carries its own sticky profile name and its own api handler built from that
+			// profile, and the re-pin moves both. Only the undo entry can hand them back, so the row
+			// that re-pins a sibling has to carry a task on it.
+			// Deliberately a different model from both profiles stored above: a conversation keeps the
+			// settings its handler was built from, so a rollback that rebuilt from the restored record
+			// would switch this conversation's model while looking like it restored it.
+			const siblingTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o-mini",
+			}
+			const siblingTask = {
+				taskId: "sibling-conversation",
+				_taskApiConfigName: "default",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
+					this._taskApiConfigName = name
+				}),
+				apiConfiguration: siblingTaskConfiguration,
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			vi.spyOn(sibling, "getCurrentTask").mockReturnValue(siblingTask as unknown as Task)
 			await sibling.activateProviderProfile({ name: "doomed-profile" })
 			vi.spyOn(sibling, "postStateToWebview").mockRejectedValue(new Error("sibling refresh gone"))
 
@@ -2181,6 +2207,13 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				// that belong to another profile.
 				expect(sibling["viewLocalState"].apiConfiguration).toBeUndefined()
 				expect((await sibling.getState()).apiConfiguration?.openRouterModelId).toBe("openai/gpt-4o")
+				// The conversation the sweep moved, both halves: only the undo entry knows what this view's
+				// task was running. A rollback that re-pointed the sticky name while leaving the handler
+				// on the survivor's settings, or that rebuilt from the restored record instead of handing
+				// back this conversation's own configuration, passes a name-only assertion.
+				expect(siblingTask.taskApiConfigName).toBe("doomed-profile")
+				expect(siblingTask.setTaskApiConfigName).toHaveBeenLastCalledWith("doomed-profile")
+				expect(siblingTask.updateApiConfiguration).toHaveBeenLastCalledWith(siblingTaskConfiguration)
 				expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
 				expect(provider.contextProxy.getValues().currentApiConfigName).toBe("doomed-profile")
 			} finally {
