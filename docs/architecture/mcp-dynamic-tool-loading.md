@@ -62,7 +62,8 @@ deferred to #583.
 
 ## Loading more tools
 
-A gated build also declares the native `mcp_load` tool. The model calls it with a
+A gated build also declares the native `mcp_load` tool when the effective tool
+policy allows it. The model calls it with a
 query when it needs an MCP tool that is not attached. `McpToolSelection.load`
 ranks the scope of the newest gated build and attaches up to
 `mcp.dynamicLoad.searchK` (default 10) matches. The next build declares them.
@@ -72,13 +73,18 @@ tool was attached, so a load cannot attach more than the old behavior did. A loa
 does not count as a user message and does not move the ranked message index. A
 repeated query attaches nothing new and does not save. Condensation removes loaded
 tools with the rest of the selection. A load that starts or completes after a
-condensation, before the next build, does not commit. The result tells the model
-to call `mcp_load` again in its next request.
+condensation, before the next build, does not commit. A condensation during the
+save of a load also discards the result. The result then tells the model to call
+`mcp_load` again in its next request.
 
 The next build intersects the selection with the current scope, so a load cannot
 declare a tool that the mode or the tool policy removes. `mcp_load` is declared
-only when the gate is on. It stays declared when the gate is on and every allowed
-MCP tool is attached. A call then lists the matches as already attached. A call
+only when the gate is on and the effective tool policy allows it. `disabledTools`
+can disable it. The default build then omits it from `tools`. A build with
+`includeAllToolsWithRestrictions` keeps the definition, but leaves `mcp_load` out
+of `allowedFunctionNames`. When the gate is on, the policy allows `mcp_load`, and
+every allowed MCP tool is attached, `mcp_load` stays declared. A call then lists
+the matches as already attached. A call
 when the gate is off does no harm, because that build declares every allowed MCP
 tool. `docs/architecture/tla/McpToolSelectionLoadMC.tla`
 checks that a load reaches the current topic at the cap and after the window.

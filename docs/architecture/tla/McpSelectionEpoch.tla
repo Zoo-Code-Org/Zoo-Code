@@ -45,40 +45,60 @@
 \* Review PR 2323 discussion_r4729239722 and discussion_r4729239726 extends cursor coverage in McpRankCursor.
 \* That submodel checks raw merge inputs and replacement input at one index without multiplying epoch states.
 \* Round: 0 covered, 2 added, 0 gap. The epoch invariants and all seven fault verdicts remain unchanged.
+\* Review ratchet: PR 2777, CodeRabbit thread PRRT_kwDOSK-bwM69Kzds. Source: McpToolSelection.load.
+\* Sink: the mcp_load result text. Failure: a reset during persist() removes loaded tools, but the result lists them.
+\* Invariant: LoadReported. A result shown to the model lists only names that the selection holds.
+\* Oracle: Task.condenseContext calls reset outside the load queue, so a reset can occur at each await.
+\* Expect: StaleLoadSave, the code before the fix, violates LoadReported. Other verdicts stay.
+\* False alarm: a state invariant failed when a reset came after the report. LoadReported checks the report step.
+\* Result: Fixed holds in 448 states. StaleLoadSave fails LoadReported in 4 steps. All seven earlier faults fail.
+\* Replay: the "reports the load" test in mcpToolSelection.spec.ts fails before the fix and passes after it.
+\* Round: 0 covered, 1 added, 1 gap. Gap: the doc thread PRRT_kwDOSK-bwM69Kzdp is prose, not state.
+\* Cost: the nine-config gate takes 7 seconds. Agent time was not measured.
 EXTENDS Naturals
 CONSTANT Variant
-VARIABLES epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch
-vars == <<epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch>>
+VARIABLES epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch,
+          report
+vars == <<epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch,
+          report>>
 Init == /\ epoch = 0 /\ names = {"old"} /\ phase = "before"
         /\ oldSaved = FALSE /\ turn = 1 /\ ranked = 1
         /\ loaded = FALSE /\ cursor = 1 /\ savedCursor = 1 /\ committed = FALSE
         /\ recovered = 0 /\ added = 0
         /\ validEpoch \in BOOLEAN
+        /\ report = "none"
 Reset == /\ phase = "before" /\ phase' = "reset"
          /\ IF Variant = "LostReset" THEN UNCHANGED <<epoch, names>>
             ELSE /\ epoch' = 1 /\ names' = {}
          /\ committed' = FALSE /\ cursor' = 0 /\ savedCursor' = 0
-         /\ UNCHANGED <<oldSaved, turn, ranked, loaded, recovered, added, validEpoch>>
+         /\ UNCHANGED <<oldSaved, turn, ranked, loaded, recovered, added, validEpoch, report>>
 FreshSave == /\ phase = "reset" /\ phase' = "fresh"
              /\ names' = names \cup {"new"}
              /\ cursor' = 1 /\ savedCursor' = 1
-             /\ UNCHANGED <<epoch, oldSaved, turn, ranked, loaded, committed, recovered, added, validEpoch>>
+             /\ UNCHANGED <<epoch, oldSaved, turn, ranked, loaded, committed, recovered, added, validEpoch, report>>
 OldSave == /\ ~oldSaved /\ oldSaved' = TRUE
            /\ names' = IF epoch = 0 \/ Variant = "StaleSave" THEN names \cup {"old"} ELSE names
-           /\ UNCHANGED <<epoch, phase, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch>>
+           /\ UNCHANGED <<epoch, phase, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch, report>>
 Message == /\ turn = 1 /\ turn' = 2
            /\ ranked' = IF Variant = "TextOnly" THEN ranked ELSE 2
-           /\ UNCHANGED <<epoch, names, phase, oldSaved, loaded, cursor, savedCursor, committed, recovered, added, validEpoch>>
+           /\ UNCHANGED <<epoch, names, phase, oldSaved, loaded, cursor, savedCursor, committed, recovered, added, validEpoch, report>>
 Reload == /\ ~loaded /\ loaded' = TRUE
           /\ cursor' = IF Variant = "LostCursor" THEN 0 ELSE savedCursor
-          /\ UNCHANGED <<epoch, names, phase, oldSaved, turn, ranked, savedCursor, committed, recovered, added, validEpoch>>
+          /\ UNCHANGED <<epoch, names, phase, oldSaved, turn, ranked, savedCursor, committed, recovered, added, validEpoch, report>>
 RankFinish == /\ ~committed
               /\ committed' = (epoch = 0 \/ Variant = "StaleRank")
-              /\ UNCHANGED <<epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, recovered, added, validEpoch>>
+              /\ UNCHANGED <<epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, recovered, added, validEpoch, report>>
 Recover == /\ recovered = 0 /\ recovered' = 1
            /\ added' = IF Variant = "RecoveryRoom" THEN 1 ELSE 0
-           /\ UNCHANGED <<epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, validEpoch>>
-Next == Reset \/ FreshSave \/ OldSave \/ Message \/ Reload \/ RankFinish \/ Recover
+           /\ UNCHANGED <<epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, validEpoch, report>>
+\* A load ranks and commits in phase "before". Only that epoch has a later reset.
+LoadCommit == /\ phase = "before" /\ report = "none" /\ report' = "saving"
+              /\ names' = names \cup {"load"}
+              /\ UNCHANGED <<epoch, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch>>
+LoadReport == /\ report = "saving"
+              /\ report' = IF epoch = 0 \/ Variant = "StaleLoadSave" THEN "shown" ELSE "dropped"
+              /\ UNCHANGED <<epoch, names, phase, oldSaved, turn, ranked, loaded, cursor, savedCursor, committed, recovered, added, validEpoch>>
+Next == Reset \/ FreshSave \/ OldSave \/ Message \/ Reload \/ RankFinish \/ Recover \/ LoadCommit \/ LoadReport
 Spec == Init /\ [][Next]_vars
 EpochOwned == phase # "before" => /\ epoch = 1 /\ "old" \notin names
 MessageRanked == ranked = turn
@@ -87,4 +107,5 @@ CursorRetained == loaded => cursor = savedCursor
 RankOwned == committed => epoch = 0
 \* One slot remains under the cap before recovery.
 RecoveryCapped == recovered + added <= 1
+LoadReported == [][LoadReport /\ report' = "shown" => "load" \in names]_vars
 ====

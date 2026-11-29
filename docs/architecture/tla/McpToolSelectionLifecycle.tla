@@ -13,7 +13,8 @@
 \* Failure 5: a reader of the stored searchTurns value gets a value that differs from the other readers.
 \* Invariant 5: SharedDefault. Each reader gets a valid stored value, 0 included, or else the shared default.
 \* Source: the stored mcp.dynamicLoad.searchTurns. Sinks: ClineProvider.getState, getStateToPostToWebview,
-\*   buildNativeToolsArrayWithRestrictions, and McpToolSelection.select. All use resolveMcpDynamicLoadSettings.
+\*   buildNativeToolsArrayWithRestrictions, and McpToolSelection.select. The first three use
+\*   resolveMcpDynamicLoadSettings. select uses the value from buildNativeToolsArrayWithRestrictions.
 \* Oracle: the schema. It rejects Unset and Invalid and accepts each natural number.
 \* Expect (Failure 5): a null result. FalsyDefault, a reader that replaces 0 with the default, violates SharedDefault.
 \* Oracle: the ranker returns relevant tools from scope, capped at k.
@@ -88,6 +89,12 @@
 \* Cost: the 12-config gate for the three selection modules takes 10 seconds. Agent time was not measured.
 \* Review round 1: 1 covered, 0 added, 2 gap. Covered: a load after a condensation. The Load precondition
 \*   had it, and the code did not. Gap: telemetry names and result text are not state.
+\* Simplification expectation: null result. select uses the limits that build-tools resolved. So WindowRead
+\*   equals GateRead, and the readers drop from four to three. FalsyDefault must still fail SharedDefault.
+\* Basis: https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/ checks input once at the boundary.
+\* Not modeled: persist moves to the constructor. It is the same callback on each call, so no state changes.
+\* Result: null result. Fixed holds in 91 states, window 1 and load in 78. FalsyDefault and all faults fail.
+\* Replay: 407 focused tests pass. Without the load epoch guard, the resetDuringSave test fails.
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -136,11 +143,12 @@ RankQueryTools == IF Variant = "TaskTextRerank" THEN TopicA ELSE RelevantTools
 Resolve(v) == IF v < 0 THEN DefaultSearchTurns ELSE v
 
 \* Each reader gets the output of the reader before it. getState reads storage.
+\* McpToolSelection.select uses the gate value as it is. It does not resolve again.
 StateRead(v) == Resolve(v)
 WebviewRead(v) == Resolve(StateRead(v))
 GateRead(v) == Resolve(StateRead(v))
 WindowRead(v) ==
-    IF Variant = "FalsyDefault" /\ GateRead(v) = 0 THEN DefaultSearchTurns ELSE Resolve(GateRead(v))
+    IF Variant = "FalsyDefault" /\ GateRead(v) = 0 THEN DefaultSearchTurns ELSE GateRead(v)
 
 \* TLC and check.sh report a violation only for a state-level invariant, so it names a variable.
 SharedDefault ==
