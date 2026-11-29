@@ -1064,6 +1064,35 @@ describe("ProviderSettingsManager", () => {
 		})
 	})
 
+	// getProfile branches at the caller: ClineProvider's activation snapshot tolerates
+	// only this type (ClineProvider.ts:4208), so a missing record must arrive typed by
+	// name and by id alike - the same contract deleteConfig delivers above.
+	describe("GetProfile", () => {
+		it("reports profile absence as the typed not-found signal", async () => {
+			await providerSettingsManager.saveConfig("sibling", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sibling-key",
+			})
+			const stored = JSON.parse(mockSecrets.store.mock.calls.at(-1)![1])
+			const siblingId: string = stored.apiConfigs.sibling.id
+			mockSecrets.get.mockResolvedValue(mockSecrets.store.mock.calls.at(-1)![1])
+
+			await expect(providerSettingsManager.getProfile({ name: "sibling" })).resolves.toMatchObject({
+				name: "sibling",
+				apiKey: "sibling-key",
+			})
+			await expect(providerSettingsManager.getProfile({ id: siblingId })).resolves.toMatchObject({
+				name: "sibling",
+			})
+
+			await expect(providerSettingsManager.getProfile({ name: "no-such-profile" })).rejects.toBeInstanceOf(
+				ProviderSettingsNotFoundError,
+			)
+			await expect(providerSettingsManager.getProfile({ id: "dead-beef-0000" })).rejects.toBeInstanceOf(
+				ProviderSettingsNotFoundError,
+			)
+		})
+	})
 	describe("LoadConfig", () => {
 		it("should load config and update current config name", async () => {
 			const existingConfig: ProviderProfiles = {

@@ -4989,6 +4989,129 @@ describe("ClineProvider", () => {
 		}
 	})
 
+	it("tolerates an absent sibling pin while activating another profile", async () => {
+		// A pin naming a record the store no longer has must not block an activation of
+		// another profile: the deletion path re-points that view itself
+		// (rePinViewLocalStateForDeletedProfile), and aborting here would let one stale view
+		// block every later activation in the host. The tolerance at
+		// ClineProvider.ts:4208 branches on ProviderSettingsNotFoundError, so getProfile
+		// must deliver that type for a missing record instead of the wrapper plain Error -
+		// verified through the real manager store, not an injected rejection.
+		const sibling = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"editor",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		const provider = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		try {
+			// The manager store holds the surviving profiles; the sibling pins a name the
+			// store never had (e.g. its secret was pruned by an earlier run while the pin
+			// survived).
+			await provider.providerSettingsManager.saveConfig("sibling-profile", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sibling-key",
+			})
+			await provider.providerSettingsManager.saveConfig("activated-profile", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-key",
+			})
+			await sibling["setViewStateId"]("ghost-view")
+			await sibling.saveViewState("currentApiConfigName", "ghost-profile")
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+			await provider.activateProviderProfile({ name: "activated-profile" })
+
+			// The activation committed: the manager wrote the selection and the write group
+			// carried the activated profile into the shared store next to the profile list.
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("activated-profile")
+			expect(provider.contextProxy.getProviderSettings().apiKey).toBe("activated-key")
+			const entries = (provider.contextProxy.getValue("listApiConfigMeta") ?? []).map((entry) => entry.name)
+			expect(entries).toContain("activated-profile")
+			// The stale view keeps its pin - the deletion path re-points it later - and holds no
+			// overlay, so it cannot pair another profile's settings with the ghost name.
+			expect(sibling["pinnedProfileName"]).toBe("ghost-profile")
+			expect(sibling["viewLocalState"].apiConfiguration).toBeUndefined()
+		} finally {
+			await sibling.dispose()
+			await provider.dispose()
+		}
+	})
+
+	it("aborts the activation when the absent sibling pin fails for a reason other than absence", async () => {
+		// The control for the tolerated absent pin: an unknown sibling profile - the record
+		// exists but the read rejects - must still fail the mutation before the shared
+		// write, so the activation never replaces settings nobody could read.
+		const sibling = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"editor",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		const provider = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		try {
+			await provider.providerSettingsManager.saveConfig("sibling-profile", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sibling-key",
+			})
+			await provider.providerSettingsManager.saveConfig("activated-profile", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-key",
+			})
+			await sibling["setViewStateId"]("unreadable-view")
+			await sibling.saveViewState("currentApiConfigName", "sibling-profile")
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const sharedSettingsBefore = provider.contextProxy.getProviderSettings()
+			// The pin names a stored record, but the settings read fails - a secret backend
+			// outage, not an absent record. Scope the failure to the pin read: the listing
+			// this activation reads before the snapshot stays readable, so the abort below
+			// is attributable to the sibling read rather than to the store being down.
+			// Shared-store baseline: the manager's secrets write spy is shared across the whole
+			// suite, so the invariant here is "the activation added no store write and no new
+			// store content", not an absolute call count (the seeding above wrote the store).
+			const storeSpy = vi.spyOn(mockContext.secrets, "store")
+			const storeWritesBefore = storeSpy.mock.calls.length
+			const profilesKey = "roo_cline_config_api_config"
+			const storeBlobBefore = mockContext.secrets.get(profilesKey)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockRejectedValue(
+				new Error("Failed to get profile: secret store read down"),
+			)
+
+			// The abort names the pin it could not resolve.
+			await expect(provider.activateProviderProfile({ name: "activated-profile" })).rejects.toThrow(
+				/sibling-profile/,
+			)
+
+			// Nothing reached the manager: the activation aborted before activateProfile, so
+			// the store holds no selection write and the shared provider keys still hold the
+			// pre-activation settings.
+			expect(storeSpy.mock.calls.length).toBe(storeWritesBefore)
+			expect(mockContext.secrets.get(profilesKey)).toBe(storeBlobBefore)
+			expect(provider.contextProxy.getProviderSettings()).toEqual(sharedSettingsBefore)
+			expect(sibling["pinnedProfileName"]).toBe("sibling-profile")
+			expect(sibling["viewLocalState"].apiConfiguration).toBeUndefined()
+		} finally {
+			await sibling.dispose()
+			await provider.dispose()
+		}
+	})
+
 	describe("view state persistence edge cases", () => {
 		it("should read viewStates from the ContextProxy cache when not fresh", async () => {
 			const provider = new ClineProvider(
