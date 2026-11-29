@@ -1013,6 +1013,36 @@ describe("ContextProxy", () => {
 			expect(proxy.getGlobalState("apiModelId")).toBeUndefined()
 			expect(proxy.getGlobalState("openAiBaseUrl")).toBeUndefined()
 		})
+		it("clears a stored openRouterBaseUrl when newly activated settings omit it", async () => {
+			// The rule that an activation stops carrying an endpoint the activated profile omits lived
+			// only behind ClineProvider: dropping the key from the clear rule kept every ContextProxy
+			// test green and turned red only in the ClineProvider suite. This row pins the rule at the
+			// layer that owns it, the way the rows above pin the other provider keys.
+			await proxy.updateGlobalState("apiProvider", providerIdentifiers.openrouter)
+			await proxy.updateGlobalState("openRouterBaseUrl", "https://relay.example")
+			await proxy.storeSecret("openRouterApiKey", "first-key")
+
+			const setValuesSpy = vi.spyOn(proxy, "setValues")
+
+			await proxy.setProviderSettings({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "second-key",
+				// Note: openRouterBaseUrl is not included, the way a profile without an endpoint override activates.
+			})
+
+			expect(setValuesSpy).toHaveBeenCalledWith(
+				expect.objectContaining({
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterBaseUrl: undefined,
+				}),
+			)
+			expect(proxy.getGlobalState("openRouterBaseUrl")).toBeUndefined()
+			expect(proxy.getProviderSettings().openRouterBaseUrl).toBeUndefined()
+			// The endpoint is persisted away, not just dropped from the cache.
+			expect(mockGlobalState.update).toHaveBeenCalledWith("openRouterBaseUrl", undefined)
+			// A key the new settings carry keeps its new value.
+			expect(mockSecrets.store).toHaveBeenCalledWith("openRouterApiKey", "second-key")
+		})
 	})
 
 	describe("resetAllState", () => {
