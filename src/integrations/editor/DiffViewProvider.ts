@@ -372,8 +372,11 @@ export class DiffViewProvider {
 				// unreachable and the write cannot be guarded.
 				throw new Error("Cannot guard the write: the owning task is no longer available")
 			}
+			// The buffer is BOM-free by construction; the file it replaces may not be, so
+			// the bytes handed to the guard carry whatever mark the original carried.
+			const publishContent = this.contentWithOriginalBOM(editedContent)
 			try {
-				await guardedWrite(guardTask, this.relPath, editedContent, "update")
+				await guardedWrite(guardTask, this.relPath, publishContent, "update")
 			} catch (error: unknown) {
 				// The guard rejected the publish: roll the editor buffer back to the
 				// content the diff started from - the file on disk is untouched - so no
@@ -393,7 +396,10 @@ export class DiffViewProvider {
 								normalizedEditedContent,
 							)
 				const editor = this.activeDiffEditor
-				const rollback = this.originalContent ?? ""
+				// Stripped, like every other buffer state this class writes (revertChanges does
+				// the same): the buffer this rollback lands in is BOM-free, and handing it the raw
+				// original would put a mark back that the publish rule above would then copy again.
+				const rollback = this.stripAllBOMs(this.originalContent ?? "")
 				const fullRange = updatedDocument.validateRange(
 					// Whole-document range: lineCount is one past the last line, so this
 					// covers every byte the buffer holds.
@@ -413,9 +419,13 @@ export class DiffViewProvider {
 			// Deliberately no updatedDocument.save() here: the guarded publish
 			// replaced the file through an atomic rename, so the file changed
 			// externally and a save would raise VS Code's save-conflict
-			// confirmation (which hangs unattended flows). The buffer and the file
-			// hold the same bytes, so the editor's external-change reconciliation
-			// clears the dirty flag on its own.
+			// confirmation (which hangs unattended flows). The file now holds the
+			// buffer's text plus the mark the original carried, and the buffer itself
+			// is untouched, so external-change reconciliation - not a save - is what
+			// clears the dirty flag. That reconciliation has to treat the mark as part
+			// of the document's encoding rather than of its text; these unit doubles
+			// cannot exercise the editor's own bookkeeping, so it is named as the
+			// assumption it is.
 		}
 
 		// Stop tracking touches and cancel any pending scroll-to-diff before any
@@ -1173,6 +1183,30 @@ export class DiffViewProvider {
 		} while (result !== previous)
 
 		return result
+	}
+
+	/**
+	 * Put back the byte-order mark the file on disk carried, for the text about to be
+	 * published over it.
+	 *
+	 * Every write this flow makes into the diff buffer goes through stripAllBOMs, so the
+	 * buffer - and the text the guard receives - is BOM-free even when the file being
+	 * replaced opened with a mark. Publishing that text unchanged drops the mark, and a
+	 * UTF-8-sig reader folds the first real character into the encoding signature, so the
+	 * published file is not the file the diff started from. The buffer stays BOM-free
+	 * everywhere else (revertChanges and the streamed edits both strip) and the publish
+	 * boundary is where the mark is restored, so the rule is applied once. It copies the
+	 * mark the original had - none stays none - and does nothing when the buffer already
+	 * carries one, which keeps a file from gaining a second signature.
+	 */
+	private contentWithOriginalBOM(editedContent: string): string {
+		const original = this.originalContent ?? ""
+		if (!original.startsWith("\uFEFF") || editedContent.startsWith("\uFEFF")) {
+			return editedContent
+		}
+		// The same run of marks stripAllBOMs would have removed, so a file that opened with
+		// more than one does not end up with fewer than it started with.
+		return original.slice(0, original.length - this.stripAllBOMs(original).length) + editedContent
 	}
 
 	async reset(): Promise<void> {

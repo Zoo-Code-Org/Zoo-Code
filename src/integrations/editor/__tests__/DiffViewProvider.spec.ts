@@ -1260,6 +1260,62 @@ describe("DiffViewProvider", () => {
 					)
 					expect(safeWriteText).not.toHaveBeenCalled()
 				})
+				it("keeps the byte-order mark the file on disk had when publishing the buffer", async () => {
+					// Every write this flow makes into the diff buffer is BOM-stripped, so publishing
+					// the buffer verbatim would publish a file without the mark the original had: a
+					// UTF-8-sig reader folds the first real character into the encoding signature.
+					// The buffer stays BOM-free and the publish boundary puts the mark back.
+					setupDirtyDoc("new content")
+					diffViewProvider["originalContent"] = "\uFEFFdisk content"
+
+					await diffViewProvider.saveChanges(false, 0)
+
+					expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "\uFEFFnew content", {
+						preCommitVerify: expect.any(Function),
+					})
+				})
+
+				it("does not mark twice when the buffer already carries the byte-order mark", async () => {
+					// A mark the user or the editor put back into the buffer is already the mark the
+					// publish needs; adding another would put two signatures on one file.
+					setupDirtyDoc("\uFEFFnew content")
+					diffViewProvider["originalContent"] = "\uFEFFdisk content"
+
+					await diffViewProvider.saveChanges(false, 0)
+
+					const published = String(vi.mocked(safeWriteText).mock.calls[0][1])
+					expect(published.startsWith("\uFEFF")).toBe(true)
+					expect(published.split("\uFEFF").length - 1).toBe(1)
+				})
+
+				it("publishes no byte-order mark when the file on disk had none", async () => {
+					// The rule copies the original's mark; it never invents one, so the common case
+					// is untouched.
+					setupDirtyDoc("new content")
+					diffViewProvider["originalContent"] = "disk content"
+
+					await diffViewProvider.saveChanges(false, 0)
+
+					expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+						preCommitVerify: expect.any(Function),
+					})
+				})
+
+				it("rolls the buffer back without the byte-order mark on a rejected publish", async () => {
+					// A rejected publish leaves the file untouched, and every other buffer state this
+					// class produces is BOM-free - revertChanges writes stripped text - so the rollback
+					// has to strip the mark too. Writing the raw original here would leave a mark in
+					// the buffer that the publish rule would then copy a second time.
+					const { document, replace } = setupDirtyDoc()
+					diffViewProvider["originalContent"] = "\uFEFFdisk content"
+					mockTask.observationRegistry.clear()
+
+					await expect(diffViewProvider.saveChanges(false, 0)).rejects.toThrow(
+						"File already exists at /mock/cwd/test.ts and was not read before this write -- read the file first, then retry.",
+					)
+					expect(replace).toHaveBeenCalledWith(expect.anything(), "disk content")
+					expect(document.save).not.toHaveBeenCalled()
+				})
 			})
 		})
 	})
