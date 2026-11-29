@@ -60,5 +60,25 @@
 		"returns": "回傳",
 		"unknownMimeType": "未知"
 	},
-	"toggleServerAriaLabel": "啟用/停用 {{serverName}} 伺服器"
+	"toggleServerAriaLabel": "啟用/停用 {{serverName}} 伺服器",
+	"dynamicLoad": {
+		"title": "動態工具載入",
+		"description": "當模式可以使用大量 MCP 工具時，Zoo 只會傳送與工作相符的工具。模型可以呼叫 mcp_load 來附加更多工具。若要關閉動態工具載入，請將搜尋輪數設為 0。",
+		"searchTurns": {
+			"label": "搜尋輪數",
+			"tooltip": "設為 0 可關閉動態工具載入，此時 Zoo 會傳送所有 MCP 工具。在工作開始或上下文壓縮後的這一數量的使用者訊息內，Zoo 會針對每則新訊息重新排序工具，並加入最佳相符項目。Zoo 不會移除工具。設為 1 則只保留第一次的選擇。"
+		},
+		"threshold": {
+			"label": "工具門檻",
+			"tooltip": "當模式可以使用的 MCP 工具數量超過此數值時，動態工具載入就會開始。設為 0 則不論 MCP 工具數量多少都會開始。"
+		},
+		"initialK": {
+			"label": "初始工具數",
+			"tooltip": "Zoo 在工作開始時以及上下文壓縮後附加的工具數量。Zoo 使用 BM25 關鍵字搜尋，依據最新的使用者訊息對工具進行排序。"
+		},
+		"searchK": {
+			"label": "每次 mcp_load 呼叫的工具數",
+			"tooltip": "一次 mcp_load 呼叫最多附加的工具數量。當模型需要尚未附加的工具時，會帶著查詢呼叫 mcp_load。"
+		}
+	}
 }

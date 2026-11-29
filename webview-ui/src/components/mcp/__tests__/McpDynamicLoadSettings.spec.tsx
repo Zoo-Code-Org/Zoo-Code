@@ -1,0 +1,113 @@
+import { useState } from "react"
+
+import {
+	DEFAULT_MCP_DYNAMIC_LOAD_INITIAL_K,
+	DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K,
+	DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS,
+	DEFAULT_MCP_DYNAMIC_LOAD_THRESHOLD,
+	resolveMcpDynamicLoadSettings,
+} from "@roo-code/types"
+
+import { fireEvent, render, screen } from "@/utils/test-utils"
+
+import {
+	McpDynamicLoadSettings,
+	parseMcpDynamicLoadInput,
+	type McpDynamicLoadKey,
+	type McpDynamicLoadValues,
+} from "../McpDynamicLoadSettings"
+
+vi.mock("@src/i18n/TranslationContext", () => ({
+	useAppTranslation: () => ({ t: (key: string) => key }),
+}))
+
+const settings = [
+	{ key: "mcp.dynamicLoad.threshold", name: "threshold", fallback: DEFAULT_MCP_DYNAMIC_LOAD_THRESHOLD },
+	{ key: "mcp.dynamicLoad.initialK", name: "initialK", fallback: DEFAULT_MCP_DYNAMIC_LOAD_INITIAL_K },
+	{ key: "mcp.dynamicLoad.searchTurns", name: "searchTurns", fallback: DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS },
+	{ key: "mcp.dynamicLoad.searchK", name: "searchK", fallback: DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K },
+] as const
+
+function resolveOne(name: (typeof settings)[number]["name"], value: unknown): number {
+	const args: [unknown, unknown, unknown, unknown] = [undefined, undefined, undefined, undefined]
+	args[["threshold", "initialK", "searchTurns", "searchK"].indexOf(name)] = value
+	return resolveMcpDynamicLoadSettings(...args)[name]
+}
+
+const texts = [
+	"",
+	" ",
+	"abc",
+	"1.5",
+	"-0",
+	"1e1",
+	"Infinity",
+	...Array.from({ length: 64 }, (_, index) => String(index - 2)),
+]
+
+describe("parseMcpDynamicLoadInput", () => {
+	// Spec: McpDynamicLoadSettings. The panel accepts a typed value if and only if the runtime keeps it.
+	it.each(settings)("accepts exactly the $name values that the runtime keeps", ({ key, name, fallback }) => {
+		for (const text of texts) {
+			const accepted = parseMcpDynamicLoadInput(key, text)
+			const integer = /^-?\d+$/.test(text) ? Number(text) : undefined
+			if (accepted !== undefined) {
+				expect(resolveOne(name, accepted)).toBe(accepted)
+			} else if (integer !== undefined) {
+				expect(resolveOne(name, integer)).toBe(fallback)
+				expect(integer).not.toBe(fallback)
+			}
+		}
+	})
+})
+
+function Harness({ initial, onSet }: { initial: McpDynamicLoadValues; onSet: (key: McpDynamicLoadKey) => void }) {
+	const [values, setValues] = useState(initial)
+	return (
+		<McpDynamicLoadSettings
+			values={values}
+			setValue={(key, value) => {
+				onSet(key)
+				setValues((previous) => ({ ...previous, [key]: value }))
+			}}
+		/>
+	)
+}
+
+describe("McpDynamicLoadSettings", () => {
+	it("shows the shared default for each unset setting", () => {
+		render(<Harness initial={{}} onSet={vi.fn()} />)
+
+		for (const { name, fallback } of settings) {
+			expect(screen.getByTestId(`mcp-dynamic-load-${name}`)).toHaveValue(fallback)
+			expect(screen.getByText(`mcp:dynamicLoad.${name}.label`)).toBeInTheDocument()
+		}
+	})
+
+	it("accepts the searchTurns kill-switch value 0", () => {
+		const onSet = vi.fn()
+		render(<Harness initial={{ "mcp.dynamicLoad.searchTurns": 7 }} onSet={onSet} />)
+
+		fireEvent.change(screen.getByTestId("mcp-dynamic-load-searchTurns"), { target: { value: "0" } })
+
+		expect(onSet).toHaveBeenCalledWith("mcp.dynamicLoad.searchTurns")
+		expect(screen.getByTestId("mcp-dynamic-load-searchTurns")).toHaveValue(0)
+	})
+
+	// Spec assumption: React restores a controlled input after a rejected edit, so the shown value is the cached value.
+	it.each([
+		["initialK", "0"],
+		["searchK", "-1"],
+		["threshold", ""],
+		["searchTurns", "1.5"],
+	] as const)("rejects %s %j and keeps showing the cached value", (name, text) => {
+		const onSet = vi.fn()
+		render(<Harness initial={{ [`mcp.dynamicLoad.${name}`]: 5 }} onSet={onSet} />)
+		const input = screen.getByTestId(`mcp-dynamic-load-${name}`)
+
+		fireEvent.change(input, { target: { value: text } })
+
+		expect(onSet).not.toHaveBeenCalled()
+		expect(input).toHaveValue(5)
+	})
+})

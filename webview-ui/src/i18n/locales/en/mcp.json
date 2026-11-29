@@ -60,5 +60,25 @@
 		"returns": "Returns",
 		"unknownMimeType": "Unknown"
 	},
-	"toggleServerAriaLabel": "Toggle {{serverName}} server"
+	"toggleServerAriaLabel": "Toggle {{serverName}} server",
+	"dynamicLoad": {
+		"title": "Dynamic tool loading",
+		"description": "When a mode can use many MCP tools, Zoo sends only the tools that match the task. The model can call mcp_load to attach more tools. To turn off dynamic tool loading, set Search turns to 0.",
+		"searchTurns": {
+			"label": "Search turns",
+			"tooltip": "Set 0 to turn off dynamic tool loading. Zoo then sends all MCP tools. For this number of user messages after the task starts or the context condenses, Zoo ranks the tools again for each new message and adds the best matches. Zoo does not remove tools. Set 1 to keep only the first selection."
+		},
+		"threshold": {
+			"label": "Tool threshold",
+			"tooltip": "Dynamic tool loading starts when the mode can use more MCP tools than this number. Set 0 to start it for any number of MCP tools."
+		},
+		"initialK": {
+			"label": "Initial tools",
+			"tooltip": "The number of tools that Zoo attaches at the start of a task and after the context condenses. Zoo ranks the tools against the latest user message with BM25 keyword search."
+		},
+		"searchK": {
+			"label": "Tools per mcp_load call",
+			"tooltip": "The maximum number of tools that one mcp_load call attaches. The model calls mcp_load with a query when it needs a tool that is not attached."
+		}
+	}
 }
