@@ -499,7 +499,16 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			const p2 = guardedWrite(task, "queue.txt", "second", "update")
 			const p3 = guardedWrite(task, "queue.txt", "third", "update")
 
-			await new Promise((resolve) => setTimeout(resolve, 0))
+			// Poll on the gate, not on a fixed timer: the fact to prove is about a pending call, and
+			// a bare macrotask hop would fail as a flake rather than as a named assertion if the
+			// chain ever needed another turn to reach the publish.
+			await vi.waitFor(() => {
+				if (order.length === 0) {
+					throw new Error("the second write has not reached its publish yet")
+				}
+			})
+			// The third write is already enqueued behind the held second one and has not reached
+			// safeWriteText: a chain that dropped the waiting successor would publish it here.
 			expect(order).toEqual(["start:second"])
 
 			releaseSecond()
@@ -526,7 +535,8 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 				if (content === "a") {
 					// Hold only the first path publish open. The chains are keyed per absolute
 					// path, so the second path must reach its publish anyway; a single global
-					// queue would leave b.txt waiting here and the await below would time out.
+					// queue would leave b.txt waiting here, and the bounded race below then reports
+					// a held gate instead of a pass.
 					await firstHeld
 				}
 				order.push("end:" + content)
@@ -536,8 +546,19 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			const p2 = guardedWrite(task, "b.txt", "b", "update")
 
 			try {
-				// The second path settles while the first is still inside safeWriteText.
-				await p2
+				// The second path settles while the first is still inside safeWriteText. The wait is
+				// bounded by a race rather than by the suite timeout: one global queue would leave
+				// b.txt waiting behind the held gate, and that is the difference between a named
+				// assertion failure and a row that hangs.
+				let holdTimer: ReturnType<typeof setTimeout> | undefined
+				const outcome = await Promise.race([
+					p2.then(() => "second-settled" as const),
+					new Promise<"gate-held">((resolve) => {
+						holdTimer = setTimeout(() => resolve("gate-held"), 200)
+					}),
+				])
+				clearTimeout(holdTimer)
+				expect(outcome).toBe("second-settled")
 				expect(order).toEqual(["start:a", "start:b", "end:b"])
 			} finally {
 				// Release the held gate on every exit path, including an assertion failure
