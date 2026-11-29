@@ -2366,11 +2366,28 @@ describe("DiffViewProvider", () => {
 				revealRange: vi.fn(),
 			} as unknown as vscode.TextEditor
 			diffViewProvider["activeDiffEditor"] = dirtyEditor
-			revertClearsDirty(dirtyEditor.document)
+			// One ordered trace: activate the target, run the revert command, then restore the
+			// previous editor. Reading the activations and the command as three separate
+			// assertions also accepted the shape where the focus restore landed first and the
+			// revert ran only after the user was looking at the other editor again, which
+			// reverts the wrong document.
+			const order: string[] = []
+			const activations = vi.mocked(vscode.window.showTextDocument)
+			activations.mockImplementation(() => {
+				// Vitest records the call before the implementation runs, so this index names the
+				// activation that is happening right now; the option assertions below bind each
+				// index to the document that was activated.
+				order.push("show:" + (activations.mock.calls.length - 1))
+				return Promise.resolve(mockTextEditor(`${mockCwd}/test.ts`))
+			})
+			revertClearsDirty(dirtyEditor.document, () => order.push("revert"))
 
 			await diffViewProvider.saveChanges(false)
 
-			const calls = vi.mocked(vscode.window.showTextDocument).mock.calls
+			expect(order).toEqual(["show:0", "revert", "show:1"])
+			// The options bind each trace position to a document: position 0 activated the save
+			// target, position 1 activated the editor the user was looking at before.
+			const calls = activations.mock.calls
 			expect(calls[0]).toEqual([dirtyEditor.document, { preserveFocus: false, preview: false }])
 			expect(vi.mocked(vscode.commands.executeCommand)).toHaveBeenCalledWith("workbench.action.files.revert")
 			expect(calls[1]).toEqual([previousEditor.document, { preserveFocus: false, preview: false }])
