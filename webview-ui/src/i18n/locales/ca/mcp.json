@@ -66,7 +66,7 @@
 		"description": "Quan un mode pot utilitzar moltes eines MCP, Zoo envia només les eines que coincideixen amb la tasca. El model pot cridar mcp_load per afegir més eines. Per desactivar la càrrega dinàmica d'eines, posa Torns de cerca a 0.",
 		"searchTurns": {
 			"label": "Torns de cerca",
-			"tooltip": "Posa 0 per desactivar la càrrega dinàmica d'eines. Llavors Zoo envia totes les eines MCP. Durant aquest nombre de missatges de l'usuari després que la tasca comenci o el context es condensi, Zoo torna a classificar les eines per a cada missatge nou i afegeix les millors coincidències. El missatge de la tasca compta com el missatge 1. Quan el context es condensa, Zoo substitueix les eines adjuntes per coincidències noves i torna a començar el recompte a 0. Aquestes addicions automàtiques s'aturen quan hi ha {{cap}} eines adjuntes. Posa 1 per aturar les addicions per als missatges nous. El model encara pot cridar mcp_load per adjuntar eines."
+			"tooltip": "Posa 0 per desactivar la càrrega dinàmica d'eines. Llavors Zoo envia totes les eines MCP permeses. Durant aquest nombre de missatges de l'usuari després que la tasca comenci o el context es condensi, Zoo torna a classificar les eines per a cada missatge nou i afegeix les millors coincidències. El missatge de la tasca compta com el missatge 1. Quan el context es condensa, Zoo substitueix les eines adjuntes per coincidències noves i torna a començar el recompte a 0. Aquestes addicions automàtiques s'aturen quan hi ha {{cap}} eines adjuntes. Posa 1 per aturar les addicions per als missatges nous. El model encara pot cridar mcp_load per adjuntar eines."
 		},
 		"threshold": {
 			"label": "Llindar d'eines",
