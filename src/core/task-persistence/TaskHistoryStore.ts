@@ -11,7 +11,9 @@ import { acquireFileLock, LOCK_STALE_MS, withFileLock } from "../../utils/fileLo
 import { safeWriteJson } from "../../utils/safeWriteJson"
 import { deleteJsonFile, isReplacementLeftover, recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
 import { getErrorCode, readFileWithMissingRetry } from "./readFileWithMissingRetry"
-import { resolveLockKey } from "../../services/file-safety/safeWriteText"
+// errorCode is the same errno-style conversion safeWriteText and safeWriteJson use, so the store
+// reads a filesystem error the same way the writers that produced it do.
+import { errorCode, resolveLockKey } from "../../services/file-safety/safeWriteText"
 import { getStorageBasePath } from "../../utils/storage"
 import { assertValidTransition, settleRejectedCreateSubtaskAction, type HistoryItemStatus } from "./taskLifecycle"
 import { computeHistoryDelta, DeltaRejectedError, mergeHistoryDelta } from "./taskStoreConcurrency"
@@ -105,11 +107,6 @@ export class TaskHistoryDeleteError extends Error {
 	}
 }
 
-function errorCode(error: unknown): string | undefined {
-	return typeof error === "object" && error !== null && "code" in error
-		? String((error as { code?: unknown }).code)
-		: undefined
-}
 /**
  * What the locked removal observed. "blocked" is the resurrection guard firing: a leftover
  * sibling of this task file could not be removed, so the canonical file was kept.
