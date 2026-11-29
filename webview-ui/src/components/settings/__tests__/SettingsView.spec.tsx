@@ -1034,19 +1034,29 @@ describe("SettingsView - Experimental Settings", () => {
 			.getByText("settings:experimental.PREVENT_FOCUS_DISRUPTION.name")
 			.closest("label")!
 		const focusCheckbox = within(focusLabel).getByRole("checkbox")
-		expect(focusCheckbox).not.toBeChecked()
-		fireEvent.click(focusCheckbox)
+		// L2 flips PREVENT_FOCUS_DISRUPTION to enabled by default, so the control now starts
+		// checked and the edit the test performs is the opt-out.
 		expect(focusCheckbox).toBeChecked()
+		fireEvent.click(focusCheckbox)
+		expect(focusCheckbox).not.toBeChecked()
 
 		fireEvent.click(screen.getByTestId("save-button"))
 		expect(vscode.postMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: "updateSettings",
 				updatedSettings: expect.objectContaining({
-					experiments: expect.objectContaining({
-						dynamicThinkingEffort: false,
-						preventFocusDisruption: true,
-					}),
+					experiments: expect.objectContaining({ preventFocusDisruption: false }),
+				}),
+			}),
+		)
+		// The hydrated false stays out of this save: only the experiment the user edited goes
+		// into the payload, so the stored value is left to the host rather than frozen by an
+		// unrelated save at a default a later experiment flip could move.
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({
+					experiments: expect.not.objectContaining({ dynamicThinkingEffort: expect.any(Boolean) }),
 				}),
 			}),
 		)
