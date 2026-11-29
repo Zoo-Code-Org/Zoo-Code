@@ -93,7 +93,7 @@ const hostLocalPathKeyNames = [
 	"lastImageSavePath",
 ] as const satisfies readonly (keyof GlobalSettings)[]
 
-const hostLocalPathKeys: ReadonlySet<string> = new Set(hostLocalPathKeyNames)
+const hostLocalPathKeys: ReadonlySet<keyof GlobalSettings> = new Set(hostLocalPathKeyNames)
 
 function sanitizeGlobalSettings(rawGlobalSettings: unknown): {
 	sanitizedGlobalSettings: GlobalSettings
@@ -115,14 +115,17 @@ function sanitizeGlobalSettings(rawGlobalSettings: unknown): {
 
 	for (const [key, rawValue] of Object.entries(rawGlobalSettings)) {
 		const path = `globalSettings.${key}`
-		const schema = globalSettingsShape[key as keyof GlobalSettings]
+		// One typed key for both the schema lookup and the host-local check: the set is
+		// typed by setting name, so a renamed key is a compile error rather than a miss.
+		const settingKey = key as keyof GlobalSettings
+		const schema = globalSettingsShape[settingKey]
 
 		if (!schema) {
 			warnings.push(`Setting "${path}" was skipped: Unknown setting.`)
 			continue
 		}
 
-		if (hostLocalPathKeys.has(key)) {
+		if (hostLocalPathKeys.has(settingKey)) {
 			// Deliberately silent: every settings export contains these keys, so warning
 			// on each import would report nothing the user can act on.
 			continue
