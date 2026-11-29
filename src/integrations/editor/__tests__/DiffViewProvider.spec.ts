@@ -1,5 +1,5 @@
 import * as fs from "fs/promises"
-import { DiffViewProvider, DIFF_VIEW_URI_SCHEME, DIFF_VIEW_LABEL_CHANGES } from "../DiffViewProvider"
+import { DiffViewProvider, DIFF_VIEW_URI_SCHEME, DIFF_VIEW_LABEL_CHANGES, DocumentSaveFailedError } from "../DiffViewProvider"
 import { DecorationController } from "../DecorationController"
 import type { Task } from "../../../core/task/Task"
 import type { Mock } from "vitest"
@@ -8,6 +8,7 @@ import delay from "delay"
 import { DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { makePosition, makeRange, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
+import { createDirectoriesForFile } from "../../../utils/fs"
 
 // Mock delay
 vi.mock("delay", () => ({
@@ -2412,11 +2413,14 @@ describe("DiffViewProvider", () => {
 			diffViewProvider.editType = "create"
 			diffViewProvider.adoptCreatedDirectories(early)
 
+			vi.mocked(createDirectoriesForFile).mockResolvedValueOnce(openCreated)
 			await diffViewProvider.open(relPath)
 
 			await diffViewProvider.discardUnapprovedStream()
 
 			expect(fs.rmdir).toHaveBeenCalledWith(early[0])
+			// The parent open() created for the nested target is removed too, not just the adopted list.
+			expect(fs.rmdir).toHaveBeenCalledWith(`${mockCwd}/parent/child`)
 		})
 
 		it("does not remove the file once saveChanges() has approved the content", async () => {
