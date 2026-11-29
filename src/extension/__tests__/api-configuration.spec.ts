@@ -1238,6 +1238,9 @@ describe("API - configuration", () => {
 				getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.anthropic }),
 				setProviderSettings: vi.fn().mockResolvedValue(undefined),
 			},
+			// The borrowed production setter reports what each persistence layer held at its own write group,
+			// so the double carries the per-view record the real class initializes at construction.
+			viewLocalState: {},
 			refreshViewLocalStateForUpdatedProfile: refreshSpy,
 			// Bracketed private members of ClineProvider stand in as the mocked persistence boundaries the
 			// production setter needs; they are not copies of its behaviour.

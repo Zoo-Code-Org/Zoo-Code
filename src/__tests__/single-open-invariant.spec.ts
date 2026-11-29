@@ -86,7 +86,7 @@ describe("Single-open-task invariant", () => {
 			get evictCurrentTask() {
 				return privateClineProvider.evictCurrentTask.bind(this)
 			},
-			setValues: vi.fn(),
+			setValues: vi.fn().mockResolvedValue({ shared: {}, view: {} }),
 			getState: vi.fn().mockResolvedValue({
 				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, consecutiveMistakeLimit: 0 },
 				organizationAllowList: "*",
@@ -130,7 +130,7 @@ describe("Single-open-task invariant", () => {
 		const provider = {
 			taskRegistry: registry2,
 			taskScheduler: new TaskScheduler(),
-			setValues: vi.fn(),
+			setValues: vi.fn().mockResolvedValue({ shared: {}, view: {} }),
 			getState: vi.fn().mockResolvedValue({
 				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, consecutiveMistakeLimit: 0 },
 				organizationAllowList: "*",

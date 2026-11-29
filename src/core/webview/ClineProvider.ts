@@ -245,6 +245,17 @@ type GetStateOptions = {
 	includeTaskHistory?: boolean
 }
 
+/**
+ * What one `ClineProvider.setValues` call found in each persistence layer at its own write
+ * group: `shared` is what the shared store held and `view` is what this view's record held,
+ * both over exactly the keys that call wrote. The two layers can hold different values, so a
+ * caller that compensates a later failure restores each layer from its own report.
+ */
+export type SettingsWriteOutcome = {
+	shared: RooCodeSettings
+	view: RooCodeSettings
+}
+
 function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, task: Task): void {
 	const cleanupFunctions = listeners.get(task)
 	if (cleanupFunctions) {
@@ -6033,12 +6044,15 @@ export class ClineProvider
 
 	/**
 	 * Write a group of settings through the shared store and this view's record, rolling both
-	 * halves back when either one fails. Returns what the shared store held immediately before
-	 * this call's own write group: another view can complete a write to the same key while this
-	 * call awaits the custom-mode validation below, so a later compensation must restore that
-	 * snapshot rather than anything read before the wait.
+	 * halves back when either one fails. Returns what each layer held immediately before this
+	 * call's own write group: another view - or this view's own user - can move either layer
+	 * while this call awaits the custom-mode validation below, so a later compensation must
+	 * restore these snapshots rather than anything read before the wait.
 	 */
-	public async setValues(values: RooCodeSettings, options?: { savedProfileName?: string }): Promise<RooCodeSettings> {
+	public async setValues(
+		values: RooCodeSettings,
+		options?: { savedProfileName?: string },
+	): Promise<SettingsWriteOutcome> {
 		const sanitizedValues = withoutInvalidDisplaySettings(values, (key) =>
 			this.log(`[setValues] Ignored an invalid value for ${key}`),
 		)
@@ -6077,6 +6091,15 @@ export class ClineProvider
 		const previousSharedValues = Object.fromEntries(
 			Object.keys(sanitizedValues).map((key) => [key, this.contextProxy.getValue(key as keyof RooCodeSettings)]),
 		) as RooCodeSettings
+		// The same instant for this view's record, over the same keys: the per-view layer can hold
+		// a different value from the shared store, and it is captured here rather than earlier so
+		// a pin acquired while validation awaited is part of what this write group replaced. The
+		// buffer is typed as the view-local value shape its writers use (see ViewLocalStateValues),
+		// which is what the keys of this write group index into.
+		const viewLocalValues = this.viewLocalState as ViewLocalStateValues
+		const previousViewValues = Object.fromEntries(
+			Object.keys(sanitizedValues).map((key) => [key, viewLocalValues[key as keyof ViewLocalStateValues]]),
+		) as RooCodeSettings
 		try {
 			await this.contextProxy.setValues(sanitizedValues)
 		} catch (error) {
@@ -6107,7 +6130,7 @@ export class ClineProvider
 			await this.refreshViewLocalStateForUpdatedProfile(options.savedProfileName, savedSettings)
 		}
 
-		return previousSharedValues
+		return { shared: previousSharedValues, view: previousViewValues }
 	}
 
 	/**
@@ -6834,31 +6857,19 @@ export class ClineProvider
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
 		if (configuration) {
-			// Capture both selection layers a registration failure must roll back to:
-			// setValues below persists the payload's mode to the shared store AND the
-			// per-view record while the payload's custom modes are still unregistered.
-			// The pin is read defensively because createTask is also driven through
-			// structural provider doubles that carry no view-local buffer.
-			const previousMode = this.contextProxy.getValue("mode")
 			// Whether the payload carried a mode of its own, and that value: the rollback
 			// below owns the mode layers only for a payload that wrote them, and only while
-			// they still hold this call's value. The pin is read defensively because
-			// createTask is also driven through structural provider doubles that carry no
-			// view-local buffer.
+			// they still hold this call's value.
 			const modeWasProvided = Object.prototype.hasOwnProperty.call(configuration, "mode")
 			const requestedMode = configuration.mode
-			const previousViewMode = this.viewLocalState?.mode
-			// What the shared store held at setValues' own write group, which that call reports
-			// itself. Take it from there rather than trusting the read above: another view can
-			// complete a shared-mode write while setValues awaits mode validation, and restoring
-			// the pre-validation read would undo it. The empty stand-in covers a structural
-			// provider double whose setValues stub answers no value, and the read above stays the
-			// fallback for a payload whose mode never reached the write group (validation dropped
-			// an unknown slug), where this call owns nothing to restore.
-			const sharedValuesBeforeWrite: RooCodeSettings = (await this.setValues(configuration)) ?? {}
-			const rollbackSharedMode = Object.prototype.hasOwnProperty.call(sharedValuesBeforeWrite, "mode")
-				? sharedValuesBeforeWrite.mode
-				: previousMode
+			// What each layer held at setValues' own write group, which that call reports
+			// itself. Take both from there rather than reading either layer before the call:
+			// another view - or this view's own user - can move either one while setValues
+			// awaits mode validation, and restoring a pre-validation read would undo that.
+			// A report that carries no mode key means this payload wrote no mode at all
+			// (validation dropped an unknown slug), so there is nothing here for this call
+			// to restore in that layer.
+			const valuesBeforeWrite = await this.setValues(configuration)
 
 			if (configuration.allowedCommands) {
 				await vscode.workspace
@@ -6903,12 +6914,18 @@ export class ClineProvider
 					// logged on failure, never swallowed; the original failure is what
 					// callers see.
 					try {
-						// Restore each layer only while it still holds the value this call wrote,
-						// and only for a mode this payload actually carried: updateCustomMode awaits
-						// queued file I/O, so another view may have moved the layer in the meantime,
-						// and a payload that omitted mode never wrote one to roll back.
-						if (modeWasProvided && this.contextProxy.getValue("mode") === requestedMode) {
-							await this.contextProxy.setValue("mode", rollbackSharedMode)
+						// Restore a layer only when this write group actually carried a mode into it and
+						// it still holds the value this call wrote: updateCustomMode awaits queued file
+						// I/O, so another view may have moved the layer in the meantime, a payload that
+						// omitted mode never wrote one, and a payload whose slug validation dropped
+						// wrote none either - in that case whatever the layers hold now is somebody
+						// else's selection and must survive.
+						if (
+							modeWasProvided &&
+							Object.prototype.hasOwnProperty.call(valuesBeforeWrite.shared, "mode") &&
+							this.contextProxy.getValue("mode") === requestedMode
+						) {
+							await this.contextProxy.setValue("mode", valuesBeforeWrite.shared.mode)
 						}
 					} catch (rollbackError) {
 						this.log(
@@ -6916,8 +6933,12 @@ export class ClineProvider
 						)
 					}
 					try {
-						if (modeWasProvided && this.viewLocalState?.mode === requestedMode) {
-							await this.saveViewState("mode", previousViewMode)
+						if (
+							modeWasProvided &&
+							Object.prototype.hasOwnProperty.call(valuesBeforeWrite.view, "mode") &&
+							this.viewLocalState?.mode === requestedMode
+						) {
+							await this.saveViewState("mode", valuesBeforeWrite.view.mode)
 						}
 					} catch (rollbackError) {
 						this.log(

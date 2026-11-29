@@ -8823,6 +8823,262 @@ describe("ClineProvider", () => {
 			expect(provider.getValues().mode).toBe("architect")
 		})
 
+		it("restores the mode pin the settings write itself found, not the one read before validation", async () => {
+			// While setValues awaits the custom-mode lookup, this same view switches its own selection,
+			// so the value read before the wait is no longer the value the write replaced. The rollback
+			// must follow the write, not the earlier read.
+			await provider["setViewStateId"]("stable-write-time-view")
+			await provider.setValues({ mode: "code" })
+			let releaseValidation!: () => void
+			const validationGate = new Promise<void>((resolve) => {
+				releaseValidation = resolve
+			})
+			const getCustomModesSpy = vi
+				.spyOn(provider.customModesManager, "getCustomModes")
+				.mockImplementation(async () => {
+					await validationGate
+					return []
+				})
+			const originalUpdateCustomMode = provider["customModesManager"].updateCustomMode
+			provider["customModesManager"].updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+			const persistedMode = (viewStateId: string): string | undefined =>
+				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
+					viewStateId
+				]?.mode
+			try {
+				const creation = provider.createTask(
+					undefined,
+					undefined,
+					undefined,
+					{},
+					{
+						mode: "reviewer",
+						customModes: [
+							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
+						],
+					},
+				)
+				// Subscribe to the rejection before driving the rest of the scenario: the failure surfaces
+				// while this test is still moving state around.
+				const creationResult = expect(creation).rejects.toThrow("registration down")
+
+				// Window witness: the validation lookup is in flight and the write has not run yet, so both
+				// layers still hold the values seeded above.
+				for (let spun = 0; spun < 20 && getCustomModesSpy.mock.calls.length === 0; spun++) {
+					await new Promise((resolve) => setTimeout(resolve, 0))
+				}
+				expect(getCustomModesSpy.mock.calls.length).toBeGreaterThan(0)
+				expect(provider["viewLocalState"].mode).toBe("code")
+				expect(provider.contextProxy.getValue("mode")).toBe("code")
+
+				await provider.contextProxy.setValue("mode", "debug")
+				await provider.saveViewState("mode", "debug")
+
+				releaseValidation()
+				await creationResult
+
+				// Both layers roll back to what the write group itself found: the debug selection this view
+				// made while validation waited. Restoring the pre-validation read (code) would undo that
+				// selection, mask it in getValues(), and survive a reload.
+				expect(provider["viewLocalState"].mode).toBe("debug")
+				expect(provider.contextProxy.getValue("mode")).toBe("debug")
+				expect(provider.getValues().mode).toBe("debug")
+				expect(persistedMode("stable-write-time-view")).toBe("debug")
+			} finally {
+				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
+				getCustomModesSpy.mockRestore()
+			}
+		})
+		it("keeps a mode pin this view acquired while the settings write awaited validation", async () => {
+			// The opposite polarity of the same bug: the view had no pin at all when createTask read the
+			// layers, and picked one up while setValues awaited the mode lookup. Restoring the earlier
+			// read would clear a pin that legitimately appeared during the wait.
+			await provider["setViewStateId"]("stable-acquired-pin-view")
+			await provider.contextProxy.setValue("mode", "code")
+			expect(provider["viewLocalState"].mode).toBeUndefined()
+			let releaseValidation!: () => void
+			const validationGate = new Promise<void>((resolve) => {
+				releaseValidation = resolve
+			})
+			const getCustomModesSpy = vi
+				.spyOn(provider.customModesManager, "getCustomModes")
+				.mockImplementation(async () => {
+					await validationGate
+					return []
+				})
+			const originalUpdateCustomMode = provider["customModesManager"].updateCustomMode
+			provider["customModesManager"].updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+			const persistedMode = (viewStateId: string): string | undefined =>
+				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
+					viewStateId
+				]?.mode
+			try {
+				const creation = provider.createTask(
+					undefined,
+					undefined,
+					undefined,
+					{},
+					{
+						mode: "reviewer",
+						customModes: [
+							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
+						],
+					},
+				)
+				const creationResult = expect(creation).rejects.toThrow("registration down")
+
+				// Window witness: the validation lookup is in flight and the write has not run yet.
+				for (let spun = 0; spun < 20 && getCustomModesSpy.mock.calls.length === 0; spun++) {
+					await new Promise((resolve) => setTimeout(resolve, 0))
+				}
+				// The lookup has been entered and the gate is still held, so no write has run yet.
+				expect(getCustomModesSpy.mock.calls.length).toBeGreaterThan(0)
+				expect(provider["viewLocalState"].mode).toBeUndefined()
+				expect(provider.contextProxy.getValue("mode")).toBe("code")
+
+				// The view chooses its own mode while validation waits.
+				await provider.saveViewState("mode", "debug")
+
+				releaseValidation()
+				await creationResult
+
+				// The per-view layer goes back to the pin the write group found - the debug choice - not to
+				// the unset state read before validation. The shared layer keeps its own snapshot (code),
+				// because the two layers are restored from their own reports.
+				expect(provider["viewLocalState"].mode).toBe("debug")
+				expect(persistedMode("stable-acquired-pin-view")).toBe("debug")
+				expect(provider.contextProxy.getValue("mode")).toBe("code")
+			} finally {
+				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
+				getCustomModesSpy.mockRestore()
+			}
+		})
+		it("leaves the mode pin unset when the settings write found no earlier pin", async () => {
+			// Positive control: an unset pin is not an owned value. The rollback leaves the view unpinned
+			// instead of writing an explicit copy of the shared value into the view record.
+			await provider["setViewStateId"]("stable-unset-pin-view")
+			await provider.contextProxy.setValue("mode", "code")
+			expect(provider["viewLocalState"].mode).toBeUndefined()
+			let releaseValidation!: () => void
+			const validationGate = new Promise<void>((resolve) => {
+				releaseValidation = resolve
+			})
+			const getCustomModesSpy = vi
+				.spyOn(provider.customModesManager, "getCustomModes")
+				.mockImplementation(async () => {
+					await validationGate
+					return []
+				})
+			const originalUpdateCustomMode = provider["customModesManager"].updateCustomMode
+			provider["customModesManager"].updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+			const persistedMode = (viewStateId: string): string | undefined =>
+				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
+					viewStateId
+				]?.mode
+			try {
+				const creation = provider.createTask(
+					undefined,
+					undefined,
+					undefined,
+					{},
+					{
+						mode: "reviewer",
+						customModes: [
+							{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
+						],
+					},
+				)
+				const creationResult = expect(creation).rejects.toThrow("registration down")
+
+				// Window witness: the validation lookup is in flight and the write has not run yet.
+				for (let spun = 0; spun < 20 && getCustomModesSpy.mock.calls.length === 0; spun++) {
+					await new Promise((resolve) => setTimeout(resolve, 0))
+				}
+				// The lookup has been entered and the gate is still held, so no write has run yet.
+				expect(getCustomModesSpy.mock.calls.length).toBeGreaterThan(0)
+				expect(provider["viewLocalState"].mode).toBeUndefined()
+
+				releaseValidation()
+				await creationResult
+
+				expect(provider["viewLocalState"].mode).toBeUndefined()
+				expect(persistedMode("stable-unset-pin-view")).toBeUndefined()
+				expect(provider.contextProxy.getValue("mode")).toBe("code")
+			} finally {
+				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
+				getCustomModesSpy.mockRestore()
+			}
+		})
+		it("leaves a mode the layers picked up on their own when validation dropped the payload mode", async () => {
+			// The write group never accepted this payload: validation dropped the unknown slug before
+			// either store was touched, so this call owns no mode in either layer. Meanwhile a path
+			// without mode validation (setValue / saveViewState, as the webview handler uses) wrote that
+			// very slug into both layers. A rollback keyed to the requested value would undo a selection
+			// this call never made.
+			await provider["setViewStateId"]("stable-dropped-mode-view")
+			await provider.setValues({ mode: "code" })
+			// This file mocks getModeBySlug to accept every slug; stand in the production lookup so
+			// not-a-real-mode is rejected because no mode definition names it.
+			const actualModes = await vi.importActual<typeof import("../../../shared/modes")>("../../../shared/modes")
+			const modesModule = vi.mocked(await import("../../../shared/modes"))
+			const originalLookup = modesModule.getModeBySlug("code")
+			modesModule.getModeBySlug.mockImplementation(actualModes.getModeBySlug)
+			let releaseValidation!: () => void
+			const validationGate = new Promise<void>((resolve) => {
+				releaseValidation = resolve
+			})
+			const getCustomModesSpy = vi
+				.spyOn(provider.customModesManager, "getCustomModes")
+				.mockImplementation(async () => {
+					await validationGate
+					return []
+				})
+			const originalUpdateCustomMode = provider["customModesManager"].updateCustomMode
+			provider["customModesManager"].updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+			const persistedMode = (viewStateId: string): string | undefined =>
+				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
+					viewStateId
+				]?.mode
+			try {
+				const creation = provider.createTask(
+					undefined,
+					undefined,
+					undefined,
+					{},
+					{
+						mode: "not-a-real-mode",
+						customModes: [{ slug: "other-mode", name: "Other Mode", roleDefinition: "test", groups: [] }],
+					},
+				)
+				const creationResult = expect(creation).rejects.toThrow("registration down")
+
+				// Window witness: the validation lookup is in flight and the write has not run yet.
+				for (let spun = 0; spun < 20 && getCustomModesSpy.mock.calls.length === 0; spun++) {
+					await new Promise((resolve) => setTimeout(resolve, 0))
+				}
+				// The lookup has been entered and the gate is still held, so no write has run yet.
+				expect(getCustomModesSpy.mock.calls.length).toBeGreaterThan(0)
+				expect(provider.contextProxy.getValue("mode")).toBe("code")
+
+				// Another writer puts this payload exact slug into both layers while validation waits.
+				await provider.contextProxy.setValue("mode", "not-a-real-mode")
+				await provider.saveViewState("mode", "not-a-real-mode")
+
+				releaseValidation()
+				await creationResult
+
+				// Nothing is rolled back: the payload mode never reached either store, so the selection that
+				// landed during the wait survives in the buffer, on disk, and in the merged view.
+				expect(provider.contextProxy.getValue("mode")).toBe("not-a-real-mode")
+				expect(provider["viewLocalState"].mode).toBe("not-a-real-mode")
+				expect(provider.getValues().mode).toBe("not-a-real-mode")
+				expect(persistedMode("stable-dropped-mode-view")).toBe("not-a-real-mode")
+			} finally {
+				modesModule.getModeBySlug.mockReturnValue(originalLookup)
+				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
+				getCustomModesSpy.mockRestore()
+			}
+		})
 		it("should sanitize raw viewStateId before using it as persisted viewStates key", async () => {
 			const provider = new ClineProvider(
 				mockContext,
