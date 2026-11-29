@@ -15305,6 +15305,164 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				await sibling.dispose()
 			}
 		})
+		it("refreshes the task of a view that follows the saved profile though its pin follows another", async () => {
+			// Defensive: the doubles in this suite can leave console writes pending
+			// at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				// The sibling's own view follows a different profile: its pin and its buffer
+				// both belong there, and only its conversation follows the saved profile.
+				sibling["viewLocalState"].currentApiConfigName = "other-profile"
+				sibling["viewLocalState"].apiConfiguration = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "other-key",
+				}
+				const siblingPost = vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+				// Its conversation was launched onto the saved profile, so its handler holds the
+				// pre-save key. Task is a class; the double assertion is the only way to attach a
+				// minimal double without the full provider/services graph.
+				const siblingTask = {
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "old-key" },
+					taskApiConfigName: "saved-profile",
+					updateApiConfiguration: vi.fn(),
+				}
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const savedForReadBack11: Record<string, Record<string, unknown>> = {}
+				// @ts-ignore - Replace providerSettingsManager with a test double.
+				provider.providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
+					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+						savedForReadBack11[name] = settings
+						return "saved-id"
+					}),
+					getProfile: vi.fn(async ({ name }: { name: string }) => ({
+						name,
+						id: "saved-id",
+						...savedForReadBack11[name],
+					})),
+					listConfig: vi.fn().mockResolvedValue([]),
+					setModeConfig: vi.fn(),
+				}
+
+				await provider.upsertProviderProfile(
+					"saved-profile",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "new-key" },
+					false,
+				)
+
+				// The conversation follows the saved profile, so its handler must catch up with the saved
+				// key: skipping this view because of its own pin is what left the task sending a key the
+				// save had just replaced.
+				expect(siblingTask.updateApiConfiguration).toHaveBeenCalledWith({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "new-key",
+				})
+				// The view itself follows another profile, so its own buffer must keep that profile's
+				// settings rather than taking the saved ones.
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "other-key",
+				})
+				// Nothing this view posts changed - its pin and its buffer both belong to the other
+				// profile - so the task refresh must not drag a state post along with it.
+				expect(siblingPost).not.toHaveBeenCalled()
+				// Wait on the serialized view-state write queue that every
+				// viewStates mutation goes through, so queued persistence finishes
+				// while the console spies are still installed and teardown has no
+				// pending writes.
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await sibling.dispose()
+			}
+		})
+		it("leaves a view that follows the saved profile by neither its pin nor its task alone", async () => {
+			// Defensive: the doubles in this suite can leave console writes pending
+			// at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				// The sibling's own view follows a different profile: its pin and its buffer
+				// both belong there, and only its conversation follows another profile.
+				sibling["viewLocalState"].currentApiConfigName = "other-profile"
+				sibling["viewLocalState"].apiConfiguration = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "other-key",
+				}
+				const siblingPost = vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+				// Its conversation follows that other profile too. Task is a class; the double
+				// assertion is the only way to attach a minimal double without the full
+				// provider/services graph.
+				const siblingTask = {
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "other-key" },
+					taskApiConfigName: "other-profile",
+					updateApiConfiguration: vi.fn(),
+				}
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const savedForReadBack12: Record<string, Record<string, unknown>> = {}
+				// @ts-ignore - Replace providerSettingsManager with a test double.
+				provider.providerSettingsManager = {
+					runExclusiveAcrossInstances: runManagerSectionInline,
+					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+						savedForReadBack12[name] = settings
+						return "saved-id"
+					}),
+					getProfile: vi.fn(async ({ name }: { name: string }) => ({
+						name,
+						id: "saved-id",
+						...savedForReadBack12[name],
+					})),
+					listConfig: vi.fn().mockResolvedValue([]),
+					setModeConfig: vi.fn(),
+				}
+
+				await provider.upsertProviderProfile(
+					"saved-profile",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "new-key" },
+					false,
+				)
+
+				// Neither axis points at the saved profile: the save of an unrelated profile must leave
+				// both the view's buffer and its conversation on the profile they already follow.
+				expect(siblingTask.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "other-key",
+				})
+				expect(siblingPost).not.toHaveBeenCalled()
+				// Wait on the serialized view-state write queue that every
+				// viewStates mutation goes through, so queued persistence finishes
+				// while the console spies are still installed and teardown has no
+				// pending writes.
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await sibling.dispose()
+			}
+		})
 
 		it("does not rebuild the acting view's task when it runs under another profile", async () => {
 			// The acting view pins the saved profile while its own task follows a

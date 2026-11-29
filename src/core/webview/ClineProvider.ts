@@ -4490,16 +4490,24 @@ export class ClineProvider
 	}
 
 	/**
-	 * Refresh the view-local apiConfiguration buffer of the other live views
-	 * pinned to the given profile. An upsert/activation rewrites the profile's
-	 * settings in the shared store and the store-backed manager, but a view
-	 * whose buffer loaded the profile earlier keeps shadowing the stale
-	 * settings in its getState() until its own next mutation. The originating
-	 * view refreshes its buffer at the mutation site itself.
+	 * Bring the other live views up to date after the profile named here was rewritten in the
+	 * shared store and the store-backed manager. Two things follow a profile name, and each is
+	 * refreshed on its own axis: a view's buffered apiConfiguration follows the pin it loaded,
+	 * while that view's running task follows the profile the task was launched onto, so a view
+	 * pinned elsewhere that is running a conversation on this profile gets its handler rebuilt
+	 * and nothing else. The originating view refreshes itself at the mutation site.
 	 */
 	async refreshViewLocalStateForUpdatedProfile(name: string, providerSettings: ProviderSettings): Promise<void> {
+		// Two things follow a profile name: a view's own buffer follows the pin it loaded, and the
+		// view's running task follows the profile that task was launched onto. A view pinned to B
+		// can be running a conversation that follows A, so saving A's settings has to reach that
+		// conversation even though the view itself must keep showing B. An instance is in scope when
+		// either one follows the saved profile; each update below is then picked against the truth it
+		// belongs to, so a view that only follows through its task never has its own buffer rewritten.
 		const affected = ClineProvider.getAllInstances().filter(
-			(instance) => instance !== this && instance.pinnedProfileName === name,
+			(instance) =>
+				instance !== this &&
+				(instance.pinnedProfileName === name || instance.getCurrentTask()?.taskApiConfigName === name),
 		)
 
 		if (affected.length === 0) {
@@ -4508,29 +4516,41 @@ export class ClineProvider
 
 		await Promise.all(
 			affected.map(async (instance) => {
-				// Direct private access: compile-time safe across sibling instances.
-				await instance._saveViewLocalStateFromMutation({ apiConfiguration: providerSettings })
+				// Read the task once: the selection above and the two updates below must be decided against
+				// the same task, not against two reads that a task switch could separate mid-refresh.
+				const task = instance.getCurrentTask()
+				const viewFollowsProfile = instance.pinnedProfileName === name
+				const taskFollowsProfile = task?.taskApiConfigName === name
 
-				// The active task of a pinned view holds its own API handler built from
-				// the profile's settings: rebuild it with the saved settings or the
-				// running conversation keeps sending the old token even though the
-				// view's buffer has caught up. Only rebuild when the task actually runs
-				// under the saved profile: a task that follows a different sticky
-				// profile must keep its own settings. Direct private access across
-				// sibling instances of the same class is compile-time safe.
-				if (instance.getCurrentTask()?.taskApiConfigName === name) {
+				if (viewFollowsProfile) {
+					// Direct private access: compile-time safe across sibling instances.
+					await instance._saveViewLocalStateFromMutation({ apiConfiguration: providerSettings })
+				}
+
+				// The active task holds its own API handler built from the profile's settings: rebuild it
+				// with the saved settings or the running conversation keeps sending the old token even
+				// though some view's buffer has caught up. Only rebuild when the task actually runs
+				// under the saved profile: a task that follows a different sticky profile must keep
+				// its own settings. Direct private access across sibling instances of the same class
+				// is compile-time safe.
+				if (taskFollowsProfile) {
 					instance.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
 				}
 				// A sibling's UI refresh must not reject an already-applied profile mutation or
 				// trigger its rollback: log the failure and let the remaining siblings refresh.
-				try {
-					await instance.postStateToWebview()
-				} catch (error) {
-					this.log(
-						`[refreshViewLocalStateForUpdatedProfile] failed to post state to sibling view ${instance.viewId}: ${
-							error instanceof Error ? error.message : String(error)
-						}`,
-					)
+				// The UI refresh follows the view, not the task: a view that only follows through its task keeps
+				// its pin and its buffer, so this save does not change the state it posts, and pushing it again
+				// would re-send state the webview already shows.
+				if (viewFollowsProfile) {
+					try {
+						await instance.postStateToWebview()
+					} catch (error) {
+						this.log(
+							`[refreshViewLocalStateForUpdatedProfile] failed to post state to sibling view ${instance.viewId}: ${
+								error instanceof Error ? error.message : String(error)
+							}`,
+						)
+					}
 				}
 			}),
 		)
