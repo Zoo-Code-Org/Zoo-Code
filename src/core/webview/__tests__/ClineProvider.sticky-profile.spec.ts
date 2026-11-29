@@ -2311,12 +2311,19 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// on - read out of the conversation, not out of a call log.
 			let forwardRebuildConfiguration: ProviderSettings | undefined
 			let forwardRebuildProfileName: string | undefined
+			// The two members that write this conversation, counted at the same instant as the
+			// sample: the counts say how much of the conversation the forward re-pin had already
+			// moved at the moment the failure was observed.
+			let forwardRebuildWrites = 0
+			let forwardRebuildNameWrites = 0
 			const realUpdate = mockContext.globalState.update.bind(mockContext.globalState)
 			mockContext.globalState.update = vi.fn((key: string, value: unknown) => {
 				if (key === "customModes" && !modesWriteRefused) {
 					modesWriteRefused = true
 					forwardRebuildConfiguration = siblingTask.apiConfiguration
 					forwardRebuildProfileName = siblingTask.taskApiConfigName
+					forwardRebuildWrites = taskRebuilds.mock.calls.length
+					forwardRebuildNameWrites = taskNameChanges.mock.calls.length
 					return Promise.reject(new Error("custom modes write gone"))
 				}
 				return realUpdate(key, value)
@@ -2344,6 +2351,11 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				expect(forwardRebuildProfileName).toBe("default")
 				expect(forwardRebuildConfiguration?.openRouterModelId).toBe("openai/gpt-4.1")
 				expect(forwardRebuildConfiguration).not.toBe(siblingTaskConfiguration)
+				// Sampled at the instant the forward re-pin had written this conversation exactly once
+				// and moved its sticky name exactly once: the one rebuild and the one name move the
+				// sweep performs, with no later write stacked on top of what is read above.
+				expect(forwardRebuildWrites).toBe(1)
+				expect(forwardRebuildNameWrites).toBe(1)
 				// Observation 2 - after the rollback, read out of the same conversation: only the undo entry
 				// knows what this view's task was running, so the sticky name comes back to the profile the
 				// deletion removed and the configuration comes back as the very object the conversation held
