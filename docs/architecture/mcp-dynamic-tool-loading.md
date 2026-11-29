@@ -40,7 +40,9 @@ replaces the old selection. Saves within a generation union their names. Saves
 from an older generation cannot restore names after condensation.
 
 The selection also saves the last ranked user-message index. A reload restores
-that index, so it does not rank the same message again. Within a generation,
+that index, so it does not rank the same message again. A resume that adds user text
+replaces the trailing message at the same index, so it clears the index. A resume
+without new text keeps the index. Within a generation,
 delayed saves keep the largest index. A reset clears the index, and a rank from
 before that reset cannot commit. Invalid saved epochs and indices are treated
 as absent.
