@@ -35,9 +35,9 @@ describe.each([
 ] as const)("SettingsView profile switch for %s", (field, inputId) => {
 	it.each([
 		["", ""],
-		["", "saved"],
-		["saved", ""],
-		["saved", "saved"],
+		["", "saved-b"],
+		["saved-a", ""],
+		["saved-a", "saved-b"],
 	])("syncs selection from %j to %j, including a locally checked empty field", async (source, target) => {
 		const state = {
 			currentApiConfigName: "A",
@@ -53,17 +53,18 @@ describe.each([
 		if (!source) fireEvent.click(checkbox())
 		expect(checkbox()).toBeChecked()
 
-		await act(async () => {
-			window.postMessage(
-				{
-					type: "state",
-					state: {
-						...state,
-						currentApiConfigName: "B",
-						apiConfiguration: { ...state.apiConfiguration, [field]: target },
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							...state,
+							currentApiConfigName: "B",
+							apiConfiguration: { ...state.apiConfiguration, [field]: target },
+						},
 					},
-				},
-				"*",
+				}),
 			)
 		})
 		await waitFor(() => {
@@ -74,5 +75,24 @@ describe.each([
 			field === "openAiNativeBaseUrl" ? screen.queryByPlaceholderText(inputId) : screen.queryByTestId(inputId)
 		if (target) expect(input).toHaveValue(target)
 		else expect(input).not.toBeInTheDocument()
+	})
+
+	it("keeps a checked empty field while editing the API key in the same profile", () => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} />, {
+			state: {
+				currentApiConfigName: "A",
+				apiConfiguration: { apiProvider: providerIdentifiers.openaiNative, openAiNativeApiKey: "test" },
+			},
+		})
+		const checkbox = screen.getAllByRole("checkbox")[field === "openAiNativeBaseUrl" ? 0 : 1]
+		fireEvent.click(checkbox)
+		const apiKey = document.querySelector('input[type="password"]')
+		if (!apiKey) throw new Error("API key input is missing")
+		fireEvent.input(apiKey, { target: { value: "edited-key" } })
+		expect(apiKey).toHaveValue("edited-key")
+		expect(checkbox).toBeChecked()
+		const input =
+			field === "openAiNativeBaseUrl" ? screen.getByPlaceholderText(inputId) : screen.getByTestId(inputId)
+		expect(input).toHaveValue("")
 	})
 })
