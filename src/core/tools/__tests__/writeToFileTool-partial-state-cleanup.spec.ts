@@ -20,11 +20,17 @@ interface CleanupTask {
 		discardUnapprovedStream: MockedFunction<() => Promise<void>>
 		editType?: string
 	}
+	claimDiscardOnlyDiffViewRelease: MockedFunction<(failureLogContext?: string) => Promise<boolean>>
 	finalizePartialToolAsk: MockedFunction<() => Promise<void>>
 	say: MockedFunction<(...args: unknown[]) => Promise<void>>
 }
 
 function buildTask(taskId: string, instanceId: string): Task {
+	// The task owns the diff-view release, so the double carries the same owner the real class has:
+	// one settled release, one failure record, and the caller context on the single log line a
+	// release started here writes.
+	let diffReversionPromise: Promise<void> | undefined
+	let diffReversionFailed = false
 	const task: CleanupTask = {
 		taskId,
 		instanceId,
@@ -35,6 +41,18 @@ function buildTask(taskId: string, instanceId: string): Task {
 			revertChanges: vi.fn().mockResolvedValue(undefined),
 			discardUnapprovedStream: vi.fn().mockResolvedValue(undefined),
 		},
+		claimDiscardOnlyDiffViewRelease: vi.fn(
+			async (failureLogContext = "Error releasing the unapproved diff view:") => {
+				if (!diffReversionPromise) {
+					diffReversionPromise = task.diffViewProvider.discardUnapprovedStream().catch((error) => {
+						diffReversionFailed = true
+						console.error(failureLogContext, error)
+					})
+				}
+				await diffReversionPromise
+				return !diffReversionFailed
+			},
+		),
 		finalizePartialToolAsk: vi.fn().mockResolvedValue(undefined),
 		say: vi.fn().mockResolvedValue(undefined),
 	}

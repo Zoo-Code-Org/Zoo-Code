@@ -261,6 +261,26 @@ describe("writeToFileTool", () => {
 				return "Tool result message"
 			}),
 		}
+		// The task owns the diff-view release: an abandoned stream joins the release the task already started
+		// instead of running a second rollback over the same buffer. This double mirrors that owner - the
+		// same memo and the same failure record - so the discard and reset order assertions below keep
+		// observing the mechanism that actually ran.
+		mockCline.diffReversionPromise = undefined
+		mockCline.diffReversionFailed = false
+		mockCline.claimDiscardOnlyDiffViewRelease = vi.fn(async (failureLogContext?: string) => {
+			if (!mockCline.diffReversionPromise) {
+				// Ungated, like the real claim: the discard guards itself when nothing is open, and the stream
+				// contract is that it runs before the provider reset.
+				mockCline.diffReversionPromise = mockCline.diffViewProvider
+					.discardUnapprovedStream()
+					.catch((error: unknown) => {
+						mockCline.diffReversionFailed = true
+						console.error(failureLogContext ?? "Error releasing the unapproved diff view:", error)
+					})
+			}
+			await mockCline.diffReversionPromise
+			return !mockCline.diffReversionFailed
+		})
 		mockCline.api = {
 			getModel: vi.fn().mockReturnValue({ id: "claude-3" }),
 		}
@@ -1355,11 +1375,12 @@ describe("writeToFileTool", () => {
 					expect.stringContaining("parsing write_to_file"),
 					expect.anything(),
 				)
-				// The parse-failure teardown also restores the diff document: the
-				// streaming failure above already reverted it once (revert + reset),
-				// and the parse path runs the same cleanup again because execute()
-				// never runs on this path.
-				expect(mockCline.diffViewProvider.discardUnapprovedStream).toHaveBeenCalledTimes(2)
+				// The parse-failure teardown also restores the diff document, but it now joins the release the
+				// streaming failure already started instead of rolling the same view back a second time: one
+				// discard for the two cleanups, asserted below. Before the claim was routed through the task
+				// this read 2 calls, which was the second-owner defect - and reset still runs for both
+				// cleanups, because releasing the view and resetting the provider are separate steps.
+				expect(mockCline.diffViewProvider.discardUnapprovedStream).toHaveBeenCalledTimes(1)
 				expect(mockCline.diffViewProvider.reset).toHaveBeenCalledTimes(2)
 				// Per-task state torn down at this boundary: guard cleared, the exact
 				// registered abort listener detached.

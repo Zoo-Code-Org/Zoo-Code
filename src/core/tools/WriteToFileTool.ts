@@ -262,15 +262,16 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 	 * content back to a file the user never approved - a write the rooignore policy
 	 * forbids outright for a denied path. discardUnapprovedStream() restores the buffer in
 	 * memory only and removes the artifacts this edit created.
+	 *
+	 * The release is claimed from the task rather than run here, so this is never a second owner over
+	 * the same buffer: a rollback disposal or an earlier teardown of this stream already started is
+	 * awaited untouched, a rollback started here becomes the handle every later caller gets, and a
+	 * failure lands in the task release-failure record that the abort path reads before it reports the
+	 * workspace restored. The claim forces the discard mechanism, so the write-back constraint above
+	 * still holds for a modify.
 	 */
 	private async releaseAbandonedDiffView(task: Task): Promise<boolean> {
-		try {
-			await task.diffViewProvider.discardUnapprovedStream()
-			return true
-		} catch (releaseError) {
-			console.error("Error releasing the abandoned write_to_file diff view:", releaseError)
-			return false
-		}
+		return task.claimDiscardOnlyDiffViewRelease("Error releasing the abandoned write_to_file diff view:")
 	}
 
 	/**

@@ -1089,6 +1089,126 @@ describe("Task teardown, dispose-time metadata repair and diff-view release", ()
 			discardSpy.mockRestore()
 		})
 
+		it("hands the abandoned-stream release the rollback a disposal already started", async () => {
+			// The tool releases an abandoned stream with discardUnapprovedStream(), because revertChanges()
+			// for a modify writes restored content back to a file nobody approved. Joining the shared owner
+			// is what keeps that release from becoming a second rollback over the same buffer, so a claim
+			// here must take the release that is already running and start nothing of its own.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "abandoned stream joins the started release",
+				startTask: false,
+			})
+			await task["taskApiConfigReady"]
+			task.diffViewProvider.isEditing = true
+			task.diffViewProvider.editType = "modify"
+			let releaseRevert: (() => void) | undefined
+			const revertGate = new Promise<void>((resolve) => {
+				releaseRevert = resolve
+			})
+			const revertSpy = vi.spyOn(task.diffViewProvider, "revertChanges").mockImplementation(() => revertGate)
+			const discardSpy = vi.spyOn(task.diffViewProvider, "discardUnapprovedStream").mockResolvedValue(undefined)
+
+			const started = task["releaseUnapprovedDiffView"]()
+			const claiming = task.claimDiscardOnlyDiffViewRelease()
+			// Asserted while the claim is still pending: a tool release that ran its own discard would
+			// have called it by now, and a second revert would have been visible as a second call.
+			expect(discardSpy).not.toHaveBeenCalled()
+			expect(revertSpy).toHaveBeenCalledTimes(1)
+
+			releaseRevert?.()
+			expect(await claiming).toBe(true)
+			await started
+			expect(discardSpy).not.toHaveBeenCalled()
+			expect(revertSpy).toHaveBeenCalledTimes(1)
+			expect(task["diffReversionFailed"]).toBe(false)
+			revertSpy.mockRestore()
+			discardSpy.mockRestore()
+		})
+
+		it("reports the abandoned-stream release as failed when the release it joined failed", async () => {
+			// The hazard the shared record exists for: a rollback that failed must not be reported as a
+			// restored workspace. A tool release that joins a failed release has to read the failure from
+			// the record instead of treating its awaited promise as success.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "abandoned stream joins a failed release",
+				startTask: false,
+			})
+			await task["taskApiConfigReady"]
+			task.diffViewProvider.isEditing = true
+			task.diffViewProvider.editType = "modify"
+			const revertSpy = vi
+				.spyOn(task.diffViewProvider, "revertChanges")
+				.mockRejectedValue(new Error("revert failed"))
+			const discardSpy = vi.spyOn(task.diffViewProvider, "discardUnapprovedStream").mockResolvedValue(undefined)
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			const started = task["releaseUnapprovedDiffView"]()
+			const released = await task.claimDiscardOnlyDiffViewRelease(
+				"Error releasing the abandoned write_to_file diff view:",
+			)
+			await started
+
+			expect(released).toBe(false)
+			expect(task["diffReversionFailed"]).toBe(true)
+			expect(discardSpy).not.toHaveBeenCalled()
+			// The failure is logged once for the error object, by whichever path started the release. Here that is
+			// releaseUnapprovedDiffView(), because the claim joined it instead of starting its own.
+			const failureLogs = consoleErrorSpy.mock.calls.filter((call) =>
+				call.some((arg) => arg instanceof Error && arg.message === "revert failed"),
+			)
+			expect(failureLogs).toHaveLength(1)
+			consoleErrorSpy.mockRestore()
+			revertSpy.mockRestore()
+			discardSpy.mockRestore()
+		})
+
+		it("starts the discard release itself when the task has not started one, naming the caller", async () => {
+			// The other half of the claim: with no release running, the abandoned stream still releases
+			// through the task, and it must discard - revertChanges() would write restored content back to
+			// a file nobody approved. The context string names the caller that started it, exactly once.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "abandoned stream starts the release",
+				startTask: false,
+			})
+			await task["taskApiConfigReady"]
+			task.diffViewProvider.isEditing = true
+			task.diffViewProvider.editType = "modify"
+			const revertSpy = vi.spyOn(task.diffViewProvider, "revertChanges").mockResolvedValue(undefined)
+			const discardSpy = vi
+				.spyOn(task.diffViewProvider, "discardUnapprovedStream")
+				.mockRejectedValue(new Error("discard failed"))
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			const released = await task.claimDiscardOnlyDiffViewRelease(
+				"Error releasing the abandoned write_to_file diff view:",
+			)
+
+			expect(released).toBe(false)
+			expect(task["diffReversionFailed"]).toBe(true)
+			expect(discardSpy).toHaveBeenCalledTimes(1)
+			expect(revertSpy).not.toHaveBeenCalled()
+			expect(consoleErrorSpy).toHaveBeenCalledWith(
+				"Error releasing the abandoned write_to_file diff view:",
+				expect.objectContaining({ message: "discard failed" }),
+			)
+			const failureLogs = consoleErrorSpy.mock.calls.filter((call) =>
+				call.some((arg) => arg instanceof Error && arg.message === "discard failed"),
+			)
+			expect(failureLogs).toHaveLength(1)
+			// A later caller gets the same settled release instead of starting a second rollback.
+			await task.waitForDiffReversion()
+			expect(discardSpy).toHaveBeenCalledTimes(1)
+			consoleErrorSpy.mockRestore()
+			revertSpy.mockRestore()
+			discardSpy.mockRestore()
+		})
+
 		it("does not start a release when no diff view is open", async () => {
 			const task = new Task({
 				provider: mockProvider,

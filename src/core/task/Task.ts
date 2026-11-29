@@ -3992,6 +3992,43 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	/**
+	 * Join or start the release of a diff view that an abandoned stream has to give up without
+	 * writing anything to disk.
+	 *
+	 * The tool path cannot use releaseUnapprovedDiffView() directly: for a modify that picks
+	 * revertChanges(), whose write of the restored content is right when a task is disposed but is
+	 * forbidden for a denied or failed stream, because the user never approved that file and the
+	 * rooignore policy forbids writing to a denied path at all. Calling discardUnapprovedStream()
+	 * itself was the other half of the defect: it made this a second owner over the same buffer, so
+	 * a release disposal had already started could be repeated here, and a failure here never reached
+	 * diffReversionFailed, so the abort path could report the workspace as restored.
+	 *
+	 * Claiming makes this the single owner either way: a release the task already started is awaited
+	 * untouched and nothing is discarded here, and a release started here is the handle every later
+	 * caller - disposal, waitForDiffReversion() - receives. The failure record is shared, so a joined
+	 * failure is reported as a failure.
+	 *
+	 * Returns whether the view is released. failureLogContext labels the one log line a release
+	 * started here writes, so the caller that owns the hazard names it without logging it twice.
+	 */
+	public async claimDiscardOnlyDiffViewRelease(
+		failureLogContext = "Error releasing the unapproved diff view:",
+	): Promise<boolean> {
+		if (!this.diffReversionPromise) {
+			// No isEditing gate: the stream contract is that the discard runs before the provider reset,
+			// and discardUnapprovedStream() already guards itself when nothing is open, so an attempt is a
+			// no-op rather than a second rollback.
+			this.diffReversionPromise = this.diffViewProvider.discardUnapprovedStream().catch((error) => {
+				// Shared with releaseUnapprovedDiffView(): the waiters must not reject, and the site that
+				// reports the outcome reads this record instead of treating a settled promise as success.
+				this.diffReversionFailed = true
+				console.error(failureLogContext, error)
+			})
+		}
+		await this.diffReversionPromise
+		return !this.diffReversionFailed
+	}
+	/**
 	 * The diff teardown this task started, for a continuation that observes its own
 	 * stream released mid-await. Single-owner by construction: the in-flight
 	 * handlePartial() waits for the discard disposal or the abort teardown already started
