@@ -3642,6 +3642,44 @@ describe("DiffViewProvider", () => {
 			expect(restorePreviewTabs).toHaveBeenCalledTimes(1)
 			expect(reset).toHaveBeenCalledTimes(1)
 			expect(applyEdit).not.toHaveBeenCalled()
+
+			// The claim has to be per pass rather than per provider. A reused provider starts a new diff
+			// session with the pass counter cleared - that is what open() does - and this second session
+			// has to finalize just the same: without clearing the claim, the first pass would leave the
+			// close spoken for and the reused provider would never reset again.
+			diffViewProvider["teardownPasses"] = 0
+			let releaseSecond: () => void = () => {}
+			const secondGate = new Promise<void>((resolve) => {
+				releaseSecond = resolve
+			})
+			let markSecondEntered!: () => void
+			const secondEntered = new Promise<void>((resolve) => {
+				markSecondEntered = resolve
+			})
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockImplementation(async () => {
+				markSecondEntered()
+				await secondGate
+			})
+
+			const secondSave = settleOutcome(diffViewProvider.saveChanges(false))
+			try {
+				expect(await raceCleanupEntry(secondEntered, secondSave)).toBe("entered")
+
+				// The disposal that joins this second pass is the only caller left that may close it.
+				const secondJoiner = settleOutcome(diffViewProvider.revertChanges())
+				await new Promise((resolve) => setImmediate(resolve))
+				releaseSecond()
+				const secondOutcomes = await Promise.all([secondSave, secondJoiner])
+				expect(secondOutcomes.map((outcome) => outcome.status)).toEqual(["resolved", "resolved"])
+			} finally {
+				releaseSecond()
+			}
+
+			// One close per pass: the second pass restored its own preview tabs and the joiner closed the
+			// session it left open.
+			expect(restorePreviewTabs).toHaveBeenCalledTimes(2)
+			expect(reset).toHaveBeenCalledTimes(2)
+			expect(applyEdit).not.toHaveBeenCalled()
 		})
 
 		// The pre-merge row this covers: a cancellation or disposal that lands while the save owns
