@@ -451,6 +451,26 @@ function expectMixedPayload(call: unknown[], context: string, sources: MentionSe
 	expect(segments.filter((s) => s.source === "user").some((s) => s.text.includes("@/generated"))).toBe(false)
 }
 
+type StalledProfile = Awaited<ReturnType<ProviderSettingsManager["getProfile"]>>
+
+function stallProviderSettingsProfile(provider: ClineProvider) {
+	let resolveProfile: (value: StalledProfile) => void = () => {}
+	// Only getProfile is rewritten: every other manager call keeps running against the real
+	// fixture, so the save and restore paths the resolved profile feeds still execute.
+	const getProfileSpy = vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(() => {
+		// Only one lookup is resolvable: resolveProfile is bound to the first promise's
+		// resolver, so a second getProfile would strand its promise. Fail loudly instead of
+		// hanging.
+		if (getProfileSpy.mock.calls.length > 1) {
+			throw new Error(
+				"stallProviderSettingsProfile: getProfile called more than once; only one lookup is resolvable",
+			)
+		}
+		return new Promise<StalledProfile>((resolve) => (resolveProfile = resolve))
+	})
+	return { getProfile: getProfileSpy, resolveProfile: (value: StalledProfile) => resolveProfile(value) }
+}
+
 describe("ClineProvider", () => {
 	beforeAll(() => {
 		vi.mocked(Task).mockImplementation(function (options: any) {
