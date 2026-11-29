@@ -328,6 +328,12 @@ type DeletedProfileRePinUndo = {
 	instance: ClineProvider
 	apiConfigurationBefore: ProviderSettings | undefined
 	apiConfigurationWritten: ProviderSettings | undefined
+	/**
+	 * The refresh that ran on top of this write rejected. The write itself landed, so this entry
+	 * is still the deletion's to undo; the wrapper, rather than the reason alone, keeps a rejection
+	 * whose value was undefined distinguishable from no failure.
+	 */
+	refreshRejection?: { reason: unknown }
 	taskBefore?: {
 		task: Task
 		profileName: string
@@ -338,7 +344,9 @@ type DeletedProfileRePinUndo = {
 /**
  * Outcome of the deletion re-pin sweep: the rejections it observed, and the undo entry for
  * every write it completed. The caller records the undo list before re-throwing the first
- * rejection, so a partial fan-out is still compensable.
+ * rejection, so a partial fan-out is still compensable. A refresh that failed after a sibling's
+ * re-pin write counts as a rejection - the deletion reports it and compensates - while the entry
+ * stays in the undo list, because the failed refresh did not undo that write.
  */
 type DeletedProfileRePinOutcome = { rejections: unknown[]; undo: DeletedProfileRePinUndo[] }
 
@@ -4687,20 +4695,41 @@ export class ClineProvider
 					await instance.persistStickyProviderProfileToCurrentTask(replacementName)
 				}
 
-				await instance.postStateToWebview()
+				// The refresh sits on top of the write above. When it fails, this sibling is still pinned to
+				// the replacement profile with the replacement settings: reporting the failure without
+				// returning the entry left the rollback restoring the record and the shared stores while
+				// this live view stayed on a profile the deletion had only temporarily claimed.
+				let refreshRejection: DeletedProfileRePinUndo["refreshRejection"]
+				try {
+					await instance.postStateToWebview()
+				} catch (refreshError: unknown) {
+					refreshRejection = { reason: refreshError }
+				}
 
-				return { instance, apiConfigurationBefore, apiConfigurationWritten: replacementSettings, taskBefore }
+				return {
+					instance,
+					apiConfigurationBefore,
+					apiConfigurationWritten: replacementSettings,
+					taskBefore,
+					refreshRejection,
+				}
 			}),
 		)
 
-		const rejections = settled
-			.filter((result): result is PromiseRejectedResult => result.status === "rejected")
-			.map((result) => result.reason)
-		const undo = settled
-			.filter(
-				(result): result is PromiseFulfilledResult<DeletedProfileRePinUndo> => result.status === "fulfilled",
-			)
-			.map((result) => result.value)
+		// One pass, both lists: a fulfilled entry whose refresh failed belongs in rejections (the sweep
+		// failed for that view) and in undo (the write it completed is this deletion's to undo).
+		const rejections: unknown[] = []
+		const undo: DeletedProfileRePinUndo[] = []
+		for (const result of settled) {
+			if (result.status === "rejected") {
+				rejections.push(result.reason)
+				continue
+			}
+			undo.push(result.value)
+			if (result.value.refreshRejection) {
+				rejections.push(result.value.refreshRejection.reason)
+			}
+		}
 
 		return { rejections, undo }
 	}

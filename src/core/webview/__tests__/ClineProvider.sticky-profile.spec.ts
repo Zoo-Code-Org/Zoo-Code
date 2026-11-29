@@ -2129,5 +2129,63 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			const stored = await provider.providerSettingsManager.listConfig()
 			expect(stored.some((config) => config.name === "doomed-profile")).toBe(true)
 		})
+		it("rolls a sibling back onto the deleted profile when its refresh failed after the re-pin", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+			await provider.activateProviderProfile({ name: "doomed-profile" })
+
+			// The re-pin write itself lands here; only the refresh on top of it fails. A failed refresh is still a
+			// failed re-pin - the deletion reports it and compensates - but it does not undo the write the sweep
+			// already made, so the sibling needs an undo entry: without one the rollback restored the record and
+			// the shared stores while this live view stayed on the survivor's name and settings.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			vi.spyOn(sibling, "postStateToWebview").mockRejectedValue(new Error("sibling refresh gone"))
+
+			try {
+				await expect(
+					provider.deleteProviderProfile({
+						name: "doomed-profile",
+						id: doomedId,
+						apiProvider: providerIdentifiers.openrouter,
+					}),
+				).rejects.toThrow("sibling refresh gone")
+
+				expect(sibling.pinnedProfileName).toBe("doomed-profile")
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("doomed-profile")
+				// Both halves go back: the survivor's configuration was written over an overlay-less pin, so restoring
+				// the name while leaving that configuration in place would pair the restored profile with settings
+				// that belong to another profile.
+				expect(sibling["viewLocalState"].apiConfiguration).toBeUndefined()
+				expect((await sibling.getState()).apiConfiguration?.openRouterModelId).toBe("openai/gpt-4o")
+				expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
+				expect(provider.contextProxy.getValues().currentApiConfigName).toBe("doomed-profile")
+			} finally {
+				await sibling.dispose()
+			}
+		})
 	})
 })
