@@ -6,7 +6,7 @@ import { JsonStreamStringify } from "json-stream-stringify"
 import { getErrorCode } from "./errorCode"
 import { acquireFileLock } from "./fileLock"
 import { recoverInterruptedReplacement } from "./jsonFileRecovery"
-import { resolveLockKey, resolvePublishTarget } from "../services/file-safety/safeWriteText"
+import { resolveLockKey, resolvePublishTarget, resolvePublishTargetState } from "../services/file-safety/safeWriteText"
 
 /**
  * Stages reported through the optional `trace` callback. They mark the
@@ -86,9 +86,15 @@ export class LockKeyMovedError extends Error {
 		readonly requestedPath: string,
 		readonly acquiredLockKey: string,
 		readonly resolvedTargetPath: string,
+		/**
+		 * Which side of the recovery pass the refusal happened on. The promise about what was left
+		 * untouched has to match: after recovery has had its turn only the publish can be promised
+		 * away, because the scan may already have consumed a leftover beside the moved name.
+		 */
+		readonly recoveryAlreadyRan = false,
 	) {
 		super(
-			`Refusing to write ${requestedPath}: the advisory lock is held for ${acquiredLockKey}, but the target now resolves to ${resolvedTargetPath}, which belongs to a different lock. Nothing was recovered or published.`,
+			`Refusing to write ${requestedPath}: the advisory lock is held for ${acquiredLockKey}, but the target now resolves to ${resolvedTargetPath}, which belongs to a different lock. ${recoveryAlreadyRan ? "The recovery pass already ran beside that target; nothing was published." : "Nothing was recovered or published."}`,
 		)
 		this.name = "LockKeyMovedError"
 	}
@@ -286,7 +292,21 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 		// the strict dangling-link rejection still applies to a real dangling link. It
 		// must stay inside the protected block, otherwise a rejection here leaves the
 		// advisory lock held until the stale timeout for every other writer.
-		resolvedTargetPath = await resolvePublishTarget(absoluteFilePath)
+		const publishTarget = await resolvePublishTargetState(absoluteFilePath)
+		resolvedTargetPath = publishTarget.target
+		// The name can be rewritten while recovery runs. Replacing a link with a plain file that
+		// carries the link's own name is the case the check beside the recovery pass cannot see:
+		// the name then resolves to the spelling the caller gave - the very string a target that is
+		// not there yet falls back to - while the lock is held for the file the name meant when this
+		// write queued. The resolution above is the last look at what the name means before the merge
+		// read, the staged copy and the commit rename, so those may only act on a target whose lock
+		// is the lock actually held. Whether the resolution canonicalized is the fact that decides
+		// it: a target that is absent falls back to the caller's own spelling, whose canonical
+		// key is the key already held, and refusing there would add a new failure to an ordinary first
+		// write to a new file.
+		if (!publishTarget.resolvedToGivenPath && resolvedTargetPath !== lockKey) {
+			throw new LockKeyMovedError(absoluteFilePath, lockKey, resolvedTargetPath, true)
+		}
 
 		// Confinement, if the caller declared a scope. Both sides are canonicalized the
 		// same way: the publish target is resolved through symlinks, and a target that

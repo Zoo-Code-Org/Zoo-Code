@@ -187,6 +187,81 @@ describe("safeWriteJson lock key under a peer commit", () => {
 			expect(outcome.resolvedTargetPath).toBe(secondTarget)
 		}
 	})
+	it("refuses to publish onto the name a peer turned into a plain file of its own while holding the old key", async () => {
+		// The lock is chosen from what the name meant when this write queued. A peer can then replace
+		// the link with a regular file that carries the link's own name: the name resolves to that
+		// spelling, which is the very string a target that is not there yet falls back to, so the check
+		// beside the recovery pass lets it through and the merge read, the staged copy and the commit
+		// rename land on the peer's file - a file this write holds no lock for.
+		const dir = await makeDir("namemoved-")
+		const referent = path.join(dir, "history_item_referent.json")
+		const aliasFile = path.join(dir, "alias.json")
+		currentLink = aliasFile
+		// Both files are real: the assertions below report what happened to committed bytes, not what a
+		// double recorded.
+		await fs.writeFile(referent, JSON.stringify({ id: "referent committed" }))
+		await fs.writeFile(aliasFile, JSON.stringify({ id: "peer committed through the name" }))
+		let nameStillMeansReferent = true
+		const order: string[] = []
+		let released = false
+		mockedRealpath.mockImplementation(async (target) => {
+			if (target === currentLink) {
+				order.push(`resolve:${path.basename(nameStillMeansReferent ? referent : aliasFile)}`)
+				return nameStillMeansReferent ? referent : aliasFile
+			}
+			return String(target)
+		})
+		mockedLstat.mockImplementation(async (target) => symlinkStat(target))
+		mockedReadlink.mockImplementation(async (target) =>
+			target === currentLink ? referent : Promise.reject(new Error("not a link")),
+		)
+		mockedAcquireFileLock.mockImplementation(async (lockPath) => {
+			order.push(`lock:${path.basename(String(lockPath))}`)
+			// The swap lands inside the window this case is about: after the key was chosen for the
+			// referent, before this write looks under the lock at what the name means.
+			nameStillMeansReferent = false
+			return async () => {
+				order.push("release")
+				released = true
+			}
+		})
+		const outcome = await safeWriteJson(aliasFile, { id: "new" }).then(
+			() => "resolved" as const,
+			(error: unknown) => error,
+		)
+
+		// The file the name now means still holds the content that was committed through it. The
+		// previous production renamed this write's payload onto it while holding the other file`s
+		// lock, which is the lost publish the finding is about.
+		expect(JSON.parse(await fs.readFile(aliasFile, "utf8"))).toEqual({
+			id: "peer committed through the name",
+		})
+		// The file this write does hold a lock for is left alone too.
+		expect(JSON.parse(await fs.readFile(referent, "utf8"))).toEqual({ id: "referent committed" })
+		// Asserted ahead of the trace below: a refusal that left the advisory lock held would strand
+		// every other writer to this file until the stale timeout, and that has to be the assertion
+		// that fails when the release is missing.
+		expect(released).toBe(true)
+		// The swap is provably inside the window: the key and the lock name the referent, and only
+		// after that did the name start resolving to its own spelling.
+		expect(order).toEqual([
+			`resolve:${path.basename(referent)}`,
+			`lock:${path.basename(referent)}`,
+			`resolve:${path.basename(aliasFile)}`,
+			`resolve:${path.basename(aliasFile)}`,
+			"release",
+		])
+		expect(outcome).toBeInstanceOf(LockKeyMovedError)
+		if (outcome instanceof LockKeyMovedError) {
+			// The refusal names the lock this write actually holds and the target it would otherwise
+			// have published onto.
+			expect(outcome.acquiredLockKey).toBe(referent)
+			expect(outcome.resolvedTargetPath).toBe(aliasFile)
+			// Honest about what already ran: the recovery pass had its turn beside the moved name, so
+			// only the publish is promised to have stayed unwritten.
+			expect(outcome.message).toContain("nothing was published")
+		}
+	})
 
 	it("releases the lock when the resolution under the lock rejects", async () => {
 		const order: string[] = []

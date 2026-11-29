@@ -238,7 +238,28 @@ async function _grantPrivateDaclWindows(stagingDirPath: string, execFileRunner?:
  * across filesystems fails with EXDEV.
  */
 export async function resolvePublishTarget(absoluteFilePath: string): Promise<string> {
-	return fs.realpath(absoluteFilePath).catch(async (error: unknown) => {
+	return (await resolvePublishTargetState(absoluteFilePath)).target
+}
+
+/**
+ * The same resolution, plus the one fact a caller cannot recover from the path it returns:
+ * whether the value came from a real resolution or from the fallback for a target that is not
+ * there yet. The two states can produce the same string - a peer that replaces a link with a
+ * plain file carrying the link's own name makes the name resolve to exactly the string the
+ * fallback returns - and a caller deciding whether that target belongs to a lock it holds has
+ * to tell them apart.
+ */
+export interface PublishTargetResolution {
+	/** Where a publish must land: the referent for an existing link, or the given path when the target is not there yet. */
+	target: string
+	/** True only for the fallback: the target was absent, so the given path was returned unresolved. */
+	resolvedToGivenPath: boolean
+}
+
+export async function resolvePublishTargetState(absoluteFilePath: string): Promise<PublishTargetResolution> {
+	try {
+		return { target: await fs.realpath(absoluteFilePath), resolvedToGivenPath: false }
+	} catch (error: unknown) {
 		if (errorCode(error) !== "ENOENT") throw error
 		// ENOENT also covers a dangling symlink, which must never be written through.
 		// Only a lstat that also reports the path as absent may fall back to the
@@ -250,8 +271,8 @@ export async function resolvePublishTarget(absoluteFilePath: string): Promise<st
 			throw lstatError
 		})
 		if (linkStat?.isSymbolicLink()) throw error
-		return absoluteFilePath
-	})
+		return { target: absoluteFilePath, resolvedToGivenPath: true }
+	}
 }
 /**
  * Distinguish "the target does not exist" from a real I/O failure (EACCES,
