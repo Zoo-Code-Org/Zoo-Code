@@ -2078,10 +2078,17 @@ describe("ClineProvider - Sticky Mode", () => {
 			// (The outer beforeEach restores the mock's default return per test, so
 			// this override does not leak into later tests.)
 			const { getModeBySlug } = await import("../../../shared/modes")
+			// Positive control on the same lookup: a valid slug resolves through it,
+			// so the undefined below is the guard's input rather than the double
+			// answering every slug with nothing.
+			expect(getModeBySlug("architect")).toBeDefined()
 			vi.mocked(getModeBySlug).mockReturnValue(undefined)
 
 			// An unknown mode slug is ignored: no durable write and no in-memory change
 			await provider.handleModeSwitch("invalid-mode")
+			// The guard decided from the lookup itself: it asked for this slug and got
+			// nothing back.
+			expect(getModeBySlug).toHaveBeenCalledWith("invalid-mode")
 
 			expect(mockContext.globalState.update).not.toHaveBeenCalled()
 			expect(mockTask["_taskMode"]).toBe("code")
