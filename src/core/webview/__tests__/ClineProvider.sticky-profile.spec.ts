@@ -1369,14 +1369,47 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				new WebviewFocusTracker(),
 			)
 			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			// The reviewer's point is the message, not a read of the provider behind it: postStateToWebview
+			// stays real and the record is taken from what actually leaves the view. Name and model come
+			// out of one message, so a post that pairs the restored name with the survivor payload cannot
+			// pass both checks.
+			const postedNames: (string | undefined)[] = []
 			const postedModelIds: (string | undefined)[] = []
 			const sharedModelAtPost: (string | undefined)[] = []
-			vi.spyOn(sibling, "postStateToWebview").mockImplementation(async () => {
-				// The reviewer's point is about the shared store: the post must not happen while it still
-				// describes the survivor. Read it at post time, from the instance that owns the restore.
-				sharedModelAtPost.push(provider.contextProxy.getProviderSettings().openRouterModelId)
-				postedModelIds.push((await sibling.getState()).apiConfiguration?.openRouterModelId)
-			})
+			const siblingPostMessage = vi.fn(
+				(message: {
+					type?: string
+					state?: { currentApiConfigName?: string; apiConfiguration?: { openRouterModelId?: string } }
+				}) => {
+					// The shared store is read at the moment the message left this view, which is the ordering
+					// the finding is about.
+					sharedModelAtPost.push(provider.contextProxy.getProviderSettings().openRouterModelId)
+					const state = message?.type === "state" ? message.state : undefined
+					postedNames.push(state?.currentApiConfigName)
+					postedModelIds.push(state?.apiConfiguration?.openRouterModelId)
+				},
+			)
+			const siblingWebviewView = {
+				webview: {
+					postMessage: siblingPostMessage,
+					html: "",
+					options: {},
+					onDidReceiveMessage: vi.fn(),
+					asWebviewUri: vi.fn(),
+					cspSource: "vscode-webview://test-csp-source",
+				},
+				visible: true,
+				onDidDispose: vi.fn().mockImplementation(() => {
+					return { dispose: vi.fn() }
+				}),
+				onDidChangeVisibility: vi.fn().mockImplementation(() => {
+					return { dispose: vi.fn() }
+				}),
+			} as unknown as vscode.WebviewView
+			// The view has to exist for a message to leave: postMessageToWebview drops it when no view is
+			// bound, which is what left the previous version of this row reading the provider cache
+			// instead of the delivered state.
+			await sibling.resolveWebviewView(siblingWebviewView)
 			// Fail the deletion at its last step so the compensation path - and its posts - actually run.
 			vi.spyOn(provider, "postStateToWebview").mockRejectedValue(new Error("webview gone"))
 
@@ -1393,12 +1426,18 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				// is the compensated one, and by then the shared store must already hold the restored
 				// profile's own payload - not the survivor's.
 				expect(sibling.pinnedProfileName).toBe("doomed-profile")
-				expect(postedModelIds.length).toBeGreaterThan(1)
-				expect(postedModelIds[postedModelIds.length - 1]).toBe("openai/gpt-4o")
+				const lastPost = postedNames.length - 1
+				expect(postedNames.length).toBeGreaterThan(1)
+				// Both values are read out of one state message delivered to the mocked webview: the
+				// compensated post has to carry the restored profile name and that profile model together.
+				// Asserting the name alone passes a post that put the survivor payload under the restored
+				// name; asserting the model alone passes one that kept the survivor name.
+				expect(postedNames[lastPost]).toBe("doomed-profile")
+				expect(postedModelIds[lastPost]).toBe("openai/gpt-4o")
 
-				// And when that last post ran, the shared store had already been put back onto the
-				// restored profile - the ordering the finding asks for.
-				expect(sharedModelAtPost[sharedModelAtPost.length - 1]).toBe("openai/gpt-4o")
+				// And when that last message left the view, the shared store had already been put back
+				// onto the restored profile - the ordering the finding asks for.
+				expect(sharedModelAtPost[lastPost]).toBe("openai/gpt-4o")
 			} finally {
 				await sibling.dispose()
 			}
