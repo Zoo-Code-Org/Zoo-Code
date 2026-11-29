@@ -57,6 +57,7 @@ import {
 	providerIdentifiers,
 	type MentionSegment,
 	attachedMcpToolNamesSchema,
+	resolveMcpDynamicLoadSettings,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -101,7 +102,7 @@ import { SYSTEM_PROMPT } from "../prompts/system"
 import type { InstructionFailureCollector } from "../prompts/sections/custom-instructions"
 import { partitionDisabledToolsForProtocol } from "../prompts/tools/effective-tool-policy"
 import { buildNativeToolsArrayWithRestrictions } from "./build-tools"
-import { McpToolSelection, type McpSelectionLimits } from "./mcpToolSelection"
+import { McpToolSelection, type McpSelectionLimits, type McpToolMatch } from "./mcpToolSelection"
 import { McpToolStatusTracker } from "./mcpToolStatus"
 import type { ToolDoc } from "../../services/tools/types"
 
@@ -3133,15 +3134,27 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			limits,
 			this.metadata.task ?? "",
 			this.apiConversationHistory,
-			async () => {
-				try {
-					if (!(await this.saveClineMessages(true, true)))
-						throw new Error("Failed to save MCP tool selection")
-				} catch (error) {
-					console.error("[Task] Failed to persist MCP tool selection; keeping in-memory selection:", error)
-				}
-			},
+			() => this.persistMcpToolSelection(),
 		)
+	}
+
+	public async loadMcpTools(query: string): Promise<McpToolMatch[] | undefined> {
+		const state = await this.providerRef.deref()?.getState()
+		const { searchK } = resolveMcpDynamicLoadSettings(
+			undefined,
+			undefined,
+			undefined,
+			state?.["mcp.dynamicLoad.searchK"],
+		)
+		return this.mcpToolSelection.load(query, searchK, () => this.persistMcpToolSelection())
+	}
+
+	private async persistMcpToolSelection(): Promise<void> {
+		try {
+			if (!(await this.saveClineMessages(true, true))) throw new Error("Failed to save MCP tool selection")
+		} catch (error) {
+			console.error("[Task] Failed to persist MCP tool selection; keeping in-memory selection:", error)
+		}
 	}
 
 	private async startTask(task?: string, images?: string[]): Promise<void> {

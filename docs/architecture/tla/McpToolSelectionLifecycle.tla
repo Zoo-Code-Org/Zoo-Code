@@ -78,6 +78,22 @@
 \* Result: Fixed holds in 43 states. ToolOutputTurn fails TopicReachable in 40 states. The finding reproduces.
 \* Replay: the unfixed code skips the next user rank for 4 tool output shapes. A mention file block also hid the query.
 \* Fix: only text blocks that start with the tag count. Follow-up answers also arrive as tagged text blocks.
+\* Issue 579 adds mcp_load. Source: McpLoadTool.execute and McpToolSelection.load. Sink: the next tool build.
+\* Failure 6: after the window closes or the cap fills, the model cannot get a tool for the current topic.
+\* Invariant 6: LoadReachable. A load for the current topic attaches a tool for that topic.
+\* Decision: a load ignores the window and the cap. Before issue 578, every scoped tool was attached.
+\* So RollingCapped now limits supplements only. It is an action property.
+\* Oracle: the ranker ranks the whole scope for the load query, capped at SearchK.
+\* Load needs phase = "model_ready". McpToolSelection.load returns undefined until a build initializes it.
+\* Not modeled: scope. The next build intersects the selection with the current scope.
+\* Expect: LoadCapped and LoadWindowed fail LoadReachable in McpToolSelectionLoadMC. Other verdicts stay.
+\* Finding: the cap decision broke the RollingCapped state invariant. PrunedSinceCondense needed a load term.
+\* Result: Fixed holds in 91 states and window 1 in 78. All eight earlier faults fail their earlier properties.
+\* Replay: in production, a capped load fails 9 tests, a stale load 1, a moved cursor 12, and no queue 2.
+\* Property test: mcpToolSelection.spec.ts "mcp_load" checks LoadReachable for 4 sizes and 3 window positions.
+\* Cost: the 12-config gate for the three selection modules takes 10 seconds. Agent time was not measured.
+\* Review round 1: 1 covered, 0 added, 2 gap. Covered: a load after a condensation. The Load precondition
+\*   had it, and the code did not. Gap: telemetry names and result text are not state.
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -88,6 +104,7 @@ CONSTANTS
     SupplementalK,   \* max tools from supplemental ranking per turn
     SearchTurns,     \* user turns since the last condensation that still get a supplemental rank
     MaxAttached,     \* attach cap for supplemental ranks
+    SearchK,         \* max tools from one load
     MaxTurns,        \* max user turns to explore
     StoredValues,    \* stored searchTurns inputs. Negative numbers stand for rejected values.
     DefaultSearchTurns,
@@ -99,9 +116,10 @@ VARIABLES
     topic,           \* current user topic: "A" or "B"
     phase,           \* "idle" (not initialized) | "needs_supplement" | "model_ready"
     condensedTurn,   \* turn of the last condensation (0 = never)
-    toolTurns        \* tool outputs since the last condensation that the code counted as user turns
+    toolTurns,       \* tool outputs since the last condensation that the code counted as user turns
+    loaded           \* TRUE after a load since the last condensation. One load is enough to show the interaction.
 
-vars == <<selection, turn, topic, phase, condensedTurn, toolTurns>>
+vars == <<selection, turn, topic, phase, condensedTurn, toolTurns, loaded>>
 
 TypeOK ==
     /\ selection \subseteq Catalog
@@ -110,6 +128,7 @@ TypeOK ==
     /\ phase \in {"idle", "needs_supplement", "model_ready"}
     /\ condensedTurn \in 0..MaxTurns
     /\ toolTurns \in 0..MaxTurns
+    /\ loaded \in BOOLEAN
 
 Max(a, b) == IF a > b THEN a ELSE b
 
@@ -162,13 +181,14 @@ Init ==
     /\ phase = "idle"
     /\ condensedTurn = 0
     /\ toolTurns = 0
+    /\ loaded = FALSE
 
 \* The initial ranking runs at task start and again after each condensation.
 InitialRank ==
     /\ phase = "idle"
     /\ selection' = RankedResult(Catalog, InitialK, RankQueryTools)
     /\ phase' = "model_ready"
-    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns>>
+    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns, loaded>>
 
 UserMessage ==
     /\ phase = "model_ready"
@@ -176,7 +196,7 @@ UserMessage ==
     /\ turn' = turn + 1
     /\ \E t \in {"A", "B"} : topic' = t
     /\ phase' = "needs_supplement"
-    /\ UNCHANGED <<selection, condensedTurn, toolTurns>>
+    /\ UNCHANGED <<selection, condensedTurn, toolTurns, loaded>>
 
 \* A tool result holds the tag text, for example a file read. Only ToolOutputTurn counts it as a user turn.
 ToolOutput ==
@@ -185,14 +205,14 @@ ToolOutput ==
     /\ turn + toolTurns < MaxTurns
     /\ toolTurns' = toolTurns + 1
     /\ phase' = "needs_supplement"
-    /\ UNCHANGED <<selection, turn, topic, condensedTurn>>
+    /\ UNCHANGED <<selection, turn, topic, condensedTurn, loaded>>
 
 \* Runs in buildNativeToolsArrayWithRestrictions before the model sees tools.
 SupplementalRank ==
     /\ phase = "needs_supplement"
     /\ selection' = selection \cup Supplement
     /\ phase' = "model_ready"
-    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns>>
+    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns, loaded>>
 
 \* Condensation drops the selection. NoPrune leaves the selection as it is.
 \* attemptApiRequest condenses after the user message and before the tool build, so needs_supplement is allowed.
@@ -201,13 +221,28 @@ Condense ==
     /\ turn > condensedTurn
     /\ condensedTurn' = turn
     /\ toolTurns' = 0
+    /\ loaded' = FALSE
     /\ IF Variant = "NoPrune"
        THEN UNCHANGED <<selection, phase>>
        ELSE /\ selection' = {}
             /\ phase' = "idle"
     /\ UNCHANGED <<turn, topic>>
 
-Next == InitialRank \/ UserMessage \/ ToolOutput \/ SupplementalRank \/ Condense
+LoadResult ==
+    LET ranked == RankedResult(Catalog, SearchK, RelevantTools)
+    IN  CASE Variant = "LoadWindowed" /\ ~InWindow -> {}
+          [] Variant = "LoadCapped" -> CapTo(ranked \ selection, MaxAttached - Cardinality(selection))
+          [] OTHER -> ranked
+
+\* The model calls mcp_load after a gated build. A load does not count as a user message.
+Load ==
+    /\ phase = "model_ready"
+    /\ ~loaded
+    /\ loaded' = TRUE
+    /\ selection' = selection \cup LoadResult
+    /\ UNCHANGED <<turn, topic, phase, condensedTurn, toolTurns>>
+
+Next == InitialRank \/ UserMessage \/ ToolOutput \/ SupplementalRank \/ Condense \/ Load
 
 Spec == Init /\ [][Next]_vars
 
@@ -215,9 +250,13 @@ TopicReachable ==
     (phase = "model_ready" /\ InWindow /\ SearchTurns > 1 /\ Cardinality(selection) < MaxAttached)
         => RelevantTools \cap selection # {}
 
-PrunedSinceCondense == Cardinality(selection) <= InitialK + SupplementalK * (turn - condensedTurn)
+PrunedSinceCondense ==
+    Cardinality(selection) <= InitialK + SupplementalK * (turn - condensedTurn) + IF loaded THEN SearchK ELSE 0
 
-RollingCapped == Cardinality(selection) <= Max(InitialK, MaxAttached)
+\* A load can pass the cap. A supplement never grows the selection past it.
+RollingCapped == [][SupplementalRank => Cardinality(selection') <= Max(Cardinality(selection), MaxAttached)]_vars
+
+LoadReachable == [][Load => RelevantTools \cap selection' # {}]_vars
 
 FrozenAfterWindow == [][phase = "needs_supplement" /\ ~InWindow => selection' \subseteq selection]_vars
 
