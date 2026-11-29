@@ -39,7 +39,6 @@ const routerModels: RouterModels = {
 	requesty: {},
 	unbound: {},
 	litellm: {},
-	"io-intelligence": {},
 	ollama: {},
 	lmstudio: {},
 	"vercel-ai-gateway": {},
