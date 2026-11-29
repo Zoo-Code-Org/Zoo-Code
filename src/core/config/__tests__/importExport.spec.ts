@@ -281,35 +281,6 @@ describe("importExport", () => {
 			expect(mockContextProxy.setValues).not.toHaveBeenCalled()
 		})
 
-		it("should default the import dialog to a remembered export directory that is still writable", async () => {
-			const remembered = path.join("/usb", "zoo-code-settings.json")
-			mockContextProxy.getValue.mockImplementation((key: string) =>
-				key === "lastSettingsExportPath" ? remembered : undefined,
-			)
-			;(vscode.window.showOpenDialog as Mock).mockResolvedValue(undefined)
-
-			await importSettings({
-				providerSettingsManager: mockProviderSettingsManager,
-				contextProxy: mockContextProxy,
-				customModesManager: mockCustomModesManager,
-			})
-
-			// Assert the dialog argument, not just that a URI was built: the remembered
-			// location is only fixed if the dialog is actually opened there.
-			expect(vscode.window.showOpenDialog).not.toHaveBeenCalledWith(
-				expect.objectContaining({
-					defaultUri: expect.objectContaining({
-						fsPath: path.join("/mock/home", "Downloads", "zoo-code-settings.json"),
-					}),
-				}),
-			)
-			expect(vscode.window.showOpenDialog).toHaveBeenCalledWith(
-				expect.objectContaining({
-					defaultUri: expect.objectContaining({ fsPath: path.join("/usb", "zoo-code-settings.json") }),
-				}),
-			)
-		})
-
 		it("should default the import dialog to a remembered directory that is readable but read-only", async () => {
 			const remembered = path.join("/usb", "zoo-code-settings.json")
 			mockContextProxy.getValue.mockImplementation((key: string) =>
@@ -2125,25 +2096,6 @@ describe("importExport", () => {
 			)
 		})
 
-		it("should default the dialog to a remembered directory that is still writable", async () => {
-			const remembered = path.join("/usb", "zoo-code-settings.json")
-			mockContextProxy.getValue.mockImplementation((key: string) =>
-				key === "lastSettingsExportPath" ? remembered : undefined,
-			)
-			;(vscode.window.showSaveDialog as Mock).mockResolvedValue(undefined)
-
-			await exportSettings({
-				providerSettingsManager: mockProviderSettingsManager,
-				contextProxy: mockContextProxy,
-			})
-
-			expect(vscode.window.showSaveDialog).toHaveBeenCalledWith(
-				expect.objectContaining({
-					defaultUri: expect.objectContaining({ fsPath: path.join("/usb", "zoo-code-settings.json") }),
-				}),
-			)
-		})
-
 		it("should use the correct default save location", async () => {
 			;(vscode.window.showSaveDialog as Mock).mockResolvedValue(undefined)
 
@@ -3239,5 +3191,61 @@ describe("importExport", () => {
 				expect("modelMaxThinkingTokens" in provider).toBe(false) // Should be excluded
 			},
 		)
+		// AGENTS.md asks for it.each over repeated cases instead of a copied body. The
+		// remembered-directory default is one behavior reached through two entry points, so the
+		// shared assertions live in one table keyed by the entry point and the dialog it opens.
+		describe("dialog defaults for a remembered directory", () => {
+			const entryPoints = [
+				{
+					label: "import",
+					dialog: () => vscode.window.showOpenDialog as Mock,
+					run: () =>
+						importSettings({
+							providerSettingsManager: mockProviderSettingsManager,
+							contextProxy: mockContextProxy,
+							customModesManager: mockCustomModesManager,
+						}),
+				},
+				{
+					label: "export",
+					dialog: () => vscode.window.showSaveDialog as Mock,
+					run: () =>
+						exportSettings({
+							providerSettingsManager: mockProviderSettingsManager,
+							contextProxy: mockContextProxy,
+						}),
+				},
+			]
+
+			it.each(entryPoints)(
+				"should default the $label dialog to a remembered directory that is still writable",
+				async ({ dialog, run: runEntry }) => {
+					const remembered = path.join("/usb", "zoo-code-settings.json")
+					mockContextProxy.getValue.mockImplementation((key: string) =>
+						key === "lastSettingsExportPath" ? remembered : undefined,
+					)
+					const openDialog = dialog()
+					openDialog.mockResolvedValue(undefined)
+
+					await runEntry()
+
+					// Assert the dialog argument, not just that a URI was built: the remembered
+					// location is only fixed if the dialog is actually opened there, and the
+					// generic Downloads fallback is the thing it has to beat.
+					expect(openDialog).not.toHaveBeenCalledWith(
+						expect.objectContaining({
+							defaultUri: expect.objectContaining({
+								fsPath: path.join("/mock/home", "Downloads", "zoo-code-settings.json"),
+							}),
+						}),
+					)
+					expect(openDialog).toHaveBeenCalledWith(
+						expect.objectContaining({
+							defaultUri: expect.objectContaining({ fsPath: remembered }),
+						}),
+					)
+				},
+			)
+		})
 	})
 })
