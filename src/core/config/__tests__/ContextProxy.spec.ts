@@ -546,12 +546,14 @@ describe("ContextProxy", () => {
 			await expect(resetPromise).rejects.toThrow("reset failed")
 		})
 
-		it("does not reseed the durable record from a pre-reset write that completes after the reset", async () => {
-			// A write issued before resetAllState may still be in flight when the reset
-			// clears the durable maps and the re-initialization re-seeds them from
-			// (now empty) storage. Its late completion must not re-record its obsolete
-			// value over the re-seeded record: a later failed write would then roll the
-			// cache back to a value storage no longer holds.
+		it("does not reseed the cache from a pre-reset write whose acknowledgment arrives late", async () => {
+			// Delayed acknowledgment, not a late commit: the doubles below never change what storage
+			// returns, so only the write's acknowledgment arrives after the re-seed. A write issued
+			// before resetAllState may still be in flight when the reset clears the cache and the
+			// re-initialization re-seeds it from (now empty) storage; its late acknowledgment must not
+			// re-record its obsolete value over the re-seeded cache, because a later failed write would
+			// then roll the cache back to a value storage no longer holds. The late commit is a
+			// different boundary and has its own cell below, over a mutable store.
 			await proxy.updateGlobalState("apiProvider", "deepseek")
 
 			let resolveWrite!: (value?: unknown) => void
@@ -582,9 +584,58 @@ describe("ContextProxy", () => {
 			failWrite(new Error("storage failed"))
 			await expect(pending).rejects.toThrow("storage failed")
 
-			// The rollback target is the re-seeded (empty) durable record, not the
+			// The rollback target is the re-seeded (empty) cache, not the
 			// stale pre-reset write's value.
 			expect(proxy.getGlobalState("apiProvider")).toBeUndefined()
+		})
+
+		it("follows the storage value a pre-reset write commits after the re-seed", async () => {
+			// The late commit, the boundary the acknowledgment cell above cannot reach: the storage
+			// doubles here are a mutable store, and the pre-reset write lands its value in it after the
+			// re-seed, so storage really holds it. A later failed write must then serve what storage
+			// holds, which is why both the stored value and the cache are checked below.
+			const stateStore: Record<string, unknown> = {}
+			mockGlobalState.get.mockImplementation((key: string) => stateStore[key])
+			mockGlobalState.update.mockImplementation(async (key: string, value: unknown) => {
+				stateStore[key] = value
+			})
+			await proxy.updateGlobalState("apiProvider", providerIdentifiers.deepseek)
+
+			let commitStale!: () => void
+			mockGlobalState.update.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						commitStale = () => {
+							stateStore["apiProvider"] = providerIdentifiers.openrouter
+							resolve(undefined)
+						}
+					}),
+			)
+			const stale = proxy.updateGlobalState("apiProvider", providerIdentifiers.openrouter)
+
+			// The reset clears the mutable store and re-seeds the cache from it.
+			await proxy.resetAllState()
+
+			// The pre-reset write commits for real after the re-seed: storage holds its value while
+			// the cache does not.
+			commitStale()
+			await stale
+
+			let failWrite!: (error: Error) => void
+			mockGlobalState.update.mockImplementationOnce(
+				() =>
+					new Promise((_resolve, reject) => {
+						failWrite = reject
+					}),
+			)
+			const pending = proxy.updateGlobalState("apiProvider", providerIdentifiers.lmstudio)
+			failWrite(new Error("storage failed"))
+			await expect(pending).rejects.toThrow("storage failed")
+
+			// Both sides of the boundary: the store keeps the late commit, and the failed write's
+			// read-back brings the cache to the same value instead of to the re-seeded (empty) one.
+			expect(stateStore["apiProvider"]).toBe(providerIdentifiers.openrouter)
+			expect(proxy.getGlobalState("apiProvider")).toBe(providerIdentifiers.openrouter)
 		})
 
 		it("should update state directly in original context", async () => {
@@ -701,10 +752,11 @@ describe("ContextProxy", () => {
 			await expect(resetPromise).rejects.toThrow("reset failed")
 		})
 
-		it("does not reseed the durable record from a pre-refresh secret write that completes after the refresh", async () => {
-			// Same race as the pre-reset case, for the refresh re-seed: a write
-			// issued before refreshSecrets may complete after the refresh has
-			// re-seeded the durable secret records from storage.
+		it("does not reseed the cache from a pre-refresh secret write whose acknowledgment arrives late", async () => {
+			// The same delayed acknowledgment as the pre-reset cell above, for the refresh re-seed: the
+			// doubles below never change what storage returns, so only the write's acknowledgment arrives
+			// after the refresh has re-seeded the secret cache. The late commit is its own boundary and
+			// has a cell below, over a mutable store.
 			await proxy.storeSecret("apiKey", "old-key")
 
 			let resolveStore!: (value?: unknown) => void
@@ -738,6 +790,54 @@ describe("ContextProxy", () => {
 			// The rollback target is the freshly loaded value, not the stale
 			// pre-refresh write's value.
 			expect(proxy.getSecret("apiKey")).toBe("storage-key")
+		})
+
+		it("follows the storage value a pre-refresh secret write commits after the re-seed", async () => {
+			// The late commit, which the acknowledgment cell above cannot reach: the secret doubles are
+			// a mutable store here, and the pre-refresh write lands its value in that store after the
+			// refresh re-seeded the cache, so storage really holds it. A later failed write must serve
+			// what storage holds, so both the stored value and the cache are checked below.
+			const secretStore: Record<string, string | undefined> = { apiKey: "storage-key" }
+			mockSecrets.get.mockImplementation((key: string) => secretStore[key])
+			mockSecrets.store.mockImplementation(async (key: string, value: string) => {
+				secretStore[key] = value
+			})
+
+			let commitStale!: () => void
+			mockSecrets.store.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						commitStale = () => {
+							secretStore["apiKey"] = "late-key"
+							resolve(undefined)
+						}
+					}),
+			)
+			const stale = proxy.storeSecret("apiKey", "late-key")
+
+			// The refresh re-seeds from the mutable store, which the stalled write has not touched yet.
+			await proxy.refreshSecrets()
+
+			// The pre-refresh write commits for real after the re-seed: storage holds its value while
+			// the cache still holds the freshly loaded one.
+			commitStale()
+			await stale
+
+			let failStore!: (error: Error) => void
+			mockSecrets.store.mockImplementationOnce(
+				() =>
+					new Promise((_resolve, reject) => {
+						failStore = reject
+					}),
+			)
+			const pending = proxy.storeSecret("apiKey", "post-refresh-key")
+			failStore(new Error("secrets failed"))
+			await expect(pending).rejects.toThrow("secrets failed")
+
+			// Both sides of the boundary: the store keeps the late commit, and the failed write's
+			// read-back brings the cache to the same value instead of to the freshly loaded one.
+			expect(secretStore["apiKey"]).toBe("late-key")
+			expect(proxy.getSecret("apiKey")).toBe("late-key")
 		})
 	})
 
