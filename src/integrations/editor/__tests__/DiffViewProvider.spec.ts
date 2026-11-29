@@ -3685,25 +3685,31 @@ describe("DiffViewProvider", () => {
 			})
 
 			// Restore the publish mock afterwards: a queued rejection would fail every later save.
-			vi.mocked(safeWriteText).mockRejectedValue(new Error("guard rejected for test"))
-			type SaveResult = Awaited<ReturnType<DiffViewProvider["saveChanges"]>>
-			let settled: PromiseSettledResult<unknown>[] | undefined
+			const guardError = new Error("guard rejected for test")
+			vi.mocked(safeWriteText).mockRejectedValue(guardError)
+			type Outcome = Awaited<ReturnType<typeof settleOutcome>>
+			let outcomes: [Outcome, Outcome] | undefined
+			// The expected rejection is handled where the save starts. Both promises are then left
+			// unawaited across the yields below, and a save that rejected earlier would be reported by
+			// Node as an unhandled rejection before a handler attached at the end of the test.
+			const save = settleOutcome(diffViewProvider.saveChanges(false))
 			try {
-				const save: Promise<SaveResult> = diffViewProvider.saveChanges(false)
 				while (!cleanupEntered) {
 					await new Promise((resolve) => setImmediate(resolve))
 				}
-				const revert = diffViewProvider.revertChanges()
+				const revert = settleOutcome(diffViewProvider.revertChanges())
 				await new Promise((resolve) => setImmediate(resolve))
 				release()
-				settled = await Promise.allSettled([save, revert])
+				outcomes = await Promise.all([save, revert])
 			} finally {
 				vi.mocked(safeWriteText).mockReset()
 				vi.mocked(safeWriteText).mockResolvedValue(undefined)
 			}
 
-			// The guard verdict still surfaces...
-			expect(settled?.[0].status).toBe("rejected")
+			// The guard verdict still surfaces, read from the outcome captured at the start...
+			expect(outcomes?.[0]).toEqual({ status: "rejected", error: guardError })
+			// ...and the cancellation that waited behind the pass fulfilled rather than rejecting.
+			expect(outcomes?.[1].status).toBe("resolved")
 			// ...and the session that cancellation was waiting on is finalized.
 			expect(diffViewProvider.isEditing).toBe(false)
 			expect(diffViewProvider["activeDiffEditor"]).toBeUndefined()
@@ -3781,24 +3787,31 @@ describe("DiffViewProvider", () => {
 				}),
 			})
 
-			vi.mocked(safeWriteText).mockRejectedValue(new Error("guard rejected for test"))
-			let save: Promise<unknown> = Promise.resolve()
+			const guardError = new Error("guard rejected for test")
+			vi.mocked(safeWriteText).mockRejectedValue(guardError)
+			type Outcome = Awaited<ReturnType<typeof settleOutcome>>
+			let outcomes: [Outcome, Outcome] | undefined
+			// The expected rejection is handled where the save starts: the loop and the yields below
+			// leave it unawaited long enough for Node to report an unhandled rejection first.
+			const save = settleOutcome(diffViewProvider.saveChanges(false))
 			try {
-				save = diffViewProvider.saveChanges(false)
 				while (!cleanupEntered) {
 					await new Promise((resolve) => setImmediate(resolve))
 				}
 				// The revert joins the rejected save's pass instead of starting its own.
-				const revert = diffViewProvider.revertChanges()
+				const revert = settleOutcome(diffViewProvider.revertChanges())
 				await new Promise((resolve) => setImmediate(resolve))
 				release()
-				await expect(save).rejects.toThrow("guard rejected for test")
-				await revert
+				outcomes = await Promise.all([save, revert])
 			} finally {
 				vi.mocked(safeWriteText).mockReset()
 				vi.mocked(safeWriteText).mockResolvedValue(undefined)
 			}
 
+			// The guard verdict comes from the outcome captured at the start, and the cancellation that
+			// waited behind the pass fulfilled.
+			expect(outcomes?.[0]).toEqual({ status: "rejected", error: guardError })
+			expect(outcomes?.[1].status).toBe("resolved")
 			expect(restorePreviewTabs).toHaveBeenCalledTimes(1)
 			expect(reset).toHaveBeenCalledTimes(1)
 		})
@@ -3845,19 +3858,24 @@ describe("DiffViewProvider", () => {
 			})
 
 			// The revert starts its pass first and is held inside it.
-			const revert = diffViewProvider.revertChanges()
-			vi.mocked(safeWriteText).mockRejectedValue(new Error("guard rejected for test"))
-			let save: Promise<unknown> = Promise.resolve()
+			// The revert starts first, so its rejection is handled at that point rather than after the
+			// yields below.
+			const revert = settleOutcome(diffViewProvider.revertChanges())
+			const guardError = new Error("guard rejected for test")
+			vi.mocked(safeWriteText).mockRejectedValue(guardError)
+			type Outcome = Awaited<ReturnType<typeof settleOutcome>>
+			let outcomes: [Outcome, Outcome] | undefined
 			try {
 				// The revert has to enter the pass it owns before it settles: an owner that exits first
 				// leaves no teardown for the save to join, and the loop this replaces spun until the test
 				// timeout.
 				expect(await raceCleanupEntry(entered, revert)).toBe("entered")
-				save = diffViewProvider.saveChanges(false)
+				// The save starts inside the held pass and is left unawaited across a yield, so its handler
+				// goes on at the same instant instead of at the await below.
+				const save = settleOutcome(diffViewProvider.saveChanges(false))
 				await new Promise((resolve) => setImmediate(resolve))
 				release()
-				await expect(save).rejects.toThrow("guard rejected for test")
-				await revert
+				outcomes = await Promise.all([save, revert])
 			} finally {
 				// Release the gate even when an assertion above failed: a revert left waiting on it would
 				// turn the failure into a hung test.
@@ -3866,6 +3884,10 @@ describe("DiffViewProvider", () => {
 				vi.mocked(safeWriteText).mockResolvedValue(undefined)
 			}
 
+			// The guard verdict comes from the outcome captured at the start, and the owning revert pass
+			// fulfilled.
+			expect(outcomes?.[0]).toEqual({ status: "rejected", error: guardError })
+			expect(outcomes?.[1].status).toBe("resolved")
 			// The save's cleanup never ran, so it restored nothing; the owning revert pass did the
 			// restoring exactly once.
 			expect(closeOwnDiffView).not.toHaveBeenCalled()
