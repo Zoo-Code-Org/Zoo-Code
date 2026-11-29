@@ -9,7 +9,7 @@ import { ClineProvider } from "../ClineProvider"
 import type { Task } from "../../task/Task"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { HistoryItem } from "@roo-code/types"
-import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
+import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
 	ExtensionContext: vi.fn(),
@@ -2314,6 +2314,108 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				expect(postedConfigurations[lastPost]).toBe(siblingTaskConfiguration)
 				expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
 				expect(provider.contextProxy.getValues().currentApiConfigName).toBe("doomed-profile")
+			} finally {
+				await sibling.dispose()
+			}
+		})
+
+		// A survivor is not automatically a buildable survivor: a profile left over from a retired
+		// provider still stores, still lists, and can be the survivor the deletion picks, but
+		// rebuilding a conversation on it throws inside buildApiHandler (api/index.ts:218-220).
+		// While that throw ran out of the sweep callback the sibling lost its undo entry even
+		// though its pin and its overlay had already been rewritten, so the rollback restored the
+		// record and the shared stores while this live view stayed on the survivor.
+		it("keeps the sibling undo entry when rebuilding its conversation on the survivor throws", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			// First survivor in the list, so this is the profile the deletion activates.
+			const cliId = await provider.providerSettingsManager.saveConfig("cli-profile", {
+				apiProvider: retiredProviderIdentifiers.geminiCli,
+			})
+			const doomedId = await provider.providerSettingsManager.saveConfig("doomed-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "cli-profile", id: cliId, apiProvider: retiredProviderIdentifiers.geminiCli },
+					{ name: "doomed-profile", id: doomedId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "cli-profile",
+			})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling.resolveWebviewView(mockWebviewView)
+			const siblingTaskConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4o-mini",
+			}
+			let taskApiConfiguration: { apiProvider?: string } = siblingTaskConfiguration
+			const siblingTask = {
+				taskId: "sibling-conversation",
+				_taskApiConfigName: "doomed-profile",
+				get taskApiConfigName(): string {
+					return this._taskApiConfigName
+				},
+				get apiConfiguration(): { apiProvider?: string } {
+					return taskApiConfiguration
+				},
+				setTaskApiConfigName: vi.fn(function (this: { _taskApiConfigName: string }, name: string) {
+					this._taskApiConfigName = name
+				}),
+				// A real conversation assigns the new configuration and only then rebuilds its handler
+				// through buildApiHandler (Task.ts:2565-2572), and a retired provider throws there
+				// (api/index.ts:218-220). The double follows the same order, so the failure the sweep
+				// has to survive is that rule rather than a scripted rejection.
+				updateApiConfiguration: vi.fn(function (this: unknown, settings: { apiProvider?: string }) {
+					taskApiConfiguration = settings
+					if (settings.apiProvider === retiredProviderIdentifiers.geminiCli) {
+						throw new Error(
+							"Gemini CLI is no longer supported. Select a supported provider in your API profile settings.",
+						)
+					}
+				}),
+				emit: vi.fn(),
+			}
+			vi.spyOn(sibling, "getCurrentTask").mockReturnValue(siblingTask as unknown as Task)
+			await sibling.activateProviderProfile({ name: "doomed-profile" })
+			// The survivor is the profile the shared store names, so the deletion has no reason to
+			// pick a different one: a sibling activation writes its own profile into that shared
+			// selection on the way here, and the replacement this deletion compensates back is the
+			// selection it read, not whatever the profile list happens to lead with.
+			await provider.contextProxy.setValue("currentApiConfigName", "cli-profile")
+			const siblingOverlayBefore = sibling["viewLocalState"].apiConfiguration
+			// The configuration this conversation was running when the sweep captured it.
+			const siblingTaskConfigurationBefore = siblingTask.apiConfiguration
+			try {
+				await expect(
+					provider.deleteProviderProfile({
+						name: "doomed-profile",
+						id: doomedId,
+						apiProvider: providerIdentifiers.openrouter,
+					}),
+				).rejects.toThrow("Gemini CLI is no longer supported")
+
+				// The failure is reported and the view still comes back: the pin names the restored
+				// profile again, and the overlay is the exact object this view served before the
+				// deletion, not the survivor settings.
+				expect(sibling.pinnedProfileName).toBe("doomed-profile")
+				expect(sibling["viewLocalState"].apiConfiguration).toBe(siblingOverlayBefore)
+				// The conversation both ways: the rebuild that threw left the sticky name on the
+				// deleted profile and left the handler holding the survivor settings, so the
+				// rollback has to re-point the name and hand back this conversation own
+				// configuration. Asserting the exact object rules out a rollback that rebuilt from
+				// the restored record instead.
+				expect(siblingTask.taskApiConfigName).toBe("doomed-profile")
+				expect(siblingTask.updateApiConfiguration).toHaveBeenLastCalledWith(siblingTaskConfigurationBefore)
+				expect(await provider.providerSettingsManager.hasConfig("doomed-profile")).toBe(true)
+				expect(provider.contextProxy.getValues().currentApiConfigName).toBe("cli-profile")
 			} finally {
 				await sibling.dispose()
 			}

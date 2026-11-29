@@ -334,6 +334,13 @@ type DeletedProfileRePinUndo = {
 	 * whose value was undefined distinguishable from no failure.
 	 */
 	refreshRejection?: { reason: unknown }
+	/**
+	 * The task rebuild or the sticky re-point on top of this write rejected. The write itself
+	 * landed, so - like a failed refresh - the entry stays the deletion's to undo; the wrapper,
+	 * not the reason alone, keeps a rejection whose value was undefined distinguishable from no
+	 * failure.
+	 */
+	taskRejection?: { reason: unknown }
 	taskBefore?: {
 		task: Task
 		profileName: string
@@ -4129,7 +4136,11 @@ export class ClineProvider
 						if (
 							undo.taskBefore &&
 							activeTask === undo.taskBefore.task &&
-							activeTask.taskApiConfigName === profileToActivate
+							// A conversation whose rebuild threw never had its sticky name moved, so it still
+							// names the deleted profile - and that record is back by now, this rollback having put
+							// it there. The conversation this write reconfigured is this deletion's to hand back.
+							(activeTask.taskApiConfigName === profileToActivate ||
+								activeTask.taskApiConfigName === profileToDelete.name)
 						) {
 							undo.instance.updateTaskApiHandlerIfNeeded(undo.taskBefore.apiConfiguration, {
 								forceRebuild: true,
@@ -4683,16 +4694,28 @@ export class ClineProvider
 				const activeTask = instance.getCurrentTask()
 				const activeTaskProfileName = activeTask?.taskApiConfigName
 				let taskBefore: DeletedProfileRePinUndo["taskBefore"]
+				let taskRejection: DeletedProfileRePinUndo["taskRejection"]
 				if (activeTask && activeTaskProfileName === deletedProfileName) {
 					taskBefore = {
 						task: activeTask,
 						profileName: activeTaskProfileName,
 						apiConfiguration: activeTask.apiConfiguration,
 					}
-					if (replacementSettings) {
-						instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
+					// The rebuild is where the survivor can be unbuildable: a profile left over from a
+					// retired provider stores and lists fine, but throws inside buildApiHandler. While
+					// this block threw straight out, the sibling lost its entry even though the pin and the
+					// overlay above had already been rewritten - the rollback restored the record and the
+					// shared stores while this live view stayed on the survivor. Recorded the way the refresh
+					// below is recorded, the failure still reaches the caller and the entry still hands the
+					// pin, the overlay and the task configuration back to the rollback.
+					try {
+						if (replacementSettings) {
+							instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
+						}
+						await instance.persistStickyProviderProfileToCurrentTask(replacementName)
+					} catch (taskError: unknown) {
+						taskRejection = { reason: taskError }
 					}
-					await instance.persistStickyProviderProfileToCurrentTask(replacementName)
 				}
 
 				// The refresh sits on top of the write above. When it fails, this sibling is still pinned to
@@ -4712,6 +4735,7 @@ export class ClineProvider
 					apiConfigurationWritten: replacementSettings,
 					taskBefore,
 					refreshRejection,
+					taskRejection,
 				}
 			}),
 		)
@@ -4728,6 +4752,9 @@ export class ClineProvider
 			undo.push(result.value)
 			if (result.value.refreshRejection) {
 				rejections.push(result.value.refreshRejection.reason)
+			}
+			if (result.value.taskRejection) {
+				rejections.push(result.value.taskRejection.reason)
 			}
 		}
 
