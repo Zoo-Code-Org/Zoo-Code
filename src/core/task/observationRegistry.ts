@@ -1,13 +1,16 @@
 /**
  * Per-task file observation registry (upstream epic #1375, phase A2).
  *
- * Each Task owns its own instance so parent and subtask observations are
- * independent. The S4 guarded-write will compare these versions against the
- * token recomputed pre-write to detect stale reads or file replacement.
+ * Each Task owns its own instance so parent and subtask observations are independent.
  *
- * Pure in-memory — zero I/O, no dependencies. The S4 guarded-write consults
- * these observations for the version check and for the completeness check that
- * gates a full-file replacement.
+ * Pure in-memory — zero I/O, no dependencies. The guarded write (src/core/tools/guardedWrite.ts)
+ * consults these observations twice:
+ *  - every write compares `version` against the token it recomputes under its own lock, which is
+ *    how a stale read or a file replacement is detected;
+ *  - a full-file replacement — kind "create" or "update" landing on a path that was observed and
+ *    is still on disk (src/core/tools/guardedWrite.ts:456) — additionally requires `complete`.
+ * A targeted edit (kind "edit") is not gated on completeness, and no other production code reads
+ * the flag: it exists for that one decision.
  */
 
 export interface FileObservation {
@@ -16,10 +19,13 @@ export interface FileObservation {
 	/** Millisecond timestamp when the observation was recorded. */
 	observedAt: number
 	/**
-	 * Whether the read that produced this observation returned the complete
-	 * file. A slice, line-range, truncated, or indentation-block read returns
-	 * only a view of the file; such an observation authorizes targeted edits
-	 * on the view the model saw, but never a full-file replacement.
+	 * Whether what this observation was recorded for covers every line of the file.
+	 *
+	 * A slice, line-range, truncated or indentation-block read hands over a view rather than the
+	 * file and records false. The flag describes the coverage of that delivery and nothing more: it
+	 * is not a claim that the model has seen, or still remembers, every line of the file. Only the
+	 * full-file replacement consults it — that write replaces lines the model cannot see from a
+	 * partial view, so it needs an observation of the whole file to be allowed at all.
 	 */
 	complete: boolean
 }
@@ -34,12 +40,14 @@ export class ObservationRegistry {
 	/**
 	 * Record an observation for a file at its absolute path.
 	 *
-	 * Re-observing replaces the entry with a fresh observedAt timestamp, the
-	 * new version token, and the read's completeness. `complete` defaults to
-	 * true for callers that read the whole file themselves (spec doubles,
-	 * WriteToFileTool). A caller whose read is internal to a targeted edit must
-	 * carry the model's prior completeness instead, so the tool's own read cannot
-	 * upgrade a partial read into authority for a full-file replacement.
+	 * Re-observing replaces the entry with a fresh observedAt timestamp, the new version token,
+	 * and this delivery's completeness.
+	 *
+	 * `complete` defaults to true because the callers that lean on the default read or publish the
+	 * whole file. After a guarded publish the file on disk is exactly the content that write carried,
+	 * so recording true there describes the file the write produced (src/core/tools/guardedWrite.ts:471)
+	 * - it says nothing about how much of an earlier read the model was shown. read_file is the
+	 * caller that passes false, on both of its paths, whenever it handed over only a view.
 	 */
 	observe(absolutePath: string, version: string, complete: boolean = true): void {
 		if (this.retired) {
