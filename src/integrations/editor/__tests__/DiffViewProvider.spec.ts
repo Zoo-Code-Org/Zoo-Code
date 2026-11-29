@@ -1732,9 +1732,9 @@ describe("DiffViewProvider", () => {
 				mtimeNs: 100n,
 				ctimeNs: 100n,
 			} as unknown as BigIntStats)
-			;(diffViewProvider as unknown as { editType: string }).editType = "modify"
+			diffViewProvider.editType = "modify"
 			await diffViewProvider.open("test.txt")
-			;(diffViewProvider as unknown as { newContent?: string }).newContent = "new content"
+			diffViewProvider["newContent"] = "new content"
 		}
 
 		it("does not let the preview's own observation authorize a targeted edit", async () => {
@@ -1803,9 +1803,15 @@ describe("DiffViewProvider", () => {
 			const previewEntry = mockTask.observationRegistry.get(`${mockCwd}/test.txt`)
 			expect(previewEntry).toBeDefined()
 			mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, previewEntry!.version, false)
+			const modelEntry = mockTask.observationRegistry.get(`${mockCwd}/test.txt`)
 
 			await diffViewProvider.reset()
 			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)).toBeDefined()
+			// Same token and same completeness as the preview entry, so only identity tells
+			// the model entry from the preview entry the reset is allowed to remove.
+			expect(modelEntry).toBeDefined()
+			expect(modelEntry).not.toBe(previewEntry)
+			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)).toBe(modelEntry)
 		})
 
 		it("keeps an entry whose token moved on - the preview no longer owns it", async () => {
@@ -2273,25 +2279,40 @@ describe("DiffViewProvider", () => {
 
 			await diffViewProvider.open("test.ts")
 
-			const lockKeys: string[] = []
-			vi.mocked(withFileLock).mockImplementation(async (lockKey, operation) => {
-				lockKeys.push(lockKey)
-				if (lockKeys.length === 2) {
-					// the peer committed while the cleanup waited for the lock
-					vi.mocked(fs.stat).mockResolvedValue({ ...previewStats, size: 9999n, mtimeNs: 5n, ctimeNs: 6n })
+			const lockImpl = vi.mocked(withFileLock).getMockImplementation()
+			const statImpl = vi.mocked(fs.stat).getMockImplementation()
+			try {
+				const lockKeys: string[] = []
+				vi.mocked(withFileLock).mockImplementation(async (lockKey, operation) => {
+					lockKeys.push(lockKey)
+					if (lockKeys.length === 2) {
+						// the peer committed while the cleanup waited for the lock
+						vi.mocked(fs.stat).mockResolvedValue({ ...previewStats, size: 9999n, mtimeNs: 5n, ctimeNs: 6n })
+					}
+					return operation(lockKey)
+				})
+
+				// The publish is rejected against the peer's token, so the discard cleanup runs.
+				vi.mocked(computeVersionToken).mockResolvedValue("peer-token")
+				await expect(diffViewProvider.saveChanges(false)).rejects.toThrow(
+					/Stale version|not read before this write/,
+				)
+
+				// One acquisition for the guarded publish, one for the cleanup.
+				expect(lockKeys).toEqual([`${mockCwd}/test.ts`, `${mockCwd}/test.ts`])
+				expect(vi.mocked(fs.unlink)).not.toHaveBeenCalled()
+			} finally {
+				if (lockImpl) {
+					vi.mocked(withFileLock).mockImplementation(lockImpl)
+				} else {
+					vi.mocked(withFileLock).mockReset()
 				}
-				return operation(lockKey)
-			})
-
-			// The publish is rejected against the peer's token, so the discard cleanup runs.
-			vi.mocked(computeVersionToken).mockResolvedValue("peer-token")
-			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow(
-				/Stale version|not read before this write/,
-			)
-
-			// One acquisition for the guarded publish, one for the cleanup.
-			expect(lockKeys).toEqual([`${mockCwd}/test.ts`, `${mockCwd}/test.ts`])
-			expect(vi.mocked(fs.unlink)).not.toHaveBeenCalled()
+				if (statImpl) {
+					vi.mocked(fs.stat).mockImplementation(statImpl)
+				} else {
+					vi.mocked(fs.stat).mockReset()
+				}
+			}
 		})
 
 		it("clears the dirty buffer via a disk revert after a successful guarded publish", async () => {
@@ -2430,6 +2451,11 @@ describe("DiffViewProvider", () => {
 			vi.mocked(fs.stat).mockResolvedValue(previewStats)
 			vi.mocked(computeVersionToken).mockResolvedValue("moved-past-placeholder")
 			diffViewProvider["placeholderVersion"] = placeholderToken
+			const unlinkObserved: number[] = []
+			vi.mocked(fs.unlink).mockImplementation(async () => {
+				unlinkObserved.push(order.length)
+				return undefined
+			})
 			diffViewProvider["disposeActiveEditorListener"] = vi.fn(() => {
 				order.push("dispose")
 			})
@@ -2448,6 +2474,11 @@ describe("DiffViewProvider", () => {
 			// after the revert; closing only the diff views would leave a clean
 			// plain-text tab for a deleted file behind.
 			expect(order).toEqual(["dispose", "cancel", "revert", "closeTab"])
+			// The unlink must be observed, and it must land after the disk revert and before
+			// the tab close: closing first would leave a clean tab over a deleted file.
+			expect(unlinkObserved).toHaveLength(1)
+			expect(unlinkObserved[0]).toBeGreaterThanOrEqual(order.indexOf("revert") + 1)
+			expect(unlinkObserved[0]).toBe(order.indexOf("closeTab"))
 		})
 
 		it("does not close the file tab when the placeholder unlink fails", async () => {
@@ -3902,6 +3933,10 @@ describe("DiffViewProvider", () => {
 			// being silently overwritten. While guardedWrite resolved void the
 			// baseline stayed undefined and this exact sequence clobbered the peer.
 			await diffViewProvider.saveChanges(false)
+			// The rollback baseline belongs to this session: a save that records no token would let
+			// the conflict below pass on the placeholder fallback instead.
+			const savedBaseline = diffViewProvider["lastWrittenToken"]
+			expect(savedBaseline).toBeDefined()
 
 			const cleanEditor = {
 				document: {
@@ -4882,34 +4917,46 @@ describe("DiffViewProvider", () => {
 			})
 
 			const save = diffViewProvider.saveChanges(false)
-			while (!publishEntered) {
+			// A rejection before the phases below settle must not leak as an unhandled rejection while the
+			// poll below is still spinning.
+			void save.catch(() => {})
+			try {
+				for (let attempt = 0; !publishEntered; attempt++) {
+					if (attempt === 5000) {
+						throw new Error(
+							"the guarded publish never entered its write - the phase this test holds open did not run",
+						)
+					}
+					await new Promise((resolve) => setImmediate(resolve))
+				}
+
+				const revert = diffViewProvider.revertChanges()
 				await new Promise((resolve) => setImmediate(resolve))
+
+				// The rollback has not touched the document: the publish still owns the bytes.
+				expect(applyEdit).not.toHaveBeenCalled()
+
+				release()
+				const [result] = await Promise.all([save, revert])
+
+				// The rollback's document write happened after the publish settled; the
+				// disk publish went through the compare-and-swap (not the buffer save), so
+				// the final bytes on disk are the rollback's originalContent, not the
+				// cancelled edit, and the buffer was reconciled by reverting onto them.
+				expect(rollbackWritesAfterPublishSettled).toEqual([true])
+				expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
+				expect(result).toEqual({
+					newProblemsMessage: undefined,
+					userEdits: undefined,
+					finalContent: undefined,
+				})
+				// One pass over the tabs: the save added no cleanup of its own.
+				expect(closeAllDiffViews).toHaveBeenCalledTimes(1)
+			} finally {
+				release()
+				vi.mocked(safeWriteText).mockReset()
+				vi.mocked(safeWriteText).mockResolvedValue(undefined)
 			}
-
-			const revert = diffViewProvider.revertChanges()
-			await new Promise((resolve) => setImmediate(resolve))
-
-			// The rollback has not touched the document: the publish still owns the bytes.
-			expect(applyEdit).not.toHaveBeenCalled()
-
-			release()
-			const [result] = await Promise.all([save, revert])
-
-			// The rollback's document write happened after the publish settled; the
-			// disk publish went through the compare-and-swap (not the buffer save), so
-			// the final bytes on disk are the rollback's originalContent, not the
-			// cancelled edit, and the buffer was reconciled by reverting onto them.
-			expect(rollbackWritesAfterPublishSettled).toEqual([true])
-			expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
-			expect(result).toEqual({
-				newProblemsMessage: undefined,
-				userEdits: undefined,
-				finalContent: undefined,
-			})
-			// One pass over the tabs: the save added no cleanup of its own.
-			expect(closeAllDiffViews).toHaveBeenCalledTimes(1)
-			vi.mocked(safeWriteText).mockReset()
-			vi.mocked(safeWriteText).mockResolvedValue(undefined)
 		})
 
 		it("saveChanges() serializes its post-publish cleanup with a revertChanges() that lands during it", async () => {
