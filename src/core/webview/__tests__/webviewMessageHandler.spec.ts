@@ -2964,17 +2964,26 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
 		})
 
-		await vi.waitFor(() => {
-			expect(settle).toHaveBeenCalled()
-		})
-		expect(selectionReads).toBe(0)
-		expect(saveConfig).not.toHaveBeenCalledWith("old-profile", expect.anything())
-		expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
-		// The abandoned activation finishes while the drain is pending and moves the shared
-		// selection onto the renamed profile; the read that follows the drain has to see it.
-		sharedSelection = "new-profile"
-		gate.release()
-		await handled
+		try {
+			await vi.waitFor(() => {
+				expect(settle).toHaveBeenCalled()
+			})
+			expect(selectionReads).toBe(0)
+			expect(saveConfig).not.toHaveBeenCalledWith("old-profile", expect.anything())
+			expect(deleteConfig).not.toHaveBeenCalledWith("new-profile")
+			// The abandoned activation finishes while the drain is pending and moves the shared
+			// selection onto the renamed profile; the read that follows the drain has to see it.
+			sharedSelection = "new-profile"
+		} finally {
+			// Released and awaited on every path. Measured on the row as it stood: with a failing
+			// assertion above the release the flow stayed pending for the rest of the file - a marker
+			// row at the end of the file still saw it unsettled, 2 failed in the run - while the same
+			// failing assertion in this shape let it settle, 1 failed (1550-probe-3a-prefix-failingassert
+			// and 1550-probe-3b-postfix-failingassert). A failing assertion must not leave a rename flow
+			// parked on the drain, because the doubles it acts on belong to whichever row runs next.
+			gate.release()
+			await handled
+		}
 		// The drain has now covered the abandoned mutation, and the read that follows it sees
 		// the commit: the rename is live, so compensation must not restore the old record or
 		// drop the record the selection is naming.
