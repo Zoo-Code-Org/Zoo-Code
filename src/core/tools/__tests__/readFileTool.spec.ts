@@ -1997,6 +1997,11 @@ describe("ReadFileTool", () => {
 				const [observedPath, observedVersion] = observeSpy.mock.calls[0]
 				expect(reg.get(observedPath)?.version).toBe(observedVersion)
 
+				// Drop the seed read's pushed result. Both warm tests keep using the same mock, so
+				// without this the seed read's own call satisfies the content assertions below even
+				// when the token-failure read returns nothing.
+				callbacks.pushToolResult.mockClear()
+
 				// The next read of the same path loses its token lookup.
 				failTokenLookup = true
 				await readFileTool.execute({ path: "existing.ts" }, mockTask as unknown as Task, callbacks)
@@ -2111,6 +2116,10 @@ describe("ReadFileTool", () => {
 				const [observedPath, observedVersion] = observeSpy.mock.calls[0]
 				expect(observedPath).toBe(path.resolve("/test/workspace", "legacy.ts"))
 				expect(reg.get(observedPath)?.version).toBe(observedVersion)
+
+				// Same reason as the native warm test: clear the seed read's result so the two
+				// content assertions can only be satisfied by the token-failure legacy read.
+				callbacks.pushToolResult.mockClear()
 
 				failTokenLookup = true
 				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
