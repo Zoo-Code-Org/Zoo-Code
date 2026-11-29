@@ -416,6 +416,9 @@ export class DirectoryScanner implements IDirectoryScanner {
 		while (attempts < MAX_BATCH_RETRIES && !success) {
 			attempts++
 			try {
+				// Embed before the deletion, so a Stop during the paced wait keeps the old points.
+				const { embeddings } = await createPacedEmbeddings(this.embedder, this.pacers, batchTexts, signal)
+
 				// --- Deletion Step ---
 				const uniqueFilePaths = [
 					...new Set(
@@ -456,9 +459,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 					}
 				}
 				// --- End Deletion Step ---
-
-				// Create embeddings for batch
-				const { embeddings } = await createPacedEmbeddings(this.embedder, this.pacers, batchTexts, signal)
 
 				// Prepare points for Qdrant
 				const points = batchBlocks.map((block, index) => {
