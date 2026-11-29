@@ -32,11 +32,14 @@
  *   #547 review 6089521528), a relocation that would grow past the
  *   expansion budget relaxes the retained rule instead (issue #547 review
  *   4723722021), literal values under const, enum, default and examples are
- *   never rewritten (issue #547 review 4723722038), and a reference that
+ *   never rewritten in either walk (issue #547 reviews 4723722038,
+ *   4732328344), and a reference that
  *   survives outside the moved rules - a retained property's pointer
  *   through the removed location - is inlined the same way, because
  *   compilation deletes the location the pointer names (issue #547 review
- *   4725679720), a moved reference's
+ *   4725679720), the repair keeps a surviving reference's sibling keywords
+ *   beside the inlined target (issue #547 review 4732328339), a moved
+ *   reference's
  *   sibling keywords stay on the outer schema beside the inlined target so
  *   Draft 2020-12 annotation visibility survives (issue #547 review
  *   4723722028), a surviving reference's literal-valued siblings stay
@@ -57,13 +60,20 @@
  *   rule compiles like any other subschema (issue #547 review 4725679716),
  *   and an evaluation lost inside a child applicator relaxes a retained
  *   unevaluatedProperties rule like a removal at the same level (issue #547
- *   review 4725679723). A predicate that only references schemas
+ *   review 4725679723). The loss check runs per branch, so a changed
+ *   sibling no longer suppresses an unchanged branch's reference check
+ *   (issue #547 review 4732328304); a kept conditional branch that lost
+ *   contains records the same item loss (issue #547 review 4732328331),
+ *   and an unchanged dependentSchemas entry checks its reference targets
+ *   (issue #547 review 4732328322). A predicate that only references schemas
  *   ($ref) counts as changed when a referenced target itself compiles
  *   differently (each original rule stays in the hint): the pointer
  *   collection visits schema positions only, because a "$ref" inside const
  *   is the asserted value (issue #547 review 4725679699), and a target
  *   whose compilation probe runs past the depth limit counts as changed,
- *   never unchanged (issue #547 review 4725679706). Local pointers resolve
+ *   never unchanged (issue #547 review 4725679706; the probe counts each
+ *   schema-map entry as one level, like compilation, issue #547 review
+ *   4732328316). Local pointers resolve
  *   with URI-fragment decoding and canonical array indices (issue #547
  *   review 4725679702, review 4725679704), and a moved reference charges
  *   the relocation budget before it descends, so a long acyclic chain
@@ -184,8 +194,9 @@ const COMPILED_CONTAINER_KEYS = new Set([
  * Structural depth of a schema subtree in the levels compilation descends,
  * bounded by DISTINCT nodes: the reference-target probe must know whether
  * it can see the whole target inside the depth limit (issue #547 round-7
- * review). An explicit level sweep keeps the walk off the call stack, like
- * the evaluation-loss walks.
+ * review). A schema-map entry costs one level, exactly like compilation's
+ * own traversal (issue #547 review 4732328316). An explicit level sweep
+ * keeps the walk off the call stack, like the evaluation-loss walks.
  */
 function compiledSubtreeDepth(value: unknown): number {
 	if (!isRecord(value) && !Array.isArray(value)) {
@@ -198,13 +209,29 @@ function compiledSubtreeDepth(value: unknown): number {
 		deepest += 1
 		const next: unknown[] = []
 		for (const node of level) {
-			const entries: unknown[] = Array.isArray(node)
-				? node
-				: isRecord(node)
-					? Array.from(COMPILED_CONTAINER_KEYS)
-							.filter((key) => key in node)
-							.map((key) => node[key])
-					: []
+			const entries: unknown[] = []
+			if (Array.isArray(node)) {
+				entries.push(...node)
+			} else if (isRecord(node)) {
+				for (const key of COMPILED_CONTAINER_KEYS) {
+					if (!(key in node)) {
+						continue
+					}
+					const child = node[key]
+					if (isRecord(child) && entersSchemaMap(key, child)) {
+						// Compilation descends into each schema-map ENTRY one
+						// level down, not into the map record: the depth check
+						// must measure the same levels or the probe
+						// misjudges which part of the target it can see
+						// inside the limit (issue #547 review 4732328316).
+						for (const entry of Object.values(child)) {
+							entries.push(entry)
+						}
+					} else {
+						entries.push(child)
+					}
+				}
+			}
 			for (const entry of entries) {
 				if ((isRecord(entry) || Array.isArray(entry)) && !seen.has(entry)) {
 					seen.add(entry)
@@ -885,17 +912,38 @@ function compileSchemaNode(schema: unknown, depth: number, root: unknown, memo: 
 				const compiled: Record<string, unknown> = {}
 				for (const [name, subSchema] of Object.entries(value)) {
 					const compiledEntry = compileSchemaNode(subSchema, depth + 1, root, memo)
-					if (key === "dependentSchemas" && !deepEqualJson(compiledEntry, subSchema)) {
-						// A dependent schema applies to the SAME object
-						// instance as this level's unevaluatedProperties
-						// rule: a changed entry that carried
-						// patternProperties loses the key evaluations the
-						// rule relied on, and the restriction relaxes below
-						// (issue #547 round-7 review). An ordinary
-						// properties entry evaluates a sub-instance, so its
-						// change strands nothing here.
-						childEvaluationLost =
-							childEvaluationLost || containsPatternProperties(subSchema, new Set(), root, memo.evalWalks)
+					if (key === "dependentSchemas") {
+						if (!deepEqualJson(compiledEntry, subSchema)) {
+							// A dependent schema applies to the SAME object
+							// instance as this level's unevaluatedProperties
+							// rule: a changed entry that carried
+							// patternProperties loses the key evaluations the
+							// rule relied on, and the restriction relaxes below
+							// (issue #547 round-7 review). An ordinary
+							// properties entry evaluates a sub-instance, so its
+							// change strands nothing here.
+							childEvaluationLost =
+								childEvaluationLost ||
+								containsPatternProperties(subSchema, new Set(), root, memo.evalWalks)
+						} else {
+							// The entry object compiled unchanged, but an entry
+							// that only references schemas ($ref) applies its
+							// target at validation time: a relaxed target can
+							// lose the property evaluations its
+							// patternProperties performed, and the retained
+							// unevaluatedProperties rule at this level then
+							// forbids the key the dependent rule evaluated
+							// (issue #547 review 4732328322). An ordinary
+							// properties entry evaluates a sub-instance, so its
+							// reference change strands nothing here.
+							const refs: string[] = []
+							collectRefPointers(subSchema, new Set(), refs)
+							if (refs.length > 0 && !referencesUnchangedTargets(refs, root, depth, memo)) {
+								childEvaluationLost =
+									childEvaluationLost ||
+									containsPatternProperties(subSchema, new Set(), root, memo.evalWalks)
+							}
+						}
 					}
 					defineOwnKey(compiled, name, compiledEntry)
 				}
@@ -915,47 +963,33 @@ function compileSchemaNode(schema: unknown, depth: number, root: unknown, memo: 
 			if (Array.isArray(value)) {
 				const compiledBranches = value.map((entry) => compileSchemaNode(entry, depth + 1, root, memo))
 				const branchesChanged = compiledBranches.some((branch, index) => !deepEqualJson(branch, value[index]))
-				if (branchesChanged) {
-					// A changed branch that carried patternProperties lost the
-					// property evaluations that rule performed; the enclosing
-					// unevaluatedProperties rule relaxes below (review
-					// 4725679723). A changed branch that carried contains
-					// loses the item evaluations the same way, and the
-					// unevaluatedItems rule relaxes below (review
-					// 4726104165).
-					childEvaluationLost =
-						childEvaluationLost ||
-						compiledBranches.some((branch, index) => {
-							if (deepEqualJson(branch, value[index])) {
-								return false
-							}
-							return containsPatternProperties(value[index], new Set(), root, memo.evalWalks)
-						})
-					childItemEvaluationLost =
-						childItemEvaluationLost ||
-						compiledBranches.some((branch, index) => {
-							if (deepEqualJson(branch, value[index])) {
-								return false
-							}
-							return containsContainsRule(value[index], new Set(), root, memo.evalWalks)
-						})
-				} else {
-					// The branch objects compiled unchanged, but branches that
-					// only reference schemas ($ref) apply their targets at
-					// validation time: a relaxed target can lose the
-					// evaluations its rules performed, and a retained
-					// unevaluatedProperties or unevaluatedItems rule at this
-					// level then rejects values the original accepted (issue
-					// #547 review 4728045839). The oneOf relaxation below
-					// uses the same target check.
-					const refs: string[] = []
-					collectRefPointers(value, new Set(), refs)
-					if (refs.length > 0 && !referencesUnchangedTargets(refs, root, depth, memo)) {
-						childEvaluationLost =
-							childEvaluationLost || containsPatternProperties(value, new Set(), root, memo.evalWalks)
-						childItemEvaluationLost =
-							childItemEvaluationLost || containsContainsRule(value, new Set(), root, memo.evalWalks)
+				// The evaluation-loss check runs PER BRANCH, not once per
+				// applicator: a changed branch that carried patternProperties
+				// lost the property evaluations that rule performed (review
+				// 4725679723), a changed branch that carried contains loses
+				// the item evaluations the same way (review 4726104165), and
+				// an unchanged branch that only references schemas ($ref)
+				// applies its targets at validation time, where a relaxed
+				// target loses the evaluations its rules performed (review
+				// 4728045839). The unchanged branch's own reference check
+				// used to run only when NO branch changed, so a changed
+				// sibling suppressed it and an unchanged reference branch
+				// beside a changed one over-tightened the retained closed
+				// rule (issue #547 review 4732328304). The oneOf relaxation
+				// below keeps its whole-array target check.
+				for (let index = 0; index < value.length; index++) {
+					const branch = value[index]
+					if (deepEqualJson(compiledBranches[index], branch)) {
+						const refs: string[] = []
+						collectRefPointers(branch, new Set(), refs)
+						if (refs.length === 0 || referencesUnchangedTargets(refs, root, depth, memo)) {
+							continue
+						}
 					}
+					childEvaluationLost =
+						childEvaluationLost || containsPatternProperties(branch, new Set(), root, memo.evalWalks)
+					childItemEvaluationLost =
+						childItemEvaluationLost || containsContainsRule(branch, new Set(), root, memo.evalWalks)
 				}
 				let relaxed = key === "oneOf" && branchesChanged
 				if (!relaxed && key === "oneOf") {
@@ -1063,11 +1097,18 @@ function compileSchemaNode(schema: unknown, depth: number, root: unknown, memo: 
 				// A kept branch whose compilation lost a patternProperties
 				// rule lost the key evaluations that rule performed; the
 				// stranded unevaluatedProperties rule relaxes below (review
-				// 4726104161).
+				// 4726104161). The same kept branch can lose a contains
+				// rule, whose item evaluations strand the retained
+				// unevaluatedItems rule the same way (issue #547 review
+				// 4732328331); items survives compilation, so only contains
+				// counts here.
+				const branchChanged = !deepEqualJson(compiledBranch, value)
 				childEvaluationLost =
 					childEvaluationLost ||
-					(!deepEqualJson(compiledBranch, value) &&
-						containsPatternProperties(value, new Set(), root, memo.evalWalks))
+					(branchChanged && containsPatternProperties(value, new Set(), root, memo.evalWalks))
+				childItemEvaluationLost =
+					childItemEvaluationLost ||
+					(branchChanged && containsContainsRule(value, new Set(), root, memo.evalWalks))
 				defineOwnKey(result, key, compiledBranch)
 				continue
 			}
@@ -1276,11 +1317,18 @@ function compileSchemaNode(schema: unknown, depth: number, root: unknown, memo: 
  * Repairs the references the relocation budget left dangling: a pointer
  * that resolves in the original document but not in the compiled one is
  * inlined with its compiled target, every repair drawing from one bounded
- * budget. A pointer the original never resolved stays verbatim - it was
- * already broken, and pass-through preserves the caller's document. The
- * flag reports a dangling pointer whose bounded repair abandoned, so the
- * caller can fail the conversion instead of shipping an unresolvable
- * reference (issue #547 round-7 review, MAJOR).
+ * budget. Draft 2020-12 applies a reference beside its sibling keywords,
+ * so the siblings stay in place and the inlined target joins after the
+ * existing allOf conjuncts (issue #547 review 4732328339); a bare
+ * reference still returns the target directly. Literal values under
+ * const, enum, default and examples are instance data, never schemas, and
+ * pass through untouched in both walks (issue #547 review 4732328344),
+ * while a schema-map entry named const still carries a schema. A pointer
+ * the original never resolved stays verbatim - it was already broken, and
+ * pass-through preserves the caller's document. The flag reports a
+ * dangling pointer whose bounded repair abandoned, so the caller can fail
+ * the conversion instead of shipping an unresolvable reference (issue
+ * #547 round-7 review, MAJOR).
  */
 function repairDanglingRefs(
 	node: unknown,
@@ -1289,13 +1337,14 @@ function repairDanglingRefs(
 	depth: number,
 	memo: SchemaCompileMemo,
 	budget: { remaining: number },
+	insideSchemaMap = false,
 ): { repaired: unknown; exhausted: boolean } {
 	if (Array.isArray(node)) {
 		let exhausted = false
 		let changed = false
 		const out: unknown[] = []
 		for (const entry of node) {
-			const inner = repairDanglingRefs(entry, compiledRoot, originalRoot, depth, memo, budget)
+			const inner = repairDanglingRefs(entry, compiledRoot, originalRoot, depth, memo, budget, insideSchemaMap)
 			out.push(inner.repaired)
 			changed = changed || inner.repaired !== entry
 			exhausted = exhausted || inner.exhausted
@@ -1328,7 +1377,61 @@ function repairDanglingRefs(
 					false,
 				)
 				if (!abandon.hit) {
-					return { repaired: inlined, exhausted: false }
+					// Draft 2020-12 applies a reference beside its sibling
+					// keywords: the siblings stay in place and the inlined
+					// target joins after the existing allOf conjuncts, so a
+					// sibling const keeps asserting its value (issue #547
+					// review 4732328339). A bare reference still returns the
+					// target directly.
+					const conjuncts: unknown[] = []
+					const rest: Record<string, unknown> = {}
+					let siblingsExhausted = false
+					for (const [key, value] of Object.entries(node)) {
+						if (key === "$ref") {
+							continue
+						}
+						if (key === "allOf" && Array.isArray(value)) {
+							for (const conjunct of value) {
+								const inner = repairDanglingRefs(
+									conjunct,
+									compiledRoot,
+									originalRoot,
+									depth,
+									memo,
+									budget,
+									false,
+								)
+								conjuncts.push(inner.repaired)
+								siblingsExhausted = siblingsExhausted || inner.exhausted
+							}
+							continue
+						}
+						if (LITERAL_VALUE_KEYWORDS.has(key)) {
+							defineOwnKey(rest, key, value)
+							continue
+						}
+						const inner = repairDanglingRefs(
+							value,
+							compiledRoot,
+							originalRoot,
+							depth,
+							memo,
+							budget,
+							entersSchemaMap(key, value),
+						)
+						defineOwnKey(rest, key, inner.repaired)
+						siblingsExhausted = siblingsExhausted || inner.exhausted
+					}
+					conjuncts.push(inlined)
+					if (Object.keys(rest).length === 0 && conjuncts.length === 1) {
+						return { repaired: inlined, exhausted: siblingsExhausted }
+					}
+					const out: Record<string, unknown> = {}
+					defineOwnKey(out, "allOf", conjuncts)
+					for (const [key, value] of Object.entries(rest)) {
+						defineOwnKey(out, key, value)
+					}
+					return { repaired: out, exhausted: siblingsExhausted }
 				}
 				return { repaired: node, exhausted: true }
 			}
@@ -1339,7 +1442,24 @@ function repairDanglingRefs(
 	let changed = false
 	const out: Record<string, unknown> = {}
 	for (const [key, value] of Object.entries(node)) {
-		const inner = repairDanglingRefs(value, compiledRoot, originalRoot, depth, memo, budget)
+		// A literal-valued keyword carries instance data, not a schema: a
+		// "$ref"-shaped value under const is asserted data and never
+		// resolves, so both walks skip it at schema positions (issue #547
+		// review 4732328344). Inside a name-to-schema map the keys are
+		// names, and an entry named const still carries a schema.
+		if (!insideSchemaMap && LITERAL_VALUE_KEYWORDS.has(key)) {
+			defineOwnKey(out, key, value)
+			continue
+		}
+		const inner = repairDanglingRefs(
+			value,
+			compiledRoot,
+			originalRoot,
+			depth,
+			memo,
+			budget,
+			insideSchemaMap ? false : entersSchemaMap(key, value),
+		)
 		defineOwnKey(out, key, inner.repaired)
 		changed = changed || inner.repaired !== value
 		exhausted = exhausted || inner.exhausted
@@ -1384,7 +1504,7 @@ export function compileToolParametersForDeepSeek(schema: unknown): unknown {
 	if (!abandon.hit) {
 		return repaired
 	}
-	const repair = repairDanglingRefs(repaired, repaired, schema, 0, memo, { remaining: MAX_RELOCATION_NODES })
+	const repair = repairDanglingRefs(repaired, repaired, schema, 0, memo, { remaining: MAX_RELOCATION_NODES }, false)
 	if (repair.exhausted) {
 		throw new Error(
 			"DeepSeek tool dialect: the schema is too large to repair every reference the compilation left dangling; refusing to send a tool with an unresolvable $ref",

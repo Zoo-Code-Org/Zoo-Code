@@ -1905,6 +1905,17 @@ describe("DeepSeekHandler", () => {
 					let cursor: unknown = root
 					for (const rawSegment of fragment.slice(1).split("/")) {
 						const segment = rawSegment.replace(/~1/g, "/").replace(/~0/g, "~")
+						if (Array.isArray(cursor)) {
+							// RFC 6901 permits only canonical indices against an
+							// array: a non-index token must not resolve through
+							// the array's own JavaScript properties such as
+							// length (review 4732328311).
+							if (!/^(0|[1-9][0-9]*)$/.test(segment) || Number(segment) >= cursor.length) {
+								throw new Error(`dangling local reference ${record.$ref}`)
+							}
+							cursor = cursor[Number(segment)]
+							continue
+						}
 						if (
 							typeof cursor !== "object" ||
 							cursor === null ||
@@ -1932,6 +1943,19 @@ describe("DeepSeekHandler", () => {
 				)
 			}
 		}
+
+		it("rejects pointers to array properties in the dangling-reference walk (review 4732328311)", () => {
+			// RFC 6901 permits only canonical indices against an array: a
+			// decoded non-index token must not resolve through the array's
+			// own JavaScript properties, while a canonical index still
+			// resolves into the member.
+			const doc = { allOf: [{ type: "string" }] }
+			expect(() => assertNoDanglingLocalRefs({ $ref: "#/allOf/0" }, doc)).not.toThrow()
+			expect(() => assertNoDanglingLocalRefs({ $ref: "#%2FallOf%2Flength" }, doc)).toThrow(
+				/dangling local reference/,
+			)
+			expect(() => assertNoDanglingLocalRefs({ $ref: "#/allOf/length" }, doc)).toThrow(/dangling local reference/)
+		})
 
 		it("inlines a moved pattern-rule reference that would dangle under additionalProperties (review 6089521528)", () => {
 			const tool = {
@@ -2639,6 +2663,36 @@ describe("DeepSeekHandler", () => {
 			expect(params.unevaluatedProperties).toBe(true)
 		})
 
+		it("checks reference targets in an unchanged dependent schema (review 4732328322)", () => {
+			// The dependent entry is a bare reference: it compiles to itself,
+			// so the entry-equality check saw no change. Its target still
+			// lost the patternProperties rule that evaluated the required
+			// key, and the retained unevaluatedProperties: false would
+			// forbid that key outright - the compiled schema would reject
+			// {"x":"a"}, which the original accepted.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							required: ["x"],
+							dependentSchemas: { x: { $ref: "#/$defs/base" } },
+							unevaluatedProperties: false,
+							$defs: { base: { type: "object", patternProperties: { "^x$": { type: "string" } } } },
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect(params.unevaluatedProperties).toBe(true)
+			expect(params.dependentSchemas).toStrictEqual({ x: { $ref: "#/$defs/base" } })
+			expect(params.required).toStrictEqual(["x"])
+		})
+
 		it("keeps the restriction when only an ordinary properties entry changed (round 7)", () => {
 			// A properties entry evaluates a SUB-instance, so its lost
 			// patternProperties strands nothing at this level: the retained
@@ -2764,6 +2818,78 @@ describe("DeepSeekHandler", () => {
 			expect(params.unevaluatedItems).toBe(false)
 		})
 
+		it("keeps the array restriction when the retained branch kept an items rule (review 4732328331)", () => {
+			// A retained items evaluates every index, so the stranded
+			// restriction stays ordinary even though the kept then branch
+			// lost its contains rule.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							required: ["list"],
+							properties: {
+								list: {
+									type: "array",
+									const: ["a"],
+									if: true,
+									then: { contains: { type: "string" } },
+									unevaluatedItems: false,
+									items: { type: "string" },
+								},
+							},
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as {
+				properties?: Record<string, Record<string, unknown>>
+			}
+			const list = (params.properties ?? {}).list as Record<string, unknown>
+			expect(list.unevaluatedItems).toBe(false)
+			expect(list.items).toStrictEqual({ type: "string" })
+		})
+
+		it("tracks item evaluations lost inside a retained conditional branch (review 4732328331)", () => {
+			// if: true never changes, so the conditional is retained - but
+			// its then branch still lost the contains rule that evaluated
+			// the only item: the retained unevaluatedItems: false would
+			// reject ["a"], the one array the original accepted.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							required: ["list"],
+							properties: {
+								list: {
+									type: "array",
+									const: ["a"],
+									if: true,
+									then: { contains: { type: "string" } },
+									unevaluatedItems: false,
+								},
+							},
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as {
+				properties?: Record<string, Record<string, unknown>>
+			}
+			const list = (params.properties ?? {}).list as Record<string, unknown>
+			expect(list.unevaluatedItems).toBe(true)
+			expect(list.then).not.toHaveProperty("contains")
+		})
+
 		it("drops a not whose probe stops inside the emitted target (round 7)", () => {
 			// The negation sits 31 properties levels deep: the target probe
 			// enters at depth 32 but skips the allOf child at 33, while the
@@ -2827,6 +2953,74 @@ describe("DeepSeekHandler", () => {
 			assertNoDanglingLocalRefs(params)
 		})
 
+		it("keeps a $ref-shaped literal under const through budget recovery (review 4732328344)", () => {
+			// The const value is asserted data, not a schema position: the
+			// repair walk used to inline it like a reference and replace
+			// the asserted value with the compiled target, so the compiled
+			// const rejected the only value the original accepted. Both
+			// walks skip literal values; an entry NAMED const inside a
+			// schema map still carries a schema.
+			const properties: Record<string, unknown> = {}
+			for (let index = 0; index < 4096; index++) {
+				properties[`p${index}`] = { type: "string" }
+			}
+			properties.x = { const: { $ref: "#/patternProperties/y" } }
+			const tool = {
+				type: "function",
+				function: {
+					name: "search_files",
+					description: "Search",
+					strict: true,
+					parameters: {
+						type: "object",
+						properties,
+						patternProperties: { y: { type: "string" } },
+						required: ["x"],
+					},
+				},
+			} satisfies Record<string, unknown>
+			const tools = convert([tool])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect((params.properties as Record<string, unknown>).x).toStrictEqual({
+				const: { $ref: "#/patternProperties/y" },
+			})
+			assertNoDanglingLocalRefs(params)
+		})
+
+		it("keeps a repair-reference's sibling const through budget recovery (review 4732328339)", () => {
+			// x sits behind 4096 plain properties, so the first relocation
+			// walk abandons before reaching it and the bounded repair pass
+			// inlines the pointer. Draft 2020-12 applies a reference beside
+			// its sibling keywords: dropping const would accept
+			// {"x":"other"}, which the original schema rejects.
+			const properties: Record<string, unknown> = {}
+			for (let index = 0; index < 4096; index++) {
+				properties[`p${index}`] = { type: "string" }
+			}
+			properties.x = { const: "fixed", $ref: "#/patternProperties/y" }
+			const tool = {
+				type: "function",
+				function: {
+					name: "search_files",
+					description: "Search",
+					strict: true,
+					parameters: {
+						type: "object",
+						properties,
+						patternProperties: { y: { type: "string" } },
+						required: ["x"],
+					},
+				},
+			} satisfies Record<string, unknown>
+			const tools = convert([tool])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			expect((params.properties as Record<string, unknown>).x).toStrictEqual({
+				const: "fixed",
+				allOf: [{ type: "string" }],
+			})
+			assertNoDanglingLocalRefs(params)
+		})
+
 		it("fails the conversion when even the bounded repair cannot keep references resolvable (round 7)", () => {
 			// x sits behind 4096 plain properties, so the walk abandons
 			// before reaching it, and its pointer targets a 120000-link
@@ -2858,6 +3052,42 @@ describe("DeepSeekHandler", () => {
 				},
 			} satisfies Record<string, unknown>
 			expect(() => convert([tool])).toThrow(/unresolvable \$ref/)
+		})
+
+		it("counts schema-map entries in the reference-target depth check (review 4732328316)", () => {
+			// The negation sits at depth 30 and its target's constraint
+			// hides behind a schema map: the depth check counted the
+			// properties MAP as one level and missed the entry below it,
+			// so the probe compiled the constraint past the depth cap, saw
+			// the target unchanged, and kept the not - which then negated
+			// the pattern-stripped $defs copy and rejected {v: "report"}
+			// the original accepted.
+			let node: Record<string, unknown> = { not: { $ref: "#/$defs/target" } }
+			for (let level = 0; level < 30; level++) {
+				node = { allOf: [node] }
+			}
+			const tool = {
+				type: "function",
+				function: {
+					name: "search_files",
+					description: "Search",
+					strict: true,
+					parameters: {
+						...node,
+						type: "object",
+						$defs: { target: { properties: { v: { allOf: [{ pattern: "^tmp" }] } } } },
+					},
+				},
+			} satisfies Record<string, unknown>
+			const tools = convert([tool])
+			const params = tools[0].function.parameters as unknown as Record<string, unknown>
+			let cursor: Record<string, unknown> = params
+			for (let level = 0; level < 30; level++) {
+				cursor = (cursor.allOf as Record<string, unknown>[])[0] as Record<string, unknown>
+			}
+			expect(cursor).not.toHaveProperty("not")
+			expect(String(cursor.description)).toContain("not")
+			assertNoDanglingLocalRefs(params)
 		})
 
 		it("drops a not whose reference target probe passes the depth limit (review 4725679706)", () => {
@@ -3178,6 +3408,44 @@ describe("DeepSeekHandler", () => {
 			// unchanged branch keeps its exact shape.
 			expect(arr.unevaluatedItems).toBe(true)
 			expect(arr.allOf).toStrictEqual([{ $ref: "#/$defs/strings" }])
+		})
+
+		it("relaxes unevaluatedItems through an unchanged reference branch beside a changed sibling (review 4732328304)", () => {
+			// One branch lost only minItems; its UNCHANGED sibling is a bare
+			// reference whose target lost the only contains rule. The
+			// reference check used to run only when no branch changed, so the
+			// changed sibling suppressed it and the retained
+			// unevaluatedItems: false rejected ["a"] - the one array the
+			// original accepted.
+			const tools = convert([
+				{
+					type: "function",
+					function: {
+						name: "search_files",
+						description: "Search",
+						strict: true,
+						parameters: {
+							type: "object",
+							$defs: { strings: { contains: { type: "string" } } },
+							properties: {
+								values: {
+									type: "array",
+									const: ["a"],
+									allOf: [{ minItems: 1 }, { $ref: "#/$defs/strings" }],
+									unevaluatedItems: false,
+								},
+							},
+							required: ["values"],
+						},
+					},
+				},
+			])
+			const params = tools[0].function.parameters as unknown as {
+				properties?: Record<string, Record<string, unknown>>
+			}
+			const arr = (params.properties ?? {}).values as Record<string, unknown>
+			expect(arr.unevaluatedItems).toBe(true)
+			expect((arr.allOf as unknown[])[1]).toStrictEqual({ $ref: "#/$defs/strings" })
 		})
 
 		it("keeps unevaluatedItems when items and prefixItems are both present (review 4725679660)", () => {
