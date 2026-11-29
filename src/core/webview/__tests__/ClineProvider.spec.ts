@@ -4635,24 +4635,35 @@ describe("ClineProvider", () => {
 				new WebviewFocusTracker(),
 			)
 			await contextProxy.setValue("mode", "code")
+			await contextProxy.setValue("collapseCommandOutputByDefault", true)
 
-			// The value reaches the store and only the flush fails: that is the partial-durability
-			// shape the rollback must compensate, and it is what the shared restore below checks
-			// against (a key the failed call never wrote is left alone).
+			// Partial durability, the shape ContextProxy.setValues itself leaves: it stores each key on
+			// its own, so this stub commits the payload's first key and then rejects before the second
+			// one lands. The rollback owns the key that landed and must leave the other one where it was,
+			// so the two final-value assertions below check the store rather than only the stub's calls.
 			const setValuesOriginal = contextProxy.setValues.bind(contextProxy)
 			const setValuesSpy = vi.spyOn(contextProxy, "setValues").mockImplementationOnce(async (values) => {
-				await setValuesOriginal(values)
+				const [firstKey] = Object.keys(values) as (keyof RooCodeSettings)[]
+				const landedValues = { [firstKey]: values[firstKey] } as RooCodeSettings
+				await setValuesOriginal(landedValues)
 				throw new Error("shared write failed")
 			})
 
-			await expect(provider.setValues({ mode: "architect" })).rejects.toThrow("shared write failed")
+			await expect(
+				provider.setValues({ mode: "architect", collapseCommandOutputByDefault: false }),
+			).rejects.toThrow("shared write failed")
 
-			// The first call is the failed forward write; the second is the rollback
-			// restoring the prior shared value through the same proxy.
+			// Both settings' final values, read from the store the failed call wrote through: the landed
+			// key is back to its prior value, and the key that never landed kept its prior value.
+			expect(contextProxy.getValue("mode")).toBe("code")
+			expect(contextProxy.getValue("collapseCommandOutputByDefault")).toBe(true)
+			// Supplementary, not the proof of the restored state: the rollback call itself carried the
+			// prior mode (the first call is the failed forward write, the second is the restore).
 			expect(setValuesSpy).toHaveBeenCalledTimes(2)
 			expect(setValuesSpy.mock.calls[1][0]).toEqual({ mode: "code" })
-			// The per-view buffer never saw the failed value.
+			// The per-view buffer never saw either failed value.
 			expect(provider["viewLocalState"].mode).toBeUndefined()
+			expect(provider["viewLocalState"]).not.toHaveProperty("collapseCommandOutputByDefault")
 
 			await provider.dispose()
 		})
