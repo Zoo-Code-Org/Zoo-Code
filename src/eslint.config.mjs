@@ -84,6 +84,36 @@ export default [
 		},
 	},
 	{
+		// The webview bundles src/shared through the @roo/* alias. A value import of vscode or of
+		// extension-host code makes the Vite dependency scan fail, and the dev webview stays blank.
+		// Type-only imports are erased at compile time, so they stay allowed. Tests are not bundled.
+		files: ["shared/**/*.ts"],
+		ignores: ["shared/**/__tests__/**"],
+		rules: {
+			"@typescript-eslint/no-restricted-imports": [
+				"error",
+				{
+					paths: [
+						{
+							name: "vscode",
+							message:
+								"src/shared is also bundled into the webview. Use `import type` or move this code to the extension host.",
+							allowTypeImports: true,
+						},
+					],
+					patterns: [
+						{
+							regex: "^(\\.\\./)+(activate|api|core|extension|i18n|integrations|services|test-utils|utils|workers)(/|$)",
+							message:
+								"src/shared is also bundled into the webview. Do not import extension-host code from it. Use `import type` or move this code to the extension host.",
+							allowTypeImports: true,
+						},
+					],
+				},
+			],
+		},
+	},
+	{
 		files: ["__mocks__/**/*.js"],
 		rules: {
 			"no-undef": "off",
