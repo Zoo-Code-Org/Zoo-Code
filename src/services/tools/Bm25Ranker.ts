@@ -100,12 +100,14 @@ function tokenize(value: string): string[] {
 		.filter(Boolean)
 }
 
-// The last segment of each word, so "mcp--server--tool_name" names "tool_name".
+// Only identifier words name a tool, so the prose word "search" does not outrank context.
+// The last segment counts, so "mcp--server--tool_name" names "tool_name".
 function nameWords(query: string): string[] {
 	return query
 		.normalize("NFC")
 		.toLowerCase()
 		.split(/[^\p{L}\p{M}\p{N}_-]+/u)
+		.filter((word) => /[_-]/.test(word))
 		.map((word) => word.split("--").pop() ?? word)
 		.filter(Boolean)
 }

@@ -175,17 +175,17 @@ suite("Dynamic MCP tool loading", function () {
 		assert.deepStrictEqual(saved, mcpToolNames(afterLoad))
 
 		while (api.getCurrentTaskStack().length > 0) await api.clearCurrentTask()
-		const resumeAsk = new Promise<void>((resolve) => {
-			const onMessage = ({ taskId: id, message }: { taskId: string; message: ClineMessage }) => {
-				if (id === taskId && message.type === "ask" && message.ask?.startsWith("resume")) {
-					api.off(RooCodeEventName.Message, onMessage)
-					resolve()
-				}
-			}
-			api.on(RooCodeEventName.Message, onMessage)
-		})
-		await api.resumeTask(taskId)
-		await resumeAsk
+		let resumeAsked = false
+		const onMessage = ({ taskId: id, message }: { taskId: string; message: ClineMessage }) => {
+			if (id === taskId && message.type === "ask" && message.ask?.startsWith("resume")) resumeAsked = true
+		}
+		api.on(RooCodeEventName.Message, onMessage)
+		try {
+			await api.resumeTask(taskId)
+			await waitFor(() => resumeAsked, { timeout: 30_000 })
+		} finally {
+			api.off(RooCodeEventName.Message, onMessage)
+		}
 		const resumedDone = waitUntilCompleted({ api, taskId, timeout: 45_000 })
 		await api.sendMessage(DYNAMIC_LOAD_PROMPTS.resumed)
 		await resumedDone

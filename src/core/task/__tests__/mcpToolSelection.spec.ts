@@ -590,10 +590,10 @@ describe("mcp_load", () => {
 				0,
 			)
 			await selection.initialize(scope, limits, "jira", [userTurn("jira")])
-			const result = await selection.load("jira", k)
-			const added = result?.filter((match) => match.added) ?? []
-			expect(added.length).toBe(Math.min(k, 4 - attached))
-			for (const { name } of added) expect(relevant.map(nameOf)).toContain(name)
+			const expected = relevant
+				.slice(attached, attached + k)
+				.map((tool) => ({ name: nameOf(tool), description: tool.description, added: true }))
+			expect(await selection.load("jira", k)).toEqual(expected)
 		},
 	)
 

@@ -107,6 +107,13 @@
 \* Added: the load oracle may rank any relevant tools first. LoadAttached ranks the whole scope, as the code did.
 \* Gap: an exact tool name in the query, and the name weight in Bm25Ranker. The spec treats the ranker as an oracle.
 \* Expect: LoadAttached fails LoadAddsNew. Fixed, LoadCapped and LoadWindowed keep their verdicts.
+\* Review PR 2777 round 2: 2 covered, 0 added, 5 gap. Expect: null result. All verdicts stay.
+\*   Covered: a repeated query attaches the next match (thread 4735067963). LoadAddsNew requires it.
+\*   Covered: a failed save (thread 4735067967). Each saveClineMessages writes the in-memory selection.
+\*   Gap: a word such as "search" names a tool (thread 4735067978). The spec treats the ranker as an oracle.
+\*   Gap: the doc ranking claim and three test assertions are not state (threads 4735067956,
+\*   4735067959, 4735067971 and 4735067953).
+\* Result: null result. All 13 verdicts stay. Without the identifier rule, 1 Bm25Ranker test fails.
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
