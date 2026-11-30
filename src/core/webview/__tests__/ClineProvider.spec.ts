@@ -8840,7 +8840,15 @@ describe("ClineProvider", () => {
 					return []
 				})
 			const originalUpdateCustomMode = provider["customModesManager"].updateCustomMode
-			provider["customModesManager"].updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+			let releaseRegistration!: () => void
+			const registrationGate = new Promise<void>((resolve) => {
+				releaseRegistration = resolve
+			})
+			const updateCustomModeStub = vi.fn().mockImplementation(async () => {
+				await registrationGate
+				throw new Error("registration down")
+			})
+			provider["customModesManager"].updateCustomMode = updateCustomModeStub
 			const persistedMode = (viewStateId: string): string | undefined =>
 				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
@@ -8875,6 +8883,19 @@ describe("ClineProvider", () => {
 				await provider.saveViewState("mode", "debug")
 
 				releaseValidation()
+
+				// Write-decision witness: registration is attempted only after setValues returned, so both
+				// layers hold the payload mode by now - this write group carried reviewer into shared
+				// storage and into this view's durable record. Without these pins the assertions below
+				// cannot tell "wrote reviewer, then rolled back to this view's debug choice" from "the
+				// mode was never written at all": both paths end in the same final state.
+				for (let spun = 0; spun < 40 && updateCustomModeStub.mock.calls.length === 0; spun++) {
+					await new Promise((resolve) => setTimeout(resolve, 0))
+				}
+				expect(updateCustomModeStub.mock.calls.length).toBeGreaterThan(0)
+				expect(provider.contextProxy.getValue("mode")).toBe("reviewer")
+				expect(persistedMode("stable-write-time-view")).toBe("reviewer")
+				releaseRegistration()
 				await creationResult
 
 				// Both layers roll back to what the write group itself found: the debug selection this view
@@ -8907,7 +8928,15 @@ describe("ClineProvider", () => {
 					return []
 				})
 			const originalUpdateCustomMode = provider["customModesManager"].updateCustomMode
-			provider["customModesManager"].updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+			let releaseRegistration!: () => void
+			const registrationGate = new Promise<void>((resolve) => {
+				releaseRegistration = resolve
+			})
+			const updateCustomModeStub = vi.fn().mockImplementation(async () => {
+				await registrationGate
+				throw new Error("registration down")
+			})
+			provider["customModesManager"].updateCustomMode = updateCustomModeStub
 			const persistedMode = (viewStateId: string): string | undefined =>
 				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
@@ -8940,6 +8969,18 @@ describe("ClineProvider", () => {
 				await provider.saveViewState("mode", "debug")
 
 				releaseValidation()
+
+				// Write-decision witness: the payload mode reached both layers before registration failed,
+				// so the debug pin restored below is the value this write group found - not the only
+				// value this view ever held. Without these pins the cell cannot tell "wrote reviewer, then
+				// rolled back to debug" from "never wrote the mode at all": both end in the same state.
+				for (let spun = 0; spun < 40 && updateCustomModeStub.mock.calls.length === 0; spun++) {
+					await new Promise((resolve) => setTimeout(resolve, 0))
+				}
+				expect(updateCustomModeStub.mock.calls.length).toBeGreaterThan(0)
+				expect(provider.contextProxy.getValue("mode")).toBe("reviewer")
+				expect(persistedMode("stable-acquired-pin-view")).toBe("reviewer")
+				releaseRegistration()
 				await creationResult
 
 				// The per-view layer goes back to the pin the write group found - the debug choice - not to
@@ -8970,7 +9011,15 @@ describe("ClineProvider", () => {
 					return []
 				})
 			const originalUpdateCustomMode = provider["customModesManager"].updateCustomMode
-			provider["customModesManager"].updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+			let releaseRegistration!: () => void
+			const registrationGate = new Promise<void>((resolve) => {
+				releaseRegistration = resolve
+			})
+			const updateCustomModeStub = vi.fn().mockImplementation(async () => {
+				await registrationGate
+				throw new Error("registration down")
+			})
+			provider["customModesManager"].updateCustomMode = updateCustomModeStub
 			const persistedMode = (viewStateId: string): string | undefined =>
 				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
@@ -8999,6 +9048,18 @@ describe("ClineProvider", () => {
 				expect(provider["viewLocalState"].mode).toBeUndefined()
 
 				releaseValidation()
+
+				// Write-decision witness: the payload mode reached shared storage and this view's durable
+				// record before registration failed, so the unset state asserted below is a restore to
+				// "no pin" - evidence the write group owned nothing here - not evidence that the mode
+				// was never written at all.
+				for (let spun = 0; spun < 40 && updateCustomModeStub.mock.calls.length === 0; spun++) {
+					await new Promise((resolve) => setTimeout(resolve, 0))
+				}
+				expect(updateCustomModeStub.mock.calls.length).toBeGreaterThan(0)
+				expect(provider.contextProxy.getValue("mode")).toBe("reviewer")
+				expect(persistedMode("stable-unset-pin-view")).toBe("reviewer")
+				releaseRegistration()
 				await creationResult
 
 				expect(provider["viewLocalState"].mode).toBeUndefined()
@@ -9035,6 +9096,16 @@ describe("ClineProvider", () => {
 				})
 			const originalUpdateCustomMode = provider["customModesManager"].updateCustomMode
 			provider["customModesManager"].updateCustomMode = vi.fn().mockRejectedValue(new Error("registration down"))
+
+			// Records what ClineProvider#setValues forwards into shared storage: the createTask payload
+			// is identified by its customModes key, and the check below pins that the forwarded payload
+			// never carried the mode that validation dropped.
+			const setValuesOriginal = provider.contextProxy.setValues.bind(provider.contextProxy)
+			const forwardedPayloads: RooCodeSettings[] = []
+			const setValuesSpy = vi.spyOn(provider.contextProxy, "setValues").mockImplementation(async (values) => {
+				forwardedPayloads.push({ ...values })
+				return setValuesOriginal(values)
+			})
 			const persistedMode = (viewStateId: string): string | undefined =>
 				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
@@ -9067,6 +9138,16 @@ describe("ClineProvider", () => {
 				releaseValidation()
 				await creationResult
 
+				// Decision witness: the forwarded write omitted the payload mode - validation dropped
+				// the unknown slug before shared storage was touched - so the surviving value below is
+				// the competing writer's selection, not this call having written the same string and
+				// "restored" it. Without this pin the cell passes even in the world where validation
+				// accepted the slug: the rollback then restores exactly what the competing write
+				// carried, and every other assertion here still holds.
+				const writeGroupPayloads = forwardedPayloads.filter((payload) => "customModes" in payload)
+				expect(writeGroupPayloads.length).toBe(1)
+				expect(Object.prototype.hasOwnProperty.call(writeGroupPayloads[0], "mode")).toBe(false)
+
 				// Nothing is rolled back: the payload mode never reached either store, so the selection that
 				// landed during the wait survives in the buffer, on disk, and in the merged view.
 				expect(provider.contextProxy.getValue("mode")).toBe("not-a-real-mode")
@@ -9077,6 +9158,7 @@ describe("ClineProvider", () => {
 				modesModule.getModeBySlug.mockReturnValue(originalLookup)
 				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
 				getCustomModesSpy.mockRestore()
+				setValuesSpy.mockRestore()
 			}
 		})
 		it("should sanitize raw viewStateId before using it as persisted viewStates key", async () => {
