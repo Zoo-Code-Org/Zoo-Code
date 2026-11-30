@@ -735,10 +735,14 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			expect(setModeConfigSpy).not.toHaveBeenCalled()
 		})
 		it("leaves the rebuild alone for a caller that asked for no task rebuild when the post-commit read fails", async () => {
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
-				name: "new-profile",
-				id: "new-profile-id",
-				apiProvider: providerIdentifiers.anthropic,
+			// Arm on the manager's own return: resolving activateProfile IS the commit point,
+			// so every read that runs before it sees the unrefused implementation.
+			let committed = false
+			const events: string[] = []
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation(async () => {
+				committed = true
+				events.push("committed")
+				return { name: "new-profile", id: "new-profile-id", apiProvider: providerIdentifiers.anthropic }
 			})
 			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
 			const currentTask = {
@@ -750,16 +754,30 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// Supplies only the members that profile activation touches on the current task.
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
 			vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-			// With no task rebuild asked for, the state read that feeds the per-mode default is this
-			// activation's only getState call, so refusing every call pins the failure there.
+			// Refusing every call cannot tell where the failure happened: a hoisted read or an
+			// absent read would look identical to the one this cell is about. Reject only once
+			// the commit seam has been crossed, and record the read, so the assertions below
+			// can tell the committed-then-failed world from the never-read and read-too-early
+			// worlds.
 			const stateFailure = new Error("state read refused")
-			vi.spyOn(provider, "getState").mockRejectedValue(stateFailure)
+			const realGetState = provider.getState.bind(provider)
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				events.push("read")
+				if (committed) {
+					throw stateFailure
+				}
+				return realGetState()
+			})
 
 			const switched = provider.activateProviderProfile(
 				{ name: "new-profile" },
 				{ expectedCurrentTaskId: currentTask.taskId, skipCurrentTaskRebuild: true },
 			)
 			await expect(switched).rejects.toBe(stateFailure)
+			// Order, not just outcome: the refused read must run after the manager committed. A
+			// read hoisted above activateProfile would record the pair without ever rejecting
+			// post-commit, and an activation that never reads after committing records no read.
+			expect(events).toEqual(["committed", "read"])
 
 			// The same flag that makes the success path skip the rebuild must make the compensation skip it
 			// too: a caller that asked for no task rebuild when the profile was committed has not asked
