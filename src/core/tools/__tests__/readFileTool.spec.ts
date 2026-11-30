@@ -15,6 +15,7 @@
 import os from "os"
 import path from "path"
 import type { Stats } from "fs"
+import type { FileHandle } from "fs/promises"
 
 import * as vscode from "vscode"
 
@@ -48,6 +49,7 @@ vi.mock("path", async () => {
 vi.mock("fs/promises", () => ({
 	readFile: vi.fn(),
 	stat: vi.fn(),
+	open: vi.fn(),
 }))
 
 vi.mock("isbinaryfile")
@@ -125,6 +127,17 @@ vi.mock("../../prompts/responses", () => ({
 const fsPromises = await import("fs/promises")
 const mockedFsReadFile = vi.mocked(fsPromises.readFile)
 const mockedFsStat = vi.mocked(fsPromises.stat)
+const mockedFsOpen = vi.mocked(fsPromises.open)
+
+// Handle double used by the beforeEach defaults: a handle opened on a path shares the
+// path-level stat and readFile doubles so per-test fixtures keep their exact contracts.
+const delegatingOpen = async (target: Parameters<typeof fsPromises.open>[0]): Promise<FileHandle> =>
+	// Cast: the double only implements the handle members ReadFileTool reads (stat, readFile, close).
+	({
+		stat: async (opts?: unknown) => fsPromises.stat(target as string | URL, opts as never),
+		readFile: async () => fsPromises.readFile(target as string | URL),
+		close: async () => {},
+	}) as unknown as FileHandle
 
 const mockedIsBinaryFile = vi.mocked(isBinaryFile)
 const mockedExtractTextFromFile = vi.mocked(extractTextFromFile)
@@ -227,6 +240,9 @@ describe("ReadFileTool", () => {
 		} as unknown as Stats)
 		mockedIsBinaryFile.mockResolvedValue(false)
 		mockedFsReadFile.mockResolvedValue(Buffer.from("test content"))
+		// Default handle double: every handle call falls through to the path-level doubles, so
+		// per-test fixtures keep their exact call contracts when the tool reads through a handle.
+		mockedFsOpen.mockImplementation(delegatingOpen)
 		mockedReadWithSlice.mockReturnValue({
 			content: "1 | test content",
 			returnedLines: 1,
@@ -2085,6 +2101,260 @@ describe("ReadFileTool", () => {
 				regB.observe("/shared.ts", "v2")
 				expect(regA.get("/shared.ts")!.version).toBe("v1")
 				expect(regB.get("/shared.ts")!.version).toBe("v2")
+			})
+		})
+
+		describe("reads the file through one open handle (alias swap during a read window)", () => {
+			// Cast: the stat double only implements the members the tool and versionTokenOfStat read.
+			const swapStats = (dev: bigint, ino: bigint): Stats =>
+				({
+					isDirectory: () => false,
+					dev,
+					ino,
+					size: BigInt(300),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+				}) as unknown as Stats
+
+			it("text format: the token and the delivered bytes both belong to the handle target, not to the moved alias", async () => {
+				const mockTask = createMockTask({ observationRegistry: new ObservationRegistry() })
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				const trace: string[] = []
+				// The alias moves right after the first path-resolving call (the directory check both
+				// formats run before reading). A rename landing inside the read window must not pair
+				// the handle target's bytes with the moved alias's stat.
+				let aliasMoved = false
+				const handleTargetBytes = Buffer.from("the bytes of the file the handle opened")
+				const aliasTargetBytes = Buffer.from("the bytes of the file the alias moved to")
+
+				mockedFsStat.mockImplementation(async () => {
+					trace.push("path.stat")
+					const stats = aliasMoved ? swapStats(9n, 99n) : swapStats(1n, 2n)
+					aliasMoved = true
+					return stats
+				})
+				mockedFsReadFile.mockImplementation(async () => {
+					trace.push("path.readFile")
+					return aliasMoved ? aliasTargetBytes : handleTargetBytes
+				})
+				mockedFsOpen.mockImplementation(async () => {
+					trace.push("open")
+					// Cast: the handle double only implements the members ReadFileTool reads (stat, readFile, close).
+					return {
+						stat: async () => {
+							trace.push("handle.stat")
+							return swapStats(1n, 2n)
+						},
+						readFile: async () => {
+							trace.push("handle.readFile")
+							return handleTargetBytes
+						},
+						close: async () => {
+							trace.push("handle.close")
+						},
+					} as unknown as FileHandle
+				})
+				// Pass the raw bytes through so the delivered text reflects what was actually read.
+				mockedReadWithSlice.mockImplementation((raw: string) => ({
+					content: raw,
+					returnedLines: 1,
+					totalLines: 1,
+					wasTruncated: false,
+					includedRanges: [[1, 1]],
+				}))
+
+				await readFileTool.execute({ path: "handle-target.ts" }, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, calledVersion] = observeSpy.mock.calls[0]
+				expect(calledPath).toContain("handle-target.ts")
+				// The token is dev:ino:size:mtimeNs:ctimeNs of the handle target, not of the moved alias.
+				expect(calledVersion).toBe("1:2:300:4000000000:5000000000")
+
+				const pushed = callbacks.pushToolResult.mock.calls[0][0]
+				expect(pushed).toContain("the bytes of the file the handle opened")
+				expect(pushed).not.toContain("the bytes of the file the alias moved to")
+
+				// Only the directory check may resolve through the path; everything else inside the
+				// read window must go through the handle, or the moved alias splits stats from bytes.
+				expect(trace).toEqual([
+					"path.stat",
+					"open",
+					"handle.stat",
+					"handle.readFile",
+					"handle.stat",
+					"handle.close",
+				])
+			})
+
+			it("legacy format: the token and the delivered bytes both belong to the handle target, not to the moved alias", async () => {
+				const mockTask = createMockTask({ observationRegistry: new ObservationRegistry() })
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				const trace: string[] = []
+				let aliasMoved = false
+				const handleTargetBytes = Buffer.from("the bytes of the file the handle opened")
+				const aliasTargetBytes = Buffer.from("the bytes of the file the alias moved to")
+
+				mockedFsStat.mockImplementation(async () => {
+					trace.push("path.stat")
+					const stats = aliasMoved ? swapStats(9n, 99n) : swapStats(1n, 2n)
+					aliasMoved = true
+					return stats
+				})
+				mockedFsReadFile.mockImplementation(async () => {
+					trace.push("path.readFile")
+					return aliasMoved ? aliasTargetBytes : handleTargetBytes
+				})
+				mockedFsOpen.mockImplementation(async () => {
+					trace.push("open")
+					// Cast: the handle double only implements the members ReadFileTool reads (stat, readFile, close).
+					return {
+						stat: async () => {
+							trace.push("handle.stat")
+							return swapStats(1n, 2n)
+						},
+						readFile: async () => {
+							trace.push("handle.readFile")
+							return handleTargetBytes
+						},
+						close: async () => {
+							trace.push("handle.close")
+						},
+					} as unknown as FileHandle
+				})
+
+				const legacyParams: LegacyReadFileParams = {
+					files: [{ path: "legacy-handle-target.ts" }],
+					_legacyFormat: true,
+				}
+				// Pass the raw bytes through so the delivered text reflects what was actually read.
+				mockedReadWithSlice.mockImplementation((raw: string) => ({
+					content: raw,
+					returnedLines: 1,
+					totalLines: 1,
+					wasTruncated: false,
+					includedRanges: [[1, 1]],
+				}))
+
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, calledVersion] = observeSpy.mock.calls[0]
+				expect(calledPath).toContain("legacy-handle-target.ts")
+				expect(calledVersion).toBe("1:2:300:4000000000:5000000000")
+
+				const pushed = callbacks.pushToolResult.mock.calls[0][0]
+				expect(pushed).toContain("the bytes of the file the handle opened")
+				expect(pushed).not.toContain("the bytes of the file the alias moved to")
+
+				expect(trace).toEqual([
+					"path.stat",
+					"open",
+					"handle.stat",
+					"handle.readFile",
+					"handle.stat",
+					"handle.close",
+				])
+			})
+
+			it("a read failure still closes the open handle, and a close failure never replaces the read error", async () => {
+				const mockTask = createMockTask({ observationRegistry: new ObservationRegistry() })
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+
+				const trace: string[] = []
+				mockedFsStat.mockImplementation(async () => {
+					trace.push("path.stat")
+					return swapStats(1n, 2n)
+				})
+				mockedFsReadFile.mockImplementation(async () => {
+					trace.push("path.readFile")
+					throw new Error("the read refused while the alias moved")
+				})
+				mockedFsOpen.mockImplementation(async () => {
+					trace.push("open")
+					// Cast: the handle double only implements the members ReadFileTool reads (stat, readFile, close).
+					return {
+						stat: async () => {
+							trace.push("handle.stat")
+							return swapStats(1n, 2n)
+						},
+						readFile: async () => {
+							trace.push("handle.readFile")
+							throw new Error("the read refused while the alias moved")
+						},
+						close: async () => {
+							trace.push("handle.close")
+							throw new Error("the close refused")
+						},
+					} as unknown as FileHandle
+				})
+
+				await readFileTool.execute({ path: "handle-fail.ts" }, mockTask as unknown as Task, callbacks)
+
+				expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error reading file"))
+				const pushed = callbacks.pushToolResult.mock.calls[0][0]
+				// The read error must reach the model even though the close also refused.
+				expect(pushed).toContain("the read refused while the alias moved")
+				expect(pushed).not.toContain("the close refused")
+				expect(trace).toEqual(["path.stat", "open", "handle.stat", "handle.readFile", "handle.close"])
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+			})
+
+			it("legacy format: a read failure still closes the open handle, and a close failure never replaces the read error", async () => {
+				const mockTask = createMockTask({ observationRegistry: new ObservationRegistry() })
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+
+				const trace: string[] = []
+				mockedFsStat.mockImplementation(async () => {
+					trace.push("path.stat")
+					return swapStats(1n, 2n)
+				})
+				mockedFsReadFile.mockImplementation(async () => {
+					trace.push("path.readFile")
+					throw new Error("the read refused while the alias moved")
+				})
+				mockedFsOpen.mockImplementation(async () => {
+					trace.push("open")
+					// Cast: the handle double only implements the members ReadFileTool reads (stat, readFile, close).
+					return {
+						stat: async () => {
+							trace.push("handle.stat")
+							return swapStats(1n, 2n)
+						},
+						readFile: async () => {
+							trace.push("handle.readFile")
+							throw new Error("the read refused while the alias moved")
+						},
+						close: async () => {
+							trace.push("handle.close")
+							throw new Error("the close refused")
+						},
+					} as unknown as FileHandle
+				})
+
+				const legacyParams: LegacyReadFileParams = {
+					files: [{ path: "legacy-handle-fail.ts" }],
+					_legacyFormat: true,
+				}
+
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error reading file"))
+				const pushed = callbacks.pushToolResult.mock.calls[0][0]
+				expect(pushed).toContain("the read refused while the alias moved")
+				expect(pushed).not.toContain("the close refused")
+				expect(trace).toEqual(["path.stat", "open", "handle.stat", "handle.readFile", "handle.close"])
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 			})
 		})
 
