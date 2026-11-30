@@ -5354,6 +5354,23 @@ describe("DiffViewProvider", () => {
 				// cancellation, so a later cancellation never waits on a settled promise.
 				expect(diffViewProvider["guardedSaveInFlight"]).toBeUndefined()
 				expect(diffViewProvider["teardownCancellationRequested"]).toBe(false)
+				// The cancellation has to still be unfinished at this spot: the preview restoration
+				// the rollback owes runs behind the gate the release below opens, and a cancellation
+				// that settled before the gate was pulled would mean the revert never waited for its
+				// own restoration. The race gives it a bounded window to prove it can move;
+				// structurally it cannot, because its tail is parked on this gate. The readings pin
+				// which wait remains - the save already answered, the claim was consumed by the
+				// rollback pass, that pass is in flight with its restore as the only write on disk -
+				// so the step left outstanding is exactly the preview restoration the gate holds.
+				const cancellationBeforeTail = await Promise.race([
+					cancellation.then(() => "settled"),
+					new Promise<string>((resolve) => setTimeout(() => resolve("pending"), 25)),
+				])
+				expect(cancellationBeforeTail).toBe("pending")
+				expect(diffViewProvider["guardedSaveInFlight"]).toBeUndefined()
+				expect(diffViewProvider["teardownCancellationRequested"]).toBe(false)
+				expect(diffViewProvider["teardownPasses"]).toBe(1)
+				expect(diskWriteBytes).toEqual(["original"])
 				releaseTail()
 				tailGateReleased = true
 				// The cancellation-side wait is sampled after the rollback's own teardown tail was
