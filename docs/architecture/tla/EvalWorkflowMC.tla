@@ -9,6 +9,7 @@ MCInputs == [event : {"workflow_dispatch", "pull_request", "push"},
              startMatches : BOOLEAN,
              clean : BOOLEAN,
              endMatches : BOOLEAN,
+             healthy : BOOLEAN,
              payload : {"complete", "missing", "wrongCommit", "wrongSide", "wrongSuite",
-                        "missingKeys", "duplicateKeys", "unknownOutcome"}]
+                        "missingKeys", "duplicateKeys", "unknownOutcome", "invalidMetrics", "mismatchedOutcome"}]
 ====

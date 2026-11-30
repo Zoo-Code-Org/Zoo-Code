@@ -122,6 +122,8 @@ release process: a maintainer runs it locally or on demand.
 | `coding-report.ts`     | The self-contained JSON report and the Markdown renderer.                                                                                                |
 | `coding-compare.ts`    | The comparison orchestration and the side result shape.                                                                                                  |
 | `coding-side.mts`      | One comparison side: rebuilds the evaluated tree, then all fixtures times N repetitions on it, graded, with pinned inputs.                               |
+| `coding-summary.mts`   | Validates candidate results through the shared side-result validator and writes the Actions summary.                                                     |
+| `host-build.ts`        | Verifies the extension entry and webview assets before launch. Writes fixed preparation diagnostics.                                                     |
 | `coding-compare.mts`   | Two-commit comparison driver. Writes `comparison-report.json` and `comparison-report.md`.                                                                |
 | `coding-trust.ts`      | The comparison trust policy: approved full commit SHAs, resolution, the approval gate, and the side environment allowlist.                               |
 | `fs-atomic.ts`         | Atomic file publication through same-directory temp files and renames.                                                                                   |
@@ -207,26 +209,38 @@ Require reviewer approval and restrict deployment branches to `main` only.
 Set its `FINAL_SMOKE_OPENAI_API_KEY` secret to the provider key used by the coding fixtures.
 These settings are required. Workflow YAML cannot enforce environment reviewer settings.
 
-For temporary validation before merge, also permit the exact branch `issue/2085` in that environment.
-Keep required reviewer approval enabled. Push the workflow commit to `issue/2085` to create the pending run.
-Review the run SHA and approve that run in Actions. Each later push creates a separate approval request.
-The temporary push trigger is needed because a new manual workflow must first exist on the default branch.
-See [GitHub manual workflow requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
-No pull request event can start the provider job.
+Before merge, the workflow also permits push runs on the exact branch `issue/2085` for live CI validation.
+Permit that branch in the environment rules and keep required reviewer approval enabled.
+Commit and push the fixes, then approve the exact run SHA in Actions.
+Local validation with one attempt per fixture does not replace this full 15-attempt CI check.
+Pull request events and pushes to other branches cannot start the provider job.
 
-After validation, remove the push trigger and branch exception before merging.
-Update the workflow tests and `EvalWorkflow` model to require manual `main` runs again.
-Remove `issue/2085` from the environment branch rules. Keep the `main` rule and required approval.
+After the fixed workflow passes the full CI run, remove the branch trigger and guard exception before merging.
+Update the workflow tests and model to require manual `main` runs only.
+Remove `issue/2085` from the environment branch rules. Keep `main` and required approval.
+
+A new manual workflow must first exist on the default branch.
+See [GitHub manual workflow requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 
 After this workflow is merged, open Actions, select `Coding task evaluations`, and select `Run workflow` on `main`.
 Review the exact commit SHA before you approve access to the environment.
 The workflow runs five fixtures three times. Each run uses the real provider and can incur charges.
 The side runner builds an isolated worktree and grades in Docker.
+It runs `pnpm -w bundle` and the webview build in that worktree.
+The generic workspace `pnpm build` command does not create the extension entry.
+Before launch, the runner requires a nonempty extension entry, webview script, and webview stylesheet.
+It writes their readiness to `artifacts/preparation-diagnostics.txt`, then stops if an output is missing or invalid.
+This report contains fixed readiness labels. It contains no host logs, settings, or credentials.
 
 Read the candidate summary and download the artifact for detailed metrics and traces.
 Artifacts expire after 90 days. They are not durable approved baselines.
 An incomplete side fails the summary step. Its available traces remain available for diagnosis.
 Incorrect solutions appear in the advisory report. They do not fail a complete workflow run.
+Infrastructure and grading failures fail the workflow after the summary is written.
+The report and available traces are still uploaded for diagnosis.
+The TypeScript summary command uses `validateSideResultFile` and the shared repetition default.
+The side CLI uses that default too. The workflow does not repeat the value in its command.
+It also checks the current suite and agreement between run outcomes and metric outcomes.
 Cost estimates remain unavailable until maintainers add real rates to the price table.
 
 The live broken-candidate acceptance check from #2084 still requires a separate local comparison.
@@ -242,7 +256,7 @@ It does not verify the environment settings on GitHub.
 Run the model gate and the code properties after changes to these boundaries:
 
 ```sh
-TLA_JAR=/path/to/tla2tools.jar docs/architecture/tla/check.sh EvalWorkflow
+TLA_JAR=/path/to/tla2tools.jar docs/architecture/tla/check.sh EvalWorkflow EvalHostPreparation
 node --test scripts/agent-evals-workflow.test.mjs
 ```
 

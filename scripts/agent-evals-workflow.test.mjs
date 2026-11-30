@@ -5,14 +5,23 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { describe, it } from "node:test"
 import { runInNewContext } from "node:vm"
+import { createRequire } from "node:module"
 import { parse } from "yaml"
 
 const workflow = parse(fs.readFileSync(new URL("../.github/workflows/agent-evals.yml", import.meta.url), "utf8"))
 const job = workflow.jobs.evaluate
 const candidate = job.steps.find((step) => step.id === "candidate")
+const tsxLoader = createRequire(import.meta.url).resolve("tsx")
+const summaryScript = new URL("./agent-evals/coding-summary.mts", import.meta.url)
+const runSummary = (cwd, env) =>
+	spawnSync(process.execPath, ["--import", tsxLoader, summaryScript.pathname], { cwd, env, encoding: "utf8" })
+const setOutcome = (run, outcome) => {
+	run.outcome = { outcome, reason: "test" }
+	run.metrics.outcome = { ...run.outcome }
+}
 
 describe("coding evaluation workflow", () => {
-	// EvalWorkflow.SecretsAuthorized: only main dispatch or the temporary branch push can receive secrets.
+	// EvalWorkflow.SecretsAuthorized: main dispatch and temporary branch push require approval.
 	it("accepts only the approved event and ref pairs in the bounded trigger domain", () => {
 		for (const event of ["workflow_dispatch", "pull_request", "pull_request_target", "push"]) {
 			for (const ref of ["refs/heads/main", "refs/heads/issue/2085", "refs/heads/feature", "refs/tags/v1.0.0"]) {
@@ -58,7 +67,7 @@ describe("coding evaluation workflow", () => {
 		assert.equal(candidate.env.CODING_EVALS_SIDE, "candidate")
 		assert.equal(candidate.env.CANDIDATE_SHA, "${{ github.sha }}")
 		assert.ok(candidate["timeout-minutes"] < job["timeout-minutes"])
-		assert.match(candidate.run, /coding-evals:side --reps 3/)
+		assert.match(candidate.run, /coding-evals:side --trust-file/)
 		assert.doesNotMatch(candidate.run, /coding-evals:compare/)
 	})
 
@@ -72,6 +81,12 @@ describe("coding evaluation workflow", () => {
 			upload.if,
 			"${{ !cancelled() && (steps.candidate.outcome == 'success' || steps.candidate.outcome == 'failure') }}",
 		)
+	})
+
+	it("uses the shared TypeScript summary command without provider credentials", () => {
+		const summary = job.steps.find((step) => step.name === "Write candidate summary")
+		assert.equal(summary.run, "node --import tsx scripts/agent-evals/coding-summary.mts")
+		assert.doesNotMatch(JSON.stringify(summary), /secrets\./)
 	})
 })
 
@@ -102,9 +117,30 @@ function scenario(run) {
 		const summary = path.join(dir, "summary.md")
 		fs.mkdirSync(out)
 		const result = {
-			pins: { side: "candidate", commit: sha, suiteId: "coding-basic-v1" },
+			pins: {
+				side: "candidate",
+				commit: sha,
+				suiteId: "coding-basic-v1",
+				suiteDigest: "suite-digest",
+				settingsDigest: "settings-digest",
+				modelIdentifier: "test-model",
+				graderVersion: "test-grader",
+				graderImageDigest: "test-image",
+				runnerEnvironment: { os: "linux", nodeVersion: "v22.23.4", vscodeTarget: "1.100.0" },
+			},
 			runs: ["clamp-range", "slugify-text", "parse-csv-line", "format-bytes", "deep-get"].flatMap((fixtureName) =>
-				[0, 1, 2].map((repIndex) => ({ fixtureName, repIndex, outcome: { outcome: "correct" } })),
+				[0, 1, 2].map((repIndex) => ({
+					fixtureName,
+					repIndex,
+					outcome: { outcome: "correct", reason: "test" },
+					metrics: {
+						fixtureName,
+						repIndex,
+						outcome: { outcome: "correct", reason: "test" },
+						durationMs: 1000,
+						cost: { accountingComplete: false, estimated: { available: false, reason: "notConfigured" } },
+					},
+				})),
 			),
 		}
 		const env = { ...process.env, CANDIDATE_SHA: sha, EVAL_OUT: out, GITHUB_STEP_SUMMARY: summary }
@@ -139,7 +175,17 @@ describe("candidate execution guard", () => {
 })
 
 describe("candidate summary", () => {
-	const script = new URL("./agent-evals-summary.sh", import.meta.url)
+	it("keeps untrusted result values out of failure diagnostics", () =>
+		scenario(({ dir, out, summary, result, env }) => {
+			const privateValue = "private-input-value\n::error::untrusted"
+			result.pins.side = privateValue
+			fs.writeFileSync(path.join(out, "side-results.json"), JSON.stringify(result))
+			const rendered = runSummary(dir, env)
+			assert.equal(rendered.status, 1, rendered.stderr)
+			assert.ok(!`${rendered.stdout}${rendered.stderr}${fs.readFileSync(summary, "utf8")}`.includes(privateValue))
+			assert.equal(fs.existsSync(path.join(out, "candidate-report.md")), false)
+		}))
+
 	// EvalWorkflow.SummaryBound: accept only a complete candidate for unchanged HEAD.
 	for (const state of [
 		"complete",
@@ -152,6 +198,10 @@ describe("candidate summary", () => {
 		"wrong suite",
 		"unknown fixture",
 		"head moved",
+		"invalid metrics",
+		"mismatched outcome",
+		"missing pin",
+		"mismatched metrics key",
 	]) {
 		it(`handles ${state} results`, () =>
 			scenario(({ dir, out, summary, result, env }) => {
@@ -159,6 +209,10 @@ describe("candidate summary", () => {
 				if (state === "missing repetition") result.runs.pop()
 				if (state === "duplicate repetition") result.runs[0].repIndex = 1
 				if (state === "unknown outcome") result.runs[0].outcome.outcome = "unknown"
+				if (state === "mismatched outcome") result.runs[0].outcome.outcome = "infrastructure-failure"
+				if (state === "invalid metrics") result.runs[0].metrics.durationMs = null
+				if (state === "missing pin") delete result.pins.settingsDigest
+				if (state === "mismatched metrics key") result.runs[0].metrics.fixtureName = "deep-get"
 				if (state === "wrong side") result.pins.side = "baseline"
 				if (state === "wrong suite") result.pins.suiteId = "other-suite"
 				if (state === "unknown fixture") result.runs[0].fixtureName = "unregistered"
@@ -167,7 +221,7 @@ describe("candidate summary", () => {
 					result.pins.commit = env.CANDIDATE_SHA
 				}
 				if (state !== "missing") fs.writeFileSync(path.join(out, "side-results.json"), JSON.stringify(result))
-				const rendered = spawnSync("bash", [script.pathname], { cwd: dir, env, encoding: "utf8" })
+				const rendered = runSummary(dir, env)
 				assert.equal(rendered.status === 0, state === "complete", rendered.stderr)
 				if (state === "complete") {
 					const markdown = fs.readFileSync(summary, "utf8")
@@ -181,12 +235,14 @@ describe("candidate summary", () => {
 	}
 
 	for (const outcome of ["correct", "incorrect", "timed-out", "grading-failure", "infrastructure-failure"]) {
-		it(`accepts complete results with ${outcome} outcomes`, () =>
+		it(`reports complete results with ${outcome} outcomes and checks infrastructure health`, () =>
 			scenario(({ dir, out, summary, result, env }) => {
-				for (const run of result.runs) run.outcome.outcome = outcome
+				for (const run of result.runs) setOutcome(run, outcome)
 				fs.writeFileSync(path.join(out, "side-results.json"), JSON.stringify(result))
-				const rendered = spawnSync("bash", [script.pathname], { cwd: dir, env, encoding: "utf8" })
-				assert.equal(rendered.status, 0, rendered.stderr)
+				const rendered = runSummary(dir, env)
+				const infrastructureFailure = outcome === "infrastructure-failure" || outcome === "grading-failure"
+				assert.equal(rendered.status, infrastructureFailure ? 1 : 0, rendered.stderr)
+				assert.equal(fs.readFileSync(summary, "utf8").includes("**Evaluation failed:**"), infrastructureFailure)
 				const column = [
 					"correct",
 					"incorrect",
@@ -197,6 +253,20 @@ describe("candidate summary", () => {
 				const cells = [0, 0, 0, 0, 0]
 				cells[column] = 3
 				assert.ok(fs.readFileSync(summary, "utf8").includes(`| clamp-range | ${cells.join(" | ")} |`))
+			}))
+	}
+
+	for (const outcome of ["grading-failure", "infrastructure-failure"]) {
+		it(`fails a mixed report with one ${outcome} and preserves the report`, () =>
+			scenario(({ dir, out, summary, result, env }) => {
+				setOutcome(result.runs[0], outcome)
+				fs.writeFileSync(path.join(out, "side-results.json"), JSON.stringify(result))
+				const rendered = runSummary(dir, env)
+				assert.equal(rendered.status, 1, rendered.stderr)
+				assert.match(rendered.stdout, /::error::/)
+				const report = fs.readFileSync(path.join(out, "candidate-report.md"), "utf8")
+				assert.equal(report, fs.readFileSync(summary, "utf8"))
+				assert.match(report, /failed in 1 of 15 attempts/)
 			}))
 	}
 })

@@ -19,12 +19,14 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { createHostRuntime } from "./launcher.ts"
+import { verifyHostBuildOutputs } from "./host-build.ts"
 import { createPrivateVSCodeDownloader } from "./vscode-cache.ts"
 import { createContainerGradingRuntime } from "./container-runtime.ts"
 import { runCodingFixtureOnce, type CodingRunRecord } from "./coding-run.ts"
 import { CODING_FIXTURE_BUNDLES } from "./coding-fixtures.ts"
 import { CODING_SUITE_ID, codingSuiteDigest, ensureCodingSuiteRegistered } from "./coding-suite.ts"
 import { GRADER_VERSION } from "./coding-grader.ts"
+import { DEFAULT_REPETITIONS } from "./coding-stats.ts"
 import { digestValue } from "./coding-digest.ts"
 import { sideGraderImageDigest, type SidePins } from "./coding-pins.ts"
 import { prepareIsolatedWorktree, runBoundedPreparation } from "./coding-compare.ts"
@@ -82,7 +84,7 @@ const readArgs = (): {
 	// could forward an unrelated parent secret to the evaluated extension.
 	assertCredentialEnvAllowed(credentialEnv)
 	return {
-		reps: Number(read("reps") ?? "3"),
+		reps: Number(read("reps") ?? DEFAULT_REPETITIONS),
 		out: path.resolve(out),
 		credentialEnv,
 		// Repository whose HEAD commit this side evaluates. The trusted
@@ -263,28 +265,37 @@ await executeSideGeneration({
 			// the host loads is always this side's own product of the approved
 			// commit. The preparation children receive only the allowlisted
 			// environment, so the credential never reaches them.
-			await runBoundedPreparation(
-				prepGuard,
-				isSideInterrupted,
-				"pnpm",
-				["install", "--frozen-lockfile"],
-				evaluatedWorktree,
-				INSTALL_TIMEOUT_MS,
-			)
-			await runBoundedPreparation(
-				prepGuard,
-				isSideInterrupted,
-				"pnpm",
-				["build"],
-				evaluatedWorktree,
-				BUILD_TIMEOUT_MS,
-			)
+			for (const step of [
+				{
+					label: "installing dependencies in the approved worktree",
+					args: ["install", "--frozen-lockfile"],
+					timeoutMs: INSTALL_TIMEOUT_MS,
+				},
+				{ label: "building the extension bundle", args: ["-w", "bundle"], timeoutMs: BUILD_TIMEOUT_MS },
+				{
+					label: "building the webview",
+					args: ["--filter", "@roo-code/vscode-webview", "build"],
+					timeoutMs: BUILD_TIMEOUT_MS,
+				},
+			]) {
+				console.log(`coding-evals: ${step.label}`)
+				await runBoundedPreparation(
+					prepGuard,
+					isSideInterrupted,
+					"pnpm",
+					step.args,
+					evaluatedWorktree,
+					step.timeoutMs,
+				)
+			}
+			await verifyHostBuildOutputs(evaluatedWorktree, path.join(out, "artifacts", "preparation-diagnostics.txt"))
 
 			const { runs, completed } = await executeSideFlow({
 				repetitions,
 				out,
 				isInterrupted: isSideInterrupted,
 				runRepetition: async ({ fixtureName, repIndex }) => {
+					console.log(`coding-evals: running ${fixtureName} repetition ${repIndex}`)
 					const artifactsDir = path.join(out, "artifacts", `${fixtureName}-rep${repIndex}`)
 					await fs.mkdir(artifactsDir, { recursive: true })
 					return runCodingFixtureOnce({

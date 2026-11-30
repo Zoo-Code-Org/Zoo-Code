@@ -4,7 +4,7 @@ name: Coding task evaluations
 # Trust boundaries: docs/architecture/tla/EvalWorkflow.tla.
 on:
     workflow_dispatch:
-    # Temporary live validation before merge. Remove this trigger before merging.
+    # Keep until the fixed workflow passes its full 15-attempt CI run.
     push:
         branches: [issue/2085]
 
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
     evaluate:
-        # Remove the branch exception after the approved validation run.
+        # Remove the branch exception after CI validation and before merge.
         if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/issue/2085')
         runs-on: ubuntu-24.04
         timeout-minutes: 120
@@ -67,14 +67,14 @@ jobs:
                   test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
                   test -z "$(git status --porcelain --untracked-files=all)"
                   xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
-                    pnpm coding-evals:side --reps 3 --trust-file "$TRUST_FILE" --out "$EVAL_OUT"
+                    pnpm coding-evals:side --trust-file "$TRUST_FILE" --out "$EVAL_OUT"
 
             - name: Write candidate summary
               if: ${{ !cancelled() && (steps.candidate.outcome == 'success' || steps.candidate.outcome == 'failure') }}
               env:
                   CANDIDATE_SHA: ${{ github.sha }}
                   EVAL_OUT: ${{ runner.temp }}/agent-evals
-              run: bash scripts/agent-evals-summary.sh
+              run: node --import tsx scripts/agent-evals/coding-summary.mts
 
             - name: Upload candidate results and traces
               if: ${{ !cancelled() && (steps.candidate.outcome == 'success' || steps.candidate.outcome == 'failure') }}
