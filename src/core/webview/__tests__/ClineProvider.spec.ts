@@ -6807,6 +6807,10 @@ describe("ClineProvider", () => {
 				new WebviewFocusTracker(),
 			)
 
+			// The extension logger writes one console line per event. This row holds the info
+			// channel down so it does not leave a pending console write at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+
 			const pinnedSettings = {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "key-of-pinned-profile",
@@ -8363,6 +8367,64 @@ describe("ClineProvider", () => {
 			// The competing write is still what the shared store holds afterwards, so the two rows
 			// above pin the earlier read rather than the value that was current when getState
 			// resolved.
+			expect(provider.contextProxy.getProviderSettings().apiProvider).toBe(providerIdentifiers.openai)
+
+			await provider.dispose()
+		})
+		it("keeps the payload provider settings when a competing write lands during custom-mode registration", async () => {
+			// The payload read used to sit after the custom-mode loop, so a provider write that landed
+			// while a registration was pending became the new task own configuration instead of the
+			// settings this payload persisted.
+			// Same info-channel console chatter as the row above: held down so this row leaves no
+			// pending console write at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			const lateWrite: ProviderSettings = {
+				apiProvider: providerIdentifiers.openai,
+				apiKey: "openai-write-during-registration",
+			}
+			provider["viewLocalState"].apiConfiguration = {
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "view-snapshot-key",
+			}
+			let openRegistration!: () => void
+			const registration = new Promise<void>((resolve) => {
+				openRegistration = resolve
+			})
+			const updateCustomMode = vi.fn(async () => {
+				await registration
+			})
+			provider["customModesManager"].updateCustomMode = updateCustomMode
+
+			const creating = provider.createTask(
+				undefined,
+				undefined,
+				undefined,
+				{ startTask: false },
+				{
+					apiProvider: providerIdentifiers.bedrock,
+					awsRegion: "us-east-1",
+					awsAccessKey: "payload-bedrock-access-key",
+					customModes: [
+						{ slug: "companion-mode", name: "Companion", roleDefinition: "Registers late", groups: [] },
+					],
+				},
+			)
+
+			// The registration is pending: the payload write has landed and the loop is open. The
+			// competing provider write goes in inside that window, then the loop is released.
+			await vi.waitFor(() => expect(updateCustomMode).toHaveBeenCalledTimes(1))
+			await provider.contextProxy.setProviderSettings(lateWrite)
+			openRegistration()
+
+			await creating
+
+			const created = vi.mocked(Task).mock.calls.at(-1)?.[0]
+			// The task keeps the settings this payload persisted rather than the settings that landed
+			// inside the registration window.
+			expect(created?.apiConfiguration.apiProvider).toBe(providerIdentifiers.bedrock)
+			expect(created?.apiConfiguration.awsAccessKey).toBe("payload-bedrock-access-key")
+			// The competing write is still what the shared store holds afterwards, so the window was
+			// real and the two rows above pin the earlier read, not the later world.
 			expect(provider.contextProxy.getProviderSettings().apiProvider).toBe(providerIdentifiers.openai)
 
 			await provider.dispose()

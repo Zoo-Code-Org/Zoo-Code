@@ -6246,6 +6246,10 @@ export class ClineProvider
 		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
+		// The settings a payload that names its own provider hands to its task are captured
+		// inside the block below, ahead of the custom-mode registration awaits, and held here for
+		// the read further down.
+		let payloadProviderSettings: ProviderSettings | undefined
 		if (configuration) {
 			// Capture both selection layers that a failure ahead of, or inside, custom-mode
 			// registration must roll back to: setValues below persists the payload's mode to the
@@ -6297,6 +6301,13 @@ export class ClineProvider
 				throw error
 			}
 
+			// A payload that names a provider drives the settings its new task starts with, and the read
+			// is taken here: after this call own writes and before the custom-mode loop below, because
+			// each registration await is a scheduling point where another view provider write can
+			// land. A read taken after that loop hands the new task whatever the other write put into
+			// the shared store instead of the settings this payload persisted.
+			payloadProviderSettings = configuration.apiProvider ? this.contextProxy.getProviderSettings() : undefined
+
 			// Register custom modes so the CustomModesManager knows about them.
 			// setValues writes to global state, but the manager overwrites that
 			// when it merges .roomodes + global settings on refresh.  Persisting
@@ -6323,13 +6334,12 @@ export class ClineProvider
 			}
 		}
 
-		// A payload that names a provider drives the settings the new task starts with, and that
-		// read is taken here - ahead of the getState() await below - because the await is a
-		// scheduling point: another view's provider write can land inside it, and a read taken
-		// afterwards hands the new task whatever that write just put into the shared store
-		// instead of the settings this payload persisted through setValues (review thread
-		// 4595966639).
-		const payloadProviderSettings = configuration.apiProvider ? this.contextProxy.getProviderSettings() : undefined
+		// A payload that names a provider drives the settings the new task starts with: the capture
+		// taken above, ahead of the custom-mode loop, is what the task receives. Both that loop and
+		// the getState() await below are scheduling points where another view provider write can
+		// land, and a shared-store read taken after them hands the new task whatever that write just
+		// put there instead of the settings this payload persisted through setValues (review threads
+		// 4595966639 and cid 4746968747).
 		const {
 			apiConfiguration,
 			enableCheckpoints,
