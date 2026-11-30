@@ -21,9 +21,13 @@ import { ContextProxy } from "./ContextProxy"
 import { CustomModesManager } from "./CustomModesManager"
 import { downgradeLegacyRooConfig, ROUTER_REMOVAL_IMPORT_WARNING } from "./routerRemoval"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
-import { Package } from "../../shared/package"
 import { t } from "../../i18n"
-import { sanitizeCommandList, type CommandListConfigKey } from "../auto-approval/commandScope"
+import {
+	commandListConfiguration,
+	rollbackFailedCommandListWrite,
+	sanitizeCommandList,
+	type CommandListConfigKey,
+} from "../auto-approval/commandScope"
 
 export type ImportOptions = {
 	providerSettingsManager: ProviderSettingsManager
@@ -137,16 +141,25 @@ function sanitizeGlobalSettings(rawGlobalSettings: unknown): {
 }
 
 /**
- * Imports configuration from a specific file path
+ * Imports configuration from a specific file path.
  * Shares base functionality for import settings for both the manual
  * and automatic settings importing.
+ *
+ * Holds the command-list lock for the whole import. Every caller resolves its
+ * file path first — the settings dialog runs in `importSettings`, the auto-import
+ * path checks its configured file — so the lock is never held across a dialog.
  *
  * Uses lenient parsing to handle invalid/removed providers gracefully:
  * - Invalid apiProvider values are removed (profile is kept but needs reconfiguration)
  * - Completely invalid profiles are skipped
  * - Warnings are returned for any issues encountered
  */
-export async function importSettingsFromPath(
+export function importSettingsFromPath(filePath: string, options: ImportOptions) {
+	return withCommandListLock(() => applySettingsImport(filePath, options))
+}
+
+/** The import body. It runs inside {@link withCommandListLock}. */
+async function applySettingsImport(
 	filePath: string,
 	{ providerSettingsManager, contextProxy, customModesManager }: ImportOptions,
 ) {
@@ -161,9 +174,10 @@ export async function importSettingsFromPath(
 	})
 
 	// A failed import leaves both stores as they were. The settings file is only
-	// written after a successful import, so it needs no restore; extension state
-	// is written below, and this holds the copy the failure path puts back.
-	let priorCommandLists: Pick<GlobalSettings, "allowedCommands" | "deniedCommands"> | undefined
+	// written after a successful import, so it needs no restore; the two command-list
+	// stores are written below, and these hold the copies the failure path puts back.
+	let priorStateCopy: Pick<GlobalSettings, "allowedCommands" | "deniedCommands"> | undefined
+	let importedCommandLists: ImportedCommandListWrite[] = []
 
 	try {
 		const previousProviderProfiles = await providerSettingsManager.export()
@@ -248,12 +262,19 @@ export async function importSettingsFromPath(
 		await providerSettingsManager.import(providerProfiles)
 
 		// Read through the same proxy the write below uses, because extension state
-		// is the store this function writes. Captured before the write so a partial
-		// `setValues` is restored too, not only a failure that follows it.
-		priorCommandLists = {
+		// is the store this function writes. Captured before either write so a
+		// partial `setValues` is restored too, not only a failure that follows it.
+		priorStateCopy = {
 			allowedCommands: contextProxy.getValue("allowedCommands"),
 			deniedCommands: contextProxy.getValue("deniedCommands"),
 		}
+
+		// The configuration half comes first, matching the save's order. With one
+		// order, the two writers cannot interleave into stores that disagree, and a
+		// failure below can undo this half against a fresh read. The helper appends
+		// to this array as each key lands, so the catch below sees a partial write.
+		importedCommandLists = []
+		await writeImportedCommandLists(sanitizedGlobalSettings, importedCommandLists)
 
 		await contextProxy.setValues(sanitizedGlobalSettings)
 
@@ -287,14 +308,14 @@ export async function importSettingsFromPath(
 			error = e.message
 		}
 
-		if (priorCommandLists) {
+		if (priorStateCopy) {
 			const unrestoredKeys: string[] = []
 
 			for (const key of ["allowedCommands", "deniedCommands"] as const) {
 				// A restore that rejects is reported in the error text rather than
 				// thrown, so the caller always learns the import failed.
 				try {
-					await contextProxy.setValue(key, priorCommandLists[key])
+					await contextProxy.setValue(key, priorStateCopy[key])
 				} catch {
 					unrestoredKeys.push(key)
 				}
@@ -303,6 +324,12 @@ export async function importSettingsFromPath(
 			if (unrestoredKeys.length > 0) {
 				error = `${error}\nThe prior ${unrestoredKeys.join(", ")} value(s) could not be restored in extension state.`
 			}
+		}
+
+		// The configuration half is undone by delta, so an entry another writer added
+		// while the import ran survives. Only the keys this import wrote are named.
+		if (importedCommandLists.length > 0) {
+			error = `${error}${await rollBackImportedCommandLists(importedCommandLists, error)}`
 		}
 
 		return { success: false, error }
@@ -398,338 +425,149 @@ export const exportSettings = async ({ providerSettingsManager, contextProxy }: 
 	}
 }
 
-/** The open span. `openers` counts the imports still inside the window, so it settles at zero. */
-type CommandListSpan = {
-	promise: Promise<void>
-	settle: () => void
-	openers: number
-}
-
 /**
- * The command-list span of the imports that have not settled yet.
+ * Serialises the command-list writes of a save and an import.
  *
- * An import writes the lists to extension state and then mirrors them into the
- * user settings file. A save that runs between those two points reads the
- * imported state against the old file, so the save path awaits `promise` before
- * it takes its snapshot. `openers` counts the imports still inside that window:
- * the span covers all of them and settles when the last one releases.
+ * A save writes the configuration global layer and then the extension state
+ * copy; an import writes the same two in the same order. With one order, the
+ * only interleaving that could still diverge the stores is one writer landing
+ * its second half after the other writer landed both, so mutual exclusion over
+ * the whole pair closes it.
  *
- * The two spans are mutually exclusive, because each side opens its span only when
- * the other side's span is absent, and it repeats that check with no suspension
- * before the open (`beginOrderedCommandListSave`, `beginOrderedCommandListImport`).
- * A save holds its span from its first configuration read to its state write, so an
- * import that starts inside that window writes neither half until the save has
- * landed both. Without the second span, a save that had already passed the wait
- * could write its pre-import list over an import that finished in between, and the
- * two stores would end up agreeing with neither order.
+ * The lock is not re-entrant. A writer that already holds it must not call this
+ * function again, and an import acquires it inside `importSettingsFromPath`,
+ * which every caller reaches only after its file path is resolved. That is what
+ * keeps the lock off the file dialog: the dialog runs before this function is
+ * entered, so a save never waits on a human's choice.
+ *
+ * @param write - The pair to run. It may throw; the lock is released either way.
+ * @returns Whatever `write` returned.
  */
-let inFlightCommandListImport: CommandListSpan | undefined
-
-/** Opens a span with one owner and makes it the span a save awaits. */
-function openCommandListSpan(): CommandListSpan {
-	let settle!: () => void
-	const promise = new Promise<void>((resolve) => {
-		settle = resolve
+export async function withCommandListLock<T>(write: () => Promise<T>): Promise<T> {
+	const previous = commandListLockTail
+	let release!: () => void
+	// The tail the next caller waits on. It resolves when this caller's write
+	// settles, so waiting callers queue instead of all entering at once.
+	commandListLockTail = new Promise<void>((resolve) => {
+		release = resolve
 	})
-	const span: CommandListSpan = { promise, settle, openers: 1 }
-	inFlightCommandListImport = span
-	return span
-}
 
-/** Builds the release handle one opener holds, so no release can count for another. */
-function releaseOnce(span: CommandListSpan): () => void {
-	let released = false
-
-	return () => {
-		if (released) {
-			return
-		}
-
-		released = true
-		span.openers -= 1
-
-		if (span.openers > 0) {
-			return
-		}
-
-		// Cleared before settling, so a save that starts after the last release sees
-		// no span in flight rather than waiting for one that already ended.
-		inFlightCommandListImport = undefined
-		span.settle()
+	await previous
+	try {
+		return await write()
+	} finally {
+		release()
 	}
 }
 
-/**
- * Opens the command-list span of an import.
- *
- * @returns A release function that settles the span once every opener has called
- * it. Calling it more than once is safe. An import that opens while another is
- * in flight joins the same span and counts as an owner, so the span settles when
- * the last owner releases and a save never waits on a span whose release was
- * discarded.
- */
-export function beginCommandListImport(): () => void {
-	const joined = inFlightCommandListImport
-
-	if (joined === undefined) {
-		return releaseOnce(openCommandListSpan())
-	}
-
-	joined.openers += 1
-	return releaseOnce(joined)
-}
+/** The last queued caller's completion, or a settled promise when the lock is free. */
+let commandListLockTail: Promise<void> = Promise.resolve()
 
 /**
- * Opens the command-list span of an import after the save it would otherwise
- * overtake has settled.
- *
- * An import writes the state copy and then the configuration, and a save writes
- * them in the opposite order, so an import must not write while a save sits
- * between its configuration write and its state write. The absence of a save span
- * is re-checked with no suspension before the open, so an import that starts
- * during a save's span cannot open its own span between the check and the open.
- * An enclosing import that already holds the span joins it as a second owner.
- *
- * @returns The release handle for the span this import opened or joined.
+ * The keys an import wrote to the configuration, with the layer each held
+ * before the write, so a failed state half can undo them.
  */
-export async function beginOrderedCommandListImport(): Promise<() => void> {
-	// The check below is repeated with no suspension before the open, because a
-	// save can open its span during the wait.
-	for (;;) {
-		await awaitCommandListSaveSettled()
-
-		if (inFlightCommandListSave === undefined) {
-			return beginCommandListImport()
-		}
-	}
-}
-
-/**
- * Waits for an import's command-list span to settle.
- *
- * Resolves immediately when no import is in flight. The wait is bounded by the
- * import itself: the mirror retries once and then reports, and every caller
- * releases in a `finally`, so a throwing import cannot leave a save waiting.
- */
-export async function awaitCommandListImportSettled(): Promise<void> {
-	await inFlightCommandListImport?.promise
-}
-
-/**
- * The command-list span of the saves that have not settled yet.
- *
- * A save writes the configuration and then the extension-state copy, and an
- * import writes the state copy and then the configuration. Either order leaves
- * the stores inconsistent if the two interleave, so a save holds this span from
- * its first configuration read to its state write, and an import awaits it
- * before writing either half. `openers` counts the saves inside that window, so
- * overlapping saves settle together rather than at the first release.
- */
-let inFlightCommandListSave: CommandListSpan | undefined
-
-/** Opens a save span with one owner and makes it the span an import awaits. */
-function openCommandListSaveSpan(): CommandListSpan {
-	let settle!: () => void
-	const promise = new Promise<void>((resolve) => {
-		settle = resolve
-	})
-	const span: CommandListSpan = { promise, settle, openers: 1 }
-	inFlightCommandListSave = span
-	return span
-}
-
-/**
- * Opens the command-list span of a save.
- *
- * @returns A release function that settles the span once every owner has called
- * it. Calling it more than once is safe. A save that opens while another is in
- * flight joins the same span and counts as an owner, so the span settles when
- * the last one releases.
- */
-export function beginCommandListSave(): () => void {
-	const joined = inFlightCommandListSave
-
-	if (joined === undefined) {
-		return releaseSaveOnce(openCommandListSaveSpan())
-	}
-
-	joined.openers += 1
-	return releaseSaveOnce(joined)
-}
-
-/**
- * Opens the command-list span of a save after the import it would otherwise
- * overtake has settled.
- *
- * A save writes the configuration and then the state copy, so it must not write
- * while an import sits between its state write and its mirror. It must also not
- * hold its own span while it waits: the import's mirror waits for this span from
- * inside the import span, so a save that held its span across the wait could be
- * waited on by the very import it is waiting for. The absence of an import span is
- * re-checked with no suspension before the open, so a save never opens its span
- * while an import span is open.
- *
- * @returns The release handle for the span this save opened or joined.
- */
-export async function beginOrderedCommandListSave(): Promise<() => void> {
-	// The check below is repeated with no suspension before the open, because an
-	// import can open its span during the wait.
-	for (;;) {
-		await awaitCommandListImportSettled()
-
-		if (inFlightCommandListImport === undefined) {
-			return beginCommandListSave()
-		}
-	}
-}
-
-/** The save counterpart of `releaseOnce`, over the save span. */
-function releaseSaveOnce(span: CommandListSpan): () => void {
-	let released = false
-
-	return () => {
-		if (released) {
-			return
-		}
-
-		released = true
-		span.openers -= 1
-
-		if (span.openers > 0) {
-			return
-		}
-
-		// Cleared before settling, so an import that starts after the last release
-		// sees no save in flight rather than waiting for one that already ended.
-		inFlightCommandListSave = undefined
-		span.settle()
-	}
-}
-
-/**
- * Waits for a save's command-list span to settle.
- *
- * Resolves immediately when no save is in flight. The wait is bounded by the
- * save itself: it releases in a `finally` that covers both of its writes, so a
- * throwing save cannot leave an import waiting.
- */
-export async function awaitCommandListSaveSettled(): Promise<void> {
-	await inFlightCommandListSave?.promise
-}
-
-/**
- * The command-list entries an import carried that its settings-file mirror could
- * not write, per key.
- *
- * An import writes the lists to extension state and then mirrors them into the
- * user settings file. A save reads the configuration, so an entry the mirror
- * never wrote has no layer there and the save drops it as a removal. These
- * entries stay a known global origin until a mirror for their key succeeds, or
- * until they reach the configuration's global layer because the user set them
- * there. The store lives for the process: a reload before the next save loses
- * it, and that save falls back to reporting the entry as an addition.
- */
-const pendingCommandListMirrorEntries = new Map<CommandListConfigKey, Set<string>>()
-
-/**
- * The entries an import could not mirror into the user settings file yet.
- *
- * @returns One list per key. A key with nothing pending gives `[]`, so a caller
- * never branches on `undefined`.
- */
-export function pendingCommandListMirrors(): Record<CommandListConfigKey, string[]> {
-	return {
-		allowedCommands: sanitizeCommandList([...(pendingCommandListMirrorEntries.get("allowedCommands") ?? [])]),
-		deniedCommands: sanitizeCommandList([...(pendingCommandListMirrorEntries.get("deniedCommands") ?? [])]),
-	}
-}
-
-/**
- * Writes one imported command list into the user settings file, retrying a
- * failed write once.
- *
- * @returns `true` when a write succeeded, `false` when both attempts failed.
- */
-async function mirrorCommandList(key: "allowedCommands" | "deniedCommands", imported: string[]): Promise<boolean> {
-	// Two attempts: a transient failure retries, a persistent one is reported by
-	// the caller.
-	for (let attempt = 0; attempt < 2; attempt++) {
-		try {
-			await vscode.workspace
-				.getConfiguration(Package.name)
-				.update(key, imported, vscode.ConfigurationTarget.Global)
-			return true
-		} catch (error) {
-			console.warn(`Settings import: could not mirror ${key} into the global configuration:`, error)
-		}
-	}
-
-	return false
+interface ImportedCommandListWrite {
+	key: CommandListConfigKey
+	imported: string[]
+	priorLayer: string[] | undefined
 }
 
 /**
  * Writes the command lists an import carried into the user settings file.
  *
- * An import stores the lists only in extension state. A later save reads the
- * user settings file and treats an entry that no configuration layer holds as
- * removed there. That save then drops the entry. This write gives the imported
- * entries a layer, so the save keeps them.
+ * The configuration global layer is the only persisted home for these lists,
+ * and its absence is what a later save reads as the user having deleted the key.
+ * An import that skipped this write would leave its entries in the state copy
+ * alone, and the next save would drop them as removals. So this is the import
+ * pair's first half, not an optional mirror.
  *
- * A key the import did not carry is skipped, so the state copy never becomes
- * the source. A failed write is retried once and then reported to the user
- * with the manual route; the import itself still succeeds. The entries a failed
- * write leaves behind stay a known global origin for the next save, which is
- * why that save keeps them instead of reading them as removals.
+ * A key the import file did not carry is skipped, so the state copy never
+ * becomes the source.
  *
- * @param globalSettings - The global settings an import produced, or `undefined`.
+ * The caller owns `written`, because a rejection between two keys must reach its
+ * rollback: each append follows the write it records, so the caller holds exactly
+ * the keys that landed rather than nothing at all.
+ *
+ * @param globalSettings - The sanitized settings the import file carried.
+ * @param written - The caller's accumulator. A key is appended after its write resolves.
  */
-export async function mirrorImportedCommandLists(globalSettings: GlobalSettings | undefined): Promise<void> {
-	// A save writes the configuration and then the state copy, and this write is
-	// the import's half of the same pair. Waiting for a save in flight keeps the
-	// imported list from landing on top of a save that read the pre-import state.
+async function writeImportedCommandLists(
+	globalSettings: GlobalSettings | undefined,
+	written: ImportedCommandListWrite[],
+): Promise<void> {
+	const config = commandListConfiguration()
 
-	// The span covers the writes below, so a save cannot read the imported state
-	// against a settings file this function has not finished writing. An enclosing
-	// import that already opened a span joins it as a second owner, so neither
-	// release can settle the span while the other is still writing.
-	const releaseCommandListImport = await beginOrderedCommandListImport()
-
-	try {
-		const failedKeys: CommandListConfigKey[] = []
-
-		for (const key of ["allowedCommands", "deniedCommands"] as const) {
-			const imported = globalSettings?.[key]
-			if (!Array.isArray(imported)) {
-				continue
-			}
-
-			if (await mirrorCommandList(key, imported)) {
-				// The configuration's global layer now holds these entries, so a save
-				// reads them from a layer and the mark would only duplicate it.
-				pendingCommandListMirrorEntries.delete(key)
-			} else {
-				failedKeys.push(key)
-				// The replacement is whole, because the mark describes the list this
-				// import carried, not an accumulation across imports.
-				pendingCommandListMirrorEntries.set(key, new Set(sanitizeCommandList(imported)))
-			}
+	for (const key of ["allowedCommands", "deniedCommands"] as const) {
+		const imported = globalSettings?.[key]
+		if (!Array.isArray(imported)) {
+			continue
 		}
 
-		if (failedKeys.length > 0) {
-			// Fire-and-forget: this promise settles only when the user dismisses the
-			// warning, and the caller's state post must not wait for a human answer.
-			void vscode.window.showWarningMessage(
-				`Settings import: the command list(s) ${failedKeys.join(", ")} could not be written to VS Code user settings. ` +
-					`Set them in user settings, or import the file again. Until they are stored there, a later save can remove the imported entries.`,
-			)
+		let priorLayer: string[] | undefined
+		try {
+			priorLayer = config.inspect<string[]>(key)?.globalValue
+		} catch {
+			// No snapshot is no evidence about the prior layer, so it is passed on as
+			// unknown. A known baseline lets the rollback put back the entries this
+			// import replaced. An unknown one leaves it only the fresh read, and a
+			// fresh read equal to this import's own write is then restored to
+			// absence: the key is cleared, because an empty layer left behind would
+			// read as the user's explicit empty override.
+			priorLayer = undefined
 		}
-	} finally {
-		releaseCommandListImport()
+
+		await config.update(key, sanitizeCommandList(imported), vscode.ConfigurationTarget.Global)
+		// Appended after the write resolves, so the rollback's baseline and its
+		// `globalWriteApplied: true` describe a write that landed.
+		written.push({ key, imported: sanitizeCommandList(imported), priorLayer })
 	}
 }
 
 /**
+ * Undoes the configuration half of an import whose state half failed.
+ *
+ * The undo is the save path's own delta rollback, so an entry another writer
+ * added while the import ran survives. The state copy is restored separately by
+ * the caller, from the values it captured before the write.
+ *
+ * @param written - The keys the import's first half wrote.
+ * @param failure - The failure text of the state write that threw.
+ * @returns A sentence to append to the error when an undo could not land.
+ */
+async function rollBackImportedCommandLists(written: ImportedCommandListWrite[], failure: string): Promise<string> {
+	const config = commandListConfiguration()
+	const unrestored: string[] = []
+
+	for (const { key, imported, priorLayer } of written) {
+		const outcome = await rollbackFailedCommandListWrite({
+			key,
+			failure,
+			globalWrite: imported,
+			configGlobalAtSaveStart: priorLayer ?? [],
+			globalLayerAtSaveStart: priorLayer,
+			globalWriteApplied: true,
+			readGlobalLayer: () => config.inspect<string[]>(key)?.globalValue,
+			writeGlobalLayer: (value) => config.update(key, value, vscode.ConfigurationTarget.Global),
+		})
+		if (outcome.status === "re-read-failed" || outcome.status === "restore-failed") {
+			unrestored.push(key)
+		}
+	}
+
+	return unrestored.length > 0
+		? `\nThe prior ${unrestored.join(", ")} value(s) could not be restored in VS Code user settings.`
+		: ""
+}
+
+/**
  * Import settings with complete UI feedback and provider state updates
+ *
+ * The file path is resolved before `importSettingsFromPath`, which takes the
+ * command-list lock. A save dispatched while the dialog is open therefore
+ * completes instead of waiting for the user's answer. The notifications below
+ * stay outside the lock as well: their promises settle only on dismissal.
+ *
  * @param options - Import options with provider instance
  * @param filePath - Optional file path to import from. If not provided, a file dialog will be shown.
  * @returns Promise that resolves when import is complete
@@ -738,41 +576,23 @@ export const importSettingsWithFeedback = async (
 	{ providerSettingsManager, contextProxy, customModesManager, provider }: ImportWithProviderOptions,
 	filePath?: string,
 ) => {
+	const options = { providerSettingsManager, contextProxy, customModesManager }
 	let result
 
-	// The span starts before the import, because the command-list state write
-	// happens inside it, and the mirror joins the same span. The notifications
-	// below stay outside it: their promises settle only on dismissal. A save in
-	// flight settles first, so neither half of this import lands between a save's
-	// configuration write and its state write.
-	const releaseCommandListImport = await beginOrderedCommandListImport()
-
-	try {
-		if (filePath) {
-			// Validate file path and check if file exists
-			try {
-				// Check if file exists and is readable
-				await fs.access(filePath, fs.constants.F_OK | fs.constants.R_OK)
-				result = await importSettingsFromPath(filePath, {
-					providerSettingsManager,
-					contextProxy,
-					customModesManager,
-				})
-			} catch (error) {
-				result = {
-					success: false,
-					error: `Cannot access file at path "${filePath}": ${error instanceof Error ? error.message : "Unknown error"}`,
-				}
+	if (filePath) {
+		// Validate file path and check if file exists
+		try {
+			// Check if file exists and is readable
+			await fs.access(filePath, fs.constants.F_OK | fs.constants.R_OK)
+			result = await importSettingsFromPath(filePath, options)
+		} catch (error) {
+			result = {
+				success: false,
+				error: `Cannot access file at path "${filePath}": ${error instanceof Error ? error.message : "Unknown error"}`,
 			}
-		} else {
-			result = await importSettings({ providerSettingsManager, contextProxy, customModesManager })
 		}
-
-		if (result.success) {
-			await mirrorImportedCommandLists(result.globalSettings)
-		}
-	} finally {
-		releaseCommandListImport()
+	} else {
+		result = await importSettings(options)
 	}
 
 	if (result.success) {

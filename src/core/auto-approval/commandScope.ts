@@ -69,9 +69,9 @@ export function commandListConfiguration(folderResource?: vscode.Uri): vscode.Wo
  * enforcement reads the global layer only, and the folder layer contributes
  * nothing to the decision.
  *
- * @param cwd - The task's working directory. Empty, absent, unmatched, or
- * bound by an unresolvable root gives `undefined` and keeps the first-folder
- * configuration.
+ * @param cwd - The task's working directory. Absent or empty keeps the
+ * first-folder configuration. A nonempty cwd that names no folder drops the
+ * folder layer, so enforcement reads the global layers alone.
  * @returns The containing folder's registry URI. It stays uncanonicalized,
  * because folder-scoped configuration resolves against the registry.
  */
@@ -278,36 +278,123 @@ export interface CommandListWriteScopes {
  * Splits the dialog's merged list back into the two layers that composed it,
  * so a save cannot flatten workspace entries into global settings.
  *
- * - A kept entry stays in every layer that held it. Dropping it from the global
- *   write would delete a global entry that the folder mirrors.
- * - A removed entry leaves every layer that held it, so a dialog delete works
- *   for workspace entries.
- * - A new entry lands in the global layer, as dialog edits did before.
+ * The caller hands already-filtered layers: {@link displayedCommandListScopes}
+ * applied the deletions, so neither argument loses an entry here. What is left
+ * is where a new entry lands: an entry the submission carries that no layer held
+ * at save start is new, and it goes to the global layer, as dialog edits did
+ * before.
  *
  * @param incoming - The full merged list sent by the webview on save.
- * @param workspaceLayer - The current workspace-scope configuration value.
- * @param globalLayer - The list currently persisted in extension global state.
+ * @param workspaceLayer - The workspace write's entries, already filtered.
+ * @param globalLayer - The global write's entries, already filtered.
+ * @param known - Every entry any layer held at save start.
  * @returns The per-layer values to write back.
  */
 export function splitCommandListScopes(
 	incoming: string[],
 	workspaceLayer: string[],
 	globalLayer: string[],
+	known: string[],
 ): CommandListWriteScopes {
 	const kept = new Set(sanitizeCommandList(incoming))
-	const workspace = sanitizeCommandList(workspaceLayer)
-	const global = sanitizeCommandList(globalLayer)
-	const known = new Set([...workspace, ...global])
+	const knownEntries = new Set(sanitizeCommandList(known))
 
 	// Deduplicated so re-writing a layer cannot introduce duplicates.
-	const workspaceWrite = [...new Set(workspace.filter((command) => kept.has(command)))]
-	const globalWrite = [
-		...new Set(global.filter((command) => kept.has(command))),
-		// Preserve the dialog's ordering for entries the user added.
-		...[...kept].filter((command) => !known.has(command)),
-	]
+	return {
+		workspaceWrite: [...new Set(sanitizeCommandList(workspaceLayer))],
+		globalWrite: [
+			...new Set(sanitizeCommandList(globalLayer)),
+			// Preserve the dialog's ordering for entries the user added.
+			...[...kept].filter((command) => !knownEntries.has(command)),
+		],
+	}
+}
 
-	return { globalWrite, workspaceWrite }
+export interface DisplayedCommandListScopes {
+	/** Baseline entries the dialog displayed for the global layer. */
+	displayedGlobal: string[]
+	/** Baseline entries the dialog displayed for the workspace layer. */
+	displayedWorkspace: string[]
+	/** The global write's entries: the layer as it stands, less this save's deletions. */
+	writableGlobal: string[]
+	/** The workspace write's entries: the layer as it stands, less this save's deletions. */
+	writableWorkspace: string[]
+}
+
+/**
+ * Decides which entries a save deletes, from what the dialog displayed.
+ *
+ * A save deletes an entry from a layer only when the dialog displayed that
+ * entry for that layer and the submission omits it. An entry the dialog never
+ * showed is carried into that layer's write unchanged: the save has no evidence
+ * about it, and it may be an edit another writer made while the dialog was open.
+ * Deleting it would lose that edit.
+ *
+ * The displayed set is the baseline itself, with no store confirming it. On a
+ * default install no configuration layer exists, so a seeded or file-added entry
+ * is held by the state copy alone, and requiring a store would disqualify an
+ * entry the user really did see. Membership is deliberately not a term: it
+ * answers "which store holds this?", never "did the dialog show it?".
+ *
+ * A displayed entry the configuration does not hold is written back only when the
+ * shipped default names it. Otherwise the state copy is a key the user deleted,
+ * and writing it back is the leak this rule exists to remove.
+ *
+ * A sender that omits the baseline has no displayed list, so every entry its
+ * layers hold counts as displayed and an omission is a deletion. That is the
+ * rule every save applied before the baseline existed, and keeping it here is
+ * what makes such a sender's deletions still land. The settings dialog always
+ * sends a baseline, so this branch is compatibility for a sender that does not.
+ *
+ * @param input.baseline - The merged list the dialog displayed, or `undefined`
+ * when the sender sent none.
+ * @param input.incoming - The submitted list.
+ * @param input.stateCopy - The extension state copy, which display reads as the
+ * global layer.
+ * @param input.configGlobal - The configuration's global layer at save start,
+ * together with any activation-seeded copy the caller counts as global state.
+ * @param input.workspaceNow - The workspace layer as it stands at save start.
+ * @param input.gateAtDisplay - The gate as the dialog showed it. `false` means
+ * the workspace layer was not displayed.
+ * @param input.seededEntries - The entries the shipped default vouches for, from
+ * the caller's seeded global copy. A value comparison against the default, never
+ * a store-membership test.
+ * @returns The two displayed sets and the two write lists.
+ */
+export function displayedCommandListScopes(input: {
+	baseline: string[] | undefined
+	incoming: string[]
+	stateCopy: string[]
+	configGlobal: string[]
+	workspaceNow: string[]
+	gateAtDisplay: boolean | undefined
+	seededEntries: string[]
+}): DisplayedCommandListScopes {
+	const submitted = new Set(sanitizeCommandList(input.incoming))
+	const workspace = sanitizeCommandList(input.workspaceNow)
+	const stateCopy = sanitizeCommandList(input.stateCopy)
+	const config = sanitizeCommandList(input.configGlobal)
+	const seededSet = new Set(sanitizeCommandList(input.seededEntries))
+	// A baseline of another runtime type cannot answer the display-time question, so
+	// it is read as absent. The sender then gets the compatibility rule below.
+	const hasBaseline = Array.isArray(input.baseline)
+	const baseline = hasBaseline ? sanitizeCommandList(input.baseline) : []
+	const heldGlobal = [...new Set([...config, ...stateCopy])]
+
+	const displayedWorkspace = hasBaseline ? (input.gateAtDisplay === false ? [] : baseline) : workspace
+	const displayedWorkspaceSet = new Set(displayedWorkspace)
+	const displayedGlobalSet = hasBaseline ? new Set(baseline) : new Set(heldGlobal)
+	const configSet = new Set(config)
+
+	// Only a displayed entry can be deleted by omission. Everything else is
+	// carried into the write, which is what makes an unshown file edit survive.
+	const writableWorkspace = workspace.filter((entry) => !displayedWorkspaceSet.has(entry) || submitted.has(entry))
+	const writableGlobal = heldGlobal.filter(
+		(entry) =>
+			!displayedGlobalSet.has(entry) || (submitted.has(entry) && (configSet.has(entry) || seededSet.has(entry))),
+	)
+
+	return { displayedGlobal: [...displayedGlobalSet], displayedWorkspace, writableGlobal, writableWorkspace }
 }
 
 /**
@@ -355,19 +442,18 @@ export function resolveWorkspaceWriteTarget(
 export interface CommandListBaselineClassification {
 	/** Entries a layer held at save start that the baseline and the submission both omit. */
 	externallyAdded: string[]
-	/** Entries the split treats as known state, so a file deletion still applies. */
-	splitSourceEntries: string[]
-	/** Hidden workspace entries the split must not read as new promotions. */
-	promotionHiddenEntries: string[]
 }
 
 /**
- * Classifies the submitted list against the baseline the dialog displayed.
+ * Reports the entries a layer gained while the settings dialog was open.
  *
- * The three results feed one split. `externallyAdded` holds entries that a
- * layer gained while the dialog was open. `splitSourceEntries` holds the
- * entries the split may keep. `promotionHiddenEntries` holds hidden entries
- * that must not become a promotion into the global layer.
+ * An entry a layer holds, that the baseline the dialog rendered omits, and that
+ * the submission also omits was added by another writer after display. The save
+ * writes it back and warns the user about it.
+ *
+ * A workspace entry counts only when the gate was on at display. With the gate
+ * off the dialog showed no workspace entry at all, so every one of them is
+ * absent from the baseline, and reporting them would warn on every save.
  *
  * @param input.baseline - The lists the dialog displayed for this key, or
  * `undefined` when the sender shows no lists.
@@ -376,99 +462,37 @@ export interface CommandListBaselineClassification {
  * save-start snapshot.
  * @param input.configGlobalAtSaveStart - The configuration's global layer at
  * save start.
- * @param input.globalLayerAtSaveStart - The same layer, kept as absent when the
- * key had no global value.
- * @param input.stateCopyIsShippedDefault - Whether the state copy for this key
- * equals the key's shipped default. An absent global layer means a seeded copy
- * only when this holds, so a key the user deleted is not read as seeded.
- * @param input.pendingGlobalEntries - Entries an import wrote to the state copy
- * whose settings-file mirror has not succeeded. No configuration layer holds
- * them, and they are known global state all the same.
- * @param input.hiddenWorkspaceEntries - Workspace entries the dialog did not
- * display.
  * @param input.gateAtDisplay - The gate as the dialog showed it, if it sent it.
- * A sender that sent no value writes its hidden set unclassified.
- * @returns The externally added entries, the split source, and the promotion
- * hidden entries.
+ * @returns The externally added entries.
  */
 export function classifyCommandListBaseline(input: {
 	baseline: string[] | undefined
 	incoming: string[]
 	currentScopes: CommandListScopes
 	configGlobalAtSaveStart: string[]
-	globalLayerAtSaveStart: string[] | undefined
-	stateCopyIsShippedDefault: boolean
-	pendingGlobalEntries: string[]
-	hiddenWorkspaceEntries: string[]
 	gateAtDisplay: boolean | undefined
 }): CommandListBaselineClassification {
-	const {
-		baseline,
-		incoming,
-		currentScopes,
-		configGlobalAtSaveStart,
-		globalLayerAtSaveStart,
-		stateCopyIsShippedDefault,
-		pendingGlobalEntries,
-		hiddenWorkspaceEntries,
-		gateAtDisplay,
-	} = input
+	const { baseline, incoming, currentScopes, configGlobalAtSaveStart, gateAtDisplay } = input
 
-	// A file entry the dialog never showed looks like a user deletion: in the file,
-	// absent from the submitted list. The baseline separates the two, so entries
-	// outside it are re-admitted before the split, while deleting a baseline entry
-	// still applies. Hidden entries are excluded because the caller's workspace
-	// re-add preserves them, so a warning would fire on every save. That
-	// exclusion covers only entries the hidden workspace layer held. The
-	// configuration's global layer is displayed, and excluding it would delete
-	// the user's file addition.
-	// A sender with no baseline writes its list unclassified. The union spans every
-	// layer that can hold an entry at save start, because the state copy lags.
-	const externallyAdded = Array.isArray(baseline)
-		? [...new Set([...currentScopes.workspace, ...currentScopes.global, ...configGlobalAtSaveStart])].filter(
-				(entry) =>
-					!baseline.includes(entry) &&
-					!incoming.includes(entry) &&
-					(!hiddenWorkspaceEntries.includes(entry) || configGlobalAtSaveStart.includes(entry)),
-			)
-		: []
-	// A file-deleted entry is still in the submitted list. With no layer holding
-	// it, the split would treat it as brand-new and promote a project entry into
-	// the global layer. The baseline separates that case from a user addition.
-	// Submitting a displayed entry signals retention. A retained entry that no
-	// configuration layer holds was removed in the file. The file then wins over
-	// the stale dialog buffer.
-	// An absent global layer means either that the activation seed wrote the state
-	// copy or that the user deleted the key. Only the state copy that still equals
-	// the shipped default is the seed's, so only that copy counts as known global
-	// state. Trusting every absent-layer copy would write a deleted key's entries
-	// back, and the user would see no warning.
-	const seededStateEntries =
-		globalLayerAtSaveStart === undefined && stateCopyIsShippedDefault ? currentScopes.global : []
-	// A pending entry is a third source of known global state: an import wrote it
-	// to the state copy, and its mirror has not reached the settings file. Without
-	// it, the first save after a failed mirror reads the entry as a file deletion.
-	const knownStateEntries = [...seededStateEntries, ...pendingGlobalEntries]
-	const splitSourceEntries = Array.isArray(baseline)
-		? [...incoming, ...externallyAdded].filter(
-				(entry) =>
-					!baseline.includes(entry) ||
-					currentScopes.workspace.includes(entry) ||
-					configGlobalAtSaveStart.includes(entry) ||
-					knownStateEntries.includes(entry),
-			)
-		: [...incoming, ...externallyAdded]
-	// A hidden entry the baseline shows was displayed, so keeping it stays a
-	// workspace decision. It must not become a promotion into the global layer,
-	// whether or not the gate moved since the dialog read it. An entry absent
-	// from the baseline was never displayed and may still be promoted. A sender
-	// with no baseline writes its hidden set unclassified.
-	const promotionHiddenEntries =
-		gateAtDisplay === undefined
-			? hiddenWorkspaceEntries
-			: hiddenWorkspaceEntries.filter((entry) => !Array.isArray(baseline) || !baseline.includes(entry))
+	if (!Array.isArray(baseline)) {
+		return { externallyAdded: [] }
+	}
 
-	return { externallyAdded, splitSourceEntries, promotionHiddenEntries }
+	// The union spans every layer that can hold an entry at save start, because
+	// the state copy lags the configuration.
+	const heldAtSaveStart = [
+		...new Set([...currentScopes.workspace, ...currentScopes.global, ...configGlobalAtSaveStart]),
+	]
+	const externallyAdded = heldAtSaveStart.filter(
+		(entry) =>
+			!baseline.includes(entry) &&
+			!incoming.includes(entry) &&
+			// With the gate off no workspace entry was displayed, so only a global
+			// entry can be a genuine addition.
+			(gateAtDisplay !== false || configGlobalAtSaveStart.includes(entry)),
+	)
+
+	return { externallyAdded }
 }
 
 export type CommandListRollbackOutcome =
@@ -621,13 +645,6 @@ export interface EffectiveCommandLists {
 	keptWorkspaceAllow: string[]
 	/** Deny-side counterpart of {@link keptWorkspaceAllow}. */
 	keptWorkspaceDeny: string[]
-	/**
-	 * Workspace allow entries that the gate or a global shadow hides. A dialog
-	 * save must not delete them by omission.
-	 */
-	hiddenWorkspaceAllow: string[]
-	/** Deny-side counterpart of {@link hiddenWorkspaceAllow}. */
-	hiddenWorkspaceDeny: string[]
 }
 
 /**
@@ -648,8 +665,7 @@ export interface EffectiveCommandLists {
  * @param allowScopes - Raw `allowedCommands` layers from readCommandListScopes.
  * @param denyScopes - Raw `deniedCommands` layers from readCommandListScopes.
  * @param enabled - The value of the `workspaceCommandListsEnabled` gate.
- * @returns The effective allow/deny lists, the per-layer split behind them, and
- * the workspace entries hidden from each.
+ * @returns The effective allow/deny lists and the per-layer split behind them.
  */
 export function resolveEffectiveCommandLists(
 	allowScopes: CommandListScopes,
@@ -670,16 +686,7 @@ export function resolveEffectiveCommandLists(
 	const allowed = [...new Set([...globalAllow, ...keptWorkspaceAllow])]
 	const denied = [...new Set([...globalDeny, ...keptWorkspaceDeny])]
 
-	return {
-		allowed,
-		denied,
-		globalAllow,
-		globalDeny,
-		keptWorkspaceAllow,
-		keptWorkspaceDeny,
-		hiddenWorkspaceAllow: allowScopes.workspace.filter((entry) => !allowed.includes(entry)),
-		hiddenWorkspaceDeny: denyScopes.workspace.filter((entry) => !denied.includes(entry)),
-	}
+	return { allowed, denied, globalAllow, globalDeny, keptWorkspaceAllow, keptWorkspaceDeny }
 }
 
 /**

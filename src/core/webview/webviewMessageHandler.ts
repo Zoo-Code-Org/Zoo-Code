@@ -69,13 +69,12 @@ import {
 	type WorkspaceCommandListLayer,
 	classifyCommandListBaseline,
 	commandListConfiguration,
+	displayedCommandListScopes,
 	readCommandListScopes,
-	resolveEffectiveCommandLists,
 	resolveWorkspaceWriteTarget,
 	rollbackFailedCommandListWrite,
 	sanitizeCommandList,
 	splitCommandListScopes,
-	workspaceCommandListsEnabled,
 	workspaceLayerValue,
 } from "../auto-approval/commandScope"
 import { type RouterName, toRouterName } from "../../shared/api"
@@ -95,12 +94,7 @@ import { searchWorkspaceFiles } from "../../services/search/file-search"
 import { fileExistsAtPath } from "../../utils/fs"
 import { playTts, setTtsEnabled, setTtsSpeed, stopTts } from "../../utils/tts"
 import { searchCommits } from "../../utils/git"
-import {
-	beginOrderedCommandListSave,
-	exportSettings,
-	importSettingsWithFeedback,
-	pendingCommandListMirrors,
-} from "../config/importExport"
+import { withCommandListLock, exportSettings, importSettingsWithFeedback } from "../config/importExport"
 import { getOpenAiModels } from "../../api/providers/openai"
 import { getVsCodeLmModels } from "../../api/providers/vscode-lm"
 import { getGitHubCopilotViewState } from "../../services/language-models/copilotViewState"
@@ -793,39 +787,29 @@ export const webviewMessageHandler = async (
 			let failed = false
 			let failure: unknown
 			let commandListSaveFailed = false
-			// A save and an import write the same two stores in opposite orders: the save
-			// the configuration then the state copy, the import the state copy then the
-			// configuration. A save that carries a command-list key therefore holds the
-			// save span for the whole payload, so an import that starts inside this
-			// window writes neither half until this save has landed both. The span opens
-			// only when no import span is in flight, and that check is repeated with no
-			// suspension before the open, so this save never holds its span while it waits
-			// and the two spans are never open at the same time. The span bounds the region
-			// it covers: a write that starts after this release is
-			// not ordered against this save, and the configuration API offers no
-			// compare-and-set to close that last gap.
-			let releaseCommandListSave: (() => void) | undefined
+			// A save and an import write the same two stores in the same order: the
+			// configuration global layer and then the extension state copy. One order
+			// removes the divergence an interleaving could produce, and one lock over
+			// the whole pair removes the rest. The lock is held only across this
+			// save's writes — never across the import's file dialog, which resolves
+			// its path before it takes the lock. A write that starts after this
+			// release is not ordered against this save, and the configuration API
+			// offers no compare-and-set to close that last gap.
+			const writesCommandLists =
+				message.updatedSettings !== undefined &&
+				("allowedCommands" in message.updatedSettings || "deniedCommands" in message.updatedSettings)
 
-			try {
-				if (!message.updatedSettings) break
-
-				if ("allowedCommands" in message.updatedSettings || "deniedCommands" in message.updatedSettings) {
-					// The wait comes before the span. An import's mirror waits for this
-					// span from inside its own span, so a save that held its span across
-					// the wait could be waited on by the import it is waiting for.
-					releaseCommandListSave = await beginOrderedCommandListSave()
-				}
-
-				if (message.updatedSettings.destructiveCommandGuardEnabled === true) {
+			const applySettings = async (updatedSettings: RooCodeSettings) => {
+				if (updatedSettings.destructiveCommandGuardEnabled === true) {
 					try {
 						const { ensureDcgInstalled } = await import("../../services/destructive-command-guard")
 						const binaryPath = await ensureDcgInstalled(provider.context.globalStorageUri.fsPath)
 						if (!binaryPath) {
-							message.updatedSettings.destructiveCommandGuardEnabled = false
+							updatedSettings.destructiveCommandGuardEnabled = false
 							vscode.window.showErrorMessage(t("common:errors.destructiveCommandGuard.unavailable"))
 						}
 					} catch (error) {
-						message.updatedSettings.destructiveCommandGuardEnabled = false
+						updatedSettings.destructiveCommandGuardEnabled = false
 						vscode.window.showErrorMessage(
 							t("common:errors.destructiveCommandGuard.enableFailed", {
 								error: error instanceof Error ? error.message : String(error),
@@ -834,16 +818,9 @@ export const webviewMessageHandler = async (
 					}
 				}
 
-				// One payload can carry both command-list keys, and shadowing works in both
-				// directions. Capture both global layers before any write, so the order of
-				// the payload keys cannot change which hidden entries the save preserves.
-				const commandListGlobalsAtSaveStart = {
-					allowedCommands: getGlobalState("allowedCommands"),
-					deniedCommands: getGlobalState("deniedCommands"),
-				}
 				const externallyAddedCommandEntries: string[] = []
 
-				for (const [key, value] of Object.entries(message.updatedSettings)) {
+				for (const [key, value] of Object.entries(updatedSettings)) {
 					// An invalid display value is ignored, before anything is done for it.
 					if (isInvalidDisplayValue(key, value)) {
 						provider.log(`[updateSettings] Ignored an invalid value for ${key}`)
@@ -909,101 +886,61 @@ export const webviewMessageHandler = async (
 							inspection,
 						).global
 
-						// Shadowing works in both directions, so the hidden-entry set needs the
-						// opposite key's global layer. Take it from the save-start snapshot: an
-						// earlier loop iteration may already have written that key. The layer feeds
-						// only the hidden-entry mechanism, never this key's target or rollback.
-						const otherKey = key === "allowedCommands" ? "deniedCommands" : "allowedCommands"
-						const otherScopes = readCommandListScopes(otherKey, commandListGlobalsAtSaveStart[otherKey])
-						// One read decides both the hidden set and whether the workspace layer can
-						// carry an entry through this save.
-						const workspaceListsEnabled = workspaceCommandListsEnabled()
-						const { hiddenWorkspaceAllow, hiddenWorkspaceDeny } = resolveEffectiveCommandLists(
-							key === "allowedCommands" ? currentScopes : otherScopes,
-							key === "deniedCommands" ? currentScopes : otherScopes,
-							workspaceListsEnabled,
-						)
-						// Hidden entries were never displayed. The gate is off, or a global entry
-						// shadows them. A list cannot delete what it never showed, so a save re-adds
-						// them to the workspace layer it rewrites. The dialog cannot delete a hidden
-						// entry. Remove them in the settings file.
-						const hiddenWorkspaceEntries =
-							key === "allowedCommands" ? hiddenWorkspaceAllow : hiddenWorkspaceDeny
-
 						const baseline = message.commandListBaseline?.[key]
 						// An absent global layer means the activation seed wrote the state copy, or
 						// that the user deleted the key. The copy is the seed's only when it still
-						// equals the shipped default, which is what separates the two cases.
+						// equals the shipped default and the user layer is absent, which is what
+						// separates the two cases. An explicitly present `[]` is the user's
+						// deletion, and it is honored.
 						const shippedDefaultAtSaveStart = sanitizeCommandList(defaultAtSaveStart)
 						const stateCopyIsShippedDefault =
+							globalLayerAtSaveStart === undefined &&
 							defaultAtSaveStart !== undefined &&
 							shippedDefaultAtSaveStart.length === currentScopes.global.length &&
 							shippedDefaultAtSaveStart.every((entry) => currentScopes.global.includes(entry))
-						// An import that could not write its settings-file mirror leaves its
-						// entries in the state copy alone. No configuration layer holds them, and
-						// they are known global state until a mirror for this key succeeds.
-						const pendingGlobalEntries = pendingCommandListMirrors()[key]
-						// The baseline, the layers, and the gate together decide which submitted
-						// entries survive the save.
-						const { externallyAdded, splitSourceEntries, promotionHiddenEntries } =
-							classifyCommandListBaseline({
-								baseline,
-								incoming,
-								currentScopes,
-								configGlobalAtSaveStart,
-								globalLayerAtSaveStart,
-								stateCopyIsShippedDefault,
-								pendingGlobalEntries,
-								hiddenWorkspaceEntries,
-								gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
-							})
-						// The split treats an entry outside its origin set as new, so the origin set
-						// decides what the global write may hold. Three contributors are known
-						// global state: the configuration's own layer, the activation seed's copy,
-						// and an import's entries whose mirror has not landed. The origin set must
-						// agree with `classifyCommandListBaseline` in both gate states. The
-						// workspace layer carries a seeded entry only while the gate is on, so with
-						// the gate on the global layer is still that entry's home; dropping it there
-						// is a loss the user never asked for, and a later save with the gate off
-						// would then have no copy left to keep.
+						// The configuration's own layer, plus the activation seed's copy, are the
+						// two contributors of known global state. The seed's copy is the one the
+						// gate-off display cannot reach: the workspace layer carries a seeded entry
+						// only while the gate is on, so with the gate on the global layer is still
+						// that entry's home, and dropping it there is a loss the user never asked
+						// for.
 						const seededGlobalEntries = stateCopyIsShippedDefault
 							? currentScopes.global.filter((entry) => !configGlobalAtSaveStart.includes(entry))
 							: []
-						const globalOriginEntries = [
-							...new Set([...configGlobalAtSaveStart, ...seededGlobalEntries, ...pendingGlobalEntries]),
-						]
-						const { globalWrite, workspaceWrite: keptWorkspaceWrite } = splitCommandListScopes(
-							splitSourceEntries,
-							// Hidden entries are not known state. The dialog never displayed them, so a
-							// submitted entry the user just added is new even when the workspace
-							// layer holds it hidden. Entries the baseline shows displayed are the
-							// exception, because the re-add below restores dropped hidden entries.
-							currentScopes.workspace.filter((entry) => !promotionHiddenEntries.includes(entry)),
-							globalOriginEntries,
-						)
-
-						// Entries the dialog never displayed cannot be deleted by omission from a
-						// list the user could not see, so the save re-adds them to the workspace
-						// layer it rewrites. The baseline's gate says which entries those are. With
-						// the gate off the dialog showed only the global layer, so no workspace entry
-						// was displayed, and every one survives. That includes a workspace copy whose
-						// global twin the user deleted: the deletion was a decision about the
-						// user-level list, which the save applies to that layer alone. With the gate
-						// on, or when the sender reported no gate, the workspace layer was displayed,
-						// and only entries the save still finds hidden are re-added. A baseline entry
-						// among those became hidden after display, so its absence is a deletion the
-						// re-add honors.
-						const gateAtDisplay = message.commandListBaseline?.workspaceCommandListsEnabled
-						const workspaceWrite = [
+						const globalOriginEntries = [...new Set([...configGlobalAtSaveStart, ...seededGlobalEntries])]
+						// What the layers held at save start, not the two write lists: a write
+						// omits what this save deletes, and the split would re-promote that.
+						const heldAtSaveStart = [
 							...new Set([
-								...keptWorkspaceWrite,
-								...(gateAtDisplay === false
-									? currentScopes.workspace
-									: hiddenWorkspaceEntries.filter(
-											(entry) => !Array.isArray(baseline) || !baseline.includes(entry),
-										)),
+								...currentScopes.workspace,
+								...currentScopes.global,
+								...configGlobalAtSaveStart,
 							]),
 						]
+						// Entries a layer gained after display. The global write replaces its layer,
+						// so this is what keeps a file edit that landed while the dialog was open.
+						const { externallyAdded } = classifyCommandListBaseline({
+							baseline,
+							incoming,
+							currentScopes,
+							configGlobalAtSaveStart,
+							gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
+						})
+						const { writableGlobal, writableWorkspace } = displayedCommandListScopes({
+							baseline,
+							incoming,
+							stateCopy: currentScopes.global,
+							configGlobal: globalOriginEntries,
+							workspaceNow: currentScopes.workspace,
+							gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
+							seededEntries: seededGlobalEntries,
+						})
+						const { globalWrite, workspaceWrite } = splitCommandListScopes(
+							incoming,
+							writableWorkspace,
+							writableGlobal,
+							heldAtSaveStart,
+						)
 						const workspaceTarget = resolveWorkspaceWriteTarget(key, inspection)
 
 						// The two configuration writes are not atomic. Global comes first: an
@@ -1255,13 +1192,23 @@ export const webviewMessageHandler = async (
 						`Your settings file changed while the settings dialog was open. ${count} ${count === 1 ? "entry was" : "entries were"} added there during this session and kept by this save: ${externallyAddedCommandEntries.join(", ")}. Reopen the settings dialog to see the current command lists.`,
 					)
 				}
+			}
+
+			try {
+				const updatedSettings = message.updatedSettings
+				if (!updatedSettings) break
+
+				// The lock covers this save's whole pair, so an import cannot land between
+				// the configuration writes and the state write. It is taken only for a
+				// payload that writes a command list; any other payload runs unlocked.
+				if (writesCommandLists) {
+					await withCommandListLock(() => applySettings(updatedSettings))
+				} else {
+					await applySettings(updatedSettings)
+				}
 			} catch (error) {
 				failed = true
 				failure = error
-			} finally {
-				// Released after both of this save's writes, and before the state post:
-				// the post only reflects state the span already covers.
-				releaseCommandListSave?.()
 			}
 
 			// A failed refresh must neither undo a stored save nor keep the webview from getting the result.

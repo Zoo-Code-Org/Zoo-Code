@@ -867,17 +867,19 @@ export interface WebviewMessage {
 	updatedSettings?: RooCodeSettings
 	/**
 	 * The lists as the dialog last showed them, sent with the save that rewrites
-	 * them. Without it the save cannot tell a file-side addition from a user
-	 * deletion, because both look like "in the file, absent from the submission".
-	 * A sender that shows no lists omits it.
+	 * them. A save deletes an entry from a layer only when this baseline showed
+	 * that entry for that layer and the submission omits it. A sender that omits
+	 * it gets the compatibility rule: every entry the layers hold counts as
+	 * displayed, so an omission is a deletion. The settings dialog always sends
+	 * one.
 	 */
 	commandListBaseline?: {
 		allowedCommands?: string[]
 		deniedCommands?: string[]
 		/**
-		 * The gate as the dialog last showed it. A gate flip between display and save
-		 * hides workspace entries. This value lets the save treat an already-shown
-		 * entry as known state, not a new promotion to global.
+		 * The gate as the dialog last showed it. With the gate off at display the
+		 * workspace layer was not on screen, so no workspace entry counts as
+		 * displayed and none is deleted by omission.
 		 */
 		workspaceCommandListsEnabled?: boolean
 	}

@@ -11,17 +11,12 @@ import { clearAllMocks } from "../../../test-utils/reset"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 
 import {
-	awaitCommandListImportSettled,
-	beginCommandListImport,
-	beginCommandListSave,
-	beginOrderedCommandListSave,
 	importSettings,
 	importSettingsFromFile,
 	importSettingsFromPath,
 	importSettingsWithFeedback,
 	exportSettings,
-	mirrorImportedCommandLists,
-	pendingCommandListMirrors,
+	withCommandListLock,
 } from "../importExport"
 import { ProviderSettingsManager } from "../ProviderSettingsManager"
 import { ContextProxy } from "../ContextProxy"
@@ -179,6 +174,26 @@ describe("importExport", () => {
 		})
 	})
 
+	// A configuration double that records what each layer holds, so a case can
+	// assert the layer an operation left behind instead of the calls it made. A
+	// call assertion passes when the undo is attempted and its effect is lost;
+	// only the layer can fail then. `inspect()` reports the recorded layer, so
+	// the rollback sees its own write, as the real API does.
+	function mockLayeredCommandListConfig(prior: Record<string, string[] | undefined>, rejectKey?: string) {
+		const layers: Record<string, string[] | undefined> = { ...prior }
+		const config = makeWorkspaceConfiguration()
+		const update = vi.mocked(config.update)
+		update.mockImplementation(async (key: string, value: string[] | undefined) => {
+			if (key === rejectKey) {
+				throw new Error(`${key} write failed`)
+			}
+			layers[key] = value
+		})
+		vi.mocked(config.inspect).mockImplementation((key: string) => ({ key, globalValue: layers[key] }))
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+		return { update, layers }
+	}
+
 	describe("importSettingsFromPath persistence", () => {
 		const validFileContent = JSON.stringify({
 			providerProfiles: {
@@ -299,6 +314,14 @@ describe("importExport", () => {
 				if (key === "deniedCommands") state.deniedCommands = value as string[]
 			})
 			mockProviderSettingsManager.listConfig.mockRejectedValueOnce(new Error("config store is locked"))
+			// The pair's first half writes the configuration, so this case installs
+			// its own double rather than inheriting one from an earlier case. It
+			// records the layer each write leaves behind, so the assertions below read
+			// the layer the undo restored, not the call that attempted it.
+			const { update, layers } = mockLayeredCommandListConfig({
+				allowedCommands: ["prior"],
+				deniedCommands: ["prior-deny"],
+			})
 
 			const result = await importSettingsFromPath("/mock/path/settings.json", {
 				providerSettingsManager: mockProviderSettingsManager,
@@ -312,9 +335,14 @@ describe("importExport", () => {
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith(
 				expect.objectContaining({ allowedCommands: ["imported"], deniedCommands: ["imported-deny"] }),
 			)
-			// The settings file was never written, and extension state holds the
-			// lists it held before the import.
-			expect(vscode.workspace.getConfiguration).not.toHaveBeenCalled()
+			// The pair wrote the configuration first, so the failure has both halves to
+			// undo: the configuration layer by delta, the state copy from its snapshot.
+			expect(layers.allowedCommands).toEqual(["prior"])
+			expect(layers.deniedCommands).toEqual(["prior-deny"])
+			// Secondary pin: the write sequence that produced the layers above.
+			expect(update).toHaveBeenCalledWith("allowedCommands", ["imported"], vscode.ConfigurationTarget.Global)
+			expect(update).toHaveBeenCalledWith("allowedCommands", ["prior"], vscode.ConfigurationTarget.Global)
+			// Both stores hold the lists they held before the import.
 			expect(state.allowedCommands).toEqual(["prior"])
 			expect(state.deniedCommands).toEqual(["prior-deny"])
 		})
@@ -738,11 +766,12 @@ describe("importExport", () => {
 		// carries no list, must write nothing.
 		function mockCommandListConfig() {
 			// The shared structurally complete double keeps the configuration type
-			// correct. `update()` records the mirror's calls.
+			// correct. `update()` records the pair's writes, and the restore cases
+			// read the double itself to assert the undo.
 			const config = makeWorkspaceConfiguration()
 			const update = vi.mocked(config.update)
 			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-			return update
+			return { update, config }
 		}
 
 		function stubValidProviderProfiles() {
@@ -786,24 +815,29 @@ describe("importExport", () => {
 				filePath,
 			)
 
-		it("mirrors the command lists a successful import carried into the global configuration", async () => {
+		it("writes the command lists a successful import carried into the global configuration", async () => {
 			const filePath = "/mock/path/settings.json"
 			;(fs.readFile as Mock).mockResolvedValue(
 				validProfileFile({ allowedCommands: ["git", "imported"], deniedCommands: ["rm -rf"] }),
 			)
 			;(fs.access as Mock).mockResolvedValue(undefined)
 			stubValidProviderProfiles()
-			// After setValues the state copy holds the same lists. The mirror and the
-			// state copy agree here, so this test pins that the success path writes both
-			// keys.
+			// The pair writes the configuration first and the state copy second, so after
+			// setValues both stores hold the same lists. This pins that the success path
+			// writes both keys.
 			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
 				key === "allowedCommands" ? ["git", "imported"] : key === "deniedCommands" ? ["rm -rf"] : undefined,
 			)
-			const update = mockCommandListConfig()
+			const { update } = mockCommandListConfig()
 
 			await runFeedback(filePath)
 
-			expect(vscode.workspace.getConfiguration).toHaveBeenCalledWith(Package.name)
+			// `writeImportedCommandLists` reads the scoped configuration, so the
+			// lookup names the first workspace folder when one exists.
+			expect(vscode.workspace.getConfiguration).toHaveBeenCalledWith(
+				Package.name,
+				vscode.workspace.workspaceFolders?.[0]?.uri,
+			)
 			expect(update).toHaveBeenCalledWith(
 				"allowedCommands",
 				["git", "imported"],
@@ -821,7 +855,7 @@ describe("importExport", () => {
 			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
 				key === "allowedCommands" ? ["git", "stale"] : key === "deniedCommands" ? ["rm -rf"] : undefined,
 			)
-			const update = mockCommandListConfig()
+			const { update } = mockCommandListConfig()
 			const showErrorMessageSpy = vi.spyOn(vscode.window, "showErrorMessage").mockResolvedValue(undefined)
 
 			await runFeedback()
@@ -839,7 +873,7 @@ describe("importExport", () => {
 			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
 				key === "allowedCommands" ? ["git", "stale"] : key === "deniedCommands" ? ["rm -rf"] : undefined,
 			)
-			const update = mockCommandListConfig()
+			const { update } = mockCommandListConfig()
 			const showErrorMessageSpy = vi.spyOn(vscode.window, "showErrorMessage").mockResolvedValue(undefined)
 
 			await runFeedback(filePath)
@@ -849,17 +883,17 @@ describe("importExport", () => {
 			showErrorMessageSpy.mockRestore()
 		})
 
-		it("mirrors only the keys the import file carried, never the state copy's lists", async () => {
+		it("writes only the keys the import file carried, never the state copy's lists", async () => {
 			const filePath = "/mock/path/settings.json"
 			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ mode: "code" }))
 			;(fs.access as Mock).mockResolvedValue(undefined)
 			stubValidProviderProfiles()
-			// The state copy holds command lists that the file never carried. A mirror
-			// that read the state copy would write them over the user's settings file.
+			// The state copy holds command lists that the file never carried. A pair that
+			// read the state copy would write them over the user's settings file.
 			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
 				key === "allowedCommands" ? ["git", "stale"] : undefined,
 			)
-			const update = mockCommandListConfig()
+			const { update } = mockCommandListConfig()
 
 			await runFeedback(filePath)
 
@@ -900,263 +934,160 @@ describe("importExport", () => {
 			).toBe(true)
 		})
 
-		it("retries a failed command-list mirror once, then reports the key it could not write", async () => {
-			const config = makeWorkspaceConfiguration()
-			const update = vi.mocked(config.update)
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-			const showWarningMessageSpy = vi.spyOn(vscode.window, "showWarningMessage").mockResolvedValue(undefined)
-
-			update.mockImplementation(async (key: string) => {
-				if (key === "deniedCommands") {
-					throw new Error("settings file is locked")
-				}
-			})
-
-			await mirrorImportedCommandLists({ allowedCommands: ["git"], deniedCommands: ["rm -rf"] })
-
-			expect(update).toHaveBeenCalledWith("allowedCommands", ["git"], vscode.ConfigurationTarget.Global)
-			// Two attempts: the first failure is retried, the second is reported.
-			expect(update.mock.calls.filter(([key]) => key === "deniedCommands")).toHaveLength(2)
-			expect(showWarningMessageSpy).toHaveBeenCalledTimes(1)
-			expect(showWarningMessageSpy.mock.calls[0][0]).toContain("deniedCommands")
-			expect(showWarningMessageSpy.mock.calls[0][0]).not.toContain("allowedCommands")
-
-			update.mockReset()
-			update.mockRejectedValue(new Error("settings file is locked"))
-			showWarningMessageSpy.mockClear()
-
-			await mirrorImportedCommandLists({ allowedCommands: ["git"], deniedCommands: ["rm -rf"] })
-
-			// Both keys fail twice, and one report names both of them.
-			expect(update).toHaveBeenCalledTimes(4)
-			expect(showWarningMessageSpy).toHaveBeenCalledTimes(1)
-			expect(showWarningMessageSpy.mock.calls[0][0]).toContain("allowedCommands")
-			expect(showWarningMessageSpy.mock.calls[0][0]).toContain("deniedCommands")
-
-			showWarningMessageSpy.mockRestore()
-		})
-
-		// The pending store outlives one call, so each case below clears it before and
-		// after. A successful mirror for both keys is the documented clear path.
-		async function clearPendingMirrors() {
-			const config = makeWorkspaceConfiguration()
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-			await mirrorImportedCommandLists({ allowedCommands: [], deniedCommands: [] })
-			vi.mocked(vscode.window.showWarningMessage).mockClear()
-		}
-
-		it("keeps the entries of a failed mirror as pending until a later mirror succeeds", async () => {
-			await clearPendingMirrors()
-
-			const config = makeWorkspaceConfiguration()
-			const update = vi.mocked(config.update)
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-			update.mockRejectedValue(new Error("settings file is locked"))
-
-			await mirrorImportedCommandLists({ allowedCommands: ["git", "aws"], deniedCommands: ["rm -rf"] })
-
-			// The settings file kept the old list, so neither key has a layer holding
-			// these entries. The save path reads them here instead.
-			expect(pendingCommandListMirrors()).toEqual({
-				allowedCommands: ["git", "aws"],
-				deniedCommands: ["rm -rf"],
-			})
-
-			update.mockReset()
-			update.mockResolvedValue(undefined)
-			await mirrorImportedCommandLists({ allowedCommands: ["git", "aws"], deniedCommands: ["rm -rf"] })
-
-			// The configuration now carries both lists, so the mark would only
-			// duplicate a layer the save already reads.
-			expect(pendingCommandListMirrors()).toEqual({ allowedCommands: [], deniedCommands: [] })
-
-			await clearPendingMirrors()
-		})
-
-		it("leaves no pending entry when the import fails before it can mirror", async () => {
-			await clearPendingMirrors()
-
-			const filePath = "/mock/path/settings.json"
-			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git", "aws"] }))
-			;(fs.access as Mock).mockResolvedValue(undefined)
-			stubValidProviderProfiles()
-			mockContextProxy.setValues.mockResolvedValue(undefined)
-			mockContextProxy.setValue.mockResolvedValue(undefined)
-			// The state write lands, and the failure after it rolls both lists back.
-			mockProviderSettingsManager.listConfig.mockRejectedValue(new Error("config listing failed"))
-			const update = mockCommandListConfig()
-
-			await runFeedback(filePath)
-
-			// A failed import reaches no mirror, so it marks nothing. A mark here would
-			// keep entries the rollback already discarded.
-			expect(update).not.toHaveBeenCalled()
-			expect(pendingCommandListMirrors()).toEqual({ allowedCommands: [], deniedCommands: [] })
-
-			await clearPendingMirrors()
-		})
-
-		it("posts the imported state while the mirror warning is still pending", async () => {
-			const filePath = "/mock/path/settings.json"
-			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git"] }))
-			;(fs.access as Mock).mockResolvedValue(undefined)
-			stubValidProviderProfiles()
-			mockContextProxy.setValues.mockResolvedValue(undefined)
-			mockContextProxy.setValue.mockResolvedValue(undefined)
-			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
-
-			const config = makeWorkspaceConfiguration()
-			// Both attempts fail, so the mirror reports the key it could not write.
-			vi.mocked(config.update).mockRejectedValue(new Error("settings file is locked"))
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-
-			// Never resolved: the real promise settles only when the user dismisses the
-			// warning, so an awaited warning would stall the import here.
-			const dismissal = createDeferred<vscode.MessageItem | undefined>()
-			const showWarningMessageSpy = vi
-				.spyOn(vscode.window, "showWarningMessage")
-				.mockReturnValue(dismissal.promise)
-
-			const provider = feedbackProvider()
-
-			await importSettingsWithFeedback(
-				{
-					providerSettingsManager: mockProviderSettingsManager,
-					contextProxy: mockContextProxy,
-					customModesManager: mockCustomModesManager,
-					provider,
-				},
-				filePath,
-			)
-
-			expect(provider.postStateToWebview).toHaveBeenCalledTimes(1)
-			expect(showWarningMessageSpy).toHaveBeenCalledWith(expect.stringContaining("allowedCommands"))
-
-			showWarningMessageSpy.mockRestore()
-		})
-
-		it("lets a save dispatched during an import run only against the post-import configuration", async () => {
+		it("rolls the configuration half back when the state half fails", async () => {
 			const filePath = "/mock/path/settings.json"
 			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git", "imported"] }))
 			;(fs.access as Mock).mockResolvedValue(undefined)
 			stubValidProviderProfiles()
-			mockContextProxy.setValues.mockResolvedValue(undefined)
-			mockContextProxy.setValue.mockResolvedValue(undefined)
-			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
 
-			const mirrorWrite = createDeferred<void>()
-			// The settings file the save reads. It stays empty until the mirror's write
-			// lands, which is the half-imported state the save must not observe.
+			// The configuration holds a pre-import list, so the rollback has a delta to undo.
+			const { update, layers } = mockLayeredCommandListConfig({ allowedCommands: ["git"] })
+
+			// The state half rejects, after the configuration half has landed.
+			mockContextProxy.setValues.mockRejectedValue(new Error("state write failed"))
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			// The layer the undo left behind. A rollback that is attempted and whose
+			// write is lost passes the call assertions below and fails this one.
+			expect(layers.allowedCommands).toEqual(["git"])
+			// The pair writes the configuration first, then undoes exactly that delta.
+			expect(update).toHaveBeenCalledWith(
+				"allowedCommands",
+				["git", "imported"],
+				vscode.ConfigurationTarget.Global,
+			)
+			expect(update).toHaveBeenCalledWith("allowedCommands", ["git"], vscode.ConfigurationTarget.Global)
+		})
+
+		it("keeps both layers pre-import when the second key's write rejects", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(
+				validProfileFile({ allowedCommands: ["git", "imported"], deniedCommands: ["x"] }),
+			)
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// Both keys have a prior layer, so the key that lands has a delta to undo.
+			// `deniedCommands` is the pair's second key by the loop's order, not by a
+			// fixture choice. Its write rejects after `allowedCommands` landed.
+			const { layers } = mockLayeredCommandListConfig(
+				{ allowedCommands: ["git"], deniedCommands: ["prior-deny"] },
+				"deniedCommands",
+			)
+
+			// The failure path restores the state copy from the values it read before the
+			// write, so the assertion below reads the snapshot, not the imported lists.
+			const state: { allowedCommands?: string[]; deniedCommands?: string[] } = {
+				allowedCommands: ["git"],
+				deniedCommands: ["prior-deny"],
+			}
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands"
+					? state.allowedCommands
+					: key === "deniedCommands"
+						? state.deniedCommands
+						: undefined,
+			)
+			mockContextProxy.setValue.mockImplementation(async (key, value) => {
+				if (key === "allowedCommands") state.allowedCommands = value as string[]
+				if (key === "deniedCommands") state.deniedCommands = value as string[]
+			})
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			expect(result.error).toContain("deniedCommands write failed")
+			// The first key landed and was undone; the second never landed. A rollback
+			// that cannot see the landed prefix leaves ["git", "imported"] here, and
+			// the next save resurrects it from the configuration.
+			expect(layers.allowedCommands).toEqual(["git"])
+			expect(layers.deniedCommands).toEqual(["prior-deny"])
+			// The state half never ran, so the snapshot is what both keys hold again.
+			expect(mockContextProxy.setValue).toHaveBeenCalledWith("allowedCommands", ["git"])
+			expect(mockContextProxy.setValue).toHaveBeenCalledWith("deniedCommands", ["prior-deny"])
+			expect(state.allowedCommands).toEqual(["git"])
+			expect(state.deniedCommands).toEqual(["prior-deny"])
+		})
+
+		it("lets a save dispatched during an import run only after the import released the lock", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git", "imported"] }))
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// The configuration write is the import's first half and it parks here, so
+			// the import is inside the lock when the save arrives.
+			const importWrite = createDeferred<void>()
 			let fileHolds: string[] | undefined
 			const config = makeWorkspaceConfiguration()
 			vi.mocked(config.update).mockImplementation(async (key, value) => {
-				await mirrorWrite.promise
+				await importWrite.promise
 				if (key === "allowedCommands") {
 					fileHolds = value as string[]
 				}
 			})
 			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
 
-			const imported = importSettingsWithFeedback(
-				{
-					providerSettingsManager: mockProviderSettingsManager,
-					contextProxy: mockContextProxy,
-					customModesManager: mockCustomModesManager,
-					provider: feedbackProvider(),
-				},
-				filePath,
-			)
+			const imported = runFeedback(filePath)
+			await vi.waitFor(() => expect(config.update).toHaveBeenCalled())
 
-			await vi.waitFor(() =>
-				expect(config.update).toHaveBeenCalledWith(
-					"allowedCommands",
-					["git", "imported"],
-					vscode.ConfigurationTarget.Global,
-				),
-			)
-
-			// A save that reads the settings file here sees the pre-import one, which is
-			// why the save path waits for the span to settle first.
+			// The save takes the same lock, so it cannot read the configuration until the
+			// import's pair has landed both halves.
 			let saveObserved: string[] | undefined | "not-yet" = "not-yet"
-			const save = awaitCommandListImportSettled().then(() => {
+			const save = withCommandListLock(async () => {
 				saveObserved = fileHolds
 			})
 
-			await Promise.resolve()
+			await flushMacrotasks()
 			expect(saveObserved).toBe("not-yet")
 
-			mirrorWrite.resolve()
+			importWrite.resolve()
 			await imported
 			await save
 
 			expect(saveObserved).toEqual(["git", "imported"])
 		})
 
-		it("releases the import span before a state post that fails after a successful import", async () => {
-			const filePath = "/mock/path/settings.json"
-			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git"] }))
-			;(fs.access as Mock).mockResolvedValue(undefined)
+		it("completes a save dispatched while the file dialog is open, before the dialog is answered", async () => {
 			stubValidProviderProfiles()
-			mockContextProxy.setValues.mockResolvedValue(undefined)
-			mockContextProxy.setValue.mockResolvedValue(undefined)
-			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
+			// The dialog never resolves until the test answers it, so a lock held across
+			// it would stall the save for an unbounded time.
+			const dialog = createDeferred<vscode.Uri[] | undefined>()
+			;(vscode.window.showOpenDialog as Mock).mockReturnValue(dialog.promise)
 
-			const mirrorWrite = createDeferred<void>()
-			const config = makeWorkspaceConfiguration()
-			vi.mocked(config.update).mockImplementation(() => mirrorWrite.promise)
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-
-			// The post stays pending until it is rejected below, so the save waiter
-			// below settles on the release alone. A span that covered the post would
-			// leave that waiter pending while the post hangs.
-			let rejectPost!: (error: Error) => void
-			const postGate = new Promise<void>((_, reject) => {
-				rejectPost = reject
-			})
-			const provider = feedbackProvider()
-			provider.postStateToWebview.mockReturnValue(postGate)
-
-			const imported = importSettingsWithFeedback(
-				{
-					providerSettingsManager: mockProviderSettingsManager,
-					contextProxy: mockContextProxy,
-					customModesManager: mockCustomModesManager,
-					provider,
-				},
-				filePath,
-			)
-
-			// The mirror holds the span open, so the post cannot have started yet.
-			await vi.waitFor(() => expect(config.update).toHaveBeenCalled())
-			expect(provider.postStateToWebview).not.toHaveBeenCalled()
-
-			let saveSettled = false
-			const save = awaitCommandListImportSettled().then(() => {
-				saveSettled = true
+			const imported = importSettingsWithFeedback({
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+				provider: feedbackProvider(),
 			})
 
-			mirrorWrite.resolve()
-			await vi.waitFor(() => expect(provider.postStateToWebview).toHaveBeenCalled())
 			await flushMacrotasks()
 
-			// The post is still pending and the waiter has already settled, so the
-			// span was released before the post rather than by its failure.
-			expect(saveSettled).toBe(true)
+			// The save runs to completion while the dialog is still unanswered.
+			let saveCompleted = false
+			await withCommandListLock(async () => {
+				saveCompleted = true
+			})
+			expect(saveCompleted).toBe(true)
 
-			rejectPost(new Error("state post failed"))
-			await expect(imported).rejects.toThrow("state post failed")
-			await save
-
-			// A save that arrives after the failed import must not wait for a span
-			// whose owner is gone.
-			await expect(awaitCommandListImportSettled()).resolves.toBeUndefined()
+			// Answering the dialog now lets the import take the lock and proceed.
+			dialog.resolve(undefined)
+			await imported
 		})
 
-		it("settles the import span when the file dialog throws", async () => {
+		it("releases the lock when the file dialog throws", async () => {
 			stubValidProviderProfiles()
-			// The rejection reaches the import body with no file to read, so the
-			// span is open when it happens and its release is the only way a save
-			// can stop waiting.
 			;(vscode.window.showOpenDialog as Mock).mockRejectedValueOnce(new Error("dialog unavailable"))
 
 			await expect(
@@ -1168,204 +1099,31 @@ describe("importExport", () => {
 				}),
 			).rejects.toThrow("dialog unavailable")
 
-			await expect(awaitCommandListImportSettled()).resolves.toBeUndefined()
-		})
-
-		it("keeps the span open until every overlapping import releases it", async () => {
-			const firstRelease = beginCommandListImport()
-			const secondRelease = beginCommandListImport()
-
-			let settled = false
-			const save = awaitCommandListImportSettled().then(() => {
-				settled = true
+			// A released lock lets the next writer through immediately.
+			let nextRan = false
+			await withCommandListLock(async () => {
+				nextRan = true
 			})
-
-			// The first import leaving its window does not mean the settings file is
-			// whole: the second import is still between its state write and its mirror,
-			// so a save released here would read the file mid-import.
-			firstRelease()
-			await flushMacrotasks()
-			expect(settled).toBe(false)
-
-			secondRelease()
-			await save
-			expect(settled).toBe(true)
-
-			// Both handles are safe to call again, and the span they shared settles once.
-			firstRelease()
-			secondRelease()
-			await expect(awaitCommandListImportSettled()).resolves.toBeUndefined()
+			expect(nextRan).toBe(true)
 		})
 
-		it("holds an import's configuration writes until a save in flight has landed", async () => {
-			const config = makeWorkspaceConfiguration()
-			const update = vi.mocked(config.update)
-			update.mockResolvedValue(undefined)
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+		it("holds a second import back until the first released the lock", async () => {
+			const first = createDeferred<void>()
+			let secondRan = false
 
-			// The save holds its span, so the import has to wait for it. The mirror is
-			// the import's configuration write, and the settings file it fills is the
-			// store a save reads.
-			const releaseSave = beginCommandListSave()
-			let importDone = false
-			const imported = mirrorImportedCommandLists({ allowedCommands: ["imported"], deniedCommands: [] }).then(
-				() => {
-					importDone = true
-				},
-			)
-
-			await flushMacrotasks()
-			// The save still owns the window, so no imported entry may reach the file yet.
-			expect(update).not.toHaveBeenCalled()
-			expect(importDone).toBe(false)
-
-			releaseSave()
-			await imported
-
-			expect(update).toHaveBeenCalledWith("allowedCommands", ["imported"], vscode.ConfigurationTarget.Global)
-		})
-
-		it("opens a save's span only after the import it would overtake has settled", async () => {
-			// The import holds its span from before its configuration read until after
-			// its mirror, and the mirror waits for a save span. A save that took its
-			// span before waiting for the import would therefore wait, while holding,
-			// for an import that waits back: neither side could finish. The save here
-			// waits on a deferred read instead, so the import is inside its span and
-			// parked when the save starts.
-			const filePath = "/mock/path/settings.json"
-			const readFile = createDeferred<string>()
-			;(fs.readFile as Mock).mockReturnValue(readFile.promise)
-			;(fs.access as Mock).mockResolvedValue(undefined)
-			stubValidProviderProfiles()
-
-			const config = makeWorkspaceConfiguration()
-			const update = vi.mocked(config.update)
-			update.mockResolvedValue(undefined)
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-
-			const imported = importSettingsWithFeedback(
-				{
-					providerSettingsManager: mockProviderSettingsManager,
-					contextProxy: mockContextProxy,
-					customModesManager: mockCustomModesManager,
-					provider: feedbackProvider(),
-				},
-				filePath,
-			)
-
-			// The import has opened its span and is parked inside its body.
-			await flushMacrotasks()
-
-			// The save side opens its span through the ordered helper. The helper
-			// waits for the import span, so the save must not have opened its span.
-			let saveOpened = false
-			const save = beginOrderedCommandListSave().then((release) => {
-				saveOpened = true
-				return release
+			const firstImport = withCommandListLock(async () => {
+				await first.promise
+			})
+			const secondImport = withCommandListLock(async () => {
+				secondRan = true
 			})
 
 			await flushMacrotasks()
-			expect(saveOpened).toBe(false)
+			expect(secondRan).toBe(false)
 
-			// The import now reaches its mirror, which waits for a save span. The save
-			// span is not open, so the import must not park here. Both finish.
-			readFile.resolve(validProfileFile({ allowedCommands: ["imported"], deniedCommands: [] }))
-			const [, releaseSave] = await Promise.all([imported, save])
-
-			expect(saveOpened).toBe(true)
-			expect(update).toHaveBeenCalledWith("allowedCommands", ["imported"], vscode.ConfigurationTarget.Global)
-
-			releaseSave()
-			// The import's release settled its span, so a later save opens at once. The
-			// handle is released again, because an open span would stall every import
-			// that runs after this case.
-			const laterRelease = await beginOrderedCommandListSave()
-			expect(typeof laterRelease).toBe("function")
-			laterRelease()
-		})
-
-		it("holds an import's state write back when a save span opens while the import acquires", async () => {
-			const filePath = "/mock/path/settings.json"
-			;(fs.readFile as Mock).mockResolvedValue(
-				validProfileFile({ allowedCommands: ["imported"], deniedCommands: [] }),
-			)
-			;(fs.access as Mock).mockResolvedValue(undefined)
-			stubValidProviderProfiles()
-			mockContextProxy.setValues.mockResolvedValue(undefined)
-			mockContextProxy.setValue.mockResolvedValue(undefined)
-			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
-
-			const update = mockCommandListConfig()
-			update.mockResolvedValue(undefined)
-
-			let saveReleased = false
-			let saveReleasedAtStateWrite: boolean | undefined
-			vi.mocked(mockContextProxy.setValues).mockImplementation(async () => {
-				saveReleasedAtStateWrite = saveReleased
-			})
-
-			// Both sides suspend only on their own acquisition wait, so the save's
-			// continuation opens its span before the import's continuation runs.
-			const save = beginOrderedCommandListSave()
-			const imported = runFeedback(filePath)
-
-			const releaseSave = await save
-			// The import reaches its state write here only if it opened its span without
-			// observing the save span the line above put in place.
-			await flushMacrotasks()
-
-			saveReleased = true
-			releaseSave()
-			await imported
-
-			// A save reads the state copy back into the settings file, so an import that
-			// writes it inside a save's span leaves the two stores describing different
-			// lists. The write must land after the save released instead.
-			expect(saveReleasedAtStateWrite).toBe(true)
-			expect(mockContextProxy.setValues).toHaveBeenCalledTimes(1)
-			expect(update).toHaveBeenCalledWith("allowedCommands", ["imported"], vscode.ConfigurationTarget.Global)
-		})
-
-		it("holds a save's span back while an import span that opened first is still writing", async () => {
-			const filePath = "/mock/path/settings.json"
-			;(fs.readFile as Mock).mockResolvedValue(
-				validProfileFile({ allowedCommands: ["imported"], deniedCommands: [] }),
-			)
-			;(fs.access as Mock).mockResolvedValue(undefined)
-			stubValidProviderProfiles()
-			mockContextProxy.setValues.mockResolvedValue(undefined)
-			mockContextProxy.setValue.mockResolvedValue(undefined)
-			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
-
-			// The mirror write is the import's last write inside its span, so a save span
-			// that opens before it is a save span that opened inside the import.
-			let importMirrored = false
-			const config = makeWorkspaceConfiguration()
-			const update = vi.mocked(config.update)
-			update.mockImplementation(async () => {
-				importMirrored = true
-			})
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-
-			// The import's continuation runs first and opens the import span, so the
-			// save's continuation has a span to observe when it runs.
-			const imported = runFeedback(filePath)
-
-			let saveOpenedBeforeImportRelease: boolean | undefined
-			const save = beginOrderedCommandListSave().then((release) => {
-				saveOpenedBeforeImportRelease = !importMirrored
-				return release
-			})
-
-			const releaseSave = await save
-			releaseSave()
-			await imported
-
-			// A save that opens inside an import's span reads the settings file before
-			// the import mirrored into it, so the save must wait the span out instead.
-			expect(typeof releaseSave).toBe("function")
-			expect(saveOpenedBeforeImportRelease).toBe(false)
-			expect(update).toHaveBeenCalledWith("allowedCommands", ["imported"], vscode.ConfigurationTarget.Global)
+			first.resolve()
+			await Promise.all([firstImport, secondImport])
+			expect(secondRan).toBe(true)
 		})
 
 		it("should handle import when reasoning budget fields are missing from config", async () => {
