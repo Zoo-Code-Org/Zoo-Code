@@ -5066,6 +5066,98 @@ describe("DiffViewProvider", () => {
 			}
 		})
 
+		it("a failed encode after Auto Save leaves the rollback the cancellation asked for", async () => {
+			// Auto Save can put the accepted preview on disk before this save publishes it: the buffer
+			// is clean below because its own save call already ran. When the codec then refuses the
+			// content, nothing on this side has dispatched a publish, so the only thing that can put
+			// the pre-edit bytes back is the rollback the cancellation claimed. If the failed save
+			// ran its discard cleanup instead, that cleanup marks the session handled and the waiting
+			// rollback skips its restore - leaving the preview of the cancelled edit as the final
+			// content of the file. The encode fails exactly once, from this test.
+			const applyEdit = vi.mocked(vscode.workspace.applyEdit)
+			applyEdit.mockResolvedValue(true)
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closeOwnDiffView"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["relPath"] = "mock-target-file.ts"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
+			diffViewProvider["newContent"] = "content"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({
+					uri: makeUri(mockTargetPath),
+					getText: vi.fn().mockReturnValue(`content`),
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				}),
+			})
+			// The disk writer is the witness for who was last to touch the target file.
+			const diskWriteBytes: string[] = []
+			vi.mocked(safeWriteText).mockImplementation(async (target, content) => {
+				diskWriteBytes.push(typeof content === `string` ? content : Buffer.from(content).toString(`utf8`))
+			})
+			// The codec fails once, for the accepted content only. The rollback encodes
+			// originalContent, so every other encode keeps the module double bytes. The implementation
+			// is restored in the finally: clearAllMocks keeps implementations, and a leaked encode
+			// failure would fail every later save in this file.
+			const encodeImpl = vi.mocked(vscode.workspace.encode).getMockImplementation()
+			const encodeError = new Error(`the codec refused the accepted content after Auto Save`)
+			let failEncode: (error: unknown) => void = () => {}
+			const encodeGate = new Promise<void>((resolve, reject) => {
+				failEncode = reject
+			})
+			let encodeEntered = false
+			vi.mocked(vscode.workspace.encode).mockImplementation(async (content, options) => {
+				if (content === `content`) {
+					encodeEntered = true
+					await encodeGate
+				} else if (encodeImpl) {
+					return encodeImpl(content, options)
+				}
+				return Buffer.from(content)
+			})
+
+			type SaveResult = Awaited<ReturnType<DiffViewProvider[`saveChanges`]>>
+			let save: Promise<SaveResult> | undefined
+			let rollback: Promise<void> | undefined
+			try {
+				save = diffViewProvider.saveChanges(false)
+				void save.catch(() => {})
+				// The cancellation has to land inside the encode: while the save is still registered
+				// and before anything was dispatched.
+				for (let attempt = 0; attempt < 40 && !encodeEntered; attempt++) {
+					await new Promise((resolve) => setTimeout(resolve, 1))
+				}
+				if (!encodeEntered) {
+					throw new Error(
+						`this save never reached the codec encode - the window this test needs never opened`,
+					)
+				}
+				rollback = diffViewProvider.revertChanges()
+				void rollback.catch(() => {})
+				await new Promise((resolve) => setTimeout(resolve, 5))
+				failEncode(encodeError)
+				// The save reports the error it earned, unchanged, to its own caller.
+				await expect(save).rejects.toBe(encodeError)
+				// The cancellation completed: it was never told the session was already handled.
+				await rollback
+				// The rollback restored the pre-edit bytes, and they are all the writer ever saw.
+				expect(diskWriteBytes).toEqual([`original`])
+				// The failed save handed the session over rather than handling it with its discard
+				// cleanup - which is what let the rollback above be the last writer.
+				expect(diffViewProvider[`rejectedSaveCleanupHandled`]).toBe(false)
+			} finally {
+				if (encodeImpl) {
+					vi.mocked(vscode.workspace.encode).mockImplementation(encodeImpl)
+				} else {
+					vi.mocked(vscode.workspace.encode).mockReset()
+				}
+				vi.mocked(safeWriteText).mockReset()
+				vi.mocked(safeWriteText).mockResolvedValue(undefined)
+			}
+		})
+
 		it("a single revertChanges waits for the save it cancelled and that save publishes nothing", async () => {
 			// The other half of the window: ONE cancellation, no second revertChanges to join an
 			// already-owns-the-session pass. A cancellation that lands while the save is still encoding

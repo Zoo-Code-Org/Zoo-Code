@@ -880,6 +880,9 @@ export class DiffViewProvider {
 		})
 		this.guardedSaveInFlight = pendingSaveRegistration
 		let encodedContent: Uint8Array | undefined
+		// Set the moment a publish is dispatched below. The catch needs to know whether this save
+		// ever reached the guarded write: a failure before that never touched the target file.
+		let saveDispatched = false
 		try {
 			if (!saveTask) {
 				// Fail closed: without the owning task the observation registry is
@@ -938,6 +941,9 @@ export class DiffViewProvider {
 				}
 			}
 			const guardedSave = guardedWrite(saveTask, this.relPath, encodedContent, writeKind)
+			saveDispatched = true
+			// From here on the target may already carry the bytes of this save, so a later failure keeps
+			// the cleanup below rather than handing the session to a cancellation.
 			// Register the publish before awaiting it: a cancellation that lands
 			// mid-publish waits on this promise (revertChanges) instead of racing its
 			// rollback against the commit rename. Cleared only while the entry is still
@@ -966,12 +972,25 @@ export class DiffViewProvider {
 				this.lastWrittenToken = landedToken
 			}
 		} catch (error) {
+			// Read the claim synchronously at the top of the catch: the release below hands this session
+			// to that cancellation, and a read after an await could report a claim from another pass.
+			const cancellationClaimed = this.teardownCancellationRequested
 			// This path can be reached before any publish exists (no owning task, a failed encode),
 			// so the placeholder registered above is settled and dropped here too: a rollback that
 			// waited on it must be released even when this save never reached guardedWrite.
 			settlePendingSave()
 			if (this.guardedSaveInFlight === pendingSaveRegistration) {
 				this.guardedSaveInFlight = undefined
+			}
+			// A failure that never dispatched a publish left the target exactly as it was: only the rollback
+			// the cancellation asked for can put the pre-edit bytes back. The cleanup below marks the
+			// session handled, and a waiting rollback skips its restore once the cleanup has handled the
+			// session - which would leave the Auto Save preview of the cancelled edit as the final state
+			// of the file. Hand the session to that cancellation and report the error this save earned
+			// unchanged. A dispatched failure keeps the cleanup: there the newer disk bytes are the
+			// truth the cleanup exists to preserve.
+			if (cancellationClaimed && !saveDispatched) {
+				throw error
 			}
 			// Autosave can publish the modified side of the diff before the user
 			// accepts, so the bytes on disk may already be exactly what this save
