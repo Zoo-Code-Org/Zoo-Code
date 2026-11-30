@@ -15434,22 +15434,9 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
 				)
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-				const savedForReadBack10: Record<string, Record<string, unknown>> = {}
-				// @ts-ignore - Replace providerSettingsManager with a test double.
-				provider.providerSettingsManager = {
-					runExclusiveAcrossInstances: runManagerSectionInline,
-					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
-						savedForReadBack10[name] = settings
-						return "saved-id"
-					}),
-					getProfile: vi.fn(async ({ name }: { name: string }) => ({
-						name,
-						id: "saved-id",
-						...savedForReadBack10[name],
-					})),
-					listConfig: vi.fn().mockResolvedValue([]),
-					setModeConfig: vi.fn(),
-				}
+				// The real profile manager over the seeded mockContext secrets store saves and reads
+				// the profile: the sibling overlay below is the stored read-back record, not what
+				// the caller passed in.
 
 				await provider.upsertProviderProfile(
 					"saved-profile",
@@ -15509,22 +15496,9 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
 				)
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-				const savedForReadBack11: Record<string, Record<string, unknown>> = {}
-				// @ts-ignore - Replace providerSettingsManager with a test double.
-				provider.providerSettingsManager = {
-					runExclusiveAcrossInstances: runManagerSectionInline,
-					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
-						savedForReadBack11[name] = settings
-						return "saved-id"
-					}),
-					getProfile: vi.fn(async ({ name }: { name: string }) => ({
-						name,
-						id: "saved-id",
-						...savedForReadBack11[name],
-					})),
-					listConfig: vi.fn().mockResolvedValue([]),
-					setModeConfig: vi.fn(),
-				}
+				// The real profile manager over the seeded mockContext secrets store saves and reads
+				// the profile: the handler rebuild below runs on the stored read-back record, not on
+				// whatever the caller passed in.
 
 				await provider.upsertProviderProfile(
 					"saved-profile",
@@ -15592,22 +15566,9 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
 				)
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-				const savedForReadBack12: Record<string, Record<string, unknown>> = {}
-				// @ts-ignore - Replace providerSettingsManager with a test double.
-				provider.providerSettingsManager = {
-					runExclusiveAcrossInstances: runManagerSectionInline,
-					saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
-						savedForReadBack12[name] = settings
-						return "saved-id"
-					}),
-					getProfile: vi.fn(async ({ name }: { name: string }) => ({
-						name,
-						id: "saved-id",
-						...savedForReadBack12[name],
-					})),
-					listConfig: vi.fn().mockResolvedValue([]),
-					setModeConfig: vi.fn(),
-				}
+				// The real profile manager over the seeded mockContext secrets store saves and reads
+				// the profile: the queue's id and the read-back below are the stored record, not
+				// whatever the caller passed in.
 
 				const savedProfileId = await provider.upsertProviderProfile(
 					"saved-profile",
@@ -15615,11 +15576,17 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					false,
 				)
 
-				// A save that fails inside the queue's error handling returns no id: every assertion
-				// below that checks something stayed put would then pass on a mutation that never
-				// happened, so pin the queue's success confirmation first and only then check
-				// that nothing followed.
-				expect(savedProfileId).toBe("saved-id")
+				// A save that fails inside the queue's error handling returns no id, and the real
+				// store would then hold no record under that id: pin the queue's success confirmation
+				// against a read-back by id from the real store first, and only then check that
+				// nothing followed.
+				if (typeof savedProfileId !== "string") {
+					throw new Error(`upsertProviderProfile returned ${String(savedProfileId)} instead of a profile id`)
+				}
+				const landedRecord = await provider["providerSettingsManager"]
+					.getProfile({ id: savedProfileId })
+					.catch(() => undefined)
+				expect(landedRecord?.name).toBe("saved-profile")
 
 				// Neither axis points at the saved profile: the save of an unrelated profile must leave
 				// both the view's buffer and its conversation on the profile they already follow.
