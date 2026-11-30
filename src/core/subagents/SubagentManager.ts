@@ -182,6 +182,7 @@ export class SubagentManager {
 			groupId,
 			agentName: definition.name,
 			description: request.description,
+			prompt: request.prompt,
 			modelId: request.model ?? definition.model ?? "inherit",
 			status: "queued",
 			startedAt: now,
@@ -248,8 +249,15 @@ export class SubagentManager {
 		return true
 	}
 
-	/** Cancels every non-terminal run of a parent task, e.g. on task cancel. */
-	cancelAllForParent(parentTaskId: string): void {
+	/**
+	 * Cancels every non-terminal run of a parent task, e.g. on task cancel or
+	 * "new task". After settling the runs it finalizes each affected group so
+	 * the terminal (cancelled) snapshots are persisted into the leader message.
+	 * Without this the webview re-renders cancelled runs as still "running" when
+	 * it rebuilds the chat from saved state after an abort.
+	 */
+	async cancelAllForParent(parentTaskId: string): Promise<void> {
+		const affected: GroupRecord[] = []
 		for (const group of this.groups.values()) {
 			if (group.parentTaskId !== parentTaskId) {
 				continue
@@ -258,6 +266,11 @@ export class SubagentManager {
 			for (const run of [...group.runs.values()]) {
 				this.cancel(run.snapshot.runId)
 			}
+			affected.push(group)
+		}
+
+		for (const group of affected) {
+			await this.completeGroupIfDone(group)
 		}
 	}
 

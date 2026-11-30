@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useEvent } from "react-use"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
-import { Ban, ChevronDown, ChevronRight, FileSearch, Loader2, MonitorPlay } from "lucide-react"
+import { Ban, CheckCircle2, ChevronDown, ChevronRight, Loader2, MonitorPlay } from "lucide-react"
 
 import type { ExtensionMessage, SubagentRunSnapshot, SubagentStatus } from "@roo-code/types"
 
@@ -64,9 +64,7 @@ export interface SubagentGroupCardProps {
 
 export const SubagentGroupCard = ({ groupId, initialRuns }: SubagentGroupCardProps) => {
 	const { t } = useAppTranslation()
-	const [runs, setRuns] = useState<SubagentRunSnapshot[]>(
-		() => groupCache.get(groupId) ?? initialRuns ?? [],
-	)
+	const [runs, setRuns] = useState<SubagentRunSnapshot[]>(() => groupCache.get(groupId) ?? initialRuns ?? [])
 
 	useEffect(() => {
 		if (initialRuns && initialRuns.length > 0) {
@@ -138,7 +136,7 @@ export const SubagentGroupCard = ({ groupId, initialRuns }: SubagentGroupCardPro
 				{activeCount > 0 ? (
 					<Loader2 className="size-3.5 animate-spin" />
 				) : (
-					<FileSearch className="size-3.5" />
+					<CheckCircle2 className="size-3.5" />
 				)}
 				<span className="text-xs font-medium">{header}</span>
 			</div>
@@ -188,9 +186,7 @@ const SubagentCard = ({ run }: { run: SubagentRunSnapshot }) => {
 					</div>
 				</div>
 				<div className="flex items-center gap-1 shrink-0">
-					{run.partial && (
-						<span className="text-yellow-600">{t("chat:subagents.partial")}</span>
-					)}
+					{run.partial && <span className="text-yellow-600">{t("chat:subagents.partial")}</span>}
 					<StandardTooltip content={t("chat:subagents.viewLive")}>
 						<Button
 							variant="ghost"
@@ -213,24 +209,6 @@ const SubagentCard = ({ run }: { run: SubagentRunSnapshot }) => {
 							</Button>
 						</StandardTooltip>
 					)}
-					{terminal && (
-						<StandardTooltip content={t("chat:subagents.inspect")}>
-							<Button
-								variant="ghost"
-								size="icon"
-								className="size-6"
-								aria-label={t("chat:subagents.inspect")}
-								onClick={() =>
-									vscode.postMessage({
-										type: "inspectSubagentTranscript",
-										runId: run.runId,
-										openInTab: true,
-									})
-								}>
-								<FileSearch className="size-3" />
-							</Button>
-						</StandardTooltip>
-					)}
 				</div>
 			</div>
 
@@ -238,14 +216,13 @@ const SubagentCard = ({ run }: { run: SubagentRunSnapshot }) => {
 				<div className="mt-1 text-vscode-foreground/80 line-clamp-2 whitespace-pre-wrap">{run.summary}</div>
 			)}
 
-			{meta && (
-				<div className="mt-1 text-vscode-descriptionForeground flex flex-wrap gap-x-3">{meta}</div>
-			)}
+			{meta && <div className="mt-1 text-vscode-descriptionForeground flex flex-wrap gap-x-3">{meta}</div>}
 
 			{expanded && hasActivity && run.activity && <SubagentActivityFeed activity={run.activity} />}
 
 			<SubagentLiveViewer
 				runId={run.runId}
+				run={run}
 				title={run.description || run.agentName}
 				isOpen={liveOpen}
 				ended={terminal}

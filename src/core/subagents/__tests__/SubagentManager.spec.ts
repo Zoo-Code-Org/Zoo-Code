@@ -239,17 +239,24 @@ describe("SubagentManager", () => {
 		await expect(running).resolves.toMatchObject({ status: "cancelled" })
 	})
 
-	it("cancels every run of the parent task", async () => {
+	it("cancels every run of the parent task and persists them as cancelled", async () => {
 		createManager({ maxConcurrentSubagents: 1 })
 
 		const running = spawn()
 		const queued = spawn()
 		await flush()
 
-		manager.cancelAllForParent("parent-1")
+		await manager.cancelAllForParent("parent-1")
 
 		expect(factory.runs[0].cancelCount).toBe(1)
 		await expect(queued).resolves.toMatchObject({ status: "cancelled" })
+
+		// The group is finalized so a re-rendered chat shows cancelled runs
+		// instead of a stale "running" snapshot.
+		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledWith("group-1", [
+			expect.objectContaining({ runId: "run-1", status: "cancelled" }),
+			expect.objectContaining({ runId: "run-2", status: "cancelled" }),
+		])
 
 		factory.runs[0].resolve(outcome("run-1", { status: "cancelled" }))
 		await running

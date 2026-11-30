@@ -816,6 +816,16 @@ export class ClineProvider
 	public async evictCurrentTask(): Promise<void> {
 		const current = this.getCurrentTask()
 		const storedHistory = current ? this.taskHistoryStore.get(current.taskId) : undefined
+		if (current) {
+			// The task we are leaving is removed from the stack but its headless
+			// subagents would otherwise keep running. Cancel and persist them so
+			// they stop and no longer show as "running" after a new task / switch.
+			await this.getSubagentManager()
+				.cancelAllForParent(current.taskId)
+				.catch(() => {
+					// A closed manager or failing store must not block the switch.
+				})
+		}
 		await this.removeClineFromStack()
 		if (storedHistory?.status === "active" && storedHistory.parentTaskId) {
 			await this.markDelegatedChildInterrupted({
@@ -3022,7 +3032,7 @@ export class ClineProvider
 
 			// Stop any child that is still running; its storage disappears below.
 			for (const taskId of allIdsToDelete) {
-				this.subagentManagerInstance?.cancelAllForParent(taskId)
+				await this.subagentManagerInstance?.cancelAllForParent(taskId)
 				this.subagentManagerInstance?.clearStateForParent(taskId)
 			}
 
@@ -4635,7 +4645,7 @@ export class ClineProvider
 		task.setAbortReason("user_cancelled")
 
 		// Stop every headless child of this task before the parent unwinds.
-		this.getSubagentManager().cancelAllForParent(task.taskId)
+		await this.getSubagentManager().cancelAllForParent(task.taskId)
 
 		// Capture the current instance to detect if rehydrate already occurred elsewhere
 		const originalInstanceId = task.instanceId

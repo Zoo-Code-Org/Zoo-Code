@@ -137,6 +137,8 @@ export const subagentRunSnapshotSchema = z.object({
 	groupId: z.string(),
 	agentName: z.string(),
 	description: z.string(),
+	/** Full instruction the subagent was given, shown on demand in the viewer. */
+	prompt: z.string().optional(),
 	modelId: z.string(),
 	status: subagentStatusSchema,
 	startedAt: z.number(),

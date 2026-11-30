@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useEvent } from "react-use"
-import { Bot, ChevronDown, ChevronUp, Lightbulb, SquareTerminal, User } from "lucide-react"
+import { Bot, CheckCircle2, ChevronDown, ChevronUp, ClipboardList, ListChecks, X } from "lucide-react"
 
-import type { ExtensionMessage, SubagentTranscriptMessage, SubagentTranscriptBlock } from "@roo-code/types"
+import type { ExtensionMessage, SubagentRunSnapshot, SubagentToolActivity } from "@roo-code/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { Modal } from "@src/components/common/Modal"
@@ -11,235 +11,308 @@ import { vscode } from "@src/utils/vscode"
 import { cn } from "@src/lib/utils"
 
 import { Markdown } from "./Markdown"
-import { ToolUseBlock, ToolUseBlockHeader } from "../common/ToolUseBlock"
-
-/** Only this many transcript messages are rendered; earlier ones load on demand. */
-const INITIAL_WINDOW = 200
-const LOAD_STEP = 200
-
-/** Matches the chat message header (icon + bold label + indented content). */
-const HEADER_STYLE: React.CSSProperties = {
-	display: "flex",
-	alignItems: "center",
-	gap: "10px",
-	cursor: "default",
-	marginBottom: "8px",
-	wordBreak: "break-word",
-}
 
 interface SubagentLiveViewerProps {
 	runId: string
 	title: string
 	isOpen: boolean
-	/** True when the run already reached a terminal state; the transcript is static. */
+	/** Latest run snapshot, so the dashboard can show progress without fetching. */
+	run?: SubagentRunSnapshot
+	/** True when the run already reached a terminal state. */
 	ended?: boolean
 	onClose: () => void
 }
 
+/** Formats a millisecond duration as a compact string, e.g. `2m 5s`, `8.4s`. */
+function formatDuration(ms: number): string {
+	if (!Number.isFinite(ms) || ms < 0) {
+		return ""
+	}
+	const totalSeconds = ms / 1000
+	if (totalSeconds < 60) {
+		return `${totalSeconds.toFixed(1)}s`
+	}
+	const minutes = Math.floor(totalSeconds / 60)
+	const seconds = Math.round(totalSeconds % 60)
+	return `${minutes}m ${seconds}s`
+}
+
+function statusLabel(status: SubagentRunSnapshot["status"]): { key: string; tone: string } {
+	switch (status) {
+		case "running":
+			return { key: "chat:subagents.dashRunning", tone: "text-yellow-600" }
+		case "completed":
+			return { key: "chat:subagents.dashCompleted", tone: "text-green-600" }
+		case "failed":
+			return { key: "chat:subagents.dashFailed", tone: "text-red-600" }
+		case "cancelled":
+			return { key: "chat:subagents.dashCancelled", tone: "text-vscode-descriptionForeground" }
+		default:
+			return { key: "chat:subagents.dashQueued", tone: "text-vscode-descriptionForeground" }
+	}
+}
+
+/** Human label for one activity entry, falling back to the raw tool name. */
+function actionLabel(activity: SubagentToolActivity, t: (k: string) => string): string {
+	return activity.labelKey ? t(`chat:subagents.actions.${activity.labelKey}`) : activity.tool
+}
+
 /**
- * Dedicated, read-only live transcript viewer for one subagent run. It renders
- * the child conversation in the same visual language as the chat (message
- * headers, collapsible reasoning, tool blocks, user bubbles) so it reads like a
- * chat. It lives inside the chat webview but is a separate diagnostic surface:
- * nothing here is ever mixed into the parent conversation message list. It
- * stays open after the run completes so the transcript can be reviewed.
+ * Read-only progress view for one subagent run. It leads with the instruction
+ * the subagent was given, then shows the sequence of steps it has performed so
+ * far, and the conclusion appears at the bottom once the run finishes. The raw
+ * conversation (tool calls, outputs) is intentionally not shown here.
  */
-export const SubagentLiveViewer = ({ runId, title, isOpen, ended = false, onClose }: SubagentLiveViewerProps) => {
+export const SubagentLiveViewer = ({ runId, title, isOpen, run, ended = false, onClose }: SubagentLiveViewerProps) => {
 	const { t } = useAppTranslation()
-	const [messages, setMessages] = useState<SubagentTranscriptMessage[]>([])
-	const [windowStart, setWindowStart] = useState(0)
-	const scrollRef = useRef<HTMLDivElement>(null)
-	const followRef = useRef(true)
+	const [snapshot, setSnapshot] = useState<SubagentRunSnapshot | undefined>(run)
+	const [now, setNow] = useState(Date.now())
+	const [progressExpanded, setProgressExpanded] = useState(false)
 
 	useEffect(() => {
 		if (!isOpen || !runId) {
 			return
 		}
-		setMessages([])
-		setWindowStart(0)
-		followRef.current = true
-
+		setSnapshot(run)
 		vscode.postMessage({ type: "setSubagentLiveViewer", runId, open: true })
-		vscode.postMessage({ type: "requestSubagentTranscript", runId })
 
 		return () => {
 			vscode.postMessage({ type: "setSubagentLiveViewer", runId, open: false })
 		}
-	}, [isOpen, runId])
+	}, [isOpen, runId, run])
+
+	// Tick once a second while open so the elapsed clock moves for active runs.
+	// Terminal runs ignore `now` in the render (they use `durationMs`).
+	useEffect(() => {
+		if (!isOpen) {
+			return
+		}
+		const id = setInterval(() => setNow(Date.now()), 1000)
+		return () => clearInterval(id)
+	}, [isOpen])
 
 	const onMessage = useCallback(
 		(event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
-			if (message.type !== "subagentTranscriptChunk" || !message.subagentTranscriptChunk) {
-				return
-			}
-			if (message.subagentTranscriptChunk.runId !== runId) {
-				return
-			}
-			const chunk = message.subagentTranscriptChunk
-			setMessages((prev) => {
-				if (prev.some((m) => m.seq === chunk.seq)) {
-					return prev
+			if (message.type === "subagentUpdate" && message.subagentUpdate) {
+				const match = message.subagentUpdate.runs.find((snap) => snap.runId === runId)
+				if (match) {
+					setSnapshot((prev) => ({ ...prev, ...match }))
 				}
-				return [...prev, chunk].sort((a, b) => a.seq - b.seq)
-			})
+			}
 		},
 		[runId],
 	)
 
 	useEvent("message", onMessage)
 
-	useEffect(() => {
-		const el = scrollRef.current
-		if (el && followRef.current) {
-			el.scrollTop = el.scrollHeight
-		}
-	}, [messages])
+	const status: SubagentRunSnapshot["status"] = snapshot?.status ?? (ended ? "completed" : "running")
+	const badge = statusLabel(status)
+	const isTerminal = status === "completed" || status === "failed" || status === "cancelled"
+	const startedAt = snapshot?.startedAt
+	const elapsed =
+		startedAt === undefined ? undefined : formatDuration(snapshot?.durationMs ?? (isTerminal ? 0 : now - startedAt))
+	const runActivity = snapshot?.activity ?? []
 
-	const handleScroll = useCallback(() => {
-		const el = scrollRef.current
-		if (!el) {
-			return
-		}
-		followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-	}, [])
-
-	// Keep the tail visible as live chunks arrive unless the user is reading history.
-	const effectiveStart = Math.max(windowStart, messages.length - INITIAL_WINDOW)
-	const visible = messages.slice(Math.min(effectiveStart, messages.length))
-
-	const loadEarlier = useCallback(() => {
-		setWindowStart((w) => Math.max(0, w + LOAD_STEP))
-	}, [])
+	// The activity is appended in chronological order (oldest to newest). The
+	// dashboard stays compact by showing only the most recent few entries; the
+	// rest are revealed when the "show all" toggle is opened.
+	const RECENT_ACTIVITY_LIMIT = 5
+	const hasMoreActivity = runActivity.length > RECENT_ACTIVITY_LIMIT
+	const visibleActivity =
+		hasMoreActivity && !progressExpanded ? runActivity.slice(-RECENT_ACTIVITY_LIMIT) : runActivity
+	const hiddenCount = hasMoreActivity && !progressExpanded ? runActivity.length - RECENT_ACTIVITY_LIMIT : 0
 
 	return (
 		<Modal isOpen={isOpen} onClose={onClose}>
-			<div className="flex items-center justify-between gap-2 border-b border-vscode-panel-border px-4 py-2">
+			<div className="flex items-center justify-between gap-2 border-b border-vscode-panel-border px-4 py-2.5">
 				<div className="flex items-center gap-2 min-w-0">
 					<Bot className="size-4 shrink-0" />
-					<span className="text-xs font-medium truncate">{title}</span>
-					<span className="text-vscode-descriptionForeground text-xs shrink-0">
-						{ended ? t("chat:subagents.liveEnded") : t("chat:subagents.liveTitle")}
-					</span>
+					<span className="text-xs font-medium truncate">{snapshot?.agentName ?? title}</span>
 				</div>
-				<Button variant="ghost" size="icon" onClick={onClose} aria-label={t("chat:subagents.close")}>
-					<ChevronDown className="size-4" />
-				</Button>
-			</div>
-
-			<div className="flex-1 overflow-y-auto px-4 py-3" ref={scrollRef} onScroll={handleScroll}>
-				{visible.length === 0 ? (
-					<div className="text-vscode-descriptionForeground text-xs">{t("chat:subagents.noActivity")}</div>
-				) : (
-					<div className="space-y-4">
-						{visible.map((m) => (
-							<TranscriptMessage key={m.seq} message={m} t={t} />
-						))}
-					</div>
-				)}
-			</div>
-
-			<div className="flex items-center gap-2 border-t border-vscode-panel-border px-4 py-2">
-				{effectiveStart > 0 && (
-					<Button variant="outline" size="sm" onClick={loadEarlier}>
-						{t("chat:subagents.loadEarlier")}
+				<div className="flex items-center gap-3 shrink-0">
+					<span className={cn("text-xs font-medium", badge.tone)}>{t(badge.key)}</span>
+					{elapsed && (
+						<span className="text-vscode-descriptionForeground text-xs font-mono tabular-nums">
+							{elapsed}
+						</span>
+					)}
+					<Button variant="ghost" size="icon" onClick={onClose} aria-label={t("chat:subagents.close")}>
+						<X className="size-4" />
 					</Button>
-				)}
+				</div>
+			</div>
+
+			<div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
+				<Section icon={<ClipboardList className="size-3.5" />} label={t("chat:subagents.dashInstruction")}>
+					<Instruction snapshot={snapshot} t={t} />
+				</Section>
+
+				<Section
+					icon={<ListChecks className="size-3.5" />}
+					label={t("chat:subagents.dashProgress")}
+					action={
+						hasMoreActivity ? (
+							<button
+								className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider hover:bg-vscode-list-hoverBackground hover:text-vscode-foreground"
+								onClick={() => setProgressExpanded((v) => !v)}
+								aria-expanded={progressExpanded}>
+								{progressExpanded ? (
+									<ChevronUp className="size-3.5" />
+								) : (
+									<ChevronDown className="size-3.5" />
+								)}
+								{progressExpanded
+									? t("chat:subagents.dashShowLess")
+									: t("chat:subagents.dashShowMoreCount", { count: hiddenCount })}
+							</button>
+						) : undefined
+					}>
+					{runActivity.length === 0 ? (
+						<div className="text-xs text-vscode-descriptionForeground">
+							{t("chat:subagents.dashStarting")}
+						</div>
+					) : (
+						<div className="flex flex-col">
+							{visibleActivity.map((activity) => (
+								<div key={activity.id} className="flex items-baseline gap-2 py-0.5 text-sm">
+									<span className="w-5 flex-none text-xs text-vscode-descriptionForeground tabular-nums">
+										{runActivity.findIndex((candidate) => candidate.id === activity.id) + 1}
+									</span>
+									<span className="truncate">
+										<span className="font-medium">{actionLabel(activity, t)}</span>
+										{activity.path && (
+											<span className="text-vscode-descriptionForeground">
+												{" "}
+												· {activity.path}
+											</span>
+										)}
+									</span>
+								</div>
+							))}
+						</div>
+					)}
+					{status === "running" && snapshot?.currentAction && (
+						<div className="mt-2 flex items-center gap-2 rounded border border-vscode-panel-border bg-vscode-editorWidget-background/40 px-3 py-2 text-sm">
+							<span className="size-2 flex-none rounded-full bg-yellow-500 animate-pulse" />
+							<span className="shrink-0 text-vscode-descriptionForeground">
+								{t("chat:subagents.dashWorkingOn")}
+							</span>
+							<span className="truncate">{snapshot.currentAction}</span>
+						</div>
+					)}
+				</Section>
+
+				<Conclusion snapshot={snapshot} status={status} t={t} />
 			</div>
 		</Modal>
 	)
 }
 
-function TranscriptMessage({ message, t }: { message: SubagentTranscriptMessage; t: (k: string) => string }) {
-	const isUser = message.role === "user"
-	const HeaderIcon = isUser ? User : Bot
+function Section({
+	icon,
+	label,
+	action,
+	children,
+}: {
+	icon: React.ReactNode
+	label: string
+	action?: React.ReactNode
+	children: React.ReactNode
+}) {
 	return (
-		<div className="group">
-			<div style={HEADER_STYLE}>
-				<HeaderIcon className="w-4 shrink-0" />
-				<span className="font-bold">
-					{isUser ? t("chat:subagents.roleUser") : t("chat:subagents.roleAssistant")}
-				</span>
+		<div>
+			<div className="mb-2 flex items-center gap-1.5 text-vscode-descriptionForeground">
+				<span className="flex size-3.5 items-center justify-center">{icon}</span>
+				<span className="text-[10px] font-bold uppercase tracking-wider">{label}</span>
+				{action && <span className="ml-auto">{action}</span>}
 			</div>
-			<div className="pl-6 space-y-2">
-				{message.blocks.map((block, i) => (
-					<BlockView key={i} block={block} user={isUser} t={t} />
-				))}
-			</div>
+			{children}
 		</div>
 	)
 }
 
-function BlockView({
-	block,
-	user,
-	t,
-}: {
-	block: SubagentTranscriptBlock
-	user: boolean
-	t: (k: string) => string
-}) {
-	switch (block.type) {
-		case "text":
-			return user ? (
-				<div className="px-3 py-2 rounded-md bg-vscode-editor-foreground/70 text-vscode-editor-background whitespace-pre-wrap break-words">
-					{block.text}
-				</div>
-			) : (
-				<Markdown markdown={block.text} />
-			)
-		case "reasoning":
-			return <ReasoningCollapse text={block.text} t={t} />
-		case "tool_use":
-			return (
-				<ToolUseBlock>
-					<ToolUseBlockHeader>
-						<span className="font-medium">◆ {block.name}</span>
-					</ToolUseBlockHeader>
-					<ToolBlockContent>{block.input}</ToolBlockContent>
-				</ToolUseBlock>
-			)
-		case "tool_result":
-			return (
-				<ToolUseBlock>
-					<ToolUseBlockHeader>
-						<SquareTerminal className="size-3.5 shrink-0" />
-						<span className="font-medium">{t("chat:subagents.result")}</span>
-					</ToolUseBlockHeader>
-					<ToolBlockContent>{block.content}</ToolBlockContent>
-				</ToolUseBlock>
-			)
-		default:
-			return null
-	}
-}
-
-/** Chat-style tool body: monospaced, wrapped, bounded height. */
-function ToolBlockContent({ children }: { children: string }) {
-	return (
-		<pre className="mt-1.5 whitespace-pre-wrap break-words font-mono text-xs text-vscode-foreground max-h-72 overflow-y-auto">
-			{children}
-		</pre>
-	)
-}
-
-/** Mirrors chat's collapsible ReasoningBlock (Lightbulb + "thinking" label). */
-function ReasoningCollapse({ text, t }: { text: string; t: (k: string) => string }) {
+/**
+ * The instruction the subagent was given. It shows the short description by
+ * default; clicking the description toggles the full prompt open, so the
+ * dashboard stays compact at a glance but the exact task text is one click
+ * away.
+ */
+function Instruction({ snapshot, t }: { snapshot?: SubagentRunSnapshot; t: (k: string) => string }) {
 	const [open, setOpen] = useState(false)
+	const prompt = snapshot?.prompt
+	const canToggle = Boolean(prompt && prompt !== snapshot?.description)
 	return (
-		<div className="group">
-			<div
-				className="flex items-center gap-2 cursor-pointer select-none"
-				onClick={() => setOpen((v) => !v)}>
-				<Lightbulb className="w-4 shrink-0" />
-				<span className="font-bold text-vscode-foreground">{t("chat:reasoning.thinking")}</span>
-				<ChevronUp className={cn("w-4 transition-all opacity-0 group-hover:opacity-100", open && "rotate-180")} />
-			</div>
-			{open && text?.trim().length > 0 && (
-				<div className="border-l border-vscode-descriptionForeground/20 ml-2 pl-4 pb-1 text-vscode-descriptionForeground break-words">
-					<Markdown markdown={text} />
-				</div>
+		<div>
+			<button
+				className={cn(
+					"flex w-full items-start gap-2 border-l-2 border-vscode-panel-border pl-3 text-left text-sm leading-relaxed break-words",
+					canToggle && "cursor-pointer hover:text-vscode-foreground",
+				)}
+				onClick={() => canToggle && setOpen((v) => !v)}
+				aria-expanded={open}
+				disabled={!canToggle}>
+				<span className="min-w-0 flex-1">{snapshot?.description || t("chat:subagents.dashStarting")}</span>
+				{canToggle && (
+					<ChevronDown
+						className={cn(
+							"mt-0.5 size-3.5 shrink-0 text-vscode-descriptionForeground transition-transform",
+							open && "rotate-180",
+						)}
+					/>
+				)}
+			</button>
+			{open && prompt && (
+				<pre className="mt-2 ml-3 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded border border-vscode-panel-border bg-vscode-editorWidget-background/40 p-3 font-mono text-xs leading-relaxed">
+					{prompt}
+				</pre>
 			)}
 		</div>
+	)
+}
+
+/** Terminal state only: the conclusion appears once the run finishes. */
+function Conclusion({
+	snapshot,
+	status,
+	t,
+}: {
+	snapshot?: SubagentRunSnapshot
+	status: SubagentRunSnapshot["status"]
+	t: (k: string) => string
+}) {
+	if (status === "running" || status === "queued") {
+		return null
+	}
+
+	let body: React.ReactNode
+	let tone: string
+	if (status === "failed") {
+		tone = "text-red-600"
+		body = <div className="whitespace-pre-wrap break-words text-sm text-red-600">{snapshot?.error}</div>
+	} else if (status === "cancelled") {
+		tone = "text-vscode-descriptionForeground"
+		body = (
+			<div className="text-sm text-vscode-descriptionForeground">{t("chat:subagents.dashCancelledOutcome")}</div>
+		)
+	} else {
+		tone = "text-green-600"
+		const summary = snapshot?.summary
+		body = summary ? (
+			<Markdown markdown={summary} />
+		) : (
+			<div className="text-sm text-vscode-descriptionForeground">{t("chat:subagents.dashNoSummary")}</div>
+		)
+	}
+
+	return (
+		<Section icon={<CheckCircle2 className={cn("size-3.5", tone)} />} label={t("chat:subagents.dashConclusion")}>
+			<div className="border-l-2 border-vscode-panel-border pl-3">
+				{snapshot?.partial && (
+					<div className="mb-2 text-xs font-medium text-yellow-600">{t("chat:subagents.dashPartial")}</div>
+				)}
+				{body}
+			</div>
+		</Section>
 	)
 }

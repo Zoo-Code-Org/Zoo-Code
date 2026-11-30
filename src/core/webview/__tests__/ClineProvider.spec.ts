@@ -4,6 +4,7 @@ import fs from "fs"
 import fsPromises from "fs/promises"
 import * as path from "path"
 import { TaskRegistry } from "../../task/TaskRegistry"
+import { SubagentManager } from "../../subagents/SubagentManager"
 
 import Anthropic from "@anthropic-ai/sdk"
 import * as vscode from "vscode"
@@ -619,6 +620,21 @@ describe("ClineProvider", () => {
 		expect(provider.workspacePath).toBe("/workspace-b")
 		provider["currentWorkspacePath"] = undefined
 		expect(provider.workspacePath).toBeUndefined()
+	})
+
+	test("evictCurrentTask cancels and persists the leaving task's subagents", async () => {
+		const leavingTask = new Task({ ...defaultTaskOptions })
+		provider["taskRegistry"].push(leavingTask)
+		const cancelAll = vi.fn().mockResolvedValue(undefined)
+		vi.spyOn(provider, "getSubagentManager").mockReturnValue({
+			cancelAllForParent: cancelAll,
+		} as unknown as SubagentManager)
+
+		await provider.evictCurrentTask()
+
+		expect(provider.getSubagentManager()).toBeDefined()
+		expect(cancelAll).toHaveBeenCalledTimes(1)
+		expect(cancelAll).toHaveBeenCalledWith(leavingTask.taskId)
 	})
 
 	test("constructor initializes correctly", () => {

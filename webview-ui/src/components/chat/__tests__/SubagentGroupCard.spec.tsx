@@ -11,11 +11,17 @@ vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
 		t: (key: string, options?: Record<string, unknown>) =>
-			options ? `${key} ${Object.entries(options).map(([name, value]) => `${name}=${value}`).join(" ")}` : key,
+			options
+				? `${key} ${Object.entries(options)
+						.map(([name, value]) => `${name}=${value}`)
+						.join(" ")}`
+				: key,
 	}),
 }))
 
-const makeRun = (overrides: Partial<SubagentRunSnapshot> & Pick<SubagentRunSnapshot, "runId">): SubagentRunSnapshot => ({
+const makeRun = (
+	overrides: Partial<SubagentRunSnapshot> & Pick<SubagentRunSnapshot, "runId">,
+): SubagentRunSnapshot => ({
 	parentTaskId: "task-1",
 	toolUseId: `tool-${overrides.runId}`,
 	groupId: "group",
@@ -130,8 +136,18 @@ describe("SubagentGroupCard", () => {
 			parentTaskId: "task-1",
 			groupId: "cancelled-header",
 			runs: [
-				makeRun({ runId: "cancel-a", groupId: "cancelled-header", description: "Stopped task", status: "cancelled" }),
-				makeRun({ runId: "cancel-b", groupId: "cancelled-header", description: "Done task", status: "completed" }),
+				makeRun({
+					runId: "cancel-a",
+					groupId: "cancelled-header",
+					description: "Stopped task",
+					status: "cancelled",
+				}),
+				makeRun({
+					runId: "cancel-b",
+					groupId: "cancelled-header",
+					description: "Done task",
+					status: "completed",
+				}),
 			],
 		})
 
@@ -173,7 +189,7 @@ describe("SubagentGroupCard", () => {
 		expect(postMessage).toHaveBeenCalledWith({ type: "cancelSubagent", runId: "cancel-me" })
 	})
 
-	it("offers the transcript instead of cancel once a run is finished", () => {
+	it("shows only the live viewer button on a finished run (no cancel, no transcript)", () => {
 		render(
 			<SubagentGroupCard
 				groupId="inspect-group"
@@ -189,15 +205,9 @@ describe("SubagentGroupCard", () => {
 			/>,
 		)
 
-		act(() => {
-			screen.getByRole("button", { name: "chat:subagents.inspect" }).click()
-		})
-
-		expect(postMessage).toHaveBeenCalledWith({
-			type: "inspectSubagentTranscript",
-			runId: "done-run",
-			openInTab: true,
-		})
+		expect(screen.getByRole("button", { name: "chat:subagents.viewLive" })).toBeInTheDocument()
+		expect(screen.queryByRole("button", { name: "chat:subagents.cancel" })).not.toBeInTheDocument()
+		expect(screen.queryByRole("button", { name: "chat:subagents.inspect" })).not.toBeInTheDocument()
 	})
 
 	it("keeps the in-chat live viewer button on a finished run for later review", () => {
@@ -219,10 +229,9 @@ describe("SubagentGroupCard", () => {
 			screen.getByRole("button", { name: "chat:subagents.viewLive" }).click()
 		})
 
-		// Opening the viewer asks the extension to subscribe and to send history,
-		// even though the run is already finished.
+		// Opening the viewer asks the extension to subscribe, even though the
+		// run is already finished (so a later run still progresses the view).
 		expect(postMessage).toHaveBeenCalledWith({ type: "setSubagentLiveViewer", runId: "review-run", open: true })
-		expect(postMessage).toHaveBeenCalledWith({ type: "requestSubagentTranscript", runId: "review-run" })
 	})
 })
 
