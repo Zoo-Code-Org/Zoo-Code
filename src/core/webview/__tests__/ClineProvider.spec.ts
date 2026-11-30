@@ -6798,6 +6798,65 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("reports the pinned profile together with the overlay read at the same instant", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+
+			const pinnedSettings = {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "key-of-pinned-profile",
+			}
+			await provider["setViewStateId"]("stable-sidebar-view")
+			await provider.saveViewState("currentApiConfigName", "pinned-profile")
+			await provider.saveViewState("apiConfiguration", pinnedSettings)
+
+			// The competing selection writes both fields through the production setter, so the
+			// per-view buffer holds another profile by the time getState resumes.
+			const competingSettings = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "key-of-competing-profile",
+			}
+			const { CloudService } = await import("@roo-code/cloud")
+			const originalInstance = Object.getOwnPropertyDescriptor(CloudService, "instance")
+			Object.defineProperty(CloudService, "instance", {
+				get: () => ({
+					isAuthenticated: () => false,
+					getUserInfo: () => null,
+					getOrganizationSettings: () => undefined,
+					// The window: getState is suspended inside this await while the competing
+					// selection completes, and only then does the allow-list read settle.
+					getAllowList: async () => {
+						// Both writes go through the public per-view writer, the same one a profile
+						// selection lands through, so the buffer keeps its real upstream flow.
+						await provider.saveViewState("currentApiConfigName", "competing-profile")
+						await provider.saveViewState("apiConfiguration", competingSettings)
+						return ORGANIZATION_ALLOW_ALL
+					},
+				}),
+				configurable: true,
+			})
+
+			const state = await provider.getState().finally(() => {
+				if (originalInstance) {
+					Object.defineProperty(CloudService, "instance", originalInstance)
+				}
+			})
+
+			// The interleaving really happened inside the window: the buffer now holds the
+			// competing profile, so any settings read taken after the allow-list wait serves it.
+			expect(provider["viewLocalState"].apiConfiguration).toEqual(competingSettings)
+			// Name and settings must both describe the profile that was pinned when the read began.
+			expect(state.currentApiConfigName).toBe("pinned-profile")
+			expect(state.apiConfiguration).toEqual(pinnedSettings)
+
+			await provider.dispose()
+		})
+
 		it("reports the fresh global apiConfiguration after a profile activation followed by a global settings write", async () => {
 			const provider = new ClineProvider(
 				mockContext,

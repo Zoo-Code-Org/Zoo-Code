@@ -5181,6 +5181,11 @@ export class ClineProvider
 		// Merge viewLocalState on top of global state so a provider can serve
 		// state values scoped to its own view while preserving ContextProxy defaults.
 		const mergedStateValues = { ...stateValues, ...this.viewLocalState }
+		// The settings overlay is read at the same instant as the pin above, not again after the
+		// awaits below. Both the custom-modes read and the cloud allow-list read are scheduling
+		// points where another selection can replace this view buffer, and a buffer read taken
+		// afterwards pairs this view pin with the settings of whichever profile won that race.
+		const viewApiConfiguration = this.viewLocalState.apiConfiguration
 
 		const customModes = await this.customModesManager.getCustomModes()
 
@@ -5260,9 +5265,9 @@ export class ClineProvider
 		// on Bedrock or OpenAI without their credentials. A view with no overlay at
 		// all still takes the shared settings below, which is the other thread's
 		// construct and untouched here.
-		// The overlay is read from the buffer itself: the raw apiConfiguration state key
-		// is a partial patch from shared-store paths, not a view snapshot.
-		const viewApiConfiguration = this.viewLocalState.apiConfiguration
+		// The overlay is the buffer read captured together with the pin near the top of this method.
+		// The raw apiConfiguration state key is a partial patch from shared-store paths, not a view
+		// snapshot, so it stays out of this resolution.
 		const resolvedApiConfiguration = viewApiConfiguration
 			? {
 					...viewApiConfiguration,
