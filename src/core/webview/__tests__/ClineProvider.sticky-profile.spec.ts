@@ -558,9 +558,11 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				name: "new-profile",
 				id: "new-profile-id",
 				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-profile-key",
 			})
 			const currentTask = {
 				taskId: "test-task-id",
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "pre-activation-key" },
 				setTaskApiConfigName: vi.fn<(name: string) => void>(),
 				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
 				emit: vi.fn(),
@@ -608,6 +610,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// built from the settings the manager just committed. Only the per-mode default needed that state
 			// read, and this caller said it would not persist one, so a failure there must not undo the switch.
 			expect(currentTask.updateApiConfiguration).toHaveBeenCalledTimes(1)
+			// Exact payload, not just a call count: the handler must be rebuilt from the
+			// settings the manager just committed, never from the task's previous configuration.
+			expect(currentTask.updateApiConfiguration).toHaveBeenCalledWith({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-profile-key",
+			})
 			expect(setModeConfigSpy).not.toHaveBeenCalled()
 		})
 
@@ -662,10 +670,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				name: "new-profile",
 				id: "new-profile-id",
 				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-profile-key",
 			})
 			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
 			const currentTask = {
 				taskId: "test-task-id",
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "pre-activation-key" },
 				setTaskApiConfigName: vi.fn<(name: string) => void>(),
 				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
 				emit: vi.fn(),
@@ -710,6 +720,18 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// A failure in the read that feeds the per-mode default must not be the one exception: without it
 			// the profile is switched while the task still runs the handler of the profile it started on.
 			expect(currentTask.updateApiConfiguration).toHaveBeenCalledTimes(1)
+			// The recovery rebuild carries the committed profile's settings, not the handler
+			// configuration the task started with: the payload is pinned exactly, so a rebuild
+			// that hands back the old settings cannot pass.
+			expect(currentTask.updateApiConfiguration).toHaveBeenCalledWith({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-profile-key",
+			})
+			// Recovery is one-sided as shipped: the handler moves to the committed profile while
+			// the sticky name stays where it was, so reopening the task still selects the old
+			// profile until a later write repairs the pin. Pinned as shipped - finding 4733553927
+			// proposes pairing the two updates, and this assertion moves if that lands.
+			expect(currentTask.setTaskApiConfigName).not.toHaveBeenCalled()
 			expect(setModeConfigSpy).not.toHaveBeenCalled()
 		})
 		it("leaves the rebuild alone for a caller that asked for no task rebuild when the post-commit read fails", async () => {
