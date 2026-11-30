@@ -29,7 +29,6 @@ import {
 	GitCommitVertical,
 	GraduationCap,
 	ScrollText,
-	Bot,
 } from "lucide-react"
 
 import {
@@ -76,7 +75,6 @@ import { AutoApproveSettings } from "./AutoApproveSettings"
 import { CheckpointSettings } from "./CheckpointSettings"
 import { NotificationSettings } from "./NotificationSettings"
 import { ContextManagementSettings } from "./ContextManagementSettings"
-import { SubagentSettings } from "./SubagentSettings"
 import { TerminalSettings } from "./TerminalSettings"
 import { ExperimentalSettings } from "./ExperimentalSettings"
 import { LanguageSettings } from "./LanguageSettings"
@@ -123,7 +121,6 @@ export const sectionNames = [
 	"contextManagement",
 	"terminal",
 	"modes",
-	"subagents",
 	"mcp",
 	"worktrees",
 	"prompts",
@@ -619,7 +616,6 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		() => [
 			{ id: "providers", icon: Plug },
 			{ id: "modes", icon: UsersRound },
-			{ id: "subagents", icon: Bot },
 			{ id: "skills", icon: GraduationCap },
 			{ id: "slashCommands", icon: SquareSlash },
 			{ id: "rules", icon: ScrollText },
@@ -991,16 +987,6 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 						{/* Modes Section */}
 						{renderTab === "modes" && <ModesView />}
 
-						{/* Subagents Section */}
-						{renderTab === "subagents" && (
-							<SubagentSettings
-								subagentsEnabled={subagentsEnabled}
-								maxConcurrentSubagents={maxConcurrentSubagents}
-								defaultSubagentMaxTurns={defaultSubagentMaxTurns}
-								setCachedStateField={setCachedStateField}
-							/>
-						)}
-
 						{/* MCP Section */}
 						{renderTab === "mcp" && (
 							<McpView
@@ -1060,6 +1046,10 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								setImageGenerationProvider={setImageGenerationProvider}
 								setOpenRouterImageApiKey={setOpenRouterImageApiKey}
 								setImageGenerationSelectedModel={setImageGenerationSelectedModel}
+								subagentsEnabled={subagentsEnabled}
+								maxConcurrentSubagents={maxConcurrentSubagents}
+								defaultSubagentMaxTurns={defaultSubagentMaxTurns}
+								setCachedStateField={setCachedStateField}
 							/>
 						)}
 

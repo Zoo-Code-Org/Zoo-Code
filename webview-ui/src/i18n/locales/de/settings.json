@@ -715,7 +715,7 @@
 		},
 		"maxTurns": {
 			"label": "Standardmäßige maximale Turns pro Subagent",
-			"description": "Turn-Limit für Subagenten, deren Definition kein Limit festlegt. Ein Subagent, der das Limit erreicht, stoppt und gibt eine Teilzusammenfassung."
+			"description": "Turn-Limit für Subagenten, deren Definition kein Limit festlegt. Ein Subagent, der das Limit erreicht, stoppt und gibt eine Teilzusammenfassung. 0 bedeutet unbegrenzt."
 		}
 	},
 	"checkpoints": {

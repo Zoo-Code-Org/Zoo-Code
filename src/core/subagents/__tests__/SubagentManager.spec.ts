@@ -70,10 +70,7 @@ const definition = (overrides: Partial<SubagentDefinition> = {}): SubagentDefini
 	...overrides,
 })
 
-const outcome = (
-	runId: string,
-	overrides: Partial<SubagentToolOutcome> = {},
-): SubagentToolOutcome => ({
+const outcome = (runId: string, overrides: Partial<SubagentToolOutcome> = {}): SubagentToolOutcome => ({
 	runId,
 	agentName: "explore",
 	status: "completed",
@@ -271,19 +268,13 @@ describe("SubagentManager", () => {
 		await flush()
 
 		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
-		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledWith(
-			"group-1",
-			[
-				expect.objectContaining({ runId: "run-1", status: "completed" }),
-				expect.objectContaining({ runId: "run-2", status: "failed" }),
-			],
-		)
+		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledWith("group-1", [
+			expect.objectContaining({ runId: "run-1", status: "completed" }),
+			expect.objectContaining({ runId: "run-2", status: "failed" }),
+		])
 
 		expect(provider.taskHistoryStore.atomicReadAndUpdate).toHaveBeenCalledTimes(2)
-		expect(provider.taskHistoryStore.atomicReadAndUpdate).toHaveBeenCalledWith(
-			"run-1",
-			expect.any(Function),
-		)
+		expect(provider.taskHistoryStore.atomicReadAndUpdate).toHaveBeenCalledWith("run-1", expect.any(Function))
 
 		await manager.finalizeGroup("group-1")
 		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
@@ -309,6 +300,15 @@ describe("SubagentManager", () => {
 
 		expect(factory.runs[0].options.maxTurns).toBe(3)
 		expect(factory.runs[1].options.maxTurns).toBe(9)
+	})
+
+	it("passes an unlimited (0) default maxTurns through to the runner", async () => {
+		createManager({ defaultSubagentMaxTurns: 0 })
+
+		spawn()
+		await flush()
+
+		expect(factory.runs[0].options.maxTurns).toBe(0)
 	})
 
 	it("emits only subagentUpdate messages and never posts task state", async () => {

@@ -215,7 +215,10 @@ export type SubagentHistoryMeta = z.infer<typeof subagentHistoryMetaSchema>
 export const DEFAULT_MAX_CONCURRENT_SUBAGENTS = 4
 export const MIN_CONCURRENT_SUBAGENTS = 1
 export const MAX_CONCURRENT_SUBAGENTS = 8
-export const DEFAULT_SUBAGENT_MAX_TURNS = 15
+// The default is unlimited (0) so subagents run until they finish or are stopped.
+/** Sentinel `maxTurns` meaning "no turn limit". */
+export const UNLIMITED_SUBAGENT_MAX_TURNS = 0
+export const DEFAULT_SUBAGENT_MAX_TURNS = UNLIMITED_SUBAGENT_MAX_TURNS
 export const MAX_SUBAGENT_MAX_TURNS = 100
 
 /**

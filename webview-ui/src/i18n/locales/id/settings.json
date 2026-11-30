@@ -714,7 +714,7 @@
 		},
 		"maxTurns": {
 			"label": "Putaran maksimum default per subagen",
-			"description": "Batas putaran untuk subagen yang definisinya tidak menetapkannya. Subagen yang mencapai batas berhenti dan mengembalikan ringkasan parsial."
+			"description": "Batas putaran untuk subagen yang definisinya tidak menetapkannya. Subagen yang mencapai batas berhenti dan mengembalikan ringkasan parsial. 0 berarti tanpa batas."
 		}
 	},
 	"checkpoints": {

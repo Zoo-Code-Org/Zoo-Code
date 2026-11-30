@@ -717,7 +717,7 @@
 		},
 		"maxTurns": {
 			"label": "Domyślna maksymalna liczba tur na podagenta",
-			"description": "Limit tur dla podagentów, których definicja go nie określa. Podagent, który osiągnie limit, zatrzymuje się i zwraca częściowe podsumowanie."
+			"description": "Limit tur dla podagentów, których definicja go nie określa. Podagent, który osiągnie limit, zatrzymuje się i zwraca częściowe podsumowanie. 0 oznacza nieograniczony."
 		}
 	},
 	"checkpoints": {

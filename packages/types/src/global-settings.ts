@@ -345,17 +345,13 @@ export const globalSettingsSchema = z.object({
 	 * Maximum number of subagent runs executing at the same time per provider.
 	 * @default 4
 	 */
-	maxConcurrentSubagents: z
-		.number()
-		.int()
-		.min(MIN_CONCURRENT_SUBAGENTS)
-		.max(MAX_CONCURRENT_SUBAGENTS)
-		.optional(),
+	maxConcurrentSubagents: z.number().int().min(MIN_CONCURRENT_SUBAGENTS).max(MAX_CONCURRENT_SUBAGENTS).optional(),
 	/**
 	 * Default `maxTurns` for subagents whose definition does not set one.
-	 * @default 15
+	 * `0` means unlimited (the subagent runs until it finishes or is stopped).
+	 * @default 0 (unlimited)
 	 */
-	defaultSubagentMaxTurns: z.number().int().min(1).max(MAX_SUBAGENT_MAX_TURNS).optional(),
+	defaultSubagentMaxTurns: z.number().int().min(0).max(MAX_SUBAGENT_MAX_TURNS).optional(),
 })
 
 export type GlobalSettings = z.infer<typeof globalSettingsSchema>

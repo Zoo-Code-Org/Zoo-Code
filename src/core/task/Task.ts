@@ -4237,7 +4237,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		while (!this.abort) {
 			// A headless run stops at its turn cap instead of looping forever.
 			// `subagentPartial` tells the parent the report is incomplete.
-			if (this.subagent && this.maxTurns !== undefined && this.subagentTurnCount >= this.maxTurns) {
+			// A `maxTurns` of 0 means unlimited, so the cap only applies when > 0.
+			if (
+				this.subagent &&
+				this.maxTurns !== undefined &&
+				this.maxTurns > 0 &&
+				this.subagentTurnCount >= this.maxTurns
+			) {
 				this.subagentPartial = true
 				break
 			}
@@ -6349,10 +6355,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Headless runs use their definition's tool policy: no nested spawn,
 			// no delegation, no mode switch, no blocking question.
 			allTools = filterToolsForSubagent(allTools, this.subagent.definition)
-			allowedFunctionNames = filterAllowedFunctionNamesForSubagent(
-				allowedFunctionNames,
-				this.subagent.definition,
-			)
+			allowedFunctionNames = filterAllowedFunctionNamesForSubagent(allowedFunctionNames, this.subagent.definition)
 		} else if (allTools.some((tool) => "function" in tool && tool.function?.name === "spawn_subagent")) {
 			// The parent prompt pays only for the agents this workspace exposes.
 			const catalog = this.providerRef.deref()?.getSubagentRegistry?.()?.getCatalog() ?? []

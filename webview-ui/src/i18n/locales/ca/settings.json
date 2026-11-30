@@ -716,7 +716,7 @@
 		},
 		"maxTurns": {
 			"label": "Torns màxims predeterminats per subagent",
-			"description": "Límit de torns per als subagents la definició dels quals no n'estableix cap. Un subagent que assoleix el límit s'atura i retorna un resum parcial."
+			"description": "Límit de torns per als subagents la definició dels quals no n'estableix cap. Un subagent que assoleix el límit s'atura i retorna un resum parcial. 0 vol dir il·limitat."
 		}
 	},
 	"checkpoints": {

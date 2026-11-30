@@ -716,7 +716,7 @@
 		},
 		"maxTurns": {
 			"label": "Tours maximum par défaut par sous-agent",
-			"description": "Limite de tours pour les sous-agents dont la définition n'en fixe pas. Un sous-agent qui atteint la limite s'arrête et renvoie un résumé partiel."
+			"description": "Limite de tours pour les sous-agents dont la définition n'en fixe pas. Un sous-agent qui atteint la limite s'arrête et renvoie un résumé partiel. 0 signifie illimité."
 		}
 	},
 	"checkpoints": {

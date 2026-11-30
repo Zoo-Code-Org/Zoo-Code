@@ -716,7 +716,7 @@
 		},
 		"maxTurns": {
 			"label": "Turni massimi predefiniti per sottoagente",
-			"description": "Limite di turni per sottoagenti la cui definizione non ne imposta uno. Un sottoagente che raggiunge il limite si ferma e restituisce un riepilogo parziale."
+			"description": "Limite di turni per sottoagenti la cui definizione non ne imposta uno. Un sottoagente che raggiunge il limite si ferma e restituisce un riepilogo parziale. 0 significa illimitato."
 		}
 	},
 	"checkpoints": {

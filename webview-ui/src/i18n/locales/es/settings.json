@@ -716,7 +716,7 @@
 		},
 		"maxTurns": {
 			"label": "Turns máximos predeterminados por subagente",
-			"description": "Límite de turnos para subagentes cuya definición no establece uno. Un subagente que alcanza el límite se detiene y devuelve un resumen parcial."
+			"description": "Límite de turnos para subagentes cuya definición no establece uno. Un subagente que alcanza el límite se detiene y devuelve un resumen parcial. 0 significa ilimitado."
 		}
 	},
 	"checkpoints": {

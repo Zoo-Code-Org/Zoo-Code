@@ -714,7 +714,7 @@
 		},
 		"maxTurns": {
 			"label": "Số lượt tối đa mặc định cho mỗi tiểu tác nhân",
-			"description": "Giới hạn lượt cho tiểu tác nhân mà định nghĩa không đặt một lượt. Tiểu tác nhân đạt giới hạn sẽ dừng lại và trả về bản tóm tắt một phần."
+			"description": "Giới hạn lượt cho tiểu tác nhân mà định nghĩa không đặt một lượt. Tiểu tác nhân đạt giới hạn sẽ dừng lại và trả về bản tóm tắt một phần. 0 có nghĩa là không giới hạn."
 		}
 	},
 	"checkpoints": {

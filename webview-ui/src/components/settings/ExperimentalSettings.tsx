@@ -7,13 +7,16 @@ import { EXPERIMENT_IDS, experimentConfigsMap } from "@roo/experiments"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { cn } from "@src/lib/utils"
 
-import { SetExperimentEnabled } from "./types"
+import { SetCachedStateField, SetExperimentEnabled } from "./types"
 import { SectionHeader } from "./SectionHeader"
 import { Section } from "./Section"
 import { SearchableSetting } from "./SearchableSetting"
 import { ExperimentalFeature } from "./ExperimentalFeature"
 import { ImageGenerationSettings } from "./ImageGenerationSettings"
 import { CustomToolsSettings } from "./CustomToolsSettings"
+import { SubagentSettings } from "./SubagentSettings"
+
+type SubagentSettingsFields = "subagentsEnabled" | "maxConcurrentSubagents" | "defaultSubagentMaxTurns"
 
 type ExperimentalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	experiments: Experiments
@@ -26,6 +29,10 @@ type ExperimentalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	setImageGenerationProvider?: (provider: ImageGenerationProvider) => void
 	setOpenRouterImageApiKey?: (apiKey: string) => void
 	setImageGenerationSelectedModel?: (model: string) => void
+	subagentsEnabled?: boolean
+	maxConcurrentSubagents?: number
+	defaultSubagentMaxTurns?: number
+	setCachedStateField?: SetCachedStateField<SubagentSettingsFields>
 }
 
 export const ExperimentalSettings = ({
@@ -39,6 +46,10 @@ export const ExperimentalSettings = ({
 	setImageGenerationProvider,
 	setOpenRouterImageApiKey,
 	setImageGenerationSelectedModel,
+	subagentsEnabled,
+	maxConcurrentSubagents,
+	defaultSubagentMaxTurns,
+	setCachedStateField,
 	className,
 	...props
 }: ExperimentalSettingsProps) => {
@@ -121,6 +132,16 @@ export const ExperimentalSettings = ({
 							</SearchableSetting>
 						)
 					})}
+
+				{setCachedStateField && (
+					<SubagentSettings
+						embedded
+						subagentsEnabled={subagentsEnabled}
+						maxConcurrentSubagents={maxConcurrentSubagents}
+						defaultSubagentMaxTurns={defaultSubagentMaxTurns}
+						setCachedStateField={setCachedStateField}
+					/>
+				)}
 			</Section>
 		</div>
 	)

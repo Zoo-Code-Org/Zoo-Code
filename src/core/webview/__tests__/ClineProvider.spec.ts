@@ -4261,6 +4261,15 @@ describe("ClineProvider", () => {
 		expect(await provider.getState()).toMatchObject(saved)
 	})
 
+	test("preserves an unlimited (0) default maxTurns through save and load", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+
+		await provider.contextProxy.setValue("defaultSubagentMaxTurns", 0)
+
+		expect(await provider.getStateToPostToWebview()).toMatchObject({ defaultSubagentMaxTurns: 0 })
+		expect(await provider.getState()).toMatchObject({ defaultSubagentMaxTurns: 0 })
+	})
+
 	test("keeps headless subagent transcripts out of the webview task history", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 

@@ -789,7 +789,7 @@
 		},
 		"maxTurns": {
 			"label": "Default maximum turns per subagent",
-			"description": "Turn limit for subagents whose definition does not set one. A subagent that reaches the limit stops and returns a partial summary."
+			"description": "Turn limit for subagents whose definition does not set one. A subagent that reaches the limit stops and returns a partial summary. 0 means unlimited."
 		}
 	},
 	"checkpoints": {

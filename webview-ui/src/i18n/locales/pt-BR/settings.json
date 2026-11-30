@@ -716,7 +716,7 @@
 		},
 		"maxTurns": {
 			"label": "Máximo de turnos padrão por subagente",
-			"description": "Limite de turnos para subagentes cuja definição não define um. Um subagente que atinge o limite para e retorna um resumo parcial."
+			"description": "Limite de turnos para subagentes cuja definição não define um. Um subagente que atinge o limite para e retorna um resumo parcial. 0 significa sem limite."
 		}
 	},
 	"checkpoints": {

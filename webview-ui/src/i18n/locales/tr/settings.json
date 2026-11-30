@@ -715,7 +715,7 @@
 		},
 		"maxTurns": {
 			"label": "Alt ajan başına varsayılan maksimum tur",
-			"description": "Tanımında belirtilmemiş alt ajanlar için tur sınırı. Sınıra ulaşan bir alt ajan durur ve kısmi bir özet döndürür."
+			"description": "Tanımında belirtilmemiş alt ajanlar için tur sınırı. Sınıra ulaşan bir alt ajan durur ve kısmi bir özet döndürür. 0 sınırsız anlamına gelir."
 		}
 	},
 	"checkpoints": {

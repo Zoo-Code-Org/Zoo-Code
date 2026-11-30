@@ -715,7 +715,7 @@
 		},
 		"maxTurns": {
 			"label": "Standaard maximale beurten per subagent",
-			"description": "Beurtenlimiet voor subagenten waarvan de definitie er geen heeft. Een subagent die de limiet bereikt stopt en geeft een gedeeltelijke samenvatting."
+			"description": "Beurtenlimiet voor subagenten waarvan de definitie er geen heeft. Een subagent die de limiet bereikt stopt en geeft een gedeeltelijke samenvatting. 0 betekent onbeperkt."
 		}
 	},
 	"checkpoints": {
