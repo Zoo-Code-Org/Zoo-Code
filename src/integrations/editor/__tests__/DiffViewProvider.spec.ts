@@ -5094,6 +5094,17 @@ describe("DiffViewProvider", () => {
 			type SaveResult = Awaited<ReturnType<DiffViewProvider[`saveChanges`]>>
 			let save: Promise<SaveResult> | undefined
 			let rollback: Promise<void> | undefined
+			// Teardown-entry trace for the checkpoint below. The review asked for direct evidence
+			// that the rollback never entered the teardown pass while the encode gate held, not
+			// only a bounded race and an empty buffer. Bracket notation reaches the private entry
+			// point; the wrapper only counts pass starts, keeps the method shape, and the finally
+			// below puts the original back.
+			const ownRunTeardown = diffViewProvider["runTeardown"]
+			let teardownEntries = 0
+			diffViewProvider["runTeardown"] = (cleanup: () => Promise<void>, tail?: () => Promise<void>) => {
+				teardownEntries++
+				return ownRunTeardown.call(diffViewProvider, cleanup, tail)
+			}
 			try {
 				save = diffViewProvider.saveChanges(false)
 				void save.catch(() => {})
@@ -5110,6 +5121,24 @@ describe("DiffViewProvider", () => {
 				rollback = diffViewProvider.revertChanges()
 				void rollback.catch(() => {})
 				await new Promise((resolve) => setTimeout(resolve, 5))
+				// The five-millisecond wait above only moves a clock: it checks nothing about
+				// the pending state, and every assertion below runs after the rejection has
+				// already unwound the window this test is about. Ask directly, before telling
+				// the codec to fail: the rollback this revertChanges started must still be
+				// unfinished, it must not have entered the teardown pass, and nothing may have
+				// reached the writer yet. The race gives the rollback a bounded window to
+				// prove it can move; structurally it cannot, because the save it waits on is
+				// parked on this very encode gate. The entry counter is the direct answer to
+				// has not entered teardown: only the rollback could have started a pass in
+				// this window, because the rejected save cleanup does not exist until the
+				// rejection lands below.
+				const rollbackBeforeFailure = await Promise.race([
+					rollback.then(() => "settled"),
+					new Promise<string>((resolve) => setTimeout(() => resolve("pending"), 25)),
+				])
+				expect(rollbackBeforeFailure).toBe("pending")
+				expect(teardownEntries).toBe(0)
+				expect(diskWriteBytes).toEqual([])
 				failEncode(encodeError)
 				// The save reports the error it earned, unchanged, to its own caller.
 				await expect(save).rejects.toBe(encodeError)
@@ -5125,6 +5154,7 @@ describe("DiffViewProvider", () => {
 				expect(diskWriteBytes).toEqual([])
 				expect(diffViewProvider["rejectedSaveCleanupHandled"]).toBe(true)
 			} finally {
+				diffViewProvider["runTeardown"] = ownRunTeardown
 				if (encodeImpl) {
 					vi.mocked(vscode.workspace.encode).mockImplementation(encodeImpl)
 				} else {
