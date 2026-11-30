@@ -472,7 +472,7 @@ describe("mcp_load", () => {
 			const first = await selection.load("slack", 10)
 			expect(first).toEqual([{ name: slackName, description: slack.description, added: true }])
 			expect(selection.names.size).toBe(size + 1)
-			expect(rank.mock.calls[0][1]).toBe(scope)
+			expect(rank.mock.calls[0][1]).toEqual(scope.slice(size))
 			const again = await selection.load("slack", 10)
 			expect(again).toEqual([{ name: slackName, description: slack.description, added: false }])
 			expect(selection.names.size).toBe(size + 1)
@@ -570,5 +570,38 @@ describe("mcp_load", () => {
 		await build
 		expect((await load)?.map((match) => match.name)).toEqual([slackName])
 		expect(order).toEqual(["jira", "slack"])
+	})
+
+	// LoadAddsNew: attached tools do not take the slots of a relevant tool that is not attached.
+	it.each([1, 2, 3].flatMap((k) => [0, 1, 2, 3].map((attached) => ({ k, attached }))))(
+		"attaches a new relevant tool with k $k and $attached of 4 relevant tools attached",
+		async ({ k, attached }) => {
+			const relevant = jira.slice(0, 4)
+			const attachedFirst = async (_query: string, docs: ToolDoc[], limit: number) =>
+				docs
+					.filter((tool) => relevant.includes(tool))
+					.slice(0, limit)
+					.map(nameOf)
+			const selection = new McpToolSelection(
+				relevant.slice(0, attached).map(nameOf),
+				vi.fn().mockResolvedValue(undefined),
+				attachedFirst,
+				0,
+				0,
+			)
+			await selection.initialize(scope, limits, "jira", [userTurn("jira")])
+			const result = await selection.load("jira", k)
+			const added = result?.filter((match) => match.added) ?? []
+			expect(added.length).toBe(Math.min(k, 4 - attached))
+			for (const { name } of added) expect(relevant.map(nameOf)).toContain(name)
+		},
+	)
+
+	it("reports the attached matches when every relevant tool is attached", async () => {
+		const selection = new McpToolSelection([slackName], vi.fn().mockResolvedValue(undefined), byTopic, 0, 0)
+		await selection.initialize(scope, limits, "jira", [userTurn("jira")])
+		expect(await selection.load("slack", 2)).toEqual([
+			{ name: slackName, description: slack.description, added: false },
+		])
 	})
 })

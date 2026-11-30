@@ -24,14 +24,21 @@ export class Bm25Ranker implements Ranker {
 
 		this.ensureIndex(items)
 
+		const named = new Set(nameWords(query))
 		const scores = this.documents
 			.map((document) => ({
 				document,
+				exact: named.has(document.item.toolName.toLowerCase()),
 				score: this.score(document, new Set(queryTerms)),
 			}))
-			.filter(({ score }) => score > 0)
+			.filter(({ exact, score }) => exact || score > 0)
 
-		scores.sort((left, right) => right.score - left.score || left.document.index - right.document.index)
+		scores.sort(
+			(left, right) =>
+				Number(right.exact) - Number(left.exact) ||
+				right.score - left.score ||
+				left.document.index - right.document.index,
+		)
 
 		return scores.slice(0, k).map(({ document }) => document.item)
 	}
@@ -93,13 +100,27 @@ function tokenize(value: string): string[] {
 		.filter(Boolean)
 }
 
+// The last segment of each word, so "mcp--server--tool_name" names "tool_name".
+function nameWords(query: string): string[] {
+	return query
+		.normalize("NFC")
+		.toLowerCase()
+		.split(/[^\p{L}\p{M}\p{N}_-]+/u)
+		.map((word) => word.split("--").pop() ?? word)
+		.filter(Boolean)
+}
+
+// BM25F-style field boost: a name term counts NAME_WEIGHT times, so a tool that only mentions a name ranks lower.
+const NAME_WEIGHT = 3
+
 function countTerms(item: ToolDoc): Map<string, number> {
 	const frequencies = new Map<string, number>()
-	const text = `${item.serverName} ${item.toolName} ${item.description}`
-
-	for (const term of tokenize(text)) {
-		frequencies.set(term, (frequencies.get(term) ?? 0) + 1)
+	const add = (text: string, weight: number) => {
+		for (const term of tokenize(text)) frequencies.set(term, (frequencies.get(term) ?? 0) + weight)
 	}
+
+	add(`${item.serverName} ${item.toolName}`, NAME_WEIGHT)
+	add(item.description, 1)
 
 	return frequencies
 }

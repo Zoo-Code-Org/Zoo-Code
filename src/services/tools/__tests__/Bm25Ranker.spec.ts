@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Bm25Ranker } from "../Bm25Ranker"
 import { ToolDoc } from "../types"
+import { jiraTools, searchTickets } from "./fixtures/jiraTools"
 
 const tool = (serverName: string, toolName: string, description: string): ToolDoc => ({
 	serverName,
@@ -80,6 +81,32 @@ describe("Bm25Ranker", () => {
 		const item = tool("GitHub", "listRepos", "")
 
 		expect(new Bm25Ranker().rank("github repos", [item], 10)).toEqual([item])
+	})
+
+	it.each(["jira_search_tickets", "load jira_search_tickets to list tickets", "mcp--mcplocker--jira_search_tickets"])(
+		"ranks the tool that the query %j names first",
+		(query) => {
+			expect(new Bm25Ranker().rank(query, jiraTools, 2)[0]).toBe(searchTickets)
+		},
+	)
+
+	it("ranks a tool whose name matches the query above tools that only mention it", () => {
+		const ranked = new Bm25Ranker().rank("search jira tickets", jiraTools, jiraTools.length).map((t) => t.toolName)
+		const mentioners = jiraTools.filter(
+			(t) => !t.toolName.includes("search") && t.description.includes("jira_search_tickets"),
+		)
+
+		expect(mentioners.length).toBeGreaterThan(2)
+		for (const { toolName } of mentioners) {
+			expect(ranked.indexOf("jira_search_tickets")).toBeLessThan(ranked.indexOf(toolName))
+		}
+	})
+
+	it("does not rank a tool first when the query only shares part of its name", () => {
+		const items = [tool("jira", "get_ticket", "Get a ticket"), tool("jira", "get_ticket_history", "History")]
+
+		expect(new Bm25Ranker().rank("get_ticket_history", items, 1)).toEqual([items[1]])
+		expect(new Bm25Ranker().rank("get_ticket", items, 1)).toEqual([items[0]])
 	})
 
 	it("rebuilds only when the items array reference changes", () => {
