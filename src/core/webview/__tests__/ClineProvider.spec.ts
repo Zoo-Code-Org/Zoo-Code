@@ -7368,6 +7368,24 @@ describe("ClineProvider", () => {
 		expect(failingPost).toHaveBeenCalledOnce()
 		expect(survivorPost).toHaveBeenCalledOnce()
 		expect(postStateSpy).toHaveBeenCalledOnce()
+		// Repairs, not only posts: the healthy sibling keeps the survivor pin together with the
+		// survivor settings, and its durable viewStates entry says the same; the sibling whose
+		// write rejected keeps the pair it had before the deletion.
+		expect(survivor.pinnedProfileName).toBe(survivorName)
+		expect(survivor.getValues().apiConfiguration).toEqual({
+			id: "survivor-id",
+			apiProvider: providerIdentifiers.anthropic,
+		})
+		const healthyEntry =
+			mockContext.globalState.get<Record<string, { currentApiConfigName?: string }>>("viewStates")?.[
+				"f1b-healthy-view"
+			]
+		expect(healthyEntry?.currentApiConfigName).toBe(survivorName)
+		expect(failing.pinnedProfileName).toBe("deleted")
+		expect(failing.getValues().apiConfiguration).toEqual(cfgA)
+		const failedEntry =
+			mockContext.globalState.get<Record<string, { currentApiConfigName?: string }>>("viewStates")?.[failingKey]
+		expect(failedEntry?.currentApiConfigName).toBe("deleted")
 		memento["update"] = realUpdate
 		await deleter.dispose()
 		await failing.dispose()
