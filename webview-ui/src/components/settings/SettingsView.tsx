@@ -112,12 +112,55 @@ interface CommandListSnapshot {
 	workspaceCommandListsEnabled?: boolean
 }
 
+// The same stamp, plus the global layer the host posted beside the merged lists.
+// The merged pair cannot say which layer showed an entry, so the save needs the
+// two layers as they stood when the dialog rendered them.
+interface DisplayedCommandListStamp {
+	allowedCommands?: string[]
+	deniedCommands?: string[]
+	workspaceCommandListsEnabled?: boolean
+	globalAllowedCommands?: string[]
+	globalDeniedCommands?: string[]
+}
+
 const commandListSnapshot = (state: CommandListSnapshot): string =>
 	JSON.stringify([
 		state.allowedCommands ?? [],
 		state.deniedCommands ?? [],
 		state.workspaceCommandListsEnabled ?? false,
 	])
+
+const displayedCommandListStamp = (state: DisplayedCommandListStamp): string =>
+	JSON.stringify([
+		state.allowedCommands ?? [],
+		state.deniedCommands ?? [],
+		state.workspaceCommandListsEnabled ?? false,
+		// `null` keeps "the host posted no global layer" distinct from "it posted an
+		// empty one": only the second makes the workspace share derivable.
+		state.globalAllowedCommands ?? null,
+		state.globalDeniedCommands ?? null,
+	])
+
+const readDisplayedCommandListStamp = (stamp: string): DisplayedCommandListStamp => {
+	const [allowedCommands, deniedCommands, workspaceCommandListsEnabled, globalAllowed, globalDenied] = JSON.parse(
+		stamp,
+	) as [string[], string[], boolean, string[] | null, string[] | null]
+	return {
+		allowedCommands,
+		deniedCommands,
+		workspaceCommandListsEnabled,
+		globalAllowedCommands: globalAllowed ?? undefined,
+		globalDeniedCommands: globalDenied ?? undefined,
+	}
+}
+
+// The workspace-layer entries the dialog showed: the displayed list less the
+// global layer posted with it. A global entry appears in both, so this is the
+// only value that can say the workspace layer showed an entry. Without that
+// layer the dialog cannot answer, and the field stays absent so the save carries
+// every workspace entry rather than guessing.
+const workspaceDisplayedEntries = (displayed: string[], globalLayer: string[] | undefined): string[] | undefined =>
+	globalLayer === undefined ? undefined : displayed.filter((entry) => !globalLayer.includes(entry))
 
 const commandListsEquivalent = (left?: string[], right?: string[]) =>
 	left === right ||
@@ -254,8 +297,9 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	>(undefined)
 
 	// What the dialog last displayed, so a later post counts as an external
-	// change, not a repeat.
-	const lastDisplayedCommandSnapshot = useRef(commandListSnapshot(extensionState))
+	// change, not a repeat. The stamp also holds the global layer posted beside
+	// those lists, which is what makes the workspace layer's share derivable.
+	const lastDisplayedCommandSnapshot = useRef(displayedCommandListStamp(extensionState))
 	// An in-flight list edit holds the lists until Save, discard, or reseed.
 	// External updates must not overwrite it.
 	const commandListsTouched = useRef(false)
@@ -347,7 +391,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
 		prevApiConfigName.current = currentApiConfigName
 		prevMode.current = mode
-		lastDisplayedCommandSnapshot.current = commandListSnapshot(extensionState)
+		lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
 		commandListsTouched.current = false
 		// The buffer this save would have settled is gone, so a late answer must not
 		// write the baseline it captured from it.
@@ -363,7 +407,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 		handledSettingsImportedAt.current = settingsImportedAt
 		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
-		lastDisplayedCommandSnapshot.current = commandListSnapshot(extensionState)
+		lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
 		commandListsTouched.current = false
 		// The import replaced the buffer the pending save submitted.
 		baselineGeneration.current += 1
@@ -377,7 +421,9 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	// untouched, and this effect never clears the dirty flag.
 	useEffect(() => {
 		const snapshot = commandListSnapshot(extensionState)
-		if (snapshot === lastDisplayedCommandSnapshot.current) {
+		// The stamp carries the global layer too, and that layer can move on its own.
+		// Only the list fields decide whether the host posted a new display.
+		if (snapshot === commandListSnapshot(readDisplayedCommandListStamp(lastDisplayedCommandSnapshot.current))) {
 			return
 		}
 
@@ -403,19 +449,20 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		// erase it as a user deletion. While the lists are held back, keep the prior
 		// lists. A deletion inside the buffered edit must stay in the baseline so the
 		// save applies it. The gate holds back with the lists, so the stamp describes
-		// one displayed state.
-		const [stampAllowed, stampDenied, stampGate] = commandListsTouched.current
-			? (JSON.parse(lastDisplayedCommandSnapshot.current) as [string[], string[], boolean])
-			: [
-					merged.allowedCommands ?? prevState.allowedCommands,
-					merged.deniedCommands ?? prevState.deniedCommands,
-					merged.workspaceCommandListsEnabled ?? prevState.workspaceCommandListsEnabled,
-				]
-		lastDisplayedCommandSnapshot.current = commandListSnapshot({
-			allowedCommands: stampAllowed,
-			deniedCommands: stampDenied,
-			workspaceCommandListsEnabled: stampGate,
-		})
+		// one displayed state. The global layer moves with the lists: held back with
+		// them, because the workspace share is derived from the pair.
+		const priorStamp = readDisplayedCommandListStamp(lastDisplayedCommandSnapshot.current)
+		const stamp = commandListsTouched.current
+			? priorStamp
+			: {
+					allowedCommands: merged.allowedCommands ?? prevState.allowedCommands,
+					deniedCommands: merged.deniedCommands ?? prevState.deniedCommands,
+					workspaceCommandListsEnabled:
+						merged.workspaceCommandListsEnabled ?? prevState.workspaceCommandListsEnabled,
+					globalAllowedCommands: extensionState.globalAllowedCommands,
+					globalDeniedCommands: extensionState.globalDeniedCommands,
+				}
+		lastDisplayedCommandSnapshot.current = displayedCommandListStamp(stamp)
 
 		if (Object.keys(merged).length > 0) {
 			setCachedState((prevCachedState) => ({ ...prevCachedState, ...merged }))
@@ -588,9 +635,13 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 	const handleSubmit = () => {
 		if (isSettingValid) {
-			const [lastDisplayedAllowed, lastDisplayedDenied, gateAtSubmit] = JSON.parse(
-				lastDisplayedCommandSnapshot.current,
-			) as [string[], string[], boolean]
+			const {
+				allowedCommands: lastDisplayedAllowed = [],
+				deniedCommands: lastDisplayedDenied = [],
+				workspaceCommandListsEnabled: gateAtSubmit,
+				globalAllowedCommands: displayedGlobalAllowed,
+				globalDeniedCommands: displayedGlobalDenied,
+			} = readDisplayedCommandListStamp(lastDisplayedCommandSnapshot.current)
 
 			// The host reports a rejected list write in the same answer as a failed
 			// display write, so a save carrying either one waits for it. Without an id, a
@@ -627,6 +678,11 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					// classification.
 					workspaceCommandListsEnabled:
 						cachedState.workspaceCommandListsEnabled === undefined ? undefined : gateAtSubmit,
+					// The merged lists above cannot say which layer showed an entry, so the
+					// workspace layer's share is posted beside them. It is the displayed list
+					// less the global layer posted with it: a global entry appears in both.
+					workspaceAllowedCommands: workspaceDisplayedEntries(lastDisplayedAllowed, displayedGlobalAllowed),
+					workspaceDeniedCommands: workspaceDisplayedEntries(lastDisplayedDenied, displayedGlobalDenied),
 				},
 				updatedSettings: {
 					language,
@@ -714,10 +770,12 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			vscode.postMessage({ type: "telemetrySetting", text: telemetrySetting })
 			vscode.postMessage({ type: "debugSetting", bool: cachedState.debug })
 
-			lastDisplayedCommandSnapshot.current = commandListSnapshot({
+			lastDisplayedCommandSnapshot.current = displayedCommandListStamp({
 				allowedCommands,
 				deniedCommands,
 				workspaceCommandListsEnabled: gateAtSubmit,
+				globalAllowedCommands: displayedGlobalAllowed,
+				globalDeniedCommands: displayedGlobalDenied,
 			})
 			// The stamp moves at submit, and the settle below re-derives each edited list
 			// from its own write outcome. The lists' hold does not move at submit:
@@ -754,11 +812,13 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 			const refreshedAllowed = latestExtensionState.current.allowedCommands
 			const refreshedDenied = latestExtensionState.current.deniedCommands
-			const [stampAllowed, stampDenied, stampGate] = JSON.parse(lastDisplayedCommandSnapshot.current) as [
-				string[],
-				string[],
-				boolean,
-			]
+			const {
+				allowedCommands: stampAllowed = [],
+				deniedCommands: stampDenied = [],
+				workspaceCommandListsEnabled: stampGate,
+				globalAllowedCommands: stampGlobalAllowed,
+				globalDeniedCommands: stampGlobalDenied,
+			} = readDisplayedCommandListStamp(lastDisplayedCommandSnapshot.current)
 			const reconcileList = (
 				baselined: string[],
 				sent: string[],
@@ -773,10 +833,14 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			const everyEditedWriteLanded =
 				commandListWriteLanded(save.baselined[0], save.sent[0], refreshedAllowed) &&
 				commandListWriteLanded(save.baselined[1], save.sent[1], refreshedDenied)
-			lastDisplayedCommandSnapshot.current = commandListSnapshot({
+			lastDisplayedCommandSnapshot.current = displayedCommandListStamp({
 				allowedCommands: reconcileList(save.baselined[0], save.sent[0], refreshedAllowed, stampAllowed),
 				deniedCommands: reconcileList(save.baselined[1], save.sent[1], refreshedDenied, stampDenied),
 				workspaceCommandListsEnabled: stampGate,
+				// The lists reconcile against their own write outcome; the global layer
+				// they were displayed beside is the one the host posted.
+				globalAllowedCommands: latestExtensionState.current.globalAllowedCommands ?? stampGlobalAllowed,
+				globalDeniedCommands: latestExtensionState.current.globalDeniedCommands ?? stampGlobalDenied,
 			})
 
 			// Clear the flag only when nothing is left unsaved. An edit made during the
@@ -794,10 +858,12 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			const adoptedAllowed = latestExtensionState.current.allowedCommands
 			const adoptedDenied = latestExtensionState.current.deniedCommands
 			const adoptedGate = latestExtensionState.current.workspaceCommandListsEnabled
-			lastDisplayedCommandSnapshot.current = commandListSnapshot({
+			lastDisplayedCommandSnapshot.current = displayedCommandListStamp({
 				allowedCommands: adoptedAllowed,
 				deniedCommands: adoptedDenied,
 				workspaceCommandListsEnabled: adoptedGate ?? stampGate,
+				globalAllowedCommands: latestExtensionState.current.globalAllowedCommands,
+				globalDeniedCommands: latestExtensionState.current.globalDeniedCommands,
 			})
 			setCachedState((prevCachedState) => ({
 				...prevCachedState,
@@ -873,7 +939,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			if (confirm) {
 				// Discard changes: Reset state and flag
 				setCachedState(extensionState) // Revert to original state
-				lastDisplayedCommandSnapshot.current = commandListSnapshot(extensionState)
+				lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
 				commandListsTouched.current = false // Buffered edits are gone, so live lists are not held off
 				// A save still in flight owns the buffer this discard replaced, so its
 				// answer must not write a baseline taken before the discard.

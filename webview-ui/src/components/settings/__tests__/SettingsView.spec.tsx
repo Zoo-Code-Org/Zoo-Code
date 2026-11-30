@@ -783,7 +783,12 @@ describe("SettingsView - Allowed Commands", () => {
 		// baseline. The payload therefore carries what the dialog displayed before this
 		// save. It carries neither the submitted list nor the committed value.
 		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
-			state: { allowedCommands: ["git"], alwaysAllowExecute: true },
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+			},
 		})
 
 		const content = screen.getByTestId("settings-content")
@@ -797,8 +802,49 @@ describe("SettingsView - Allowed Commands", () => {
 		expect(vscode.postMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: "updateSettings",
-				commandListBaseline: { allowedCommands: ["git"], deniedCommands: [] },
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
+				},
 				updatedSettings: expect.objectContaining({ allowedCommands: ["git", "npm test"] }),
+			}),
+		)
+	})
+
+	it("sends only the workspace layer's share of the displayed lists, not the global entries", () => {
+		// The dialog shows the merged pair plus the global layer it was composed from.
+		// A global entry appears in both, so it is not workspace-layer display state.
+		// The save needs the difference, and the payload carries it per key.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git", "docker"],
+				deniedCommands: ["rm -rf"],
+				globalAllowedCommands: ["git"],
+				globalDeniedCommands: ["rm -rf"],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: expect.objectContaining({
+					allowedCommands: ["git", "docker"],
+					deniedCommands: ["rm -rf"],
+					// "git" is the global entry the merged list carries too.
+					workspaceAllowedCommands: ["docker"],
+					workspaceDeniedCommands: [],
+				}),
 			}),
 		)
 	})
@@ -808,7 +854,13 @@ describe("SettingsView - Allowed Commands", () => {
 		// baseline entries are known state, so a gate flip cannot
 		// reclassify a shown entry as a new global promotion.
 		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
-			state: { allowedCommands: ["git"], alwaysAllowExecute: true, workspaceCommandListsEnabled: true },
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
 		})
 
 		const content = screen.getByTestId("settings-content")
@@ -830,6 +882,8 @@ describe("SettingsView - Allowed Commands", () => {
 					allowedCommands: ["git"],
 					deniedCommands: [],
 					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
 				},
 				updatedSettings: expect.not.objectContaining({
 					workspaceCommandListsEnabled: expect.anything(),
@@ -843,7 +897,13 @@ describe("SettingsView - Allowed Commands", () => {
 		// so the baseline must keep the gate they were displayed under. Posting the
 		// flipped gate would reclassify a shown entry as a new global promotion.
 		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
-			state: { allowedCommands: ["git"], alwaysAllowExecute: true, workspaceCommandListsEnabled: true },
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
 		})
 
 		const content = screen.getByTestId("settings-content")
@@ -854,6 +914,8 @@ describe("SettingsView - Allowed Commands", () => {
 		await act(async () => {
 			mockPostMessage({
 				allowedCommands: ["git", "curl"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
 				alwaysAllowExecute: true,
 				workspaceCommandListsEnabled: false,
 			})
@@ -869,6 +931,8 @@ describe("SettingsView - Allowed Commands", () => {
 					allowedCommands: ["git"],
 					deniedCommands: [],
 					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
 				},
 			}),
 		)
@@ -878,12 +942,20 @@ describe("SettingsView - Allowed Commands", () => {
 		// With no in-flight edit the merge adopts the posted lists and the gate, so
 		// the baseline describes the new state.
 		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
-			state: { allowedCommands: ["git"], alwaysAllowExecute: true, workspaceCommandListsEnabled: false },
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: false,
+			},
 		})
 
 		await act(async () => {
 			mockPostMessage({
 				allowedCommands: ["git", "curl"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
 				alwaysAllowExecute: true,
 				workspaceCommandListsEnabled: true,
 			})
@@ -903,6 +975,8 @@ describe("SettingsView - Allowed Commands", () => {
 					allowedCommands: ["git", "curl"],
 					deniedCommands: [],
 					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git", "curl"],
+					workspaceDeniedCommands: [],
 				},
 				updatedSettings: expect.objectContaining({ allowedCommands: ["git", "curl"] }),
 			}),
@@ -913,7 +987,13 @@ describe("SettingsView - Allowed Commands", () => {
 		// The dialog shows the host's gate but never writes it, so the flag reaches
 		// the save path through the baseline only, not the settings payload.
 		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
-			state: { allowedCommands: ["git"], alwaysAllowExecute: true, workspaceCommandListsEnabled: false },
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: ["git"],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: false,
+			},
 		})
 
 		const content = screen.getByTestId("settings-content")
@@ -930,6 +1010,10 @@ describe("SettingsView - Allowed Commands", () => {
 					allowedCommands: ["git"],
 					deniedCommands: [],
 					workspaceCommandListsEnabled: false,
+					// With the gate off the workspace layer was not on screen, and the merged
+					// list equals the global layer, so the derived share is empty.
+					workspaceAllowedCommands: [],
+					workspaceDeniedCommands: [],
 				},
 				updatedSettings: expect.not.objectContaining({ workspaceCommandListsEnabled: expect.anything() }),
 			}),

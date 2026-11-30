@@ -254,19 +254,20 @@ describe("readCommandListScopes", () => {
 describe("splitCommandListScopes", () => {
 	// The caller applies the deletions, so each layer argument arrives already
 	// filtered. The function's remaining job is routing: a layer keeps what it was
-	// handed, and a submitted entry neither layer holds is new and goes to global.
+	// handed, and a submitted entry that no layer holds and the dialog never
+	// displayed is new and goes to global.
 
 	it("keeps workspace entries in the workspace layer and routes new entries to global", () => {
 		// The dialog sends the merged list back. A workspace-only entry such as
 		// "docker" must not reach the global write.
-		const result = splitCommandListScopes(["docker", "aws"], ["docker"], [], ["docker"])
+		const result = splitCommandListScopes(["docker", "aws"], ["docker"], [], ["docker"], ["docker"])
 
 		expect(result.workspaceWrite).toEqual(["docker"])
 		expect(result.globalWrite).toEqual(["aws"])
 	})
 
 	it("keeps a global entry in the global layer", () => {
-		const result = splitCommandListScopes(["git"], [], ["git"], ["git"])
+		const result = splitCommandListScopes(["git"], [], ["git"], ["git"], ["git"])
 
 		expect(result.workspaceWrite).toEqual([])
 		expect(result.globalWrite).toEqual(["git"])
@@ -275,7 +276,7 @@ describe("splitCommandListScopes", () => {
 	it("keeps an entry present in both layers in both layers when retained", () => {
 		// Do not delete the user's global entry because the current folder also
 		// defines it. The user authored the entry in both scopes and kept it.
-		const result = splitCommandListScopes(["docker"], ["docker"], ["docker"], ["docker"])
+		const result = splitCommandListScopes(["docker"], ["docker"], ["docker"], ["docker"], ["docker"])
 
 		expect(result.workspaceWrite).toEqual(["docker"])
 		expect(result.globalWrite).toEqual(["docker"])
@@ -284,7 +285,7 @@ describe("splitCommandListScopes", () => {
 	it("writes each layer as the caller filtered it", () => {
 		// A deleted entry never reaches this function: the caller removed it from the
 		// layer argument, and the function writes what it was handed.
-		const result = splitCommandListScopes(["git"], [], ["git"], ["git"])
+		const result = splitCommandListScopes(["git"], [], ["git"], ["git"], ["git"])
 
 		expect(result.workspaceWrite).toEqual([])
 		expect(result.globalWrite).toEqual(["git"])
@@ -296,6 +297,7 @@ describe("splitCommandListScopes", () => {
 			["docker", "pnpm docker"],
 			["git"],
 			["docker", "pnpm docker", "git"],
+			["git", "docker", "pnpm docker"],
 		)
 
 		expect(result.workspaceWrite).toEqual(["docker", "pnpm docker"])
@@ -303,7 +305,13 @@ describe("splitCommandListScopes", () => {
 	})
 
 	it("orders the global write as existing global entries then new entries in dialog order", () => {
-		const result = splitCommandListScopes(["aws", "git", "npm"], ["docker"], ["git"], ["docker", "git"])
+		const result = splitCommandListScopes(
+			["aws", "git", "npm"],
+			["docker"],
+			["git"],
+			["docker", "git"],
+			["docker", "git"],
+		)
 
 		expect(result.globalWrite).toEqual(["git", "aws", "npm"])
 	})
@@ -311,14 +319,26 @@ describe("splitCommandListScopes", () => {
 	it("drops blank and non-string entries from the incoming list", () => {
 		// Deliberate wrong runtime type: configuration lists arrive as unknown,
 		// so the sanitizer must drop non-strings instead of throwing on them.
-		const result = splitCommandListScopes(["git", "", "   ", 42 as unknown as string], [], ["git"], ["git"])
+		const result = splitCommandListScopes(
+			["git", "", "   ", 42 as unknown as string],
+			[],
+			["git"],
+			["git"],
+			["git"],
+		)
 
 		expect(result.globalWrite).toEqual(["git"])
 		expect(result.workspaceWrite).toEqual([])
 	})
 
 	it("deduplicates layers so re-writing cannot introduce duplicates", () => {
-		const result = splitCommandListScopes(["docker", "docker"], ["docker", "docker"], ["docker"], ["docker"])
+		const result = splitCommandListScopes(
+			["docker", "docker"],
+			["docker", "docker"],
+			["docker"],
+			["docker"],
+			["docker"],
+		)
 
 		expect(result.workspaceWrite).toEqual(["docker"])
 		expect(result.globalWrite).toEqual(["docker"])
@@ -329,10 +349,43 @@ describe("splitCommandListScopes", () => {
 		// it, yet the submission still does. "New" must mean held by no layer at save
 		// start: reading it off the write lists would put the deleted entry straight
 		// back into the global write and make the deletion unobservable.
-		const result = splitCommandListScopes(["aws"], [], [], ["aws"])
+		const result = splitCommandListScopes(["aws"], [], [], ["aws"], ["aws"])
 
 		expect(result.globalWrite).toEqual([])
 		expect(result.workspaceWrite).toEqual([])
+	})
+
+	it("promotes an entry the dialog never displayed and no layer held", () => {
+		// The user typed "aws" after the dialog opened. No layer held it and the dialog
+		// never showed it, which is what makes an entry new, so it still reaches the
+		// global layer. Without this case a filter that promoted nothing would pass.
+		const result = splitCommandListScopes(["git", "aws"], [], ["git"], ["git"], ["git"])
+
+		expect(result.globalWrite).toEqual(["git", "aws"])
+	})
+
+	it("drops a displayed entry no layer holds instead of promoting it", () => {
+		// Gate on, so the dialog displayed "docker" from the workspace layer, and
+		// another writer removed it before the save. The dialog holds back host
+		// updates after an edit, so the submission still carries "docker" while no
+		// layer holds it. Only the displayed set separates that stale entry from one
+		// the user typed, and promoting it would grant a workspace entry to every
+		// workspace.
+		const result = splitCommandListScopes(["docker"], [], [], [], ["docker"])
+
+		expect(result.globalWrite).toEqual([])
+		expect(result.workspaceWrite).toEqual([])
+	})
+
+	it("carries a held entry the dialog never displayed into its own layer", () => {
+		// Gate off at display: the dialog showed no workspace entry, so "docker" is
+		// absent from the displayed set although the workspace layer holds it. The
+		// save has no evidence about it, so it is carried in place and never reaches
+		// the global layer.
+		const result = splitCommandListScopes(["docker"], ["docker"], [], ["docker"], [])
+
+		expect(result.workspaceWrite).toEqual(["docker"])
+		expect(result.globalWrite).toEqual([])
 	})
 })
 
@@ -1760,6 +1813,38 @@ describe("classifyCommandListBaseline", () => {
 
 		expect(result.externallyAdded).toEqual([])
 	})
+
+	it("does not report a workspace entry that a global entry covers", () => {
+		// Both layers are one key's, here `allowedCommands`: a user-global "git" and a
+		// workspace "git status". The gate is on and the global entry covers the
+		// workspace entry, so the composition drops the workspace entry from display.
+		// Its absence from the baseline is therefore display, not an addition, and the
+		// save stays silent.
+		const result = classifyCommandListBaseline({
+			baseline: ["git"],
+			incoming: ["git"],
+			currentScopes: { global: ["git"], workspace: ["git status"], merged: [] },
+			configGlobalAtSaveStart: [],
+			gateAtDisplay: true,
+		})
+
+		expect(result.externallyAdded).toEqual([])
+	})
+
+	it("still reports a workspace entry that no global entry covers", () => {
+		// The positive control: the same shape as the covered case, without the
+		// covering global entry. The entry was added after display, so the warning
+		// must still name it.
+		const result = classifyCommandListBaseline({
+			baseline: ["git"],
+			incoming: ["git"],
+			currentScopes: { global: [], workspace: ["git status"], merged: [] },
+			configGlobalAtSaveStart: [],
+			gateAtDisplay: true,
+		})
+
+		expect(result.externallyAdded).toEqual(["git status"])
+	})
 })
 
 describe("displayedCommandListScopes", () => {
@@ -1774,6 +1859,9 @@ describe("displayedCommandListScopes", () => {
 	}
 
 	it("deletes a displayed entry the submission omits from every layer that held it", () => {
+		// Both layers showed "echo", so its omission is a deletion of both copies. The
+		// merged baseline cannot say that on its own, which is why the workspace share
+		// is passed beside it.
 		const result = displayedCommandListScopes({
 			...base,
 			baseline: ["echo", "git"],
@@ -1781,22 +1869,24 @@ describe("displayedCommandListScopes", () => {
 			stateCopy: ["echo", "git"],
 			configGlobal: ["echo", "git"],
 			workspaceNow: ["echo"],
+			workspaceDisplayed: ["echo"],
 		})
 
 		expect(result.displayedGlobal).toEqual(["echo", "git"])
-		expect(result.displayedWorkspace).toEqual(["echo", "git"])
+		expect(result.displayedWorkspace).toEqual(["echo"])
 		expect(result.writableGlobal).toEqual(["git"])
 		expect(result.writableWorkspace).toEqual([])
 	})
 
 	it("keeps an entry the dialog never displayed, so a file edit made while it was open survives", () => {
 		// "aws" reached the workspace layer after the dialog rendered its list, so the
-		// baseline omits it and the save has no evidence that the user removed it.
+		// workspace share omits it and the save has no evidence that the user removed it.
 		const result = displayedCommandListScopes({
 			...base,
 			baseline: ["git"],
 			incoming: ["git"],
 			workspaceNow: ["git", "aws"],
+			workspaceDisplayed: ["git"],
 		})
 
 		expect(result.displayedWorkspace).toEqual(["git"])
@@ -1892,6 +1982,43 @@ describe("displayedCommandListScopes", () => {
 		})
 
 		expect(result.writableGlobal).toEqual(["git"])
+	})
+
+	it("carries a workspace entry the workspace layer did not show, so a displayed global entry does not delete it", () => {
+		// "echo" is a user-global entry the dialog showed, and it reached the workspace
+		// layer only after display. The merged baseline names "echo" once, so reading it
+		// as the workspace layer's displayed set would delete the workspace copy on a
+		// submission that omits it. The per-layer share proves the workspace layer never
+		// showed it, so the entry is carried.
+		const result = displayedCommandListScopes({
+			...base,
+			baseline: ["echo"],
+			incoming: [],
+			stateCopy: ["echo"],
+			configGlobal: ["echo"],
+			workspaceNow: ["echo"],
+			workspaceDisplayed: [],
+		})
+
+		expect(result.displayedWorkspace).toEqual([])
+		expect(result.writableWorkspace).toEqual(["echo"])
+	})
+
+	it("carries every workspace entry when the sender omits the per-layer field", () => {
+		// A sender that names the baseline but not the workspace share cannot say which
+		// layer showed an entry. Carrying is the safe direction: an unshown entry
+		// survives, and nothing is deleted on evidence the sender never supplied.
+		const result = displayedCommandListScopes({
+			...base,
+			baseline: ["echo"],
+			incoming: [],
+			stateCopy: ["echo"],
+			configGlobal: ["echo"],
+			workspaceNow: ["echo"],
+		})
+
+		expect(result.displayedWorkspace).toEqual([])
+		expect(result.writableWorkspace).toEqual(["echo"])
 	})
 
 	it("does not let a seeded entry vouch for an entry the default does not name", () => {

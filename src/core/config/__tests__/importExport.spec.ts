@@ -1019,6 +1019,50 @@ describe("importExport", () => {
 			expect(state.deniedCommands).toEqual(["prior-deny"])
 		})
 
+		it("keeps the imported list when the prior global layer could not be read", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git", "imported"] }))
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// The layer holds a list the import never saw. The import's baseline
+			// read throws once; every later read sees the layer as it stands, so
+			// the rollback's own re-read succeeds and the unreadable baseline is
+			// the only failure left to handle.
+			const layers: Record<string, string[] | undefined> = { allowedCommands: ["prior-allow"] }
+			const config = makeWorkspaceConfiguration()
+			vi.mocked(config.update).mockImplementation(async (key: string, value: string[] | undefined) => {
+				layers[key] = value
+			})
+			let threwBaselineRead = false
+			vi.mocked(config.inspect).mockImplementation((key: string) => {
+				if (key === "allowedCommands" && !threwBaselineRead) {
+					threwBaselineRead = true
+					throw new Error("configuration unavailable")
+				}
+				return { key, globalValue: layers[key] }
+			})
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			// The state half rejects after the configuration half landed.
+			mockContextProxy.setValues.mockRejectedValue(new Error("state write failed"))
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			// The baseline read failed, so the rollback has no delta to undo against.
+			// Clearing the key would read the failed read as an absent layer and
+			// destroy a list this import never saw; the imported list stays and the
+			// error names the key.
+			expect(layers.allowedCommands).toEqual(["git", "imported"])
+			expect(result.error).toContain("allowedCommands")
+			expect(result.error).toContain("could not be restored")
+		})
+
 		it("lets a save dispatched during an import run only after the import released the lock", async () => {
 			const filePath = "/mock/path/settings.json"
 			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git", "imported"] }))
@@ -1086,7 +1130,11 @@ describe("importExport", () => {
 			await imported
 		})
 
-		it("releases the lock when the file dialog throws", async () => {
+		it("keeps the lock off the file dialog, so a rejected dialog leaves it free", async () => {
+			// The dialog rejects before `importSettingsFromPath` is reached, and that
+			// function is the only one that takes the lock. So no writer can be
+			// waiting on a human's answer to the dialog: the next writer must find
+			// the lock free even though the import failed.
 			stubValidProviderProfiles()
 			;(vscode.window.showOpenDialog as Mock).mockRejectedValueOnce(new Error("dialog unavailable"))
 
@@ -1099,12 +1147,63 @@ describe("importExport", () => {
 				}),
 			).rejects.toThrow("dialog unavailable")
 
-			// A released lock lets the next writer through immediately.
 			let nextRan = false
 			await withCommandListLock(async () => {
 				nextRan = true
 			})
 			expect(nextRan).toBe(true)
+		})
+
+		it("releases the lock when the callback rejects, so the queued writer still runs", async () => {
+			// The holder parks inside the lock, so everything created below it is
+			// queued behind a lock that is genuinely held.
+			const gate = createDeferred<void>()
+			let holderInside = false
+			const holder = withCommandListLock(async () => {
+				holderInside = true
+				await gate.promise
+			})
+
+			let rejectingRan = false
+			const rejecting = withCommandListLock(async () => {
+				rejectingRan = true
+				throw new Error("write failed")
+			})
+
+			// The rejection is observed from the start, so a lock that fails to queue
+			// reports a failed assertion here rather than an unhandled rejection.
+			let rejectionMessage: string | undefined
+			const rejectionObserved = rejecting.then(
+				() => undefined,
+				(error: unknown) => {
+					rejectionMessage = error instanceof Error ? error.message : String(error)
+				},
+			)
+
+			let thirdRan = false
+			const third = withCommandListLock(async () => {
+				thirdRan = true
+			})
+
+			await flushMacrotasks()
+			expect(holderInside).toBe(true)
+			// The lock is still held, so nothing behind it has run. This is the
+			// assertion that fails if the lock stops serialising; without it the
+			// assertions after the release would pass on a lock that held nothing.
+			expect(thirdRan).toBe(false)
+			// The rejecting callback is behind the holder too, so it will run inside
+			// the lock. That is the fact a case which never takes the lock cannot show.
+			expect(rejectingRan).toBe(false)
+
+			gate.resolve()
+			await holder
+			// The queue is first-in-first-out, so the rejecting callback can only run
+			// once the holder releases. Its error reaches this caller unswallowed.
+			await rejectionObserved
+			expect(rejectionMessage).toBe("write failed")
+
+			await third
+			expect(thirdRan).toBe(true)
 		})
 
 		it("holds a second import back until the first released the lock", async () => {

@@ -3247,12 +3247,14 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("Failed to save deniedCommands: workspace locked")
 	})
 
-	it("promotes a submitted entry no layer holds, even when the baseline still named it", async () => {
+	it("does not promote a displayed entry no layer holds", async () => {
 		// The dialog displayed "docker" from the workspace layer, and while it was open
-		// the settings file lost it, so no layer holds it at save start. "New" means held
-		// by no layer at save start, not "absent from the baseline", so the stale dialog
-		// buffer promotes it beside "aws". Nothing was displayed-and-omitted, so no
-		// preservation warning fires.
+		// the settings file lost it, so no layer holds it at save start. The dialog holds
+		// back host updates after an edit, so the submission still carries "docker". An
+		// entry reaches Global only when the dialog never displayed it, so this one is
+		// dropped from both writes rather than granted to every workspace. "aws" was
+		// never displayed, so it still promotes, and nothing was displayed-and-omitted,
+		// so no preservation warning fires.
 		const { update } = mockCommandConfiguration({ workspaceValue: [] }, undefined, undefined, true)
 
 		await webviewMessageHandler(mockClineProvider, {
@@ -3261,10 +3263,42 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 			commandListBaseline: { deniedCommands: ["docker"], workspaceCommandListsEnabled: true },
 		})
 
-		expect(update).toHaveBeenCalledWith("deniedCommands", ["docker", "aws"], vscode.ConfigurationTarget.Global)
+		expect(update).toHaveBeenCalledWith("deniedCommands", ["aws"], vscode.ConfigurationTarget.Global)
+		expect(update).not.toHaveBeenCalledWith(
+			"deniedCommands",
+			expect.arrayContaining(["docker"]),
+			vscode.ConfigurationTarget.Global,
+		)
 		expect(update).toHaveBeenCalledWith("deniedCommands", [], vscode.ConfigurationTarget.Workspace)
-		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("deniedCommands", ["docker", "aws"])
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("deniedCommands", ["aws"])
 		expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
+	})
+
+	it("keeps a workspace allowance out of Global when another writer removed it after display", async () => {
+		// The allowlist path end to end. Gate on, the dialog displayed allowedCommands
+		// "docker" from the workspace layer, and another writer removed it before the
+		// save. Promoting it would auto-approve "docker" in every workspace, so the
+		// global write must not gain it while the unrelated deny edit still lands.
+		const { update } = mockCommandConfiguration(
+			(key: string) => (key === "allowedCommands" ? { workspaceValue: [] } : {}),
+			undefined,
+			undefined,
+			true,
+		)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { allowedCommands: ["docker"], deniedCommands: ["aws"] },
+			commandListBaseline: { allowedCommands: ["docker"], workspaceCommandListsEnabled: true },
+		})
+
+		expect(update).not.toHaveBeenCalledWith(
+			"allowedCommands",
+			expect.arrayContaining(["docker"]),
+			vscode.ConfigurationTarget.Global,
+		)
+		expect(update).toHaveBeenCalledWith("allowedCommands", [], vscode.ConfigurationTarget.Global)
+		expect(update).toHaveBeenCalledWith("deniedCommands", ["aws"], vscode.ConfigurationTarget.Global)
 	})
 
 	it("keeps a retained baseline entry the layers still hold while promoting a new entry", async () => {
@@ -3365,7 +3399,11 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		await webviewMessageHandler(mockClineProvider, {
 			type: "updateSettings",
 			updatedSettings: { deniedCommands: [] },
-			commandListBaseline: { deniedCommands: ["docker"], workspaceCommandListsEnabled: true },
+			commandListBaseline: {
+				deniedCommands: ["docker"],
+				workspaceCommandListsEnabled: true,
+				workspaceDeniedCommands: ["docker"],
+			},
 		})
 
 		// The deletion sticks: "docker" is gone from the workspace layer...
@@ -3985,7 +4023,10 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		await webviewMessageHandler(mockClineProvider, {
 			type: "updateSettings",
 			updatedSettings: { deniedCommands: ["aws"] },
-			commandListBaseline: { deniedCommands: ["aws", "rm -rf"] },
+			commandListBaseline: {
+				deniedCommands: ["aws", "rm -rf"],
+				workspaceDeniedCommands: ["aws", "rm -rf"],
+			},
 		})
 
 		expect(update).toHaveBeenCalledWith("deniedCommands", ["aws"], vscode.ConfigurationTarget.Workspace)
@@ -4004,7 +4045,7 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		await webviewMessageHandler(mockClineProvider, {
 			type: "updateSettings",
 			updatedSettings: { deniedCommands: [] },
-			commandListBaseline: { deniedCommands: ["git"] },
+			commandListBaseline: { deniedCommands: ["git"], workspaceDeniedCommands: ["git"] },
 		})
 
 		expect(update).toHaveBeenCalledWith("deniedCommands", ["curl"], vscode.ConfigurationTarget.Workspace)
@@ -4704,6 +4745,9 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 			commandListBaseline: {
 				allowedCommands: ["git log", "git diff", "git show", "npm test", "docker"],
 				workspaceCommandListsEnabled: true,
+				// "npm test" was the only workspace-layer entry on screen; the rest are
+				// global entries the flat list carries too.
+				workspaceAllowedCommands: ["npm test", "docker"],
 			},
 		})
 
@@ -4859,12 +4903,50 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		await webviewMessageHandler(mockClineProvider, {
 			type: "updateSettings",
 			updatedSettings: { allowedCommands: [] },
-			commandListBaseline: { allowedCommands: ["git log"], workspaceCommandListsEnabled: true },
+			commandListBaseline: {
+				allowedCommands: ["git log"],
+				workspaceCommandListsEnabled: true,
+				// The workspace layer held a copy the dialog showed, so the omission is a
+				// deletion of that copy as well as of the global one.
+				workspaceAllowedCommands: ["git log"],
+			},
 		})
 
 		expect(update).toHaveBeenCalledWith("allowedCommands", [], vscode.ConfigurationTarget.Global)
 		expect(update).toHaveBeenCalledWith("allowedCommands", [], vscode.ConfigurationTarget.Workspace)
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("allowedCommands", [])
+	})
+
+	it("keeps a workspace entry a displayed global entry of the same text did not put on screen", async () => {
+		// The user-global layer holds "echo", so the dialog showed "echo". The workspace
+		// layer gained its own "echo" after display, and the user removed "echo" in the
+		// dialog. The merged baseline names "echo" once, which cannot say which layer
+		// showed it. The per-layer share says the workspace layer did not, so the
+		// workspace copy is carried instead of deleted by an omission it never saw.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "allowedCommands" ? ["echo"] : undefined,
+		)
+		const { update } = mockCommandConfiguration(
+			{ globalValue: ["echo"], workspaceValue: ["echo"] },
+			undefined,
+			undefined,
+			true,
+		)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { allowedCommands: [] },
+			commandListBaseline: {
+				allowedCommands: ["echo"],
+				workspaceCommandListsEnabled: true,
+				workspaceAllowedCommands: [],
+			},
+		})
+
+		// The global deletion lands, because that layer did show the entry...
+		expect(update).toHaveBeenCalledWith("allowedCommands", [], vscode.ConfigurationTarget.Global)
+		// ...and the workspace copy, which was never on screen, survives.
+		expect(update).toHaveBeenCalledWith("allowedCommands", ["echo"], vscode.ConfigurationTarget.Workspace)
 	})
 
 	it("keeps a seeded default in the global write with the gate off while the workspace layer duplicates it", async () => {

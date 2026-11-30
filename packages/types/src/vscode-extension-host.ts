@@ -882,6 +882,16 @@ export interface WebviewMessage {
 		 * displayed and none is deleted by omission.
 		 */
 		workspaceCommandListsEnabled?: boolean
+		/**
+		 * The workspace-layer entries the dialog showed, per key: the displayed list
+		 * minus the global layer the host posted at the same moment. The flat
+		 * `allowedCommands`/`deniedCommands` above are the merged pair, so a global
+		 * entry appears there too and cannot say which layer showed it. Absent means
+		 * the sender cannot say, and the save then carries every workspace entry
+		 * rather than deleting one it has no evidence about.
+		 */
+		workspaceAllowedCommands?: string[]
+		workspaceDeniedCommands?: string[]
 	}
 	/** Task configuration applied via `createTask()`. */
 	taskConfiguration?: RooCodeSettings

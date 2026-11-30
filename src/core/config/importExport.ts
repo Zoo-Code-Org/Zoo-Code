@@ -471,6 +471,12 @@ interface ImportedCommandListWrite {
 	key: CommandListConfigKey
 	imported: string[]
 	priorLayer: string[] | undefined
+	/**
+	 * Whether the pre-write layer could not be read. Such a record has no
+	 * baseline to undo against, and its rollback clears nothing rather than
+	 * treat the failed read as an absent layer.
+	 */
+	priorLayerUnknown?: boolean
 }
 
 /**
@@ -505,22 +511,22 @@ async function writeImportedCommandLists(
 		}
 
 		let priorLayer: string[] | undefined
+		let priorLayerUnknown = false
 		try {
 			priorLayer = config.inspect<string[]>(key)?.globalValue
 		} catch {
-			// No snapshot is no evidence about the prior layer, so it is passed on as
-			// unknown. A known baseline lets the rollback put back the entries this
-			// import replaced. An unknown one leaves it only the fresh read, and a
-			// fresh read equal to this import's own write is then restored to
-			// absence: the key is cleared, because an empty layer left behind would
-			// read as the user's explicit empty override.
+			// The read threw, so the prior layer is unknown, not absent. Recording
+			// that lets the rollback leave the key alone: a failed read is no
+			// evidence that nothing was there, and clearing on it would destroy a
+			// list this import never saw.
 			priorLayer = undefined
+			priorLayerUnknown = true
 		}
 
 		await config.update(key, sanitizeCommandList(imported), vscode.ConfigurationTarget.Global)
 		// Appended after the write resolves, so the rollback's baseline and its
 		// `globalWriteApplied: true` describe a write that landed.
-		written.push({ key, imported: sanitizeCommandList(imported), priorLayer })
+		written.push({ key, imported: sanitizeCommandList(imported), priorLayer, priorLayerUnknown })
 	}
 }
 
@@ -539,7 +545,14 @@ async function rollBackImportedCommandLists(written: ImportedCommandListWrite[],
 	const config = commandListConfiguration()
 	const unrestored: string[] = []
 
-	for (const { key, imported, priorLayer } of written) {
+	for (const { key, imported, priorLayer, priorLayerUnknown } of written) {
+		if (priorLayerUnknown) {
+			// There is no baseline to undo against, so any write here would guess.
+			// The key keeps the imported list and the caller names it as unrestored.
+			unrestored.push(key)
+			continue
+		}
+
 		const outcome = await rollbackFailedCommandListWrite({
 			key,
 			failure,

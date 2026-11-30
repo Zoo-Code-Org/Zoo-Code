@@ -926,20 +926,34 @@ export const webviewMessageHandler = async (
 							configGlobalAtSaveStart,
 							gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
 						})
-						const { writableGlobal, writableWorkspace } = displayedCommandListScopes({
-							baseline,
-							incoming,
-							stateCopy: currentScopes.global,
-							configGlobal: globalOriginEntries,
-							workspaceNow: currentScopes.workspace,
-							gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
-							seededEntries: seededGlobalEntries,
-						})
+						// The flat baseline is the merged pair, so it names a global entry the
+						// workspace layer never showed. The dialog's per-layer field is the only
+						// evidence of what the workspace layer displayed; without it the save
+						// carries every workspace entry instead of deleting one it never showed.
+						const workspaceDisplayed =
+							key === "allowedCommands"
+								? message.commandListBaseline?.workspaceAllowedCommands
+								: message.commandListBaseline?.workspaceDeniedCommands
+						const { writableGlobal, writableWorkspace, displayedGlobal, displayedWorkspace } =
+							displayedCommandListScopes({
+								baseline,
+								incoming,
+								stateCopy: currentScopes.global,
+								configGlobal: globalOriginEntries,
+								workspaceNow: currentScopes.workspace,
+								gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
+								workspaceDisplayed,
+								seededEntries: seededGlobalEntries,
+							})
+						// Both displayed sets, from the same call that applied the deletions: an
+						// entry either layer displayed and no layer holds is a removal another
+						// writer made while the dialog was open, so the split must not promote it.
 						const { globalWrite, workspaceWrite } = splitCommandListScopes(
 							incoming,
 							writableWorkspace,
 							writableGlobal,
 							heldAtSaveStart,
+							[...new Set([...displayedGlobal, ...displayedWorkspace])],
 						)
 						const workspaceTarget = resolveWorkspaceWriteTarget(key, inspection)
 

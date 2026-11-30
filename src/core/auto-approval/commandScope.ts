@@ -284,10 +284,20 @@ export interface CommandListWriteScopes {
  * at save start is new, and it goes to the global layer, as dialog edits did
  * before.
  *
+ * Held by no layer is not on its own what makes an entry new. The submission is
+ * the list the dialog showed, so an entry it displayed and no layer holds any
+ * more was removed by another writer while the dialog was open: the submission
+ * is stale about it, and the user's intent was not to add it. Promotion
+ * therefore also requires that the dialog did not display the entry. A layer
+ * snapshot cannot answer that question — the stale entry and a freshly typed one
+ * are equally absent from it — so the display fact is passed separately.
+ *
  * @param incoming - The full merged list sent by the webview on save.
  * @param workspaceLayer - The workspace write's entries, already filtered.
  * @param globalLayer - The global write's entries, already filtered.
  * @param known - Every entry any layer held at save start.
+ * @param displayed - Every entry the dialog displayed. An entry here that no
+ * layer holds is stale dialog state, so it is dropped rather than promoted.
  * @returns The per-layer values to write back.
  */
 export function splitCommandListScopes(
@@ -295,17 +305,21 @@ export function splitCommandListScopes(
 	workspaceLayer: string[],
 	globalLayer: string[],
 	known: string[],
+	displayed: string[],
 ): CommandListWriteScopes {
 	const kept = new Set(sanitizeCommandList(incoming))
 	const knownEntries = new Set(sanitizeCommandList(known))
+	const displayedEntries = new Set(sanitizeCommandList(displayed))
 
 	// Deduplicated so re-writing a layer cannot introduce duplicates.
 	return {
 		workspaceWrite: [...new Set(sanitizeCommandList(workspaceLayer))],
 		globalWrite: [
 			...new Set(sanitizeCommandList(globalLayer)),
-			// Preserve the dialog's ordering for entries the user added.
-			...[...kept].filter((command) => !knownEntries.has(command)),
+			// Preserve the dialog's ordering for entries the user added. A displayed
+			// entry is not one of them: it was on screen, so a layer held it then, and
+			// its absence from every layer now is another writer's removal.
+			...[...kept].filter((command) => !knownEntries.has(command) && !displayedEntries.has(command)),
 		],
 	}
 }
@@ -336,6 +350,13 @@ export interface DisplayedCommandListScopes {
  * entry the user really did see. Membership is deliberately not a term: it
  * answers "which store holds this?", never "did the dialog show it?".
  *
+ * The baseline is one merged list, so it cannot say which layer showed an entry:
+ * a global entry appears there too. The workspace layer's displayed set therefore
+ * comes from its own field, and the flat baseline only stands in for the global
+ * layer. Without that field the save carries every workspace entry rather than
+ * deleting one it has no evidence about — under-deleting costs an edit, while
+ * deleting an entry the workspace layer never showed destroys data.
+ *
  * A displayed entry the configuration does not hold is written back only when the
  * shipped default names it. Otherwise the state copy is a key the user deleted,
  * and writing it back is the leak this rule exists to remove.
@@ -356,6 +377,9 @@ export interface DisplayedCommandListScopes {
  * @param input.workspaceNow - The workspace layer as it stands at save start.
  * @param input.gateAtDisplay - The gate as the dialog showed it. `false` means
  * the workspace layer was not displayed.
+ * @param input.workspaceDisplayed - The workspace-layer entries the dialog showed,
+ * when the sender says. Absent means it cannot, and the save then carries every
+ * workspace entry rather than deleting one it has no evidence about.
  * @param input.seededEntries - The entries the shipped default vouches for, from
  * the caller's seeded global copy. A value comparison against the default, never
  * a store-membership test.
@@ -368,6 +392,7 @@ export function displayedCommandListScopes(input: {
 	configGlobal: string[]
 	workspaceNow: string[]
 	gateAtDisplay: boolean | undefined
+	workspaceDisplayed?: string[]
 	seededEntries: string[]
 }): DisplayedCommandListScopes {
 	const submitted = new Set(sanitizeCommandList(input.incoming))
@@ -381,7 +406,14 @@ export function displayedCommandListScopes(input: {
 	const baseline = hasBaseline ? sanitizeCommandList(input.baseline) : []
 	const heldGlobal = [...new Set([...config, ...stateCopy])]
 
-	const displayedWorkspace = hasBaseline ? (input.gateAtDisplay === false ? [] : baseline) : workspace
+	// With a baseline, only the workspace field can say what the workspace layer
+	// showed. Its absence is read as "nothing shown for this layer", which carries
+	// every workspace entry instead of deleting one the dialog never displayed.
+	const displayedWorkspace = hasBaseline
+		? input.gateAtDisplay === false
+			? []
+			: sanitizeCommandList(input.workspaceDisplayed)
+		: workspace
 	const displayedWorkspaceSet = new Set(displayedWorkspace)
 	const displayedGlobalSet = hasBaseline ? new Set(baseline) : new Set(heldGlobal)
 	const configSet = new Set(config)
@@ -440,7 +472,10 @@ export function resolveWorkspaceWriteTarget(
 }
 
 export interface CommandListBaselineClassification {
-	/** Entries a layer held at save start that the baseline and the submission both omit. */
+	/**
+	 * Entries a layer held at save start that the baseline and the submission both
+	 * omit, and that display did not hide.
+	 */
 	externallyAdded: string[]
 }
 
@@ -454,6 +489,15 @@ export interface CommandListBaselineClassification {
  * A workspace entry counts only when the gate was on at display. With the gate
  * off the dialog showed no workspace entry at all, so every one of them is
  * absent from the baseline, and reporting them would warn on every save.
+ *
+ * The gate being on is not enough. The composition drops a workspace entry that
+ * a global entry covers, so the dialog never showed it and its absence from the
+ * baseline is display, not addition. {@link isShadowedByAnyEntry} is the
+ * predicate the composition applies. This function reads one key's layers, so a
+ * global entry of the *other* key that covers this one is not seen here: such an
+ * entry stays reported, which can raise a warning for an entry the dialog hid.
+ * The error is one-directional - the shadow term only ever removes a report, so
+ * the residual can add a spurious warning and never suppress a real one.
  *
  * @param input.baseline - The lists the dialog displayed for this key, or
  * `undefined` when the sender shows no lists.
@@ -483,13 +527,27 @@ export function classifyCommandListBaseline(input: {
 	const heldAtSaveStart = [
 		...new Set([...currentScopes.workspace, ...currentScopes.global, ...configGlobalAtSaveStart]),
 	]
+	// The global layer the dialog rendered, which decides whether a workspace-only
+	// entry was shadowed and so never shown.
+	const globalEntriesAtSaveStart = [...new Set([...currentScopes.global, ...configGlobalAtSaveStart])]
+	const globalEntrySet = new Set(globalEntriesAtSaveStart)
 	const externallyAdded = heldAtSaveStart.filter(
 		(entry) =>
 			!baseline.includes(entry) &&
 			!incoming.includes(entry) &&
 			// With the gate off no workspace entry was displayed, so only a global
 			// entry can be a genuine addition.
-			(gateAtDisplay !== false || configGlobalAtSaveStart.includes(entry)),
+			(gateAtDisplay !== false || configGlobalAtSaveStart.includes(entry)) &&
+			// The gate can hide a workspace entry from display even when it is on: the
+			// composition drops any workspace entry a global entry already covers. Such
+			// an entry is absent from the baseline because it was never shown, not
+			// because it was added, so reporting it would warn on every save. Only an
+			// entry no global layer holds can be hidden this way: a global entry is
+			// always displayed, so an entry a global layer holds was shown even when a
+			// global entry also covers its workspace copy.
+			(globalEntrySet.has(entry) ||
+				gateAtDisplay === false ||
+				!isShadowedByAnyEntry(entry, globalEntriesAtSaveStart)),
 	)
 
 	return { externallyAdded }
