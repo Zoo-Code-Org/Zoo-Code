@@ -867,6 +867,18 @@ export class DiffViewProvider {
 		// changed after the preview or the target was never observed, with the
 		// standard re-read-then-retry remediation.
 		const saveTask = this.taskRef.deref()
+		// A cancellation that lands while this save is still encoding has to be able to see this save.
+		// revertChanges() records the cancellation, then waits on guardedSaveInFlight before starting its
+		// teardown pass; a save that has taken off but has not built its publish yet is invisible to that
+		// wait, and its publish would land on top of the rollback the cancellation asked for. Register a
+		// placeholder for this save before the first await below and replace it with the publish promise
+		// as soon as one exists. Declared outside the try so the catch can settle it too: a handle only
+		// the success path settles would strand a rollback that waited on it.
+		let settlePendingSave: () => void = () => {}
+		const pendingSaveRegistration = new Promise<void>((resolve) => {
+			settlePendingSave = resolve
+		})
+		this.guardedSaveInFlight = pendingSaveRegistration
 		let encodedContent: Uint8Array | undefined
 		try {
 			if (!saveTask) {
@@ -885,8 +897,10 @@ export class DiffViewProvider {
 			encodedContent = await vscode.workspace.encode(editedContent, {
 				encoding: updatedDocument.encoding,
 			})
-			// The encode above is the only await before the publish is registered below, so this
-			// is where a cancellation that landed while this save was encoding becomes visible. A
+			// The encode above is the only await between the placeholder registered above and the
+			// publish that replaces it below, so this is where a cancellation that landed while this
+			// save was encoding becomes visible - and the cancellation could see this save the whole
+			// time, because the placeholder named it before the encode started. A
 			// teardown pass already owns the session by then: its rollback puts the pre-edit bytes
 			// back, and a publish on this side of the window would land the cancelled edit on top
 			// of it. Report no completed save instead of writing. The signal read here is the
@@ -898,6 +912,13 @@ export class DiffViewProvider {
 			// itself cancelled for a claim that has already been settled.
 			if (this.teardownCancellationRequested) {
 				this.teardownCancellationRequested = false
+				settlePendingSave()
+				// The placeholder is this save's link until the publish replaces it; a save that
+				// answers a cancellation without ever publishing must not leave it behind, or a later
+				// cancellation would wait on a promise that can never settle again.
+				if (this.guardedSaveInFlight === pendingSaveRegistration) {
+					this.guardedSaveInFlight = undefined
+				}
 				return { newProblemsMessage: undefined, userEdits: undefined, finalContent: undefined }
 			}
 			// The preview must not authorize the save it made unverifiable. Restore
@@ -923,6 +944,13 @@ export class DiffViewProvider {
 			// this save's link, so a retried save's promise is never dropped by an
 			// earlier save finishing late.
 			this.guardedSaveInFlight = guardedSave
+			// Release a cancellation that started waiting on the placeholder above the moment the
+			// publish settles, whichever way it settles: waiting on a rejected publish is correct
+			// for the same reason the wait exists at all (a rejected publish wrote nothing).
+			void guardedSave.then(
+				() => settlePendingSave(),
+				() => settlePendingSave(),
+			)
 			let landedToken: string | undefined
 			try {
 				landedToken = await guardedSave
@@ -938,6 +966,13 @@ export class DiffViewProvider {
 				this.lastWrittenToken = landedToken
 			}
 		} catch (error) {
+			// This path can be reached before any publish exists (no owning task, a failed encode),
+			// so the placeholder registered above is settled and dropped here too: a rollback that
+			// waited on it must be released even when this save never reached guardedWrite.
+			settlePendingSave()
+			if (this.guardedSaveInFlight === pendingSaveRegistration) {
+				this.guardedSaveInFlight = undefined
+			}
 			// Autosave can publish the modified side of the diff before the user
 			// accepts, so the bytes on disk may already be exactly what this save
 			// intended. The compare-and-swap still rejects because the version token
