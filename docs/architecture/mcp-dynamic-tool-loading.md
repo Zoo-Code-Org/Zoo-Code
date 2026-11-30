@@ -34,7 +34,7 @@ because the fresh-start history no longer sends their `tool_use` blocks.
 Any change to the tools array, an append too, ends the provider prompt cache. The
 search window limits that cost to one cache rewrite for each searched turn. Each
 `mcp_load` call that attaches a new tool costs one more rewrite, at any turn. A
-repeated query costs none. Anthropic `defer_loading` with `tool_reference` results
+load that attaches nothing new costs none. Anthropic `defer_loading` with `tool_reference` results
 can keep the prefix, but this design does not use them.
 `docs/architecture/tla/McpToolSelectionLifecycle.tla` models these rules.
 
@@ -70,14 +70,19 @@ ranks the unattached tools in the scope of the newest gated build and attaches u
 tools cannot take the slots of an unattached match. If no unattached tool matches,
 the load ranks the whole scope, so the result names the attached matches.
 
-The ranker counts each term of a server or tool name 3 times. A tool that only
-mentions another tool's name in its description ranks below that tool. A query
-word that equals a tool name, or ends with `--` and that name, puts the tool first.
+The ranker counts each term of a server or tool name 3 times. This boost helps a
+tool rank above tools that only mention its name, but it does not guarantee that
+order. BM25 length normalization can still put a short description first. A query
+word that contains `_` or `-` and equals a tool name, or ends with `--` and that
+name, puts the tool first. A prose word such as `search` does not, even when a
+tool has that name.
 
 A load ignores the search window and the 60-tool cap. Before #578, every scoped
 tool was attached, so a load cannot attach more than the old behavior did. A load
 does not count as a user message and does not move the ranked message index. A
-repeated query attaches nothing new and does not save. Condensation removes loaded
+repeated query ranks the tools that are still unattached, so it attaches the next
+matches. It attaches nothing new and does not save only when no unattached tool
+matches. Condensation removes loaded
 tools with the rest of the selection. A load that starts or completes after a
 condensation, before the next build, does not commit. A condensation during the
 save of a load also discards the result. The result then tells the model to call

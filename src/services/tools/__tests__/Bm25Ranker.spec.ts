@@ -96,10 +96,18 @@ describe("Bm25Ranker", () => {
 			(t) => !t.toolName.includes("search") && t.description.includes("jira_search_tickets"),
 		)
 
+		expect(ranked).toContain("jira_search_tickets")
 		expect(mentioners.length).toBeGreaterThan(2)
 		for (const { toolName } of mentioners) {
 			expect(ranked.indexOf("jira_search_tickets")).toBeLessThan(ranked.indexOf(toolName))
 		}
+	})
+
+	it("does not let a prose word that equals a tool name outrank context", () => {
+		const slackSearch = tool("slack", "search", "Search messages")
+
+		expect(new Bm25Ranker().rank("search jira tickets", [slackSearch, searchTickets], 1)).toEqual([searchTickets])
+		expect(new Bm25Ranker().rank("mcp--slack--search", [searchTickets, slackSearch], 1)).toEqual([slackSearch])
 	})
 
 	it("does not rank a tool first when the query only shares part of its name", () => {
