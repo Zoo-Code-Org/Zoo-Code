@@ -5034,6 +5034,16 @@ describe("DiffViewProvider", () => {
 				// The claim this save was cancelled for is answered by this save, so it is read once
 				// and cleared, as the post-publish report clears one it sees.
 				expect(diffViewProvider["teardownCancellationRequested"]).toBe(false)
+
+				// Both cancellations have to have FULFILLED, not merely been awaited. A rollback
+				// that broke after its restore wrote would still report no completed save, and the
+				// byte list above would still read exactly this, because the guarded waits in the
+				// finally swallow rejections on purpose - they are the cleanup path for a test that
+				// already failed. Release the held write here and await both revert promises on the
+				// success path, so a teardown that broke after its write fails this test by name.
+				releaseWrite()
+				await rollback
+				await cancellation
 			} finally {
 				releaseEncode()
 				releaseWrite()
