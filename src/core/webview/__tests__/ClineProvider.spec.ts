@@ -15522,11 +15522,17 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					setModeConfig: vi.fn(),
 				}
 
-				await provider.upsertProviderProfile(
+				const savedProfileId = await provider.upsertProviderProfile(
 					"saved-profile",
 					{ apiProvider: providerIdentifiers.anthropic, apiKey: "new-key" },
 					false,
 				)
+
+				// A save that fails inside the queue's error handling returns no id: every assertion
+				// below that checks something stayed put would then pass on a mutation that never
+				// happened, so pin the queue's success confirmation first and only then check
+				// that nothing followed.
+				expect(savedProfileId).toBe("saved-id")
 
 				// Neither axis points at the saved profile: the save of an unrelated profile must leave
 				// both the view's buffer and its conversation on the profile they already follow.
