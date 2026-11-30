@@ -557,6 +557,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			if (!moveAccessAllowed) {
 				await task.say("rooignore_error", change.movePath)
 				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
+				// The refusal does not undo the text the approval flow applied to the open source
+				// buffer; reset alone would leave it dirty for a later save to publish - the note
+				// under the same-file refusal below spells out the arithmetic. Revert, then discard.
+				// Same omission as the refusal above: revert the applied buffer before discarding it.
+				if (!isPreventFocusDisruptionEnabled) {
+					await task.diffViewProvider.revertChanges()
+				}
 				await task.diffViewProvider.reset()
 				return
 			}
@@ -569,6 +576,10 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
+				// Same omission as the refusal above: revert the applied buffer before discarding it.
+				if (!isPreventFocusDisruptionEnabled) {
+					await task.diffViewProvider.revertChanges()
+				}
 				await task.diffViewProvider.reset()
 				return
 			}
@@ -587,6 +598,10 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
+				// Same omission as the refusal above: revert the applied buffer before discarding it.
+				if (!isPreventFocusDisruptionEnabled) {
+					await task.diffViewProvider.revertChanges()
+				}
 				await task.diffViewProvider.reset()
 				return
 			}
@@ -638,6 +653,16 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				const errorMessage = `Cannot move ${change.path} onto ${change.movePath}: ${moveRefusal}`
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
+				// With focus disruption prevention off, the approval flow already applied the proposed
+				// text to the open source document and this refusal only reaches reset(). reset closes
+				// the diff tab through a helper that skips dirty tabs, so the refused text stays in
+				// the buffer and the next save - the user's or the editor's auto-save - writes to
+				// disk exactly what this refusal turned down. Revert the buffer before discarding the
+				// session, the way the user-rejection branch above does.
+				// Same omission as the refusal above: revert the applied buffer before discarding it.
+				if (!isPreventFocusDisruptionEnabled) {
+					await task.diffViewProvider.revertChanges()
+				}
 				await task.diffViewProvider.reset()
 				return
 			}

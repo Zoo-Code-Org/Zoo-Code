@@ -315,6 +315,7 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			update: vi.fn().mockResolvedValue(undefined),
 			scrollToFirstDiff: vi.fn(),
 			pushToolWriteResult: vi.fn().mockResolvedValue("Saved file"),
+			revertChanges: vi.fn().mockResolvedValue(undefined),
 			reset: vi.fn().mockResolvedValue(undefined),
 		}
 		mockTask = {
@@ -756,6 +757,129 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// them while taking the strings' word for the other.
 		expect(mockedFsPromises.default.stat).toHaveBeenCalledWith(sourceKey, { bigint: true })
 		expect(mockedFsPromises.default.stat).toHaveBeenCalledWith(destKey, { bigint: true })
+	})
+
+	it("move: reverts the dirty source buffer before discarding the session on a refused same-file move", async () => {
+		// The rows above pin what the refusal did NOT do to files; this row chases the half the
+		// reviewer named: with focus disruption prevention off, the approval flow had already
+		// applied the proposed text to the open source document, and the refusal only reached
+		// reset(). The provider's tab-close step skips dirty tabs, so the refused text stayed
+		// in the buffer, and the next save - the user's or the editor's auto-save - would have
+		// published to disk exactly what this refusal turned down. The buffer arithmetic lives in
+		// DiffViewProvider; the obligation at this layer is a call order, and the row pins it on
+		// the named provider doubles: the buffer got the proposed text, the tool reverted it, and
+		// only then discarded the session. Arming the flag off is what makes a buffer exist at
+		// all - every other move row above runs with prevention on and never opens one.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		mockGetState.mockResolvedValue({
+			diagnosticsEnabled: true,
+			writeDelayMs: 1000,
+			experiments: { preventFocusDisruption: false },
+		})
+		mockedFsPromises.default.stat.mockImplementation(() => Promise.resolve(_identityOf(sourceKey)))
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "refused-same-file-move-reverts-buffer",
+		})
+
+		// The precondition the revert exists for: the buffer really received the proposed text
+		// before the refusal answered. Without this line the order below could be vacuously
+		// true in a configuration where nothing ever dirtied the buffer.
+		expect(vi.mocked(mockTask.diffViewProvider.update)).toHaveBeenCalledWith(
+			expect.stringContaining("modified file content"),
+			true,
+		)
+		// The refusal discards the session through the provider's own revert - the same call
+		// the user-rejection branch makes - exactly once, and ahead of the discard, so reset
+		// cannot run over a buffer still holding the refused text.
+		const revertSpy = vi.mocked(mockTask.diffViewProvider.revertChanges)
+		const resetSpy = vi.mocked(mockTask.diffViewProvider.reset)
+		expect(revertSpy).toHaveBeenCalledTimes(1)
+		expect(resetSpy).toHaveBeenCalledTimes(1)
+		expect(revertSpy.mock.invocationCallOrder[0]).toBeLessThan(resetSpy.mock.invocationCallOrder[0])
+		// And the refusal still wrote nothing anywhere: the revert is a buffer operation, not
+		// a save.
+		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockSaveChanges).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.writeFile).not.toHaveBeenCalled()
+		expect(mockTask.didEditFile).toBe(false)
+	})
+
+	it("move: reverts the dirty source buffer on every refused destination move", async () => {
+		// The reviewer's note below the same-file refusal says the neighbouring refusals in the
+		// move branch carry the same omission - the rooignore, write-protected, and
+		// outside-workspace returns all reach reset() with the refused text still applied to
+		// the open buffer - and the same fix applies there. Each phase below arms one refusal
+		// cause with the buffer dirtied (flag off, like the row above) and re-checks the same
+		// obligations: a revert ahead of the discard, and the cause's own error reported. The
+		// guards also answer for the source path earlier in the flow, so each cause is armed
+		// per candidate path and never for the source itself. The provider doubles are cleared
+		// between phases so every count below belongs to one refusal.
+		mockGetState.mockResolvedValue({
+			diagnosticsEnabled: true,
+			writeDelayMs: 1000,
+			experiments: { preventFocusDisruption: false },
+		})
+		const revertSpy = vi.mocked(mockTask.diffViewProvider.revertChanges)
+		const resetSpy = vi.mocked(mockTask.diffViewProvider.reset)
+		const updateSpy = vi.mocked(mockTask.diffViewProvider.update)
+		const moveKey = path.resolve("/workspace/project", "src/new.ts")
+
+		const runRefusal = async (arm: () => void, message: string, toolCallId: string) => {
+			revertSpy.mockClear()
+			resetSpy.mockClear()
+			updateSpy.mockClear()
+			mockPushToolResult.mockClear()
+			// The cause doubles answer for the whole flow, and mockClear keeps implementations:
+			// restore all three guards to their permissive answers first, then let this phase arm
+			// only its own cause - otherwise the previous phase's refusal answer would fire first.
+			vi.mocked(mockTask.rooIgnoreController!.validateAccess).mockReturnValue(true)
+			vi.mocked(mockTask.rooProtectedController!.isWriteProtected).mockReturnValue(false)
+			vi.mocked(isPathOutsideWorkspace).mockReturnValue(false)
+			arm()
+			await tool.execute({ patch: movePatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId,
+			})
+			expect(updateSpy).toHaveBeenCalledWith(expect.stringContaining("modified file content"), true)
+			expect(revertSpy).toHaveBeenCalledTimes(1)
+			expect(resetSpy).toHaveBeenCalledTimes(1)
+			expect(revertSpy.mock.invocationCallOrder[0]).toBeLessThan(resetSpy.mock.invocationCallOrder[0])
+			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining(message))
+		}
+
+		// Phase one: the destination is rooignored. The source itself stays readable - the
+		// early access guard also consults this double, and the refusal this row tests is
+		// the move-specific one.
+		await runRefusal(
+			() =>
+				vi
+					.mocked(mockTask.rooIgnoreController!.validateAccess)
+					.mockImplementation((candidate: string) => candidate !== "src/new.ts"),
+			"Access blocked by .rooignore",
+			"refused-rooignored-destination-reverts",
+		)
+		// Phase two: the destination is write-protected; only the move candidate trips it.
+		await runRefusal(
+			() =>
+				vi
+					.mocked(mockTask.rooProtectedController!.isWriteProtected)
+					.mockImplementation((candidate: string) => candidate === "src/new.ts"),
+			"write-protected",
+			"refused-protected-destination-reverts",
+		)
+		// Phase three: the destination is outside every workspace root; the source path
+		// stays inside, so the flow reaches the move guard before refusing.
+		await runRefusal(
+			() => vi.mocked(isPathOutsideWorkspace).mockImplementation((candidate: string) => candidate === moveKey),
+			"outside workspace",
+			"refused-outside-destination-reverts",
+		)
 	})
 
 	it("move: does not unlink the source when the destination names the same file", async () => {
