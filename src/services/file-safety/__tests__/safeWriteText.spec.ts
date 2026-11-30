@@ -5,6 +5,7 @@ import type { ChildProcess } from "child_process"
 import * as path from "path"
 
 import {
+	CommitCancelledError,
 	LockKeyWalkIncompleteError,
 	PostCommitDurabilityError,
 	resolveLockKey,
@@ -2046,5 +2047,82 @@ describe("caller-staged file protected through publication", () => {
 			safeWriteText(targetPath, "data", { tempPath: customTempPath, platform: "linux" }),
 		).rejects.toThrow(/could not be re-checked before the commit \(ENOENT\)/)
 		expect(fs.rename).not.toHaveBeenCalled()
+	})
+	// The publisher owns the last moment a cancellation can still be honored:
+	// the commit rename. These rows arm the check through the options object the
+	// writer already takes, because the check must fire from inside the writer:
+	// a guard that only asked once before calling would keep publishing a file the
+	// task aborted while the writer was staging it.
+	describe("cancellation at the commit boundary", () => {
+		// Shared arming: the target resolves to itself and the staging open reports a
+		// usable fd; everything else keeps the file-wide defaults, so each row differs
+		// only in what its cancellation check reports.
+		const commitBoundarySetup = (): string => {
+			const targetPath = "/tmp/cancel-at-commit-boundary/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			return targetPath
+		}
+
+		it("refuses the commit rename when the task was already cancelled", async () => {
+			const targetPath = commitBoundarySetup()
+			await expect(
+				safeWriteText(targetPath, "cancelled body", { platform: "linux", isCancelled: () => true }),
+			).rejects.toThrow(CommitCancelledError)
+			// Nothing was published: the commit rename never started.
+			expect(vi.mocked(fs.rename)).not.toHaveBeenCalled()
+			// The staged file is gone through the pre-commit cleanup every failed write
+			// already relies on - the cancellation does not invent its own teardown. The
+			// open call recorded the staging temp, so this names that exact file.
+			const staged = vi.mocked(fsSync.openSync).mock.calls[0]?.[0]
+			expect(staged).toBeDefined()
+			expect(staged).toContain("safeWriteText_")
+			expect(vi.mocked(fs.unlink)).toHaveBeenCalledWith(staged)
+		})
+
+		it("refuses the commit rename when the cancellation lands while the file is staged", async () => {
+			const targetPath = commitBoundarySetup()
+			// The flag flips when the writer opens the staging file - the moment a task
+			// would die mid-write. A check that only looked at function entry would read
+			// false here and publish; only the commit boundary turns this shape of
+			// cancellation into a refusal.
+			let staged = false
+			// The double assertion matches the overload shape of the recorder, following
+			// the precedent set by the mkdir recorder earlier in this file.
+			vi.mocked(fsSync.openSync).mockImplementation((() => {
+				staged = true
+				return 1
+			}) as unknown as typeof fsSync.openSync)
+			const cancelledMidStaging = (): boolean => staged
+			await expect(
+				safeWriteText(targetPath, "mid-staging body", {
+					platform: "linux",
+					isCancelled: cancelledMidStaging,
+				}),
+			).rejects.toThrow(CommitCancelledError)
+			expect(vi.mocked(fs.rename)).not.toHaveBeenCalled()
+			const stagedFile = vi.mocked(fsSync.openSync).mock.calls[0]?.[0]
+			expect(vi.mocked(fs.unlink)).toHaveBeenCalledWith(stagedFile)
+		})
+
+		it("reads the cancellation check exactly once, at the commit boundary", async () => {
+			const targetPath = commitBoundarySetup()
+			let checks = 0
+			const countAtBoundary = (): boolean => {
+				checks++
+				return false
+			}
+			await safeWriteText(targetPath, "published body", {
+				platform: "linux",
+				isCancelled: countAtBoundary,
+			})
+			expect(vi.mocked(fs.rename)).toHaveBeenCalledTimes(1)
+			// Exactly one read, and it is the one before the submit: an implementation
+			// that cached the answer at entry, or consulted the flag again after the
+			// commit, gets a different count here. The one-count is also what keeps a
+			// later cancellation from un-committing the rename - there is no check left
+			// for it to be honored by.
+			expect(checks).toBe(1)
+		})
 	})
 })

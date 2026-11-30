@@ -113,7 +113,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			await guardedWrite(task, "new-file.txt", "hello", "create")
 
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("new-file.txt"), "hello")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("new-file.txt"), "hello", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("publishes caller-supplied bytes unchanged", async () => {
@@ -125,7 +127,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "bytes.txt", Buffer.from([0x00, 0x68]), "create")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("bytes.txt"), Buffer.from([0x00, 0x68]))
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("bytes.txt"), Buffer.from([0x00, 0x68]), {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("records an unobserved create as complete so a later full-file update is allowed", async () => {
@@ -211,7 +215,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "new-file.txt", "hello", "update")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("new-file.txt"), "hello")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("new-file.txt"), "hello", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("fails with the read-first remediation when the file exists - nothing published", async () => {
@@ -323,7 +329,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 				additionalRoots: ["/other-folder"],
 			})
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("/other-folder/in.txt"), "data")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("/other-folder/in.txt"), "data", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("still refuses a write that lives only under the folder that cannot be resolved", async () => {
@@ -452,7 +460,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			// The publish goes to the canonical target the containment check
 			// authorized, not to the alias the caller spelled.
-			expect(mockedSafeWriteText).toHaveBeenCalledWith("/real/workspace/nested/in.txt", "data")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith("/real/workspace/nested/in.txt", "data", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("publishes to the canonical target the containment check authorized, not to the alias", async () => {
@@ -475,7 +485,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "link.txt", "data", "create")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(referent, "data")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(referent, "data", { isCancelled: expect.any(Function) })
 		})
 
 		it("compares the expected version against the bound canonical target", async () => {
@@ -500,7 +510,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			// The FIRST token read is the version comparison (the post-publish
 			// refresh also reads the bound target, so call order is the assertion).
 			expect(mockedComputeVersionToken.mock.calls[0]).toEqual([referent])
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(referent, "data")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(referent, "data", { isCancelled: expect.any(Function) })
 		})
 	})
 
@@ -518,7 +528,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 				approvedCanonicalTarget: abs("/elsewhere/outside.txt"),
 			})
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("/elsewhere/outside.txt"), "data")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("/elsewhere/outside.txt"), "data", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("still rejects the same target when no approval was obtained", async () => {
@@ -611,7 +623,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 				additionalRoots: ["/other-folder"],
 			})
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("/other-folder/in.txt"), "data")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("/other-folder/in.txt"), "data", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("rejects that same second-folder path when the caller does not name the root", async () => {
@@ -637,7 +651,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			await guardedWrite(task, "gone.txt", "back", "create")
 
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("gone.txt"), "back")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("gone.txt"), "back", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("goes through the version guard when the file still exists", async () => {
@@ -649,7 +665,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "kept.txt", "rewritten", "create")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("kept.txt"), "rewritten")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("kept.txt"), "rewritten", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("fails with the stale remediation suffix when the version moved", async () => {
@@ -689,7 +707,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			await guardedWrite(task, "doc.txt", "new content", "update")
 
 			expect(mockedComputeVersionToken).toHaveBeenCalledWith(abs("doc.txt"))
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "new content")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "new content", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("fails with the stale remediation suffix when the version moved - nothing published", async () => {
@@ -729,7 +749,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "doc.txt", "new content", "update")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "new content")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "new content", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("leaves edit-kind publishes unaffected by a partial observation - the model saw the edited region", async () => {
@@ -740,7 +762,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "doc.txt", "patched", "edit")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "patched")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "patched", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("keeps a partial observation partial after an edit so a later full replacement is rejected", async () => {
@@ -788,7 +812,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "doc.txt", "created", "create")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "created")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "created", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("publishes a create-kind overwrite of an existing file when the observation is complete", async () => {
@@ -800,7 +826,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "doc.txt", "created", "create")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "created")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "created", {
+				isCancelled: expect.any(Function),
+			})
 		})
 	})
 
@@ -817,7 +845,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			await guardedWrite(task, "doc.txt", "second edit", "edit")
 
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(2)
-			expect(mockedSafeWriteText).toHaveBeenLastCalledWith(abs("doc.txt"), "second edit")
+			expect(mockedSafeWriteText).toHaveBeenLastCalledWith(abs("doc.txt"), "second edit", {
+				isCancelled: expect.any(Function),
+			})
 			// the observation now carries the post-publish token, complete
 			expect(reg.get(abs("doc.txt"))?.version).toBe("v2")
 			expect(reg.get(abs("doc.txt"))?.complete).toBe(true)
@@ -883,7 +913,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "doc.txt", "patched", "edit")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "patched")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "patched", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("fails with the stale remediation suffix when the version moved", async () => {
@@ -922,8 +954,12 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(r1.status).toBe("fulfilled")
 			expect(r2.status).toBe("fulfilled")
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(2)
-			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, abs("shared.txt"), "first")
-			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, abs("shared.txt"), "second")
+			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, abs("shared.txt"), "first", {
+				isCancelled: expect.any(Function),
+			})
+			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, abs("shared.txt"), "second", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("observed-absent then two concurrent creates - the second publishes against the refreshed observation", async () => {
@@ -952,8 +988,12 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(r1.status).toBe("fulfilled")
 			expect(r2.status).toBe("fulfilled")
 			expect(publishes).toBe(2)
-			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, abs("absent.txt"), "first")
-			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, abs("absent.txt"), "second")
+			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, abs("absent.txt"), "first", {
+				isCancelled: expect.any(Function),
+			})
+			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, abs("absent.txt"), "second", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("the second publication does not start while the first is still running", async () => {
@@ -1013,7 +1053,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			await expect(p2).resolves.toBeUndefined()
 
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("settle.txt"), "second")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("settle.txt"), "second", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("evicts settled chain entries - a later write still serializes in order", async () => {
@@ -1104,7 +1146,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			await guardedWrite(task, "sub/dir.txt", "content", "update")
 
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("sub/dir.txt"), "content")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("sub/dir.txt"), "content", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("normalizes an already-absolute input (trailing separator) to the observation key", async () => {
@@ -1121,7 +1165,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			await guardedWrite(task, canonical + "/", "content", "update")
 
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
-			expect(mockedSafeWriteText).toHaveBeenCalledWith(canonical, "content")
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(canonical, "content", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("serializes two spellings of one file through a single chain key", async () => {
@@ -1147,8 +1193,12 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(r1.status).toBe("fulfilled")
 			expect(r2.status).toBe("fulfilled")
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(2)
-			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, canonical, "first")
-			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, canonical, "second")
+			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, canonical, "first", {
+				isCancelled: expect.any(Function),
+			})
+			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, canonical, "second", {
+				isCancelled: expect.any(Function),
+			})
 		})
 	})
 
@@ -1257,7 +1307,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			resetChain()
 			await guardedWrite(task, "x.txt", "b", "update")
 
-			expect(mockedSafeWriteText).toHaveBeenLastCalledWith(abs("x.txt"), "b")
+			expect(mockedSafeWriteText).toHaveBeenLastCalledWith(abs("x.txt"), "b", {
+				isCancelled: expect.any(Function),
+			})
 		})
 		it("detaches a link that is still publishing so the next write starts immediately", async () => {
 			// The settled result of the row above cannot tell a detached chain from an
@@ -1300,7 +1352,9 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			releaseGate()
 			await Promise.all([firstWrite, secondWrite])
 			expect(entered).toEqual(["a", "b"])
-			expect(mockedSafeWriteText).toHaveBeenLastCalledWith(abs("chain.txt"), "b")
+			expect(mockedSafeWriteText).toHaveBeenLastCalledWith(abs("chain.txt"), "b", {
+				isCancelled: expect.any(Function),
+			})
 		})
 	})
 
@@ -1480,6 +1534,32 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			// never read.
 			expect(task.observationRegistry.get(target)?.complete).toBe(false)
 			expect(task.observationRegistry.get(target)?.version).toBe("v2")
+		})
+	})
+	// The guard layers already refused cancellations before ever calling the
+	// writer; these rows pin that the check itself reaches the publisher, where
+	// the commit boundary can still honor it (see the safeWriteText rows pinned at
+	// the rename). The writer double records the full options object, so the
+	// forwarded closure is named by identity, not merely some function.
+	describe("cancellation forwarded to the publisher", () => {
+		it("hands the check to safeWriteText on the create path", async () => {
+			const isCancelled = (): boolean => false
+			mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
+			// The post-publish token read goes through the version helper; the double
+			// provides a fixed token so the publish step has something to record.
+			mockedComputeVersionToken.mockResolvedValue("v1")
+			await createIfAbsent(abs("fwd-create.txt"), "body", "fwd-create.txt", isCancelled)
+			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
+			expect(mockedSafeWriteText.mock.calls[0]?.[2]).toEqual({ isCancelled })
+		})
+
+		it("hands the check to safeWriteText on the version-match path", async () => {
+			const isCancelled = (): boolean => false
+			mockedFsAccess.mockResolvedValue(undefined)
+			mockedComputeVersionToken.mockResolvedValue("v7")
+			await replaceIfVersion(abs("fwd-replace.txt"), "v7", "body", "fwd-replace.txt", isCancelled)
+			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
+			expect(mockedSafeWriteText.mock.calls[0]?.[2]).toEqual({ isCancelled })
 		})
 	})
 })

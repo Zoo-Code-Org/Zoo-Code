@@ -1272,7 +1272,9 @@ describe("DiffViewProvider", () => {
 
 			// Verify file was written via safeWriteText
 			const { safeWriteText } = await import("../../../services/file-safety/safeWriteText")
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content")
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+				isCancelled: expect.any(Function),
+			})
 
 			// Verify file was opened without focus
 			expect(vscode.window.showTextDocument).toHaveBeenCalledWith(
@@ -1295,7 +1297,9 @@ describe("DiffViewProvider", () => {
 
 			// Verify file was written via safeWriteText
 			const { safeWriteText } = await import("../../../services/file-safety/safeWriteText")
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content")
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+				isCancelled: expect.any(Function),
+			})
 
 			// Verify file was NOT opened
 			expect(vscode.window.showTextDocument).not.toHaveBeenCalled()
@@ -1321,7 +1325,9 @@ describe("DiffViewProvider", () => {
 			)
 
 			const { safeWriteText } = await import("../../../services/file-safety/safeWriteText")
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/../outside.ts`, "new content")
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/../outside.ts`, "new content", {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("rejects the same escape when no approval was obtained", async () => {
@@ -1534,7 +1540,9 @@ describe("DiffViewProvider", () => {
 
 			// Verify file was written via safeWriteText
 			const { safeWriteText } = await import("../../../services/file-safety/safeWriteText")
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content")
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+				isCancelled: expect.any(Function),
+			})
 
 			// Verify delay was NOT called
 			expect(mockDelay).not.toHaveBeenCalled()
@@ -1580,7 +1588,9 @@ describe("DiffViewProvider", () => {
 
 				await diffViewProvider.saveDirectly("test.ts", "new content", true, false, 0)
 
-				expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content")
+				expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+					isCancelled: expect.any(Function),
+				})
 			})
 
 			it("leaves no directories behind when the guard rejects the write", async () => {
@@ -1625,7 +1635,9 @@ describe("DiffViewProvider", () => {
 
 				await diffViewProvider.saveDirectly("test.ts", "new content", true, false, 0)
 
-				expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content")
+				expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+					isCancelled: expect.any(Function),
+				})
 			})
 
 			it("fails closed when the owning task has been collected", async () => {
@@ -1861,7 +1873,9 @@ describe("DiffViewProvider", () => {
 
 			const result = await diffViewProvider.saveChanges(false)
 
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"))
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"), {
+				isCancelled: expect.any(Function),
+			})
 			expect(result.newProblemsMessage).toBe("")
 		})
 
@@ -1994,7 +2008,9 @@ describe("DiffViewProvider", () => {
 			await openPreview()
 
 			await diffViewProvider.saveChanges(false, 0, "edit")
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.txt`, Buffer.from("new content"))
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.txt`, Buffer.from("new content"), {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("publishes the accepted content in the document's own encoding", async () => {
@@ -2022,6 +2038,7 @@ describe("DiffViewProvider", () => {
 			expect(safeWriteText).toHaveBeenCalledWith(
 				`${mockCwd}/test.ts`,
 				Buffer.concat([Buffer.from("\uFEFF"), Buffer.from("new content")]),
+				{ isCancelled: expect.any(Function) },
 			)
 		})
 
@@ -2067,7 +2084,9 @@ describe("DiffViewProvider", () => {
 
 			await diffViewProvider.saveChanges(false, 0, "edit")
 
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"))
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"), {
+				isCancelled: expect.any(Function),
+			})
 		})
 
 		it("fails closed when the owning task has been collected", async () => {
@@ -2387,7 +2406,9 @@ describe("DiffViewProvider", () => {
 
 			const result = await diffViewProvider.saveChanges(false)
 
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"))
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"), {
+				isCancelled: expect.any(Function),
+			})
 			expect(result.newProblemsMessage).toBe("")
 		})
 
@@ -2455,7 +2476,9 @@ describe("DiffViewProvider", () => {
 
 			const result = await diffViewProvider.saveChanges(false)
 
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"))
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"), {
+				isCancelled: expect.any(Function),
+			})
 			// the revert activates the exact document with the exact options:
 			// preserveFocus keeps the user's focus, preview: false pins the tab
 			// the target is activated so the revert command is scoped to this document
@@ -2716,7 +2739,9 @@ describe("DiffViewProvider", () => {
 
 			await diffViewProvider.saveChanges(false)
 
-			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"))
+			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"), {
+				isCancelled: expect.any(Function),
+			})
 			expect(vi.mocked(vscode.commands.executeCommand)).not.toHaveBeenCalledWith("workbench.action.files.revert")
 			expect(vi.mocked(vscode.window.showTextDocument)).not.toHaveBeenCalled()
 		})

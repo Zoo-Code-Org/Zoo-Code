@@ -180,7 +180,8 @@ export async function createIfAbsent(
 	content: string | Uint8Array,
 	displayPath: string,
 	// Re-checked under the lock: a link that waited on the FIFO chain can outlive
-	// the task that queued it.
+	// the task that queued it. Forwarded to the publisher as well, which re-reads it
+	// at its own last reversible moment: just before the commit rename.
 	isCancelled?: () => boolean,
 	// Re-checked under the lock, immediately before the publish: the path was authorized
 	// when it was queued, but a symlink can be swapped in while the link waited on the
@@ -204,7 +205,7 @@ export async function createIfAbsent(
 			}
 			// Immediately before publication starts.
 			cancelledBeforePublish(absolutePath, displayPath, isCancelled)
-			await safeWriteText(boundTarget, content)
+			await safeWriteText(boundTarget, content, ...(isCancelled ? [{ isCancelled }] : []))
 			// Read the new token under the same lock, otherwise a peer lock-using
 			// writer can publish in the gap and the caller records that writer's
 			// token as its own observation.
@@ -244,7 +245,8 @@ export async function replaceIfVersion(
 	expectedVersion: string,
 	content: string | Uint8Array,
 	// Re-checked under the lock: a link that waited on the FIFO chain can outlive
-	// the task that queued it.
+	// the task that queued it. Forwarded to the publisher as well, which re-reads it
+	// at its own last reversible moment: just before the commit rename.
 	displayPath: string,
 	isCancelled?: () => boolean,
 	// Re-checked under the lock, immediately before the publish: the path was authorized
@@ -287,7 +289,7 @@ export async function replaceIfVersion(
 		if (currentVersion === expectedVersion) {
 			// Immediately before publication starts.
 			cancelledBeforePublish(absolutePath, displayPath, isCancelled)
-			await safeWriteText(boundTarget, content)
+			await safeWriteText(boundTarget, content, ...(isCancelled ? [{ isCancelled }] : []))
 			// Read the new token under the same lock, otherwise a peer lock-using
 			// writer can publish in the gap and the caller records that writer's
 			// token as its own observation.

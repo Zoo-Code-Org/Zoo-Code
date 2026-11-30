@@ -45,6 +45,16 @@ export interface SafeWriteTextOptions {
 	 * already written data to a temp file via a custom stream.
 	 */
 	tempPath?: string
+	/**
+	 * Cancellation check the writer runs at its own last reversible moment:
+	 * immediately before the commit rename. A task aborted while the file is staged
+	 * must not publish afterwards: until the rename is submitted the staged file is
+	 * invisible to every reader, so backing out costs nothing; once the rename runs
+	 * the publish is a fact, and a cancellation arriving after it must not un-commit
+	 * it. The check runs exactly once, before the submit; on refusal the shared
+	 * pre-commit cleanup removes the staged file before the error rethrows.
+	 */
+	isCancelled?: () => boolean
 }
 
 /**
@@ -60,6 +70,22 @@ export class StagingPathError extends Error {
 		super(message)
 		this.name = "StagingPathError"
 		this.stagingPath = stagingPath
+	}
+}
+
+/**
+ * The task was aborted while its file was staged: the writer reached the commit
+ * boundary and declined to submit the rename. Nothing was published - the staged
+ * file goes through the same pre-commit cleanup every other failed write relies
+ * on - so the target keeps whatever it held before this write started.
+ */
+export class CommitCancelledError extends Error {
+	readonly targetPath: string
+
+	constructor(targetPath: string) {
+		super(`Task was cancelled before the commit rename at ${targetPath} -- nothing was written.`)
+		this.name = "CommitCancelledError"
+		this.targetPath = targetPath
 	}
 }
 
@@ -874,6 +900,16 @@ export async function safeWriteText(
 						validatedStaging.supplied,
 					)
 				}
+			}
+			// Cancellation is read at the writer's own last reversible moment: before
+			// this submit the staged file is invisible to every reader, so a task that is
+			// already gone gives nothing up by backing out; after the rename the publish
+			// is a fact, and a cancellation arriving then must not un-commit it - which
+			// is also why nothing below reads the flag again. A refusal here is torn
+			// down by the shared pre-commit cleanup at the foot of this function (staged
+			// file and backup go before the rethrow).
+			if (options?.isCancelled?.()) {
+				throw new CommitCancelledError(targetPath)
 			}
 			await fs.rename(tempPath, targetPath)
 			committed = true
