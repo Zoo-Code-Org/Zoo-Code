@@ -885,6 +885,21 @@ export class DiffViewProvider {
 			encodedContent = await vscode.workspace.encode(editedContent, {
 				encoding: updatedDocument.encoding,
 			})
+			// The encode above is the only await before the publish is registered below, so this
+			// is where a cancellation that landed while this save was encoding becomes visible. A
+			// teardown pass already owns the session by then: its rollback puts the pre-edit bytes
+			// back, and a publish on this side of the window would land the cancelled edit on top
+			// of it. Report no completed save instead of writing. The signal read here is the
+			// teardown claim (teardownCancellationRequested), not a general cancellation token:
+			// revertChanges and runTeardown set it while a cancellation is blocked on a pass or a
+			// publish that is already in flight, so a cancellation nobody is waiting on never sets
+			// it. As in the post-publish report below, a claim is read once - cleared here for the
+			// cancellation this save answered, so a later save of the same session cannot report
+			// itself cancelled for a claim that has already been settled.
+			if (this.teardownCancellationRequested) {
+				this.teardownCancellationRequested = false
+				return { newProblemsMessage: undefined, userEdits: undefined, finalContent: undefined }
+			}
 			// The preview must not authorize the save it made unverifiable. Restore
 			// the observation that existed before open() so the compare-and-swap runs
 			// against the version the caller's content was built on; when there was
