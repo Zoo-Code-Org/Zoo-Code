@@ -7108,8 +7108,8 @@ describe("ClineProvider", () => {
 					>
 				)[viewStateId]?.currentApiConfigName
 
-			// Declared before the try below so its finally block can name them: a failed assertion must
-			// not leave the write held, the spy installed, or the fake clock running for every later test.
+			// Declared before the try below so its finally block can name them: a failed assertion must not
+			// leave the write held, the storage seam wrapped, or the fake clock running for every later test.
 			let releaseWrite!: () => void
 			const pendingWrite = new Promise<void>((resolve) => {
 				releaseWrite = resolve
@@ -7118,21 +7118,44 @@ describe("ClineProvider", () => {
 			// in-flight write it releases before restoring the clock or disposing.
 			let deletion: Promise<void> | undefined
 			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
-			// Double assertion: _saveViewLocalStateFromMutation is private and has no typed accessor, and
-			// the delay has to land inside this one view's write. The original implementation is called
-			// through afterwards, so the write itself is still production code.
-			const siblingWrite = sibling as unknown as {
-				_saveViewLocalStateFromMutation: (values: Record<string, unknown>) => Promise<void>
+			// Double assertion: the mock seam declares the string settings as its value type, while the
+			// gate has to see the raw key/value pair to single out one write. The seam implementation is
+			// called through for every write, so the durable write is still the one production reaches
+			// through ContextProxy: no production method is replaced here.
+			const storageSeam = mockContext.globalState as unknown as {
+				update: (key: string, value: unknown) => unknown
 			}
-			const originalWrite = siblingWrite._saveViewLocalStateFromMutation
+			const durableUpdate = storageSeam.update
+			// ContextProxy assigns its in-memory cache before the durable attempt, so the map handed to
+			// the seam is identity-equal to the cache of the view that issued the write. That names the
+			// writer without touching production: the gate holds only the re-pin write this view issued,
+			// while the earlier durable re-point of persisted pins and this view own activation write
+			// arrive through a different cache and stay unblocked.
 			let rePinWriteStarted = false
-			const writeSpy = vi
-				.spyOn(siblingWrite, "_saveViewLocalStateFromMutation")
-				.mockImplementation(async (values) => {
+			let rePinWriteSettled = false
+			let rePointWritesUnblocked = 0
+			let compensationSawSettled: boolean | undefined
+			storageSeam.update = (key: string, value: unknown) => {
+				if (key !== "viewStates") {
+					return durableUpdate(key, value)
+				}
+				const ownRePinWrite = sibling.contextProxy.getValue("viewStates") === value
+				if (ownRePinWrite && !rePinWriteStarted) {
 					rePinWriteStarted = true
-					await pendingWrite
-					return originalWrite.call(sibling, values)
-				})
+					return pendingWrite.then(() => {
+						rePinWriteSettled = true
+						return durableUpdate(key, value)
+					})
+				}
+				if (rePinWriteStarted) {
+					if (compensationSawSettled === undefined) {
+						compensationSawSettled = rePinWriteSettled
+					}
+				} else {
+					rePointWritesUnblocked++
+				}
+				return durableUpdate(key, value)
+			}
 			try {
 				// The instance registry is environment: the re-pin must see exactly these two views.
 				instancesSpy.mockReturnValue([provider, sibling])
@@ -7183,11 +7206,21 @@ describe("ClineProvider", () => {
 				// have compensated yet - the manager record restore is the first leg of that compensation.
 				expect(saveRecordSpy).not.toHaveBeenCalled()
 				expect(sibling["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				// Both writes that passed through carry the replacement pin for this view: the deletion
+				// re-points persisted pins first, then the activation path writes the entry of its own
+				// view. Neither is the re-pin write, so the gate let both reach storage.
+				expect(rePointWritesUnblocked).toBe(2)
+				// The re-point reached durable storage while the re-pin write is still held: the rollback
+				// the compensation performs later has to land on top of a pin that is already re-pointed.
+				expect(durablePin("stable-editor-view")).toBe("keeper-profile")
 
 				releaseWrite()
 				await expect(deletion).rejects.toThrow("Provider profile mutation timed out")
 				await vi.advanceTimersByTimeAsync(0)
 				await ClineProvider["persistedViewStateWriteQueue"]
+				// The compensation write reached the seam only after the released re-pin write had settled,
+				// so the durable rollback landed on top of that write instead of under it.
+				expect(compensationSawSettled).toBe(true)
 
 				// The write that had already started settled first, so the compensation rolled the durable pin
 				// back onto the deleted profile instead of restoring a pin the write then landed on top of.
@@ -7206,13 +7239,13 @@ describe("ClineProvider", () => {
 				)
 			} finally {
 				instancesSpy.mockRestore()
-				writeSpy.mockRestore()
+				storageSeam.update = durableUpdate
 				releaseWrite()
-				// Ordering, not a race this suite showed: the released write sits above the
-				// serialized queue, so settle the deletion - it awaits that write through its
-				// re-pin - under the still-installed fake clock, then restore the clock, drain
-				// the queue, and dispose. Instrumented failure-path runs (scratch/1565f-w1-
-				// instr2-B-*) found the disposed-over window never opens at current interleaving.
+				// Ordering, not a race this suite showed: the held write sits inside the serialized
+				// storage queue, so settle the deletion - it awaits that write through its re-pin -
+				// under the still-installed fake clock, then restore the clock, drain the queue, and
+				// dispose. Draining before the release would await a queue the held write has not
+				// entered yet, then dispose over both.
 				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
 				await deletion?.catch(() => {})
 				vi.useRealTimers()
@@ -7288,7 +7321,8 @@ describe("ClineProvider", () => {
 				)[viewStateId]?.currentApiConfigName
 
 			// Declared before the try below so its finally block can name them: a failed assertion must not
-			// leave the second write held, a spy installed, or the fake clock running for later tests.
+			// leave the second write held, the storage seam wrapped, or the fake clock running for later
+			// tests.
 			let releaseSecondWrite!: () => void
 			const pendingSecondWrite = new Promise<void>((resolve) => {
 				releaseSecondWrite = resolve
@@ -7297,25 +7331,58 @@ describe("ClineProvider", () => {
 			// names after releasing the gate, instead of disposing over its re-pin.
 			let deletion: Promise<void> | undefined
 			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
-			// Double assertion: _saveViewLocalStateFromMutation is private and has no typed accessor, so
-			// the cast is the only way to fail one view's write and hold the other's. The second view's
-			// spy calls the original implementation through, so its write is still production code.
-			const writeTarget = (instance: ClineProvider) =>
-				instance as unknown as {
-					_saveViewLocalStateFromMutation: (values: Record<string, unknown>) => Promise<void>
-				}
-			const originalSecondWrite = writeTarget(second)._saveViewLocalStateFromMutation
+			// Double assertion: the mock seam declares the string settings as its value type, while the
+			// gate has to see the raw key/value pair to fail one write and hold the other. The seam
+			// implementation is called through for every write that is not rejected, so those writes
+			// are still the ones production reaches through ContextProxy.
+			const storageSeam = mockContext.globalState as unknown as {
+				update: (key: string, value: unknown) => unknown
+			}
+			const durableUpdate = storageSeam.update
+			// ContextProxy assigns its in-memory cache before the durable attempt, so the map handed to
+			// the seam is identity-equal to the cache of the view that issued the write. That names the
+			// writer without touching production: the earlier durable re-point of persisted pins and the
+			// activation write of the deleting view arrive through a different cache and stay unblocked.
 			let secondWriteStarted = false
-			const secondWriteSpy = vi
-				.spyOn(writeTarget(second), "_saveViewLocalStateFromMutation")
-				.mockImplementation(async (values) => {
+			let secondWriteSettled = false
+			let firstWriteRejectedAtStorage = 0
+			let rePointWritesUnblocked = 0
+			let storageRestoreWrites = 0
+			let readBackLegRan: boolean | undefined
+			let compensationSawSettled: boolean | undefined
+			storageSeam.update = (key: string, value: unknown) => {
+				if (key !== "viewStates") {
+					return durableUpdate(key, value)
+				}
+				const issuedByFirst = first.contextProxy.getValue("viewStates") === value
+				const issuedBySecond = second.contextProxy.getValue("viewStates") === value
+				if (issuedByFirst && firstWriteRejectedAtStorage === 0) {
+					firstWriteRejectedAtStorage++
+					return Promise.reject(new Error("first sibling write down"))
+				}
+				if (issuedBySecond && !secondWriteStarted) {
 					secondWriteStarted = true
-					await pendingSecondWrite
-					return originalSecondWrite.call(second, values)
-				})
-			const firstWriteSpy = vi
-				.spyOn(writeTarget(first), "_saveViewLocalStateFromMutation")
-				.mockRejectedValue(new Error("first sibling write down"))
+					// The rejection above reached storage, so this is where the cache read-back of the failed
+					// view is observable: its cache must now be the very map durable storage holds.
+					readBackLegRan =
+						first.contextProxy.getValue("viewStates") === mockContext.globalState.get("viewStates")
+					return pendingSecondWrite.then(() => {
+						secondWriteSettled = true
+						return durableUpdate(key, value)
+					})
+				}
+				if (mockContext.globalState.get("viewStates") === value) {
+					// A write that hands back the map storage already holds: production restoring the
+					// storage-backed map after the rejection, not a view writing a new pin.
+					storageRestoreWrites++
+				} else if (!secondWriteStarted) {
+					rePointWritesUnblocked++
+				}
+				if (secondWriteStarted && compensationSawSettled === undefined) {
+					compensationSawSettled = secondWriteSettled
+				}
+				return durableUpdate(key, value)
+			}
 			try {
 				// The instance registry is environment: the re-pin must see exactly these three views.
 				instancesSpy.mockReturnValue([provider, first, second])
@@ -7377,11 +7444,26 @@ describe("ClineProvider", () => {
 				// first leg, and no pin may be written back yet.
 				expect(deletionSettled).toBe(false)
 				expect(saveRecordSpy).not.toHaveBeenCalled()
+				// Both writes that passed through carry the replacement pin for these views: the deletion
+				// re-points persisted pins first, then the activation path writes the entry of its own
+				// view. Neither is a sibling re-pin write, so the gate let both reach storage.
+				expect(rePointWritesUnblocked).toBe(2)
+				// The failure lands at the storage seam itself rather than inside a production method, so
+				// the cache the seam had been handed optimistically has to come back to what storage
+				// actually holds before the other view write is judged.
+				expect(firstWriteRejectedAtStorage).toBe(1)
+				expect(readBackLegRan).toBe(true)
 
 				releaseSecondWrite()
 				await expect(deletion).rejects.toThrow("first sibling write down")
 				await vi.advanceTimersByTimeAsync(0)
 				await ClineProvider["persistedViewStateWriteQueue"]
+				// The compensation write reached the seam only after the released write of the other view
+				// had settled, so the rollback landed on top of that write instead of under it.
+				expect(compensationSawSettled).toBe(true)
+				// Production restored the storage-backed map on its own after the rejection: the second leg
+				// of the compensation is that write, not only the cache read-back above.
+				expect(storageRestoreWrites).toBe(1)
 
 				// Both durable pins come back to the deleted profile: the compensation ran after the second
 				// view's write settled, so it rolled that write back instead of being overwritten by it.
@@ -7393,14 +7475,13 @@ describe("ClineProvider", () => {
 				)
 			} finally {
 				instancesSpy.mockRestore()
-				firstWriteSpy.mockRestore()
-				secondWriteSpy.mockRestore()
+				storageSeam.update = durableUpdate
 				releaseSecondWrite()
-				// Ordering, not a race this suite showed: the released re-pin write sits above
-				// the serialized queue, so settle the deletion - it awaits that write through
-				// its compensation - under the still-installed fake clock, then restore the
-				// clock, drain the queue, and dispose. Instrumented failure-path runs
-				// (scratch/1565f-w1-instr2-C-*) found the disposed-over window never opens here.
+				// Ordering, not a race this suite showed: the held write sits inside the serialized
+				// storage queue, so settle the deletion - it awaits that write through its
+				// compensation - under the still-installed fake clock, then restore the clock, drain
+				// the queue, and dispose. Draining before the release would await a queue the held
+				// write has not entered yet, then dispose over both.
 				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
 				await deletion?.catch(() => {})
 				vi.useRealTimers()
