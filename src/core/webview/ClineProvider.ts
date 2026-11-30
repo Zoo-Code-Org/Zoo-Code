@@ -4648,27 +4648,47 @@ export class ClineProvider
 					throw error
 				}
 
-				if (!repinned) {
-					return
-				}
-
-				try {
-					await instance.postStateToWebview()
-				} catch (error) {
-					this.log(
-						`[rePinViewLocalStateForDeletedProfile] failed to post state to sibling view ${instance.viewId}: ${
-							error instanceof Error ? error.message : String(error)
-						}`,
-					)
-				}
+				// The outcome is the re-pin itself, not the UI refresh that follows it: this callback returns
+				// before touching a webview, so another view's failure cannot make the deletion's compensation
+				// wait for this view's state post (postStateToWebview reads the custom modes, so it can
+				// outlast the write that committed the re-pin).
+				return { instance, repinned }
 			}),
 		)
 
 		const failure = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected")
 
 		if (failure) {
+			// The state post is bound to every re-pin succeeding: a view whose re-pin committed does not
+			// post on this path, so a slow custom-mode read inside one view's refresh cannot keep the
+			// deleted profile out of the record while the deletion's compensation waits for that
+			// refresh. The deliberate residual: the view that did re-pin keeps the replacement profile
+			// in its in-memory buffer while the rollback restores the deleted profile everywhere
+			// durable, so its posted state and durable entry agree even though its buffer is ahead -
+			// the same three-way split this suite pins for a timed-out deletion whose re-pin callback
+			// had already started writing.
 			throw failure.reason
 		}
+
+		// Every re-pin settled and none failed: post the committed state to the views that moved it.
+		// A sibling's UI refresh must not reject an already-applied mutation or trigger the
+		// deletion's rollback: log the failure and let the remaining views post.
+		await Promise.all(
+			outcomes.map(async (outcome) => {
+				if (outcome.status !== "fulfilled" || !outcome.value.repinned) {
+					return
+				}
+				try {
+					await outcome.value.instance.postStateToWebview()
+				} catch (error) {
+					this.log(
+						`[rePinViewLocalStateForDeletedProfile] failed to post state to sibling view ${outcome.value.instance.viewId}: ${
+							error instanceof Error ? error.message : String(error)
+						}`,
+					)
+				}
+			}),
+		)
 	}
 
 	/**
