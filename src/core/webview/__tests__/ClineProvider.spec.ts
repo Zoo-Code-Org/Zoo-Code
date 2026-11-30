@@ -7402,6 +7402,21 @@ describe("ClineProvider", () => {
 	})
 	it("reports the first failed profile re-pin when two profile re-pin writes fail after the deletion", async () => {
 		const contextProxy = new ContextProxy(mockContext)
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const realUpdate = memento["update"] as (k: string, v: unknown) => Promise<unknown>
+		const created: ClineProvider[] = []
+		// Registered before any setup or assertion can abort the test: an aborted run must still
+		// restore the store method and leave no provider in the static registry, or the siblings
+		// built here leak into the tests that follow and answer from this test store stub.
+		onTestFinished(async () => {
+			memento["update"] = realUpdate
+			await Promise.allSettled(created.map((target) => target.dispose()))
+			for (const target of created) {
+				const view = target as unknown as Record<string, unknown>
+				const pending = Object.values(view).filter((value) => value instanceof Promise) as Promise<unknown>[]
+				await Promise.allSettled(pending)
+			}
+		})
 		const deleter = new ClineProvider(
 			mockContext,
 			mockOutputChannel,
@@ -7409,6 +7424,7 @@ describe("ClineProvider", () => {
 			contextProxy,
 			new WebviewFocusTracker(),
 		)
+		created.push(deleter)
 		// Two sibling views stay pinned to the deleted profile: one re-pin write lands and one
 		// rejects, so the deletion carries two failed re-pins and their order is read off the
 		// instrument below rather than off the order promises happen to settle in.
@@ -7426,8 +7442,6 @@ describe("ClineProvider", () => {
 			promise.catch(() => {})
 			return promise
 		}
-		const memento = mockContext.globalState as unknown as Record<string, unknown>
-		const realUpdate = memento["update"] as (k: string, v: unknown) => Promise<unknown>
 		const stubUpdate = vi.fn((key: string, value: unknown) => {
 			if (key === "currentApiConfigName" && value === "survivor") {
 				sharedWriteAttempts++
@@ -7472,6 +7486,7 @@ describe("ClineProvider", () => {
 			healthyProxy,
 			new WebviewFocusTracker(),
 		)
+		created.push(healthy)
 		const failingProxy = new ContextProxy(mockContext)
 		const failing = new ClineProvider(
 			mockContext,
@@ -7480,6 +7495,7 @@ describe("ClineProvider", () => {
 			failingProxy,
 			new WebviewFocusTracker(),
 		)
+		created.push(failing)
 		;(healthy as MemberSwapTarget).providerSettingsManager = manager
 		;(failing as MemberSwapTarget).providerSettingsManager = manager
 		await deleter["setViewStateId"]("f1c-initiating-view")
@@ -7555,18 +7571,6 @@ describe("ClineProvider", () => {
 		expect(failingPost).toHaveBeenCalledOnce()
 		expect(postStateSpy).toHaveBeenCalledOnce()
 		expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining("the profile list was not updated"))
-		memento["update"] = realUpdate
-		await deleter.dispose()
-		await healthy.dispose()
-		await failing.dispose()
-		const drainPromises = async (target: ClineProvider): Promise<void> => {
-			const view = target as unknown as Record<string, unknown>
-			const pending = Object.values(view).filter((value) => value instanceof Promise) as Promise<unknown>[]
-			await Promise.allSettled(pending)
-		}
-		for (const target of [deleter, healthy, failing]) {
-			await drainPromises(target)
-		}
 	})
 
 	describe("updateCustomMode", () => {
