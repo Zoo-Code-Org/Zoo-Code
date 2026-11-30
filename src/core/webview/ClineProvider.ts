@@ -3321,7 +3321,22 @@ export class ClineProvider
 					apiConfiguration: survivingSettings,
 				}
 				// Direct private access: compile-time safe across sibling instances.
-				await instance._saveViewLocalStateFromMutation(values)
+				// One sibling whose re-pin write fails must not abort the repair for the
+				// views after it, nor the state post below: defer the failure for the final
+				// report and keep going. The first failure wins the deferred slot so the
+				// caller still learns a repair did not finish.
+				try {
+					await instance._saveViewLocalStateFromMutation(values)
+				} catch (selectionError) {
+					this.log(
+						`[deleteProviderProfile] Failed to re-point a sibling view after deleting '${profileToDelete.name}': ${
+							selectionError instanceof Error ? selectionError.message : String(selectionError)
+						}`,
+					)
+					selectionRepairFailure =
+						selectionRepairFailure ??
+						(selectionError instanceof Error ? selectionError : new Error(String(selectionError)))
+				}
 				// The re-pinned buffer alone does not reach a live task in that view: it still runs on a
 				// handler built from the deleted profile's settings and still names the deleted profile as
 				// its sticky profile.

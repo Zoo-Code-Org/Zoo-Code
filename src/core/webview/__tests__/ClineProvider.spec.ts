@@ -7268,6 +7268,120 @@ describe("ClineProvider", () => {
 		expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining("the profile list was not updated"))
 		await deleter.dispose()
 	})
+	it("continues the sibling re-pin loop and the state post when a sibling re-pin write fails after the deletion", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const meta = [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		]
+		await contextProxy.setValue("listApiConfigMeta", meta)
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		const survProfile = { name: "survivor", id: "survivor-id", apiProvider: providerIdentifiers.anthropic }
+		const deleteConfig = vi.fn().mockResolvedValue(undefined)
+		const activateProfile = vi.fn().mockResolvedValue({ name: "survivor" })
+		const getProfile = vi.fn().mockResolvedValue(survProfile)
+		const listConfig = vi.fn().mockResolvedValue([survProfile])
+		const manager = { deleteConfig, activateProfile, getProfile, listConfig }
+		;(deleter as MemberSwapTarget).providerSettingsManager = manager
+		const viewStatesKey = "viewStates"
+		const survivorName = "survivor"
+		const failingKey = "f1b-failing-view"
+		const writeError = new Error("sibling viewStates write failed")
+		// The double-handler keeps the test's own rejection identity deterministic:
+		// production handles every handle it awaits, but the queued write promise
+		// (queue.then chain) is not returned to its caller, so the rejection would
+		// otherwise surface as an unhandled rejection at worker teardown.
+		function neutralizedRejection(error: Error): Promise<void> {
+			const promise = Promise.reject(error)
+			promise.catch(() => {})
+			return promise
+		}
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const realUpdate = memento["update"] as (k: string, v: unknown) => Promise<unknown>
+		const stubUpdate = vi.fn((key: string, value: unknown) => {
+			if (key === viewStatesKey) {
+				const states = value as Record<string, Record<string, unknown>>
+				const failingEntry = states ? states[failingKey] : undefined
+				if (failingEntry && failingEntry.currentApiConfigName === survivorName) {
+					return neutralizedRejection(writeError)
+				}
+			}
+			return realUpdate(key, value)
+		})
+		memento["update"] = stubUpdate
+		const failingProxy = new ContextProxy(mockContext)
+		const failing = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			failingProxy,
+			new WebviewFocusTracker(),
+		)
+		const siblingProxy = new ContextProxy(mockContext)
+		const survivor = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			siblingProxy,
+			new WebviewFocusTracker(),
+		)
+		;(failing as MemberSwapTarget).providerSettingsManager = manager
+		;(survivor as MemberSwapTarget).providerSettingsManager = manager
+		await deleter["setViewStateId"]("f1b-initiating-view")
+		await failing["setViewStateId"](failingKey)
+		await survivor["setViewStateId"]("f1b-healthy-view")
+		const cfgA = { apiProvider: providerIdentifiers.anthropic, apiKey: "old-a" }
+		const cfgB = { apiProvider: providerIdentifiers.anthropic, apiKey: "old-b" }
+		await failing["_saveViewLocalStateFromMutation"]({ currentApiConfigName: "deleted", apiConfiguration: cfgA })
+		await survivor["_saveViewLocalStateFromMutation"]({ currentApiConfigName: "deleted", apiConfiguration: cfgB })
+		const failingPost = vi.spyOn(failing, "postStateToWebview").mockResolvedValue(undefined)
+		const survivorPost = vi.spyOn(survivor, "postStateToWebview").mockResolvedValue(undefined)
+		const logSpy = vi.spyOn(deleter, "log").mockImplementation(() => {})
+		const postStateSpy = vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		let thrown: unknown = undefined
+		try {
+			await deleter.deleteProviderProfile(profileToDelete)
+		} catch (error) {
+			thrown = error
+		}
+		// Drain the queued view-state writes (the stub settles them on setImmediate macrotasks).
+		await Promise.allSettled(
+			[deleter, failing, survivor].map((target) => {
+				const view = target as unknown as Record<string, unknown>
+				const save = view["savePersistedViewState"]
+				return (save as () => Promise<void>)()
+			}),
+		)
+		expect(thrown).toBe(writeError)
+		expect(logSpy).toHaveBeenCalledWith(
+			expect.stringContaining("Failed to re-point a sibling view after deleting 'deleted'"),
+		)
+		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("sibling viewStates write failed"))
+		expect(failingPost).toHaveBeenCalledOnce()
+		expect(survivorPost).toHaveBeenCalledOnce()
+		expect(postStateSpy).toHaveBeenCalledOnce()
+		memento["update"] = realUpdate
+		await deleter.dispose()
+		await failing.dispose()
+		await survivor.dispose()
+		// Await the fire-and-forget state-post promises that dispose leaves in flight.
+		const drainPromises = async (target: ClineProvider): Promise<void> => {
+			const view = target as unknown as Record<string, unknown>
+			const pending = Object.values(view).filter((value) => value instanceof Promise) as Promise<unknown>[]
+			await Promise.allSettled(pending)
+		}
+		for (const target of [deleter, failing, survivor]) {
+			await drainPromises(target)
+		}
+	})
 
 	describe("updateCustomMode", () => {
 		test("updates both file and state when updating custom mode", async () => {
