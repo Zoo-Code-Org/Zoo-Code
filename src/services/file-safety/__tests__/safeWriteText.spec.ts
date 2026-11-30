@@ -1794,6 +1794,106 @@ describe("backup removal on the failure path", () => {
 	})
 })
 
+describe("staged temp removal on the failure path", () => {
+	beforeEach(() => mockDefaults())
+	// Thread 4505599198 on the CodeRabbit review of PR 2383 anchored on the removal of this
+	// write's own staged temp in the landed bytes: its error was swallowed whole, while the
+	// superseded backup copy a few lines above is named with the reason its removal gave. The
+	// staged name is the one nobody else can pick up - jsonFileRecovery.ts:13-18 recognises a
+	// .tmp lying beside the target whose name starts with that target's own new_ or bak_
+	// prefix, and a self-staged temp sits inside a per-write .file-safety-staging directory
+	// instead. The reporting half is what these three tests pin: the removal is still one
+	// best-effort attempt, and the caller still gets the error this write earned.
+	it("names the abandoned staged temp when the failure-path removal fails", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+		const reportedTexts: string[] = []
+		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+			reportedTexts.push(String(args[0]))
+		})
+		// The commit rename fails outright - nothing was published - so the teardown reaches
+		// this write's staged temp still sitting in its own staging directory, and removing
+		// that file fails too.
+		vi.mocked(fsSync.openSync).mockReturnValue(7)
+		const commitError = Object.assign(new Error("commit rename refused"), { code: "EBUSY" })
+		vi.mocked(fs.rename).mockRejectedValue(commitError)
+		const stagedTempUnlinks: string[] = []
+		vi.mocked(fs.unlink).mockImplementation(async (candidate: unknown) => {
+			const asString = String(candidate)
+			if (asString.includes(".file-safety-staging_")) {
+				stagedTempUnlinks.push(asString)
+				throw Object.assign(new Error("EPERM: staged temp removal failed"), { code: "EPERM" })
+			}
+		})
+
+		await expect(safeWriteText(targetPath, "data", { backup: true, platform: "linux" })).rejects.toBe(commitError)
+
+		// One attempt and not two: the finding is that the abandoned name is unfindable, not
+		// that the removal did not try, so the removal stays the single best-effort call.
+		expect(stagedTempUnlinks.length).toBe(1)
+		expect(stagedTempUnlinks[0]).toContain(".file-safety-staging_")
+		// The abandoned file is named with the reason the removal gave, and it is the only
+		// thing named: the backup copy in the same teardown came off cleanly.
+		expect(consoleErrorSpy).toHaveBeenCalledTimes(1)
+		expect(consoleErrorSpy).toHaveBeenCalledWith(
+			expect.stringContaining(".file-safety-staging_"),
+			"EPERM: staged temp removal failed",
+		)
+		// The name reported is the name the removal tried and lost, not merely the directory
+		// around it - the file inside the staging directory is the leak nobody else can find.
+		expect(reportedTexts[0]).toContain(stagedTempUnlinks[0])
+		consoleErrorSpy.mockRestore()
+	})
+
+	it("stays silent when the staged temp is already gone", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+		vi.mocked(fsSync.openSync).mockReturnValue(7)
+		const commitError = Object.assign(new Error("commit rename refused"), { code: "EBUSY" })
+		vi.mocked(fs.rename).mockRejectedValue(commitError)
+		// ENOENT on the staged temp is the outcome the removal wanted - something else already
+		// took the file - so nothing is left behind and there is nothing to name.
+		vi.mocked(fs.unlink).mockImplementation(async (candidate: unknown) => {
+			if (String(candidate).includes(".file-safety-staging_")) {
+				throw Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+			}
+		})
+
+		await expect(safeWriteText(targetPath, "data", { backup: true, platform: "linux" })).rejects.toBe(commitError)
+
+		expect(consoleErrorSpy).not.toHaveBeenCalled()
+		consoleErrorSpy.mockRestore()
+	})
+
+	it("adds no report for a staging name the caller supplied", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		const callerTempPath = "/tmp/test-dir/custom-temp.tmp"
+		vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+		vi.mocked(fsSync.openSync).mockReturnValue(7)
+		const commitError = Object.assign(new Error("commit rename refused"), { code: "EBUSY" })
+		vi.mocked(fs.rename).mockRejectedValue(commitError)
+		const callerTempUnlinks: string[] = []
+		vi.mocked(fs.unlink).mockImplementation(async (candidate: unknown) => {
+			if (String(candidate) === callerTempPath) {
+				callerTempUnlinks.push(String(candidate))
+				throw Object.assign(new Error("EPERM: caller temp removal failed"), { code: "EPERM" })
+			}
+		})
+
+		await expect(safeWriteText(targetPath, "data", { tempPath: callerTempPath, platform: "linux" })).rejects.toBe(
+			commitError,
+		)
+
+		// The removal still runs - the failure path still tries to take the file back - but the
+		// caller named this path itself, so the leak the thread is about is not this case.
+		expect(callerTempUnlinks).toEqual([callerTempPath])
+		expect(consoleErrorSpy).not.toHaveBeenCalled()
+		consoleErrorSpy.mockRestore()
+	})
+})
+
 describe("resolvePublishTarget", () => {
 	beforeEach(() => mockDefaults())
 

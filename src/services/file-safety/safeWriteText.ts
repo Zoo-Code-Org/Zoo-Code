@@ -948,10 +948,33 @@ export async function safeWriteText(
 			backupPath = null
 		}
 		if (!stagingCommitted) {
+			// The staged temp is this write's own file. While its removal fails the staging
+			// directory cannot go either - it is not empty - and this call is the only thing that
+			// knows either name. Nothing else can find them: the leftover sweeper at
+			// jsonFileRecovery.ts:13-18 recognises a .tmp lying beside the target whose name
+			// starts with that target's own new_ or bak_ prefix, not a per-write staging
+			// directory beside it. So a removal that fails for anything other than the file
+			// already being gone is named, with the reason the removal gave, the way the
+			// superseded backup copy above is named. Reporting, not recovery: the attempts are
+			// not widened, the removal stays best-effort, and the error the caller receives
+			// stays the error this write earned. A caller that supplied its own staging name
+			// keeps that name, so the finding - nobody else can find the abandoned file - does
+			// not reach that case and no report is added for it.
+			let leftoverTempCleanupError: unknown = null
 			try {
-				await fs.unlink(tempPath).catch(() => {})
-			} catch {
-				// cleanup failure is non-fatal
+				await fs.unlink(tempPath)
+			} catch (cleanupError: unknown) {
+				if (getErrorCode(cleanupError) !== "ENOENT") {
+					leftoverTempCleanupError = cleanupError
+				}
+			}
+			if (stagingDir !== null && leftoverTempCleanupError !== null) {
+				console.error(
+					`safeWriteText left the staged temporary file at ${tempPath} after the write failed; removing it failed:`,
+					leftoverTempCleanupError instanceof Error
+						? leftoverTempCleanupError.message
+						: String(leftoverTempCleanupError),
+				)
 			}
 		}
 
