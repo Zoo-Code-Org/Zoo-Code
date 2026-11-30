@@ -6907,6 +6907,10 @@ describe("ClineProvider", () => {
 			const siblingQueue = new Promise<void>((resolve) => {
 				releaseSiblingQueue = resolve
 			})
+			// Also declared before the try: the finally must settle the work these promises
+			// name after releasing the gate, instead of disposing over it.
+			let siblingMutation!: Promise<unknown>
+			let deletion: Promise<void> | undefined
 			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
 			try {
 				const oldProfile: ProviderSettingsEntry = {
@@ -6978,7 +6982,7 @@ describe("ClineProvider", () => {
 				// A mutation on the sibling's own queue holds that queue past the timeout, so the re-pin
 				// joins it and never gets to start before the deletion gives up on it.
 				let siblingMutationStarted = false
-				void sibling["enqueueProviderProfileMutation"](
+				siblingMutation = sibling["enqueueProviderProfileMutation"](
 					async () => {
 						siblingMutationStarted = true
 						return siblingQueue
@@ -6986,7 +6990,7 @@ describe("ClineProvider", () => {
 					{ runToCompletion: true },
 				).catch(() => {})
 
-				const deletion = provider.deleteProviderProfile(oldProfile)
+				deletion = provider.deleteProviderProfile(oldProfile)
 				// Subscribe to the rejection before pumping the clock: the deletion rejects while the
 				// clock runs, and an expectation attached only afterwards reports it as unhandled.
 				const deletionResult = expect(deletion).rejects.toThrow("Provider profile mutation timed out")
@@ -7030,6 +7034,14 @@ describe("ClineProvider", () => {
 			} finally {
 				instancesSpy.mockRestore()
 				releaseSiblingQueue()
+				// Ordering, not a race this suite showed: release the gate, settle the work it
+				// frees while the fake clock is still installed, and only then restore the
+				// clock, drain the write queue, and dispose. Instrumented failure-path runs
+				// (scratch/1565f-w1-instr2-A-*) found the disposed-over window never opens at
+				// the current interleaving, so this ordering is explicit hygiene.
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await siblingMutation
+				await deletion?.catch(() => {})
 				vi.useRealTimers()
 				await ClineProvider["persistedViewStateWriteQueue"]
 				await sibling.dispose()
@@ -7102,6 +7114,9 @@ describe("ClineProvider", () => {
 			const pendingWrite = new Promise<void>((resolve) => {
 				releaseWrite = resolve
 			})
+			// Also declared before the try: the finally must settle the deletion and the
+			// in-flight write it releases before restoring the clock or disposing.
+			let deletion: Promise<void> | undefined
 			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
 			// Double assertion: _saveViewLocalStateFromMutation is private and has no typed accessor, and
 			// the delay has to land inside this one view's write. The original implementation is called
@@ -7155,7 +7170,7 @@ describe("ClineProvider", () => {
 				const saveRecordSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig")
 				saveRecordSpy.mockResolvedValue("restored")
 
-				const deletion = provider.deleteProviderProfile(oldProfile)
+				deletion = provider.deleteProviderProfile(oldProfile)
 				// Pump the fake clock until the re-pin callback reaches the sibling's write: this proves the
 				// callback had already started before the timeout, which is the case the fix is about.
 				for (let pumped = 0; pumped < 40 && !rePinWriteStarted; pumped++) {
@@ -7193,6 +7208,13 @@ describe("ClineProvider", () => {
 				instancesSpy.mockRestore()
 				writeSpy.mockRestore()
 				releaseWrite()
+				// Ordering, not a race this suite showed: the released write sits above the
+				// serialized queue, so settle the deletion - it awaits that write through its
+				// re-pin - under the still-installed fake clock, then restore the clock, drain
+				// the queue, and dispose. Instrumented failure-path runs (scratch/1565f-w1-
+				// instr2-B-*) found the disposed-over window never opens at current interleaving.
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await deletion?.catch(() => {})
 				vi.useRealTimers()
 				await ClineProvider["persistedViewStateWriteQueue"]
 				await sibling.dispose()
@@ -7271,6 +7293,9 @@ describe("ClineProvider", () => {
 			const pendingSecondWrite = new Promise<void>((resolve) => {
 				releaseSecondWrite = resolve
 			})
+			// Also declared before the try: the finally must settle the deletion this promise
+			// names after releasing the gate, instead of disposing over its re-pin.
+			let deletion: Promise<void> | undefined
 			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
 			// Double assertion: _saveViewLocalStateFromMutation is private and has no typed accessor, so
 			// the cast is the only way to fail one view's write and hold the other's. The second view's
@@ -7329,7 +7354,7 @@ describe("ClineProvider", () => {
 				const saveRecordSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig")
 				saveRecordSpy.mockResolvedValue("restored")
 
-				const deletion = provider.deleteProviderProfile(oldProfile)
+				deletion = provider.deleteProviderProfile(oldProfile)
 				let deletionSettled = false
 				void deletion.then(
 					() => {
@@ -7371,6 +7396,13 @@ describe("ClineProvider", () => {
 				firstWriteSpy.mockRestore()
 				secondWriteSpy.mockRestore()
 				releaseSecondWrite()
+				// Ordering, not a race this suite showed: the released re-pin write sits above
+				// the serialized queue, so settle the deletion - it awaits that write through
+				// its compensation - under the still-installed fake clock, then restore the
+				// clock, drain the queue, and dispose. Instrumented failure-path runs
+				// (scratch/1565f-w1-instr2-C-*) found the disposed-over window never opens here.
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await deletion?.catch(() => {})
 				vi.useRealTimers()
 				await ClineProvider["persistedViewStateWriteQueue"]
 				await first.dispose()
@@ -7405,6 +7437,10 @@ describe("ClineProvider", () => {
 			const chosenSelectionGate = new Promise<void>((resolve) => {
 				releaseChosenSelection = resolve
 			})
+			// Same reason: the finally has to be able to await the work the released gate
+			// unblocks instead of disposing over it.
+			let siblingChoseProfile!: Promise<unknown>
+			let deletion: Promise<void> | undefined
 			try {
 				const oldProfile: ProviderSettingsEntry = {
 					name: "old-profile",
@@ -7441,7 +7477,7 @@ describe("ClineProvider", () => {
 				// mutation the deletion must not overwrite, and it stays queued - holding the
 				// sibling mutation queue - until the deletion has had its turn at the sibling.
 				const chosenSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "chosen-profile-key" }
-				const siblingChoseProfile = sibling["enqueueProviderProfileMutation"](async () => {
+				siblingChoseProfile = sibling["enqueueProviderProfileMutation"](async () => {
 					await chosenSelectionGate
 					await sibling["_saveViewLocalStateFromMutation"]({
 						currentApiConfigName: "chosen-profile",
@@ -7449,7 +7485,7 @@ describe("ClineProvider", () => {
 					})
 				})
 
-				const deletion = provider.deleteProviderProfile(oldProfile)
+				deletion = provider.deleteProviderProfile(oldProfile)
 				// The surviving profile is resolved immediately before the live views are
 				// re-pinned: once that read has happened, hand the deletion the event-loop turns
 				// its own write path needs while the sibling choice is still queued.
@@ -7482,6 +7518,14 @@ describe("ClineProvider", () => {
 				await ClineProvider["persistedViewStateWriteQueue"]
 			} finally {
 				releaseChosenSelection()
+				// Ordering, not a race this suite showed: once the gate opens the queued choice
+				// writes through the serialized view-state queue and the deletion may still be
+				// re-pinning, so settle both and drain that queue before disposing.
+				// Instrumented failure-path runs (scratch/1565f-w1-instr2-N-*) found the
+				// disposed-over window never opens at the current interleaving.
+				await deletion?.catch(() => {})
+				await siblingChoseProfile
+				await ClineProvider["persistedViewStateWriteQueue"]
 				await sibling.dispose()
 				await provider.dispose()
 			}
