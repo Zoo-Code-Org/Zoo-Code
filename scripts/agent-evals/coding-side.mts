@@ -272,11 +272,6 @@ await executeSideGeneration({
 					timeoutMs: INSTALL_TIMEOUT_MS,
 				},
 				{ label: "building the extension bundle", args: ["-w", "bundle"], timeoutMs: BUILD_TIMEOUT_MS },
-				{
-					label: "building the webview",
-					args: ["--filter", "@roo-code/vscode-webview", "build"],
-					timeoutMs: BUILD_TIMEOUT_MS,
-				},
 			]) {
 				console.log(`coding-evals: ${step.label}`)
 				await runBoundedPreparation(

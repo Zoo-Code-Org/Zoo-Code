@@ -4,9 +4,6 @@ name: Coding task evaluations
 # Trust boundaries: docs/architecture/tla/EvalWorkflow.tla.
 on:
     workflow_dispatch:
-    # Keep until the fixed workflow passes its full 15-attempt CI run.
-    push:
-        branches: [issue/2085]
 
 permissions:
     contents: read
@@ -17,8 +14,7 @@ concurrency:
 
 jobs:
     evaluate:
-        # Remove the branch exception after CI validation and before merge.
-        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/issue/2085')
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-24.04
         timeout-minutes: 120
         environment: final-vscode-review-smoke

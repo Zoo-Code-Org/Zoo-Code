@@ -209,15 +209,8 @@ Require reviewer approval and restrict deployment branches to `main` only.
 Set its `FINAL_SMOKE_OPENAI_API_KEY` secret to the provider key used by the coding fixtures.
 These settings are required. Workflow YAML cannot enforce environment reviewer settings.
 
-Before merge, the workflow also permits push runs on the exact branch `issue/2085` for live CI validation.
-Permit that branch in the environment rules and keep required reviewer approval enabled.
-Commit and push the fixes, then approve the exact run SHA in Actions.
-Local validation with one attempt per fixture does not replace this full 15-attempt CI check.
-Pull request events and pushes to other branches cannot start the provider job.
-
-After the fixed workflow passes the full CI run, remove the branch trigger and guard exception before merging.
-Update the workflow tests and model to require manual `main` runs only.
-Remove `issue/2085` from the environment branch rules. Keep `main` and required approval.
+The pre-merge CI validation passed all 15 attempts in run `46338736128`.
+The temporary branch trigger and guard exception have been removed.
 
 A new manual workflow must first exist on the default branch.
 See [GitHub manual workflow requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
@@ -226,7 +219,7 @@ After this workflow is merged, open Actions, select `Coding task evaluations`, a
 Review the exact commit SHA before you approve access to the environment.
 The workflow runs five fixtures three times. Each run uses the real provider and can incur charges.
 The side runner builds an isolated worktree and grades in Docker.
-It runs `pnpm -w bundle` and the webview build in that worktree.
+It runs `pnpm -w bundle` in that worktree. Turbo builds the webview as a bundle dependency.
 The generic workspace `pnpm build` command does not create the extension entry.
 Before launch, the runner requires a nonempty extension entry, webview script, and webview stylesheet.
 It writes their readiness to `artifacts/preparation-diagnostics.txt`, then stops if an output is missing or invalid.
@@ -244,7 +237,7 @@ It also checks the current suite and agreement between run outcomes and metric o
 Cost estimates remain unavailable until maintainers add real rates to the price table.
 
 The live broken-candidate acceptance check from #2084 still requires a separate local comparison.
-This workflow has no arbitrary commit input. Only the temporary `issue/2085` exception permits branch validation.
+This workflow has no arbitrary commit input. It accepts manual runs on `main` only.
 
 Remaining #2085 work includes durable baseline storage, integrity checks, comparison, explicit promotion, and release documentation.
 Resolve the release order before connecting this workflow to publishing.

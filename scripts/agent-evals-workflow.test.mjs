@@ -7,35 +7,34 @@ import { describe, it } from "node:test"
 import { runInNewContext } from "node:vm"
 import { createRequire } from "node:module"
 import { parse } from "yaml"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 const workflow = parse(fs.readFileSync(new URL("../.github/workflows/agent-evals.yml", import.meta.url), "utf8"))
 const job = workflow.jobs.evaluate
 const candidate = job.steps.find((step) => step.id === "candidate")
 const tsxLoader = createRequire(import.meta.url).resolve("tsx")
 const summaryScript = new URL("./agent-evals/coding-summary.mts", import.meta.url)
-const runSummary = (cwd, env) =>
-	spawnSync(process.execPath, ["--import", tsxLoader, summaryScript.pathname], { cwd, env, encoding: "utf8" })
+const runSummary = (cwd, env, script = summaryScript) =>
+	spawnSync(process.execPath, ["--import", tsxLoader, fileURLToPath(script)], { cwd, env, encoding: "utf8" })
 const setOutcome = (run, outcome) => {
 	run.outcome = { outcome, reason: "test" }
 	run.metrics.outcome = { ...run.outcome }
 }
 
 describe("coding evaluation workflow", () => {
-	// EvalWorkflow.SecretsAuthorized: main dispatch and temporary branch push require approval.
+	// EvalWorkflow.SecretsAuthorized: only manual main runs receive credentials after approval.
 	it("accepts only the approved event and ref pairs in the bounded trigger domain", () => {
 		for (const event of ["workflow_dispatch", "pull_request", "pull_request_target", "push"]) {
 			for (const ref of ["refs/heads/main", "refs/heads/issue/2085", "refs/heads/feature", "refs/tags/v1.0.0"]) {
 				const allowed = runInNewContext(job.if, { github: { event_name: event, ref } }, { timeout: 1000 })
-				const expected =
-					(event === "workflow_dispatch" && ref === "refs/heads/main") ||
-					(event === "push" && ref === "refs/heads/issue/2085")
+				const expected = event === "workflow_dispatch" && ref === "refs/heads/main"
 				assert.equal(allowed, expected, `${event}: ${ref}`)
 			}
 		}
 	})
 
-	it("requires environment approval and read-only permissions for main and temporary branch runs", () => {
-		assert.deepEqual(workflow.on, { workflow_dispatch: null, push: { branches: ["issue/2085"] } })
+	it("requires environment approval and read-only permissions for manual main runs", () => {
+		assert.deepEqual(workflow.on, { workflow_dispatch: null })
 		assert.deepEqual(Object.keys(workflow.jobs), ["evaluate"])
 		assert.equal(job.environment, "final-vscode-review-smoke")
 		assert.deepEqual(workflow.permissions, { contents: "read" })
@@ -268,5 +267,23 @@ describe("candidate summary", () => {
 				assert.equal(report, fs.readFileSync(summary, "utf8"))
 				assert.match(report, /failed in 1 of 15 attempts/)
 			}))
+	}
+})
+
+// EvalScriptPath.ScriptPathPreserved: Node receives the original script path.
+it("launches file URLs from each supported checkout path", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "eval-path-"))
+	try {
+		for (const name of ["Zoo", "Zoo Code", "Zoo%Code", "Zoo-é"]) {
+			const directory = path.join(root, name)
+			fs.mkdirSync(directory)
+			const script = path.join(directory, "summary.mjs")
+			fs.writeFileSync(script, 'console.log("path-ready")')
+			const result = runSummary(root, process.env, pathToFileURL(script))
+			assert.equal(result.status, 0, result.stderr)
+			assert.equal(result.stdout.trim(), "path-ready")
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true })
 	}
 })

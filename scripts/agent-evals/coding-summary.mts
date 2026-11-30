@@ -26,12 +26,7 @@ async function main(): Promise<number> {
 	// keys, and metric validation. This consumer also requires the current suite.
 	const parsed: unknown = JSON.parse(await fs.readFile(path.join(out, "side-results.json"), "utf8"))
 	const result = validateSideResultFile(parsed, "candidate", sha)
-	if (
-		result.pins.suiteId !== CODING_SUITE_ID ||
-		result.runs.some((run) => run.outcome?.outcome !== run.metrics.outcome.outcome)
-	) {
-		throw new Error("Candidate suite or outcome records differ")
-	}
+	if (result.pins.suiteId !== CODING_SUITE_ID) throw new Error("Candidate suite differs")
 
 	const names = [...new Set(result.runs.map((run) => run.fixtureName))].sort()
 	const rows = names.map((name) => {

@@ -270,11 +270,6 @@ const writePnpmShim = async (
 		`    git rev-parse HEAD > ${log("pnpm-build-head.log")}`,
 		"    mkdir -p src/dist",
 		build === "missing-extension" ? "    :" : "    printf 'benign extension entry\\n' > src/dist/extension.js",
-		"    exit 0",
-		"    ;;",
-		"  --filter)",
-		'    test "$2" = @roo-code/vscode-webview && test "$3" = build || exit 1',
-		`    pwd > ${log("pnpm-webview-cwd.log")}`,
 		"    mkdir -p src/webview-ui/build/assets",
 		build === "missing-webview" ? "    :" : "    printf 'webview script\\n' > src/webview-ui/build/assets/index.js",
 		"    printf 'webview styles\\n' > src/webview-ui/build/assets/index.css",
@@ -336,12 +331,11 @@ const assertSingleWorktree = async (repo: string): Promise<void> => {
 // the caller can prove its removal.
 const assertPreparationRanInFreshTree = async (dir: string, repo: string, commit: string): Promise<string> => {
 	const args = (await fs.readFile(path.join(dir, "pnpm-args.log"), "utf8")).trim().split("\n")
-	assert.deepEqual(args, ["install --frozen-lockfile", "-w bundle", "--filter @roo-code/vscode-webview build"])
+	assert.deepEqual(args, ["install --frozen-lockfile", "-w bundle"])
 	const installCwd = (await fs.readFile(path.join(dir, "pnpm-install-cwd.log"), "utf8")).trim()
 	const buildCwd = (await fs.readFile(path.join(dir, "pnpm-build-cwd.log"), "utf8")).trim()
 	const buildHead = (await fs.readFile(path.join(dir, "pnpm-build-head.log"), "utf8")).trim()
 	assert.equal(installCwd, buildCwd)
-	assert.equal((await fs.readFile(path.join(dir, "pnpm-webview-cwd.log"), "utf8")).trim(), buildCwd)
 	assert.notEqual(installCwd, repo)
 	assert.ok(path.basename(path.dirname(installCwd)).startsWith("coding-evals-side-"))
 	assert.equal(buildHead, commit)
