@@ -7489,9 +7489,10 @@ describe("ClineProvider", () => {
 			currentApiConfigName: "deleted",
 			apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "old-healthy" },
 		})
+		const cfgFailing = { apiProvider: providerIdentifiers.anthropic, apiKey: "old-failing" }
 		await failing["_saveViewLocalStateFromMutation"]({
 			currentApiConfigName: "deleted",
-			apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "old-failing" },
+			apiConfiguration: cfgFailing,
 		})
 		const healthyPost = vi.spyOn(healthy, "postStateToWebview").mockResolvedValue(undefined)
 		const failingPost = vi.spyOn(failing, "postStateToWebview").mockResolvedValue(undefined)
@@ -7543,8 +7544,11 @@ describe("ClineProvider", () => {
 		const durableStates =
 			mockContext.globalState.get<Record<string, { currentApiConfigName?: string }>>("viewStates")
 		expect(durableStates?.[healthyKey]?.currentApiConfigName).toBe("survivor")
-		// The sibling whose write rejected keeps the pin it had: only a landed write moves a view.
+		// The sibling whose write rejected keeps the pin it had and the settings that go with it:
+		// only a landed write moves a view, and installing the survivor settings underneath a
+		// retained name is the failure the second assertion below catches.
 		expect(failing.pinnedProfileName).toBe("deleted")
+		expect(failing.getValues().apiConfiguration).toEqual(cfgFailing)
 		expect(durableStates?.[failingKey]?.currentApiConfigName).toBe("deleted")
 		// Both views were still visited and the state post still ran for all three instances.
 		expect(healthyPost).toHaveBeenCalledOnce()
