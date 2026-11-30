@@ -3001,13 +3001,23 @@ export class ClineProvider
 			// them separately to avoid orphaning their rows and directories.
 			const deleting = new Set(allIdsToDelete)
 
-			for (const item of this.taskHistoryStore.getAll()) {
-				const parentTaskId = item.subagent?.parentTaskId
+			try {
+				for (const item of this.taskHistoryStore.getAll()) {
+					const parentTaskId = item.subagent?.parentTaskId
 
-				if (parentTaskId && deleting.has(parentTaskId) && !deleting.has(item.id)) {
-					deleting.add(item.id)
-					allIdsToDelete.push(item.id)
+					if (parentTaskId && deleting.has(parentTaskId) && !deleting.has(item.id)) {
+						deleting.add(item.id)
+						allIdsToDelete.push(item.id)
+					}
 				}
+			} catch (error) {
+				// Row enumeration is best-effort; a store that cannot enumerate
+				// rows must never abort deleting the directly targeted tasks.
+				console.error(
+					`[deleteTaskWithId${id}] failed to collect owned subagent rows: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				)
 			}
 
 			// Stop any child that is still running; its storage disappears below.
