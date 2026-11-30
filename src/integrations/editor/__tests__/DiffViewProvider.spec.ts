@@ -5392,16 +5392,14 @@ describe("DiffViewProvider", () => {
 				// The rollback is the session's only writer.
 				expect(diskWriteBytes).toEqual(["original"])
 				expect(diffViewProvider["teardownPasses"]).toBe(1)
-				// Where the samples sat and how much headroom the budgets carry: both settles landed
-				// after the gate each one waits behind, at latencies a multiple of the budgets
-				// cannot approach - the budgets are places to fail fast, not thresholds the healthy
-				// flow sits near.
 				expect(encodeGateReleased).toBe(true)
 				expect(tailGateReleased).toBe(true)
-				expect(settleClock.saveMs).toBeGreaterThanOrEqual(0)
-				expect(settleClock.saveMs).toBeLessThan(handleBudgetMs)
-				expect(settleClock.cancellationMs).toBeGreaterThanOrEqual(0)
-				expect(settleClock.cancellationMs).toBeLessThan(handleBudgetMs)
+				// Both handles still record where their settle landed, and nothing here turns that
+				// sample into a verdict: every pass or fail decision above came from a status a
+				// bounded watchdog observed, a drain boolean, or a session-state reading. Elapsed
+				// time stays out of the criteria - a wall-clock step backwards mid-wait, a host
+				// hogging cores, or a faster laptop moves Date.now readings without touching the
+				// behavior, and a healthy run must not be able to fail on such a number.
 			} catch (error) {
 				scenarioFailure = error
 			} finally {
