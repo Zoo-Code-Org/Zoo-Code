@@ -8897,8 +8897,11 @@ describe("ClineProvider", () => {
 				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
 				]?.mode
+			// Declared before the try so the finally can name and settle this creation, the
+			// promise 861 says teardown must not leave waiting.
+			let creation: Promise<unknown> | undefined
 			try {
-				const creation = provider.createTask(
+				creation = provider.createTask(
 					undefined,
 					undefined,
 					undefined,
@@ -8950,6 +8953,14 @@ describe("ClineProvider", () => {
 				expect(provider.getValues().mode).toBe("debug")
 				expect(persistedMode("stable-write-time-view")).toBe("debug")
 			} finally {
+				// The finally releases both gates and settles the creation before restoring the
+				// stubs: with only the restores below, a failed check leaves the stub chain
+				// waiting on a gate forever - 861's window. Paired failure-path runs
+				// (scratch/1565f-w6-instr2-*) carry how that dangling shows up.
+				releaseValidation()
+				releaseRegistration()
+				await creation?.catch(() => {})
+				await ClineProvider["persistedViewStateWriteQueue"]
 				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
 				getCustomModesSpy.mockRestore()
 			}
@@ -8985,8 +8996,11 @@ describe("ClineProvider", () => {
 				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
 				]?.mode
+			// Declared before the try so the finally can name and settle this creation, the
+			// promise 861 says teardown must not leave waiting.
+			let creation: Promise<unknown> | undefined
 			try {
-				const creation = provider.createTask(
+				creation = provider.createTask(
 					undefined,
 					undefined,
 					undefined,
@@ -9034,6 +9048,14 @@ describe("ClineProvider", () => {
 				expect(persistedMode("stable-acquired-pin-view")).toBe("debug")
 				expect(provider.contextProxy.getValue("mode")).toBe("code")
 			} finally {
+				// The finally releases both gates and settles the creation before restoring the
+				// stubs: with only the restores below, a failed check leaves the stub chain
+				// waiting on a gate forever - 861's window. Paired failure-path runs
+				// (scratch/1565f-w6-instr2-*) carry how that dangling shows up.
+				releaseValidation()
+				releaseRegistration()
+				await creation?.catch(() => {})
+				await ClineProvider["persistedViewStateWriteQueue"]
 				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
 				getCustomModesSpy.mockRestore()
 			}
@@ -9068,8 +9090,11 @@ describe("ClineProvider", () => {
 				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
 				]?.mode
+			// Declared before the try so the finally can name and settle this creation, the
+			// promise 861 says teardown must not leave waiting.
+			let creation: Promise<unknown> | undefined
 			try {
-				const creation = provider.createTask(
+				creation = provider.createTask(
 					undefined,
 					undefined,
 					undefined,
@@ -9110,6 +9135,14 @@ describe("ClineProvider", () => {
 				expect(persistedMode("stable-unset-pin-view")).toBeUndefined()
 				expect(provider.contextProxy.getValue("mode")).toBe("code")
 			} finally {
+				// The finally releases both gates and settles the creation before restoring the
+				// stubs: with only the restores below, a failed check leaves the stub chain
+				// waiting on a gate forever - 861's window. Paired failure-path runs
+				// (scratch/1565f-w6-instr2-*) carry how that dangling shows up.
+				releaseValidation()
+				releaseRegistration()
+				await creation?.catch(() => {})
+				await ClineProvider["persistedViewStateWriteQueue"]
 				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
 				getCustomModesSpy.mockRestore()
 			}
@@ -9154,8 +9187,11 @@ describe("ClineProvider", () => {
 				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
 				]?.mode
+			// Declared before the try so the finally can name and settle this creation, the
+			// promise 861 says teardown must not leave waiting.
+			let creation: Promise<unknown> | undefined
 			try {
-				const creation = provider.createTask(
+				creation = provider.createTask(
 					undefined,
 					undefined,
 					undefined,
@@ -9199,6 +9235,13 @@ describe("ClineProvider", () => {
 				expect(provider.getValues().mode).toBe("not-a-real-mode")
 				expect(persistedMode("stable-dropped-mode-view")).toBe("not-a-real-mode")
 			} finally {
+				// The finally releases the validation gate and settles the creation before
+				// restoring the stubs: with only the restores below, a failed check leaves
+				// the lookup awaiting the gate forever - 861's window. Paired failure-path
+				// runs (scratch/1565f-w6-instr2-*) carry how that dangling shows up.
+				releaseValidation()
+				await creation?.catch(() => {})
+				await ClineProvider["persistedViewStateWriteQueue"]
 				modesModule.getModeBySlug.mockReturnValue(originalLookup)
 				provider["customModesManager"].updateCustomMode = originalUpdateCustomMode
 				getCustomModesSpy.mockRestore()
