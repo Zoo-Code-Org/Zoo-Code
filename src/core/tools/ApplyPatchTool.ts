@@ -91,6 +91,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		// read with forgetPartialObservationIfCurrent; apply_patch reads several files per
 		// call, so this side keeps one entry per path.
 		const toolObservations = new Map<string, FileObservation>()
+		// Tokens of the on-disk versions this call verified by reading: recorded only when
+		// readFile's two stats agreed on one version (see readFile). The move branch needs
+		// them - a registry entry survives a failed or unstable verification, and the
+		// completeness it earned may describe bytes this call read but never verified.
+		const verifiedReadTokens = new Map<string, string>()
 		const forgetToolObservationsIfCurrent = (): void => {
 			for (const [observedPath, entry] of toolObservations) {
 				if (task.observationRegistry.get(observedPath) === entry) {
@@ -174,6 +179,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				if (preReadStats && postReadStats) {
 					const preReadToken = versionTokenOfStat(preReadStats)
 					if (preReadToken === versionTokenOfStat(postReadStats)) {
+						// The two stats agreed: this exact version was read and verified, and only a
+						// completeness carried onto this token may authorize a publish of what this
+						// call read. The move branch in handleUpdateFile below consults it (it is
+						// threaded there as a parameter) before granting the entry.
+						verifiedReadTokens.set(absolutePath, preReadToken)
 						// The tool's own hunk read, not a model read. When the model already observed the
 						// file, keep the completeness it earned and only on the version it was earned on; a
 						// partial view stays partial. With no prior observation the model has seen only the
@@ -255,6 +265,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						callbacks,
 						isWriteProtected,
 						toolObservations,
+						verifiedReadTokens,
 					)
 				}
 			}
@@ -466,6 +477,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		callbacks: ToolCallbacks,
 		isWriteProtected: boolean,
 		toolObservations: Map<string, FileObservation>,
+		verifiedReadTokens: Map<string, string>,
 	): Promise<void> {
 		const { askApproval, pushToolResult } = callbacks
 
@@ -677,7 +689,21 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// in which a concurrent writer sees the destination as complete for content the
 				// model never fully read.
 				const sourceObs = task.observationRegistry.get(absolutePath)
-				const sourceComplete = sourceObs !== undefined && sourceObs.complete === true
+				// Completeness here authorizes the guard to treat the bytes about to be published
+				// as content the model saw in full. That only holds when the registry entry was
+				// carried onto a version the hunk read itself verified (the pair of stats around
+				// readFile, threaded in as the verifiedReadTokens parameter): a verification that
+				// failed or disagreed on versions records no observation and leaves a stale entry
+				// - complete for a version nobody read here - in the registry. Without the
+				// matching verified token the entry's flag must not be granted, the same rule the
+				// hunk-read carry applies to the model's prior entry at read time. A stable read
+				// of the version the model read in full still carries true.
+				const verifiedSourceToken = verifiedReadTokens.get(absolutePath)
+				const sourceComplete =
+					sourceObs !== undefined &&
+					sourceObs.complete === true &&
+					verifiedSourceToken !== undefined &&
+					sourceObs.version === verifiedSourceToken
 				if (!sourceComplete) {
 					// Only carry completeness the model already had for the destination. An
 					// unobserved destination stays unobserved so the guard's "read before a

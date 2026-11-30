@@ -1278,7 +1278,9 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	// These two pin the value the tool hands the guard as its completeness authorization - the seventh
 	// argument - which the registry rows cannot see because a mocked save does not consult it. That is
 	// the whole case for keeping both: one row reads the state, these read the argument that state came
-	// from, and the false case below is the only situation where production passes false at all.
+	// from. Two situations pass false at all: the partial source view below, and a full-read entry whose
+	// version this call could not verify - the stale-entry row added for the finding at
+	// ApplyPatchTool.ts:655 pins the second.
 	it("move: authorizes the destination publish as complete when the source was read in full", async () => {
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		mockTask.observationRegistry.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
@@ -1306,7 +1308,8 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	it("move: authorizes the destination publish as partial when the source view was partial and the destination was absent", async () => {
 		// The create guard permits publishing onto an absent path, so the partial source view has to travel
 		// with the publish instead of being refused: this is the case the argument exists to express, and
-		// it is the one case in which the shipped code passes false (ApplyPatchTool.ts:584, :635).
+		// one of the two cases in which the shipped code passes false; the stale-entry row below is
+		// the other.
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const destKey = path.resolve("/workspace/project", "src/new.ts")
 		const reg = mockTask.observationRegistry
@@ -1328,6 +1331,55 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockSaveDirectly.mock.calls[0]?.[6]).toBe(false)
 		expect(mockSaveDirectly.mock.calls[0]?.[5]).toBe("create")
 		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("move: refuses complete authority to a stale read entry when the post-read verification fails", async () => {
+		// The reviewer's note at this site names the arithmetic: the entry proves the model read some
+		// version of the source in full, and it does not lie about the version it was earned on - but
+		// that version is not the one this call read. The source changed under the tool, the hunk read
+		// ran on the new bytes, and the verification prescribed around that read (the stat pair the
+		// read contract uses) failed, so no observation was recorded and the stale entry survived
+		// whole. Granting its completeness to the guard would let the move publish bytes from a
+		// version the model never saw in full as a complete read - exactly the claim the seventh
+		// argument makes. The destination is absent, so the create guard still permits the publish;
+		// what this layer owes is the honest argument - false - not a refusal, and not a clean verdict
+		// the tool lost the standing for when its verification lost the version.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const reg = mockTask.observationRegistry
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		// Fail only the stat that follows the hunk read. The pre-read stat, and everything after
+		// - the same-file identity pair the move check asks - keep answering with the per-path
+		// identity the committed rows rely on, so the flow reaches the publish like any other move.
+		let sourceStats = 0
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === sourceKey && ++sourceStats === 2) {
+				return Promise.reject(Object.assign(new Error("EIO: i/o error, stat failed"), { code: "EIO" }))
+			}
+			return Promise.resolve(_identityOf(String(target)))
+		})
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-stale-entry-failed-verification-argument",
+		})
+
+		// The publish the patch authorized still happens - an absent destination is the create
+		// guard's own business, not a reason to refuse. What changes is what the tool claims
+		// about completeness: the stale entry's flag does not travel to the guard.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+		expect(mockSaveDirectly.mock.calls[0]?.[6]).toBe(false)
+		expect(mockSaveDirectly.mock.calls[0]?.[5]).toBe("create")
+		// The move completed: destination written through the guard, source unlinked, report made.
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
+		expect(mockHandleError).not.toHaveBeenCalled()
+		// And the entry itself is untouched by the tool's refusal to trust it: it still claims
+		// the full read it earned on its own version. This row pins that the fix withholds the
+		// argument, not that it rewrites the registry - a later reader of the source finds the
+		// model's own earned state, exactly as before this cell.
+		expect(reg.get(sourceKey)?.complete).toBe(true)
 	})
 
 	// Row 4507855182 (measured): the destination commits and the source unlink below never runs,
