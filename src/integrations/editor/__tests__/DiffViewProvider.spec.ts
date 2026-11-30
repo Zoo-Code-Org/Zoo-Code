@@ -4976,7 +4976,24 @@ describe("DiffViewProvider", () => {
 			try {
 				rollback = diffViewProvider.revertChanges()
 				void rollback.catch(() => {})
-				await rollbackWriteEntered
+				// The checkpoint above only resolves from inside the disk writer. A rollback that
+				// rejects - or one that finishes - before ever reaching that writer never resolves
+				// it, and a bare await would then sit in the vitest timeout with the encode gate and
+				// the writer gate still latched: a finally does not run while its await is pending.
+				// Race the checkpoint against the teardown outcome - fail the moment the rollback
+				// settles without writing, and let a rejection surface with the error it carried.
+				const wroteBeforeTeardown = await Promise.race([
+					rollbackWriteEntered.then(() => true),
+					rollback.then(
+						() => false,
+						(error: unknown) => Promise.reject(error),
+					),
+				])
+				if (!wroteBeforeTeardown) {
+					throw new Error(
+						`the rollback teardown finished before reaching the disk writer - the window this test holds open never opened`,
+					)
+				}
 
 				save = diffViewProvider.saveChanges(false)
 				void save.catch(() => {})
