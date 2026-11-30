@@ -3237,8 +3237,22 @@ export class ClineProvider
 			}
 		}
 
+		// The deletion has already committed: a rejected shared-selection write must not
+		// abort the rest of the repair. Keep it as an unfinished selection repair so the
+		// sibling re-pins and the state post below still run, and the caller still learns
+		// which repair did not finish.
 		if (deletedWasGlobal && !viewWasPinnedToDeleted) {
-			await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
+			try {
+				await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
+			} catch (selectionError) {
+				this.log(
+					`[deleteProviderProfile] Failed to re-point the shared profile selection to '${profileToActivate}' after deleting '${profileToDelete.name}': ${
+						selectionError instanceof Error ? selectionError.message : String(selectionError)
+					}`,
+				)
+				selectionRepairFailure =
+					selectionError instanceof Error ? selectionError : new Error(String(selectionError))
+			}
 		}
 
 		if ((deletedWasGlobal || viewWasPinnedToDeleted) && selectionMatchesReconciled) {

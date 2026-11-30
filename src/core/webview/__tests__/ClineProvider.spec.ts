@@ -7205,6 +7205,69 @@ describe("ClineProvider", () => {
 		expect(deleter["viewLocalState"].currentApiConfigName).toBe("deleted")
 		await deleter.dispose()
 	})
+	it("continues the selection repair and the state post when the shared selection write fails after the deletion", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		const logSpy = vi.spyOn(deleter, "log").mockImplementation(() => {})
+		const postStateSpy = vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: vi.fn().mockResolvedValue({ name: "survivor" }),
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}),
+			listConfig: vi
+				.fn()
+				.mockResolvedValue([
+					{ name: "survivor", id: "survivor-id", apiProvider: providerIdentifiers.anthropic },
+				]),
+		}
+		await deleter["setViewStateId"]("failing-precheck-view")
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const writeError = new Error("shared selection write failed")
+		let sharedWriteAttempts = 0
+		memento["update"] = vi.fn((key: unknown, value: unknown) => {
+			if (key === "currentApiConfigName" && ++sharedWriteAttempts === 1) {
+				return Promise.reject(writeError)
+			}
+			void value
+			return Promise.resolve(undefined)
+		})
+		let thrown: unknown = undefined
+		try {
+			await deleter.deleteProviderProfile(profileToDelete)
+		} catch (error) {
+			thrown = error
+		}
+		// The rejected shared-selection write is the unfinished selection repair: it must be
+		// deferred with its context (not abort the flow, and not surface bare at the call).
+		expect(logSpy).toHaveBeenCalledWith(
+			expect.stringContaining("Failed to re-point the shared profile selection to 'survivor'"),
+		)
+		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("shared selection write failed"))
+		// The state post belongs to the committed-deletion repair, not to the rejected
+		// write: it must still run even though the selection repair did not finish.
+		expect(postStateSpy).toHaveBeenCalledOnce()
+		// The deferred failure still reaches the caller - the exact store rejection, with
+		// nothing invented about the (successful) profile-list repair.
+		expect(thrown).toBe(writeError)
+		expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining("the profile list was not updated"))
+		await deleter.dispose()
+	})
 
 	describe("updateCustomMode", () => {
 		test("updates both file and state when updating custom mode", async () => {
