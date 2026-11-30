@@ -5191,9 +5191,14 @@ describe("DiffViewProvider", () => {
 				}),
 			})
 			const diskWriteBytes: string[] = []
-			vi.mocked(safeWriteText).mockImplementation(async (publishTarget, content) => {
+			// The disk writer is the witness for who last touched the target file. The recorder is
+			// named here so the cleanup below can prove with implementation identity that this
+			// recorder is gone afterwards: the clearAllMocks in this file beforeEach only clears
+			// call history, never implementations.
+			const writerRecorder = async (publishTarget: string, content: string | Uint8Array): Promise<void> => {
 				diskWriteBytes.push(typeof content === "string" ? content : Buffer.from(content).toString("utf8"))
-			})
+			}
+			vi.mocked(safeWriteText).mockImplementation(writerRecorder)
 			const encodeImpl = vi.mocked(vscode.workspace.encode).getMockImplementation()
 			let releaseEncode: () => void = () => {}
 			const encodeHeld = new Promise<void>((resolve) => {
@@ -5213,6 +5218,81 @@ describe("DiffViewProvider", () => {
 			let result: SaveResult | undefined
 			let cancellation: Promise<void> | undefined
 			let save: Promise<SaveResult> | undefined
+			// Everything downstream runs under these watchdog budgets instead of the harness
+			// timeout. The reason is the cancellation itself: if the save answers the cancellation
+			// without releasing the waiter that settle exists for, this cancellation never
+			// settles, an unbounded await here never reaches the finally, and the timeout that
+			// would fail the test does not run the finally of a hung await either - the codec and
+			// writer implementations installed above would then leak into every later test in
+			// this file, because the beforeEach clearAllMocks only clears call history, never
+			// implementations. These budgets sit far above the settle latencies the settle clock
+			// records on the healthy pass, so they are places to fail fast by name, not
+			// thresholds the flow sits near.
+			const handleBudgetMs = 4000
+			const drainBudgetMs = 1000
+			// Each flag is set as its gate opens, so every settle and every deadline says which
+			// side of the release it was sampled on: inside the window, or after this release.
+			let encodeGateReleased = false
+			let tailGateReleased = false
+			// The stage probe is what tells the two stalls this window has to keep apart at a
+			// deadline: with no bytes on disk while the claim and the registration are already
+			// cleared, the save answered but the rollback is still waiting for its write to be
+			// released (stalled before the write); with bytes already carrying the restore, the
+			// rollback wrote and the cancellation is stuck behind the teardown tail (stalled
+			// after the write). It also names which gates had opened when the deadline fired.
+			const stageProbe = () => {
+				const stalledSide =
+					diskWriteBytes.length === 0
+						? "the rollback has posted no restore yet - it is still waiting for the save it cancelled to release the write"
+						: "the restore is already posted - the cancellation is stuck behind the teardown tail"
+				return (
+					`bytes=${JSON.stringify(diskWriteBytes)} - ${stalledSide} ` +
+					`claim=${String(diffViewProvider["teardownCancellationRequested"])} ` +
+					`registered=${String(diffViewProvider["guardedSaveInFlight"] !== undefined)} ` +
+					`cleanupInFlight=${String(diffViewProvider["rejectedSaveCleanupInFlight"] !== undefined)} ` +
+					`handled=${String(diffViewProvider["rejectedSaveCleanupHandled"])} ` +
+					`passes=${String(diffViewProvider["teardownPasses"])} ` +
+					`gatesOpened=${String(encodeGateReleased)}:${String(tailGateReleased)}`
+				)
+			}
+			type HandleOutcome<T> =
+				| { status: "settled"; value: T; ms: number }
+				| { status: "rejected"; error: unknown; ms: number }
+				| { status: "pending"; ms: number }
+			const handleWithinBudget = async <T>(handle: Promise<T>, budgetMs: number): Promise<HandleOutcome<T>> => {
+				const startedAtMs = Date.now()
+				const elapsed = () => Date.now() - startedAtMs
+				let timer: ReturnType<typeof setTimeout> | undefined
+				try {
+					return await Promise.race([
+						handle.then(
+							(value: T) => ({ status: "settled" as const, value, ms: elapsed() }),
+							(error: unknown) => ({ status: "rejected" as const, error, ms: elapsed() }),
+						),
+						new Promise<HandleOutcome<T>>((resolve) => {
+							timer = setTimeout(() => resolve({ status: "pending", ms: elapsed() }), budgetMs)
+						}),
+					])
+				} finally {
+					if (timer !== undefined) {
+						clearTimeout(timer)
+					}
+				}
+			}
+			// Settle latency of each bounded wait in ms, counted from the moment that wait began;
+			// -1 means the wait never observed a settle at all. These are the sampling clocks.
+			const settleClock = { saveMs: -1, cancellationMs: -1 }
+			// What the cleanup proves about the doubles themselves rather than any call counter:
+			// the codec double must carry the exact implementation object captured above again,
+			// and the writer double any implementation except this test recorder. The drain
+			// statuses record what each handle did after the restore, without gating the restore.
+			const cleanupWitness: {
+				encodeImplementationIsPreTestImpl?: boolean
+				writerImplementationIsNotRecorder?: boolean
+				saveDrain?: string
+				cancellationDrain?: string
+			} = {}
+			let scenarioFailure: unknown
 			try {
 				save = diffViewProvider.saveChanges(false)
 				void save.catch(() => {})
@@ -5233,7 +5313,22 @@ describe("DiffViewProvider", () => {
 				expect(diffViewProvider["guardedSaveInFlight"]).toBeDefined()
 				expect(diskWriteBytes).toEqual([])
 				releaseEncode()
-				result = await save
+				encodeGateReleased = true
+				// The save-side wait is sampled after the encode gate opened: the save answers the
+				// claim on this side of the window while the rollback has posted nothing yet. The
+				// deadline below names this handle, so a save that stops answering fails here instead
+				// of hanging the await until the harness times the test out.
+				const saveOutcome = await handleWithinBudget(save, handleBudgetMs)
+				settleClock.saveMs = saveOutcome.ms
+				if (saveOutcome.status === "pending") {
+					throw new Error(
+						`this save never answered even ${handleBudgetMs} ms after the encode gate opened - stage probe: ${stageProbe()}`,
+					)
+				}
+				if (saveOutcome.status === "rejected") {
+					throw saveOutcome.error
+				}
+				result = saveOutcome.value
 				expect(result).toEqual({
 					newProblemsMessage: undefined,
 					userEdits: undefined,
@@ -5247,19 +5342,45 @@ describe("DiffViewProvider", () => {
 				expect(diffViewProvider["guardedSaveInFlight"]).toBeUndefined()
 				expect(diffViewProvider["teardownCancellationRequested"]).toBe(false)
 				releaseTail()
-				await cancellation
+				tailGateReleased = true
+				// The cancellation-side wait is sampled after the rollback's own teardown tail was
+				// released. Its deadline reads the stage probe from this spot, and one reading
+				// there tells the two stalls apart: empty bytes with the claim and the registration
+				// already cleared mean the rollback is still waiting on the write that was never
+				// released for it, while bytes carrying the restore mean the rollback wrote and the
+				// cancellation is stuck behind the teardown tail instead.
+				const cancellationOutcome = await handleWithinBudget(cancellation, handleBudgetMs)
+				settleClock.cancellationMs = cancellationOutcome.ms
+				if (cancellationOutcome.status === "pending") {
+					throw new Error(
+						`this cancellation never settled even ${handleBudgetMs} ms after the tail gate opened - stage probe: ${stageProbe()}`,
+					)
+				}
+				if (cancellationOutcome.status === "rejected") {
+					throw cancellationOutcome.error
+				}
 				// The rollback is the session's only writer.
 				expect(diskWriteBytes).toEqual(["original"])
 				expect(diffViewProvider["teardownPasses"]).toBe(1)
+				// Where the samples sat and how much headroom the budgets carry: both settles landed
+				// after the gate each one waits behind, at latencies a multiple of the budgets
+				// cannot approach - the budgets are places to fail fast, not thresholds the healthy
+				// flow sits near.
+				expect(encodeGateReleased).toBe(true)
+				expect(tailGateReleased).toBe(true)
+				expect(settleClock.saveMs).toBeGreaterThanOrEqual(0)
+				expect(settleClock.saveMs).toBeLessThan(handleBudgetMs)
+				expect(settleClock.cancellationMs).toBeGreaterThanOrEqual(0)
+				expect(settleClock.cancellationMs).toBeLessThan(handleBudgetMs)
+			} catch (error) {
+				scenarioFailure = error
 			} finally {
 				releaseEncode()
 				releaseTail()
-				if (save) {
-					await save.catch(() => {})
-				}
-				if (cancellation) {
-					await cancellation.catch(() => {})
-				}
+				// The mocks come back before anything waits on a handle: a cancellation that stalls
+				// forever must not be able to strand the codec or the writer double for the rest of
+				// this file - the next beforeEach clearAllMocks wipes call history only, so nothing
+				// downstream would put these implementations back.
 				if (encodeImpl) {
 					vi.mocked(vscode.workspace.encode).mockImplementation(encodeImpl)
 				} else {
@@ -5267,6 +5388,32 @@ describe("DiffViewProvider", () => {
 				}
 				vi.mocked(safeWriteText).mockReset()
 				vi.mocked(safeWriteText).mockResolvedValue(undefined)
+				// The restore is proven by implementation identity, not by a cleared call counter:
+				// clearAllMocks counts as a reset for counters while leaving a leaked
+				// implementation installed, so the proof here is that the codec double carries the
+				// exact implementation object captured above again and the writer double answers
+				// with some implementation except this test recorder.
+				cleanupWitness.encodeImplementationIsPreTestImpl =
+					vi.mocked(vscode.workspace.encode).getMockImplementation() === encodeImpl
+				cleanupWitness.writerImplementationIsNotRecorder =
+					vi.mocked(safeWriteText).getMockImplementation() !== writerRecorder
+				// Then, and only then, drain both handles best-effort - bounded, each rejection
+				// observed here - so a handle that never settles cannot hold the cleanup open
+				// either, and its status lands in the witness instead of gating it.
+				if (save) {
+					cleanupWitness.saveDrain = (await handleWithinBudget(save, drainBudgetMs)).status
+				}
+				if (cancellation) {
+					cleanupWitness.cancellationDrain = (await handleWithinBudget(cancellation, drainBudgetMs)).status
+				}
+			}
+			expect(cleanupWitness.encodeImplementationIsPreTestImpl).toBe(true)
+			expect(cleanupWitness.writerImplementationIsNotRecorder).toBe(true)
+			// A scenario failure surfaces only after the cleanup has proven the doubles are back,
+			// so the failure this test is about keeps its own name while the two witness lines
+			// above always speak first.
+			if (scenarioFailure !== undefined) {
+				throw scenarioFailure
 			}
 		})
 
