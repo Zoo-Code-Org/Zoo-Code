@@ -4994,10 +4994,13 @@ describe("DiffViewProvider", () => {
 				cancellation = diffViewProvider.revertChanges()
 				void cancellation.catch(() => {})
 
-				// Proof the window was really open when it landed: this save had not registered a
-				// publish yet, the claim is standing, and the only disk write so far is the rollback
-				// restore that holds the pass.
-				expect(diffViewProvider["guardedSaveInFlight"]).toBeUndefined()
+				// Proof the window was really open when it landed: the claim is standing, the only disk
+				// write so far is the rollback restore that holds the pass, and this save is already
+				// registered as in flight (the placeholder registered before its encode, replaced by the
+				// publish promise once one exists). Earlier this field stayed undefined until the
+				// publish was built, and that pin - a save inside its encode being invisible to a
+				// cancellation - is exactly what the review asked to retire.
+				expect(diffViewProvider["guardedSaveInFlight"]).toBeDefined()
 				expect(diffViewProvider["teardownCancellationRequested"]).toBe(true)
 				expect(diskWriteBytes).toEqual(["original"])
 
@@ -5022,6 +5025,118 @@ describe("DiffViewProvider", () => {
 				}
 				if (rollback) {
 					await rollback.catch(() => {})
+				}
+				if (cancellation) {
+					await cancellation.catch(() => {})
+				}
+				if (encodeImpl) {
+					vi.mocked(vscode.workspace.encode).mockImplementation(encodeImpl)
+				} else {
+					vi.mocked(vscode.workspace.encode).mockReset()
+				}
+				vi.mocked(safeWriteText).mockReset()
+				vi.mocked(safeWriteText).mockResolvedValue(undefined)
+			}
+		})
+
+		it("a single revertChanges waits for the save it cancelled and that save publishes nothing", async () => {
+			// The other half of the window: ONE cancellation, no second revertChanges to join an
+			// already-owns-the-session pass. A cancellation that lands while the save is still encoding
+			// must make the rollback wait for that save, because a save that resumed underneath the
+			// cancellation would otherwise publish the cancelled edit on top of the restore. The
+			// revert's teardown tail is held open so the assertions below run while the rollback is
+			// still the pending half of the session.
+			const applyEdit = vi.mocked(vscode.workspace.applyEdit)
+			applyEdit.mockResolvedValue(true)
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			// The tail revertChanges owes after its cleanup: held here so the pass stays owned while
+			// the writer sequence is read.
+			let releaseTail: () => void = () => {}
+			const tailHeld = new Promise<void>((resolve) => {
+				releaseTail = resolve
+			})
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockImplementation(async () => {
+				await tailHeld
+			})
+			diffViewProvider["relPath"] = "mock-target-file.ts"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
+			diffViewProvider["newContent"] = "content"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({
+					uri: makeUri(mockTargetPath),
+					getText: vi.fn().mockReturnValue("content"),
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				}),
+			})
+			const diskWriteBytes: string[] = []
+			vi.mocked(safeWriteText).mockImplementation(async (publishTarget, content) => {
+				diskWriteBytes.push(typeof content === "string" ? content : Buffer.from(content).toString("utf8"))
+			})
+			const encodeImpl = vi.mocked(vscode.workspace.encode).getMockImplementation()
+			let releaseEncode: () => void = () => {}
+			const encodeHeld = new Promise<void>((resolve) => {
+				releaseEncode = resolve
+			})
+			let encodeEntered = false
+			vi.mocked(vscode.workspace.encode).mockImplementation(async (content, options) => {
+				if (content === "content") {
+					encodeEntered = true
+					await encodeHeld
+				} else if (encodeImpl) {
+					return encodeImpl(content, options)
+				}
+				return Buffer.from(content)
+			})
+			type SaveResult = Awaited<ReturnType<DiffViewProvider["saveChanges"]>>
+			let result: SaveResult | undefined
+			let cancellation: Promise<void> | undefined
+			let save: Promise<SaveResult> | undefined
+			try {
+				save = diffViewProvider.saveChanges(false)
+				void save.catch(() => {})
+				for (let attempt = 0; !encodeEntered; attempt++) {
+					if (attempt === 5000) {
+						throw new Error(
+							"the save never reached its encode - the window this test holds open never opened",
+						)
+					}
+					await new Promise((resolve) => setImmediate(resolve))
+				}
+				// One cancellation, inside the window.
+				cancellation = diffViewProvider.revertChanges()
+				void cancellation.catch(() => {})
+				// The window proof: the claim stands, this save is registered as in flight, and the
+				// rollback has not written anything yet - it is waiting for the save it cancelled.
+				expect(diffViewProvider["teardownCancellationRequested"]).toBe(true)
+				expect(diffViewProvider["guardedSaveInFlight"]).toBeDefined()
+				expect(diskWriteBytes).toEqual([])
+				releaseEncode()
+				result = await save
+				expect(result).toEqual({
+					newProblemsMessage: undefined,
+					userEdits: undefined,
+					finalContent: undefined,
+				})
+				// The load-bearing one: the cancelled proposal never reached the writer. The save own
+				// report reads the same either way, so the bytes are the verdict.
+				expect(diskWriteBytes).toEqual([])
+				// The placeholder this save was registered under is dropped once the save answers the
+				// cancellation, so a later cancellation never waits on a settled promise.
+				expect(diffViewProvider["guardedSaveInFlight"]).toBeUndefined()
+				expect(diffViewProvider["teardownCancellationRequested"]).toBe(false)
+				releaseTail()
+				await cancellation
+				// The rollback is the session's only writer.
+				expect(diskWriteBytes).toEqual(["original"])
+				expect(diffViewProvider["teardownPasses"]).toBe(1)
+			} finally {
+				releaseEncode()
+				releaseTail()
+				if (save) {
+					await save.catch(() => {})
 				}
 				if (cancellation) {
 					await cancellation.catch(() => {})
