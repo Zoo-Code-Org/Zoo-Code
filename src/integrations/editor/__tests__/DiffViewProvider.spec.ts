@@ -4903,6 +4903,139 @@ describe("DiffViewProvider", () => {
 			expect(restorePreviewTabs).toHaveBeenCalledTimes(1)
 		})
 
+		it("a cancellation that lands while the save is still encoding publishes nothing after the claim", async () => {
+			// The finding is about the window between the codec encode and the registration of the
+			// publish below it: nothing in between asks whether the session was cancelled. A rollback
+			// that started inside that window already owns the target, so a publish on the far side of
+			// the encode would put the cancelled edit on top of the rollback restore. This test holds
+			// the encode open, lands a cancellation inside the window, and then asks the only question
+			// that decides the outcome: which bytes reached the disk writer.
+			const applyEdit = vi.mocked(vscode.workspace.applyEdit)
+			applyEdit.mockResolvedValue(true)
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["relPath"] = "mock-target-file.ts"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
+			diffViewProvider["newContent"] = "content"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({
+					uri: makeUri(mockTargetPath),
+					getText: vi.fn().mockReturnValue("content"),
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				}),
+			})
+
+			// The disk writer is the witness: only the rollback restore should ever reach it. Its
+			// first write is held open so that teardown pass still owns the session - and the
+			// cancellation claim still stands - when the save leaves its encode.
+			const diskWriteBytes: string[] = []
+			let releaseWrite: () => void = () => {}
+			const rollbackWriteHeld = new Promise<void>((resolve) => {
+				releaseWrite = resolve
+			})
+			let markWriteEntered: () => void = () => {}
+			const rollbackWriteEntered = new Promise<void>((resolve) => {
+				markWriteEntered = resolve
+			})
+			vi.mocked(safeWriteText).mockImplementation(async (publishTarget, content) => {
+				diskWriteBytes.push(typeof content === "string" ? content : Buffer.from(content).toString("utf8"))
+				if (diskWriteBytes.length === 1) {
+					markWriteEntered()
+					await rollbackWriteHeld
+				}
+			})
+
+			// The window itself. The rollback encodes originalContent, so the edited content is the
+			// call this test parks, and every other encode keeps the module double bytes. The
+			// implementation is restored in the finally: clearAllMocks keeps implementations, and a
+			// leaked encode gate would stall every later save in this file.
+			const encodeImpl = vi.mocked(vscode.workspace.encode).getMockImplementation()
+			let releaseEncode: () => void = () => {}
+			const encodeHeld = new Promise<void>((resolve) => {
+				releaseEncode = resolve
+			})
+			let encodeEntered = false
+			vi.mocked(vscode.workspace.encode).mockImplementation(async (content, options) => {
+				if (content === "content") {
+					encodeEntered = true
+					await encodeHeld
+				} else if (encodeImpl) {
+					return encodeImpl(content, options)
+				}
+				return Buffer.from(content)
+			})
+
+			type SaveResult = Awaited<ReturnType<DiffViewProvider["saveChanges"]>>
+			let result: SaveResult | undefined
+			let rollback: Promise<void> | undefined
+			let cancellation: Promise<void> | undefined
+			let save: Promise<SaveResult> | undefined
+			try {
+				rollback = diffViewProvider.revertChanges()
+				void rollback.catch(() => {})
+				await rollbackWriteEntered
+
+				save = diffViewProvider.saveChanges(false)
+				void save.catch(() => {})
+				for (let attempt = 0; !encodeEntered; attempt++) {
+					if (attempt === 5000) {
+						throw new Error(
+							"the save never reached its encode - the window this test holds open never opened",
+						)
+					}
+					await new Promise((resolve) => setImmediate(resolve))
+				}
+
+				// The cancellation lands inside the window: a second revertChanges joins the pass that
+				// already owns the session, and joining is what records the claim.
+				cancellation = diffViewProvider.revertChanges()
+				void cancellation.catch(() => {})
+
+				// Proof the window was really open when it landed: this save had not registered a
+				// publish yet, the claim is standing, and the only disk write so far is the rollback
+				// restore that holds the pass.
+				expect(diffViewProvider["guardedSaveInFlight"]).toBeUndefined()
+				expect(diffViewProvider["teardownCancellationRequested"]).toBe(true)
+				expect(diskWriteBytes).toEqual(["original"])
+
+				releaseEncode()
+				result = await save
+				expect(result).toEqual({
+					newProblemsMessage: undefined,
+					userEdits: undefined,
+					finalContent: undefined,
+				})
+				// The load-bearing one: the cancelled edit never entered the writer. The save own
+				// report reads the same either way, so the bytes are the verdict.
+				expect(diskWriteBytes).toEqual(["original"])
+				// The claim this save was cancelled for is answered by this save, so it is read once
+				// and cleared, as the post-publish report clears one it sees.
+				expect(diffViewProvider["teardownCancellationRequested"]).toBe(false)
+			} finally {
+				releaseEncode()
+				releaseWrite()
+				if (save) {
+					await save.catch(() => {})
+				}
+				if (rollback) {
+					await rollback.catch(() => {})
+				}
+				if (cancellation) {
+					await cancellation.catch(() => {})
+				}
+				if (encodeImpl) {
+					vi.mocked(vscode.workspace.encode).mockImplementation(encodeImpl)
+				} else {
+					vi.mocked(vscode.workspace.encode).mockReset()
+				}
+				vi.mocked(safeWriteText).mockReset()
+				vi.mocked(safeWriteText).mockResolvedValue(undefined)
+			}
+		})
+
 		it("a cancellation that lands during the guarded publish waits for it and keeps the rollback last", async () => {
 			// The commit rename is the commit point: a rollback that wrote originalContent
 			// while the rename was still pending would be overwritten by the cancelled edit.
