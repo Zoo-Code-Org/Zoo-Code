@@ -65,8 +65,14 @@ deferred to #583.
 A gated build also declares the native `mcp_load` tool when the effective tool
 policy allows it. The model calls it with a
 query when it needs an MCP tool that is not attached. `McpToolSelection.load`
-ranks the scope of the newest gated build and attaches up to
-`mcp.dynamicLoad.searchK` (default 10) matches. The next build declares them.
+ranks the unattached tools in the scope of the newest gated build and attaches up to
+`mcp.dynamicLoad.searchK` (default 10) matches. The next build declares them. Attached
+tools cannot take the slots of an unattached match. If no unattached tool matches,
+the load ranks the whole scope, so the result names the attached matches.
+
+The ranker counts each term of a server or tool name 3 times. A tool that only
+mentions another tool's name in its description ranks below that tool. A query
+word that equals a tool name, or ends with `--` and that name, puts the tool first.
 
 A load ignores the search window and the 60-tool cap. Before #578, every scoped
 tool was attached, so a load cannot attach more than the old behavior did. A load

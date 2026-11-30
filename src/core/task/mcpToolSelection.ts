@@ -67,13 +67,19 @@ export class McpToolSelection {
 		})
 	}
 
-	/** Spec: Load. Rank the scope of the newest gated build. Returns undefined after a reset. */
+	/**
+	 * Spec: Load, LoadAddsNew. Rank the unattached tools of the newest gated build, so attached tools cannot
+	 * take every slot. With no new match, rank the whole scope to report the attached matches.
+	 * Returns undefined after a reset.
+	 */
 	async load(query: string, k: number): Promise<McpToolMatch[] | undefined> {
 		return this.serialize(async () => {
 			if (!this.initialized) return undefined
 			const epoch = this.epoch
 			const scope = this.scope
-			const ranked = await this.rank(query, scope, k)
+			const unattached = scope.filter((tool) => !this.names.has(toolName(tool)))
+			const newMatches = unattached.length > 0 ? await this.rank(query, unattached, k) : []
+			const ranked = newMatches.length > 0 ? newMatches : await this.rank(query, scope, k)
 			if (this.epoch !== epoch) return undefined
 			const firstByName = new Map<string, ToolDoc>()
 			for (const tool of scope) if (!firstByName.has(toolName(tool))) firstByName.set(toolName(tool), tool)

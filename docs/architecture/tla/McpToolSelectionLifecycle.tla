@@ -95,6 +95,12 @@
 \* Not modeled: persist moves to the constructor. It is the same callback on each call, so no state changes.
 \* Result: null result. Fixed holds in 91 states, window 1 and load in 78. FalsyDefault and all faults fail.
 \* Replay: 407 focused tests pass. Without the load epoch guard, the resetDuringSave test fails.
+\* Manual test, task 01a22a0e: 1 added, 2 gap. Four mcp_load calls named jira_search_tickets and got none.
+\* Failure 7: a load returns only attached tools, so an unattached relevant tool never comes.
+\* Invariant 7: LoadAddsNew. If a relevant tool is not attached, a load attaches a new relevant tool.
+\* Added: the load oracle may rank any relevant tools first. LoadAttached ranks the whole scope, as the code did.
+\* Gap: an exact tool name in the query, and the name weight in Bm25Ranker. The spec treats the ranker as an oracle.
+\* Expect: LoadAttached fails LoadAddsNew. Fixed, LoadCapped and LoadWindowed keep their verdicts.
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -216,18 +222,26 @@ Condense ==
             /\ phase' = "idle"
     /\ UNCHANGED <<turn, topic>>
 
-LoadResult ==
-    LET ranked == RankedResult(Catalog, SearchK, RelevantTools)
-    IN  CASE Variant = "LoadWindowed" /\ ~InWindow -> {}
-          [] Variant = "LoadCapped" -> CapTo(ranked \ selection, MaxAttached - Cardinality(selection))
-          [] OTHER -> ranked
+\* LoadAttached ranks the whole scope, so attached tools can take every SearchK slot.
+LoadScope == IF Variant = "LoadAttached" THEN Catalog ELSE Catalog \ selection
+
+\* Oracle: the ranker can put any relevant tools of the scope first.
+LoadResults ==
+    LET relevant == LoadScope \cap RelevantTools
+        n == IF Cardinality(relevant) <= SearchK THEN Cardinality(relevant) ELSE SearchK
+    IN  {r \in SUBSET relevant : Cardinality(r) = n}
+
+LoadResult(ranked) ==
+    CASE Variant = "LoadWindowed" /\ ~InWindow -> {}
+      [] Variant = "LoadCapped" -> CapTo(ranked \ selection, MaxAttached - Cardinality(selection))
+      [] OTHER -> ranked
 
 \* The model calls mcp_load after a gated build. A load does not count as a user message.
 Load ==
     /\ phase = "model_ready"
     /\ ~loaded
     /\ loaded' = TRUE
-    /\ selection' = selection \cup LoadResult
+    /\ \E ranked \in LoadResults : selection' = selection \cup LoadResult(ranked)
     /\ UNCHANGED <<turn, topic, phase, condensedTurn>>
 
 Next == InitialRank \/ UserMessage \/ SupplementalRank \/ Condense \/ Load
@@ -245,6 +259,8 @@ PrunedSinceCondense ==
 RollingCapped == [][SupplementalRank => Cardinality(selection') <= Max(Cardinality(selection), MaxAttached)]_vars
 
 LoadReachable == [][Load => RelevantTools \cap selection' # {}]_vars
+
+LoadAddsNew == [][Load /\ RelevantTools \ selection # {} => (selection' \ selection) \cap RelevantTools # {}]_vars
 
 FrozenAfterWindow == [][phase = "needs_supplement" /\ ~InWindow => selection' \subseteq selection]_vars
 
