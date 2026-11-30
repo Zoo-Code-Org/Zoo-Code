@@ -5137,6 +5137,19 @@ describe("DiffViewProvider", () => {
 				rollback = diffViewProvider.revertChanges()
 				void rollback.catch(() => {})
 				await new Promise((resolve) => setTimeout(resolve, 5))
+				// The five-millisecond wait above only moves a clock: it checks nothing about
+				// the pending state, and every assertion below runs after the rejection has
+				// already unwound the window this test is about. Ask directly, before telling
+				// the codec to fail: the rollback this revertChanges started must still be
+				// unfinished, and nothing may have reached the writer yet. The race gives the
+				// rollback a bounded window to prove it can move; structurally it cannot,
+				// because the save it waits on is parked on this very encode gate.
+				const rollbackBeforeFailure = await Promise.race([
+					rollback.then(() => "settled"),
+					new Promise<string>((resolve) => setTimeout(() => resolve("pending"), 25)),
+				])
+				expect(rollbackBeforeFailure).toBe("pending")
+				expect(diskWriteBytes).toEqual([])
 				failEncode(encodeError)
 				// The save reports the error it earned, unchanged, to its own caller.
 				await expect(save).rejects.toBe(encodeError)
