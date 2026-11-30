@@ -5305,6 +5305,11 @@ describe("DiffViewProvider", () => {
 				saveDrain?: string
 				cancellationDrain?: string
 			} = {}
+			// Two facts, deliberately kept apart: whether the scenario path failed at all, and
+			// what value it failed with. A rejection may carry no reason - its error value is
+			// then undefined - and that is still a failed scenario; gating the rethrow on the
+			// value alone reads a reasonless rejection as a pass.
+			let scenarioFailed = false
 			let scenarioFailure: unknown
 			try {
 				save = diffViewProvider.saveChanges(false)
@@ -5401,6 +5406,7 @@ describe("DiffViewProvider", () => {
 				// hogging cores, or a faster laptop moves Date.now readings without touching the
 				// behavior, and a healthy run must not be able to fail on such a number.
 			} catch (error) {
+				scenarioFailed = true
 				scenarioFailure = error
 			} finally {
 				releaseEncode()
@@ -5440,7 +5446,7 @@ describe("DiffViewProvider", () => {
 			// A scenario failure surfaces only after the cleanup has proven the doubles are back,
 			// so the failure this test is about keeps its own name while the two witness lines
 			// above always speak first.
-			if (scenarioFailure !== undefined) {
+			if (scenarioFailed) {
 				throw scenarioFailure
 			}
 		})
