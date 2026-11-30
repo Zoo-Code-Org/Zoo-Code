@@ -256,6 +256,27 @@ export type SettingsWriteOutcome = {
 	view: RooCodeSettings
 }
 
+/**
+ * What one sibling re-pin moved inside that view's own live state, captured by the re-pin itself
+ * before it moved anything. The deletion compensation replays exactly these values when a sibling
+ * failure rolls the deletion back, so a view whose callback had already started writing when the
+ * mutation timed out is restored from what it itself read rather than from a guess made later.
+ * A view whose live pin is no longer the one this deletion wrote is left alone: that view chose a
+ * profile of its own after the re-pin, and the newer choice wins.
+ */
+type SiblingProfileRePinLiveChange = {
+	instance: ClineProvider
+	/** The profile this view pinned before the re-pin; undefined when it followed the shared selection. */
+	previousPin: string | undefined
+	/** This view's own settings overlay before the re-pin, undefined when it had none. */
+	previousSettings: ProviderSettings | undefined
+	/** The replacement name the re-pin wrote: the replay applies only while the view still holds it. */
+	appliedPin: string
+	/** Set only when the re-pin also re-pointed a task that ran under the deleted profile. */
+	task:
+		| { taskId: string; previousName: string; appliedName: string; previousSettings: ProviderSettings | undefined }
+		| undefined
+}
 function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, task: Task): void {
 	const cleanupFunctions = listeners.get(task)
 	if (cleanupFunctions) {
@@ -3878,6 +3899,12 @@ export class ClineProvider
 		const activatedManagerGateName = profileToActivate
 		const activatedManagerGateId = previousEntries.find((entry) => entry.name === profileToActivate)?.id
 
+		// What each sibling re-pin below moves in that view's own live state, filled by the re-pin as it
+		// goes. The catch below can only restore what actually changed, and a callback whose write had
+		// already started when the mutation timed out changes live state that no earlier snapshot names,
+		// so the record has to come from the re-pin itself.
+		const rePinLiveChanges: SiblingProfileRePinLiveChange[] = []
+
 		// Remove the profile from the settings store (context.secrets) so it cannot be
 		// resurrected by a later listApiConfigMeta sync. A not-found rejection means
 		// the secret was already gone (e.g. pruned by an earlier run): branch on the
@@ -3942,10 +3969,13 @@ export class ClineProvider
 						}`,
 					)
 				}
+				// The live-change records are handed to the re-pin so the compensation in the catch below
+				// can replay them even when this call rejects.
 				await this.rePinViewLocalStateForDeletedProfile(
 					profileToDelete.name,
 					profileToActivate,
 					replacementSettings,
+					rePinLiveChanges,
 				)
 				return
 			}
@@ -4019,7 +4049,14 @@ export class ClineProvider
 			// Re-pin other live views still buffered on the deleted profile: their
 			// buffer and durable viewStates entry would otherwise keep serving the
 			// deleted profile's name and configuration.
-			await this.rePinViewLocalStateForDeletedProfile(profileToDelete.name, profileToActivate, survivingSettings)
+			// The live-change records are handed to the re-pin so the compensation in the catch below
+			// can replay them even when this call rejects.
+			await this.rePinViewLocalStateForDeletedProfile(
+				profileToDelete.name,
+				profileToActivate,
+				survivingSettings,
+				rePinLiveChanges,
+			)
 
 			await this.postStateToWebview()
 		} catch (error) {
@@ -4132,10 +4169,60 @@ export class ClineProvider
 					`[deleteProviderProfile] failed to restore the persisted view pins: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
 				)
 			}
+			try {
+				// The durable merge above rolls the pins back in storage; this leg rolls back what the same
+				// re-pin moved in each view's own buffer and in the task that view runs. Durable state,
+				// buffered state and a running conversation name three different profiles until both legs
+				// agree. Only a view still holding the pin this deletion wrote is replayed, and the replay
+				// posts nothing: the failure path posts no state, and the restored buffer is what that
+				// view's next post will carry.
+				await this.restoreSiblingLiveStateAfterRolledBackProfileRePin(rePinLiveChanges)
+			} catch {
+				// A repair that only refreshes state adds no side effect to the failure path, and this
+				// rollback is deliberately silent: the restored buffer is observable through the state
+				// of the view itself, and a console write here collides with worker teardown.
+			}
 			throw error
 		}
 	}
 
+	/**
+	 * Replay the live changes a rolled-back profile deletion made in the sibling views it re-pinned.
+	 * The other compensation legs restore the manager record, the shared surfaces and the durable
+	 * view pins, which leaves a view whose re-pin had already committed holding the replacement in its
+	 * own buffer, and a task that ran under the deleted profile running with the replacement's handler
+	 * and sticky profile name. Both return to the values the re-pin recorded, and only while this
+	 * deletion still owns them: a view that selected another profile in the meantime owns its own pin
+	 * now, and replaying over it would undo that newer choice. Nothing is posted here.
+	 */
+	private async restoreSiblingLiveStateAfterRolledBackProfileRePin(
+		liveChanges: readonly SiblingProfileRePinLiveChange[],
+	): Promise<void> {
+		for (const change of liveChanges) {
+			const { instance } = change
+			if (instance.pinnedProfileName !== change.appliedPin) {
+				continue
+			}
+			// Buffer only: the merge leg above already rolled this view's durable entry back, so the
+			// replayed buffer agrees with storage, and no new durable write is queued behind it.
+			instance._updateViewLocalStateFromMutation({
+				currentApiConfigName: change.previousPin,
+				apiConfiguration: change.previousSettings,
+			})
+			const task = change.task ? instance.getCurrentTask() : undefined
+			if (
+				!change.task ||
+				task?.taskId !== change.task.taskId ||
+				task?.taskApiConfigName !== change.task.appliedName
+			) {
+				continue
+			}
+			if (change.task.previousSettings) {
+				instance.updateTaskApiHandlerIfNeeded(change.task.previousSettings, { forceRebuild: true })
+			}
+			await instance.persistStickyProviderProfileToCurrentTask(change.task.previousName)
+		}
+	}
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
 		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
@@ -4567,6 +4654,7 @@ export class ClineProvider
 		deletedProfileName: string,
 		replacementName: string,
 		replacementSettings: ProviderSettings | undefined,
+		liveChanges: SiblingProfileRePinLiveChange[],
 	): Promise<void> {
 		const affected = ClineProvider.getAllInstances().filter(
 			(instance) => instance !== this && instance.pinnedProfileName === deletedProfileName,
@@ -4607,6 +4695,16 @@ export class ClineProvider
 				// filter above and this write, and completing that selection must not end up
 				// underneath the replacement - the user chose it after this deletion read the
 				// live pins. Direct private access: compile-time safe across sibling instances.
+				// Recorded before anything moves: the compensation replays this view's own buffer pin and
+				// overlay, and the running task's handler and sticky name, from the values held here.
+				const liveChange: SiblingProfileRePinLiveChange = {
+					instance,
+					previousPin: instance.pinnedProfileName,
+					previousSettings: instance.viewLocalState.apiConfiguration,
+					appliedPin: replacementName,
+					task: undefined,
+				}
+				liveChanges.push(liveChange)
 				const repin = instance["enqueueProviderProfileMutationTracked"](async () => {
 					if (instance.pinnedProfileName !== deletedProfileName) {
 						return false
@@ -4624,7 +4722,16 @@ export class ClineProvider
 					// hold a task that follows a different sticky profile, and forcing the
 					// replacement would silently switch that conversation and rewrite its
 					// persisted profile name without the user asking.
-					if (instance.getCurrentTask()?.taskApiConfigName === deletedProfileName) {
+					const task = instance.getCurrentTask()
+					if (task?.taskApiConfigName === deletedProfileName) {
+						// The task change is recorded inside the branch that makes it: only a task this re-pin
+						// itself re-pointed is re-pointed back.
+						liveChange.task = {
+							taskId: task.taskId,
+							previousName: task.taskApiConfigName,
+							appliedName: replacementName,
+							previousSettings: task.apiConfiguration,
+						}
 						if (replacementSettings) {
 							instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
 						}
@@ -4662,11 +4769,10 @@ export class ClineProvider
 			// The state post is bound to every re-pin succeeding: a view whose re-pin committed does not
 			// post on this path, so a slow custom-mode read inside one view's refresh cannot keep the
 			// deleted profile out of the record while the deletion's compensation waits for that
-			// refresh. The deliberate residual: the view that did re-pin keeps the replacement profile
-			// in its in-memory buffer while the rollback restores the deleted profile everywhere
-			// durable, so its posted state and durable entry agree even though its buffer is ahead -
-			// the same three-way split this suite pins for a timed-out deletion whose re-pin callback
-			// had already started writing.
+			// refresh. The live changes this callback made are not left behind either: the records
+			// filled above let the deletion replay them, so the view's buffer and the task it runs
+			// return to the deleted profile together with the durable pin. A view that selected
+			// another profile in the meantime keeps that selection - the replay skips it.
 			throw failure.reason
 		}
 
