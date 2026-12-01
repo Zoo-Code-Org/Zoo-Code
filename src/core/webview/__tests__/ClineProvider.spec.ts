@@ -8383,6 +8383,37 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		// Cleanup for the providers a cell in this describe built, for review comments 4750073716,
+		// 4750247526 and the matching sentence of review 6126330613: a rejected dispose() must not
+		// skip the providers that were built before it. The afterEach hook at the top of this file
+		// clears ClineProvider.activeInstances without disposing anything, so a view this cleanup
+		// leaves behind keeps its webview, its listeners and its managers for the rest of the run,
+		// and the sidebar - built first, attempted last - is the first one that leaks. Every
+		// instance is still attempted, in the reverse creation order the replaced loops walked (the
+		// array is reversed in place, exactly as they did), and every rejection is collected: a
+		// single rejected dispose is rethrown unchanged, so a cell whose cleanup fails still fails
+		// with that very rejection; two or more are reported together as an AggregateError naming
+		// how many cleanups failed; and a cleanup where nothing rejects still reports nothing.
+		const disposeBuiltProvidersAndReportCleanupErrors = async (
+			built: Array<{ dispose(): Promise<void> }>,
+		): Promise<void> => {
+			const cleanupErrors: unknown[] = []
+			for (const instance of built.reverse()) {
+				try {
+					await instance.dispose()
+				} catch (cleanupError: unknown) {
+					cleanupErrors.push(cleanupError)
+				}
+			}
+			if (cleanupErrors.length === 1) {
+				throw cleanupErrors[0]
+			}
+			if (cleanupErrors.length > 1) {
+				const summary = `${cleanupErrors.length} of ${built.length} provider cleanups failed`
+				throw new AggregateError(cleanupErrors, summary)
+			}
+		}
+
 		it("keeps the view pin cache on what storage holds when the rollback write rejects", async () => {
 			// Review comment 4747622579 reads the rollback merged write as an ordinary view-state save that
 			// fills the in-memory cache before the durable attempt, and concludes that a rejected attempt
@@ -8681,9 +8712,7 @@ describe("ClineProvider", () => {
 					}
 					vi.useRealTimers()
 					await ClineProvider["persistedViewStateWriteQueue"]
-					for (const instance of built.reverse()) {
-						await instance.dispose()
-					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
 				}
 			}
 		})
@@ -9016,9 +9045,7 @@ describe("ClineProvider", () => {
 					}
 					vi.useRealTimers()
 					await ClineProvider["persistedViewStateWriteQueue"]
-					for (const instance of built.reverse()) {
-						await instance.dispose()
-					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
 				}
 			}
 		})
@@ -9354,9 +9381,7 @@ describe("ClineProvider", () => {
 					}
 					vi.useRealTimers()
 					await ClineProvider["persistedViewStateWriteQueue"]
-					for (const instance of built.reverse()) {
-						await instance.dispose()
-					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
 				}
 			}
 		})
@@ -9629,9 +9654,7 @@ describe("ClineProvider", () => {
 				await originatorSaveSettled
 				vi.useRealTimers()
 				await ClineProvider["persistedViewStateWriteQueue"]
-				for (const instance of built.reverse()) {
-					await instance.dispose()
-				}
+				await disposeBuiltProvidersAndReportCleanupErrors(built)
 			}
 		})
 
@@ -9860,9 +9883,7 @@ describe("ClineProvider", () => {
 					}
 					vi.useRealTimers()
 					await ClineProvider["persistedViewStateWriteQueue"]
-					for (const instance of built.reverse()) {
-						await instance.dispose()
-					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
 				}
 			}
 		})
@@ -10337,9 +10358,7 @@ describe("ClineProvider", () => {
 					}
 					vi.useRealTimers()
 					await ClineProvider["persistedViewStateWriteQueue"]
-					for (const instance of built.reverse()) {
-						await instance.dispose()
-					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
 				}
 			}
 		})
@@ -10417,9 +10436,7 @@ describe("ClineProvider", () => {
 					cleanup()
 				}
 				await ClineProvider["persistedViewStateWriteQueue"]
-				for (const instance of built.reverse()) {
-					await instance.dispose()
-				}
+				await disposeBuiltProvidersAndReportCleanupErrors(built)
 			}
 		})
 
@@ -10593,11 +10610,112 @@ describe("ClineProvider", () => {
 					}
 					vi.useRealTimers()
 					await ClineProvider["persistedViewStateWriteQueue"]
-					for (const instance of built.reverse()) {
-						await instance.dispose()
-					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
 				}
 			}
+		})
+
+		// Rows for the helper above. No provider a cell in this describe builds rejects its dispose()
+		// today - every cell above would fail in its finally block if one did - so the difference the
+		// three review items describe is only visible under an injected rejection. These rows call
+		// the helper directly with doubles that name their view, so the sidebar the reviewers name
+		// is asserted by name, and each double records the attempt it received.
+		it("attempts every provider cleanup when a rejected dispose comes first in the reverse order", async () => {
+			const attempted: string[] = []
+			const cleanupFirstEditorDown = new Error("cleanup-first-editor-down")
+			const cleanupSecondEditorDown = new Error("cleanup-second-editor-down")
+			const sidebar = {
+				view: "sidebar",
+				dispose: async () => {
+					attempted.push("sidebar")
+				},
+			}
+			const firstEditor = {
+				view: "first-editor",
+				dispose: async () => {
+					attempted.push("first-editor")
+					throw cleanupFirstEditorDown
+				},
+			}
+			const secondEditor = {
+				view: "second-editor",
+				dispose: async () => {
+					attempted.push("second-editor")
+					throw cleanupSecondEditorDown
+				},
+			}
+			let reported: unknown
+			try {
+				await disposeBuiltProvidersAndReportCleanupErrors([sidebar, firstEditor, secondEditor])
+			} catch (cleanupReport: unknown) {
+				reported = cleanupReport
+			}
+			expect(reported).toBeInstanceOf(AggregateError)
+			if (!(reported instanceof AggregateError)) {
+				throw new Error("cleanup reported something other than an AggregateError")
+			}
+			// Both rejections are reported, in the order they were attempted, and the message names how
+			// many cleanups failed. The last-built editor is attempted first, so its failure leads.
+			expect(reported.errors).toHaveLength(2)
+			expect(reported.errors[0]).toBe(cleanupSecondEditorDown)
+			expect(reported.errors[1]).toBe(cleanupFirstEditorDown)
+			expect(reported.message).toBe("2 of 3 provider cleanups failed")
+			expect(attempted).toEqual(["second-editor", "first-editor", "sidebar"])
+		})
+
+		it("rethrows one rejected provider cleanup unchanged after attempting the rest", async () => {
+			// One rejected dispose must still reach the runner as itself: the cells above dispose every
+			// provider they built, and a cleanup that wrapped or swallowed the rejection would hide the
+			// failure the cell used to fail with. The sidebar is built first, so the reverse walk
+			// attempts the editor first and the sidebar second - the case the reviewer describes.
+			const attempted: string[] = []
+			const cleanupEditorDown = new Error("cleanup-editor-down")
+			const sidebar = {
+				view: "sidebar",
+				dispose: async () => {
+					attempted.push("sidebar")
+				},
+			}
+			const editor = {
+				view: "editor",
+				dispose: async () => {
+					attempted.push("editor")
+					throw cleanupEditorDown
+				},
+			}
+			let reported: unknown
+			try {
+				await disposeBuiltProvidersAndReportCleanupErrors([sidebar, editor])
+			} catch (cleanupReport: unknown) {
+				reported = cleanupReport
+			}
+			expect(reported).toBe(cleanupEditorDown)
+			expect(attempted).toEqual(["editor", "sidebar"])
+		})
+
+		it("reports no cleanup error when every built provider disposes in the reverse creation order", async () => {
+			// The shape the cells above rely on today: nothing rejects, so the cleanup reports nothing
+			// and the runner sees only the cell own assertion. The attempt order is pinned because the
+			// reviewers ask for the reverse order to stay.
+			const attempted: string[] = []
+			const makeView = (view: string) => ({
+				view,
+				dispose: async () => {
+					attempted.push(view)
+				},
+			})
+			let reported: unknown
+			try {
+				await disposeBuiltProvidersAndReportCleanupErrors([
+					makeView("sidebar"),
+					makeView("first-editor"),
+					makeView("second-editor"),
+				])
+			} catch (cleanupReport: unknown) {
+				reported = cleanupReport
+			}
+			expect(reported).toBeUndefined()
+			expect(attempted).toEqual(["second-editor", "first-editor", "sidebar"])
 		})
 
 		it("replays a rolled-back sibling live pin only where its stored pin came back too", async () => {
