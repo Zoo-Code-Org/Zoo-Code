@@ -1094,8 +1094,6 @@ describe("Task idle condensing — restoring last-action-was-a-condense on reope
 	// and the task-loop handoff are stubbed; hydration stays real.
 	function buildResumeTask(savedApiConversationHistory: ApiMessage[]) {
 		const { task } = buildTask()
-		// Object.create skips constructor field initialisers; message hydration needs this Set.
-		task["cloudSyncedMessageTimestamps"] = new Set<number>()
 
 		task["getSavedClineMessages"] = vi.fn(async () => [])
 		task["getSavedApiConversationHistory"] = vi.fn(async () => savedApiConversationHistory)
@@ -1109,7 +1107,7 @@ describe("Task idle condensing — restoring last-action-was-a-condense on reope
 			return { response: "yesButtonClicked" as const }
 		})
 		task["overwriteApiConversationHistory"] = vi.fn(async (_history: ApiMessage[]) => {})
-		const initiateTaskLoop = vi.fn(async (_content: unknown[]) => {})
+		const initiateTaskLoop = vi.fn(async (..._content: unknown[]) => {})
 		task["initiateTaskLoop"] = initiateTaskLoop
 
 		return { task, initiateTaskLoop, flagAtAsk: () => lastActionWasCondenseAtAsk }

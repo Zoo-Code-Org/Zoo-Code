@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "확장 프로그램의 모든 상태와 보안 저장소를 재설정하시겠습니까? 이 작업은 취소할 수 없습니다.",
-		"delete_config_profile": "이 구성 프로필을 삭제하시겠습니까?"
+		"delete_config_profile": "이 구성 프로필을 삭제하시겠습니까?",
+		"requesty_deep_link": "외부 링크에서 Requesty 자격 증명을 활성화하시겠습니까?",
+		"requesty_deep_link_detail": "활성 공급자가 대체됩니다. 이후 요청에서 대화 및 작업 영역 콘텐츠가 다음으로 전송될 수 있습니다:\n{{url}}\n\n이 자격 증명을 직접 요청했고 이 대상을 신뢰하는 경우에만 계속하십시오."
 	},
 	"errors": {
 		"invalid_data_uri": "잘못된 데이터 URI 형식",
@@ -50,6 +52,8 @@
 		"mistake_limit_guidance": "이는 모델의 사고 과정 실패나 도구를 제대로 사용하지 못하는 것을 나타낼 수 있으며, 사용자 가이드를 통해 완화할 수 있습니다 (예: \"작업을 더 작은 단계로 나누어 시도해보세요\").",
 		"violated_organization_allowlist": "작업 실행 실패: 현재 프로필이 조직 설정과 호환되지 않습니다",
 		"condense_failed": "컨텍스트 압축에 실패했습니다",
+		"condense_failed_with_reason": "컨텍스트 압축에 실패했습니다: {{reason}}",
+		"condense_task_unavailable": "선택한 작업을 더 이상 사용할 수 없습니다",
 		"condense_not_enough_messages": "컨텍스트를 압축할 메시지가 충분하지 않습니다",
 		"condensed_recently": "컨텍스트가 최근 압축되었습니다; 이 시도를 건너뜁니다",
 		"condense_handler_invalid": "컨텍스트 압축을 위한 API 핸들러가 유효하지 않습니다",
@@ -125,7 +129,6 @@
 		"auto_import_failed": "ZooCode 설정 자동 가져오기 실패: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "{{domain}}에서 가져올 Roo Code 작업 기록을 찾을 수 없습니다.",
-			"alreadyImported_one": "{{count}}개의 Roo Code 작업 기록이 이미 Zoo Code로 가져와졌습니다.",
 			"alreadyImported_other": "{{count}}개의 Roo Code 작업 기록이 이미 Zoo Code로 가져와졌습니다."
 		}
 	},
@@ -143,12 +146,12 @@
 			"signInUnavailable": "Roo Code Cloud 로그인은 현재 사용할 수 없습니다. 계속하려면 다른 제공업체를 구성하세요."
 		},
 		"rooHistoryImport": {
-			"success_one": "Roo Code 작업 기록 {{count}}개를 Zoo Code로 가져왔습니다.",
 			"success_other": "Roo Code 작업 기록 {{count}}개를 Zoo Code로 가져왔습니다."
 		}
 	},
 	"answers": {
-		"yes": "예"
+		"yes": "예",
+		"activate_requesty": "Requesty 활성화"
 	},
 	"buttons": {
 		"learn_more": "더 알아보기"

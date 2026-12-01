@@ -5,7 +5,7 @@ name: Weekly release kickoff
 # branch, and approve the marketplace-production deployment, then @mentions
 # zoomote as the visible cue of who cuts the release. Webhook-posted mentions
 # do not trigger Roomote (confirmed by test), so the release prep (release PR
-# per .roo/commands/release.md, posted in the release channel) runs from the
+# per contrib/roo/roo/commands/release.md, posted in the release channel) runs from the
 # separate Roomote automation at the same time.
 #
 # Requires two repo secrets:
@@ -23,9 +23,13 @@ name: Weekly release kickoff
 
 on:
     schedule:
-        # Friday at 12:00pm EST (17:00 UTC).
-        # This fixed UTC cron fires at 1:00pm ET while the US is on EDT.
-        - cron: "0 17 * * 5"
+        # Friday at 12:23pm EST (17:23 UTC).
+        # This fixed UTC cron fires at 1:23pm ET while the US is on EDT.
+        # Off the top of the hour on purpose: GitHub documents scheduled-run
+        # delays under high load as worst at the start of each hour. The
+        # previous 17:00 cron ran 4-8 hours late for five straight weeks and
+        # did not run at all once (issue #2767).
+        - cron: "23 17 * * 5"
     workflow_dispatch:
 
 permissions: {}
@@ -67,7 +71,7 @@ jobs:
                   3. Approve the deployment when the \`marketplace-production\` environment requests it.
                   4. After publishing succeeds, add the release PR to the merge queue.
 
-                  ${ZOOMOTE_MENTION} prepare this week's Zoo Code release per \`.roo/commands/release.md\` and post the release PR in this channel.
+                  ${ZOOMOTE_MENTION} prepare this week's Zoo Code release per \`contrib/roo/roo/commands/release.md\` and post the release PR in this channel.
 
                   Avoid merging or rebasing the release branch before publishing, so the approved tag keeps the intended commit SHA.
 
