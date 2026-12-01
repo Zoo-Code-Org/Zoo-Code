@@ -273,6 +273,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterModelId: "openai/gpt-4",
 			}),
+			// The profile write path runs inside the stored namespace exclusion. This double is
+			// one manager for one view, so there is nothing to exclude against: run the callback
+			// inline, the way the other provider doubles do.
+			runExclusiveAcrossInstances: (cb: () => Promise<unknown>) => cb(),
 		}
 
 		// Get the buildApiHandler mock

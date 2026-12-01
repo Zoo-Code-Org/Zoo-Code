@@ -3235,7 +3235,19 @@ export class ClineProvider
 	): Promise<string | undefined> {
 		try {
 			return await this.enqueueProviderProfileMutation(
-				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal),
+				(signal) =>
+					// The snapshot, the record write and the compensation that undo them are one critical
+					// section of the stored profile namespace. Every view of this window builds its own
+					// `ProviderSettingsManager` over the same stored profiles, so without this exclusion two
+					// views can both snapshot a new name as absent before either writes: the later write then
+					// overwrites the record the earlier save created, and the compensation of the failed
+					// writer - reading a snapshot that says the record was absent while the successful writer
+					// already marked its create - leaves the rejected settings stored instead of the record
+					// that succeeded. The mutation queue stays per-view, so mode switching, activation and
+					// deletion in another view keep their own queue and their own timeout budget.
+					this.providerSettingsManager.runExclusiveAcrossInstances(() =>
+						this.persistProviderProfile(name, providerSettings, activate, signal),
+					),
 				{ runToCompletion: true },
 			)
 		} catch (error) {
