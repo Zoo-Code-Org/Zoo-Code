@@ -133,6 +133,13 @@ describe("Bm25Ranker", () => {
 		},
 	)
 
+	it.each([
+		["mcp--my__server--search", tool("my", "server__search", ""), tool("my__server", "search", "")],
+		["mcp--slack--search", tool("other", "mcp__slack__search", ""), tool("slack", "search", "")],
+	])("ranks the literal match of %j above a separator match", (query, separatorMatch, literalMatch) => {
+		expect(new Bm25Ranker().rank(query, [separatorMatch, literalMatch], 2)).toEqual([literalMatch, separatorMatch])
+	})
+
 	it("does not rank a tool first when the query only shares part of its name", () => {
 		const items = [tool("jira", "get_ticket", "Get a ticket"), tool("jira", "get_ticket_history", "History")]
 

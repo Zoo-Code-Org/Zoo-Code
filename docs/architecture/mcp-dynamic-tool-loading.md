@@ -76,11 +76,13 @@ order. BM25 length normalization can still put a short description first. A quer
 word that contains `_` or `-` and equals a tool name gives priority to each tool
 with that name. If two servers have that name, BM25 orders the two tools. A
 qualified name such as `mcp--server--tool` or `mcp__server__tool` gives priority
-only to the tool of that server. The match treats `-` and `_` as equal, so
-`mcp__my__server__search` names `search` on the server `my__server`. It also
-names `server__search` on the server `my`, if that tool exists. BM25 then orders
-the two tools. A prose word such as `search` gets no priority, even when a tool
-has that name.
+to the tool of that server. A literal match ranks first. A match that treats `-`
+and `_` as equal ranks next. Thus `mcp--my__server--search` puts `search` on the
+server `my__server` above `server__search` on the server `my`. The query
+`mcp__my__server__search` matches neither name literally, so BM25 orders the two
+tools. The query `mcp--slack--search` also gives the lower priority to a tool
+named `mcp__slack__search` on another server. A prose word such as `search` gets
+no priority, even when a tool has that name.
 
 A load ignores the search window and the 60-tool cap. Before #578, every scoped
 tool was attached, so a load cannot attach more than the old behavior did. A load

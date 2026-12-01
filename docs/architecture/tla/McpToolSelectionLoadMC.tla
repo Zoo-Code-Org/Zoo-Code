@@ -11,5 +11,9 @@
 \*   for server my__server (thread 4747824497). The spec treats the ranker as an oracle.
 \* Expect: null result. All 14 verdicts stay. A Bm25Ranker test for that server fails on the old code.
 \* Result: as expected. 14 of 14 verdicts stay. The old ranker fails the mcp__my__server__search test.
+\* Review PR 2777 round 5: 0 covered, 0 added, 2 gaps. Gap: a normalized name ties with the literal name
+\*   (threads 4748045977, 4748045973). The spec treats the ranker as an oracle.
+\* Expect: null result. All 14 verdicts stay. A Bm25Ranker test for each tie fails on the old code.
+\* Result: as expected. 14 of 14 verdicts stay. The old ranker fails both literal-match tests.
 EXTENDS McpToolSelectionLifecycleMC
 ====
