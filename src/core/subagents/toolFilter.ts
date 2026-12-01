@@ -16,6 +16,13 @@ export const SUBAGENT_READONLY_TOOLS = new Set([
 	"attempt_completion",
 ])
 
+/**
+ * The only tool that lets a headless run report a finished result. Without it
+ * the run can never become `completed`, so it stays available even when the
+ * definition's own lists omit it.
+ */
+export const SUBAGENT_COMPLETION_TOOL = "attempt_completion"
+
 function toolName(tool: OpenAI.Chat.ChatCompletionTool): string | undefined {
 	return "function" in tool ? tool.function?.name : undefined
 }
@@ -24,13 +31,17 @@ function toolName(tool: OpenAI.Chat.ChatCompletionTool): string | undefined {
  * Whether the subagent definition allows this tool name.
  *
  * The order is deliberate: the flat-hierarchy ban wins over everything, then
- * the definition's own deny list, then its allow list, and finally the
- * read-only class restriction. A definition can therefore never re-enable a
- * forbidden tool.
+ * the completion tool stays available, then the definition's own deny list,
+ * its allow list, and finally the read-only class restriction. A definition can
+ * therefore never re-enable a forbidden tool or remove the only way to finish.
  */
 export function isToolAllowedForSubagent(name: string, definition: SubagentDefinition): boolean {
 	if (isForbiddenSubagentTool(name)) {
 		return false
+	}
+
+	if (name === SUBAGENT_COMPLETION_TOOL) {
+		return true
 	}
 
 	if ((definition.disallowedTools ?? []).includes(name)) {

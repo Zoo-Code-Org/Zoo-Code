@@ -182,4 +182,13 @@ describe("SubagentRegistry", () => {
 		expect(builtins.get("reviewer")?.readonly).toBe(true)
 		expect(builtins.get("general")?.readonly).toBe(false)
 	})
+
+	it("leaves the turn limit of every built-in to the saved default", () => {
+		// A fixed limit on a builtin would hide the user's setting from that agent.
+		expect(getBuiltinSubagents().map((definition) => definition.maxTurns)).toEqual([
+			undefined,
+			undefined,
+			undefined,
+		])
+	})
 })

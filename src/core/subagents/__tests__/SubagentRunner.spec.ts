@@ -224,6 +224,39 @@ describe("SubagentRunner", () => {
 		expect(outcome.worktree).toEqual({ path: "/worktrees/run-1", kept: false, filesChanged: 0 })
 	})
 
+	it("fails a writable run when its worktree cannot be created", async () => {
+		createWorktreeMock.mockResolvedValueOnce(undefined as never)
+		lastTask = undefined as unknown as MockTaskInstance
+		const writable = { ...definition, readonly: false }
+		const runner = new SubagentRunner(
+			makeOptions({
+				definition: writable,
+				request: { agent: "general", description: "run-1", prompt: "x", isolation: "worktree" },
+			}),
+		)
+
+		const outcome = await runner.run()
+
+		// No fallback to the shared workspace: the manager holds no write lock
+		// for a run that asked for a worktree.
+		expect(outcome.status).toBe("failed")
+		expect(outcome.error).toContain("worktree could not be created")
+		expect(lastTask).toBeUndefined()
+	})
+
+	it("keeps a read-only run on the parent workspace when its worktree fails", async () => {
+		createWorktreeMock.mockResolvedValueOnce(undefined as never)
+		const runner = new SubagentRunner(
+			makeOptions({ request: { agent: "explore", description: "run-1", prompt: "x", isolation: "worktree" } }),
+		)
+		const outcome = await runner.run()
+
+		// A read-only run writes nothing, so the shared workspace is safe and the
+		// run continues instead of failing on the missing worktree.
+		expect(lastTask.workspacePath).toBe("/workspace")
+		expect(outcome.error ?? "").not.toContain("worktree")
+	})
+
 	it("tracks read and write tool activity through the progress callback", async () => {
 		const onProgress = vi.fn()
 		const runner = new SubagentRunner(makeOptions({ onProgress }))

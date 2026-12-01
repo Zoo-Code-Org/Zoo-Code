@@ -42,13 +42,27 @@ describe("filterToolsForSubagent", () => {
 			}),
 		)
 
-		expect(names).toEqual(["read_file"])
+		expect(names).toEqual(["read_file", "attempt_completion"])
 	})
 
 	it("keeps the definition allow list", () => {
 		expect(
 			toolNames(filterToolsForSubagent(ALL_TOOLS, { ...baseDefinition, tools: ["read_file", "list_files"] })),
-		).toEqual(["read_file", "list_files"])
+		).toEqual(["read_file", "list_files", "attempt_completion"])
+	})
+
+	it("keeps attempt_completion when the allow list omits it", () => {
+		// A run that cannot call attempt_completion can never report a finished
+		// result, so the completion tool survives a narrow allow list.
+		expect(
+			toolNames(
+				filterToolsForSubagent(ALL_TOOLS, {
+					...baseDefinition,
+					tools: ["read_file"],
+					disallowedTools: ["attempt_completion"],
+				}),
+			),
+		).toEqual(["read_file", "attempt_completion"])
 	})
 
 	it("applies the deny list before the allow list", () => {
@@ -60,7 +74,7 @@ describe("filterToolsForSubagent", () => {
 			}),
 		)
 
-		expect(names).toEqual(["read_file"])
+		expect(names).toEqual(["read_file", "attempt_completion"])
 	})
 
 	it("limits a read-only agent to read-class tools and attempt_completion", () => {
@@ -78,7 +92,7 @@ describe("filterToolsForSubagent", () => {
 			}),
 		)
 
-		expect(names).toEqual(["read_file"])
+		expect(names).toEqual(["read_file", "attempt_completion"])
 	})
 
 	it("keeps a tool entry that has no callable name", () => {

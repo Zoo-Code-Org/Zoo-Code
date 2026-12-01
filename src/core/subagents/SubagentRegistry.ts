@@ -280,7 +280,9 @@ export class SubagentRegistry {
 /**
  * Built-in agents. These are intentionally narrow: `explore` and `reviewer`
  * are read-only and cheap to run in parallel; `general` can edit and is
- * serialized against other writers by the manager.
+ * serialized against other writers by the manager. None sets `maxTurns`, so a
+ * built-in run uses the user's saved default turn limit like a custom
+ * definition without its own limit.
  */
 export function getBuiltinSubagents(): SubagentDefinition[] {
 	return [
@@ -306,7 +308,6 @@ export function getBuiltinSubagents(): SubagentDefinition[] {
 				"attempt_completion",
 				"update_todo_list",
 			],
-			maxTurns: 15,
 			isolation: "none",
 			color: "blue",
 			source: "builtin",
@@ -332,7 +333,6 @@ export function getBuiltinSubagents(): SubagentDefinition[] {
 				"attempt_completion",
 				"update_todo_list",
 			],
-			maxTurns: 15,
 			isolation: "none",
 			color: "purple",
 			source: "builtin",
@@ -350,7 +350,6 @@ export function getBuiltinSubagents(): SubagentDefinition[] {
 				"- Finish with attempt_completion. The result must summarize what changed, which files were modified, what you verified, and anything that remains.",
 			].join("\n"),
 			readonly: false,
-			maxTurns: 20,
 			isolation: "none",
 			color: "green",
 			source: "builtin",

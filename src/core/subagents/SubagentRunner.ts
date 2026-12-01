@@ -129,6 +129,13 @@ export class SubagentRunner {
 					worktreePath: candidate,
 					log,
 				})
+
+				// A writable run must not fall back to the shared workspace: the
+				// manager holds no write lock for a run that asked for a worktree.
+				// Stop instead of writing there without serialization.
+				if (!worktreePath && definition.readonly !== true) {
+					throw new Error("Worktree isolation was requested, but the worktree could not be created.")
+				}
 			}
 
 			const context: SubagentTaskContext = {
