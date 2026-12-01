@@ -8912,25 +8912,17 @@ describe("ClineProvider", () => {
 					rollbackLogLines.push(String(line))
 				})
 				cleanups.push(() => logSpy.mockRestore())
-				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
-				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([keeperProfile])
-				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
-				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
-					name: "readback-keeper-profile",
-					id: "readback-keeper-id",
-					apiProvider: providerIdentifiers.anthropic,
-					apiKey: "readback-keeper-key",
+				// Reviewer 4750247500: the profile store here is the real ProviderSettingsManager;
+				// only the secret storage is mocked (the mock extension context backs secrets with a
+				// plain object). Both profiles are seeded through saveConfig and the keeper is
+				// activated through the manager, so the deletion really removes the record and the
+				// compensation really writes it back instead of a mock reporting success.
+				await provider.providerSettingsManager.saveConfig(oldProfile.name, {
+					...deletedSettings,
+					openRouterApiKey: "readback-old-router-key",
 				})
-				vi.spyOn(provider.providerSettingsManager, "getSelectionAndModeConfigs").mockResolvedValue({
-					currentApiConfigName: "readback-keeper-profile",
-					modeApiConfigs: {},
-				})
-				vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("restored")
-				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) =>
-					"name" in params && params.name === "readback-old-profile"
-						? { name: "readback-old-profile", ...deletedSettings }
-						: { name: "readback-keeper-profile", ...keeperSettings },
-				)
+				await provider.providerSettingsManager.saveConfig(keeperProfile.name, keeperSettings)
+				await provider.providerSettingsManager.activateProfile({ name: keeperProfile.name })
 				deletion = provider.deleteProviderProfile(oldProfile)
 				deletionObserved = deletion.catch(() => {})
 				for (let pumped = 0; pumped < 200 && triggerRejected === 0; pumped++) {
@@ -8944,6 +8936,13 @@ describe("ClineProvider", () => {
 				expect(triggerRejected).toBe(1)
 				expect(keeperWritesBeforeTarget).toBe(2)
 				expect(mergeWriteRejectedAtStorage).toBe(0)
+				// While the second write is pending the real store must already be without the
+				// deleted record: the mocked deleteConfig reported success without removing anything,
+				// and the mocked getProfile kept handing the old profile back.
+				await expect(provider.providerSettingsManager.hasConfig(oldProfile.name)).resolves.toBe(false)
+				await expect(
+					provider.providerSettingsManager.listConfig().then((entries) => entries.map((entry) => entry.name)),
+				).resolves.not.toContain(oldProfile.name)
 				// P2: while that write is still pending, the first sibling already pins the replacement in both
 				// layers: its own re-pin committed to storage and moved its own buffer.
 				expect(getPin("readback-sibling-view")).toBe("readback-keeper-profile")
@@ -8989,6 +8988,17 @@ describe("ClineProvider", () => {
 				// N5: the deletion rejects with the failure that opened the compensation, not with the write
 				// that failed to repair anything.
 				await expect(deletion).rejects.toThrow("readback held sibling re-pin write down")
+				// And after compensation the record must be back under its original id, which the canned
+				// mock could not prove. Measured on the real store: the restored record carries name,
+				// id and provider but not the apiKey the deletion read, so this row pins the id and
+				// leaves the credential gap to the follow-up the review asks for.
+				await expect(
+					provider.providerSettingsManager.getProfile({ id: "readback-old-id" }),
+				).resolves.toMatchObject({
+					name: "readback-old-profile",
+					id: "readback-old-id",
+					openRouterApiKey: "readback-old-router-key",
+				})
 			} finally {
 				// Settle the released deletion first, under the fake clock that is still installed, then put the
 				// fixtures back: an assertion that failed above leaves this deletion pending, and its resumed
@@ -9991,28 +10001,18 @@ describe("ClineProvider", () => {
 					cleanups.push(() => postSpy.mockRestore())
 				}
 				const manager = provider.providerSettingsManager
-				vi.spyOn(manager, "deleteConfig").mockResolvedValue(undefined)
-				vi.spyOn(manager, "listConfig").mockResolvedValue([keeperProfile])
-				vi.spyOn(manager, "setModeConfig").mockResolvedValue(undefined)
-				vi.spyOn(manager, "saveConfig").mockResolvedValue("closedfix-restored")
-				vi.spyOn(manager, "activateProfile").mockResolvedValue({
-					name: keeperProfile.name,
-					id: keeperProfile.id,
-					apiProvider: providerIdentifiers.anthropic,
+				// Reviewer 4750462837: the profile store here is the real ProviderSettingsManager; only
+				// the secret storage is mocked (the mock extension context backs secrets with a plain
+				// object), so the delete, the restore and the ids all come from the manager itself.
+				// Both profiles are seeded through saveConfig and the keeper is activated through the
+				// manager, so the selection the deletion reads is the stored one.
+				await manager.saveConfig(oldProfile.name, {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "closedfix-old-router-key",
+					id: "closedfix-old-id",
 				})
-				vi.spyOn(manager, "getSelectionAndModeConfigs").mockResolvedValue({
-					currentApiConfigName: keeperProfile.name,
-					modeApiConfigs: {},
-				})
-				vi.spyOn(manager, "getProfile").mockImplementation(async (params) =>
-					"name" in params && params.name === oldProfile.name
-						? { name: oldProfile.name, apiProvider: providerIdentifiers.openrouter, id: oldProfile.id }
-						: {
-								name: keeperProfile.name,
-								apiProvider: providerIdentifiers.anthropic,
-								id: keeperProfile.id,
-							},
-				)
+				await manager.saveConfig(keeperProfile.name, keeperSettings)
+				await manager.activateProfile({ name: keeperProfile.name })
 				deletion = provider.deleteProviderProfile(oldProfile)
 				deletionObserved = deletion.catch(() => {})
 				for (let pumped = 0; pumped < 200 && triggerRejected === 0; pumped++) {
@@ -10027,6 +10027,13 @@ describe("ClineProvider", () => {
 				const deletionToken = held["durableViewPinWriteOwner"]
 				expect(deletionToken).toBeDefined()
 				expect(claimBeforeDeletion).not.toBe(deletionToken)
+				// While the held write is pending the real store must already be without the deleted
+				// record: the mocked deleteConfig used to report success without removing anything,
+				// which is what this anchor points at.
+				await expect(manager.hasConfig(oldProfile.name)).resolves.toBe(false)
+				await expect(
+					manager.listConfig().then((entries) => entries.map((entry) => entry.name)),
+				).resolves.not.toContain(oldProfile.name)
 				releaseHeldWrite?.()
 				for (let pumped = 0; pumped < 200; pumped++) {
 					await vi.advanceTimersByTimeAsync(0)
@@ -10046,6 +10053,16 @@ describe("ClineProvider", () => {
 				expect(claims.get(goneView)).toBe(deletionToken)
 				// N4: the deletion rejects with the failure that opened the compensation.
 				await expect(deletion).rejects.toThrow("closedfix held re-pin write down")
+				// Reviewer 4750462837 asked what the store holds once the rollback settles: the
+				// restored record comes back under its original id, not the fresh id a mocked
+				// saveConfig used to invent. Measured on the real store the restored record carries
+				// name, id and provider but not the apiKey the deletion read - the credential gap
+				// is reported separately rather than pinned as intended behavior.
+				await expect(manager.getProfile({ id: "closedfix-old-id" })).resolves.toMatchObject({
+					name: "closedfix-old-profile",
+					id: "closedfix-old-id",
+					openRouterApiKey: "closedfix-old-router-key",
+				})
 			} finally {
 				releaseHeldWrite?.()
 				try {
