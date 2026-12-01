@@ -239,6 +239,22 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 -original file content
 +modified file content
 *** End Patch`
+	// One patch, one file, two reads: the first update publishes in place, the second
+	// updates the same path again and moves it. apply_patch reads the file per update
+	// entry, so this patch is the shape behind the finding at ApplyPatchTool.ts:701 -
+	// the same path read twice in one execute, and the row below changes the file
+	// between those reads.
+	const updateThenMovePatch = `*** Begin Patch
+*** Update File: src/old.ts
+@@
+-original file content
++modified file content
+*** Update File: src/old.ts
+*** Move to: src/new.ts
+@@
+-original file content
++modified file content
+*** End Patch`
 	// The destination spelled through a link of the same directory, naming its own file: the other
 	// direction of the pair the same-file rows pin below.
 	const moveThroughAliasPatch = `*** Begin Patch
@@ -1380,6 +1396,74 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// argument, not that it rewrites the registry - a later reader of the source finds the
 		// model's own earned state, exactly as before this cell.
 		expect(reg.get(sourceKey)?.complete).toBe(true)
+	})
+
+	it("move: drops the verified token when a later read of the same file fails verification", async () => {
+		// Finding 4746890721 (ApplyPatchTool.ts:701): the token map the move consults is
+		// filled by any earlier verified read during this execute, and a read whose stat pair
+		// cannot agree recorded no observation - but it also withdrew nothing. The first hunk
+		// read of the patch below verifies and stores its version; the file then changes; the
+		// second read of the same path fails its verification. The stored token named the
+		// very version the model's full-read entry claims, so an uncleared token let the move
+		// hand the guard a complete claim for content this call read from a version the model
+		// never saw. The publish still runs - what the create guard makes of the destination
+		// is its own business - and what this layer owes is the honest argument.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const reg = mockTask.observationRegistry
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		// Read one answers with the identity every committed row uses, so its pair agrees and
+		// verifies. Read two pre-reads a changed version and post-reads a newer one still, so
+		// its pair cannot name a version at all. Later stats - the move's same-file identity
+		// pair - keep answering with the committed per-path identities, like every other row.
+		let sourceStats = 0
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === sourceKey) {
+				sourceStats += 1
+				if (sourceStats === 3) {
+					return Promise.resolve({
+						dev: 7n,
+						ino: 4242n,
+						size: 1234n,
+						mtimeNs: 1_700_000_000_222_000_000n,
+						ctimeNs: 1_700_000_000_333_000_000n,
+					})
+				}
+				if (sourceStats === 4) {
+					return Promise.resolve({
+						dev: 7n,
+						ino: 4242n,
+						size: 1235n,
+						mtimeNs: 1_700_000_000_444_000_000n,
+						ctimeNs: 1_700_000_000_555_000_000n,
+					})
+				}
+			}
+			return Promise.resolve(_identityOf(String(target)))
+		})
+
+		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-token-cleared-by-failed-verification",
+		})
+
+		// Both publishes ran: the in-place update first, then the move onto the destination.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
+		// The seventh argument is the completeness authorization the move hands the guard.
+		// With the token still standing the entry version equals it and the argument is
+		// true - the grant this finding refuses. A failed read must withdraw it, so the
+		// honest claim here is false.
+		expect(mockSaveDirectly.mock.calls[1]?.[6]).toBe(false)
+		// The move completed, and the model's earned entry is untouched: what the failed
+		// read withdraws is this execute's map entry, not the read the model actually made.
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
+		expect(reg.get(sourceKey)?.complete).toBe(true)
+		expect(mockHandleError).not.toHaveBeenCalled()
 	})
 
 	// Row 4507855182 (measured): the destination commits and the source unlink below never runs,

@@ -202,7 +202,20 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						if (storedObservation) {
 							toolObservations.set(absolutePath, storedObservation)
 						}
+					} else {
+						// The pair disagreed: the file moved under this read, so no version this read
+						// ran on was ever proven stable. Whatever an earlier verified read stored
+						// for this path is now authority for bytes that may no longer be on disk:
+						// withdraw it, so a later branch of this call cannot treat it as proof of
+						// what the model read in full.
+						verifiedReadTokens.delete(absolutePath)
 					}
+				} else {
+					// One of the two stats the pair needs could not answer: verification did not
+					// happen at all, and a token an earlier verified read stored says nothing
+					// about the version this call found. Withdraw it for the same reason the
+					// disagreed pair above does.
+					verifiedReadTokens.delete(absolutePath)
 				}
 				return content
 			}
