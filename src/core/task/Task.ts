@@ -493,21 +493,56 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	/**
 	 * Mint this ask's target token and arm the response slot. Every ask
-	 * arms at the publication boundary of its ask row (see the beforeEmit
-	 * hook in addToClineMessages), so a `created` Message listener that
-	 * answers the ask finds its token armed and its response resolves it
-	 * (issue 998 review). A response that lands before the arm still tags
-	 * the previous arm's value (or none) and stays an orphan. The caller
-	 * guards the call with the ask's currency (`lastMessageTs === askTs`) so
-	 * an out-of-date publication can never take the arm slot, and passes its
-	 * row ts so a stamped row is matched by ownership, not recency (issue
-	 * 998 review r3).
+	 * arms in the same tick that writes its row — inside the beforeEmit
+	 * hook at the top of addToClineMessages, or inline in the
+	 * partial-completion branch before its save — so no await can deliver a
+	 * response before the arm is installed (issue 998 review, human round
+	 * 1). The caller guards the call with the ask's currency
+	 * (`lastMessageTs === askTs`, see armAskTargetIfCurrent) so a late
+	 * hook call from a superseded publication can never take the arm slot,
+	 * and passes its row ts so a stamped row is matched by ownership, not
+	 * recency (issue 998 review r3).
 	 */
 	private armAskTarget(ownerTs: number): number {
 		const askTarget = this.nextAskTarget()
 		this.awaitingAskTarget = askTarget
 		this.awaitingAskTargetRowTs = ownerTs
 		return askTarget
+	}
+	/**
+	 * Arm only while the ask still owns the last row. The two publication
+	 * branches pass this guard through their beforeEmit hook, which a test
+	 * double may call late — after a newer ask has taken the slot.
+	 */
+	private armAskTargetIfCurrent(ownerTs: number): number | undefined {
+		if (this.lastMessageTs !== ownerTs) {
+			return undefined
+		}
+		return this.armAskTarget(ownerTs)
+	}
+	/** Clear the response slot: no response is pending and none is tagged. */
+	private clearResponseSlot(): void {
+		this.askResponse = undefined
+		this.askResponseText = undefined
+		this.askResponseImages = undefined
+		this.askResponseSegments = undefined
+		this.askResponseTarget = undefined
+		this.askResponseTargetRowTs = undefined
+	}
+	/**
+	 * An orphan text reply is user input aimed at an ask that is gone; the
+	 * queue preserves it for the next turn instead of dropping it (#998
+	 * review, human round 1). Button orphans are dropped: a stale approval
+	 * must never act on a newer ask.
+	 */
+	private requeueOrphanText(): void {
+		if (this.askResponse === "messageResponse" && (this.askResponseText ?? "").length > 0) {
+			this.messageQueueService?.addMessage(
+				this.askResponseText!,
+				this.askResponseImages,
+				this.askResponseSegments,
+			)
+		}
 	}
 	/**
 	 * Structured detail of the automatic denial that resolved the current ask,
@@ -1758,6 +1793,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Partial *asks* still flush, via the clause below — `Task#ask` adds them without
 		// `isAnswered`, so they keep the ordering guarantee that unanswered asks depend on.
 		const requiresImmediateState = message.type === "ask" && message.isAnswered !== true
+		// The arm must precede every await in this method (issue 998 review,
+		// human round 1): a client that answers inside the state-post flush —
+		// the headless `--print` text mode replies on the posted snapshot —
+		// was processed before the arm and tagged as an orphan no ask could
+		// consume, hanging the ask. The row is already in clineMessages, so a
+		// response during the flush below stamps the right row.
+		beforeEmit?.()
 		try {
 			await provider?.postStateToWebviewThrottled()
 		} catch (error) {
@@ -1770,12 +1812,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				console.error("[Task#addToClineMessages] flushPostStateToWebviewThrottled failed:", error)
 			}
 		}
-		// The publication boundary: the ask row is flushed to the webview
-		// above, so a listener may answer as soon as this event runs. The ask
-		// arms its target here (see armAskTarget), not earlier: a response that
-		// lands before this point still finds the previous arm's value (or
-		// none) and stays an orphan no ask may consume.
-		beforeEmit?.()
+		// The row is flushed to the webview above, so a listener may answer as
+		// soon as this event runs; the arm has been in place since the row
+		// write, so its answer carries the right token.
 		this.emit(RooCodeEventName.Message, { action: "created", message })
 		await this.saveClineMessages()
 
@@ -2116,11 +2155,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				if (isUpdatingPreviousPartial) {
 					// This is the complete version of a previously partial
 					// message, so replace the partial with the complete version.
-					this.askResponse = undefined
-					this.askResponseText = undefined
-					this.askResponseImages = undefined
-					this.askResponseTarget = undefined
-					this.askResponseTargetRowTs = undefined
+					this.clearResponseSlot()
 
 					// Bug for the history books:
 					// In the webview we use the ts as the chatrow key for the
@@ -2144,31 +2179,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						lastMessage.autoApprovalDecision = autoApprovalDecision
 					}
 					this.cancelPendingPartialMessageUpdate()
+					// The arm shares the row-write tick (issue 998 review, human
+					// round 1): the save await below must not open a window where
+					// a state post shows the completed row and a click lands
+					// unarmed. No await sits between the write above and this
+					// call, so lastMessageTs cannot move here and the currency
+					// guard has no reachable false side (issue 998 review, human
+					// round 1 thread on the completion branch).
+					askTarget = this.armAskTarget(askTs)
 					await this.saveClineMessages()
 					// Fire-and-forget: see postPartialMessageUpdate for the rationale on the .catch arm.
 					this.updateClineMessage(lastMessage).catch((error) => {
 						console.error("[Task#ask] updateClineMessage failed:", error)
 					})
-					// Publication boundary of the completed partial row (issue
-					// 998 review r3): the save persisted the completed prompt
-					// and the update post is issued, so a response processed
-					// before this line still carries the previous arm (or
-					// none) and stays an orphan — the previous command's
-					// approval can never run this ask. No click can be
-					// processed before the update reaches the webview, which
-					// is necessarily after this synchronous stretch, so the
-					// arm leaves no gap. Currency-guarded like the other
-					// branches.
-					if (this.lastMessageTs === askTs) {
-						askTarget = this.armAskTarget(askTs)
-					}
 				} else {
 					// This is a new and complete message, so add it like normal.
-					this.askResponse = undefined
-					this.askResponseText = undefined
-					this.askResponseImages = undefined
-					this.askResponseTarget = undefined
-					this.askResponseTargetRowTs = undefined
+					this.clearResponseSlot()
 					askTs = Date.now()
 					this.lastMessageTs = askTs
 					await this.addToClineMessages(
@@ -2187,20 +2213,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							// flush. Arming over this stale publication would
 							// steal the newer ask's arm, which this ask's
 							// superseded cleanup would then wipe.
-							if (this.lastMessageTs === askTs) {
-								askTarget = this.armAskTarget(askTs)
-							}
+							askTarget = this.armAskTargetIfCurrent(askTs) ?? 0
 						},
 					)
 				}
 			}
 		} else {
 			// This is a new non-partial message, so add it like normal.
-			this.askResponse = undefined
-			this.askResponseText = undefined
-			this.askResponseImages = undefined
-			this.askResponseTarget = undefined
-			this.askResponseTargetRowTs = undefined
+			this.clearResponseSlot()
 			askTs = Date.now()
 			this.lastMessageTs = askTs
 			await this.addToClineMessages(
@@ -2216,9 +2236,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				() => {
 					// Currency guard (issue 998 review r3): see the sibling
 					// publication branch above.
-					if (this.lastMessageTs === askTs) {
-						askTarget = this.armAskTarget(askTs)
-					}
+					askTarget = this.armAskTargetIfCurrent(askTs) ?? 0
 				},
 			)
 		}
@@ -2506,13 +2524,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 					// A response whose tag is not this ask's token arrived while no
 					// ask was awaiting (an orphan). It answers nobody: drop it here so
-					// the ask keeps waiting for its own response (issue 998).
+					// the ask keeps waiting for its own response (issue 998). A text
+					// reply is user input, so it re-enters the queue for the next
+					// turn instead of being lost (#998 review, human round 1); a
+					// button orphan is dropped, since a stale approval must never
+					// act on a newer ask.
 					if (this.askResponse !== undefined && this.askResponseTarget !== askTarget) {
-						this.askResponse = undefined
-						this.askResponseText = undefined
-						this.askResponseImages = undefined
-						this.askResponseSegments = undefined
-						this.askResponseTarget = undefined
+						this.requeueOrphanText()
+						this.clearResponseSlot()
 						return false
 					}
 
@@ -2608,12 +2627,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				queuedMessageId,
 				autoDenyDetail: this.pendingAutoDenyDetail,
 			}
-			this.askResponse = undefined
-			this.askResponseText = undefined
-			this.askResponseImages = undefined
-			this.askResponseSegments = undefined
-			this.askResponseTarget = undefined
-			this.askResponseTargetRowTs = undefined
+			this.clearResponseSlot()
 			this.awaitingAskTarget = undefined
 			this.awaitingAskTargetRowTs = undefined
 			this.pendingAutoDenyDetail = undefined
@@ -2643,7 +2657,36 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		text?: string,
 		images?: string[],
 		segments?: MentionSegment[],
+		responseTargetTs?: number,
 	) {
+		// An aborted task settles nothing: the ask promise has thrown, so a
+		// stamp, checkpoint, or slot write here would persist state no ask
+		// will ever consume (#998 review, human round 1 — the arm outlives
+		// the abort, so an ungated late Run would save an answered stamp).
+		if (this.abort) {
+			return
+		}
+		// A response that names its row (the webview sends the ts of the ask
+		// row the user answered) must name the ask that waits (#998 review,
+		// human round 1 — the arm tag alone reflects processing time, not the
+		// row the user saw). A mismatched or rowless-but-named response is
+		// stale: it is dropped here, and its text re-enters the queue so the
+		// input is not lost. Callers without a ts (the queue drain, the
+		// auto-approval timeout) keep the arm-time tag as their ownership
+		// proof.
+		if (
+			responseTargetTs !== undefined &&
+			(this.awaitingAskTarget === undefined || this.awaitingAskTargetRowTs !== responseTargetTs)
+		) {
+			this.askResponse = askResponse
+			this.askResponseText = text
+			this.askResponseImages = images
+			this.askResponseSegments = segments
+			this.requeueOrphanText()
+			this.clearResponseSlot()
+			return
+		}
+
 		// Clear any pending auto-approval timeout when user responds
 		this.cancelAutoApprovalTimeout()
 
@@ -2666,8 +2709,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			void this.checkpointSave(false, true)
 		}
 
+		// A response that no ask will consume must settle no row: the stamps
+		// below run only for a response tagged with a live arm, or a stale one
+		// would mark a newer row answered and hide its controls (#998 review,
+		// human round 1 — the older tool and followup stamps had no token
+		// check).
+		const settlesARow = this.askResponseTarget !== undefined
+
 		// Mark the last follow-up question as answered
-		if (askResponse === "messageResponse" || askResponse === "yesButtonClicked") {
+		if (settlesARow && (askResponse === "messageResponse" || askResponse === "yesButtonClicked")) {
 			// Find the last unanswered follow-up message using findLastIndex
 			const lastFollowUpIndex = findLastIndex(
 				this.clineMessages,
@@ -2685,7 +2735,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		// Mark the last tool-approval ask as answered when user approves (or auto-approval)
-		if (askResponse === "yesButtonClicked") {
+		if (settlesARow && askResponse === "yesButtonClicked") {
 			const lastToolAskIndex = findLastIndex(
 				this.clineMessages,
 				(msg) => msg.type === "ask" && msg.ask === "tool" && !msg.isAnswered,

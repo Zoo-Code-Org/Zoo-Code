@@ -762,6 +762,8 @@ export interface WebviewMessage {
 	context?: string
 	dataUri?: string
 	askResponse?: ClineAskResponse
+	/** The ts of the ask row the user answered, so the host can reject a stale response. */
+	askTs?: number
 	apiConfiguration?: ProviderSettings
 	images?: string[]
 	bool?: boolean
