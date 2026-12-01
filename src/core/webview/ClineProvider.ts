@@ -987,6 +987,11 @@ export class ClineProvider
 				wroteEntry = true
 			}
 
+			// Whether the store call was dispatched at all. A throw from the preparation
+			// below leaves this false - that failure is about a corrupt entry in the map,
+			// not about a write the store refused - and the snapshot compensation in the
+			// catch has nothing to undo in that case.
+			let storeAttempted = false
 			try {
 				// The retention prune reads every entry it is about to hand to the store, so a
 				// stored entry the sort cannot read (a null value) throws here rather than
@@ -995,7 +1000,11 @@ export class ClineProvider
 				// such a throw leaves untouched.
 				const kept = this.prunePersistedViewStates(states)
 				const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(kept, viewId))
-				await this.contextProxy.setValue("viewStates", kept)
+				// The attempt exists from the moment the store is called; that is exactly
+				// what the catch below compensates, and nothing else.
+				const attempt = this.contextProxy.setValue("viewStates", kept)
+				storeAttempted = true
+				await attempt
 				// Retention is recorded for the map the store actually took. The catch below
 				// undoes the tombstone claim this call made, so an eviction that never committed
 				// must not join the list either: this instance's rollback then restores only what
@@ -1012,15 +1021,21 @@ export class ClineProvider
 				} else {
 					ClineProvider.clearedViewStateIds.delete(viewStateId)
 				}
-				// A rejected write leaves the in-memory map holding the attempted value, so the
-				// compensation must come from the snapshot taken before this write mutated
-				// anything: re-reading the map here would persist the change whose write failed
-				// (a rejected pin would become durable on the next write).
-				try {
-					await this.contextProxy.setValue("viewStates", durableBeforeWrite)
-				} catch {
-					// The snapshot is what storage held when this write started: the restore is
-					// correct whether or not this compensating write itself landed.
+				// Compensation is for a store rejection only. A preparation throw (the prune
+				// above failing on a corrupt entry) dispatched no write at all, so storage
+				// still holds what it held before this call: re-writing the snapshot there
+				// would post a change nobody made and wait on a write no failure produced.
+				if (storeAttempted) {
+					// A rejected write leaves the in-memory map holding the attempted value, so the
+					// compensation must come from the snapshot taken before this write mutated
+					// anything: re-reading the map here would persist the change whose write failed
+					// (a rejected pin would become durable on the next write).
+					try {
+						await this.contextProxy.setValue("viewStates", durableBeforeWrite)
+					} catch {
+						// The snapshot is what storage held when this write started: the restore is
+						// correct whether or not this compensating write itself landed.
+					}
 				}
 				throw error
 			}
@@ -1223,13 +1238,19 @@ export class ClineProvider
 				movedToNext = true
 			}
 
+			// Whether the store call was dispatched: the catch below compensates a store
+			// rejection, and a throw from the preparation - the prune on a corrupt entry
+			// - needs no compensation because no write ever started.
+			let storeAttempted = false
 			try {
 				// As in the pin write: the prune runs inside the protection, so a stored entry
 				// the sort cannot read leaves the two tombstone claims below restored instead
 				// of half-applied over a store that never changed.
 				const kept = this.prunePersistedViewStates(states)
 				const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(kept, viewId))
-				await this.contextProxy.setValue("viewStates", kept)
+				const attempt = this.contextProxy.setValue("viewStates", kept)
+				storeAttempted = true
+				await attempt
 				// The catch below puts both tombstone claims back, so an eviction this write
 				// only attempted stays out of the list too.
 				this._recordActivationEvictions(evicted, states)
@@ -1249,15 +1270,18 @@ export class ClineProvider
 						ClineProvider.clearedViewStateIds.delete(nextViewStateId)
 					}
 				}
-				// A rejected write leaves the in-memory map holding the attempted value, so the
-				// compensation must come from the snapshot taken before this write mutated
-				// anything: re-reading the map here would persist the change whose write failed
-				// (a re-key would make the stable id durable while the temporary entry is still the stored one).
-				try {
-					await this.contextProxy.setValue("viewStates", durableBeforeWrite)
-				} catch {
-					// The snapshot is what storage held when this write started: the restore is
-					// correct whether or not this compensating write itself landed.
+				if (storeAttempted) {
+					// A rejected write leaves the in-memory map holding the attempted value, so the
+					// compensation must come from the snapshot taken before this write mutated
+					// anything: re-reading the map here would persist the change whose write failed
+					// (a re-key would make the stable id durable while the temporary entry is
+					// still the stored one).
+					try {
+						await this.contextProxy.setValue("viewStates", durableBeforeWrite)
+					} catch {
+						// The snapshot is what storage held when this write started: the restore is
+						// correct whether or not this compensating write itself landed.
+					}
 				}
 				throw error
 			}

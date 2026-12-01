@@ -9014,6 +9014,73 @@ describe("ClineProvider", () => {
 			expect(ClineProvider["clearedViewStateIds"].has("u2-view")).toBe(false)
 			const restored = mockContext.globalState.get("viewStates") as Record<string, unknown>
 			expect(restored).toEqual({ ...seeded, "u2-broken": null })
+			// A prune that throws owes the store no rewrite: it happened before any write was
+			// dispatched, so the only viewStates write this row made is the seed it stored. The
+			// tombstone restore above is the whole repair such a throw needs; compensating an
+			// attempt that never reached the store is a round trip nobody asked for. The call
+			// list is reached through the vitest shape because the mock context erases types.
+			const updateCalls = (mockContext.globalState.update as unknown as { mock: { calls: unknown[][] } })
+				.mock.calls
+				.map((call) => call[0])
+				.filter((key) => key === "viewStates")
+			expect(updateCalls).toEqual(["viewStates"])
+			await provider.dispose()
+		})
+
+		it("writes the pre-write snapshot back when the store applies the change and then rejects", async () => {
+			// Review cid 4753366481 splits the catch in two: a preparation throw owes the store
+			// nothing, a store rejection owes it the snapshot back. This row pins the second
+			// half so the split cannot swallow it. The mock models the Memento's own order -
+			// it applies the update to its map and only then answers with a rejection - so a
+			// failed attempt leaves the attempted value in storage and only the compensation
+			// can take it back out. Nothing else in this group can see that difference,
+			// because the rejections there are answered before the mock is ever reached.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("u5-view")
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				"u5-view": { mode: "code", currentApiConfigName: "u5-profile", updatedAt: 1 },
+				"u5-fill": { mode: "code", updatedAt: 2 },
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			ClineProvider["clearedViewStateIds"].delete("u5-view")
+			// Measured in this suite: vi.spyOn reuses the mock already sitting on the property,
+			// so what the spy does after its own implementation is replaced is not something
+			// this row may rely on. It captures the persisting implementation and drives it by
+			// hand: the first write lands in the map and then rejects, every write after it
+			// persists normally - exactly the order a compensation write needs to succeed in.
+			const originalUpdate = (
+				mockContext.globalState.update as unknown as {
+				getMockImplementation: () => ((key: string, value: unknown) => unknown) | undefined
+				}
+			).getMockImplementation()
+			if (typeof originalUpdate !== "function") {
+				throw new Error("the storage mock no longer carries its persisting implementation")
+			}
+			let storeAnswered = false
+			vi.spyOn(mockContext.globalState, "update").mockImplementation((key: string, value: unknown) => {
+				originalUpdate(key, value)
+				if (storeAnswered) {
+					return Promise.resolve()
+				}
+				storeAnswered = true
+				return Promise.reject(new Error("durable write failed after the value landed"))
+			})
+			await expect(
+				provider["savePersistedViewState"]({ mode: undefined, currentApiConfigName: undefined }),
+			).rejects.toThrow("durable write failed after the value landed")
+			// The value the store applied before failing is gone again: the durable map holds
+			// exactly what it held before the attempt, cleared entry and all.
+			const after = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			expect(after).toEqual(seeded)
+			// And the tombstone the clear branch added is undone by the same catch: the write
+			// it described never became durable.
+			expect(ClineProvider["clearedViewStateIds"].has("u5-view")).toBe(false)
 			await provider.dispose()
 		})
 
@@ -9060,6 +9127,14 @@ describe("ClineProvider", () => {
 			expect(ClineProvider["clearedViewStateIds"].has("u2b-stable")).toBe(true)
 			const restored = mockContext.globalState.get("viewStates") as Record<string, unknown>
 			expect(restored).toEqual({ ...seeded, "u2b-broken": null })
+			// The viewStates writes still standing are this row's own decisions - the seed and
+			// the clear. The re-key's prune threw before dispatching its write, so the store is
+			// owed no compensation rewrite for it either.
+			const updateCalls = (mockContext.globalState.update as unknown as { mock: { calls: unknown[][] } })
+				.mock.calls
+				.map((call) => call[0])
+				.filter((key) => key === "viewStates")
+			expect(updateCalls).toEqual(["viewStates", "viewStates"])
 			await provider.dispose()
 		})
 
