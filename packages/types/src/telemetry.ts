@@ -469,6 +469,18 @@ export function shouldReportApiErrorToTelemetry(errorCode?: number, errorMessage
  * Can be reused by any API provider.
  */
 export class ApiProviderError extends Error {
+	/**
+	 * Set by TelemetryService#captureException on the first eligible capture,
+	 * including one that the dedupe window suppresses. Provider catch blocks
+	 * re-throw the errors they captured. The same instance can reach
+	 * captureException again through an enclosing catch or a retry loop.
+	 * Checking this flag keeps one error
+	 * occurrence at one $exception event instead of inflating the count.
+	 *
+	 * Optional: an instance that was never captured reads as `undefined`.
+	 */
+	public captured?: boolean
+
 	constructor(
 		message: string,
 		public readonly provider: string,
