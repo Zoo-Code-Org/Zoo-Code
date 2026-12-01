@@ -4307,6 +4307,7 @@ export class ClineProvider
 				const unreconciled = await this.restoreSiblingLiveStateAfterRolledBackProfileRePin(
 					rePinLiveChanges,
 					rolledBackViewIds,
+					pinWriteOwner,
 				)
 				if (unreconciled.length > 0) {
 					this.log(
@@ -4340,10 +4341,15 @@ export class ClineProvider
 	 * is the divergence this leg exists to remove. The caller passes the view ids the
 	 * durable leg rewrote, and gets back the ids it left on the replacement so the caller
 	 * can report an incomplete recovery. Nothing is posted here.
+	 * A view that committed a selection of its own after the durable restore is left alone as well:
+	 * its buffer already names the profile its storage now holds, and only the durable write claim
+	 * tells that view from one this deletion still owns, because the selection re-selected the very
+	 * name the re-pin had applied.
 	 */
 	private async restoreSiblingLiveStateAfterRolledBackProfileRePin(
 		liveChanges: readonly SiblingProfileRePinLiveChange[],
 		rolledBackViewIds: ReadonlySet<string>,
+		pinWriteOwner: symbol,
 	): Promise<string[]> {
 		const unreconciled: string[] = []
 		for (const change of liveChanges) {
@@ -4356,6 +4362,16 @@ export class ClineProvider
 				// buffer is the layer that would have to move; moving it alone would break
 				// the agreement the rollback exists to restore. Report it, do not repair it.
 				unreconciled.push(instance.viewStateId)
+				continue
+			}
+			// Both checks above ask what the view pins now and whether its stored pin came
+			// back. Neither can see a view that saved a selection of its own after that
+			// restore: such a view pins the very name this deletion had applied, and its id
+			// is recorded because the durable leg did roll it back. Its own write took the
+			// durable claim with it, and its buffer already agrees with the profile its entry
+			// now holds, so replaying the previous pin here would put the buffer under a name
+			// its own storage no longer carries.
+			if (instance.durableViewPinWriteOwner !== pinWriteOwner) {
 				continue
 			}
 			// Buffer only: the merge leg above already rolled this view's durable entry back, so the
