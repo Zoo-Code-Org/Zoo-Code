@@ -496,7 +496,14 @@ export class DiffViewProvider {
 			// update is deliberately not recorded: a cancellation that lands before
 			// the last write keeps the whole-buffer rollback this file has always
 			// performed, because there is no final preview to undo piecemeal.
-			this.previewAppliedContent = finalText
+			// The host rewrites LF replacement text into the document's own line
+			// endings, so the bytes this write actually put in the buffer are the
+			// file's endings, not the LF ones the streamed text was built with. The
+			// rollback below compares this record against the buffer text: kept in the
+			// other endings it never equals the buffer, and an untouched saved buffer -
+			// the case that has always meant a whole-buffer restore - would take the
+			// region pass with needles it cannot find.
+			this.previewAppliedContent = this.matchLineEndings(finalText, this.originalContent ?? "")
 
 			// Clear all decorations at the end (after applying final edit).
 			this.fadedOverlayController.clear()
@@ -1898,7 +1905,14 @@ export class DiffViewProvider {
 		previewed: string,
 		current: string,
 	): { start: number; end: number; text: string }[] {
-		const changes = diff.diffLines(this.stripAllBOMs(original), previewed)
+		// Region text is built from the original and the recorded preview, and
+		// both may carry LF while the buffer the search runs on was saved with CRLF.
+		// Rewriting the inputs to the buffer's endings keeps the needles and the text
+		// put back in the form the buffer actually holds - a CRLF file's rollback
+		// neither mis-locates its regions nor inserts LF blocks into a CRLF file.
+		const alignedOriginal = this.matchLineEndings(original, current)
+		const alignedPreviewed = this.matchLineEndings(previewed, current)
+		const changes = diff.diffLines(this.stripAllBOMs(alignedOriginal), alignedPreviewed)
 		const regions: { start: number; end: number; text: string }[] = []
 		let lastUnchanged = ""
 		let prevEnd = 0
@@ -1970,6 +1984,12 @@ export class DiffViewProvider {
 			lastUnchanged = ""
 		}
 		return regions
+	}
+
+	/** Return text rewritten to the line endings the sample string uses. */
+	private matchLineEndings(text: string, sample: string): string {
+		const eol = sample.includes("\r\n") ? "\r\n" : "\n"
+		return text.replace(/\r\n/g, "\n").replace(/\n/g, eol)
 	}
 
 	private stripAllBOMs(input: string): string {

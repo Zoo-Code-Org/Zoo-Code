@@ -4085,7 +4085,7 @@ describe("DiffViewProvider", () => {
 			// behavior is defined where the rollback lives, at the lowest layer that can
 			// show the lost edits - the tool-level rows only ever see a mocked provider.
 
-			const revertUndoSetup = (current: string) => {
+			const revertUndoSetup = (current: string, rollbackFixture?: { original: string; previewed: string }) => {
 				// Position double: offset to line/character over the captured buffer text;
 				// cast because the structural double omits the compare methods the real class has.
 				const positionAt = vi.fn((offset: number): vscode.Position => {
@@ -4105,8 +4105,12 @@ describe("DiffViewProvider", () => {
 				diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
 				diffViewProvider["relPath"] = "mock-target-file.ts"
 				diffViewProvider["editType"] = "modify"
-				diffViewProvider["originalContent"] = "alpha\noriginal\nomega\n"
-				diffViewProvider["previewAppliedContent"] = "alpha\npreviewed\nomega\n"
+				diffViewProvider["originalContent"] = rollbackFixture
+					? rollbackFixture.original
+					: "alpha\noriginal\nomega\n"
+				diffViewProvider["previewAppliedContent"] = rollbackFixture
+					? rollbackFixture.previewed
+					: "alpha\npreviewed\nomega\n"
 				diffViewProvider.isEditing = true
 				diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
 				return { document, saveDoc }
@@ -4122,6 +4126,20 @@ describe("DiffViewProvider", () => {
 
 				await diffViewProvider.update("alpha\npreviewed\nomega\n", true)
 				expect(diffViewProvider["previewAppliedContent"]).toBe("alpha\npreviewed\nomega\n")
+			})
+
+			it("records the preview with the line endings the file on disk carries", async () => {
+				diffViewProvider.originalContent = "head\r\nold\r\ntail\r\n"
+
+				await diffViewProvider.update("head\nnew\ntail\n", true)
+
+				// VS Code rewrites LF replacement text into the CRLF lines of a CRLF
+				// document, so the bytes the preview really wrote are the CRLF ones. The
+				// record is compared against the buffer text later: an LF copy of it is
+				// never equal to the buffer, and an untouched save would take the region
+				// rollback with needles the buffer cannot answer - discarding behavior the
+				// whole-buffer path has always provided.
+				expect(diffViewProvider["previewAppliedContent"]).toBe("head\r\nnew\r\ntail\r\n")
 			})
 
 			it("restores only the previewed line when the user saved a new line during the approval prompt", async () => {
@@ -4172,6 +4190,33 @@ describe("DiffViewProvider", () => {
 				expect(text).toBe("original\n")
 				expect(range.start.line).toEqual({ line: 1, character: 0 })
 				expect(range.start.character).toEqual({ line: 1, character: 0 })
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+			})
+
+			it("undoes a previewed line in a CRLF file when the record kept LF text", async () => {
+				// The buffer was saved with CRLF; the record holds the LF text the stream
+				// was built with (the endings a missing record-side fix would have left).
+				// Matching happens in the buffer's endings, so the previewed line is still
+				// found where it sits, replaced whole, and the user's line outside the
+				// region survives with its CRLF intact.
+				const { document, saveDoc } = revertUndoSetup("head\r\nnew\r\ntail\r\nuser\r\n", {
+					original: "head\r\nold\r\ntail\r\n",
+					previewed: "head\nnew\ntail\n",
+				})
+
+				await diffViewProvider.revertChanges()
+
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{ start: { line: number; character: number }; end: { line: number; character: number } },
+					string,
+				]
+				expect(uri).toBe(document.uri)
+				// The replacement carries the buffer's line ending, not the record's.
+				expect(text).toBe("old\r\n")
+				expect(range.start.line).toEqual({ line: 1, character: 0 })
+				expect(range.start.character).toEqual({ line: 2, character: 0 })
 				expect(saveDoc).toHaveBeenCalledTimes(1)
 			})
 
