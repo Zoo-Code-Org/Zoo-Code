@@ -8670,7 +8670,7 @@ describe("ClineProvider", () => {
 				// The deleting view own refresh, armed to fail once. The counter doubles as the witness that
 				// the refresh still runs on the success path: it is moved out of the compensated region, not
 				// dropped from it.
-				const refreshingPostSpy = vi.spyOn(provider, "postStateToWebview").mockImplementation(() => {
+				vi.spyOn(provider, "postStateToWebview").mockImplementation(() => {
 					deletingViewPosts++
 					if (failFinalRefresh === 1) {
 						failFinalRefresh = 0
