@@ -240,6 +240,10 @@ function createSharedProfileStore() {
 				}
 				const id = config.id ?? records.get(name)?.id ?? storedIdFor(name)
 				records.set(name, { ...config, id })
+				// A landed write makes the name readable again: an armed read-back failure costs the
+				// writer it was armed for one read, and the writer that runs after it in the shared
+				// section reads the record the compensation above just stored, not a poisoned name.
+				unreadable.delete(name)
 				if (unreadableMarker && unreadableMarker.name === name && unreadableMarker.marker === config) {
 					unreadable.add(name)
 				}
@@ -444,7 +448,7 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 		expect(store.calls().some((call) => call.method === "deleteConfig")).toBe(false)
 	})
 
-	it("lets another view write while a view is parked inside its profile write", async () => {
+	it("waits for the stored-record section another view is parked inside before applying a model patch", async () => {
 		store = createSharedProfileStore()
 		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
 		views = [first, second]
@@ -460,14 +464,191 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 			.then(() => {
 				patchSettled = true
 			})
-		const settled = await waitForRounds(STORE_ROUNDS, () => patchSettled)
+		const settledEarly = await waitForRounds(STORE_ROUNDS, () => patchSettled)
 
-		// The mutation queue stays per-view: only the stored-record critical section is shared.
-		// A class-wide queue would park this patch behind the deferred write above.
-		expect(settled).toBe(true)
-		expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe(PATCHED_SEED_MODEL_ID)
+		// Review thread 4748668063 (printed at ClineProvider.ts line 3250 with original_line
+		// 3250) moved this expectation. The patch now takes the same stored-record critical
+		// section the save above holds, so while that save is parked the patch waits with it: the
+		// mutation queue stays per-view - and its per-view timeout budget is asserted by the
+		// provider profile mutation rows in ClineProvider.spec.ts - but the record section is
+		// shared, and a patch that wrote through a parked save had its change undone by the save
+		// that was still in flight.
+		expect(settledEarly).toBe(false)
+		expect(store.enteredCall("second", "saveConfig", SEED_PROFILE_NAME)).toBe(false)
 
 		store.releaseSave(SETTINGS_A)
 		await Promise.all([firstSave, patch])
+		expect(patchSettled).toBe(true)
+		expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe(PATCHED_SEED_MODEL_ID)
+	})
+
+	it("applies a model patch after another view compensates its failed write of the same profile", async () => {
+		// The lost update review thread 4748668063 names, at the pair of steps above: the save
+		// holds the shared stored-record section, and when its read-back fails its compensation
+		// re-writes the snapshot it took before that save. A model patch for the same profile from
+		// another view that wrote inside that window reported success while the record went back to
+		// the older snapshot, because nothing made the patch wait for the section.
+		store = createSharedProfileStore()
+		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
+		views = [first, second]
+
+		store.deferSaveOf(SETTINGS_A)
+		const firstSave = first.upsertProviderProfile(SEED_PROFILE_NAME, SETTINGS_A, false)
+		const parked = await waitForRounds(STORE_ROUNDS, () =>
+			store!.enteredCall("first", "saveConfig", SEED_PROFILE_NAME),
+		)
+		expect(parked).toBe(true)
+
+		// The patch runs on the other view own queue, which the parked save does not hold, and it
+		// reaches the store only after the save above settles - which is the interleaving the thread
+		// names: snapshot taken, save in flight, patch queued behind it.
+		const patch = second.updateProfileModel(SEED_PROFILE_NAME, providerIdentifiers.anthropic, {
+			apiModelId: PATCHED_SEED_MODEL_ID,
+		})
+		// The wait below is capped by design, exactly as the row above caps its own: on these
+		// bytes the patch cannot reach the store while the save holds the section, so it runs its
+		// full length, and on the parent bytes the patch reaches the store inside the window and
+		// the wait returns early. Either way the save below is released only after the patch had
+		// its turn, so the interleaving the thread names is a fact rather than a hope.
+		await waitForRounds(STORE_ROUNDS, () => store!.enteredCall("second", "saveConfig", SEED_PROFILE_NAME))
+		store.armReadBackFailureAfter(SEED_PROFILE_NAME, SETTINGS_A)
+		store.releaseSave(SETTINGS_A)
+		await Promise.all([firstSave, patch])
+
+		// The patch is the last writer of the name, so the compensation above cannot have put its
+		// own older snapshot back over it.
+		const writersOfSeed = store
+			.calls()
+			.filter((call) => call.method === "saveConfig" && call.name === SEED_PROFILE_NAME)
+			.map((call) => call.tag)
+		expect(writersOfSeed.at(-1)).toBe("second")
+		expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe(PATCHED_SEED_MODEL_ID)
+	})
+
+	it("declines a patch whose read went stale while it waited for the shared section", async () => {
+		// The read is part of the section for the same reason the write is, and this row is what
+		// makes that half load-bearing. The patch is queued while the other view parked save is in
+		// flight on the same profile. A patch that took only the write half of the section would
+		// still merge the provider it read before waiting and store that stale provider back over
+		// the record the other view had just written, because the guard above would have compared
+		// the patch against a record that no longer exists. Reading inside the section makes the
+		// guard see the newer provider, so the patch declines to write at all.
+		store = createSharedProfileStore()
+		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
+		views = [first, second]
+
+		const movedSettings: ProviderSettings = {
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterApiKey: "moved-by-the-other-view",
+			openRouterModelId: "model-moved",
+		}
+		store.deferSaveOf(movedSettings)
+		const firstSave = first.upsertProviderProfile(SEED_PROFILE_NAME, movedSettings, false)
+		const parked = await waitForRounds(STORE_ROUNDS, () =>
+			store!.enteredCall("first", "saveConfig", SEED_PROFILE_NAME),
+		)
+		expect(parked).toBe(true)
+
+		let patchSettled = false
+		const patch = second
+			.updateProfileModel(SEED_PROFILE_NAME, providerIdentifiers.anthropic, { apiModelId: PATCHED_SEED_MODEL_ID })
+			.then(() => {
+				patchSettled = true
+			})
+		const settledEarly = await waitForRounds(STORE_ROUNDS, () => patchSettled)
+		expect(settledEarly).toBe(false)
+
+		store.releaseSave(movedSettings)
+		await Promise.all([firstSave, patch])
+		expect(patchSettled).toBe(true)
+
+		// Only the other view wrote the name: the provider guard saw the newer record and the patch
+		// never reached the store.
+		const writersOfSeed = store
+			.calls()
+			.filter((call) => call.method === "saveConfig" && call.name === SEED_PROFILE_NAME)
+			.map((call) => call.tag)
+		expect(writersOfSeed).toEqual(["first"])
+		expect(store.record(SEED_PROFILE_NAME)?.apiProvider).toBe(providerIdentifiers.openrouter)
+	})
+
+	it("keeps writes that do not contend for the record section away from a queued patch", async () => {
+		// Scope carrier for the section the row above waits on, and the check that the section is
+		// taken only where the record is touched. A patch that grabbed the section before entering
+		// its own view queue would hold it while sitting behind the unrelated task below, and the
+		// writer below - which needs the section for its own record write - would then wait on a
+		// lock nobody was using. On these bytes the patch has not reached the section yet, so the
+		// writer completes while the patch has not settled.
+		store = createSharedProfileStore()
+		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
+		views = [first, second]
+
+		// An unrelated task holds the patch view own queue without ever touching the section.
+		const queueGate = createDeferredGate()
+		const queuedTask = second["enqueueProviderProfileMutation"](() => queueGate.promise, {
+			runToCompletion: true,
+		})
+		let patchSettled = false
+		const patch = second
+			.updateProfileModel(SEED_PROFILE_NAME, providerIdentifiers.anthropic, { apiModelId: PATCHED_SEED_MODEL_ID })
+			.then(() => {
+				patchSettled = true
+			})
+		await waitForRounds(50, () => false)
+
+		const firstWriterSettings: ProviderSettings = {
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "model-first-writer",
+		}
+		const firstSave = first.upsertProviderProfile(PARKED_NAME, firstWriterSettings, false)
+		const sameNamespaceSettled = await waitForRounds(STORE_ROUNDS, () =>
+			store!.enteredCall("first", "saveConfig", PARKED_NAME),
+		)
+
+		expect(sameNamespaceSettled).toBe(true)
+		expect(patchSettled).toBe(false)
+		expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe("model-seed")
+
+		queueGate.release()
+		await Promise.all([queuedTask, patch, firstSave])
+		expect(patchSettled).toBe(true)
+		expect(store.record(PARKED_NAME)?.apiModelId).toBe("model-first-writer")
+	})
+
+	it("lets another view read the stored profiles while a view is parked inside its write group", async () => {
+		// Width guard for the same section. While the writer above is parked inside its save, the
+		// locked read paths of another view - the profile list and the profile lookup every
+		// consumer uses - still complete, so the section bounds the record write group rather than
+		// every use of the stored profiles. A shape that put the section around the manager read
+		// path, or around every profile entry point, would be wider than the gap the thread names.
+		store = createSharedProfileStore()
+		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
+		views = [first, second]
+
+		store.deferSaveOf(SETTINGS_A)
+		let firstSettled = false
+		const firstSave = first.upsertProviderProfile(PARKED_NAME, SETTINGS_A, false).then((id) => {
+			firstSettled = true
+			return id
+		})
+		const parked = await waitForRounds(STORE_ROUNDS, () => store!.enteredCall("first", "saveConfig", PARKED_NAME))
+		expect(parked).toBe(true)
+
+		let readsDone = false
+		const profileReads = Promise.all([
+			second.providerSettingsManager.listConfig(),
+			second.providerSettingsManager.getProfile({ name: SEED_PROFILE_NAME }),
+		]).then(() => {
+			readsDone = true
+		})
+		const readsCompleted = await waitForRounds(STORE_ROUNDS, () => readsDone)
+
+		// The reads finished while the writer above was still parked inside its own write group.
+		expect(readsCompleted).toBe(true)
+		expect(firstSettled).toBe(false)
+
+		store.releaseSave(SETTINGS_A)
+		await Promise.all([firstSave, profileReads])
+		expect(firstSettled).toBe(true)
 	})
 })

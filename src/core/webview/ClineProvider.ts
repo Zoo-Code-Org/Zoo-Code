@@ -3271,79 +3271,89 @@ export class ClineProvider
 		try {
 			await this.enqueueProviderProfileMutation(
 				async (signal) => {
-					const { name: _name, ...stored } = await this.providerSettingsManager.getProfile({ name })
+					// The stored record this patch reads and writes belongs to the same shared critical
+					// section a profile save takes above: every view builds its own
+					// ProviderSettingsManager over these profiles, so without this call another view
+					// can snapshot the profile, save it and compensate its own failed save right between
+					// this read and this write, and the patch above would report success over a record
+					// that no longer holds it. The section is taken inside the per-view mutation queue, in
+					// the same order the save above uses, and getState() is already called from inside this
+					// callback, so nothing here reacquires the section while it is held.
+					await this.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						const { name: _name, ...stored } = await this.providerSettingsManager.getProfile({ name })
 
-					// Unset provider (e.g. the seeded default profile) resolves to anthropic, matching getState().
-					const storedProvider = stored.apiProvider ?? providerIdentifiers.anthropic
+						// Unset provider (e.g. the seeded default profile) resolves to anthropic, matching getState().
+						const storedProvider = stored.apiProvider ?? providerIdentifiers.anthropic
 
-					if (storedProvider !== expectedProvider) {
-						throw new Error(
-							`Profile "${name}" provider changed from "${expectedProvider}" to "${storedProvider}"`,
-						)
-					}
-
-					const merged: Record<string, unknown> = { ...stored, apiProvider: storedProvider }
-
-					for (const [key, value] of Object.entries(patch)) {
-						if (PROFILE_MODEL_ID_PATCH_KEYS.has(key)) {
-							if (typeof value !== "string" || value.length === 0) {
-								throw new Error(`Key "${key}" must be a non-empty string in a model patch`)
-							}
-
-							merged[key] = value
-						} else if (PROFILE_MODEL_RESET_ONLY_KEYS.has(key)) {
-							if (value !== null && value !== undefined) {
-								throw new Error(`Key "${key}" can only be cleared in a model patch`)
-							}
-
-							delete merged[key]
-						} else {
-							throw new Error(`Key "${key}" is not allowed in a model patch`)
-						}
-					}
-
-					if (storedProvider === providerIdentifiers.bedrock) {
-						if (merged.apiModelId === BEDROCK_CUSTOM_ARN_MODEL_ID) {
-							// The allow-list only sees apiModelId, so a patch must not select an ARN it cannot supply.
-							if (!merged.awsCustomArn) {
-								throw new Error(
-									`Model "${BEDROCK_CUSTOM_ARN_MODEL_ID}" requires an existing custom ARN`,
-								)
-							}
-						} else {
-							// A retained ARN would override the allow-listed model, so drop it with its context fields.
-							for (const key of PROFILE_MODEL_RESET_ONLY_KEYS) {
-								if (key.startsWith("aws")) delete merged[key]
-							}
-						}
-					}
-
-					const { organizationAllowList } = await this.getState()
-
-					if (!ProfileValidator.isProfileAllowed(merged as ProviderSettings, organizationAllowList)) {
-						throw new OrganizationAllowListViolationError(
-							t("common:errors.violated_organization_allowlist"),
-						)
-					}
-
-					if (signal.aborted) return
-
-					try {
-						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
-					} catch (persistError) {
-						// Saving and activating are separate writes. Put the previous profile back so
-						// storage, context settings, and the task do not disagree about the model.
-						try {
-							await this.persistProviderProfile(name, stored as ProviderSettings, true, signal)
-						} catch (restoreError) {
-							partialState = true
-							this.log(
-								`Error restoring profile after failed model update: ${JSON.stringify(restoreError, Object.getOwnPropertyNames(restoreError), 2)}`,
+						if (storedProvider !== expectedProvider) {
+							throw new Error(
+								`Profile "${name}" provider changed from "${expectedProvider}" to "${storedProvider}"`,
 							)
 						}
 
-						throw persistError
-					}
+						const merged: Record<string, unknown> = { ...stored, apiProvider: storedProvider }
+
+						for (const [key, value] of Object.entries(patch)) {
+							if (PROFILE_MODEL_ID_PATCH_KEYS.has(key)) {
+								if (typeof value !== "string" || value.length === 0) {
+									throw new Error(`Key "${key}" must be a non-empty string in a model patch`)
+								}
+
+								merged[key] = value
+							} else if (PROFILE_MODEL_RESET_ONLY_KEYS.has(key)) {
+								if (value !== null && value !== undefined) {
+									throw new Error(`Key "${key}" can only be cleared in a model patch`)
+								}
+
+								delete merged[key]
+							} else {
+								throw new Error(`Key "${key}" is not allowed in a model patch`)
+							}
+						}
+
+						if (storedProvider === providerIdentifiers.bedrock) {
+							if (merged.apiModelId === BEDROCK_CUSTOM_ARN_MODEL_ID) {
+								// The allow-list only sees apiModelId, so a patch must not select an ARN it cannot supply.
+								if (!merged.awsCustomArn) {
+									throw new Error(
+										`Model "${BEDROCK_CUSTOM_ARN_MODEL_ID}" requires an existing custom ARN`,
+									)
+								}
+							} else {
+								// A retained ARN would override the allow-listed model, so drop it with its context fields.
+								for (const key of PROFILE_MODEL_RESET_ONLY_KEYS) {
+									if (key.startsWith("aws")) delete merged[key]
+								}
+							}
+						}
+
+						const { organizationAllowList } = await this.getState()
+
+						if (!ProfileValidator.isProfileAllowed(merged as ProviderSettings, organizationAllowList)) {
+							throw new OrganizationAllowListViolationError(
+								t("common:errors.violated_organization_allowlist"),
+							)
+						}
+
+						if (signal.aborted) return
+
+						try {
+							await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
+						} catch (persistError) {
+							// Saving and activating are separate writes. Put the previous profile back so
+							// storage, context settings, and the task do not disagree about the model.
+							try {
+								await this.persistProviderProfile(name, stored as ProviderSettings, true, signal)
+							} catch (restoreError) {
+								partialState = true
+								this.log(
+									`Error restoring profile after failed model update: ${JSON.stringify(restoreError, Object.getOwnPropertyNames(restoreError), 2)}`,
+								)
+							}
+
+							throw persistError
+						}
+					})
 				},
 				{ runToCompletion: true },
 			)
