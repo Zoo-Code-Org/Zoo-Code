@@ -73,9 +73,11 @@ the load ranks the whole scope, so the result names the attached matches.
 The ranker counts each term of a server or tool name 3 times. This boost helps a
 tool rank above tools that only mention its name, but it does not guarantee that
 order. BM25 length normalization can still put a short description first. A query
-word that contains `_` or `-` and equals a tool name, or ends with `--` and that
-name, puts the tool first. A prose word such as `search` does not, even when a
-tool has that name.
+word that contains `_` or `-` and equals a tool name gives priority to each tool
+with that name. If two servers have that name, BM25 orders the two tools. A
+qualified name such as `mcp--server--tool` or `mcp__server__tool` gives priority
+only to the tool of that server. A prose word such as `search` gets no priority,
+even when a tool has that name.
 
 A load ignores the search window and the 60-tool cap. Before #578, every scoped
 tool was attached, so a load cannot attach more than the old behavior did. A load

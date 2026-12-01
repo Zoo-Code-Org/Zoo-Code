@@ -83,12 +83,14 @@ describe("Bm25Ranker", () => {
 		expect(new Bm25Ranker().rank("github repos", [item], 10)).toEqual([item])
 	})
 
-	it.each(["jira_search_tickets", "load jira_search_tickets to list tickets", "mcp--mcplocker--jira_search_tickets"])(
-		"ranks the tool that the query %j names first",
-		(query) => {
-			expect(new Bm25Ranker().rank(query, jiraTools, 2)[0]).toBe(searchTickets)
-		},
-	)
+	it.each([
+		"jira_search_tickets",
+		"load jira_search_tickets to list tickets",
+		"mcp--mcplocker--jira_search_tickets",
+		"mcp__mcplocker__jira_search_tickets",
+	])("ranks the tool that the query %j names first", (query) => {
+		expect(new Bm25Ranker().rank(query, jiraTools, 2)[0]).toBe(searchTickets)
+	})
 
 	it("ranks a tool whose name matches the query above tools that only mention it", () => {
 		const ranked = new Bm25Ranker().rank("search jira tickets", jiraTools, jiraTools.length).map((t) => t.toolName)
@@ -109,6 +111,16 @@ describe("Bm25Ranker", () => {
 		expect(new Bm25Ranker().rank("search jira tickets", [slackSearch, searchTickets], 1)).toEqual([searchTickets])
 		expect(new Bm25Ranker().rank("mcp--slack--search", [searchTickets, slackSearch], 1)).toEqual([slackSearch])
 	})
+
+	it.each(["mcp--slack--search", "mcp__slack__search"])(
+		"ranks only the tool of the server that the qualified name %j names first",
+		(query) => {
+			const slackSearch = tool("slack", "search", "Search messages")
+			const bridgeSearch = tool("mcp-bridge", "search", "Search slack through mcp")
+
+			expect(new Bm25Ranker().rank(query, [bridgeSearch, slackSearch], 1)).toEqual([slackSearch])
+		},
+	)
 
 	it("does not rank a tool first when the query only shares part of its name", () => {
 		const items = [tool("jira", "get_ticket", "Get a ticket"), tool("jira", "get_ticket_history", "History")]

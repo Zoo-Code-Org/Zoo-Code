@@ -547,6 +547,21 @@ describe("mcp_load", () => {
 		},
 	)
 
+	it("attaches the next relevant tool when the same query loads again", async () => {
+		const relevant = jira.slice(0, 2)
+		const attachedFirst = async (_query: string, docs: ToolDoc[], limit: number) =>
+			docs
+				.filter((tool) => relevant.includes(tool))
+				.slice(0, limit)
+				.map(nameOf)
+		const selection = new McpToolSelection([], vi.fn().mockResolvedValue(undefined), attachedFirst, 0, 0)
+		await selection.initialize(scope, limits, "jira", [userTurn("jira")])
+		const added = (tool: ToolDoc) => [{ name: nameOf(tool), description: tool.description, added: true }]
+
+		expect(await selection.load("jira", 1)).toEqual(added(relevant[0]))
+		expect(await selection.load("jira", 1)).toEqual(added(relevant[1]))
+	})
+
 	it("reports the attached matches when every relevant tool is attached", async () => {
 		const selection = new McpToolSelection([slackName], vi.fn().mockResolvedValue(undefined), byTopic, 0, 0)
 		await selection.initialize(scope, limits, "jira", [userTurn("jira")])

@@ -1,8 +1,10 @@
+import { buildMcpToolName, normalizeMcpToolName } from "../../utils/mcp-name"
 import { Ranker, ToolDoc } from "./types"
 
 type IndexedDocument = {
 	item: ToolDoc
 	termFrequencies: Map<string, number>
+	qualifiedName: string
 	length: number
 	index: number
 }
@@ -28,7 +30,7 @@ export class Bm25Ranker implements Ranker {
 		const scores = this.documents
 			.map((document) => ({
 				document,
-				exact: named.has(document.item.toolName.toLowerCase()),
+				exact: named.has(document.item.toolName.toLowerCase()) || named.has(document.qualifiedName),
 				score: this.score(document, new Set(queryTerms)),
 			}))
 			.filter(({ exact, score }) => exact || score > 0)
@@ -60,6 +62,7 @@ export class Bm25Ranker implements Ranker {
 			return {
 				item,
 				termFrequencies,
+				qualifiedName: buildMcpToolName(item.serverName, item.toolName).toLowerCase(),
 				length: Array.from(termFrequencies.values()).reduce((total, count) => total + count, 0),
 				index,
 			}
@@ -101,15 +104,14 @@ function tokenize(value: string): string[] {
 }
 
 // Only identifier words name a tool, so the prose word "search" does not outrank context.
-// The last segment counts, so "mcp--server--tool_name" names "tool_name".
+// A qualified word such as "mcp__server__tool" names only the tool of that server.
 function nameWords(query: string): string[] {
 	return query
 		.normalize("NFC")
 		.toLowerCase()
 		.split(/[^\p{L}\p{M}\p{N}_-]+/u)
 		.filter((word) => /[_-]/.test(word))
-		.map((word) => word.split("--").pop() ?? word)
-		.filter(Boolean)
+		.map(normalizeMcpToolName)
 }
 
 // BM25F-style field boost: a name term counts NAME_WEIGHT times, so a tool that only mentions a name ranks lower.
