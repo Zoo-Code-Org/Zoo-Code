@@ -455,9 +455,7 @@ export class KimiCodeOAuthManager {
 				// be draining its invalid_grant delete when a replacement has already started saving;
 				// an unconditional reset here would drop the replacement's marker, and its next
 				// ownership check would then roll back the rotated pair it had just stored.
-				if (this.refreshCommitting === controller) {
-					this.refreshCommitting = null
-				}
+				if (this.refreshCommitting === controller) this.refreshCommitting = null
 				// A replacement refresh may have started while this one was settling: only the
 				// still-current refresh may clear the shared state.
 				if (this.refreshController !== controller) {
