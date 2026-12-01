@@ -230,6 +230,27 @@ describe("PoeHandler", () => {
 			expect(chunks).toContainEqual(expect.objectContaining({ type: "usage", inputTokens: 10, outputTokens: 5 }))
 		})
 
+		it("forwards the metadata abort signal to streamText so a cancelled request settles", async () => {
+			const handler = new PoeHandler({ poeApiKey: "key", apiModelId: "openai/gpt-4o" })
+			const controller = new AbortController()
+
+			mockStreamText.mockReturnValue({
+				fullStream: (async function* () {})(),
+				usage: Promise.resolve(undefined),
+			})
+
+			for await (const _ of handler.createMessage("system", [{ role: "user" as const, content: "hi" }], {
+				taskId: "task-1",
+				abortSignal: controller.signal,
+			})) {
+				/* drain */
+			}
+
+			// The cancellation signal must reach streamText so an aborted condense or
+			// any cancelled request tears the in-flight stream down instead of stalling.
+			expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ abortSignal: controller.signal }))
+		})
+
 		it("reports synchronous completion failures with the canonical provider identifier", async () => {
 			const handler = new PoeHandler({ poeApiKey: "key", apiModelId: "openai/gpt-4o" })
 			mockStreamText.mockImplementationOnce(() => {
@@ -416,6 +437,17 @@ describe("PoeHandler", () => {
 					prompt: "complete this",
 				}),
 			)
+		})
+
+		it("forwards the caller abort signal to generateText so a cancelled completion settles", async () => {
+			const handler = new PoeHandler({ poeApiKey: "key", apiModelId: "openai/gpt-4o" })
+			const controller = new AbortController()
+
+			mockGenerateText.mockResolvedValue({ text: "ok" })
+
+			await handler.completePrompt("complete this", { abortSignal: controller.signal })
+
+			expect(mockGenerateText).toHaveBeenCalledWith(expect.objectContaining({ abortSignal: controller.signal }))
 		})
 
 		it("reports failures with the canonical provider identifier", async () => {

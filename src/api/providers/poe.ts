@@ -146,6 +146,10 @@ export class PoeHandler extends BaseProvider implements SingleCompletionHandler 
 				maxOutputTokens,
 				tools: aiSdkTools,
 				toolChoice: mapToolChoice(metadata?.tool_choice as any),
+				// Forward the request's cancellation signal so an aborted condense
+				// (or any cancelled request) tears down the in-flight stream and
+				// settles the summary instead of stalling until the provider ends.
+				abortSignal: metadata?.abortSignal,
 				...(Object.keys(providerOptions).length > 0 && { providerOptions }),
 			})
 		} catch (error) {
@@ -184,12 +188,15 @@ export class PoeHandler extends BaseProvider implements SingleCompletionHandler 
 		}
 	}
 
-	async completePrompt(prompt: string, _options?: CompletePromptOptions): Promise<string> {
+	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		const { id } = this.getModel()
 		try {
 			const { text } = await generateText({
 				model: this.poe(id),
 				prompt,
+				// Forward the caller's cancellation signal so an aborted
+				// completion tears down the request instead of stalling.
+				abortSignal: options?.abortSignal,
 			})
 			return text
 		} catch (error) {

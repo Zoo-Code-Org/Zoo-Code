@@ -1641,6 +1641,43 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	/**
+	 * Replaces the entire API conversation history and returns only once the
+	 * replacement is durable on disk.
+	 *
+	 * Unlike {@link overwriteApiConversationHistory}, this is used by the
+	 * condense path where a lost summary write would silently drop the
+	 * conversation: if the initial overwrite fails it retries with backoff, and
+	 * if every attempt fails it restores the previous in-memory history (and
+	 * condense-suppression flag) so the live task keeps a consistent, persistable
+	 * conversation, reporting `false` until the replacement is durable.
+	 */
+	private async overwriteApiConversationHistoryDurable(newHistory: ApiMessage[]): Promise<boolean> {
+		const previousHistory = this.apiConversationHistory
+		const previousCondenseFlag = this.lastActionWasCondense
+
+		this.hydrateApiConversationHistory(newHistory)
+
+		if (await this.saveApiConversationHistory(false)) {
+			return true
+		}
+
+		const delays = [100, 500, 1500]
+		for (const delayMs of delays) {
+			await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+			if (await this.saveApiConversationHistory(false)) {
+				return true
+			}
+		}
+
+		// The replacement never became durable: roll the in-memory history back to
+		// the pre-condense state so the task does not keep an unsaved summary that a
+		// later (merging) write could partially persist or a restart could lose.
+		this.apiConversationHistory = previousHistory
+		this.lastActionWasCondense = previousCondenseFlag
+		return false
+	}
+
+	/**
 	 * Flush any pending tool results to the API conversation history.
 	 *
 	 * This is critical when the task is about to be
@@ -3460,7 +3497,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.processQueuedMessages()
 			return { condensed: false, error, prevContextTokens }
 		}
-		await this.overwriteApiConversationHistory(messages)
+		const durable = await this.overwriteApiConversationHistoryDurable(messages)
+		if (!durable) {
+			const persistenceError = t("common:errors.condense_failed")
+			await this.say(
+				"condense_context_error",
+				persistenceError,
+				undefined /* images */,
+				false /* partial */,
+				undefined /* checkpoint */,
+				undefined /* progressStatus */,
+				{ isNonInteractive: true } /* options */,
+			)
+			// The replacement write never became durable and the in-memory history was
+			// rolled back to its pre-condense state: drain the queue like the other
+			// terminal paths so queued messages are not stranded.
+			this.processQueuedMessages()
+			return { condensed: false, error: persistenceError, prevContextTokens }
+		}
 
 		const contextCondense: ContextCondense = {
 			summary,
