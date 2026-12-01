@@ -2371,9 +2371,14 @@ export class DiffViewProvider {
 	}
 
 	/**
-	 * True when the text occurs in the buffer starting on a line edge. A neighbour that only
-	 * fits inside a longer line is not a line anything survived as, and a refusal that names
-	 * one has to say which line it read.
+	 * True when the text occurs in the buffer as one of the lines the user saved: an occurrence that
+	 * starts on a line edge and ends on one. A neighbour that only fits inside a longer line is not a
+	 * line anything survived as, and a refusal that names one has to say which line it read. Both
+	 * edges are the shared test the scan itself asks (previewRegionOnLineEdges), applied here to the
+	 * neighbour rather than to a region: the accept half of this rule and the accept half of the
+	 * region search have to be one rule, or a save whose lines end in pairs answers one and not the
+	 * other. A carriage return that begins no pair stays inside a line here exactly as it does
+	 * there, and an anchor that carries its own line ending still ends the line it starts on.
 	 */
 	private survivesAsLine(current: string, anchor: string): boolean {
 		if (anchor === "") {
@@ -2387,16 +2392,10 @@ export class DiffViewProvider {
 			if (found === -1 || found < searchFrom) {
 				return false
 			}
-			// Both edges of the neighbour line, not just the first. An anchor that carries its own
-			// line ending ends the line it starts on; an anchor without one only ends a line at
-			// a separator or at the end of the buffer. `tail` at the start of `tailspin` begins
-			// on a line edge and is still not a line that survived.
-			const startsOnALine = found === 0 || current.charAt(found - 1) === "\n"
-			const endsOnALine =
-				anchor.endsWith("\n") ||
-				found + anchor.length === current.length ||
-				current.charAt(found + anchor.length) === "\n"
-			if (startsOnALine && endsOnALine) {
+			// `tail` at the start of `tailspin` begins on a line edge and is still not a line that
+			// survived: the end edge is what tells the two apart, and on a save whose lines end in pairs
+			// the end of a line is the pair, not the single byte this test used to read.
+			if (this.previewRegionOnLineEdges(current, found, found + anchor.length)) {
 				return true
 			}
 			searchFrom = found + 1

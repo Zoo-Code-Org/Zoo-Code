@@ -5412,6 +5412,88 @@ describe("DiffViewProvider", () => {
 				}
 			})
 
+			it("frames the refusal with a neighbour line that ends on a carriage return pair", async () => {
+				// The CRLF control beside the LF accept above, for the finding that the anchor-end test read
+				// one byte where the scan next door read two. The record names `tail` as the line after the
+				// region, and the save is that LF buffer with pairs between its lines, so both `tail` lines
+				// survive whole. Every match stops at the carriage return that begins its pair, so the
+				// single-byte test refused both of them and the rollback said that no line frames the region
+				// - a verdict that costs the user the whole rollback over how the editor ended its lines.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\r\ntail\r\ntail\r\n", {
+					original: "head\r\nold\r\ntail",
+					previewed: "head\r\nnew\r\ntail",
+				})
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).toContain(
+						'previewUndoRegions: rollback conflict (ambiguous) - the original text "old\\r\\n" (surviving lines frame it twice)',
+					)
+					// The verdict that has to stay wrong is the other one: on a buffer that holds the neighbour
+					// line twice, saying no line frames the region is the answer that gives the rollback away.
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("(absent)")
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("keeps a CRLF neighbour that ends inside a longer line out of the framing", async () => {
+				// The accept above is not paid for by accepting everything a CRLF save holds. On the same
+				// shape with longer lines, `tail` at the start of `tailspin` ends on neither a newline nor a
+				// pair, so no neighbour survived as a line of its own and the refusal still says so.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\r\ntailspin\r\ntailspin\r\n", {
+					original: "head\r\nold\r\ntail",
+					previewed: "head\r\nnew\r\ntail",
+				})
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).toContain(
+						'previewUndoRegions: rollback conflict (absent) - the original text "old\\r\\n" (no surviving line frames it)',
+					)
+					// A pair is an end edge and the inside of a longer line is not, which is the whole of the rule
+					// this row and the row above share.
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("(ambiguous)")
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("keeps a carriage return that begins no pair out of the framing", async () => {
+				// What makes the end edge is the pair, not the carriage return. Here the text the record named
+				// is followed by a carriage return that begins nothing and the line goes on after it, so that
+				// neighbour sits inside a longer line and the region stays unframed - the answer the same
+				// shape gets from an LF buffer.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\r\ntail\ronward text", {
+					original: "head\r\nold\r\ntail",
+					previewed: "head\r\nnew\r\ntail",
+				})
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).toContain(
+						'previewUndoRegions: rollback conflict (absent) - the original text "old\\r\\n" (no surviving line frames it)',
+					)
+					// A lone carriage return stays inside a line here exactly as previewRegionOnLineEdges leaves
+					// it inside a line in the scan.
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("(ambiguous)")
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
 			it("accepts a neighbour at the end of the buffer after passing a longer line", async () => {
 				// The other accept edge, and the reason the scan has to keep going: the first
 				// `tail` is the prefix of `tailspin` and is refused, the second runs to the end
