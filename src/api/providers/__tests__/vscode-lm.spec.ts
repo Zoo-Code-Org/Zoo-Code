@@ -131,6 +131,7 @@ import { openAiModelInfoSaneDefaults, vscodeLlmDefaultModelId, vscodeLlmModels }
 import { makeCreateMessageMetadata } from "../../../test-utils/api"
 import { normalizeToolSchema } from "../../../utils/json-schema"
 import { getMcpServerTools } from "../../../core/prompts/tools/native-tools/mcp_server"
+import { createMcpToolAliasScope } from "../../../utils/mcp-name-ledger"
 import type { McpHub } from "../../../services/mcp/McpHub"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
@@ -5692,6 +5693,8 @@ describe("recovered parameters for normalized MCP schemas", () => {
 					],
 				},
 			],
+			// The build records the advertised pair under the hub's live scope.
+			getToolAliasScopeId: () => createMcpToolAliasScope(),
 		} as unknown as McpHub
 
 		const [tool] = getMcpServerTools(mcpHub)
