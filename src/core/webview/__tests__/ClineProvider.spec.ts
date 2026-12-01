@@ -6472,6 +6472,90 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("keeps a timed-out queued shared-selection repair from writing at all", async () => {
+			// Review cid 4746979132, and the one state where the runToCompletion flag on the
+			// repair enqueue changes an outcome: the repair times out while it is still queued
+			// behind the mutation it waits for. With the flag the queue advances from the
+			// mutation itself, so the timed-out repair never starts - a start refuses a caller
+			// that already saw a timeout - and the only selection write left standing is the
+			// running mutation's restore of the deleted name. Without the flag the queue
+			// advances on the caller-bounded result the moment the repair times out, so both
+			// the repair and whatever follows it overtake the mutation that is still running.
+			// The third mutation below is what makes that difference visible: the repair method
+			// does not read its AbortSignal, so the flag is only observable through who the
+			// queue waits for next.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			const writes: string[] = []
+			const originalSetValue = provider.contextProxy.setValue.bind(provider.contextProxy)
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
+				if (key === "currentApiConfigName") {
+					writes.push(String(value))
+				}
+				return originalSetValue(key, value)
+			})
+			let release!: () => void
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const mutationTimedOut = expect(
+				provider["enqueueProviderProfileMutation"](
+					async () => {
+						await gate
+						await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+						throw new Error("profile list read failed")
+					},
+					{ runToCompletion: true },
+				),
+			).rejects.toThrow("Provider profile mutation timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+
+			const repairTimedOut = expect(provider.enqueueSharedProfileSelectionRepair("new-profile")).rejects.toThrow(
+				"Provider profile mutation timed out",
+			)
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+			// The repair has timed out for its caller while the mutation it waits behind is
+			// still running, and it has written nothing.
+			expect(writes).toEqual([])
+
+			// Bracket access drives the private queue, as in the committed mode-switch row this
+			// one follows. This mutation only records that it started: whether it may start at
+			// all is the question, because the repair sits between it and the running mutation.
+			let followingStarted = false
+			const following = provider["enqueueProviderProfileMutation"](
+				async () => {
+					followingStarted = true
+				},
+				{ runToCompletion: true },
+			)
+			await vi.advanceTimersByTimeAsync(0)
+			// Nothing behind the repair may overtake the mutation that is still running.
+			expect(followingStarted).toBe(false)
+
+			release()
+			await mutationTimedOut
+			await repairTimedOut
+			// Awaiting the following mutation drains everything queued before it: the run, the
+			// repair's refused start, and only then this mutation's own callback.
+			await following
+			expect(followingStarted).toBe(true)
+			// The mutation's restore of the deleted name is the only selection write that ever
+			// lands: a repair that already reported failure to its caller does not write state
+			// behind that caller's back, so the shared selection stays on a name that exists
+			// rather than on one a timed-out write invented.
+			expect(writes).toEqual(["old-profile"])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+			vi.useRealTimers()
+			await provider.dispose()
+		})
+
 		it("does not resurrect a pruned sibling entry that the sibling cleared mid-window", async () => {
 			const provider = new ClineProvider(
 				mockContext,
