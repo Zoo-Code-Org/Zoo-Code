@@ -14,6 +14,19 @@ export interface ParseSubagentResult {
 }
 
 /**
+ * Frontmatter engines that `gray-matter` evaluates as code. A file can select
+ * one with a language marker after the opening fence (`---javascript`), and
+ * that marker overrides the configured parser.
+ */
+const EXECUTABLE_FRONTMATTER_LANGUAGES = new Set(["javascript", "js"])
+
+/** The language marker `gray-matter` would read from the line after the opening fence. */
+function frontmatterLanguage(raw: string): string {
+	const openingLine = raw.match(/^---([^\r\n]*)/)
+	return openingLine?.[1].trim().toLowerCase() ?? ""
+}
+
+/**
  * Parses a Markdown agent definition.
  *
  * The frontmatter supplies the metadata; the body is the system prompt. A file
@@ -26,6 +39,12 @@ export function parseSubagentMarkdown(
 	raw: string,
 	options: { source: SubagentSource; filePath: string; fallbackName?: string },
 ): ParseSubagentResult {
+	// A project file must not run code in the extension host during discovery.
+	// Reject the executable engines before `matter` can evaluate the block.
+	if (EXECUTABLE_FRONTMATTER_LANGUAGES.has(frontmatterLanguage(raw))) {
+		return { error: `Executable frontmatter is not allowed in ${options.filePath}` }
+	}
+
 	let parsed: { data: Record<string, unknown>; content: string }
 
 	try {

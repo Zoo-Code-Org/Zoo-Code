@@ -330,6 +330,21 @@ export class SubagentManager {
 
 	/** Reads a finished run's transcript for the inspector. */
 	async readTranscript(runId: string): Promise<string> {
+		// The id arrives from the webview and becomes a directory name. Reject any
+		// value that could leave the tasks directory: separators, control
+		// characters, and the relative segments "." and "..".
+		const isSafeRunId =
+			runId.length > 0 &&
+			runId !== "." &&
+			runId !== ".." &&
+			// A separator or control character would change the target path or
+			// corrupt the inspector document.
+			![...runId].some((character) => character === "/" || character === "\\" || character.charCodeAt(0) < 0x20)
+
+		if (!isSafeRunId) {
+			throw new Error(`Invalid subagent run id: ${runId}`)
+		}
+
 		const directory = await getTaskDirectoryPath(this.options.provider.context.globalStorageUri.fsPath, runId)
 		const file = path.join(directory, "api_conversation_history.json")
 		return fs.readFile(file, "utf8")

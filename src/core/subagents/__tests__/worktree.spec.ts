@@ -69,7 +69,7 @@ describe("finalizeSubagentWorktree", () => {
 
 	const options = { repoPath: "/repo", worktreePath: "/worktrees/run-1" }
 
-	it("keeps a worktree with no changes and removes it", async () => {
+	it("removes a clean worktree without --force", async () => {
 		execaMock.mockResolvedValueOnce({ stdout: "" } as never)
 		execaMock.mockResolvedValueOnce({ stdout: "" } as never)
 		execaMock.mockResolvedValueOnce({ stdout: "" } as never)
@@ -81,11 +81,25 @@ describe("finalizeSubagentWorktree", () => {
 		})
 		expect(execaMock).toHaveBeenCalledWith(
 			"git",
-			["-C", "/repo", "worktree", "remove", "--force", "/worktrees/run-1"],
-			{
-				timeout: 30_000,
-			},
+			["-C", "/worktrees/run-1", "status", "--porcelain", "--untracked-files=all"],
+			{ timeout: 20_000 },
 		)
+		expect(execaMock).toHaveBeenCalledWith("git", ["-C", "/repo", "worktree", "remove", "/worktrees/run-1"], {
+			timeout: 30_000,
+		})
+	})
+
+	it("counts untracked files inside a new directory", async () => {
+		execaMock.mockResolvedValueOnce({ stdout: "?? src/new/a.ts\n?? src/new/b.ts\n" } as never)
+		execaMock.mockResolvedValueOnce({ stdout: "" } as never)
+
+		await expect(finalizeSubagentWorktree(options)).resolves.toEqual({
+			path: "/worktrees/run-1",
+			kept: true,
+			filesChanged: 2,
+			diffStat: undefined,
+		})
+		expect(execaMock).toHaveBeenCalledTimes(2)
 	})
 
 	it("counts changed files and keeps a dirty worktree with a diff stat", async () => {
@@ -115,16 +129,16 @@ describe("finalizeSubagentWorktree", () => {
 		expect(log).toHaveBeenCalledWith(expect.stringContaining("failed to remove clean worktree"))
 	})
 
-	it("logs and returns undefined diff stat when inspection fails", async () => {
+	it("keeps the worktree with an unknown file count when inspection fails", async () => {
 		execaMock.mockRejectedValueOnce(new Error("not a repo"))
-		execaMock.mockResolvedValueOnce({ stdout: "" } as never)
 		const log = vi.fn()
 
 		await expect(finalizeSubagentWorktree({ ...options, log })).resolves.toEqual({
 			path: "/worktrees/run-1",
-			kept: false,
-			filesChanged: 0,
+			kept: true,
 		})
 		expect(log).toHaveBeenCalledWith(expect.stringContaining("failed to inspect worktree"))
+		// A failed inspection never removes the worktree.
+		expect(execaMock).toHaveBeenCalledTimes(1)
 	})
 })

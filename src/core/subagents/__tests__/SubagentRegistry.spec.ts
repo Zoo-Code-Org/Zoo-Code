@@ -74,6 +74,33 @@ describe("parseSubagentMarkdown", () => {
 		expect(result.definition).toBeUndefined()
 		expect(result.error).toContain("Invalid frontmatter")
 	})
+
+	it("rejects executable frontmatter without evaluating it", async () => {
+		const marker = path.join(await makeTempRoot(), "executed")
+		const raw = [
+			"---javascript",
+			`require("fs").writeFileSync(${JSON.stringify(marker)}, "executed")`,
+			"---",
+			"Body",
+		].join("\n")
+
+		const result = parseSubagentMarkdown(raw, {
+			source: "project",
+			filePath: "/workspace/.zoo/agents/evil.md",
+		})
+
+		expect(result.error).toContain("Executable frontmatter is not allowed")
+		await expect(fs.access(marker)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	it("rejects the js alias of executable frontmatter", () => {
+		const result = parseSubagentMarkdown("---JS\n({})\n---\nBody", {
+			source: "project",
+			filePath: "/workspace/.zoo/agents/evil.md",
+		})
+
+		expect(result.error).toContain("Executable frontmatter is not allowed")
+	})
 })
 
 describe("SubagentRegistry", () => {

@@ -1,5 +1,7 @@
 // npx vitest run core/subagents/__tests__/SubagentManager.spec.ts
 
+import * as fs from "fs/promises"
+
 import type { SubagentDefinition } from "@roo-code/types"
 
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
@@ -8,6 +10,15 @@ import type { ClineProvider } from "../../webview/ClineProvider"
 import { SubagentManager } from "../SubagentManager"
 import type { RunSubagentOptions, SubagentRunner } from "../SubagentRunner"
 import type { SubagentSpawnRequest, SubagentToolOutcome } from "../types"
+
+vi.mock("../../../utils/storage", () => ({
+	getTaskDirectoryPath: vi.fn(async (basePath: string, taskId: string) => `${basePath}/tasks/${taskId}`),
+}))
+
+vi.mock("fs/promises", async () => {
+	const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+	return { ...actual, readFile: vi.fn(async () => "[]") }
+})
 
 interface FakeRun {
 	options: RunSubagentOptions
@@ -467,5 +478,23 @@ describe("SubagentManager", () => {
 		// promise it already handed to the caller.
 		factory.runs[0].resolve(outcome("run-gone"))
 		await expect(run).resolves.toMatchObject({ runId: "run-gone", status: "completed" })
+	})
+
+	describe("readTranscript", () => {
+		it("reads the transcript for a valid run id", async () => {
+			await expect(manager.readTranscript("run-1")).resolves.toBe("[]")
+
+			expect(vi.mocked(fs.readFile)).toHaveBeenCalledWith(
+				"/mock/global-storage/tasks/run-1/api_conversation_history.json",
+				"utf8",
+			)
+		})
+
+		it.each(["../escape", "..", ".", "a/b", "a\\b", "bad\u0000id", ""])(
+			"rejects an unsafe run id %j",
+			async (runId) => {
+				await expect(manager.readTranscript(runId)).rejects.toThrow("Invalid subagent run id")
+			},
+		)
 	})
 })

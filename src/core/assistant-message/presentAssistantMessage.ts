@@ -4,7 +4,7 @@ import { serializeError } from "serialize-error"
 import { Anthropic } from "@anthropic-ai/sdk"
 
 import type { ToolName, ClineAsk, ToolProgressStatus } from "@roo-code/types"
-import { TelemetryEventName, isForbiddenSubagentTool } from "@roo-code/types"
+import { TelemetryEventName } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 import { customToolRegistry } from "@roo-code/core"
 
@@ -17,6 +17,7 @@ import { buildAutoDenyReason } from "../auto-approval"
 
 import { AskIgnoredError } from "../task/AskIgnoredError"
 import { Task } from "../task/Task"
+import { isToolAllowedForSubagent } from "../subagents/toolFilter"
 
 import { listFilesTool } from "../tools/ListFilesTool"
 import { readFileTool } from "../tools/ReadFileTool"
@@ -783,10 +784,11 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						includedTools,
 					)
 
-					// Flat two-level hierarchy: the child prompt omits these
-					// tools, and a hallucinated call is rejected here rather
-					// than delegating, switching the shared mode or spawning.
-					if (cline.subagent && isForbiddenSubagentTool(block.name)) {
+					// Flat two-level hierarchy: the child prompt omits tools outside
+					// its definition, and a hallucinated call is rejected here rather
+					// than delegating, switching the shared mode, spawning a nested
+					// run, or using a tool the definition excludes.
+					if (cline.subagent && !isToolAllowedForSubagent(block.name, cline.subagent.definition)) {
 						throw new Error(`Tool "${block.name}" is not available to a subagent.`)
 					}
 				} catch (error) {

@@ -53,18 +53,25 @@ export async function finalizeSubagentWorktree(options: {
 }): Promise<WorktreeInfo> {
 	const { repoPath, worktreePath, log } = options
 
-	let status = ""
+	let status: string
 	let diffStat = ""
 
 	try {
-		const { stdout } = await execa("git", ["-C", worktreePath, "status", "--porcelain"], { timeout: 20_000 })
+		// `--untracked-files=all` lists every untracked file, not only the
+		// top-level directory, so a new directory with files counts what it holds.
+		const { stdout } = await execa("git", ["-C", worktreePath, "status", "--porcelain", "--untracked-files=all"], {
+			timeout: 20_000,
+		})
 		status = stdout
 		const { stdout: stat } = await execa("git", ["-C", worktreePath, "diff", "HEAD", "--stat"], {
 			timeout: 20_000,
 		})
 		diffStat = stat
 	} catch (error) {
+		// A failed inspection is not proof of a clean tree. Keep the worktree
+		// instead of deleting uncommitted work, and report the count as unknown.
 		log?.(`[subagent] failed to inspect worktree ${worktreePath}: ${(error as Error).message}`)
+		return { path: worktreePath, kept: true }
 	}
 
 	const filesChanged = status
@@ -74,7 +81,9 @@ export async function finalizeSubagentWorktree(options: {
 
 	if (filesChanged === 0) {
 		try {
-			await execa("git", ["-C", repoPath, "worktree", "remove", "--force", worktreePath], { timeout: 30_000 })
+			// No `--force`: if a write lands after the status read, git refuses
+			// the removal and the worktree is kept instead of losing that write.
+			await execa("git", ["-C", repoPath, "worktree", "remove", worktreePath], { timeout: 30_000 })
 			return { path: worktreePath, kept: false, filesChanged: 0 }
 		} catch (error) {
 			log?.(`[subagent] failed to remove clean worktree ${worktreePath}: ${(error as Error).message}`)

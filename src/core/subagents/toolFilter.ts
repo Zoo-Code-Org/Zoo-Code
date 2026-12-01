@@ -21,20 +21,40 @@ function toolName(tool: OpenAI.Chat.ChatCompletionTool): string | undefined {
 }
 
 /**
- * Applies the subagent definition to a built tool array.
+ * Whether the subagent definition allows this tool name.
  *
  * The order is deliberate: the flat-hierarchy ban wins over everything, then
  * the definition's own deny list, then its allow list, and finally the
  * read-only class restriction. A definition can therefore never re-enable a
  * forbidden tool.
  */
+export function isToolAllowedForSubagent(name: string, definition: SubagentDefinition): boolean {
+	if (isForbiddenSubagentTool(name)) {
+		return false
+	}
+
+	if ((definition.disallowedTools ?? []).includes(name)) {
+		return false
+	}
+
+	if (definition.tools && !definition.tools.includes(name)) {
+		return false
+	}
+
+	if (definition.readonly === true && !SUBAGENT_READONLY_TOOLS.has(name)) {
+		return false
+	}
+
+	return true
+}
+
+/**
+ * Applies the subagent definition to a built tool array.
+ */
 export function filterToolsForSubagent(
 	tools: OpenAI.Chat.ChatCompletionTool[],
 	definition: SubagentDefinition,
 ): OpenAI.Chat.ChatCompletionTool[] {
-	const allowed = definition.tools ? new Set(definition.tools) : undefined
-	const disallowed = new Set(definition.disallowedTools ?? [])
-
 	return tools.filter((tool) => {
 		const name = toolName(tool)
 
@@ -42,23 +62,7 @@ export function filterToolsForSubagent(
 			return true
 		}
 
-		if (isForbiddenSubagentTool(name)) {
-			return false
-		}
-
-		if (disallowed.has(name)) {
-			return false
-		}
-
-		if (allowed && !allowed.has(name)) {
-			return false
-		}
-
-		if (definition.readonly === true && !SUBAGENT_READONLY_TOOLS.has(name)) {
-			return false
-		}
-
-		return true
+		return isToolAllowedForSubagent(name, definition)
 	})
 }
 
@@ -75,22 +79,5 @@ export function filterAllowedFunctionNamesForSubagent(
 		return undefined
 	}
 
-	const allowed = definition.tools ? new Set(definition.tools) : undefined
-	const disallowed = new Set(definition.disallowedTools ?? [])
-
-	return names.filter((name) => {
-		if (isForbiddenSubagentTool(name)) {
-			return false
-		}
-		if (disallowed.has(name)) {
-			return false
-		}
-		if (allowed && !allowed.has(name)) {
-			return false
-		}
-		if (definition.readonly === true && !SUBAGENT_READONLY_TOOLS.has(name)) {
-			return false
-		}
-		return true
-	})
+	return names.filter((name) => isToolAllowedForSubagent(name, definition))
 }

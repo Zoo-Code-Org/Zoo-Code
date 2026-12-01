@@ -1,13 +1,14 @@
 import * as os from "os"
 import * as path from "path"
 
-import type {
-	ClineAsk,
-	ProviderSettings,
-	SubagentDefinition,
-	SubagentRunSnapshot,
-	SubagentToolActivity,
-	SubagentTranscriptMessage,
+import {
+	providerDefinitionList,
+	type ClineAsk,
+	type ProviderSettings,
+	type SubagentDefinition,
+	type SubagentRunSnapshot,
+	type SubagentToolActivity,
+	type SubagentTranscriptMessage,
 } from "@roo-code/types"
 
 import { Task } from "../task/Task"
@@ -64,7 +65,15 @@ function resolveModelConfiguration(base: ProviderSettings, override?: string): P
 		return base
 	}
 
-	return { ...base, apiModelId: override }
+	// Each provider reads its model from its own field (`openRouterModelId`,
+	// `ollamaModelId`, ...), so writing `apiModelId` is ignored there. Use the
+	// provider definition's field, and keep `apiModelId` for a provider without
+	// one (for example the custom provider).
+	const modelIdKey = providerDefinitionList.find(
+		(definition) => definition.apiProvider === base.apiProvider,
+	)?.modelIdKey
+
+	return modelIdKey ? { ...base, [modelIdKey]: override } : { ...base, apiModelId: override }
 }
 
 function extractPath(params: Record<string, unknown>): string | undefined {

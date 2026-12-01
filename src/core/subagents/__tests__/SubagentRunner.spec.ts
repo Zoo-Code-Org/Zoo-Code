@@ -352,6 +352,39 @@ describe("SubagentRunner", () => {
 		await promise
 	})
 
+	it("writes a model override to the provider's own model field", async () => {
+		const parentTask = {
+			...makeParentTask(),
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "test-key",
+				openRouterModelId: "old-model",
+			},
+		}
+		const runner = new SubagentRunner(
+			makeOptions({
+				parentTask: parentTask as never,
+				request: {
+					agent: "explore",
+					description: "run-1",
+					prompt: "x",
+					isolation: "none",
+					model: "new-model",
+				},
+			}),
+		)
+		const promise = runner.run()
+
+		expect(lastTask.apiConfiguration).toMatchObject({
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterModelId: "new-model",
+		})
+		expect(lastTask.apiConfiguration).not.toHaveProperty("apiModelId")
+
+		lastTask.subagentStopRequested = true
+		await promise
+	})
+
 	it("forwards a transcript chunk to the listener without throwing", () => {
 		const runner = new SubagentRunner(makeOptions())
 		const message = {

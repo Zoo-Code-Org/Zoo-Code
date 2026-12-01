@@ -1104,6 +1104,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 					id: "tool_call_delegate",
 					name: "new_task",
 					params: { mode: "code", message: "Do more work" },
+					nativeArgs: { mode: "code", message: "Do more work" },
 					partial: false,
 				},
 			]
@@ -1121,6 +1122,79 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 					}),
 				]),
 			)
+		})
+
+		it("rejects a tool outside the subagent definition's allowed set", async () => {
+			mockTask.subagent = {
+				runId: "run-1",
+				groupId: "group-1",
+				definition: {
+					name: "explore",
+					description: "Explores",
+					systemPrompt: "Explore.",
+					source: "builtin",
+					readonly: true,
+					tools: ["read_file"],
+				},
+			}
+			mockTask.assistantMessageContent = [
+				{
+					type: "tool_use",
+					id: "tool_call_write",
+					name: "write_to_file",
+					params: { path: "src/a.ts", content: "x" },
+					nativeArgs: { path: "src/a.ts", content: "x" },
+					partial: false,
+				},
+			]
+
+			await presentAssistantMessage(mockTask, baseSnapshot)
+
+			expect(mockTask.userMessageContent).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						type: "tool_result",
+						tool_use_id: "tool_call_write",
+						is_error: true,
+						content: expect.stringContaining("not available to a subagent"),
+					}),
+				]),
+			)
+		})
+
+		it("allows a tool the subagent definition offers", async () => {
+			const handle = vi.spyOn(readFileTool, "handle").mockResolvedValue(undefined)
+
+			try {
+				mockTask.subagent = {
+					runId: "run-1",
+					groupId: "group-1",
+					definition: {
+						name: "explore",
+						description: "Explores",
+						systemPrompt: "Explore.",
+						source: "builtin",
+						readonly: true,
+						tools: ["read_file"],
+					},
+				}
+				mockTask.assistantMessageContent = [
+					{
+						type: "tool_use",
+						id: "tool_call_read",
+						name: "read_file",
+						params: { path: "src/a.ts" },
+						nativeArgs: { path: "src/a.ts" },
+						partial: false,
+					},
+				]
+
+				await presentAssistantMessage(mockTask, baseSnapshot)
+
+				expect(handle).toHaveBeenCalled()
+			} finally {
+				handle.mockRestore()
+			}
 		})
 	})
 })
