@@ -7844,6 +7844,7 @@ describe("ClineProvider", () => {
 			let deletionObserved: Promise<void> | undefined
 			let deletion: Promise<void> | undefined
 			let thirdChoseProfile: Promise<unknown> | undefined
+			let thirdChoseProfileObserved: Promise<unknown> | undefined
 			let firstWriteStarted = false
 			let secondWriteRejectedAtStorage = 0
 			let compensationEntered = false
@@ -7977,6 +7978,11 @@ describe("ClineProvider", () => {
 						apiConfiguration: chosenSettings,
 					})
 				})
+				// Attach the rejection observer at once, the way this cell watches the deletion: the
+				// choice can reject while this row is still pumping the fake clock, and a rejection
+				// with no observer by then is reported even though the body below awaits this very
+				// promise. The body keeps its own await, so a failed choice still fails this cell.
+				thirdChoseProfileObserved = thirdChoseProfile.catch(() => {})
 				for (
 					let pumped = 0;
 					pumped < 80 && third["viewLocalState"].currentApiConfigName !== "chosen-profile";
@@ -8045,7 +8051,10 @@ describe("ClineProvider", () => {
 				// held write has not entered yet, then dispose over both.
 				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
 				await deletionObserved
-				await thirdChoseProfile
+				// Settle the queued choice through its observer: a choice that rejected must not throw
+				// here, because the lines below restore the clock, drain the write queue and dispose
+				// the views, and a throw here would replace the failure this cell is about.
+				await thirdChoseProfileObserved
 				vi.useRealTimers()
 				await ClineProvider["persistedViewStateWriteQueue"]
 				await first.dispose()
