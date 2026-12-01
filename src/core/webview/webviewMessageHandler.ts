@@ -710,8 +710,16 @@ export const webviewMessageHandler = async (
 								// The durable view entry carries only mode and currentApiConfigName (see
 								// _persistViewLocalStateFromMutation), so this seed is an in-memory overlay write; the
 								// pin below is what persists.
-								await provider.saveViewState("apiConfiguration", seedSettings)
-								await provider.saveViewState("currentApiConfigName", globalConfigName)
+								// Review cid 4746979121: the pin and its settings move as one provider mutation.
+								// The two single-key writes this replaced let the seed land first, so a rejected pin
+								// left the provider holding profile B's settings under a pin that still named the
+								// deleted profile A: the durable write never happened, but the buffer had moved.
+								// One mutation persists the pin before either in-memory field changes, so a failed
+								// repair leaves both prior fields alone and the next launch retries it.
+								await provider.saveViewState({
+									apiConfiguration: seedSettings,
+									currentApiConfigName: globalConfigName,
+								})
 								// The repair changes what this view resolves to, so the state has to be posted: the
 								// two writes above update provider state without posting it, and the listApiConfig
 								// message below carries the profile list only, so without this the webview keeps
@@ -1003,10 +1011,17 @@ export const webviewMessageHandler = async (
 									await provider.providerSettingsManager.getProfile({ name: pinnedName })
 								await provider.saveViewState("apiConfiguration", seedProfile as ProviderSettings)
 							} catch (error) {
+								// Review cid 4746979128: an unreadable record must not move this view's pin. Clearing
+								// the overlay and writing the name anyway left the view reporting profile B while it
+								// ran profile A's shared settings, and a caller that supplied a requestId got a
+								// successful settingsSaveResult for a save that had not installed the record. Fail
+								// the update through the same response the pin write above uses, so the caller can
+								// retry with the pin and the overlay both still on the previous profile. Clearing a
+								// pin is the separate arm below, where the caller asked for it.
 								provider.log(
-									`[updateSettings] Unable to resolve API profile '${pinnedName}'; cleared this view's settings overlay instead of keeping the previous profile's: ${error instanceof Error ? error.message : String(error)}`,
+									`[updateSettings] Unable to resolve API profile '${pinnedName}'; this view's pin and settings overlay stay on the previous profile and the save failed: ${error instanceof Error ? error.message : String(error)}`,
 								)
-								await provider.saveViewState("apiConfiguration", undefined)
+								throw error
 							}
 						} else {
 							// The pin is being cleared, so nothing should keep serving settings under no name.

@@ -977,8 +977,12 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 		// The order matters more than the individual calls: the re-pin changes what this view
 		// resolves to, and neither write below posts anything by itself.
 		const order: string[] = []
+		// Review cid 4746979121: the repair writes pin and settings as one call now, so the
+		// order log records the fields that single call carried - the ordering the row below
+		// asserts is the single-key harness's, kept meaningful under the paired write.
 		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async (...args: unknown[]) => {
-			order.push(`save:${String(args[0])}`)
+			const values = args[0] as Record<string, unknown>
+			for (const key of Object.keys(values)) order.push(`save:${String(key)}`)
 		})
 		vi.mocked(mockClineProvider.postStateToWebview).mockImplementation(async () => {
 			order.push("post")
@@ -988,18 +992,33 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 		await new Promise((resolve) => setImmediate(resolve))
 		// The view pin is re-pinned to the first available profile,
 		// and the shared global selection is left untouched: no global write, no global activation.
-		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith("currentApiConfigName", "shared-profile")
+		// Review cid 4746979121: the repaired pin is one provider mutation that carries the pin
+		// together with the settings belonging to it.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
 		// A re-pin that leaves the overlay empty is half a repair: a view whose overlay carries a
 		// name but no apiConfiguration resolves that field from the shared store, so it would
 		// display its own pin while running whatever profile the shared selection names next. The
 		// seed mirrors loadViewState - the stored record without its name.
 		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledWith({ name: "shared-profile" })
-		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith("apiConfiguration", {
+		expect(vi.mocked(mockClineProvider.saveViewState).mock.calls[0][0].apiConfiguration).toEqual({
 			id: "shared-profile-id",
 			apiProvider: providerIdentifiers.anthropic,
 			apiKey: "sk-shared-profile",
 		})
 		expect(mockClineProvider.saveViewState).not.toHaveBeenCalledWith("apiConfiguration", undefined)
+		// The same invariant on the paired write: a successful record read is never followed by
+		// a pin that lands with an empty overlay.
+		expect(mockClineProvider.saveViewState).not.toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
 		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith(
 			"currentApiConfigName",
 			"shared-profile",
@@ -1026,22 +1045,42 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 		await new Promise((resolve) => setImmediate(resolve))
 		// The view pin follows the still-valid shared global selection, not the first
 		// profile in the list; the global selection is left untouched.
-		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith("currentApiConfigName", "shared-profile")
+		// Review cid 4746979121: the profile this view follows is asserted on the single call
+		// that carries the pin together with its settings.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
 		expect(mockClineProvider.saveViewState).not.toHaveBeenCalledWith("currentApiConfigName", "first-listed")
+		expect(mockClineProvider.saveViewState).not.toHaveBeenCalledWith({
+			apiConfiguration: expect.anything(),
+			currentApiConfigName: "first-listed",
+		})
 		expect(mockClineProvider.activateProviderProfile).not.toHaveBeenCalled()
 	})
 
-	it("seeds the re-pinned profile's settings before persisting the re-pin so a failed pin stays retryable", async () => {
+	it("writes the re-pinned profile's settings together with the re-pin so a failed write stays retryable", async () => {
+		// Review cid 4746979121 rewrote this row's title, its harness and its two assertions:
+		// the repair no longer seeds first and pins after. It writes both fields as one mutation
+		// whose durable half is the pin, so the failure injected here is that single write, and
+		// the invariant is that neither field moved when it rejected - the invalid selection
+		// stays retryable on the next launch instead of a valid pin serving the deleted
+		// profile's buffered settings.
 		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
 			async (name: string) => name === "shared-profile",
 		)
-		const calls: Array<[string, unknown]> = []
+		const calls: Array<unknown> = []
 		const originalSaveViewState = mockClineProvider.saveViewState
-		mockClineProvider.saveViewState = vi.fn(async (key: string, value: unknown) => {
-			calls.push([key, value])
-			if (key === "currentApiConfigName") {
-				throw new Error("pin write failed")
-			}
+		// The stub parameter is unknown because the public saveViewState is overloaded (one key,
+		// or several keys as one mutation) and a stub typed for the single-key shape is not
+		// assignable to the overloaded method.
+		mockClineProvider.saveViewState = vi.fn(async (keyOrValues: unknown) => {
+			calls.push(keyOrValues)
+			throw new Error("pin write failed")
 		})
 		try {
 			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
@@ -1050,14 +1089,32 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 			mockClineProvider.saveViewState = originalSaveViewState
 		}
 
-		// The seed must land before the pin write: a failed seed leaves the pin unwritten, so the
-		// merged selection stays invalid and the repair retries on the next launch instead of a
-		// valid pin serving the deleted profile's buffered settings.
-		expect(calls[0]).toEqual([
-			"apiConfiguration",
-			{ id: "shared-profile-id", apiProvider: providerIdentifiers.anthropic, apiKey: "sk-shared-profile" },
+		// The one attempted mutation, named as the call that carries the pin together with the
+		// settings that belong to it.
+		expect(calls).toEqual([
+			{
+				apiConfiguration: {
+					id: "shared-profile-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "sk-shared-profile",
+				},
+				currentApiConfigName: "shared-profile",
+			},
 		])
-		expect(calls).toContainEqual(["currentApiConfigName", "shared-profile"])
+		expect(calls).toContainEqual({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		// The single-key overlay write that used to run ahead of the pin is gone, so a rejected
+		// repair cannot leave the new profile's settings in this view's buffer at all.
+		// The exact array above is the whole record of writes: one attempted mutation, and the
+		// repair never reaches a second write after the durable one failed. The assertion is on
+		// the recorded calls rather than on the mock because this row swaps in its own stub and
+		// restores the module-level double before it asserts.
 	})
 
 	it("re-pins without a settings snapshot when the profile record vanishes before the seed read", async () => {
@@ -1072,8 +1129,14 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 		// A seed read that fails must not cost the view the repair: the overlay falls back to empty
 		// and the pin still lands, so the re-pin is not swallowed by the catch around this block.
 		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledWith({ name: "shared-profile" })
-		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith("apiConfiguration", undefined)
-		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith("currentApiConfigName", "shared-profile")
+		// Review cid 4746979121: a re-pin without a settings snapshot is one mutation that
+		// carries the pin together with an explicitly absent overlay - the pin still lands, and it
+		// never lands next to a record that could not be read.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledTimes(1)
 		expect(mockClineProvider.log).toHaveBeenCalledWith(
 			expect.stringContaining('Seed read failed for "shared-profile"'),
 		)
@@ -2250,7 +2313,7 @@ describe("webviewMessageHandler - updateSettings profile pin", () => {
 		expect(order).toEqual(["seed:apiConfiguration", "write:currentApiConfigName"])
 	})
 
-	it("clears the overlay instead of serving a stale one when the selected record cannot be read", async () => {
+	it("keeps the pin and its settings on the previous profile when the selected record cannot be read", async () => {
 		const view = mockClineProvider as unknown as {
 			providerSettingsManager: { getProfile: ReturnType<typeof vi.fn> }
 		}
@@ -2258,18 +2321,69 @@ describe("webviewMessageHandler - updateSettings profile pin", () => {
 			getProfile: vi.fn().mockRejectedValue(new Error("secrets read failed")),
 		}
 		const logSpy = vi.mocked(mockClineProvider.log)
+		// These module-level doubles are shared between rows and their call histories are not
+		// reset here, so the row snapshots the write counts first and asserts none were added.
+		const overlayWritesBefore = vi.mocked(mockClineProvider.saveViewState).mock.calls.length
+		const providerWritesBefore = vi.mocked(mockClineProvider.setValue).mock.calls.length
+		const globalWritesBefore = vi.mocked(mockClineProvider.contextProxy.setValue).mock.calls.length
 
-		await webviewMessageHandler(mockClineProvider, {
-			type: "updateSettings",
-			updatedSettings: { currentApiConfigName: "profile-b" },
-		})
+		// Review cid 4746979128 rewrote this row's title and its two assertions. An unreadable
+		// record used to clear this view's overlay and move the pin anyway: the view then reported
+		// profile B while it ran profile A's settings, and a caller got a successful
+		// settingsSaveResult for a save that had not installed the record. The save fails now,
+		// with the pin and the overlay both left on the previous profile. The failure surfaces
+		// through the path updateSettings already has: the branch rethrows, the surrounding catch
+		// records it, a caller that supplied a requestId receives
+		// settingsSaveResult { success: false, error }, and the message promise itself rejects for
+		// callers that did not - so there is no unhandled rejection on either path.
+		await expect(
+			webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { currentApiConfigName: "profile-b" },
+			}),
+		).rejects.toThrow("secrets read failed")
 
 		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Unable to resolve API profile 'profile-b'"))
-		// An unreadable record must not leave the previous profile's settings under the new name:
-		// the overlay is cleared, which is what an unresolvable pin already means elsewhere.
-		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith("apiConfiguration", undefined)
-		// The pin itself still lands, so the selection is not silently dropped.
-		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", "profile-b")
+		// Nothing was written to this view's overlay - no clear, and no seed under a name whose
+		// record could not be read.
+		expect(vi.mocked(mockClineProvider.saveViewState).mock.calls).toHaveLength(overlayWritesBefore)
+		// The pin does not move either: the selection is not rewritten to a profile whose record
+		// could not be read, so the view keeps its previous pin serving its previous settings.
+		expect(vi.mocked(mockClineProvider.contextProxy.setValue).mock.calls).toHaveLength(globalWritesBefore)
+		expect(vi.mocked(mockClineProvider.setValue).mock.calls).toHaveLength(providerWritesBefore)
+	})
+
+	it("reports a failed save to the caller when the selected record cannot be read", async () => {
+		// Review cid 4746979128 asked for the existing save-failure response on this path. The
+		// caller that supplied a requestId is the one that gets it, and it has to say the save
+		// failed: the same row above shows the promise rejecting for callers without a requestId.
+		const view = mockClineProvider as unknown as {
+			providerSettingsManager: { getProfile: ReturnType<typeof vi.fn> }
+		}
+		view.providerSettingsManager = {
+			getProfile: vi.fn().mockRejectedValue(new Error("secrets read failed")),
+		}
+		const overlayWritesAtStart = vi.mocked(mockClineProvider.saveViewState).mock.calls.length
+		const providerWritesAtStart = vi.mocked(mockClineProvider.setValue).mock.calls.length
+
+		await expect(
+			webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { currentApiConfigName: "profile-b" },
+				requestId: "save-unreadable-record",
+			}),
+		).rejects.toThrow("secrets read failed")
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "settingsSaveResult",
+			requestId: "save-unreadable-record",
+			success: false,
+			error: "secrets read failed",
+		})
+		// The response is the only write this failure produces: the pin, the overlay and the
+		// shared selection all stay where they were, so the caller can retry the same save.
+		expect(vi.mocked(mockClineProvider.saveViewState).mock.calls).toHaveLength(overlayWritesAtStart)
+		expect(vi.mocked(mockClineProvider.setValue).mock.calls).toHaveLength(providerWritesAtStart)
 	})
 
 	it("restores the view's prior overlay when the pin write fails after the seed", async () => {

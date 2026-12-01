@@ -1278,17 +1278,35 @@ export class ClineProvider
 	}
 
 	/**
-	 * Saves a single view-local state value. The in-memory buffer is always updated; the
-	 * non-secret subset (mode, currentApiConfigName) is persisted durably under the view
-	 * id active when the change was made, re-keyed to the stable id on registration.
+	 * Saves view-local state: one value at a time, or several values as one mutation.
+	 * The in-memory buffer is always updated; the non-secret subset (mode,
+	 * currentApiConfigName) is persisted durably under the view id active when the
+	 * change was made, re-keyed to the stable id on registration.
+	 *
+	 * The object shape is here for the launch repair reviewed in cid 4746979121: the
+	 * view pin and the settings that belong to it must not be two writes, because only
+	 * the pin persists, and a failure between the two left the view serving one
+	 * profile's settings under a pin that still named the deleted profile. Both shapes
+	 * delegate to the same mutation, which persists the durable subset before touching
+	 * the buffer.
 	 */
 	public async saveViewState<K extends keyof ViewLocalStateValues>(
 		key: K,
 		value: ViewLocalStateValues[K] | undefined,
+	): Promise<void>
+	public async saveViewState(values: ViewLocalStateValues): Promise<void>
+	public async saveViewState(
+		keyOrValues: keyof ViewLocalStateValues | ViewLocalStateValues,
+		value?: unknown,
 	): Promise<void> {
-		await this._saveViewLocalStateFromMutation({ [key]: value } as ViewLocalStateValues)
+		const values =
+			typeof keyOrValues === "object" && keyOrValues !== null
+				? keyOrValues
+				: ({ [keyOrValues]: value } as ViewLocalStateValues)
 
-		this.log(`[saveViewState] Saved ${String(key)} for viewId ${this.viewId}`)
+		await this._saveViewLocalStateFromMutation(values)
+
+		this.log(`[saveViewState] Saved ${Object.keys(values).join(", ")} for viewId ${this.viewId}`)
 	}
 
 	/**
