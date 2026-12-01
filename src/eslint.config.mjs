@@ -41,6 +41,21 @@ const testResetHelperSelector = {
 		"Use the shared clearAllMocks() helper from src/test-utils/reset instead of calling vi.clearAllMocks() directly.",
 }
 
+// src/shared is also bundled into the webview, so its runtime imports come from an allowlist:
+// other files in src/shared, ../package.json, and packages that run in the browser.
+const sharedWebviewImportMessage =
+	"src/shared is also bundled into the webview. Use `import type`, move this code to the extension host, or add a browser-safe module to the allowlist in src/eslint.config.mjs."
+const sharedAllowedModules = [
+	"\\./(?!.*\\.\\./)", // A file in src/shared that does not go up a level.
+	"\\.\\./package\\.json$",
+	"@roo-code/types(/|$)",
+	"@roo-code/core/browser$",
+	"shell-quote$",
+]
+const sharedDisallowedModuleRegex = `^(?!(${sharedAllowedModules.join("|")}))`
+// An esquery regex literal ends at the first "/", so write each "/" as \x2F in the selector.
+const sharedDisallowedModuleSelectorRegex = sharedDisallowedModuleRegex.replaceAll("/", "\\x2F")
+
 /** @type {import("eslint").Linter.Config} */
 export default [
 	...config,
@@ -93,22 +108,30 @@ export default [
 			"@typescript-eslint/no-restricted-imports": [
 				"error",
 				{
-					paths: [
-						{
-							name: "vscode",
-							message:
-								"src/shared is also bundled into the webview. Use `import type` or move this code to the extension host.",
-							allowTypeImports: true,
-						},
-					],
 					patterns: [
 						{
-							regex: "^(\\.\\./)+(activate|api|core|extension|i18n|integrations|services|test-utils|utils|workers)(/|$)",
-							message:
-								"src/shared is also bundled into the webview. Do not import extension-host code from it. Use `import type` or move this code to the extension host.",
+							regex: sharedDisallowedModuleRegex,
+							message: sharedWebviewImportMessage,
 							allowTypeImports: true,
 						},
 					],
+				},
+			],
+			// no-restricted-imports does not check require() or import(). The original failure came
+			// from a dynamic import, so apply the same allowlist to both. A non-literal path cannot be
+			// checked, so it is not allowed. This block replaces no-restricted-syntax for these files,
+			// so repeat the i18n selectors.
+			"no-restricted-syntax": [
+				"error",
+				...getI18nDotKeySelectors(i18nDotKeyConfig),
+				{
+					selector: `:matches(ImportExpression > Literal.source, CallExpression[callee.name='require'] > Literal.arguments)[value=/${sharedDisallowedModuleSelectorRegex}/]`,
+					message: sharedWebviewImportMessage,
+				},
+				{
+					selector:
+						"ImportExpression[source.type!='Literal'], CallExpression[callee.name='require'][arguments.0.type!='Literal']",
+					message: sharedWebviewImportMessage,
 				},
 			],
 		},
