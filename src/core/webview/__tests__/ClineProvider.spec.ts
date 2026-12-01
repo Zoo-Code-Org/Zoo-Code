@@ -8647,6 +8647,304 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("names the rollback divergence in the settled bytes and in the value a get returns", async () => {
+			// Review comment 4749755310 reads the cells around this one as unable to see a difference
+			// between two things a rejected durable write separates: the bytes the backing store holds, and
+			// the value a get returns. On this suite the storage double only ever moves when a write is
+			// forwarded to it, so a write this cell rejects moves neither, and the assertion below the
+			// anchor can only ever read one thing. VS Code 1.100 separates them: a Memento get answers
+			// with the value an update was given before the backing write settles, and a write that then
+			// rejects leaves the backing bytes on the map that was there before. This cell keeps the
+			// scenario of the cell above intact - same three views, same aimed rejection, same rollback
+			// - and gives the storage layer those two readings, so each one is asserted by name and the
+			// cell still reads correctly when the two disagree. Names are unique to this cell because the
+			// doubles in this suite keep state between cells.
+			// Declared before the protected scope below so its finally block can name every gate and
+			// dispose every view the setup had time to build, the shape review comment 4747622535 asks for.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			let firstRePinWriteLanded = 0
+			let triggerRejected = 0
+			let mergeWriteRejectedAtStorage = 0
+			let keeperWritesBeforeTarget = 0
+			let releaseSecondWrite: (() => void) | undefined
+			// Held-open durable write: the seam below parks the second sibling own re-pin write on this
+			// promise, and this cell releases it only after it has looked at the state while that write was
+			// still in flight. Review comment 4748688438 asks for exactly that check, so the gate is declared
+			// outside the protected scope below - its finally block has to be able to release it even when an
+			// assertion threw first.
+			const secondWriteGate = new Promise<void>((resolveGate) => {
+				releaseSecondWrite = () => {
+					releaseSecondWrite = undefined
+					resolveGate()
+				}
+			})
+			let deletion: Promise<void> | undefined
+			let deletionObserved: Promise<void> | undefined
+			try {
+				vi.useFakeTimers()
+				// Defensive: the doubles in this suite can leave console writes pending at worker teardown.
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(provider)
+				const sibling = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(sibling)
+				const second = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(second)
+				const oldProfile: ProviderSettingsEntry = {
+					name: "readback-old-profile",
+					id: "readback-old-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "readback-keeper-profile",
+					id: "readback-keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				const deletedSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					apiKey: "readback-old-key",
+					id: "readback-old-id",
+				}
+				const keeperSettings = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "readback-keeper-key",
+					id: "readback-keeper-id",
+				}
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", "readback-keeper-profile")
+				await provider.contextProxy.setProviderSettings(keeperSettings)
+				await provider.setViewStateId("readback-sidebar-view")
+				// The deleting view pins a survivor of its own, so the deletion reaches the sibling re-pin and
+				// then posts state: that post is the failure the compensation runs against.
+				await provider.saveViewState("currentApiConfigName", "readback-keeper-profile")
+				await provider.saveViewState("apiConfiguration", keeperSettings)
+				await sibling.setViewStateId("readback-sibling-view")
+				await sibling.saveViewState("currentApiConfigName", "readback-old-profile")
+				// The second sibling pins the deleted profile as well: its own re-pin write is the one this
+				// cell rejects, which is what lets the deletion reach the compensation with the first
+				// sibling durable re-pin already committed in storage.
+				await second.setViewStateId("readback-held-view")
+				await second.saveViewState("currentApiConfigName", "readback-old-profile")
+				// Two readings of the same key: what a get answers now, and the bytes a reload would read.
+				// Only a write that settles successfully moves the second.
+				type StoredStates = Record<string, { currentApiConfigName?: string } | undefined>
+				const optimisticGet = true
+				let backingStates: StoredStates = {}
+				const getPin = (viewStateId: string): string | undefined =>
+					(mockContext.globalState.get("viewStates") as StoredStates | undefined)?.[viewStateId]
+						?.currentApiConfigName
+				const backingPin = (viewStateId: string): string | undefined =>
+					backingStates[viewStateId]?.currentApiConfigName
+				const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+				cleanups.push(() => instancesSpy.mockRestore())
+				// The instance registry is environment: the re-pin must see exactly these three views.
+				instancesSpy.mockReturnValue([provider, sibling, second])
+				// Double assertion: setValue is generic over the state key and the seam only ever forwards
+				// one key/value pair through it, so each wrapper is re-typed to that pair shape. The seam
+				// cannot read the writer out of the value - four writes name both siblings at once, because
+				// each one rebuilds the whole map from what storage holds at that instant - so each sibling
+				// own ContextProxy tags the map object it hands over, and only a map tagged by the second
+				// sibling is rejected. That aims the rejection at the second sibling own re-pin write, which
+				// is what lets this cell check that the rollback opens after a sibling re-pin that really
+				// succeeded. The rollback own merged map, which names the deleted profile for both siblings,
+				// is recognised after that trigger has been released.
+				const writeIssuer = new WeakMap<object, "first-sibling" | "second-sibling">()
+				for (const [issuerLabel, issuerInstance] of [
+					["first-sibling", sibling],
+					["second-sibling", second],
+				] as const) {
+					const proxy = issuerInstance.contextProxy
+					const issueToStorage = proxy.setValue.bind(proxy)
+					// Double assertion: setValue is generic over the state key, and the tag only ever forwards one
+					// key/value pair through it, so the wrapper is re-typed to that pair shape.
+					const setValueSpy = vi.spyOn(proxy, "setValue").mockImplementation(((
+						key: string,
+						value: unknown,
+					) => {
+						if (key === "viewStates" && value && typeof value === "object") {
+							writeIssuer.set(value as object, issuerLabel)
+						}
+						return issueToStorage(key as never, value as never)
+					}) as typeof proxy.setValue)
+					cleanups.push(() => setValueSpy.mockRestore())
+				}
+				const storageSeam = mockContext.globalState as unknown as {
+					update: (key: string, value: unknown) => unknown
+				}
+				const durableUpdate = storageSeam.update
+				cleanups.push(() => {
+					storageSeam.update = durableUpdate
+				})
+				backingStates = { ...(mockContext.globalState.get("viewStates") as StoredStates | undefined) }
+				storageSeam.update = (key: string, value: unknown) => {
+					if (key !== "viewStates") {
+						return durableUpdate(key, value)
+					}
+					const states = value as StoredStates
+					const firstPin = states["readback-sibling-view"]?.currentApiConfigName
+					const secondPin = states["readback-held-view"]?.currentApiConfigName
+					let applied = false
+					if (optimisticGet) {
+						// A Memento moves what a get answers as soon as update is called with the new map.
+						void durableUpdate(key, value)
+						applied = true
+					}
+					if (firstPin === "readback-keeper-profile" && secondPin === "readback-keeper-profile") {
+						if (writeIssuer.get(value as object) === "second-sibling" && triggerRejected === 0) {
+							keeperWritesBeforeTarget = firstRePinWriteLanded
+							triggerRejected++
+							return secondWriteGate.then(() =>
+								Promise.reject(new Error("readback held sibling re-pin write down")),
+							)
+						}
+						firstRePinWriteLanded++
+						backingStates = { ...states }
+						return applied ? Promise.resolve() : durableUpdate(key, value)
+					}
+					if (
+						triggerRejected === 1 &&
+						mergeWriteRejectedAtStorage === 0 &&
+						firstPin === "readback-old-profile" &&
+						secondPin === "readback-old-profile"
+					) {
+						// The rollback merged write: it lands on the get reading, and the settled bytes below
+						// stay on whatever the last successful write left there. The cell rejects it here.
+						mergeWriteRejectedAtStorage++
+						return Promise.reject(new Error("readback rollback merge write down"))
+					}
+					backingStates = { ...states }
+					return applied ? Promise.resolve() : durableUpdate(key, value)
+				}
+				for (const instance of [provider, sibling, second]) {
+					const postSpy = vi.spyOn(instance, "postStateToWebview").mockResolvedValue(undefined)
+					cleanups.push(() => postSpy.mockRestore())
+				}
+				const rollbackLogLines: string[] = []
+				const logSpy = vi.spyOn(provider, "log").mockImplementation((line: string) => {
+					rollbackLogLines.push(String(line))
+				})
+				cleanups.push(() => logSpy.mockRestore())
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([keeperProfile])
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "readback-keeper-profile",
+					id: "readback-keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "readback-keeper-key",
+				})
+				vi.spyOn(provider.providerSettingsManager, "getSelectionAndModeConfigs").mockResolvedValue({
+					currentApiConfigName: "readback-keeper-profile",
+					modeApiConfigs: {},
+				})
+				vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("restored")
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) =>
+					"name" in params && params.name === "readback-old-profile"
+						? { name: "readback-old-profile", ...deletedSettings }
+						: { name: "readback-keeper-profile", ...keeperSettings },
+				)
+				deletion = provider.deleteProviderProfile(oldProfile)
+				deletionObserved = deletion.catch(() => {})
+				for (let pumped = 0; pumped < 200 && triggerRejected === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				// P1 (review comment 4748688438): the write this cell aims at is the second sibling own re-pin
+				// write. The seam saw exactly two map writes naming both siblings before it - the deletion own
+				// re-point pass and the first sibling own re-pin - and the targeted write is still in flight: the
+				// rollback has not attempted its merged map while it is pending, so the compensation opens after a
+				// sibling re-pin that really succeeded and not instead of one.
+				expect(triggerRejected).toBe(1)
+				expect(keeperWritesBeforeTarget).toBe(2)
+				expect(mergeWriteRejectedAtStorage).toBe(0)
+				// P2: while that write is still pending, the first sibling already pins the replacement in both
+				// layers: its own re-pin committed to storage and moved its own buffer.
+				expect(getPin("readback-sibling-view")).toBe("readback-keeper-profile")
+				expect(backingPin("readback-sibling-view")).toBe("readback-keeper-profile")
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("readback-keeper-profile")
+				releaseSecondWrite?.()
+				for (let pumped = 0; pumped < 200; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				await deletionObserved
+				await vi.advanceTimersByTimeAsync(0)
+				await ClineProvider["persistedViewStateWriteQueue"]
+				// P3: two distinct rejections, each recorded at the seam: the targeted write really rejected, and
+				// the rollback really did attempt its merged map exactly once.
+				expect(triggerRejected).toBe(1)
+				expect(mergeWriteRejectedAtStorage).toBe(1)
+				// N1 (the settled reading): the rejected merge write moved no bytes. A reload still reads the
+				// replacement for both sibling pins, because the merge never landed.
+				expect(backingPin("readback-sibling-view")).toBe("readback-keeper-profile")
+				expect(backingPin("readback-held-view")).toBe("readback-keeper-profile")
+				// N2 (the get reading): the very same two views answer with the deleted profile, because the
+				// rejected write had already handed that map to the storage layer and a Memento does not take
+				// it back. The two readings are named apart rather than merged into one claim about
+				// disagreement: this is exactly the state review comment 4749755310 says the old assertion
+				// could not tell apart, and it is why the read-back below cannot settle it.
+				expect(getPin("readback-sibling-view")).toBe("readback-old-profile")
+				expect(getPin("readback-held-view")).toBe("readback-old-profile")
+				// N3: what the write layer reads back on a rejection is the get reading, so the cache agrees
+				// with the value a get answers and not with the bytes - the same object, not merely a similar
+				// one. Every live view therefore serves a pin no reload will reproduce, and the next write
+				// from any of them persists it. Pinned as it stands: closing the gap is production work for a
+				// follow-up cell, not something this cell rewrites.
+				expect(provider.contextProxy.getValue("viewStates")).toBe(mockContext.globalState.get("viewStates"))
+				expect(provider.contextProxy.getValue("viewStates")).not.toBe(backingStates)
+				// N4: the rollback reports the leg that failed and names the write that rejected it.
+				expect(
+					rollbackLogLines.some((line) =>
+						line.includes("failed to restore the persisted view pins: readback rollback merge write down"),
+					),
+				).toBe(true)
+				// N5: the deletion rejects with the failure that opened the compensation, not with the write
+				// that failed to repair anything.
+				await expect(deletion).rejects.toThrow("readback held sibling re-pin write down")
+			} finally {
+				// Settle the released deletion first, under the fake clock that is still installed, then put the
+				// fixtures back: an assertion that failed above leaves this deletion pending, and its resumed
+				// rollback must not run against already-restored spies or against real timers. Nothing is swallowed
+				// here - the settle leg is the try and the restoration is its finally - so an assertion error, or a
+				// rejection surfacing while the released deletion settles, still reaches the runner after the
+				// fixtures are restored and every built view is disposed (review comment 4748688451).
+				releaseSecondWrite?.()
+				try {
+					await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+					await deletionObserved
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					vi.useRealTimers()
+					await ClineProvider["persistedViewStateWriteQueue"]
+					for (const instance of built.reverse()) {
+						await instance.dispose()
+					}
+				}
+			}
+		})
+
 		it("leaves a view that re-selected the replacement while its own deletion replay waited", async () => {
 			// Review comment 4747622590: the live replay of a rolled-back deletion decides with the name
 			// the view still pins plus the recorded view id, and a view that selected the very name this
