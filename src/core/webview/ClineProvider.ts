@@ -594,16 +594,6 @@ export class ClineProvider
 	private durableViewPinWriteOwner: symbol | undefined
 
 	/**
-	 * The token of the profile deletion currently running on this view, and undefined outside one.
-	 * The deletion drives the activation path to move its own view onto the replacement, and that
-	 * path saves through the same view-local save a selection from the webview uses, so the writer
-	 * has to name the deletion here as well: read on its own, that write looks exactly like this view
-	 * selecting the replacement, and both rollback legs would leave a pin this deletion still owns.
-	 * A view on which no deletion runs keeps clearing its own claim.
-	 */
-	private activeProfileDeletionPinOwner: symbol | undefined
-
-	/**
 	 * Local state buffer for this specific view instance.
 	 * Used to isolate mode, apiConfiguration, and other fields from the shared ContextProxy singleton
 	 * when running in parallel (multi-tab) mode.
@@ -1013,12 +1003,12 @@ export class ClineProvider
 			// moves the claim: a mode-only write names no profile and is not a selection. The writer identity
 			// moves it, not the value it wrote - a view that selects the very profile a profile deletion had
 			// just written into that entry owns the entry from then on, and that deletion has nothing left to
-			// roll back. Every writer but a profile deletion passes no token, which is how a later selection
-			// takes a pin away from a rollback that is still in flight.
-			// The fallback names the deletion running on this view, whose own activation writes a
-			// profile into this pin through this very save; no other writer supplies a token.
+			// roll back. The token rides on the write that names the profile: the profile deletion passes one
+			// on the activation it runs on its own view, and every other writer - a settings save from this
+			// view webview included - passes none, so a selection the user completes while the deletion still
+			// awaits a sibling re-pin clears the claim and the rollback leaves that newer choice alone.
 			if ("currentApiConfigName" in values) {
-				this.durableViewPinWriteOwner = options.pinWriteOwner ?? this.activeProfileDeletionPinOwner
+				this.durableViewPinWriteOwner = options.pinWriteOwner
 			}
 		})
 
@@ -3991,12 +3981,10 @@ export class ClineProvider
 		}
 
 		try {
-			// Credit this view own writes to this deletion for the whole write group below: the
-			// activation inside it moves this view onto the replacement through the same
-			// view-local save a selection from the webview uses, and read on its own that write is
-			// indistinguishable from a selection this rollback may not undo. The finally below puts
-			// this view own saves back under its own authorship.
-			this.activeProfileDeletionPinOwner = pinWriteOwner
+			// Ownership travels on the writes themselves: the re-point below carries the token, and so does
+			// the activation of this view own pin further down. Any other write this view makes while this
+			// deletion runs - a settings save from its webview, say - carries none, and the rollback then
+			// leaves that newer choice alone.
 			// Re-point any persisted view pin that referenced the deleted profile so views
 			// do not rehydrate a missing profile name after a reload.
 			await this.repointPersistedViewStates(profileToDelete.name, profileToActivate, { pinWriteOwner })
@@ -4020,7 +4008,9 @@ export class ClineProvider
 				// viewLocalState.apiConfiguration and the current task's api handler are
 				// refreshed; a name-only update would leave the deleted profile's settings
 				// behind in both.
-				await this.activateProviderProfile({ name: profileToActivate })
+				// The activation writes this view own pin through this view view-local save, exactly as a
+				// selection would: hand that write the deletion token so the claim lands on the deletion.
+				await this.activateProviderProfile({ name: profileToActivate }, { pinWriteOwner })
 
 				// The return below would otherwise skip the sibling re-pin further down:
 				// the activation's pinned-name refresh only selects siblings pinned to
@@ -4321,9 +4311,6 @@ export class ClineProvider
 				// failure - not a repair error - what the caller sees.
 			}
 			throw error
-		} finally {
-			// This deletion is done writing through this view, in either direction.
-			this.activeProfileDeletionPinOwner = undefined
 		}
 	}
 
@@ -4558,6 +4545,8 @@ export class ClineProvider
 			preserveForeignTask?: boolean
 			/** Rebuild and sticky-write only when this task is still current. */
 			expectedCurrentTaskId?: string
+			/** Writer token for the durable view pin this activation writes (profile deletion only). */
+			pinWriteOwner?: symbol
 		},
 	) {
 		return this.enqueueProviderProfileMutation((signal) =>
@@ -4577,6 +4566,8 @@ export class ClineProvider
 			// return (a profile lookup failure must stay reconcilable).
 			onSharedWriteStart?: () => void
 			expectedCurrentTaskId?: string
+			/** Writer token for the durable view pin this activation writes (profile deletion only). */
+			pinWriteOwner?: symbol
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
@@ -4672,7 +4663,9 @@ export class ClineProvider
 					// Route through setValue so the in-memory viewLocalState buffer tracks the
 					// activated profile: a plain ContextProxy write would leave a stale loaded
 					// currentApiConfigName shadowing the new value in getValues().
-					this.setValue("currentApiConfigName", name),
+					// The pin write goes out through setValue with the caller token: a profile deletion owns
+					// the activation write of its own view, and no other caller supplies one.
+					this.setValue("currentApiConfigName", name, { pinWriteOwner: options?.pinWriteOwner }),
 					this.contextProxy.setProviderSettings(providerSettings),
 					// setProviderSettings writes the shared store directly, bypassing the
 					// view-local mutation path: clear this view's buffered apiConfiguration
@@ -6296,7 +6289,11 @@ export class ClineProvider
 		return this.contextProxy.getValue(key)
 	}
 
-	public async setValue<K extends keyof RooCodeSettings>(key: K, value: RooCodeSettings[K]) {
+	public async setValue<K extends keyof RooCodeSettings>(
+		key: K,
+		value: RooCodeSettings[K],
+		options: { pinWriteOwner?: symbol } = {},
+	) {
 		if (key === "mode" && value !== undefined) {
 			// The generic signature keeps the nominal RooCodeSettings[K] even after K is
 			// narrowed to "mode" (runtime type string | undefined); one assertion to the
@@ -6338,7 +6335,7 @@ export class ClineProvider
 			throw error
 		}
 		try {
-			await this._saveViewLocalStateFromMutation({ [key]: value })
+			await this._saveViewLocalStateFromMutation({ [key]: value }, options)
 		} catch (error) {
 			// The per-view record did not land: restore the prior shared value so the two
 			// persistence layers cannot diverge, then surface the original failure.

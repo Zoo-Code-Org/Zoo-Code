@@ -8905,6 +8905,280 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("keeps a selection the user completed on the deleting view when a sibling re-pin fails", async () => {
+			// Review comment 4748265808: while this deletion awaited a sibling re-pin, every view pin this view
+			// wrote in that window inherited the deletion token, including the ordinary selection the user
+			// completed here. The compensation then passed its own ownership check on that write, put the
+			// deleted profile back into this view stored pin, and left the live buffer on the replacement, so
+			// a reload dropped a selection the user had already finished. The window is opened with a mutation
+			// the sibling itself queued ahead of its re-pin: holding that queue parks the deletion without
+			// occupying the serialized view pin write queue, so this view own write can still land in it.
+			// Declared before the protected scope below so the finally can name every gate and dispose every
+			// view the setup had time to build: a seed write that rejects cannot leave the fake clock, a held
+			// mutation or a live provider behind for the later tests.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			const rollbackLogLines: string[] = []
+			let releaseGateWrite: (() => void) | undefined
+			const pendingGateWrite = new Promise<void>((resolve) => {
+				releaseGateWrite = resolve
+			})
+			let gateWriteObserved: Promise<void> | undefined
+			let deletionObserved: Promise<void> | undefined
+			let originatorSaveObserved: Promise<void> | undefined
+			let gateWriteSettled: Promise<void> | undefined
+			let originatorSaveSettled: Promise<void> | undefined
+			let deletionSettled = 0
+			let gateWriteRunning = 0
+			let originatorWriteLanded = 0
+			let thirdWriteRejected = 0
+			let armOriginatorSave = 0
+			try {
+				vi.useFakeTimers()
+				// Defensive: the doubles in this suite can leave console writes pending at worker teardown.
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(provider)
+				const first = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(first)
+				const second = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(second)
+				const third = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(third)
+				const oldProfile: ProviderSettingsEntry = {
+					name: "old-profile",
+					id: "old-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				const deletedSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					apiKey: "old-profile-key",
+					id: "old-id",
+				}
+				const keeperSettings = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+					id: "keeper-id",
+				}
+				// Seeded through the real view-state writes before any write seam below exists, so a seam can
+				// only ever touch the writes this deletion, its rollback and the injected selection make.
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				await provider.contextProxy.setProviderSettings(keeperSettings)
+				// Every view pins the deleted profile and carries its own overlay: an overlay is what keeps the
+				// activation own sibling-overlay snapshot from queueing onto the sibling this cell holds, which
+				// would park the deletion before this view own pin ever moved.
+				const seedView = async (instance: ClineProvider, viewStateId: string) => {
+					await instance.setViewStateId(viewStateId)
+					await instance.saveViewState("currentApiConfigName", "old-profile")
+					await instance.saveViewState("apiConfiguration", deletedSettings)
+				}
+				await seedView(provider, "stable-sidebar-view")
+				await seedView(first, "stable-first-view")
+				await seedView(second, "stable-second-view")
+				await seedView(third, "stable-third-view")
+				const durablePin = (viewStateId: string): string | undefined =>
+					(
+						mockContext.globalState.get("viewStates") as Record<
+							string,
+							{ currentApiConfigName?: string } | undefined
+						>
+					)[viewStateId]?.currentApiConfigName
+				const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+				cleanups.push(() => instancesSpy.mockRestore())
+				// The instance registry is environment: the re-pin and the rollback must see exactly these
+				// four views, and no view an earlier test left behind.
+				instancesSpy.mockReturnValue([provider, first, second, third])
+				// Double assertion: the mock seam declares its own value type, while this seam has to see the raw
+				// key and value pair to fail one write by identity and to count another. ContextProxy assigns
+				// its in-memory cache before the durable attempt, so the map handed to the seam is identity
+				// equal to the cache of the view that issued the write.
+				const storageSeam = mockContext.globalState as unknown as {
+					update: (key: string, value: unknown) => unknown
+				}
+				const durableUpdate = storageSeam.update
+				cleanups.push(() => {
+					storageSeam.update = durableUpdate
+				})
+				storageSeam.update = (key: string, value: unknown) => {
+					if (key !== "viewStates") {
+						return durableUpdate(key, value)
+					}
+					if (third.contextProxy.getValue("viewStates") === value && thirdWriteRejected === 0) {
+						thirdWriteRejected++
+						return Promise.reject(new Error("sibling re-pin write down"))
+					}
+					// Armed only once the window is open, and counted once, so the count names the injected
+					// selection and not the re-point or the activation write this same proxy issued earlier.
+					if (armOriginatorSave === 1 && provider.contextProxy.getValue("viewStates") === value) {
+						armOriginatorSave = 2
+						originatorWriteLanded++
+					}
+					return durableUpdate(key, value)
+				}
+				for (const instance of [provider, first, second, third]) {
+					const postSpy = vi.spyOn(instance, "postStateToWebview").mockResolvedValue(undefined)
+					cleanups.push(() => postSpy.mockRestore())
+				}
+				// The rollback logs every leg it could not complete through this one method: spying on it reads
+				// what each path reports without touching the console the doubles already mock.
+				const rollbackLogSpy = vi.spyOn(provider, "log").mockImplementation((line: string) => {
+					rollbackLogLines.push(String(line))
+				})
+				cleanups.push(() => rollbackLogSpy.mockRestore())
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([keeperProfile])
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				})
+				// A gate this deletion never moved: the manager-gate restore legs stay inert here.
+				vi.spyOn(provider.providerSettingsManager, "getSelectionAndModeConfigs").mockResolvedValue({
+					currentApiConfigName: "keeper-profile",
+					modeApiConfigs: {},
+				})
+				vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("restored")
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) =>
+					"name" in params && params.name === "old-profile"
+						? { name: "old-profile", ...deletedSettings }
+						: { name: "keeper-profile", ...keeperSettings },
+				)
+				// The window: a mutation this sibling started for itself, queued ahead of the re-pin this deletion
+				// awaits on the same queue, and held open while the deleting view finishes a selection.
+				gateWriteObserved = first["enqueueProviderProfileMutation"](async () => {
+					gateWriteRunning++
+					await pendingGateWrite
+				})
+				// Observe at once: a mutation can reject while this row still pumps the fake clock, and the finally
+				// settles it through this observer so a rejection cannot skip the clock restore or the disposes.
+				gateWriteSettled = gateWriteObserved.catch(() => {})
+				const deletion = provider.deleteProviderProfile(oldProfile)
+				deletionObserved = deletion.catch(() => {})
+				void deletionObserved.then(() => {
+					deletionSettled++
+				})
+				// Pump until the re-pin that fails has already failed: the loop below stops at the first tick where
+				// that is true, so the deletion has not returned even though a sibling write is already down.
+				for (let pumped = 0; pumped < 300 && (thirdWriteRejected === 0 || deletionSettled > 0); pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				// P1: the deleting view own pin already names the replacement in both layers, one sibling re-pin
+				// is already down, and the deletion still has not returned - it waits behind the write the
+				// remaining sibling queued for itself, and that queue is the one this view can still write on.
+				expect(gateWriteRunning).toBe(1)
+				expect(thirdWriteRejected).toBe(1)
+				expect(deletionSettled).toBe(0)
+				expect(durablePin("stable-sidebar-view")).toBe("keeper-profile")
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				// The user commits a selection of the replacement on the deleting view itself, through this view
+				// own mutation queue exactly as a settings save from its webview does.
+				armOriginatorSave = 1
+				originatorSaveObserved = provider["enqueueProviderProfileMutation"](async () => {
+					await provider["_saveViewLocalStateFromMutation"]({
+						currentApiConfigName: "keeper-profile",
+						apiConfiguration: keeperSettings,
+					})
+				})
+				originatorSaveSettled = originatorSaveObserved.catch(() => {})
+				for (let pumped = 0; pumped < 300 && originatorWriteLanded === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				// P2: the selection landed durably on the deleting view while the deletion had not reached its
+				// compensation, and its entry still carries this view own write, not the deletion claim.
+				expect(originatorWriteLanded).toBe(1)
+				expect(deletionSettled).toBe(0)
+				expect(durablePin("stable-sidebar-view")).toBe("keeper-profile")
+				releaseGateWrite!()
+				for (let pumped = 0; pumped < 300 && deletionSettled === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				expect(deletionSettled).toBe(1)
+				await deletionObserved
+				await gateWriteSettled
+				await originatorSaveSettled
+				await vi.advanceTimersByTimeAsync(0)
+				await ClineProvider["persistedViewStateWriteQueue"]
+				// N1: the completed selection is still what storage holds, which is what a reload reads. A name
+				// comparison cannot carry this decision: the selection re-selected the very name this deletion
+				// had applied, so only the writer claim on the entry tells the two writes apart.
+				expect(durablePin("stable-sidebar-view")).toBe("keeper-profile")
+				// N2: and the buffer agrees with storage: no leg left this view on the deleted profile its entry
+				// carried before the deletion, nor on the deleted profile settings its overlay held.
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				expect(provider["viewLocalState"].apiConfiguration).toEqual(keeperSettings)
+				// N3: this view own write owns its entry: the claim is this view own write, not the token of a
+				// deletion that had already moved on to its compensation.
+				expect(provider["durableViewPinWriteOwner"]).toBeUndefined()
+				// N4: the views this deletion still owned come back in both layers. The sibling whose own re-pin
+				// write threw never moved its buffer; the two whose re-pins landed are replayed back together
+				// with their stored pins and their own overlays.
+				expect(durablePin("stable-first-view")).toBe("old-profile")
+				expect(first["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				expect(first["viewLocalState"].apiConfiguration).toEqual(deletedSettings)
+				expect(durablePin("stable-second-view")).toBe("old-profile")
+				expect(second["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				expect(durablePin("stable-third-view")).toBe("old-profile")
+				expect(third["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				// N5: the deletion still rejects with the sibling write failure it hit, not with a repair.
+				await expect(deletion).rejects.toThrow("sibling re-pin write down")
+				// N6: nothing is left unreconciled: every view the durable leg rewrote either came back or was
+				// left on the profile its own newer write named.
+				expect(rollbackLogLines.some((line) => line.includes("incomplete view-pin rollback"))).toBe(false)
+			} finally {
+				// Release the held mutation first, then settle the released work under the still-installed fake
+				// clock, then restore the clock, drain the durable write queue and dispose every view the setup
+				// built. Draining before the release would await a queue the held mutation never entered.
+				releaseGateWrite?.()
+				for (const cleanup of cleanups.reverse()) {
+					cleanup()
+				}
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await deletionObserved
+				await gateWriteSettled
+				await originatorSaveSettled
+				vi.useRealTimers()
+				await ClineProvider["persistedViewStateWriteQueue"]
+				for (const instance of built.reverse()) {
+					await instance.dispose()
+				}
+			}
+		})
+
 		it("replays a rolled-back sibling live pin only where its stored pin came back too", async () => {
 			// Review comment 4746420955 asks the live replay to follow the durable outcome: the durable merge
 			// leg and the live repair leg roll the same views back in two layers, and today they decide
