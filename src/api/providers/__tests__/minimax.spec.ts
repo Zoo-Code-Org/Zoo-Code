@@ -558,7 +558,13 @@ describe("MiniMaxHandler", () => {
 			await collectStream(handler.createMessage("system prompt", []))
 			expect(handler.getThoughtSignature()).toBe("signed-reasoning")
 
-			await collectStream(handler.createMessage("system prompt", []))
+			// Check the signature while the second request is still streaming, not only after it ends.
+			const secondStream = handler.createMessage("system prompt", [])
+			const firstChunk = await secondStream.next()
+			expect(firstChunk.value).toEqual({ type: "reasoning", text: "Continue without a signature." })
+			expect(handler.getThoughtSignature()).toBeUndefined()
+
+			await collectStream(secondStream)
 			expect(handler.getThoughtSignature()).toBeUndefined()
 		})
 
