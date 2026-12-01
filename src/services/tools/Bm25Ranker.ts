@@ -1,9 +1,10 @@
-import { buildMcpToolName, normalizeMcpToolName } from "../../utils/mcp-name"
+import { buildMcpToolName, normalizeForComparison } from "../../utils/mcp-name"
 import { Ranker, ToolDoc } from "./types"
 
 type IndexedDocument = {
 	item: ToolDoc
 	termFrequencies: Map<string, number>
+	toolName: string
 	qualifiedName: string
 	length: number
 	index: number
@@ -30,7 +31,7 @@ export class Bm25Ranker implements Ranker {
 		const scores = this.documents
 			.map((document) => ({
 				document,
-				exact: named.has(document.item.toolName.toLowerCase()) || named.has(document.qualifiedName),
+				exact: named.has(document.toolName) || named.has(document.qualifiedName),
 				score: this.score(document, new Set(queryTerms)),
 			}))
 			.filter(({ exact, score }) => exact || score > 0)
@@ -62,7 +63,8 @@ export class Bm25Ranker implements Ranker {
 			return {
 				item,
 				termFrequencies,
-				qualifiedName: buildMcpToolName(item.serverName, item.toolName).toLowerCase(),
+				toolName: normalizeForComparison(item.toolName.toLowerCase()),
+				qualifiedName: normalizeForComparison(buildMcpToolName(item.serverName, item.toolName).toLowerCase()),
 				length: Array.from(termFrequencies.values()).reduce((total, count) => total + count, 0),
 				index,
 			}
@@ -104,14 +106,14 @@ function tokenize(value: string): string[] {
 }
 
 // Only identifier words name a tool, so the prose word "search" does not outrank context.
-// A qualified word such as "mcp__server__tool" names only the tool of that server.
+// A qualified word names only the tool of that server. "-" equals "_", so a server name can contain "__".
 function nameWords(query: string): string[] {
 	return query
 		.normalize("NFC")
 		.toLowerCase()
 		.split(/[^\p{L}\p{M}\p{N}_-]+/u)
 		.filter((word) => /[_-]/.test(word))
-		.map(normalizeMcpToolName)
+		.map(normalizeForComparison)
 }
 
 // BM25F-style field boost: a name term counts NAME_WEIGHT times, so a tool that only mentions a name ranks lower.
