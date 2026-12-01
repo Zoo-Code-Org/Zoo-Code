@@ -4064,11 +4064,14 @@ export class ClineProvider
 		} catch (error) {
 			// The manager delete committed but a later write failed: restore the
 			// deleted record first, then the shared metadata, selection, and shared
-			// settings the deletion had rewritten, and finally merge the affected
-			// persisted pins back. The merge re-reads the durable map and rewrites
-			// only entries that named the deleted profile in the pre-delete
-			// snapshot, so concurrent viewStates updates from sibling views
-			// survive. Each restore is independent and logged; the original
+			// settings the deletion had rewritten, then the manager gate, and finally the
+			// view pins in both layers they live in. Every leg follows one reconciliation
+			// rule: undo only the value this deletion still owns. A leg that finds a
+			// surface another mutation had already moved leaves it to that owner, and the
+			// live replay runs only on the views the durable pin restore actually rewrote,
+			// so no leg puts storage back while the layer above it stays on the
+			// replacement.
+			// Each restore is independent and logged; the original
 			// failure is what the caller sees.
 			if (previousRecord) {
 				try {
@@ -4148,20 +4151,42 @@ export class ClineProvider
 					`[deleteProviderProfile] failed to restore the shared provider settings: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
 				)
 			}
+			// Both pin legs below act on the same set of views, so the durable leg reports
+			// which views it actually rewrote and the live leg replays exactly those. The
+			// name a rolled-back entry has to still carry is the one
+			// repointPersistedViewStates wrote into every entry that named the deleted
+			// profile.
+			const rolledBackViewIds = new Set<string>()
+			const rePointedProfileName = profileToActivate
 			try {
 				const restore = ClineProvider.persistedViewStateWriteQueue.then(async () => {
 					const current = this.getPersistedViewStates({ fresh: true })
 					const merged = { ...current }
-					let changed = false
+					const restoredViewIds: string[] = []
 					for (const [viewId, entry] of Object.entries(previousViewStates)) {
 						if (entry?.currentApiConfigName !== profileToDelete.name) {
 							continue
 						}
+						// Only an entry that still holds the name this deletion re-pointed it to is
+						// this deletion own to undo: an entry a sibling moved since the snapshot -
+						// its own selection of the replacement or of another profile - or one a
+						// concurrent write dropped altogether, belongs to whoever moved it, and
+						// rewriting it here would undo that newer state instead of undoing this
+						// deletion.
+						if (current[viewId]?.currentApiConfigName !== rePointedProfileName) {
+							continue
+						}
 						merged[viewId] = entry
-						changed = true
+						restoredViewIds.push(viewId)
 					}
-					if (changed) {
+					if (restoredViewIds.length > 0) {
 						await this.contextProxy.setValue("viewStates", merged)
+						// Recorded only after the write landed: a restore whose write threw
+						// restored no view, and one signal for both legs then means the live
+						// leg replays nobody.
+						for (const viewId of restoredViewIds) {
+							rolledBackViewIds.add(viewId)
+						}
 					}
 				})
 				ClineProvider.persistedViewStateWriteQueue = restore.catch(() => {})
@@ -4175,34 +4200,59 @@ export class ClineProvider
 				// The durable merge above rolls the pins back in storage; this leg rolls back what the same
 				// re-pin moved in each view's own buffer and in the task that view runs. Durable state,
 				// buffered state and a running conversation name three different profiles until both legs
-				// agree. Only a view still holding the pin this deletion wrote is replayed, and the replay
-				// posts nothing: the failure path posts no state, and the restored buffer is what that
-				// view's next post will carry.
-				await this.restoreSiblingLiveStateAfterRolledBackProfileRePin(rePinLiveChanges)
+				// agree, so this leg replays only the views that durable leg rewrote: replaying a
+				// buffer back while its own storage still holds the replacement would replace one
+				// three-way divergence with another. A view left on the replacement because its durable
+				// restore did not land is reported as an incomplete recovery instead.
+				const unreconciled = await this.restoreSiblingLiveStateAfterRolledBackProfileRePin(
+					rePinLiveChanges,
+					rolledBackViewIds,
+				)
+				if (unreconciled.length > 0) {
+					this.log(
+						`[deleteProviderProfile] incomplete view-pin rollback, live state left on the replacement for views: ${unreconciled.join(" , ")}`,
+					)
+				}
 			} catch {
-				// A repair that only refreshes state adds no side effect to the failure path, and this
-				// rollback is deliberately silent: the restored buffer is observable through the state
-				// of the view itself, and a console write here collides with worker teardown.
+				// A repair that only refreshes state adds nothing to report here, and a throw from
+				// it means the rollback itself broke halfway: the restored buffer is observable
+				// through the state of the view itself, and swallowing keeps the original deletion
+				// failure - not a repair error - what the caller sees.
 			}
 			throw error
 		}
 	}
 
 	/**
-	 * Replay the live changes a rolled-back profile deletion made in the sibling views it re-pinned.
-	 * The other compensation legs restore the manager record, the shared surfaces and the durable
-	 * view pins, which leaves a view whose re-pin had already committed holding the replacement in its
-	 * own buffer, and a task that ran under the deleted profile running with the replacement's handler
-	 * and sticky profile name. Both return to the values the re-pin recorded, and only while this
-	 * deletion still owns them: a view that selected another profile in the meantime owns its own pin
-	 * now, and replaying over it would undo that newer choice. Nothing is posted here.
+	 * Replay the live changes a rolled-back profile deletion made in the sibling views it
+	 * re-pinned, for the views whose durable pin the same rollback actually rewrote. The
+	 * other compensation legs restore the manager record, the shared surfaces and the
+	 * durable view pins, which leaves a view whose re-pin had already committed holding the
+	 * replacement in its own buffer, and a task that ran under the deleted profile running
+	 * with the replacement's handler and sticky profile name. Both return to the values the
+	 * re-pin recorded, and only while this deletion still owns them: a view that selected
+	 * another profile in the meantime owns its own pin now, and a view whose durable
+	 * restore this deletion could not land stays on what its own storage says - replaying
+	 * onto it would put the buffer and the durable entry on two different profiles, which
+	 * is the divergence this leg exists to remove. The caller passes the view ids the
+	 * durable leg rewrote, and gets back the ids it left on the replacement so the caller
+	 * can report an incomplete recovery. Nothing is posted here.
 	 */
 	private async restoreSiblingLiveStateAfterRolledBackProfileRePin(
 		liveChanges: readonly SiblingProfileRePinLiveChange[],
-	): Promise<void> {
+		rolledBackViewIds: ReadonlySet<string>,
+	): Promise<string[]> {
+		const unreconciled: string[] = []
 		for (const change of liveChanges) {
 			const { instance } = change
 			if (instance.pinnedProfileName !== change.appliedPin) {
+				continue
+			}
+			if (!rolledBackViewIds.has(instance.viewStateId)) {
+				// Storage still holds the replacement this re-pin committed, so this view's
+				// buffer is the layer that would have to move; moving it alone would break
+				// the agreement the rollback exists to restore. Report it, do not repair it.
+				unreconciled.push(instance.viewStateId)
 				continue
 			}
 			// Buffer only: the merge leg above already rolled this view's durable entry back, so the
@@ -4224,6 +4274,7 @@ export class ClineProvider
 			}
 			await instance.persistStickyProviderProfileToCurrentTask(change.task.previousName)
 		}
+		return unreconciled
 	}
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
