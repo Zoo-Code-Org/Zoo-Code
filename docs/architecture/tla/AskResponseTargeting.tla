@@ -7,93 +7,57 @@
 \* Failure 1: a response that arrived while no ask was awaiting satisfies a later ask.
 \* An orphan click between two asks (a double click, a late event) then runs the next
 \* command without its own prompt (issue 998).
-\* Failure 2 (review r3): a response processed in a completion path's save window, before
-\* that ask published its row, is tagged with the new ask's token and satisfies it —
-\* the next command runs on the previous command's approval.
-\* Invariants: OnlyOwnResponse (a consumed response arrived while its own ask awaited),
-\* NoOrphanApproval (a response that arrived while no ask awaited satisfies no ask),
-\* OnlyOwnPublishedResponse (a consumed response arrived after its ask's row published),
-\* NoStaleConsumption (a superseded ask consumes nothing), ArmOnlyWhileCurrent (the arm
-\* never fires for an ask whose ts already moved on).
-\* The model runs asks 1..MaxAsks in order, because the presenter runs tools one at a time;\n\* a superseded ask may still unwind while its successor arms (the unwind race below).
+\* Failure 2 (human round 1, target-ts thread): a response aimed at a row that no
+\* longer waits satisfies the ask that happens to be armed at processing time -- the
+\* arm tag reflects processing time, not the row the user saw. The webview now sends
+\* the named row ts and the handler drops a response naming another row.
+\* Invariants: OnlyOwnResponse (a consumed response named its own ask's row, or was a
+\* rowless host-internal arrival answered by its own ask), NoOrphanApproval (a
+\* response that arrived while no ask awaited satisfies no ask), NoStaleConsumption (a
+\* superseded ask consumes nothing), ArmOnlyWhileCurrent (the arm never fires for an
+\* ask whose ts already moved on), ArmSlotCurrent (a superseded ask's cleanup never
+\* wipes a newer ask's armed token).
+\* Arm timing (human round 1, arm-timing thread): the code now arms inside the same
+\* tick that writes the row -- before the state post and before the completion path's
+\* save -- so an arrival during the flush or the save window carries the token and is
+\* consumable. The model lets ArmAsk run before Publish; the old
+\* OnlyOwnPublishedResponse invariant and its .ArmEarly sabotage are gone: the
+\* save-window consumption they called a defect is the intended behavior now.
+\* The model runs asks 1..MaxAsks in order, because the presenter runs tools one at a
+\* time; a superseded ask may still unwind while its successor arms (the unwind race).
 \* Each ask has phases: Entry (slot reset, row not yet published), Published (the row
-\* reached the webview; the arm may fire), and the terminal end. Publish models the
-\* row publication; BumpTs models lastMessageTs moving past the ask (supersedePendingAsk
-\* or another flow's row publication). The arm is guarded: it fires only while the ask
-\* is published and still current, and a response that lands in the entry window tags
-\* as an orphan no ask may consume. Arrive records the truthful phase in the ghost
-\* fields, so the gate and the truth cannot drift.
-\* Not modeled: the queued-message drain (QueueDrainRetry.tla owns the queue; its answers
-\* go through this same slot), the auto-approval timeout token, the text and image payload.
-\* Expected before the fix: the NoGate config reproduces failure 1 on the unfixed code.
+\* reached the webview), and the terminal end. Publish models the row publication;
+\* BumpTs models lastMessageTs moving past the ask AND the arm clearing that
+\* supersedePendingAsk performs (human round 1 thread on the same-millisecond gap:
+\* the cleared arm is the wait's second liveness source). The arm is guarded: it
+\* fires only while the ask is still current. Arrive carries the row the response
+\* names (Orphan for the rowless host-internal callers); the fixed handler drops an
+\* arrival naming another row. The ghost keeps the truthful name, so the gate and the
+\* truth cannot drift.
+\* Not modeled: the queued-message drain (QueueDrainRetry.tla owns the queue; its
+\* answers go through this same slot), the auto-approval timeout token, the text and
+\* image payload, the orphan text requeue.
 \* Result (r3): AskResponseTargeting.cfg holds. Each sabotage config fails:
 \* .NoGate on OnlyOwnResponse (the ungated wait-step consume takes an entry-window
-\* orphan the arm preserved; the consume lands after publication), .TagByCur on OnlyOwnResponse (a tag
-\* written from the minted ask instead of the awaiting ask), .ArmEarly on
-\* OnlyOwnPublishedResponse (an arm in the entry window lets a save-window response
-\* satisfy the ask — the r3 completion-path finding), .ArmNoCurrentGuard on
-\* ArmOnlyWhileCurrent (an out-of-date publication re-arms a superseded ask).
-\* Review ratchet (round on the fresh head): the arming transition no longer
-\* makes a pending response out of an empty slot, and both terminal actions
-\* reset cur to 0 while Consume also clears awaiting, so the second ask is
-\* reachable and the between-ask orphan windows get checked. r3 repair: that
-\* r2 line was written unparenthesized, so it parsed as the assignment
-\* pending' = pending CONJUNCT the guard rtag # Orphan, and the guard killed
-\* the arm whenever rtag was Orphan — the arm action never fired and every
-\* config passed or failed on arm-free traces alone. The assignment is now
-\* parenthesized; the state counts below reflect the arm actually running.
-\* r3 added the
-\* published phase, the currency guard, and the phase ghosts above; the two r3
-\* stamp facts stay test-pinned in src/core/task/__tests__/ask-response-targeting.spec.ts
-\* (the stamp follows the arrival's owning row, and the stamp is skipped for
-\* unset targets and partial rows) because row identity needs the overlap
-\* fields, so the gate and the truth cannot drift. Also still not modeled (bounded
-\* gaps, each pinned by a test in ask-response-targeting.spec.ts): the status-timer
-\* arming rule, and the late publication of a parked older ask (Publish still
-\* requires cur = k; the arm skip is pinned by the older-publication test).
-\* The unwind race itself is modeled since review 6084536709: ask k mints over
-\* a superseded, unended k-1, and StaleCleanup(k-1) then clears only k-1's own
-\* arm; ArmSlotCurrent pins it and .StaleWipe is the unconditional sabotage.
-\* Review ratchet (review 6094053233, finding on Task.ts supersedePendingAsk
-\* same-millisecond supersession): covered 1, added 0, gap 0. The model's
-\* BumpTs already asserts the wait exits as superseded for every supersession
-\* (strict timestamp values), and the consume actions already refuse a
-\* superseded ask. The real code's Date.now write could land on the same
-\* millisecond as askTs, so the observed value never moved; the fix gives the
-\* wait a second liveness source (the armed slot) and lands in code plus a
-\* Vitest red-verify, not in the model.
+\* orphan the arm preserved; the consume lands after publication), .TagByCur on
+\* OnlyOwnResponse (a tag written from the minted ask instead of the awaiting ask),
+\* .ArmNoCurrentGuard on ArmOnlyWhileCurrent (an out-of-date publication re-arms a
+\* superseded ask), .StaleWipe on ArmSlotCurrent, .NoTargetGate on OnlyOwnResponse
+\* (a response naming another row satisfies the armed ask).
 \* Code check: the sabotages match the entry-window leak that
 \* src/core/task/__tests__/ask-response-targeting.spec.ts and
 \* src/core/task/__tests__/Task.command-batch-approval.spec.ts replay on the real ask
 \* path (each failed on the unfixed code and passes on the fixed code).
+\* Review ratchet (human round 1, this round): covered 2, added 2, gap 0. Covered:
+\* the arm-timing thread (the flush/save-window arrival is consumable -- the model
+\* let Publish gate the arm, so the invariant and the .ArmEarly sabotage died with
+\* the old design) and the same-millisecond thread (BumpTs now clears the arm, the
+\* second liveness source the r9 fix pinned only in Vitest). Added: the named-row
+\* gate of the target-ts thread -- Arrive names a row, the handler drops a stale
+\* name, NoTargetGate is the sabotage. The orphan text requeue stays a documented
+\* gap; Vitest pins it.
 \* Cost: the spec run takes under 5 seconds. Agent time: about 2.5 hours for the
-\* spec, the two tests, and the Task.ts gate (find + fix + verify).
-\* Null result: none — the first version found the entry-window leak the plain
-\* between-ask orphan does not cover, and the isBlocking fast path around the wait.
-\* Review ratchet (r4, threads 4715054203 and 4715054207): both findings were
-\* verification-artifact repairs, so both count as covered — the model already
-\* expressed each rule. ConsumeNoGate now carries the ~tsBumped[k] guard the
-\* fixed Consume has (without it a bump-trace NoStaleConsumption violation could
-\* objectResponse
-\* negative test seeds the owning row ts so the response-kind exclusion, not the
-\* unset stamp, is what leaves the row unmarked.
-\* Review ratchet (review 6084536709): covered 1, added 2, gap 0.
-\* Covered: the keeps-a-newer-ask's-token behavior the reviewer cites was already
-\* test-pinned on this head. Added: the unwind race -- MintAsk enters ask k over
-\* a superseded, unended k-1 and StaleCleanup(k) ends k late while clearing only
-\* k's own arm, with ArmSlotCurrent as the invariant. Added: the .StaleWipe
-\* sabotage, whose unconditional clearing must fail ArmSlotCurrent.
-\* Review ratchet (review 6093228862, finding on AskResponseTargeting.tla:173):
-\* added 1. The arm no longer folds the orphan discard -- the arm preserves the
-\* slot, as the real wait reads the slot it finds -- and both consume actions
-\* are constrained to the armed wait phase (awaiting = k). The orphan
-\* rejection now lives only in the wait step's gate, matching the real
-\* Task.ask ordering: publish, arm, then reject or accept inside the wait.
-\* The .NoGate sabotage then fails on a reachable schedule: MintAsk, an
-\* entry-window Arrive, Publish, ArmAsk (slot preserved), ConsumeNoGate --
-\* the orphan is consumed after publication. The old trace (consume before
-\* publication or arming) is unreachable now, so the sabotage pins the
-\* realistic defect.
+\* spec, the tests, and the Task.ts gate (find + fix + verify).
 
 EXTENDS Naturals
 
@@ -159,8 +123,8 @@ MintAsk(k) ==
     /\ armedAfterBump' = FALSE
     /\ UNCHANGED <<awaiting, consumed, consumedPhase, consumedWhile, ended, arrivals>>
 
-\* The ask row's publication completes: the row reached the webview and the
-\* persistence boundary ran. Only now may the arm fire.
+\* The ask row's publication completes: the row reached the webview. The arm is
+\* no longer bound to this point (human round 1): it fires at the row write.
 Publish(k) ==
     /\ cur = k
     /\ ~published[k]
@@ -169,23 +133,28 @@ Publish(k) ==
         consumedPhase, consumedWhile, ended, begun, tsBumped, armedAfterBump, curArmed, cur, arrivals>>
 
 \* lastMessageTs moves past ask k while it still runs: supersedePendingAsk, or
-\* another flow publishing a row. The ask's wait will exit as superseded.
+\* another flow publishing a row. The ask's wait will exit as superseded. The
+\* action also clears the ask's arm and row name, as supersedePendingAsk does:
+\* the cleared arm is the wait's second liveness source when the Date.now write
+\* lands on the same millisecond (issue 998 review r9, human round 1).
 BumpTs(k) ==
     /\ cur = k
     /\ ~ended[k]
     /\ tsBumped' = [tsBumped EXCEPT ![k] = TRUE]
-    /\ UNCHANGED <<awaiting, pending, rtag, ghostArrival, ghostPhase, consumed,
-        consumedPhase, consumedWhile, ended, begun, published, armedAfterBump, curArmed, cur, arrivals>>
+    /\ awaiting' = IF awaiting = k THEN 0 ELSE awaiting
+    /\ curArmed' = FALSE
+    /\ UNCHANGED <<pending, rtag, ghostArrival, ghostPhase, consumed,
+        consumedPhase, consumedWhile, ended, begun, published, armedAfterBump, cur, arrivals>>
 
-\* ask() arms its wait at the ask row's publication boundary, and only while the
-\* ask is still current. The arm preserves the slot: the real wait reads the
-\* slot it finds, so whatever the entry window left there stays (review
-\* 6093228862). The wait step does the rejecting -- Consume requires this ask's
-\* own tag, so an orphan present at the first wait poll satisfies nothing.
+\* ask() arms its wait in the same tick that writes the ask row -- before the
+\* row publishes -- and only while the ask is still current (human round 1).
+\* The arm preserves the slot: the real wait reads the slot it finds, so
+\* whatever the entry window left there stays (review 6093228862). The wait
+\* step does the rejecting -- Consume requires this ask's own tag, so an
+\* orphan present at the first wait poll satisfies nothing.
 \* Arming never manufactures a response: an empty slot stays empty.
 ArmAsk(k) ==
     /\ cur = k
-    /\ published[k]
     /\ ~tsBumped[k]
     /\ armedAfterBump' = FALSE
     /\ awaiting' = k
@@ -193,18 +162,28 @@ ArmAsk(k) ==
     /\ UNCHANGED <<pending, rtag, ghostArrival, ghostPhase, consumed, consumedPhase,
         consumedWhile, ended, begun, published, tsBumped, cur, arrivals>>
 
-\* A response event arrives at any time. The host tags it with the ask that awaits
-\* now (Orphan when none awaits); the ghost records the same fact plus the ask's
-\* phase, so a tag earned in the entry window stays detectable at consume time.
-Arrive ==
+\* A response event arrives at any time, naming the row the user answered (j;
+\* Orphan for the rowless queue-drain and auto-approval callers). The fixed
+\* handler drops an arrival that names another row than the one that waits
+\* (human round 1, target-ts thread); a rowless or matching arrival is stored
+\* and tagged with the ask that awaits now (Orphan when none awaits). The ghost
+\* records the truthful name plus the ask's phase, so a stale name or an
+\* entry-window tag stays detectable at consume time.
+Arrive(j) ==
     /\ arrivals < MaxArrivals
     /\ arrivals' = arrivals + 1
-    /\ pending' = TRUE
-    /\ rtag' = IF awaiting > 0 THEN awaiting ELSE Orphan
-    /\ ghostArrival' = rtag'
-    /\ ghostPhase' = IF awaiting > 0
-        THEN (IF published[awaiting] THEN "pub" ELSE "entry")
-        ELSE "none"
+    /\ IF (j # Orphan /\ j # awaiting)
+        THEN \* Stale name: stored, then dropped -- the slot ends empty.
+            /\ pending' = FALSE
+            /\ rtag' = Orphan
+            /\ ghostArrival' = j
+            /\ ghostPhase' = "none"
+        ELSE /\ pending' = TRUE
+            /\ rtag' = (IF awaiting > 0 THEN awaiting ELSE Orphan)
+            /\ ghostArrival' = (IF j > 0 THEN j ELSE rtag')
+            /\ ghostPhase' = (IF awaiting > 0
+                THEN (IF published[awaiting] THEN "pub" ELSE "entry")
+                ELSE "none")
     /\ UNCHANGED <<awaiting, consumed, consumedPhase, consumedWhile, ended, begun,
         published, tsBumped, armedAfterBump, curArmed, cur>>
 
@@ -265,27 +244,21 @@ Next ==
     \/ \E k \in 1..MaxAsks : Publish(k)
     \/ \E k \in 1..MaxAsks : BumpTs(k)
     \/ \E k \in 1..MaxAsks : ArmAsk(k)
-    \/ Arrive
+    \/ \E j \in {Orphan} \union (1..MaxAsks) : Arrive(j)
     \/ \E k \in 1..MaxAsks : Consume(k)
     \/ \E k \in 1..MaxAsks : EndNoConsume(k)
     \/ \E k \in 1..MaxAsks : StaleCleanup(k)
 
 Spec == Init /\ [][Next]_vars
 
-\* A consumed response arrived while the consuming ask itself awaited.
+\* A consumed response was aimed at its own ask's row (or was a rowless
+\* host-internal arrival, whose ghost reduces to the awaiting ask's tag).
 OnlyOwnResponse ==
     \A k \in 1..MaxAsks : consumed[k] => consumedWhile[k] = k
 
 \* A response that arrived while no ask awaited satisfies no ask at all.
 NoOrphanApproval ==
     \A k \in 1..MaxAsks : consumed[k] => consumedWhile[k] # Orphan
-
-\* A consumed response arrived after its own ask's row was published: an
-\* arrival in the entry window is an orphan no ask may consume (issue 998
-\* review r3, the completion-path arm).
-OnlyOwnPublishedResponse ==
-    \A k \in 1..MaxAsks :
-        consumed[k] => consumedWhile[k] = k /\ consumedPhase[k] = "pub"
 
 \* An ask whose ts moved on consumes nothing: its wait exits as superseded.
 NoStaleConsumption ==

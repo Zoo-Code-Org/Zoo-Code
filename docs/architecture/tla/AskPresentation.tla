@@ -15,19 +15,21 @@
 \* Failure F8 (review 6094053233): a host stamp on the owned row while a newer command ask is still publishing. Stamping
 \* A in [A, B] must keep B's controls; a recency selector or an unreconciled stamp hides them.
 \* Invariants: NoMaskedPendingAsk (F1), NoStaleRunButton (F2), ReqSupersedes (F3), NoSettledKeptOrRestored (F4, F5), NoStampOnPartial (F6), NoRoutePastNewestRow (F7), NoHiddenPendingCaTail (F8).
-\* Expected: Old fails on ask then command_output. Each guard variant fails on its own shape. NoReconcile fails F2 then F4 (the owned stamp can leave the shown bit on an answered row). NoPartialGuard fails F6. ScanAnywhere fails F7. StampClears fails F8.
+\* Expected (re-verified human round 1): Old fails NoMaskedPendingAsk; NoAnsweredGuard, NoReqGuard, CountsLocal and NoReconcile fail NoStaleRunButton (F2); TailOnly fails NoMaskedPendingAsk; NoPartialGuard fails NoStampOnPartial (F6); ScanAnywhere fails NoRoutePastNewestRow (F7); StampClears fails NoHiddenPendingCaTail (F8).
 \* CountsLocal fails NoStaleRunButton on [ca, cu] after a local answer.
 \* Kinds: ca ask command, cp partial ask command, ou ask command_output, cu say command_output, tx say text, os other say, rq say api_req_started.
 \* A message is [kind, answered]. Only ca carries answered true. The host stamps it when the ask is settled.
 \* Variables: in the snapshot, shown the Run button state, loc the ask index that the user answered locally.
-\* Not modeled: the Proceed/Kill buttons of ou, response routing of a click, terminal rows.
+\* Not modeled: the Proceed/Kill buttons of ou, the posted payload of a routed click, terminal rows.
 \* Gap: thread 4658203883 (Deny must answer the command, not cancel the stream)
 \* and review 6087624965 (text feedback for a recovered ask must route to
 \* messageResponse past the streaming queue guard) with its follow-up
 \* 4719513680 (the same routing past the non-empty-queue drain clause).
 \* The sink here is button state, not the posted response. Vitest pins the
 \* routing.
-\* Cost and result lines were written after the TLC runs. See Result below.
+\* Cost: each TLC run here finishes in under 10 seconds; a full base plus
+\* nine-variant polarity sweep is about a minute of wall time. Agent time for
+\* a review round that touches this spec is 1-2 hours.
 
 EXTENDS Naturals, Sequences
 
@@ -247,73 +249,33 @@ NoRoutePastNewestRow == RouteMatchCa(in, loc) => NewestRowCa(in, loc)
 NoHiddenPendingCaTail ==
 	(Len(in) > 0 /\ Last(in).kind = "ca" /\ Last(in).answered = FALSE /\ Len(in) # loc) => shown
 
-\* Result, MaxLen 3: base passes, 794 states. Old fails NoMaskedPendingAsk on [ca, cu].
+\* Result, MaxLen 3 (human round 1): base passes, 1003 states. Old fails NoMaskedPendingAsk on [ca, cu].
 \* Result: NoAnsweredGuard fails NoStaleRunButton on [ca answered, cu].
 \* Result: NoReqGuard fails NoStaleRunButton on [ca, rq, cu]. TailOnly fails NoMaskedPendingAsk on [ca, cu, cu].
-\* Result: NoReconcile fails NoSettledKeptOrRestored on [ca, cu] Present then HostStamp (thread 4658203877).
+\* Result: NoReconcile fails NoStaleRunButton (F2) on [ca, cu] Present then HostStamp (thread 4658203877); the owned-stamp clear that NoSettledKeptOrRestored pinned lives in the derive now.
 \* Result: NoPartialGuard fails NoStampOnPartial on [cp] HostStamp (thread 4680322903). TypeOK also fails there: no legal input holds a stamped cp.
 \* Result: ScanAnywhere fails NoRoutePastNewestRow on <<ca unanswered, ca answered>> -- an older cancelled ask under a newer settled ask (review 6088358220).
 \* Replay: issue 998 comment 5 rendered [ask command, say command_output] and saw no Run button.
 \* Replay: the same shape fails the ChatView unit test before the fix and passes after it.
 \* Replay: thread 4658203877 -- a recovered ask stays up after the dwell timeout stamps it. The warm-state Vitest case pins it.
 \* Replay: thread 4680322903 -- a text reply between partial creation and completion must not stamp. The Task Vitest case pins it.
-\* Findings: the first version found only the issue failure. The event model found the keep-and-restore gap of thread 4658203877.
-\* Findings round 8: the Complete event found no new leak in the fixed model. The NoPartialGuard sabotage is not vacuous.
-\* Review round 1 (review 6012391736): covered 1, added 3, gap 1.
-\* Covered: thread 4658203864 -- the answered guard and the newest-ask scan were in the first version. The fix lands in the test file.
-\* Added: threads 4658203868 and 4658203877 and the review body on event order -- Present, LocalRespond, HostStamp, NoSettledKeptOrRestored.
-\* Gap: thread 4658203883 -- response routing is not button state. Vitest pins it.
-\* Review round 8 (review 6039613196): covered 1, added 1, gap 0.
-\* Added: thread 4680322903 -- the host must not stamp a partial ask. New kind cp, the Complete event, the NoStampOnPartial invariant, and the NoPartialGuard variant.
-\* Covered: thread 4680322926 -- LocalRespond already records the local answer before Present and HostStamp. NoSettledKeptOrRestored pins the say-after-local-answer shape. The handler that answers is routing, the gap of thread 4658203883. Vitest pins it.
-\* Review round (review 6084536709): covered 1, added 2, gap 0.
-\* Covered: the say-after-local-answer shape -- NoSettledKeptOrRestored already pins the derivation state on [ca, cu] with a recorded local answer.
-\* Added: thread 4716481098 -- the snapshot-arrival transition. ArriveMsg appends a bounded message so LocalRespond then a late say and a visible ask then api_req_started are checked as transitions, not only as Init snapshots.
-\* Added: the CountsLocal sabotage -- a scan that counts the locally answered index fails NoStaleRunButton; it pins the local-answer exclusion.
-\* Review round (review 6088358220): covered 0, added 1, gap 0.
-\* Added: the newest-row rule for the send and deny routing lookups --
-\* RouteMatchCa, NoRoutePastNewestRow (F7), and the ScanAnywhere sabotage.
-\* The r6 recovery case survives: a text say is not api_req_started, so the
-\* newest row stays the recovered ask and the route to messageResponse holds.
-\* The posted-response payload of the routing stays the gap of thread
-\* 4658203883; Vitest pins it.
-\* Review round (review 6093228862, thread 4682318851 re-raised): covered 1,
-\* added 1, gap 0.
-\* Covered: the derivation the messages reconcile implements is
-\* PresentDerives; the fixed code now re-derives the command presentation
-\* from the whole messages array on every change, so the state rule was
-\* already the spec's. The effect-trigger plumbing stays outside the model,
-\* as with thread 4658203883.
-\* Added: the host stamp selector ignores the webview's local-answer
-\* bookkeeping (StampCaIx drops the loc exclusion, the complete-ask filter
-\* stays), so the LocalRespond-then-HostStamp order is reachable and
-\* checked. Base passes at 1003 states; every sabotage config still fails.
-\* Review round 9 (review 6094053233, finding 4724196970): covered 0,
-\* added 1, gap 0.
-\* Added: the owned-row stamp selector and its reconcile. The old StampCaIx
-\* took the newest unanswered ask, so for [A armed, B publishing] the model
-\* stamped B and could not check that stamping A keeps B's controls.
-\* HostStamp now stamps any row in StampCandidates -- the owned-row choice,
-\* independent of recency and loc -- and derives shown from the updated
-\* snapshot, matching Task.handleWebviewAskResponse's ownedRowTs match.
-\* NoHiddenPendingCaTail (F8) pins the preserve case; the StampClears
-\* sabotage (owned stamp that wipes the derivation) fails it on [ca, ca].
-\* Review round 10 (review 6094781307, finding 4724761110): covered 1,
-\* added 0, gap 0. The ScanAnywhere.cfg expected-failure comment named
-\* NoHiddenPendingCaTail beside NoRoutePastNewestRow; the sabotage
-\* changes only RouteMatchCa, so F7 is its one reachable failure and the
-\* comment now names that alone. The batch-approval readiness finding
-\* (4724737729) is test side: the publish-then-arm ordering it asks the
-\* test to observe is the OnlyOwnPublishedResponse invariant of
-\* AskResponseTargeting.tla, whose Entry and Published phases model that
-\* publication and arming order. This module models button state only,
-\* so no new invariant here.
-\* Review round 11 (review 6095654977, finding 4725383492): covered 1,
-\* added 0, gap 0. The round-10 note above said the publish-then-arm
-\* phase model was "here"; OnlyOwnPublishedResponse and the Entry and
-\* Published phases live in AskResponseTargeting.tla, and the note now
-\* points there. The queue-drain clause finding (4719513680, webview
-\* send routing past a non-empty queue) is test side like the streaming
-\* guard sibling recorded in the Gap block below.
-
+\* Findings: the first version found only the issue failure. The event model
+\* found the keep-and-restore gap of thread 4658203877.
+\* Ratchet (rounds r1, r8, r9, r10, r11 -- reviews 6012391736, 6039613196,
+\* 6084536709, 6088358220, 6093228862, 6094053233, 6094781307, 6095654977):
+\* covered 5 (the answered guard and newest-ask scan of thread 4658203864; the
+\* say-after-local-answer shape of 4680322926; the PresentDerive reconciliation
+\* of 4682318851; the r10 cfg-comment naming fix; the r11 module-pointer fix),
+\* added 5 (Present/LocalRespond/HostStamp + NoSettledKeptOrRestored for
+\* 4658203868/77; the cp kind, Complete event and NoStampOnPartial for
+\* 4680322903; the ArriveMsg snapshot transition and the CountsLocal sabotage;
+\* the newest-row routing rule NoRoutePastNewestRow + ScanAnywhere for F7; the
+\* owned-row stamp selector NoHiddenPendingCaTail + StampClears for F8), gap 1
+\* (the posted payload of a routed click is not button state; Vitest pins it).
+\* Test-side notes: the batch-approval readiness gates (4724737729, 4725371062)
+\* observe the arm ordering that lives in AskResponseTargeting.tla; the
+\* queue-drain clause finding (4719513680) is Vitest side. Human round 1 moved
+\* the arm before publication on the host, so the publish-then-arm phase model
+\* this module never owned is gone from AskResponseTargeting.tla too; the
+\* button-state derivation here is unchanged by that reorder.
 ====

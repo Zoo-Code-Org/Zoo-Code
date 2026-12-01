@@ -30,33 +30,36 @@ ConsumeNoGate(k) ==
     /\ UNCHANGED <<begun, published, tsBumped, armedAfterBump, curArmed, arrivals>>
 
 \* Sabotage 2: the tag is written from the ask that is minted, not from the ask
-\* that awaits. A response arriving during the entry window then carries the new
-\* ask's token and passes the gate, while the ghost still records the orphan
-\* truth. OnlyOwnResponse must fail.
-ArriveTagByCur ==
+\* that awaits, and the named-row gate is skipped. A response naming another
+\* row then satisfies the minted ask while the ghost still records the stale
+\* name. OnlyOwnResponse must fail.
+ArriveTagByCur(j) ==
     /\ arrivals < MaxArrivals
     /\ arrivals' = arrivals + 1
     /\ pending' = TRUE
-    /\ rtag' = IF cur > 0 THEN cur ELSE Orphan
-    /\ ghostArrival' = IF awaiting > 0 THEN awaiting ELSE Orphan
-    /\ ghostPhase' = IF awaiting > 0
+    /\ rtag' = (IF cur > 0 THEN cur ELSE Orphan)
+    /\ ghostArrival' = (IF j > 0 THEN j ELSE (IF awaiting > 0 THEN awaiting ELSE Orphan))
+    /\ ghostPhase' = (IF awaiting > 0
         THEN (IF published[awaiting] THEN "pub" ELSE "entry")
-        ELSE "none"
+        ELSE "none")
     /\ UNCHANGED <<awaiting, consumed, consumedPhase, consumedWhile, ended, begun,
         published, tsBumped, armedAfterBump, curArmed, cur>>
 
-\* Sabotage 3 (review r3): the arm fires at the entry phase, before the row
-\* published — the completion path's pre-save arm. A response landing in the
-\* entry window is then tagged with this ask and satisfies it, so the next
-\* command runs on the previous command's approval. OnlyOwnPublishedResponse
-\* must fail.
-ArmEarly(k) ==
-    /\ cur = k
-    /\ ~tsBumped[k]
-    /\ armedAfterBump' = FALSE
-    /\ awaiting' = k
-    /\ UNCHANGED <<pending, rtag, ghostArrival, ghostPhase, consumed, consumedPhase,
-        consumedWhile, ended, begun, published, tsBumped, curArmed, cur, arrivals>>
+\* Sabotage 3 (human round 1, target-ts thread): the named-row gate is dropped
+\* -- the response is stored on the strength of the arm-time tag alone, the
+\* exact defect the ts gate closes. A response naming another row satisfies
+\* the armed ask. OnlyOwnResponse must fail.
+ArriveNoTargetGate(j) ==
+    /\ arrivals < MaxArrivals
+    /\ arrivals' = arrivals + 1
+    /\ pending' = TRUE
+    /\ rtag' = (IF awaiting > 0 THEN awaiting ELSE Orphan)
+    /\ ghostArrival' = (IF j > 0 THEN j ELSE rtag')
+    /\ ghostPhase' = (IF awaiting > 0
+        THEN (IF published[awaiting] THEN "pub" ELSE "entry")
+        ELSE "none")
+    /\ UNCHANGED <<awaiting, consumed, consumedPhase, consumedWhile, ended, begun,
+        published, tsBumped, armedAfterBump, curArmed, cur>>
 
 \* Sabotage 4 (review r3): the currency guard is dropped — an out-of-date
 \* publication arms its ask even though the ask's ts already moved on and its
