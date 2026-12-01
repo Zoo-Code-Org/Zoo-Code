@@ -488,9 +488,7 @@ export class KimiCodeOAuthManager {
 		if (!signal) {
 			// A caller without an AbortSignal cannot detach: keep it registered until the shared
 			// POST settles so an aborting signaled caller cannot cancel a refresh this caller needs.
-			return promise.finally(() => {
-				waiters.delete(waiter)
-			})
+			return promise.finally(() => waiters.delete(waiter))
 		}
 		if (signal.aborted) {
 			waiters.delete(waiter)
