@@ -117,7 +117,11 @@ interface QueuedMessage {
 	images?: string[]
 }
 
-const hydrateState = (clineMessages: ClineMessage[], messageQueue: QueuedMessage[] = []) => {
+const hydrateState = (
+	clineMessages: ClineMessage[],
+	messageQueue: QueuedMessage[] = [],
+	stateExtra: Record<string, unknown> = {},
+) => {
 	window.postMessage(
 		{
 			type: "state",
@@ -131,6 +135,7 @@ const hydrateState = (clineMessages: ClineMessage[], messageQueue: QueuedMessage
 				alwaysAllowExecute: false,
 				cloudIsAuthenticated: false,
 				telemetrySetting: "enabled",
+				...stateExtra,
 			},
 		},
 		"*",
@@ -1312,6 +1317,59 @@ describe("warm-state reconciliation of recovered command asks (#998 review)", ()
 
 		expect(queryByText(RUN_BUTTON_LABEL)).not.toBeInTheDocument()
 		expect(queryByText(DENY_BUTTON_LABEL)).not.toBeInTheDocument()
+	})
+
+	it("keeps no Run/Deny while a newer partial command ask streams over an older pending one", async () => {
+		const { queryByText, getAllByTestId } = renderChatView()
+
+		// The newest ask row is the streaming partial ask behind a trailing
+		// say: the lookup must answer for that row only, so the older pending
+		// ask behind it must not raise controls. A lookup that scanned past
+		// the newest row would present Run/Deny for the older ask while the
+		// newer one is still streaming (#998 review, human round 1 thread on
+		// the reconcile guard).
+		await act(async () => {
+			hydrateState([task, commandAsk(2), partialCommandAsk(3), say("text", 4)])
+		})
+		await settle(getAllByTestId)
+
+		expect(queryByText(RUN_BUTTON_LABEL)).not.toBeInTheDocument()
+		expect(queryByText(DENY_BUTTON_LABEL)).not.toBeInTheDocument()
+	})
+
+	it("carries the answered row's ts on the Run click and resets the memory on task change", async () => {
+		const { getByText, queryByText, getAllByTestId } = renderChatView()
+
+		// Task A: a masked pending command ask. The Run click records the
+		// row's ts and sends it with the response, so the host can reject a
+		// stale answer (#998 review, human round 1 thread on the target ts).
+		await act(async () => {
+			hydrateState([task, commandAsk(2), say("command_output", 3)])
+		})
+		await waitFor(() => expect(getByText(RUN_BUTTON_LABEL)).toBeInTheDocument(), { timeout: 5000 })
+
+		await act(async () => {
+			fireEvent.click(getByText(RUN_BUTTON_LABEL))
+		})
+		const askResponseCalls = (vscode.postMessage as ReturnType<typeof vi.fn>).mock.calls.filter(
+			([m]) => (m as { type?: string }).type === "askResponse",
+		)
+		expect(askResponseCalls[0]?.[0]).toMatchObject({
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+			askTs: 2,
+		})
+		expect(queryByText(RUN_BUTTON_LABEL)).not.toBeInTheDocument()
+
+		// Task B reuses the same fixture ts. The task-change reset must drop
+		// the local-answer memory, or B's own pending ask stays masked behind
+		// its say and its Run/Deny never show (issue 998 review, human round
+		// 1 thread on the reset).
+		await act(async () => {
+			hydrateState([task, commandAsk(2), say("command_output", 3)], [], { currentTaskId: "task-b" })
+		})
+		await waitFor(() => expect(queryByText(RUN_BUTTON_LABEL)).toBeInTheDocument(), { timeout: 5000 })
+		await settle(getAllByTestId)
 	})
 
 	it("shows Run/Deny for the real ask when a legacy say record carries an ask field", async () => {

@@ -1,5 +1,6 @@
 import * as os from "os"
 import * as path from "path"
+import * as fs from "fs/promises"
 import * as vscode from "vscode"
 import { Task } from "../Task"
 import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
@@ -11,6 +12,12 @@ import { ApiStreamChunk } from "../../../api/transform/stream"
 import { ContextProxy } from "../../config/ContextProxy"
 import { TelemetryService } from "@roo-code/telemetry"
 import { asyncStreamFrom } from "../../../test-utils/stream"
+import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
+import type {
+	RooTerminal,
+	RooTerminalCallbacks,
+	RooTerminalProcessResultPromise,
+} from "../../../integrations/terminal/types"
 
 vi.mock("delay", () => ({
 	__esModule: true,
@@ -74,7 +81,7 @@ vi.mock("execa", () => ({
 }))
 
 vi.mock("fs/promises", async (importOriginal) => {
-	const actual = (await importOriginal()) as Record<string, unknown>
+	const actual = (await importOriginal()) as typeof import("fs/promises")
 	const mockFunctions = {
 		mkdir: vi.fn().mockResolvedValue(undefined),
 		writeFile: vi.fn().mockResolvedValue(undefined),
@@ -90,6 +97,12 @@ vi.mock("fs/promises", async (importOriginal) => {
 		unlink: vi.fn().mockResolvedValue(undefined),
 		rmdir: vi.fn().mockResolvedValue(undefined),
 		stat: vi.fn().mockRejectedValue({ code: "ENOENT" }),
+		// The tool's default import probes the working directory through this
+		// surface (ExecuteCommandTool.commandWorkingDirectoryError), so
+		// `access` delegates to the real fs: a mocked unconditional resolve
+		// derails callers that expect a real ENOENT, and the batch test with
+		// a real cwd needs the real probe to pass.
+		access: (...args: Parameters<typeof actual.access>) => actual.access(...args),
 		readdir: vi.fn().mockResolvedValue([]),
 	}
 
@@ -189,7 +202,11 @@ vi.mock("../../mentions", () => ({
 	getLatestTerminalOutput: vi.fn(),
 }))
 
-vi.mock("../../../integrations/misc/extract-text", () => ({
+vi.mock("../../../integrations/misc/extract-text", async (importOriginal) => ({
+	// The command path compresses terminal output through the real
+	// truncateOutput and applyRunLengthEncoding, so the module keeps its real
+	// exports; only the file reads stay mocked.
+	...((await importOriginal()) as Record<string, unknown>),
 	extractTextFromFile: vi.fn().mockResolvedValue("Mock file content"),
 }))
 
@@ -244,6 +261,7 @@ type BatchTaskAccess = {
 	addToClineMessages: (msg: unknown, beforeEmit?: () => void) => Promise<unknown>
 	attemptApiRequest: () => AsyncIterable<ApiStreamChunk>
 	userMessageContent: Array<{ type: string; tool_use_id?: string }>
+	cwd: string
 	// The ask arm writes the waiting ask's row ts after its publication
 	// boundary; the readiness gates below read it as the live-wait signal.
 	awaitingAskTargetRowTs?: number
@@ -427,6 +445,36 @@ describe("Task - multi-command approval in one request (issue 998)", () => {
 		const { settled } = runThreeCommandRequest(task)
 		const access = task as unknown as BatchTaskAccess
 
+		// (review, human round 1) The working-directory check must pass so the
+		// approved command reaches the terminal: with `stat` rejecting, every
+		// approved command stopped at the check and the test proved prompt
+		// routing only. The task's cwd points at a real directory so the
+		// check's `access` probe passes for real, `stat` is overridden below,
+		// and the terminal is faked, so the assertions can say which commands
+		// actually ran.
+		Object.defineProperty(access, "cwd", { value: os.tmpdir(), configurable: true })
+		vi.mocked(fs.stat).mockResolvedValue({ isDirectory: () => true } as unknown as Awaited<
+			ReturnType<typeof fs.stat>
+		>)
+		const ranCommands: string[] = []
+		const fakeProcess = Object.assign(Promise.resolve(), {
+			continue: () => {},
+			abort: () => {},
+		}) as RooTerminalProcessResultPromise
+		vi.spyOn(TerminalRegistry, "getOrCreateTerminal").mockImplementation(async () => {
+			return {
+				runCommand: (command: string, callbacks: RooTerminalCallbacks) => {
+					ranCommands.push(command)
+					callbacks.onShellExecutionStarted?.(4321, fakeProcess)
+					callbacks.onLine?.(`${command} output`, fakeProcess)
+					callbacks.onShellExecutionComplete?.({ exitCode: 0 }, fakeProcess)
+					void callbacks.onCompleted?.(command, fakeProcess)
+					return fakeProcess
+				},
+				getCurrentWorkingDirectory: () => "/mock/workspace/path",
+			} as unknown as RooTerminal
+		})
+
 		await vi.waitFor(
 			() => {
 				const ask = task.clineMessages.find((m) => m.type === "ask" && m.ask === "command" && !m.partial)
@@ -508,6 +556,10 @@ describe("Task - multi-command approval in one request (issue 998)", () => {
 		expect(resultIds).not.toContain("toolu_cmd2")
 		expect(resultIds).not.toContain("toolu_cmd3")
 		expect(commandAsks.length).toBeGreaterThanOrEqual(2)
+		// (review, human round 1) Only the approved command ran while command
+		// 2's prompt is up: the execution evidence behind the prompt-routing
+		// assertions above.
+		expect(ranCommands).toEqual(['echo "cmd1"'])
 		const loopOutcome = await Promise.race([settled.then(() => "ended"), settleWindow().then(() => "waiting")])
 		expect(loopOutcome).toBe("waiting")
 
@@ -541,6 +593,11 @@ describe("Task - multi-command approval in one request (issue 998)", () => {
 			}
 			task.approveAsk()
 		}
+		// Each later command ran only after its own prompt was approved, in
+		// order: the loop approved command 2, then command 3, and nothing else
+		// executed.
+		expect(ranCommands).toEqual(['echo "cmd1"', 'echo "cmd2"', 'echo "cmd3"'])
+		vi.mocked(fs.stat).mockRejectedValue({ code: "ENOENT" })
 	}, 30000)
 
 	it("does not run the next command when an orphan click lands in its entry window", async () => {
@@ -551,27 +608,13 @@ describe("Task - multi-command approval in one request (issue 998)", () => {
 			beforeEmit?: () => void,
 		) => Promise<unknown>
 		let commandAskCount = 0
-		// (review 6079358113 follow-up 4714138962) The duplicate click must
-		// deliver DURING the publication flush -- after the row is in memory
-		// and on its way to the webview, before the arm runs -- not before
-		// the add starts. The second unanswered ask's flush is parked so the
-		// click lands inside that await; the entry reset cannot wipe this
-		// orphan, so the wait predicate itself must drop it.
-		let parkNextFlush = false
-		let releaseParkedFlush: (() => void) | undefined
-		vi.spyOn(mockProvider, "flushPostStateToWebviewThrottled").mockImplementation(async () => {
-			if (!parkNextFlush) {
-				return
-			}
-			parkNextFlush = false
-			await new Promise<void>((resolve) => {
-				releaseParkedFlush = () => {
-					releaseParkedFlush = undefined
-					resolve()
-				}
-			})
-		})
-		access.addToClineMessages = async (msg: unknown, beforeEmit?: () => void) => {
+		// (review 6079358113 follow-up 4714138962; human round 1) The
+		// duplicate click must land after the row is in memory and BEFORE the
+		// arm hook runs -- the only entry window left now that the arm shares
+		// the row-write tick: the flush window is armed, so a click there
+		// answers the ask instead of becoming an orphan. The entry reset
+		// cannot wipe this orphan, so the wait predicate itself must drop it.
+		access.addToClineMessages = (msg: unknown, beforeEmit?: () => void) => {
 			const isCommandAsk =
 				typeof msg === "object" &&
 				msg !== null &&
@@ -581,19 +624,10 @@ describe("Task - multi-command approval in one request (issue 998)", () => {
 				commandAskCount++
 			}
 			if (isCommandAsk && commandAskCount === 2) {
-				parkNextFlush = true
-				const addPromise = realAdd(msg, beforeEmit)
-				// The add parks inside the flush await: the row is in memory,
-				// the arm has not run. Deliver the duplicate click of the first
-				// approval now, then release the publication.
-				await vi.waitFor(() => {
-					if (releaseParkedFlush === undefined) {
-						throw new Error("second ask flush not parked yet")
-					}
+				return realAdd(msg, () => {
+					task.handleWebviewAskResponse("yesButtonClicked")
+					beforeEmit?.()
 				})
-				task.handleWebviewAskResponse("yesButtonClicked")
-				releaseParkedFlush?.()
-				return addPromise
 			}
 			return realAdd(msg, beforeEmit)
 		}
@@ -611,8 +645,8 @@ describe("Task - multi-command approval in one request (issue 998)", () => {
 		// The same readiness gate (review r9 4724196978, r10 4724737729): the
 		// orphan verdict needs command 2's prompt on the record, so a stalled
 		// request cannot read as a live approval wait. The armed slot is the
-		// publication evidence: it holds the row's ts only after the
-		// publication boundary and the arm ran.
+		// arm evidence: it carries the row's ts once the publication's arm
+		// hook ran (the arm shares the row-write tick).
 		await vi.waitFor(
 			() => {
 				const second = task.clineMessages.find(

@@ -8248,6 +8248,11 @@ describe("Cline", () => {
 				partial: false,
 			})
 
+			// The stamps run only for a response tagged with a live arm (issue
+			// 998 review, human round 1): arm the slot so the tool branch here
+			// is the legitimate, settling arrival it pins the .catch arm for.
+			;(task as unknown as { awaitingAskTarget: number }).awaitingAskTarget = 1
+
 			task.handleWebviewAskResponse("yesButtonClicked")
 			await flushMicrotasks()
 

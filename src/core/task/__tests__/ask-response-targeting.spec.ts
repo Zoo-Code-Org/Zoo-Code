@@ -1,11 +1,18 @@
 import { Task } from "../Task"
-import { RooCodeEventName } from "@roo-code/types"
+import { RooCodeEventName, type ClineMessage } from "@roo-code/types"
 import { setAbortLatch } from "../../../test-utils/run-state"
+import * as fs from "fs/promises"
+import * as os from "os"
+import * as path from "path"
+import { readTaskMessages, saveTaskMessages } from "../../task-persistence/taskMessages"
 
 // A response event must answer only the ask that is armed when it arrives.
 // Arrivals while no ask awaits (an orphan click between asks) are discarded by
-// the entry reset. An arrival during the ask's own row publication carries the
-// ask's token, because the ask arms before it publishes, and resolves it.
+// the entry reset. The ask arms in the same tick that writes its row — before
+// the row publishes — so an arrival during the row's publication flush or the
+// completed partial's save carries the ask's token and resolves it (issue 998
+// review, human round 1); a client that answers inside the state post must not
+// hang the ask.
 
 type ProviderStub = {
 	getState: () => Promise<{
@@ -44,7 +51,7 @@ type AskTargetingTaskAccess = {
 	checkpointSave: () => Promise<unknown>
 	emit: (event: string, ...args: unknown[]) => void
 	providerRef: { deref: () => ProviderStub | undefined }
-	messageQueueService?: { isEmpty: () => boolean }
+	messageQueueService?: { isEmpty: () => boolean; messages: { text: string }[] }
 	nextAskTarget: () => number
 }
 
@@ -313,7 +320,7 @@ describe("ask response targeting", () => {
 		expect(access.updateClineMessage).toHaveBeenCalledWith(olderRow)
 	})
 
-	it("does not resolve the completed partial ask from a response that lands during its save", async () => {
+	it("resolves the completed partial ask from a response that lands during its save", async () => {
 		const provider = stubProvider()
 		const task = buildTask(provider)
 		await attachQueue(task)
@@ -321,11 +328,14 @@ describe("ask response targeting", () => {
 
 		// The streaming partial row the completion path updates in place.
 		access.clineMessages = [{ type: "ask", ask: "command", ts: 11, partial: true, text: "ec" }]
-		// Park the completion path inside its save await: the window where a
-		// delayed previous-command approval would be processed. Only the first
-		// save parks (review r9, additional comment on this test): the
-		// answered-stamp save that starts after the valid approval must
-		// complete normally instead of leaking an unreleased promise.
+		// Park the completion path inside its save await. The arm precedes the
+		// save (issue 998 review, human round 1): a concurrent state post can
+		// show the completed row during this window, so a click on it must be
+		// armed and resolve the ask instead of being discarded while the
+		// webview hides Run/Deny. Only the first save parks (review r9,
+		// additional comment on this test): the answered-stamp save that the
+		// response itself starts must complete normally instead of leaking an
+		// unreleased promise.
 		let releaseSave: (() => void) | undefined
 		let saveCalls = 0
 		access.saveClineMessages = vi.fn(
@@ -341,41 +351,26 @@ describe("ask response targeting", () => {
 		)
 
 		const askPromise = task.ask("command", "echo hi", false)
-		const settled = askPromise.then(
-			() => "answered" as const,
-			() => "thrown" as const,
-		)
 		await vi.waitFor(() => {
 			if (!releaseSave) {
 				throw new Error("save not parked yet")
 			}
 		})
 
-		// The previous command's approval is processed inside the save window.
+		// The response processed inside the save window: the arm is already
+		// installed, so the response carries the ask's token, the row is
+		// stamped at once, and the ask resolves when the save releases.
 		task.handleWebviewAskResponse("yesButtonClicked")
+		expect(access.clineMessages[0]!.isAnswered).toBe(true)
 		releaseSave!()
 
-		// The completed ask must not consume it: the ask arms only after its
-		// publication, so the save-window arrival is an orphan.
-		const raced = await Promise.race([
-			settled,
-			tick()
-				.then(() => tick())
-				.then(() => tick())
-				.then(() => "waiting" as const),
-		])
-		expect(raced).toBe("waiting")
-
-		// A separate approval after the publication resolves the ask and
-		// stamps the row it owns.
-		setTimeout(() => {
-			task.approveAsk()
-		}, 0)
 		expect(await askPromise).toMatchObject({ response: "yesButtonClicked" })
-		expect(access.clineMessages[0]!.isAnswered).toBe(true)
 	})
 
-	it("keeps the newer ask's armed token when an older publication completes late", async () => {
+	it.each([
+		{ label: "complete ask in the partial branch", partial: false as const },
+		{ label: "plain ask without the partial flag", partial: undefined },
+	])("keeps the newer ask's armed token when an older publication completes late ($label)", async ({ partial }) => {
 		const provider = stubProvider()
 		const task = buildTask(provider)
 		await attachQueue(task)
@@ -395,7 +390,7 @@ describe("ask response targeting", () => {
 			beforeEmit?.()
 		}
 
-		const firstAsk = task.ask("command", "echo one", false).then(
+		const firstAsk = task.ask("command", "echo one", partial).then(
 			() => "answered" as const,
 			() => "thrown" as const,
 		)
@@ -564,4 +559,195 @@ describe("ask response targeting", () => {
 		}, 0)
 		await askPromise
 	}, 15000)
+
+	it("answers a client that replies inside the publication flush", async () => {
+		const provider = stubProvider()
+		const task = buildTask(provider)
+		await attachQueue(task)
+		const access = task as unknown as AskTargetingTaskAccess
+
+		// The real publication: the arm now runs inside the beforeEmit hook at
+		// the top of addToClineMessages, before the state post (issue 998
+		// review, human round 1). A headless `--print` client that answers
+		// from the posted snapshot — inside postStateToWebviewThrottled —
+		// must find the arm installed and resolve the ask; arming after the
+		// flush left such a reply an orphan and hung the ask.
+		const realAdd = (
+			Task.prototype as unknown as {
+				addToClineMessages: (message: unknown, beforeEmit?: () => void) => Promise<unknown>
+			}
+		).addToClineMessages.bind(task)
+		access.addToClineMessages = realAdd
+		provider.postStateToWebviewThrottled.mockImplementation(async () => {
+			task.handleWebviewAskResponse("yesButtonClicked")
+		})
+
+		const askPromise = task.ask("command", "echo hi", false)
+		const outcome = await Promise.race([
+			askPromise.then(
+				() => "answered" as const,
+				() => "thrown" as const,
+			),
+			tick()
+				.then(() => tick())
+				.then(() => tick())
+				.then(() => tick())
+				.then(() => "waiting" as const),
+		])
+
+		expect(outcome).toBe("answered")
+		expect(await askPromise).toMatchObject({ response: "yesButtonClicked" })
+	})
+
+	it("drops a response that names a different row and requeues its text", async () => {
+		const provider = stubProvider()
+		const task = buildTask(provider)
+		await attachQueue(task)
+		const access = task as unknown as AskTargetingTaskAccess
+
+		const commandRow = { type: "ask", ask: "command", ts: 1, isAnswered: undefined, partial: undefined }
+		access.clineMessages = [commandRow]
+		access.awaitingAskTarget = 7
+		access.awaitingAskTargetRowTs = 1
+
+		// The webview sends the ts of the row the user answered. A response
+		// naming any other row is stale no matter what the arm holds at
+		// processing time (issue 998 review, human round 1): it is dropped,
+		// and its text re-enters the queue so the input is not lost.
+		task.handleWebviewAskResponse("messageResponse", "stale text", undefined, undefined, 999)
+
+		expect(commandRow.isAnswered).toBeUndefined()
+		expect(access.askResponse).toBeUndefined()
+		expect(access.messageQueueService!.messages.map((m) => m.text)).toEqual(["stale text"])
+		expect(access.saveClineMessages).not.toHaveBeenCalled()
+
+		// A response naming the awaited row passes the gate and settles it.
+		task.handleWebviewAskResponse("yesButtonClicked", undefined, undefined, undefined, 1)
+		expect(commandRow.isAnswered).toBe(true)
+	})
+
+	it("settles nothing when the task has aborted", async () => {
+		const provider = stubProvider()
+		const task = buildTask(provider)
+		await attachQueue(task)
+		const access = task as unknown as AskTargetingTaskAccess
+
+		const commandRow = { type: "ask", ask: "command", ts: 1, isAnswered: undefined, partial: undefined }
+		access.clineMessages = [commandRow]
+		access.awaitingAskTarget = 7
+		access.awaitingAskTargetRowTs = 1
+		setAbortLatch(task, true)
+
+		// The ask promise has thrown on abort; the arm outlives it, so an
+		// ungated late Run would save an answered stamp no ask consumes
+		// (issue 998 review, human round 1). The handler must settle nothing.
+		task.handleWebviewAskResponse("yesButtonClicked")
+
+		expect(commandRow.isAnswered).toBeUndefined()
+		expect(access.askResponse).toBeUndefined()
+		expect(access.askResponseTarget).toBeUndefined()
+		expect(access.checkpointSave).not.toHaveBeenCalled()
+		expect(access.saveClineMessages).not.toHaveBeenCalled()
+	})
+
+	it("does not stamp followup or tool rows when the arrival is an orphan", async () => {
+		const provider = stubProvider()
+		const task = buildTask(provider)
+		await attachQueue(task)
+		const access = task as unknown as AskTargetingTaskAccess
+
+		// A yesButtonClicked with no live arm tags as an orphan the wait will
+		// discard. The older stamps had no token check, so such a response
+		// marked a new followup or tool row answered and hid its controls
+		// (issue 998 review, human round 1).
+		const followUpRow = { type: "ask", ask: "followup", ts: 1, isAnswered: undefined }
+		const toolRow = { type: "ask", ask: "tool", ts: 2, isAnswered: undefined }
+		access.clineMessages = [followUpRow, toolRow]
+		access.awaitingAskTarget = undefined
+		access.awaitingAskTargetRowTs = undefined
+
+		task.handleWebviewAskResponse("yesButtonClicked")
+
+		expect(followUpRow.isAnswered).toBeUndefined()
+		expect(toolRow.isAnswered).toBeUndefined()
+		expect(access.saveClineMessages).not.toHaveBeenCalled()
+	})
+
+	it("requeues a text reply that lands in the entry window before the arm", async () => {
+		const provider = stubProvider()
+		const task = buildTask(provider)
+		await attachQueue(task)
+		const access = task as unknown as AskTargetingTaskAccess
+
+		// The reply must land between the entry reset and the arm: a real
+		// addToClineMessages wrapper injects it before the beforeEmit hook.
+		// The wait predicate discards the orphan; the fix requeues its text
+		// so the user's input reaches the next turn instead of being lost
+		// (issue 998 review, human round 1).
+		const realAdd = (
+			Task.prototype as unknown as {
+				addToClineMessages: (message: unknown, beforeEmit?: () => void) => Promise<unknown>
+			}
+		).addToClineMessages.bind(task)
+		access.addToClineMessages = (message: unknown, beforeEmit?: () => void) =>
+			realAdd(message, () => {
+				task.handleWebviewAskResponse("messageResponse", "orphan text")
+				beforeEmit?.()
+			})
+
+		const askPromise = task.ask("command", "echo hi", false)
+		await vi.waitFor(() => {
+			if (access.awaitingAskTarget === undefined) {
+				throw new Error("ask not armed yet")
+			}
+		})
+
+		// The wait's first polls run the discard; the text must be back in
+		// the queue while the ask keeps waiting for its own response.
+		await tick()
+		expect(access.messageQueueService!.messages.map((m) => m.text)).toEqual(["orphan text"])
+
+		setTimeout(() => {
+			task.approveAsk()
+		}, 0)
+		await askPromise
+	})
+
+	it("keeps the answered stamp through a real save, merge and reload", async () => {
+		// The handler stamps the row and persists it through saveClineMessages,
+		// whose save path merges with the on-disk snapshot. The stubbed saves in
+		// the tests above prove the stamp is issued; this test proves it
+		// survives the real write, a later merged save, and a reload from disk
+		// (issue 998 review, human round 1 thread on the real save path).
+		const globalStoragePath = await fs.mkdtemp(path.join(os.tmpdir(), "ask-targeting-"))
+		try {
+			const taskId = "stamp-survives-save"
+			const stampedRow: ClineMessage = {
+				type: "ask",
+				ask: "command",
+				ts: 11,
+				text: "echo hi",
+				partial: false,
+				isAnswered: true,
+			}
+			await saveTaskMessages({ messages: [stampedRow], taskId, globalStoragePath, merge: true })
+
+			// A later save persists a new row and merges with the snapshot on
+			// disk, as the concurrent answered-stamp saves do.
+			const laterRow: ClineMessage = {
+				type: "say",
+				say: "text",
+				ts: 12,
+				text: "run output",
+				partial: false,
+			}
+			await saveTaskMessages({ messages: [laterRow], taskId, globalStoragePath, merge: true })
+
+			const reloaded = await readTaskMessages({ taskId, globalStoragePath })
+			expect(reloaded.find((m) => m.ts === 11)?.isAnswered).toBe(true)
+			expect(reloaded.find((m) => m.ts === 12)?.text).toBe("run output")
+		} finally {
+			await fs.rm(globalStoragePath, { recursive: true, force: true })
+		}
+	})
 })
