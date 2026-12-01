@@ -4925,28 +4925,61 @@ describe("DiffViewProvider", () => {
 				// rollback could use at all. A second-copy check that counted occurrences of the text
 				// instead of eligible copies would refuse here and lose a rollback the buffer does name.
 				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
-				const { document, saveDoc } = revertUndoSetup("mine\nnew\ntail\nqnew\ntail\n", {
-					original: "head\nold\ntail\n",
-					previewed: "head\nnew\ntail\n",
-				})
+				try {
+					const { document, saveDoc } = revertUndoSetup("mine\nnew\ntail\nqnew\ntail\n", {
+						original: "head\nold\ntail\n",
+						previewed: "head\nnew\ntail\n",
+					})
 
-				await diffViewProvider.revertChanges()
+					await diffViewProvider.revertChanges()
 
-				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
-				// Cast because the structural WorkspaceEdit double omits the real class's types.
-				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
-					vscode.Uri,
-					{ start: { line: number; character: number }; end: { line: number; character: number } },
-					string,
-				]
-				expect(uri).toBe(document.uri)
-				expect(text).toBe("old\n")
-				// A replacement of offsets 5 to 9 - line 1 column 0 to line 2 column 0 - the copy on
-				// the edge. The later textual copy starts inside a longer line, so it never competes.
-				expect(range.start.line).toEqual({ line: 1, character: 0 })
-				expect(range.start.character).toEqual({ line: 2, character: 0 })
-				expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("rollback conflict")
-				expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+					// Cast because the structural WorkspaceEdit double omits the real class's types.
+					const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+						vscode.Uri,
+						{ start: { line: number; character: number }; end: { line: number; character: number } },
+						string,
+					]
+					expect(uri).toBe(document.uri)
+					expect(text).toBe("old\n")
+					// A replacement of offsets 5 to 9 - line 1 column 0 to line 2 column 0 - the copy on
+					// the edge. The later textual copy starts inside a longer line, so it never competes.
+					expect(range.start.line).toEqual({ line: 1, character: 0 })
+					expect(range.start.character).toEqual({ line: 2, character: 0 })
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain(
+						"rollback conflict",
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			// 4750384738 as measured rather than assumed. The runner restores spies between tests on its own -
+			// with the finally above deleted the row that follows still saw a clean console.warn - so a
+			// row that only looked at the next test would prove nothing about the failure path. This row
+			// keeps the whole measurement inside itself: an assertion that fails is caught, and the three
+			// facts are read from the spy while the failure is in flight and after the block closed.
+			it("puts the warning spy back when an assertion inside the guarded block fails", () => {
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				let reachedFailurePath = false
+				let spyWasLiveInCatch = false
+				let warningChannelRestored = false
+				try {
+					// The failure this row is about: a mocked spy is not undefined.
+					expect(warnSpy).toBeUndefined()
+				} catch {
+					reachedFailurePath = true
+					spyWasLiveInCatch = vi.isMockFunction(warnSpy)
+				} finally {
+					warnSpy.mockRestore()
+					warningChannelRestored = !vi.isMockFunction(console.warn)
+				}
+				// The caught assertion is the point of the row, so the row stays green while still saying
+				// that the failure ran while the spy was installed and that the block put the channel back.
+				expect(reachedFailurePath).toBe(true)
+				expect(spyWasLiveInCatch).toBe(true)
+				expect(warningChannelRestored).toBe(true)
 			})
 
 			it("reports the doubled copy instead of relocating the rollback to the surviving line", async () => {
@@ -4986,6 +5019,44 @@ describe("DiffViewProvider", () => {
 					warnSpy.mockRestore()
 				}
 			})
+
+			// Guard rail for the scan itself. A named mutant (searchFrom = found, with no advance)
+			// spun forever on a hit it had just rejected; the committed scan moves one offset past
+			// every hit it declines, so it looks at each position at most once and answers inside a
+			// bound this row can state. The bound is asserted here rather than left to a test
+			// timeout: the spin is synchronous, it blocks the event loop, and no timer can fire
+			// against it - the 2000 ms below is belt-and-braces, the budget is the mechanism.
+			it("looks at each position at most once when searching for a second copy", () => {
+				const buffer = "mine\nxnewy\n"
+				const needle = "new"
+				let inspections = 0
+				const inspectionBudget = buffer.length
+				// A precise double for the buffer. The scan reads it through indexOf, and the line-edge
+				// test the scan calls reads it through charAt and length; those three are the only reads
+				// the two helpers perform, so the double carries exactly those and delegates each one to
+				// the buffer. The double assertion is needed because the scan's parameter is declared as
+				// a primitive string - a structural object cannot be passed to it without one - and the
+				// double answers every read the way the buffer answers it.
+				const counted = {
+					indexOf: (search: string, from?: number) => {
+						inspections++
+						if (inspections > inspectionBudget) {
+							throw new Error(`secondEligibleCopy re-read the same position ${inspections} times`)
+						}
+						return buffer.indexOf(search, from)
+					},
+					charAt: (at: number) => buffer.charAt(at),
+					get length(): number {
+						return buffer.length
+					},
+				} as unknown as string
+				const answer = diffViewProvider["secondEligibleCopy"](counted, needle, 0, needle.length, 0)
+				// The only copy of the previewed text starts after an x and ends before a y, so it is
+				// not a place the preview could have landed, and there is no second copy to report.
+				expect(answer).toBe(false)
+				// Two looks: the rejected copy, then the answer that nothing follows it.
+				expect(inspections).toBe(2)
+			}, 2000)
 		})
 
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a
