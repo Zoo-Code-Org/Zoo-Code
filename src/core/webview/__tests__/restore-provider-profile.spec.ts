@@ -10,18 +10,35 @@
 //   decision that reactivates must never also refresh.
 // - LegacyFallback: with no resolvable active profile, an existing pinned
 //   profile is reactivated exactly as before the fix.
+// - ChildPinStable: a delegated child is never refreshed to the global active
+//   profile; the child's own task-local pin is the only profile a child
+//   restore reactivates (PR 2649 human review, restore-provider-profile.ts:66).
 
 import { describe, it, expect } from "vitest"
 
-import { resolveRestoreProfileActivation } from "../restore-provider-profile"
+import {
+	resolveRestoreProfileActivation,
+	type RestoreProfileDecision,
+	type RestoreProfileOrigin,
+} from "../restore-provider-profile"
+
+interface DecisionCase {
+	name: string
+	pinnedApiConfigName: string | undefined
+	activeProfileName: string | undefined
+	pinnedProfileExists: boolean
+	profileOrigin: RestoreProfileOrigin
+	expected: RestoreProfileDecision
+}
 
 describe("resolveRestoreProfileActivation", () => {
-	it.each([
+	it.each<DecisionCase>([
 		{
 			name: "no pin: nothing to reactivate and nothing to refresh",
 			pinnedApiConfigName: undefined,
 			activeProfileName: "provider-2",
 			pinnedProfileExists: false,
+			profileOrigin: "user",
 			expected: { reactivateProfileName: undefined, refreshedApiConfigName: undefined },
 		},
 		{
@@ -29,6 +46,7 @@ describe("resolveRestoreProfileActivation", () => {
 			pinnedApiConfigName: "provider-1",
 			activeProfileName: undefined,
 			pinnedProfileExists: true,
+			profileOrigin: "user",
 			expected: { reactivateProfileName: "provider-1", refreshedApiConfigName: undefined },
 		},
 		{
@@ -36,6 +54,7 @@ describe("resolveRestoreProfileActivation", () => {
 			pinnedApiConfigName: "provider-1",
 			activeProfileName: "provider-1",
 			pinnedProfileExists: true,
+			profileOrigin: "user",
 			expected: { reactivateProfileName: "provider-1", refreshedApiConfigName: undefined },
 		},
 		{
@@ -43,6 +62,7 @@ describe("resolveRestoreProfileActivation", () => {
 			pinnedApiConfigName: "provider-1",
 			activeProfileName: "provider-2",
 			pinnedProfileExists: true,
+			profileOrigin: "user",
 			expected: { reactivateProfileName: undefined, refreshedApiConfigName: "provider-2" },
 		},
 		{
@@ -50,6 +70,7 @@ describe("resolveRestoreProfileActivation", () => {
 			pinnedApiConfigName: "deleted-profile",
 			activeProfileName: undefined,
 			pinnedProfileExists: false,
+			profileOrigin: "user",
 			expected: { reactivateProfileName: undefined, refreshedApiConfigName: undefined },
 		},
 		{
@@ -57,32 +78,108 @@ describe("resolveRestoreProfileActivation", () => {
 			pinnedApiConfigName: "deleted-profile",
 			activeProfileName: "provider-2",
 			pinnedProfileExists: false,
+			profileOrigin: "user",
 			expected: { reactivateProfileName: undefined, refreshedApiConfigName: "provider-2" },
 		},
-	])("$name", ({ pinnedApiConfigName, activeProfileName, pinnedProfileExists, expected }) => {
+		{
+			name: "delegated child with its own pin: reactivate the child pin only, never refresh",
+			pinnedApiConfigName: "provider-1",
+			activeProfileName: "provider-2",
+			pinnedProfileExists: true,
+			profileOrigin: "delegated-child",
+			expected: { reactivateProfileName: "provider-1", refreshedApiConfigName: undefined },
+		},
+		{
+			name: "delegated child whose pin no longer exists: keep the configuration, never re-pin to the global profile",
+			pinnedApiConfigName: "deleted-profile",
+			activeProfileName: "provider-2",
+			pinnedProfileExists: false,
+			profileOrigin: "delegated-child",
+			expected: { reactivateProfileName: undefined, refreshedApiConfigName: undefined },
+		},
+	])("$name", ({ pinnedApiConfigName, activeProfileName, pinnedProfileExists, profileOrigin, expected }) => {
 		expect(
 			resolveRestoreProfileActivation({
 				pinnedApiConfigName,
 				activeProfileName,
 				pinnedProfileExists,
+				profileOrigin,
 			}),
 		).toStrictEqual(expected)
 	})
 
-	it("never returns a refresh together with a reactivation", () => {
-		const decisions = [
-			{ pinnedApiConfigName: undefined, activeProfileName: undefined, pinnedProfileExists: false },
-			{ pinnedApiConfigName: "provider-1", activeProfileName: undefined, pinnedProfileExists: true },
-			{ pinnedApiConfigName: "provider-1", activeProfileName: "provider-1", pinnedProfileExists: true },
-			{ pinnedApiConfigName: "provider-1", activeProfileName: "provider-2", pinnedProfileExists: true },
-			{ pinnedApiConfigName: "deleted-profile", activeProfileName: undefined, pinnedProfileExists: false },
-			{ pinnedApiConfigName: "deleted-profile", activeProfileName: "provider-2", pinnedProfileExists: false },
-		].map(resolveRestoreProfileActivation)
+	// Property test over the whole input domain (the TLA rules ask for a property
+	// test from the same invariant sentence; the domain is small enough to check
+	// exhaustively, which is stronger than sampling). Every combination of pin,
+	// active profile, existence flag and origin must satisfy the invariant set.
+	const pins = [undefined, "provider-1", "provider-2", "deleted-profile"] as const
+	const actives = [undefined, "provider-1", "provider-2"] as const
+	const exists = [true, false] as const
+	const origins = ["user", "delegated-child"] as const
 
-		for (const decision of decisions) {
-			const combined =
-				decision.reactivateProfileName !== undefined && decision.refreshedApiConfigName !== undefined
-			expect(combined).toBe(false)
+	it("satisfies the invariant set for every input in the domain", () => {
+		const failures: string[] = []
+
+		for (const pinnedApiConfigName of pins) {
+			for (const activeProfileName of actives) {
+				for (const pinnedProfileExists of exists) {
+					for (const profileOrigin of origins) {
+						const decision = resolveRestoreProfileActivation({
+							pinnedApiConfigName,
+							activeProfileName,
+							pinnedProfileExists,
+							profileOrigin,
+						})
+						const label = `pin=${String(pinnedApiConfigName)} active=${String(activeProfileName)} exists=${String(pinnedProfileExists)} origin=${profileOrigin}`
+						const refreshes = decision.refreshedApiConfigName !== undefined
+						const reactivates = decision.reactivateProfileName !== undefined
+
+						// PinNamesEffect holds for both origins: a refresh names exactly the
+						// active profile, and a reactivation never also refreshes.
+						if (refreshes && decision.refreshedApiConfigName !== activeProfileName) {
+							failures.push(`${label}: refresh does not name the active profile`)
+						}
+						if (refreshes && reactivates) {
+							failures.push(`${label}: refresh and reactivation combined`)
+						}
+
+						if (profileOrigin === "user") {
+							// FollowActive: an existing pin differing from the resolvable active
+							// profile is never reactivated.
+							if (
+								pinnedApiConfigName !== undefined &&
+								pinnedProfileExists &&
+								activeProfileName !== undefined &&
+								activeProfileName !== pinnedApiConfigName &&
+								reactivates
+							) {
+								failures.push(`${label}: stale pin reactivated over the active profile`)
+							}
+							// LegacyFallback: an existing pin with no resolvable active profile
+							// is reactivated exactly as before the fix.
+							if (
+								pinnedApiConfigName !== undefined &&
+								pinnedProfileExists &&
+								activeProfileName === undefined &&
+								decision.reactivateProfileName !== pinnedApiConfigName
+							) {
+								failures.push(`${label}: legacy fallback lost the pin reactivation`)
+							}
+						} else {
+							// ChildPinStable: a delegated child is never refreshed to the global
+							// profile and only ever reactivates its own pin.
+							if (refreshes) {
+								failures.push(`${label}: delegated child refreshed to the global profile`)
+							}
+							if (reactivates && decision.reactivateProfileName !== pinnedApiConfigName) {
+								failures.push(`${label}: delegated child reactivated a foreign profile`)
+							}
+						}
+					}
+				}
+			}
 		}
+
+		expect(failures).toStrictEqual([])
 	})
 })
