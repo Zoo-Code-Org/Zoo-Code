@@ -427,11 +427,7 @@ export const OpenAICompatible = ({
 								contextWindow: parsed,
 							})
 						}}
-						onBlur={() => {
-							if (isNaN(parseInt(contextWindowText))) {
-								setContextWindowText(savedContextWindow.toString())
-							}
-						}}
+						onBlur={() => setContextWindowText(savedContextWindow.toString())}
 						placeholder={t("settings:placeholders.numbers.contextWindow")}
 						className="w-full">
 						<label className="block font-medium mb-1">

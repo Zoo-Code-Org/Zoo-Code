@@ -667,4 +667,34 @@ describe("OpenAICompatible Component - context window field", () => {
 		expect(input.value).toBe("200000")
 		expect(setField).not.toHaveBeenCalledWith("openAiCustomModelInfo", expect.anything())
 	})
+
+	it("shows the saved number when the field loses focus", () => {
+		const { setField, input } = renderWithSavedContextWindow(128_000)
+
+		fireEvent.change(input, { target: { value: "1e6" } })
+		fireEvent.blur(input)
+
+		expect(input.value).toBe("1")
+		expect(setField).toHaveBeenLastCalledWith(
+			"openAiCustomModelInfo",
+			expect.objectContaining({ contextWindow: 1 }),
+		)
+	})
+
+	it("shows a context window that changes outside the field, also while the field is empty", () => {
+		const props = (contextWindow: number) => ({
+			apiConfiguration: { openAiCustomModelInfo: { contextWindow, supportsPromptCache: false } },
+			setApiConfigurationField: vi.fn(),
+			organizationAllowList: { allowAll: true, providers: {} },
+		})
+		const { rerender } = render(<OpenAICompatible {...props(128_000)} />)
+		const input = screen.getByPlaceholderText("settings:placeholders.numbers.contextWindow") as HTMLInputElement
+
+		rerender(<OpenAICompatible {...props(200_000)} />)
+		expect(input.value).toBe("200000")
+
+		fireEvent.change(input, { target: { value: "" } })
+		rerender(<OpenAICompatible {...props(300_000)} />)
+		expect(input.value).toBe("300000")
+	})
 })
