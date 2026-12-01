@@ -8792,6 +8792,294 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("keeps the deletion waiting for the stored task pin its live replay restores", async () => {
+			// Review comment 4746420929 asks this scenario for a task whose history is actually stored, and for
+			// the deletion to be observed while the restore-side task write is still pending. The sticky
+			// profile name a re-pin writes into a task history is the one durable value the rollback puts
+			// back through a file write instead of through the view-state write queue, and every cell above
+			// re-pins views that have no stored history item at all: this is the first place in this file
+			// where production reaches that write, so a rollback that dropped it, never awaited it, or
+			// pointed it at the wrong name would pass this file unnoticed.
+			// Defensive: the doubles in this suite can leave console writes pending at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			// The mutation timeout is the provider own 30-second clock: this cell never reaches it, but the
+			// pending timers stay fake so a held write cannot hold the worker for 30 real seconds.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const first = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const second = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const oldProfile: ProviderSettingsEntry = {
+				name: "old-profile",
+				id: "old-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "keeper-profile",
+				id: "keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const deletedSettings = {
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "old-profile-key",
+				id: "old-id",
+			}
+			const keeperSettings = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "keeper-key",
+				id: "keeper-id",
+			}
+			// Seeded through the real view-state writes before the write seams below are installed, so the
+			// seams can only ever touch the writes this deletion and its compensation make.
+			await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+			await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+			// The deleting view pins a survivor of its own: the deletion reaches the sibling re-pin through
+			// the branch that leaves its own pin alone, so the only views whose state the rollback has to
+			// reconcile are the two below.
+			await provider.contextProxy.setProviderSettings(keeperSettings)
+			await provider.setViewStateId("stable-sidebar-view")
+			await provider.saveViewState("currentApiConfigName", "keeper-profile")
+			await provider.saveViewState("apiConfiguration", keeperSettings)
+			// The view this cell watches: pinned on the deleted profile, and its re-pin write commits, so
+			// both its own layers and the task it runs move onto the replacement.
+			await first.setViewStateId("stable-first-view")
+			await first.saveViewState("currentApiConfigName", "old-profile")
+			// The view whose re-pin write this cell fails: that failure is what drives the compensation,
+			// and because persistence precedes the buffer, its own live state never took the replacement.
+			await second.setViewStateId("stable-second-view")
+			await second.saveViewState("currentApiConfigName", "old-profile")
+			await second.saveViewState("apiConfiguration", deletedSettings)
+			// The task the first view runs, built from the deleted profile exactly as the re-pin finds it,
+			// and kept in step with the calls the way a real task is: the repair re-checks the task own
+			// sticky name before replaying it, and a frozen double would hide the re-pin own change from
+			// that guard. Double assertion: the double carries only the members the re-pin and the repair
+			// touch, and the structural cast is the one the task fixtures in this suite already use.
+			const firstTaskSettings: ProviderSettings = deletedSettings
+			const firstTask = {
+				apiConfiguration: firstTaskSettings,
+				taskApiConfigName: "old-profile",
+				taskId: "stored-first-task",
+				setTaskApiConfigName: vi.fn((name: string) => {
+					firstTask.taskApiConfigName = name
+				}),
+				updateApiConfiguration: vi.fn((settings: ProviderSettings) => {
+					firstTask.apiConfiguration = settings
+				}),
+				persistStickyProviderProfileToCurrentTask: vi.fn(),
+			}
+			vi.spyOn(first, "getCurrentTask").mockReturnValue(
+				firstTask as unknown as ReturnType<typeof first.getCurrentTask>,
+			)
+			// A task WITH stored history, which is the part the review comment asks for: the durable task
+			// write only happens at all when getTaskHistoryItem answers for the running task, so without
+			// this record the rollback has no task-history write to make. Seeded the way the getTaskWithId
+			// cells seed it - into the map getTaskHistoryItem reads, plus the flag that makes that store
+			// authoritative over the legacy global-state fallback.
+			const storedTask = {
+				id: "stored-first-task",
+				task: "first conversation",
+				ts: 1,
+				number: 1,
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+				apiConfigName: "old-profile",
+			}
+			first.taskHistoryStore["cache"].set(storedTask.id, storedTask)
+			first["taskHistoryStoreInitialized"] = true
+			// Read the stored name back through the store own accessor - the same one the provider reads
+			// before it writes - so every claim below is about the durable value, never about a copy this
+			// cell kept.
+			const storedTaskPin = (): string | undefined => first.taskHistoryStore.get(storedTask.id)?.apiConfigName
+			const durablePin = (viewStateId: string): string | undefined =>
+				(
+					mockContext.globalState.get("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+				)[viewStateId]?.currentApiConfigName
+			// Declared before the try below so its finally block can name every handle: a failed assertion
+			// must not leave the deletion parked on a write nobody will release, or the fake clock running
+			// for the later tests.
+			let releaseRestoreWrite!: () => void
+			const pendingRestoreWrite = new Promise<void>((resolve) => {
+				releaseRestoreWrite = resolve
+			})
+			let deletion: Promise<void> | undefined
+			let deletionObserved: Promise<void> | undefined
+			let deletionSettled = 0
+			let restoreWritesAtSeam = 0
+			let secondWriteRejectedAtStorage = 0
+			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+			// The task-history store seam. The real write is captured before the spy replaces it and called
+			// through for every write that is not held, so the held one is the only write this cell delays
+			// and the store still performs the write itself. The name inside the item says which write it
+			// is - the applied side carries the replacement, the rollback carries the deleted profile back
+			// - so no production code is touched to tell the two apart.
+			const upsertThrough = first.taskHistoryStore.upsert.bind(first.taskHistoryStore)
+			const taskWriteSpy = vi.spyOn(first.taskHistoryStore, "upsert")
+			taskWriteSpy.mockImplementation((item) => {
+				if (item.apiConfigName === "old-profile" && restoreWritesAtSeam === 0) {
+					restoreWritesAtSeam++
+					return pendingRestoreWrite.then(() => upsertThrough(item))
+				}
+				return upsertThrough(item)
+			})
+			// Double assertion: the mock seam declares its own value type, while this seam has to see the raw
+			// key/value pair to fail one write and count the rest; the seam implementation is called through
+			// for every write that is not failed, so those writes are still the ones production reaches
+			// through ContextProxy. ContextProxy assigns its in-memory cache before the durable attempt, so
+			// the map handed to the seam is identity-equal to the cache of the view that issued the write:
+			// that names the sibling write without touching production, and the earlier durable re-point of
+			// the pins arrives through a different cache and stays unblocked.
+			const storageSeam = mockContext.globalState as unknown as {
+				update: (key: string, value: unknown) => unknown
+			}
+			const durableUpdate = storageSeam.update
+			storageSeam.update = (key: string, value: unknown) => {
+				if (key !== "viewStates") {
+					return durableUpdate(key, value)
+				}
+				if (second.contextProxy.getValue("viewStates") === value && secondWriteRejectedAtStorage === 0) {
+					secondWriteRejectedAtStorage++
+					return Promise.reject(new Error("second sibling write down"))
+				}
+				return durableUpdate(key, value)
+			}
+			try {
+				// The instance registry is environment: the re-pin must see exactly these three views.
+				instancesSpy.mockReturnValue([provider, first, second])
+				const firstPostSpy = vi.spyOn(first, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(second, "postStateToWebview").mockResolvedValue(undefined)
+				// The rollback reports what it could not undo through this one method: spying on it reads the
+				// report without touching the console the doubles already mock.
+				const rollbackLogSpy = vi.spyOn(provider, "log").mockImplementation(() => {})
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([keeperProfile])
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				})
+				// A manager gate this deletion never moved: the gate restore legs stay inert here.
+				vi.spyOn(provider.providerSettingsManager, "getSelectionAndModeConfigs").mockResolvedValue({
+					currentApiConfigName: "keeper-profile",
+					modeApiConfigs: {},
+				})
+				vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("restored")
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) =>
+					"name" in params && params.name === "old-profile"
+						? { name: "old-profile", ...deletedSettings }
+						: { name: "keeper-profile", ...keeperSettings },
+				)
+				// Observe at once: the deletion can reject while this row is still pumping the fake clock, and
+				// an unhandled rejection by then is reported even though the rows below await this very promise.
+				deletion = provider.deleteProviderProfile(oldProfile)
+				deletionObserved = deletion.catch(() => {})
+				void deletionObserved.then(() => {
+					deletionSettled++
+				})
+				// Pump until the rollback durable task write reaches the store seam. The bound is generous and
+				// the premise below is what turns this loop from a wait into a check: if that write never
+				// arrives, restoreWritesAtSeam stays 0 and this row fails instead of passing on a loop that ran
+				// to nothing.
+				for (let pumped = 0; pumped < 200 && restoreWritesAtSeam === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				// P1 (the observation the review comment asks for): the rollback write for the stored task is
+				// sitting on the store seam, and while it waits this deletion has settled on nothing at all - it
+				// has not resolved, and it has not rejected with its original failure either. The sibling write
+				// that drives the compensation had to reach storage first, so the compensation is what is parked
+				// here.
+				expect(restoreWritesAtSeam).toBe(1)
+				expect(deletionSettled).toBe(0)
+				expect(secondWriteRejectedAtStorage).toBe(1)
+				// P2: the layers this rollback reaches before that write, each read from its own store. The
+				// durable pin merge and the buffer replay have both come back for this view, its task already
+				// runs under the deleted profile again and with the deleted profile handler, while the stored
+				// history of that same task still names the replacement: four layers agree and the fifth is the
+				// one still in flight, which is the state the review comment asks to observe.
+				expect(durablePin("stable-first-view")).toBe("old-profile")
+				expect(first["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				expect(firstTask.taskApiConfigName).toBe("old-profile")
+				expect(firstTask.updateApiConfiguration).toHaveBeenLastCalledWith(deletedSettings)
+				expect(storedTaskPin()).toBe("keeper-profile")
+				// Release the held write and pump until this deletion settles.
+				releaseRestoreWrite()
+				for (let pumped = 0; pumped < 200 && deletionSettled === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				expect(deletionSettled).toBe(1)
+				await deletionObserved
+				await vi.advanceTimersByTimeAsync(0)
+				await ClineProvider["persistedViewStateWriteQueue"]
+				// A1: the check the review comment asks for once the write is allowed to finish: the stored
+				// profile name of the running task is the profile this deletion removed, not the replacement the
+				// re-pin had pointed it at.
+				expect(storedTaskPin()).toBe("old-profile")
+				// A2: and that value agrees with the two view layers, one read from the durable map and one from
+				// the view own buffer: this view, its storage and its conversation name one profile again.
+				expect(durablePin("stable-first-view")).toBe("old-profile")
+				expect(first["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				expect(firstTask.taskApiConfigName).toBe("old-profile")
+				// A3: the write this cell held is the rollback own write, in the order the two legs take it:
+				// the re-pin points the stored task at the replacement while its own storage move is still in
+				// flight, and the rollback points it back afterwards.
+				expect(taskWriteSpy.mock.calls.map((call) => call[0]?.apiConfigName)).toEqual([
+					"keeper-profile",
+					"old-profile",
+				])
+				// A4: the caller still sees the deletion failure it was getting before: the task write is
+				// repaired here, not added to what the caller has to handle.
+				await expect(deletion).rejects.toThrow("second sibling write down")
+				// A5: nothing is left stranded on the replacement, so the rollback has no incomplete recovery to
+				// report for this scenario.
+				const rollbackLogs = rollbackLogSpy.mock.calls.map((call) => String(call[0]))
+				expect(rollbackLogs.some((line) => line.includes("incomplete view-pin rollback"))).toBe(false)
+				// A6: the repair refreshes state only: it posts nothing to the view it repaired, and the failure
+				// path posts nothing either.
+				expect(firstPostSpy).not.toHaveBeenCalled()
+			} finally {
+				// Release first: an assertion above can fail while the write is still held, and the deletion
+				// awaits that write through its compensation, so the settlement below would never arrive.
+				releaseRestoreWrite()
+				instancesSpy.mockRestore()
+				taskWriteSpy.mockRestore()
+				storageSeam.update = durableUpdate
+				// Settle the deletion under the still-installed fake clock, then restore the clock, drain the
+				// durable queue and dispose every view.
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await deletionObserved
+				vi.useRealTimers()
+				await ClineProvider["persistedViewStateWriteQueue"]
+				await first.dispose()
+				await second.dispose()
+				await provider.dispose()
+			}
+		})
+
 		it("leaves a sibling that chose another profile while the deletion waited to re-pin views", async () => {
 			// Defensive: the doubles in this suite can leave console writes pending
 			// at worker teardown.
