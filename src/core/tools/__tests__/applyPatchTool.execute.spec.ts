@@ -798,12 +798,32 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		})
 		mockedFsPromises.default.stat.mockImplementation(() => Promise.resolve(_identityOf(sourceKey)))
 
-		await tool.execute({ patch: movePatch }, mockTask as Task, {
+		// Cleanup answers on a gate: the row must see the discard's start line while the revert
+		// is still in flight. Invocation order alone cannot tell an awaited cleanup from a fired
+		// one when both doubles resolve immediately - a tool that called revertChanges without
+		// awaiting it would keep the same order and still discard over a buffer holding the
+		// refused text. The gate makes the pending window observable.
+		const revertSpy = vi.mocked(mockTask.diffViewProvider.revertChanges)
+		const resetSpy = vi.mocked(mockTask.diffViewProvider.reset)
+		let releaseRevert: () => void = () => {}
+		const revertGate = new Promise<void>((resolve) => {
+			releaseRevert = resolve
+		})
+		revertSpy.mockImplementation(() => revertGate)
+		const run = tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
 			toolCallId: "refused-same-file-move-reverts-buffer",
 		})
+		await vi.waitFor(() => {
+			expect(revertSpy).toHaveBeenCalledTimes(1)
+		})
+		// The refusal reached cleanup and cleanup has not answered: the discard has not started.
+		// A fire-and-forget revert would already have reset the session by this line.
+		expect(resetSpy).toHaveBeenCalledTimes(0)
+		releaseRevert()
+		await run
 
 		// The precondition the revert exists for: the buffer really received the proposed text
 		// before the refusal answered. Without this line the order below could be vacuously
@@ -812,11 +832,7 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			expect.stringContaining("modified file content"),
 			true,
 		)
-		// The refusal discards the session through the provider's own revert - the same call
-		// the user-rejection branch makes - exactly once, and ahead of the discard, so reset
-		// cannot run over a buffer still holding the refused text.
-		const revertSpy = vi.mocked(mockTask.diffViewProvider.revertChanges)
-		const resetSpy = vi.mocked(mockTask.diffViewProvider.reset)
+		// The discard ran exactly once, behind the revert that had to answer first.
 		expect(revertSpy).toHaveBeenCalledTimes(1)
 		expect(resetSpy).toHaveBeenCalledTimes(1)
 		expect(revertSpy.mock.invocationCallOrder[0]).toBeLessThan(resetSpy.mock.invocationCallOrder[0])
@@ -834,7 +850,8 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// outside-workspace returns all reach reset() with the refused text still applied to
 		// the open buffer - and the same fix applies there. Each phase below arms one refusal
 		// cause with the buffer dirtied (flag off, like the row above) and re-checks the same
-		// obligations: a revert ahead of the discard, and the cause's own error reported. The
+		// obligations: an awaited revert - the discard may not start while cleanup is still
+		// pending - ahead of the discard, and the cause's own error reported. The
 		// guards also answer for the source path earlier in the flow, so each cause is armed
 		// per candidate path and never for the source itself. The provider doubles are cleared
 		// between phases so every count below belongs to one refusal.
@@ -860,12 +877,26 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			vi.mocked(mockTask.rooProtectedController!.isWriteProtected).mockReturnValue(false)
 			vi.mocked(isPathOutsideWorkspace).mockReturnValue(false)
 			arm()
-			await tool.execute({ patch: movePatch }, mockTask as Task, {
+			// Cleanup on a gate, as in the same-file row: while the revert is pending the
+			// discard must not have started; that is what an awaited cleanup looks like from
+			// outside, and it is the part invocation order cannot show on its own.
+			let releaseRevert: () => void = () => {}
+			const revertGate = new Promise<void>((resolve) => {
+				releaseRevert = resolve
+			})
+			revertSpy.mockImplementation(() => revertGate)
+			const run = tool.execute({ patch: movePatch }, mockTask as Task, {
 				askApproval: mockAskApproval,
 				handleError: mockHandleError,
 				pushToolResult: mockPushToolResult,
 				toolCallId,
 			})
+			await vi.waitFor(() => {
+				expect(revertSpy).toHaveBeenCalledTimes(1)
+			})
+			expect(resetSpy).toHaveBeenCalledTimes(0)
+			releaseRevert()
+			await run
 			expect(updateSpy).toHaveBeenCalledWith(expect.stringContaining("modified file content"), true)
 			expect(revertSpy).toHaveBeenCalledTimes(1)
 			expect(resetSpy).toHaveBeenCalledTimes(1)
