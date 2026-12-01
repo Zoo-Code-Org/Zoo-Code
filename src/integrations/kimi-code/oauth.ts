@@ -282,6 +282,7 @@ export class KimiCodeOAuthManager {
 	// wait, and the read finishes under the request deadline before the save runs.
 	private refreshAnswered = false
 	private canAbortRefresh = () => !this.refreshAnswered
+	private credentialWrites: Promise<unknown> = Promise.resolve()
 	// Sign-out fence: while credentials are being cleared no new refresh may start, so the drain
 	// in clearCredentials() terminates and a caller cannot re-install what its delete removes. The
 	// fence is a count rather than a flag because two sign-outs can overlap - the first one's
@@ -313,10 +314,19 @@ export class KimiCodeOAuthManager {
 		}
 	}
 
-	private async saveCredentials(
-		credentials: KimiCodeCredentials,
-		isCurrent: () => boolean = () => true,
-	): Promise<boolean> {
+	/**
+	 * Queue a write on the one credential chain. A store carries no ordering of its own, so two saves
+	 * can land out of order and the earlier-issued one can overwrite the newer pair. The ownership
+	 * check, the store and any rollback therefore run inside the chain, one write at a time.
+	 */
+	private saveCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean = () => true): Promise<boolean> {
+		const write = () => this.writeCredentials(credentials, isCurrent)
+		const queued = this.credentialWrites.then(write, write)
+		this.credentialWrites = queued.catch(() => false)
+		return queued
+	}
+
+	private async writeCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean): Promise<boolean> {
 		if (!this.context) throw new Error("Kimi Code OAuth manager is not initialized")
 		if (!isCurrent()) return false
 		const serialized = JSON.stringify(credentials)

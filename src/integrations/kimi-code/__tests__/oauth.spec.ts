@@ -1424,6 +1424,49 @@ describe("KimiCodeOAuthManager", () => {
 		expect(context.secrets.delete).not.toHaveBeenCalled()
 	})
 
+	it("keeps the newer pair when a stale refresh store lands last", async () => {
+		// SecretStorage keeps no ordering, so two writes can land out of order and the earlier one can
+		// overwrite the newer pair. Every write runs on one chain: the newer pair survives even when
+		// the stale refresh store is still parked, and the rollback issues no delete.
+		const key = "kimi-code-oauth-credentials"
+		const { context, values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		let releaseStale: () => void = () => {}
+		const staleGate = new Promise<void>((resolve) => {
+			releaseStale = resolve
+		})
+		let stores = 0
+		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
+			stores++
+			if (stores === 1) await staleGate
+			values.set(storedKey, value)
+		})
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
+
+		const staleRefresh = manager.getAccessToken()
+		await vi.waitFor(() => expect(stores).toBe(1))
+		// A newer write, the same one a device-flow sign-in performs, queues behind the parked one.
+		const newerWrite = manager["saveCredentials"]({
+			type: "kimi-code",
+			accessToken: "newer",
+			refreshToken: "newer-refresh",
+			expiresAt: Date.now() + 3_600_000,
+		})
+		expect(stores).toBe(1)
+
+		releaseStale()
+		await expect(staleRefresh).resolves.toBe("rotated")
+		await expect(newerWrite).resolves.toBe(true)
+
+		expect(values.get(key)).toContain("newer-refresh")
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+	})
+
 	it("does not delete a newer value written before a stale save reaches its rollback read", async () => {
 		// The rollback is read, compare, delete on a SecretStorage with no compare-and-delete: a value
 		// that replaced this save's own write while the store was parked must not be removed by it.
