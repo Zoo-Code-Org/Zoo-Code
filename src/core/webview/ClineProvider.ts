@@ -4060,7 +4060,19 @@ export class ClineProvider
 				rePinLiveChanges,
 			)
 
-			await this.postStateToWebview()
+			// Everything this deletion can still put back is behind this line: the manager record, the
+			// shared surfaces, the durable pins and the sibling buffers. What follows only tells this
+			// view webview what the committed deletion changed, so its failure is reported rather than
+			// compensated - a state refresh that throws must not undo writes this deletion no longer
+			// owns. The re-pin above stays inside the compensated region: it is the last write this
+			// deletion can still roll back, and its failure still rejects the deletion.
+			try {
+				await this.postStateToWebview()
+			} catch (refreshError) {
+				this.log(
+					`[deleteProviderProfile] deleted the profile but the final state refresh failed: ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`,
+				)
+			}
 		} catch (error) {
 			// The manager delete committed but a later write failed: restore the
 			// deleted record first, then the shared metadata, selection, and shared

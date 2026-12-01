@@ -8540,6 +8540,243 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("keeps a committed profile deletion committed when only its final state refresh throws", async () => {
+			// Review comment 4746420947 asks the deleting view last refresh to be post-commit work: by the
+			// time it runs, every write the deletion can still put back has committed, so a refresh that
+			// throws must not roll the deletion back. The re-pin above it is still compensated, so this
+			// cell runs the deletion twice: once with only the refresh failing, once with a sibling
+			// re-pin write failing, and pins the two different outcomes the two positions imply.
+			// Defensive: the doubles in this suite can leave console writes pending at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			// The mutation timeout is the provider own 30-second clock: neither phase reaches it, but the
+			// pending timers stay fake so a failed write cannot hold the worker for 30 real seconds.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const first = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const second = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const oldProfile: ProviderSettingsEntry = {
+				name: "old-profile",
+				id: "old-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "keeper-profile",
+				id: "keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const deletedSettings = {
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "old-profile-key",
+				id: "old-id",
+			}
+			const keeperSettings = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "keeper-key",
+				id: "keeper-id",
+			}
+			// Seeded through the real view-state writes before the write seam below is installed, so the
+			// seam can only ever touch the writes the two deletions and their rollback make.
+			await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+			await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+			await provider.contextProxy.setProviderSettings(keeperSettings)
+			await provider.setViewStateId("stable-sidebar-view")
+			await provider.saveViewState("currentApiConfigName", "keeper-profile")
+			await provider.saveViewState("apiConfiguration", keeperSettings)
+			// Both siblings start pinned on the profile under deletion, one with an overlay of its own and
+			// one without, so the re-pin has two different kinds of work to do.
+			await first.setViewStateId("stable-first-view")
+			await first.saveViewState("currentApiConfigName", "old-profile")
+			await second.setViewStateId("stable-second-view")
+			await second.saveViewState("currentApiConfigName", "old-profile")
+			await second.saveViewState("apiConfiguration", deletedSettings)
+			const durablePin = (viewStateId: string): string | undefined =>
+				(
+					mockContext.globalState.get("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+				)[viewStateId]?.currentApiConfigName
+			// Declared before the try below so its finally block can name every handle: a failed assertion
+			// must not leave either deletion unobserved or the fake clock running for the later tests.
+			let deletionA: Promise<void> | undefined
+			let deletionAObserved: Promise<void> | undefined
+			let deletionB: Promise<void> | undefined
+			let deletionBObserved: Promise<void> | undefined
+			let deletionASettled = 0
+			let deletionBSettled = 0
+			let failFinalRefresh = 0
+			let armSecondSiblingWrite = 0
+			let secondWriteRejectedAtStorage = 0
+			let deletingViewPosts = 0
+			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+			// Double assertion: the mock seam declares its own value type, while this seam has to fail the
+			// sibling write by identity and count the rest. ContextProxy assigns its in-memory cache
+			// before the durable attempt, so the map handed to the seam is identity-equal to the cache of
+			// the view that issued the write.
+			const storageSeam = mockContext.globalState as unknown as {
+				update: (key: string, value: unknown) => unknown
+			}
+			const durableUpdate = storageSeam.update
+			storageSeam.update = (key: string, value: unknown) => {
+				if (
+					key === "viewStates" &&
+					armSecondSiblingWrite === 1 &&
+					secondWriteRejectedAtStorage === 0 &&
+					second.contextProxy.getValue("viewStates") === value
+				) {
+					secondWriteRejectedAtStorage++
+					return Promise.reject(new Error("second sibling write down"))
+				}
+				return durableUpdate(key, value)
+			}
+			try {
+				// The instance registry is environment: each re-pin must see exactly these three views.
+				instancesSpy.mockReturnValue([provider, first, second])
+				// The deleting view own refresh, armed to fail once. The counter doubles as the witness that
+				// the refresh still runs on the success path: it is moved out of the compensated region, not
+				// dropped from it.
+				const refreshingPostSpy = vi.spyOn(provider, "postStateToWebview").mockImplementation(() => {
+					deletingViewPosts++
+					if (failFinalRefresh === 1) {
+						failFinalRefresh = 0
+						return Promise.reject(new Error("final state refresh down"))
+					}
+					return Promise.resolve()
+				})
+				vi.spyOn(first, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(second, "postStateToWebview").mockResolvedValue(undefined)
+				// The rollback logs every leg it could not complete through this one method: spying on it reads
+				// what each path reports without touching the console the doubles already mock.
+				const rollbackLogSpy = vi.spyOn(provider, "log").mockImplementation(() => {})
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([keeperProfile])
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				})
+				// A gate this deletion never moved: the manager-gate restore legs stay inert here.
+				vi.spyOn(provider.providerSettingsManager, "getSelectionAndModeConfigs").mockResolvedValue({
+					currentApiConfigName: "keeper-profile",
+					modeApiConfigs: {},
+				})
+				// Only the compensation record-restore leg calls saveConfig: its call count is the witness that
+				// a failed refresh starts no compensation at all.
+				const recordRestoreSpy = vi
+					.spyOn(provider.providerSettingsManager, "saveConfig")
+					.mockResolvedValue("restored")
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) =>
+					"name" in params && params.name === "old-profile"
+						? { name: "old-profile", ...deletedSettings }
+						: { name: "keeper-profile", ...keeperSettings },
+				)
+				// Phase A: nothing fails but the deleting view final state refresh.
+				failFinalRefresh = 1
+				deletionA = provider.deleteProviderProfile(oldProfile)
+				deletionAObserved = deletionA.catch(() => {})
+				void deletionAObserved.then(() => {
+					deletionASettled++
+				})
+				for (let pumped = 0; pumped < 200 && deletionASettled === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				expect(deletionASettled).toBe(1)
+				// P1: the armed failure reached the refresh it names - the deleting view posted exactly once,
+				// and nothing else in this phase failed.
+				expect(deletingViewPosts).toBe(1)
+				// A1: the deletion had already committed, so a refresh that throws does not turn it into a
+				// failed deletion: the caller sees a deletion that succeeded.
+				await expect(deletionA).resolves.toBeUndefined()
+				// A2: and no compensation leg ran at all. The record restore is the first leg of the
+				// rollback, so zero calls means the rollback never started: the deletion is not undone in
+				// the manager, in the shared surfaces, or in the view pins.
+				expect(recordRestoreSpy.mock.calls.length).toBe(0)
+				// A3: the durable pins stay where the committed deletion put them. This reads the stored map
+				// directly: a rollback would have written the deleted profile back into both sibling entries.
+				expect(durablePin("stable-first-view")).toBe("keeper-profile")
+				expect(durablePin("stable-second-view")).toBe("keeper-profile")
+				expect(first["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				// A4: the failed refresh is reported instead of silently swallowed: the webview is left
+				// showing the state before the deletion, and that is the only cost this path should pay.
+				const phaseALogs = rollbackLogSpy.mock.calls.map((call) => String(call[0]))
+				expect(
+					phaseALogs.some(
+						(line) =>
+							line.includes("final state refresh failed") && line.includes("final state refresh down"),
+					),
+				).toBe(true)
+				// Phase B: the same deletion again, this time with a sibling re-pin write failing at storage.
+				// Both siblings are re-seeded onto the deleted profile through the real write path so the
+				// re-pin has the same work to do as in phase A, and only the position of the failure moves.
+				await first.saveViewState("currentApiConfigName", "old-profile")
+				await second.saveViewState("currentApiConfigName", "old-profile")
+				await second.saveViewState("apiConfiguration", deletedSettings)
+				armSecondSiblingWrite = 1
+				deletionB = provider.deleteProviderProfile(oldProfile)
+				deletionBObserved = deletionB.catch(() => {})
+				void deletionBObserved.then(() => {
+					deletionBSettled++
+				})
+				for (let pumped = 0; pumped < 200 && deletionBSettled === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				expect(deletionBSettled).toBe(1)
+				// P2: the failure this phase arms landed in storage, on the sibling re-pin write.
+				expect(secondWriteRejectedAtStorage).toBe(1)
+				// B1: a failed re-pin write is still compensated. The re-pin is the last write this deletion
+				// can put back, so unlike the refresh its failure rejects the deletion with the original
+				// write error.
+				await expect(deletionB).rejects.toThrow("second sibling write down")
+				// B2: and the rollback actually rolled the pins back, in storage and in the sibling buffers:
+				// the compensation this cell keeps is the one that puts the deleted profile back.
+				expect(durablePin("stable-first-view")).toBe("old-profile")
+				expect(durablePin("stable-second-view")).toBe("old-profile")
+				expect(first["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				// B3: the post-commit refresh belongs to the success path only. Counting the deleting view
+				// posts across both phases says so: the compensated deletion never reaches the refresh at
+				// all, so the total is still the single phase A one.
+				expect(deletingViewPosts).toBe(1)
+				// B4: and the compensated path adds no report of its own: every leg that had to run did run,
+				// so the only log line this cell produced in either phase is the refresh failure above.
+				expect(rollbackLogSpy.mock.calls.length).toBe(1)
+			} finally {
+				instancesSpy.mockRestore()
+				storageSeam.update = durableUpdate
+				// Settle both deletions under the still-installed fake clock, then restore the clock, drain
+				// the durable queue and dispose every view.
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await deletionAObserved
+				await deletionBObserved
+				vi.useRealTimers()
+				await ClineProvider["persistedViewStateWriteQueue"]
+				await first.dispose()
+				await second.dispose()
+				await provider.dispose()
+			}
+		})
+
 		it("leaves a sibling that chose another profile while the deletion waited to re-pin views", async () => {
 			// Defensive: the doubles in this suite can leave console writes pending
 			// at worker teardown.
