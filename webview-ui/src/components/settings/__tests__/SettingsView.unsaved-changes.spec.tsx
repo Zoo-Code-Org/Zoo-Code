@@ -1292,6 +1292,84 @@ describe("SettingsView - Unsaved Changes Detection", () => {
 		)
 	})
 
+	it("keeps a restored baseline paired with the global layer it was displayed beside", async () => {
+		// Global and workspace both hold "echo", so the dialog shows one merged entry
+		// and the stamp pairs it with the global layer it was displayed beside. The
+		// user deletes it. The global write lands, yet the merged list still holds
+		// "echo" from the workspace copy, and a third writer adds "ls" to that copy
+		// during the save. The merged write therefore did not land, and its baseline
+		// is restored. A restored baseline must keep its own global layer: the posted
+		// one reflects a deletion the dialog never confirmed.
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			...defaultExtensionState,
+			allowedCommands: ["echo"],
+			globalAllowedCommands: ["echo"],
+			workspaceCommandListsEnabled: true,
+		})
+		vi.mocked(AutoApproveSettings).mockImplementation(
+			({ setCachedStateField }: React.ComponentProps<typeof AutoApproveSettings>) => (
+				<div>
+					<button data-testid="clear-allow-list" onClick={() => setCachedStateField("allowedCommands", [])}>
+						Clear allow list
+					</button>
+				</div>
+			),
+		)
+		const view = renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			queryClient,
+		})
+
+		fireEvent.click(await screen.findByTestId("clear-allow-list"))
+		await waitFor(() => expect(screen.getByTestId("save-button")).toBeEnabled())
+
+		// A display-setting difference routes this save through the answered path,
+		// without touching the buffered command lists.
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			...defaultExtensionState,
+			allowedCommands: ["echo"],
+			globalAllowedCommands: ["echo"],
+			workspaceCommandListsEnabled: true,
+			showRelativeTimes: false,
+		})
+		view.rerender(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />)
+
+		fireEvent.click(screen.getByTestId("save-button"))
+		const saveId = lastSaveRequestId(postMessage)
+		expect(saveId).toBeDefined()
+
+		// The global write landed, but the merged list still holds "echo" from the
+		// workspace copy, so the merged list's own write is judged not landed.
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			...defaultExtensionState,
+			allowedCommands: ["echo", "ls"],
+			globalAllowedCommands: [],
+			workspaceCommandListsEnabled: true,
+			showRelativeTimes: false,
+		})
+		view.rerender(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />)
+		answerSave(saveId, { success: true })
+
+		// The restored baseline keeps the hold, so the deletion stays the user's.
+		await waitFor(() => expect(screen.getByTestId("save-button")).toBeEnabled())
+
+		// On retry "echo" still belongs to the global layer the baseline was displayed
+		// beside, so the workspace share is empty and the host carries the workspace
+		// copy instead of reading it as a deletion.
+		fireEvent.click(screen.getByTestId("save-button"))
+		const saves = updateSettingsPosts()
+		expect(saves).toHaveLength(2)
+		expect(saves.at(-1)).toEqual(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: expect.objectContaining({
+					allowedCommands: ["echo"],
+					workspaceAllowedCommands: [],
+				}),
+				updatedSettings: expect.objectContaining({ allowedCommands: [] }),
+			}),
+		)
+	})
+
 	it("releases the unsaved flag after a save when a refused external update changed nothing", async () => {
 		// A refused external post changes nothing, so the merge must leave the buffer
 		// object untouched. The save settles by comparing the live buffer against the

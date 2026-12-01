@@ -1390,6 +1390,93 @@ it("commandListFolderForResource: an unresolvable root keeps an enclosing root f
 	expect(commandListFolderForResource(path.join(innerRoot, "sub"))).toBeUndefined()
 })
 
+it("commandListFolderForResource: a broken link's resolved parent keeps an enclosing root from claiming the cwd", () => {
+	vi.clearAllMocks()
+	// The inner root was opened at a link's path. The link is gone, so its real
+	// path cannot be resolved, but its parent still resolves and bounds the cwd
+	// of the directory the link pointed into. The inner root therefore may own
+	// the cwd, and the enclosing root must not claim it.
+	const outerRoot = path.sep + "mock"
+	const linkRoot = path.join(outerRoot, "link")
+	const outerUri = makeUri(outerRoot)
+	workspaceState.workspaceFolders = [{ uri: outerUri }, { uri: makeUri(linkRoot) }]
+	vi.mocked(fs.realpathSync).mockImplementation((target) => {
+		if (String(target) === linkRoot) {
+			throw new Error("ENOENT: no such file or directory")
+		}
+		return String(target)
+	})
+
+	expect(commandListFolderForResource(path.join(outerRoot, "inner", "sub"))).toBeUndefined()
+})
+
+it("checkAutoApproval command: a broken link's resolved parent keeps an enclosing root's allow from deciding", async () => {
+	vi.clearAllMocks()
+	// The enforcement counterpart of the case above. The link's parent bounds
+	// the cwd, so the inner root may own it. The enclosing root resolves and
+	// allows the command, but it must not decide for a directory the inner root
+	// may own: that would approve what the inner folder's deny would block.
+	const outerRoot = path.sep + "mock"
+	const linkRoot = path.join(outerRoot, "link")
+	const outerUri = makeUri(outerRoot)
+	workspaceState.workspaceFolders = [{ uri: outerUri }, { uri: makeUri(linkRoot) }]
+	workspaceState.foldersByPath.set(outerRoot, outerUri)
+	vi.mocked(fs.realpathSync).mockImplementation((target) => {
+		if (String(target) === linkRoot) {
+			throw new Error("ENOENT: no such file or directory")
+		}
+		return String(target)
+	})
+	mockFolderConfigurations({ [outerRoot]: { gate: true, allow: ["echo"] } })
+
+	const result = await checkAutoApproval({
+		// Empty raw global layers: only a folder layer could approve.
+		state: taskFolderState([]),
+		cwd: path.join(outerRoot, "inner", "sub"),
+		ask: "command",
+		text: "echo hi",
+	})
+
+	expect(result).toEqual({ decision: "ask" })
+})
+
+it("commandListFolderForResource: an unrelated unresolvable root later in folder order cannot weaken a deeper claim", async () => {
+	vi.clearAllMocks()
+	// Two roots cannot be resolved and a third, shallower one can. The deep
+	// dangling root bounds the cwd, so it may own it; the unrelated dangling
+	// root does not bound the cwd, and only its parent does. Keeping the last
+	// claim would let that unrelated root hand the cwd to the resolving root,
+	// whose allow would then approve what the deep root's deny may block.
+	const healthyRoot = path.join(path.sep + "mock", "healthy-root")
+	const deepRoot = path.join(healthyRoot, "inner")
+	const unrelatedRoot = path.join(path.sep + "mock", "other")
+	const healthyUri = makeUri(healthyRoot)
+	workspaceState.workspaceFolders = [{ uri: makeUri(deepRoot) }, { uri: makeUri(unrelatedRoot) }, { uri: healthyUri }]
+	workspaceState.foldersByPath.set(healthyRoot, healthyUri)
+	vi.mocked(fs.realpathSync).mockImplementation((target) => {
+		if (String(target) === deepRoot || String(target) === unrelatedRoot) {
+			throw new Error("ENOENT: no such file or directory")
+		}
+		return String(target)
+	})
+
+	expect(commandListFolderForResource(path.join(deepRoot, "sub"))).toBeUndefined()
+
+	// The enforcement counterpart: the resolving root allows the command, but a
+	// directory the deep root may own must not be approved on its word.
+	mockFolderConfigurations({ [healthyRoot]: { gate: true, allow: ["echo"] } })
+
+	const result = await checkAutoApproval({
+		// Empty raw global layers: only a folder layer could approve.
+		state: taskFolderState([]),
+		cwd: path.join(deepRoot, "sub"),
+		ask: "command",
+		text: "echo hi",
+	})
+
+	expect(result).toEqual({ decision: "ask" })
+})
+
 it("checkAutoApproval command: keeps a healthy folder's deny when an unrelated registered root cannot be resolved", async () => {
 	vi.clearAllMocks()
 	// The root that owns the cwd resolves. The other root cannot, and its

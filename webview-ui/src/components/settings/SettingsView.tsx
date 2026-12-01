@@ -830,17 +830,21 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					: commandListWriteLanded(baselined, sent, refreshed)
 						? sent
 						: baselined
-			const everyEditedWriteLanded =
-				commandListWriteLanded(save.baselined[0], save.sent[0], refreshedAllowed) &&
-				commandListWriteLanded(save.baselined[1], save.sent[1], refreshedDenied)
+			const allowedWriteLanded = commandListWriteLanded(save.baselined[0], save.sent[0], refreshedAllowed)
+			const deniedWriteLanded = commandListWriteLanded(save.baselined[1], save.sent[1], refreshedDenied)
+			const everyEditedWriteLanded = allowedWriteLanded && deniedWriteLanded
+			// A restored baseline keeps the global layer it was displayed beside. The
+			// posted layer is that baseline's own only when the write landed, which is
+			// the same condition that keeps the advanced baseline above. An absent
+			// stamp layer stays absent rather than becoming an empty one.
+			const refreshedGlobalAllowed = latestExtensionState.current.globalAllowedCommands
+			const refreshedGlobalDenied = latestExtensionState.current.globalDeniedCommands
 			lastDisplayedCommandSnapshot.current = displayedCommandListStamp({
 				allowedCommands: reconcileList(save.baselined[0], save.sent[0], refreshedAllowed, stampAllowed),
 				deniedCommands: reconcileList(save.baselined[1], save.sent[1], refreshedDenied, stampDenied),
 				workspaceCommandListsEnabled: stampGate,
-				// The lists reconcile against their own write outcome; the global layer
-				// they were displayed beside is the one the host posted.
-				globalAllowedCommands: latestExtensionState.current.globalAllowedCommands ?? stampGlobalAllowed,
-				globalDeniedCommands: latestExtensionState.current.globalDeniedCommands ?? stampGlobalDenied,
+				globalAllowedCommands: allowedWriteLanded ? refreshedGlobalAllowed : stampGlobalAllowed,
+				globalDeniedCommands: deniedWriteLanded ? refreshedGlobalDenied : stampGlobalDenied,
 			})
 
 			// Clear the flag only when nothing is left unsaved. An edit made during the

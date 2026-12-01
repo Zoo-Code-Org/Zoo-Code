@@ -87,19 +87,42 @@ export function commandListFolderForResource(cwd?: string): vscode.Uri | undefin
 		// root's directory. The separator guard keeps `/root/other` out of `/root`.
 		let match: vscode.Uri | undefined
 		let matchedLength = 0
+		// The deepest claim from a root that may own the cwd but has no real
+		// path. It is recorded rather than answered at once, because a resolving
+		// root inside the claim may own the cwd and is the better-supported
+		// candidate, so it must decide instead. Keeping the deepest claim rather
+		// than the last one stops a shallower unresolvable root from ceding the
+		// cwd merely because the registry listed it later.
+		let unresolvedClaimLength: number | undefined
 		for (const candidate of vscode.workspace.workspaceFolders ?? []) {
 			const rootPath = realPathOrRegistered(candidate.uri.fsPath)
 			if (rootPath === undefined) {
-				// The root's real path is unknown, so only its registered path is
-				// left to bound the cwd. One that cannot bound the cwd cannot own
-				// it, and skipping it lets the healthy roots decide. One that may
-				// bound the cwd may own it, so no other root may decide instead:
-				// an enclosing root's allow would otherwise stand in for this
-				// root's deny.
-				if (!registeredRootContains(candidate.uri.fsPath, cwd)) {
-					continue
+				// The root's real path is unknown, so its registered path is what
+				// is left to bound the cwd. One that cannot bound the cwd cannot
+				// own it, and skipping it lets the healthy roots decide. One that
+				// may bound the cwd may own it, so no enclosing root may decide
+				// instead: an enclosing root's allow would otherwise stand in for
+				// this root's deny.
+				const registeredPath = candidate.uri.fsPath
+				if (!registeredRootContains(registeredPath, cwd)) {
+					// A root opened at a link's path keeps a parent that still
+					// resolves after the link breaks, and that parent bounds the
+					// cwd of the directory the link pointed into. So the
+					// registered spelling is not the only path a root can be
+					// reached by. A link whose target lay outside its parent
+					// stays unknowable: the registry records where the root was
+					// opened, not where the link pointed. One whose target lay
+					// inside a deeper resolving root's subtree is unknowable
+					// too, and that root decides instead.
+					const parentReal = realPathOrRegistered(path.dirname(registeredPath))
+					if (parentReal === undefined || !registeredRootContains(parentReal, cwd)) {
+						continue
+					}
+					unresolvedClaimLength = Math.max(unresolvedClaimLength ?? 0, parentReal.length)
+				} else {
+					unresolvedClaimLength = Math.max(unresolvedClaimLength ?? 0, registeredPath.length)
 				}
-				return undefined
+				continue
 			}
 			// A filesystem root (`/`, `C:\`) already ends in a separator. A second separator stops child matching.
 			const childPrefix = rootPath.endsWith(path.sep) ? rootPath : rootPath + path.sep
@@ -107,6 +130,11 @@ export function commandListFolderForResource(cwd?: string): vscode.Uri | undefin
 				match = candidate.uri
 				matchedLength = rootPath.length
 			}
+		}
+		// A resolving root no deeper than the claim cannot be the one that owns
+		// the cwd, so the claim stands and the folder layer stays absent.
+		if (unresolvedClaimLength !== undefined && unresolvedClaimLength >= matchedLength) {
+			return undefined
 		}
 		return match
 	} catch {
