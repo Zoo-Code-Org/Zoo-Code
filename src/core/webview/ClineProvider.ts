@@ -258,9 +258,11 @@ export type SettingsWriteOutcome = {
 
 /**
  * What one sibling re-pin moved inside that view's own live state, captured by the re-pin itself
- * before it moved anything. The deletion compensation replays exactly these values when a sibling
- * failure rolls the deletion back, so a view whose callback had already started writing when the
- * mutation timed out is restored from what it itself read rather than from a guess made later.
+ * after the queued name check and immediately before it wrote. The deletion compensation replays
+ * exactly these values when a sibling failure rolls the deletion back, so a view whose callback had
+ * already started writing when the mutation timed out is restored from what it itself read, and a
+ * view that changed its own state between the deletion reading the pins and this re-pin committing
+ * is restored from what was there when the re-pin ran rather than from the earlier snapshot.
  * A view whose live pin is no longer the one this deletion wrote is left alone: that view chose a
  * profile of its own after the re-pin, and the newer choice wins.
  */
@@ -4695,21 +4697,27 @@ export class ClineProvider
 				// filter above and this write, and completing that selection must not end up
 				// underneath the replacement - the user chose it after this deletion read the
 				// live pins. Direct private access: compile-time safe across sibling instances.
-				// Recorded before anything moves: the compensation replays this view's own buffer pin and
-				// overlay, and the running task's handler and sticky name, from the values held here.
-				const liveChange: SiblingProfileRePinLiveChange = {
-					instance,
-					previousPin: instance.pinnedProfileName,
-					previousSettings: instance.viewLocalState.apiConfiguration,
-					appliedPin: replacementName,
-					task: undefined,
-				}
-				liveChanges.push(liveChange)
 				const repin = instance["enqueueProviderProfileMutationTracked"](async () => {
 					if (instance.pinnedProfileName !== deletedProfileName) {
 						return false
 					}
 
+					// Recorded here, after the queued name check and immediately before the write, because this is
+					// the state the compensation must return this view to. A mutation the view queued ahead of this
+					// re-pin - a concurrent activation's overlay snapshot commits through this same queue - can fill
+					// an empty overlay without moving the pin, and a record taken before the queue would hand the
+					// rollback the earlier undefined overlay: the view keeps the deleted profile's name while its
+					// settings fall back to the shared store, which now carries the replacement.
+					// No check, no record: a re-pin that wrote nothing has nothing for the replay to undo, so a
+					// selection this view made of its own is not reverted by a record of a change it never made.
+					const liveChange: SiblingProfileRePinLiveChange = {
+						instance,
+						previousPin: instance.pinnedProfileName,
+						previousSettings: instance.viewLocalState.apiConfiguration,
+						appliedPin: replacementName,
+						task: undefined,
+					}
+					liveChanges.push(liveChange)
 					// Direct private access: compile-time safe across sibling instances.
 					await instance._saveViewLocalStateFromMutation(values)
 					// The active task of a view pinned to the deleted profile holds its own API
