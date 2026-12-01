@@ -359,7 +359,20 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 		// Heal any state an interrupted previous write left behind: an absent
 		// canonical path with an orphaned backup, or leftover replacement
 		// files. Runs first so a merge callback reads the restored content.
-		const recovery = await recoverInterruptedReplacement(absoluteFilePath).catch((error: unknown) => {
+		//
+		// The scan is aimed at the key this write locked rather than at the spelling the
+		// caller passed. A previous round renames the file it publishes - the file the lock
+		// names - aside, under a name built from that file's basename, so a scan built from
+		// an alias spelling asks the alias's directory for a name that was never written
+		// there: it finds nothing, reports a clean start, and lets this round compose its
+		// own text over a file whose committed predecessor is sitting under another name.
+		// resolveLockKey tolerates a dangling link exactly because this pass exists to
+		// repair the state a crash between the two renames leaves the referent in, and
+		// jsonFileRecovery.ts:93-94 already states the convention the scan has to match:
+		// the backup prefix comes from the referent's basename, not from the caller's
+		// spelling. Scanning from the same value the lock was named from is what keeps the
+		// two halves answering the same question.
+		const recovery = await recoverInterruptedReplacement(lockKey).catch((error: unknown) => {
 			const code = getErrorCode(error) ?? "unknown"
 			options?.trace?.({ stage: "recover", detail: `failed:${code}` })
 			throw error
@@ -497,10 +510,17 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 			// second rename fails, and the recovery pass at the start of the
 			// next write repairs a crash between the two renames.
 			options?.trace?.({ stage: "backup-rename", detail: "eperm-fallback" })
-			actualTempBackupFilePath = createTempFilePath(absoluteFilePath, "bak")
-			await fs.rename(absoluteFilePath, actualTempBackupFilePath)
+			// The two renames below have to name the same file the single commit rename above
+			// named: the publish target resolved under the lock, which is the file the advisory
+			// lock was taken for and the file confineTo measured. Renaming an alias path moves
+			// the alias rather than the file, so the fallback would hand the alias name to the
+			// new text, leave the referent holding text no preview touched, and name the backup
+			// after the alias - a name the recovery pass on the next round has no reason to be
+			// looking for. Same idiom, same operand the fast commit used.
+			actualTempBackupFilePath = createTempFilePath(resolvedTargetPath ?? absoluteFilePath, "bak")
+			await fs.rename(resolvedTargetPath ?? absoluteFilePath, actualTempBackupFilePath)
 			options?.trace?.({ stage: "replacement-rename", detail: "eperm-fallback" })
-			await fs.rename(actualTempNewFilePath, absoluteFilePath)
+			await fs.rename(actualTempNewFilePath, resolvedTargetPath ?? absoluteFilePath)
 		}
 
 		// If we reach here, the new file is successfully in place and any
@@ -533,10 +553,13 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 
 		const backupFileToRollbackOrCleanupWithinCatch = actualTempBackupFilePath
 
-		// Attempt rollback if a backup was made
+		// Attempt rollback if a backup was made. The restore goes back to the file the fallback
+		// renamed aside - the publish target the fast commit above named - rather than to the
+		// spelling the caller passed: restoring through an alias would put the old text behind the
+		// alias name and leave the referent itself absent, which is the state no reader can repair.
 		if (backupFileToRollbackOrCleanupWithinCatch) {
 			try {
-				await fs.rename(backupFileToRollbackOrCleanupWithinCatch, absoluteFilePath)
+				await fs.rename(backupFileToRollbackOrCleanupWithinCatch, resolvedTargetPath ?? absoluteFilePath)
 				// Mark as handled, prevent later unlink of this path
 				actualTempBackupFilePath = null
 			} catch (rollbackError) {
