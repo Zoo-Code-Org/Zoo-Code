@@ -8359,6 +8359,19 @@ describe("ClineProvider", () => {
 			let firstRePinWriteLanded = 0
 			let triggerRejected = 0
 			let mergeWriteRejectedAtStorage = 0
+			let keeperWritesBeforeTarget = 0
+			let releaseSecondWrite: (() => void) | undefined
+			// Held-open durable write: the seam below parks the second sibling own re-pin write on this
+			// promise, and this cell releases it only after it has looked at the state while that write was
+			// still in flight. Review comment 4748688438 asks for exactly that check, so the gate is declared
+			// outside the protected scope below - its finally block has to be able to release it even when an
+			// assertion threw first.
+			const secondWriteGate = new Promise<void>((resolveGate) => {
+				releaseSecondWrite = () => {
+					releaseSecondWrite = undefined
+					resolveGate()
+				}
+			})
 			let deletion: Promise<void> | undefined
 			let deletionObserved: Promise<void> | undefined
 			try {
@@ -8439,13 +8452,37 @@ describe("ClineProvider", () => {
 				// The instance registry is environment: the re-pin must see exactly these three views.
 				instancesSpy.mockReturnValue([provider, sibling, second])
 				// Double assertion: ContextProxy assigns its in-memory cache before the durable attempt, so the
-				// seam is the only place that can tell one view-state write from another by identity. Two writes
-				// in this scenario name both siblings at once: the re-pin pass that carries the replacement for
-				// both of them, and the rollback merge that carries the deleted name for both of them. The first
-				// is rejected for the second sibling only, so the re-pin reports a failure after the first
-				// sibling durable write already landed in storage; the second is rejected once, and it is the
-				// write the review names. The seed writes carry the deleted name for both siblings too, and the
-				// merge is recognised only after that trigger has landed.
+				// seam is the only place that can tell one view-state write from another by identity. Four writes
+				// name both siblings at once in this scenario: the deletion own re-point pass, then the re-pin of
+				// each sibling in turn - every one of them carries the replacement for both views, because each
+				// write rebuilds the whole map from what storage holds at that instant - plus the compensating
+				// read-back the failing sibling itself issues. The seam therefore cannot read the writer out of the
+				// value, so it asks the writer instead: each sibling own ContextProxy tags the map object it hands
+				// over, and only a map tagged by the second sibling is rejected. That aims the rejection at the
+				// second sibling own re-pin write, which is what lets this cell check - rather than assume, as
+				// review comment 4748688438 asks - that the first sibling re-pin had already committed in both
+				// layers before the compensation opened. The rollback own merged map, which names the deleted
+				// profile for both siblings, is recognised only after that trigger has been released below.
+				const writeIssuer = new WeakMap<object, "first-sibling" | "second-sibling">()
+				for (const [issuerLabel, issuerInstance] of [
+					["first-sibling", sibling],
+					["second-sibling", second],
+				] as const) {
+					const proxy = issuerInstance.contextProxy
+					const issueToStorage = proxy.setValue.bind(proxy)
+					// Double assertion: setValue is generic over the state key, and the tag only ever forwards one
+					// key/value pair through it, so the wrapper is re-typed to that pair shape.
+					const setValueSpy = vi.spyOn(proxy, "setValue").mockImplementation(((
+						key: string,
+						value: unknown,
+					) => {
+						if (key === "viewStates" && value && typeof value === "object") {
+							writeIssuer.set(value as object, issuerLabel)
+						}
+						return issueToStorage(key as never, value as never)
+					}) as typeof proxy.setValue)
+					cleanups.push(() => setValueSpy.mockRestore())
+				}
 				const storageSeam = mockContext.globalState as unknown as {
 					update: (key: string, value: unknown) => unknown
 				}
@@ -8461,16 +8498,17 @@ describe("ClineProvider", () => {
 					const firstPin = states["stable-sibling-view"]?.currentApiConfigName
 					const secondPin = states["second-sibling-view"]?.currentApiConfigName
 					if (firstPin === "keeper-profile" && secondPin === "keeper-profile") {
-						if (firstRePinWriteLanded === 0) {
-							// The first re-pin write lands, so durable storage now holds the replacement for both
-							// siblings: exactly the state the rollback then tries to merge back and cannot.
-							firstRePinWriteLanded++
-							return durableUpdate(key, value)
-						}
-						if (triggerRejected === 0) {
+						if (writeIssuer.get(value as object) === "second-sibling" && triggerRejected === 0) {
+							// The targeted write: park it on the gate so this cell can look at the state while the write is
+							// still in flight, then reject it on release - that rejection is what opens the compensation.
+							keeperWritesBeforeTarget = firstRePinWriteLanded
 							triggerRejected++
-							return Promise.reject(new Error("second sibling re-pin write down"))
+							return secondWriteGate.then(() =>
+								Promise.reject(new Error("second sibling re-pin write down")),
+							)
 						}
+						firstRePinWriteLanded++
+						return durableUpdate(key, value)
 					}
 					if (
 						triggerRejected === 1 &&
@@ -8513,22 +8551,36 @@ describe("ClineProvider", () => {
 				)
 				deletion = provider.deleteProviderProfile(oldProfile)
 				deletionObserved = deletion.catch(() => {})
+				for (let pumped = 0; pumped < 200 && triggerRejected === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				// P1 (review comment 4748688438): the write this cell aims at is the second sibling own re-pin
+				// write. The seam saw exactly two map writes naming both siblings before it - the deletion own
+				// re-point pass and the first sibling own re-pin - and the targeted write is still in flight: the
+				// rollback has not attempted its merged map while it is pending, so the compensation opens after a
+				// sibling re-pin that really succeeded and not instead of one.
+				expect(triggerRejected).toBe(1)
+				expect(keeperWritesBeforeTarget).toBe(2)
+				expect(mergeWriteRejectedAtStorage).toBe(0)
+				// P2: while that write is still pending, the first sibling already pins the replacement in both
+				// layers: its own re-pin committed to storage and moved its own buffer.
+				expect(durablePin("stable-sibling-view")).toBe("keeper-profile")
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				releaseSecondWrite?.()
 				for (let pumped = 0; pumped < 200; pumped++) {
 					await vi.advanceTimersByTimeAsync(0)
 				}
 				await deletionObserved
 				await vi.advanceTimersByTimeAsync(0)
 				await ClineProvider["persistedViewStateWriteQueue"]
-				// P1: two distinct rejections, each recorded at the seam: the trigger really was the second
-				// sibling re-pin write, and the rollback really did attempt its merged map exactly once.
-				// P0 and P1: the first view-state write naming both siblings landed, so durable storage
-				// already holds the replacement, and a later one rejected: that rejection opens the compensation.
-				expect(firstRePinWriteLanded).toBe(1)
+				// P3: two distinct rejections, each recorded at the seam: the targeted write really rejected, and
+				// the rollback really did attempt its merged map exactly once.
 				expect(triggerRejected).toBe(1)
 				expect(mergeWriteRejectedAtStorage).toBe(1)
-				// N1: storage still holds the replacement for the first sibling pin: the merge never landed,
-				// which is the divergence the review describes.
+				// N1: storage still holds the replacement for both sibling pins: the merge never landed, which is
+				// the divergence the review describes.
 				expect(durablePin("stable-sibling-view")).toBe("keeper-profile")
+				expect(durablePin("second-sibling-view")).toBe("keeper-profile")
 				// N2: the cache does not keep the rolled-back map. The write layer reads the key back from
 				// storage when the store rejects, so the two are the same object and not merely similar: were
 				// it left holding the attempted value, every live view would serve a pin that was never
@@ -8539,35 +8591,58 @@ describe("ClineProvider", () => {
 						"stable-sibling-view"
 					]?.currentApiConfigName,
 				).toBe("keeper-profile")
-				// N3: no pin was restored durably, so the live leg replays nobody. The deletion own early
-				// repoint had already moved both durable entries onto the replacement, this view own queued
-				// re-pin was declined at the name check, and the rollback leaves every buffer where it is
-				// instead of moving a view onto a pin its own storage does not hold. The gap between this
-				// buffer and its own durable entry is named as a residual in the commit message.
-				expect(sibling["viewLocalState"].currentApiConfigName).toBe("old-profile")
-				expect(second["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
-				// N4: the rollback reports the leg that failed and names the write that rejected it.
+				// N3 (review comment 4748688446): each sibling own live pin against its own stored pin. The first
+				// sibling: its own re-pin landed and the rollback left it alone, so both layers name the replacement.
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				expect(durablePin("stable-sibling-view")).toBe("keeper-profile")
+				// The second sibling: its own re-pin write is the one that rejected, and the durable write happens
+				// before the buffer moves, so its buffer never left the deleted profile while its stored entry holds
+				// the replacement. This is the divergence the review names, and it lives in the one buffer the live
+				// leg skips.
+				expect(second["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				expect(durablePin("second-sibling-view")).toBe("keeper-profile")
+				// N4: the incomplete-recovery report names the sibling whose two layers already agree and says
+				// nothing about the sibling whose two layers disagree: the replay returns for any view that no
+				// longer pins the replacement, before the check that decides what to report. The comment above that
+				// call says a view left on the replacement because its durable restore did not land is reported as
+				// an incomplete recovery instead, so this silence is a gap in this lane own production (the
+				// 0504d2f710 and 7abab15a3a cells), pinned here as it stands and repaired by the follow-up cell
+				// rather than written away here.
+				const incompleteReport = rollbackLogLines
+					.filter((line) => line.includes("incomplete view-pin rollback"))
+					.join(" ; ")
+				expect(rollbackLogLines.filter((line) => line.includes("incomplete view-pin rollback")).length).toBe(1)
+				expect(incompleteReport).toContain("stable-sibling-view")
+				expect(incompleteReport).not.toContain("second-sibling-view")
+				// N5: the rollback reports the leg that failed and names the write that rejected it.
 				expect(
 					rollbackLogLines.some((line) =>
 						line.includes("failed to restore the persisted view pins: rollback merge write down"),
 					),
 				).toBe(true)
-				// N5: and it reports the live leg as incomplete: both siblings hold a live change from
-				// this deletion and none of them was restored durably, so both are named as unreconciled.
-				expect(rollbackLogLines.some((line) => line.includes("incomplete view-pin rollback"))).toBe(true)
 				// N6: the deletion rejects with the failure that opened the compensation, not with the write
 				// that failed to repair anything.
 				await expect(deletion).rejects.toThrow("second sibling re-pin write down")
 			} finally {
-				for (const cleanup of cleanups.reverse()) {
-					cleanup()
-				}
-				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-				await deletionObserved
-				vi.useRealTimers()
-				await ClineProvider["persistedViewStateWriteQueue"]
-				for (const instance of built.reverse()) {
-					await instance.dispose()
+				// Settle the released deletion first, under the fake clock that is still installed, then put the
+				// fixtures back: an assertion that failed above leaves this deletion pending, and its resumed
+				// rollback must not run against already-restored spies or against real timers. Nothing is swallowed
+				// here - the settle leg is the try and the restoration is its finally - so an assertion error, or a
+				// rejection surfacing while the released deletion settles, still reaches the runner after the
+				// fixtures are restored and every built view is disposed (review comment 4748688451).
+				releaseSecondWrite?.()
+				try {
+					await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+					await deletionObserved
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					vi.useRealTimers()
+					await ClineProvider["persistedViewStateWriteQueue"]
+					for (const instance of built.reverse()) {
+						await instance.dispose()
+					}
 				}
 			}
 		})
@@ -8886,21 +8961,26 @@ describe("ClineProvider", () => {
 				expect(taskWriteNames).toEqual(["keeper-profile", "old-profile"])
 				expect(second.getCurrentTask()).toBeUndefined()
 			} finally {
-				// Release the held write first, then settle the released work under the still-installed
-				// fake clock, then restore the clock, drain the durable write queue and dispose every
-				// view the setup built. Draining before the release would await a queue the held write
-				// has not entered yet, then dispose over both.
+				// Release the held write first, then settle the released work under the still-installed fake clock,
+				// then restore the clock, drain the durable write queue and dispose every view the setup built.
+				// Draining before the release would await a queue the held write has not entered yet, then dispose
+				// over both. The settle leg is the try and the restoration is its finally, so an assertion error, or
+				// a rejection from the settled promises, still reaches the runner after the fixtures are restored and
+				// every built view is disposed (review comment 4748688451).
 				releaseTaskWrite?.()
-				for (const cleanup of cleanups.reverse()) {
-					cleanup()
-				}
-				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-				await deletionObserved
-				await reSelectionSettled
-				vi.useRealTimers()
-				await ClineProvider["persistedViewStateWriteQueue"]
-				for (const instance of built.reverse()) {
-					await instance.dispose()
+				try {
+					await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+					await deletionObserved
+					await reSelectionSettled
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					vi.useRealTimers()
+					await ClineProvider["persistedViewStateWriteQueue"]
+					for (const instance of built.reverse()) {
+						await instance.dispose()
+					}
 				}
 			}
 		})
