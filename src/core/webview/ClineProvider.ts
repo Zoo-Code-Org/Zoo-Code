@@ -3385,11 +3385,14 @@ export class ClineProvider
 		// manager selection, the mode mapping and the shared/per-view state, so a rejected
 		// post left the conversation this view runs sending the settings the failed save had
 		// written while the durable stores went back to what they were. Captured here and
-		// assigned only by that branch, then restored through the rebuild path the file
-		// already uses for the task, with the task identity as the guard so a task swapped
-		// or disposed while the compensation ran is left alone.
+		// assigned by whichever branch is about to change this view's own task, then restored
+		// through the rebuild path the file already uses for the task, with the task identity
+		// as the guard so a task swapped or disposed while the compensation ran is left alone.
+		// The activating branch additionally moves the task sticky profile name, so it captures
+		// that name too and the catch below puts it back through the path the write took.
 		let priorTaskConfig: ProviderSettings | undefined
 		let priorTaskId: string | undefined
+		let priorTaskProfileName: string | undefined
 		let id: string
 		try {
 			id = await this.providerSettingsManager.saveConfig(name, providerSettings)
@@ -3494,6 +3497,14 @@ export class ClineProvider
 
 				// Change the provider for the current task.
 				// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
+				// Captured at the point this branch starts changing the task: the rebuild and the
+				// sticky-name write below both land ahead of the state post, while a failure before
+				// this point - a rejected activation write - leaves the task alone, so the catch
+				// restores nothing this save did not move.
+				const activatingTask = this.getCurrentTask()
+				priorTaskConfig = activatingTask?.apiConfiguration
+				priorTaskId = activatingTask?.taskId
+				priorTaskProfileName = activatingTask?.taskApiConfigName
 				this.updateTaskApiHandlerIfNeeded(normalizedSettings, { forceRebuild: true })
 
 				// Keep the current task's sticky provider profile in sync with the newly-activated profile.
@@ -3586,10 +3597,10 @@ export class ClineProvider
 			// the settings it is given, and the identity option makes the call a no-op when
 			// the task was swapped or disposed while the compensation ran. Logged rather than
 			// thrown, matching the mode-mapping restore above, so a failed restore can neither
-			// strand the rest of the compensation nor replace the original error. The
-			// activating branch above rebuilds at line 3441 and keeps the same gap; it is
-			// named rather than widened here, because that branch has no state post between
-			// its rebuild and its last await for this save shape.
+			// strand the rest of the compensation nor replace the original error. Both branches of the
+			// save now capture what they were about to change. The activating branch also moved this
+			// task sticky profile name onto the saved profile, and its taskHistory entry moved with
+			// it, so the name goes back through the path the write took.
 			if (priorTaskConfig !== undefined && priorTaskId !== undefined) {
 				try {
 					this.updateTaskApiHandlerIfNeeded(priorTaskConfig, {
@@ -3599,6 +3610,19 @@ export class ClineProvider
 				} catch (restoreError) {
 					this.log(
 						`[ClineProvider] profile-save rollback failed for the task api handler: ${
+							restoreError instanceof Error ? restoreError.message : String(restoreError)
+						}`,
+					)
+				}
+			}
+			if (priorTaskProfileName !== undefined && priorTaskProfileName !== name && priorTaskId !== undefined) {
+				try {
+					await this.persistStickyProviderProfileToCurrentTask(priorTaskProfileName, {
+						expectedCurrentTaskId: priorTaskId,
+					})
+				} catch (restoreError) {
+					this.log(
+						`[ClineProvider] profile-save rollback failed for the task sticky profile name: ${
 							restoreError instanceof Error ? restoreError.message : String(restoreError)
 						}`,
 					)

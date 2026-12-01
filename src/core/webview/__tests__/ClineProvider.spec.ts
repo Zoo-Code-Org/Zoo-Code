@@ -5787,6 +5787,116 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("restores the acting task settings and sticky profile name when an activating save fails", async () => {
+			// Review thread 4746968699 (printed at ClineProvider.ts line 3474 with original_line
+			// 3474) names the activating twin of the two rows above: this branch rebuilds the handler
+			// and then moves the task sticky profile name, while only the non-activating branch captured
+			// a task configuration, so a rejected state post put the durable stores back and left this
+			// view conversation running the rejected settings under a name its saved history still
+			// carried. The failure is armed after the sticky-name write completed, the ordering that
+			// thread asks for. The task is a structural double, as in the two rows above: a full
+			// Task needs an extension host, so the cast onto the getCurrentTask return type is the
+			// shape this file already uses.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const ownTask = {
+					taskId: "task-activation-rolled-back-after-sticky-write",
+					taskApiConfigName: "profile-followed-before-activation",
+					apiConfiguration: {
+						apiProvider: providerIdentifiers.openrouter,
+						apiKey: "pre-activation-own-task-key",
+					},
+					updateApiConfiguration: vi.fn(),
+					setTaskApiConfigName: vi.fn(),
+				}
+				// The saved history line the sticky write rewrites. This file mocks the task-history
+				// filesystem, so the store read the sticky path performs is served from this fixture
+				// copy rather than from the disk-backed cache.
+				const seededHistoryItem = {
+					id: ownTask.taskId,
+					task: "activation rollback",
+					ts: 1,
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					apiConfigName: "profile-followed-before-activation",
+				}
+				vi.spyOn(provider.taskHistoryStore, "get").mockImplementation((taskId: string) =>
+					taskId === ownTask.taskId ? seededHistoryItem : undefined,
+				)
+				vi.spyOn(provider, "getCurrentTask").mockReturnValue(
+					ownTask as unknown as ReturnType<typeof provider.getCurrentTask>,
+				)
+				const historySpy = vi.spyOn(provider, "updateTaskHistory")
+				vi.spyOn(provider, "postStateToWebview").mockRejectedValueOnce(new Error("state post rejected"))
+				vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("saved-id")
+				vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(true)
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+					name: "activated-profile",
+					id: "saved-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "newly-saved-key",
+				})
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+				vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("mode-id")
+				vi.spyOn(provider.providerSettingsManager, "getCurrentProfileName").mockResolvedValue(
+					"activated-profile",
+				)
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				const id = await provider.upsertProviderProfile(
+					"activated-profile",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "newly-saved-key" },
+					true,
+				)
+				expect(id).toBeUndefined()
+				// Handler half: the save rebuilt the conversation on the settings it stored, the
+				// compensation rebuilds it on the settings it ran on before the save.
+				expect(ownTask.updateApiConfiguration).toHaveBeenCalledTimes(2)
+				expect(ownTask.updateApiConfiguration.mock.calls[0][0]).toEqual(
+					expect.objectContaining({
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "newly-saved-key",
+					}),
+				)
+				expect(ownTask.updateApiConfiguration.mock.calls[1][0]).toEqual(
+					expect.objectContaining({
+						apiProvider: providerIdentifiers.openrouter,
+						apiKey: "pre-activation-own-task-key",
+					}),
+				)
+				// Sticky-name half: the write moved the task and its saved history onto the
+				// activated profile; both go back through the same path, in that order.
+				expect(ownTask.setTaskApiConfigName.mock.calls.map((call) => call[0])).toEqual([
+					"activated-profile",
+					"profile-followed-before-activation",
+				])
+				expect(historySpy.mock.calls.map((call) => call[0].apiConfigName)).toEqual([
+					"activated-profile",
+					"profile-followed-before-activation",
+				])
+				// And the history line itself carries the name the task ran on before the save.
+				expect(historySpy.mock.calls[1][0]).toEqual(
+					expect.objectContaining({
+						id: ownTask.taskId,
+						apiConfigName: "profile-followed-before-activation",
+					}),
+				)
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await provider.dispose()
+			}
+		})
+
 		it("leaves the pinned sibling's buffer and task handler pre-save when a write of the group fails", async () => {
 			// Preserve-clause control for review thread 4506513932, printed beside the
 			// test above: the sibling refresh is still the last step of the group, so a
