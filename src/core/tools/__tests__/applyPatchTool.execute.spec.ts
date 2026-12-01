@@ -302,6 +302,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
 			Promise.resolve(_identityOf(String(target))),
 		)
+		// The vanished-destination row arms an ENOENT answer at the destination; the double keeps
+		// implementations across rows, so the resolve-by-default is restored here rather than
+		// leaving the next row to know its neighbour probed the same name.
+		mockedFsPromises.default.access.mockImplementation(() => Promise.resolve())
 		mockSaveDirectly = vi.fn().mockResolvedValue({
 			newProblemsMessage: "",
 			userEdits: undefined,
@@ -1350,19 +1354,25 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	})
 
 	it("move: refuses complete authority to a stale read entry when the post-read verification fails", async () => {
-		// The reviewer's note at this site names the arithmetic: the entry proves the model read some
-		// version of the source in full, and it does not lie about the version it was earned on - but
-		// that version is not the one this call read. The source changed under the tool, the hunk read
-		// ran on the new bytes, and the verification prescribed around that read (the stat pair the
-		// read contract uses) failed, so no observation was recorded and the stale entry survived
-		// whole. Granting its completeness to the guard would let the move publish bytes from a
-		// version the model never saw in full as a complete read - exactly the claim the seventh
-		// argument makes. The destination is absent, so the create guard still permits the publish;
-		// what this layer owes is the honest argument - false - not a refusal, and not a clean verdict
-		// the tool lost the standing for when its verification lost the version.
+		// The entry is seeded with a token the run never reads: it names a version from before this
+		// execute, while the pre-read stat answers with the current identity. So the entry really is
+		// stale, and the row is about what a failed verification does with a stale entry: the hunk
+		// read ran on the current bytes and its post-read verification failed with EIO, so no
+		// observation was recorded and the stale entry survived whole. Granting its completeness to
+		// the guard would let the move publish bytes from a version the model never saw in full as a
+		// complete read - exactly the claim the seventh argument makes. The destination had been read
+		// as complete and then vanished: its entry is seeded, and the probe the move path itself
+		// consults (fs.access at the destination) answers ENOENT, so the absence is established by
+		// the probe rather than asserted in prose. What this layer owes is the honest argument -
+		// false - not a refusal, and not a clean verdict the tool lost the standing for when its
+		// verification lost the version. The companion row below pins the other stale condition - an
+		// entry describing a version a publish re-recorded past every verified read of this execute -
+		// because the two states are produced by different mechanisms and a grant must die on each.
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
 		const reg = mockTask.observationRegistry
-		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		reg.observe(sourceKey, "7:4242:1234:1690000000000000000:1690000000000000001", true)
+		reg.observe(destKey, "7:4343:1234:1690000000000000002:1690000000000000003", true)
 		// Fail only the stat that follows the hunk read. The pre-read stat, and everything after
 		// - the same-file identity pair the move check asks - keep answering with the per-path
 		// identity the committed rows rely on, so the flow reaches the publish like any other move.
@@ -1373,6 +1383,14 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			}
 			return Promise.resolve(_identityOf(String(target)))
 		})
+		// The destination is gone: the move consults fs.access at the destination once a destination
+		// entry exists, and only for the destination does the double answer ENOENT.
+		mockedFsPromises.default.access.mockImplementation((target: unknown) => {
+			if (String(target) === destKey) {
+				return Promise.reject(Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }))
+			}
+			return Promise.resolve()
+		})
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -1381,9 +1399,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			toolCallId: "move-stale-entry-failed-verification-argument",
 		})
 
-		// The publish the patch authorized still happens - an absent destination is the create
-		// guard's own business, not a reason to refuse. What changes is what the tool claims
-		// about completeness: the stale entry's flag does not travel to the guard.
+		// The publish the patch authorized still happens - a destination the probe confirms absent is
+		// the create guard's own business, not a reason to refuse. What changes is what the tool
+		// claims about completeness: the stale entry's flag does not travel to the guard.
+		expect(mockedFsPromises.default.access).toHaveBeenCalledWith(destKey)
 		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
 		expect(mockSaveDirectly.mock.calls[0]?.[6]).toBe(false)
 		expect(mockSaveDirectly.mock.calls[0]?.[5]).toBe("create")
@@ -1391,11 +1410,70 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
 		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
 		expect(mockHandleError).not.toHaveBeenCalled()
-		// And the entry itself is untouched by the tool's refusal to trust it: it still claims
-		// the full read it earned on its own version. This row pins that the fix withholds the
-		// argument, not that it rewrites the registry - a later reader of the source finds the
-		// model's own earned state, exactly as before this cell.
+		// The stale source entry is untouched by the tool's refusal to trust it: it still claims the
+		// version and the full read it was earned on. This row pins that the fix withholds the
+		// argument, not that it rewrites the model's own earned state.
 		expect(reg.get(sourceKey)?.complete).toBe(true)
+		expect(reg.get(sourceKey)?.version).toBe("7:4242:1234:1690000000000000000:1690000000000000001")
+		// The vanished destination entry keeps its version but loses the flag, and that is the
+		// shipped design rather than an accident of this cell: with an incomplete source view the
+		// move carries the source's completeness onto the destination, so a read-then-deleted entry
+		// is honestly downgraded to partial instead of keeping authority for bytes nobody compared
+		// against it. The probe verdict (absent) decides reject-versus-proceed; it does not spare
+		// the flag.
+		expect(reg.get(destKey)?.complete).toBe(false)
+		expect(reg.get(destKey)?.version).toBe("7:4343:1234:1690000000000000002:1690000000000000003")
+	})
+
+	it("move: refuses complete authority when a publish re-recorded the source past the version the hunk reads verified", async () => {
+		// The other stale condition, produced by a different mechanism: every verified hunk read
+		// records exactly the version it verified, so the registry entry and the token stay in step -
+		// until a committed publish re-records the source at the version it wrote. The guarded-write
+		// contract does re-record after commit (the durability rows above pin that), and the publish
+		// double models it here: the in-place update publishes, then the second update moves the same
+		// path. By the time the move branch asks, the entry describes the published version, and the
+		// only token the reads left standing names the pre-publish version the hunk read verified.
+		// The entry claims completeness for a version this execute never verified in full: the honest
+		// argument is again false. A grant that compares only the flag - the stale-entry grant a
+		// version-blind change would introduce - is visible exactly here, because this is the only
+		// shipped flow in which a standing token and a stale entry coexist when the move asks.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const reg = mockTask.observationRegistry
+		// Current at seeding: matches the identity the pre-read stats answer with, so the reads
+		// carry completeness forward honestly and the staleness is introduced by the publish below,
+		// not by a token nobody can match.
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		// The in-place publish (first save) re-records the source at the version it committed -
+		// what guardedWrite does after a committed publish. The second save is the move publish and
+		// falls back to the plain double.
+		mockSaveDirectly.mockImplementationOnce(async () => {
+			reg.observe(sourceKey, "7:4242:1234:1700000000222000000:1700000000333000000", true)
+			return { newProblemsMessage: "", userEdits: undefined, finalContent: "modified file content\n" }
+		})
+
+		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-entry-re-recorded-past-verified-token",
+		})
+
+		// Both publishes ran: the in-place update (which re-recorded) first, then the move.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
+		// The destination has no registry entry, so the move branch never probes it and the create
+		// publish proceeds; what the row pins is that the entry's fresh flag does not travel to the
+		// guard on the strength of a token from an older verified version.
+		expect(mockSaveDirectly.mock.calls[1]?.[6]).toBe(false)
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
+		expect(mockHandleError).not.toHaveBeenCalled()
+		// The re-recorded entry keeps the version and flag the publish earned for it; the tool
+		// withholds the argument, it does not edit the history away.
+		expect(reg.get(sourceKey)?.complete).toBe(true)
+		expect(reg.get(sourceKey)?.version).toBe("7:4242:1234:1700000000222000000:1700000000333000000")
 	})
 
 	it("move: drops the verified token when a later read of the same file fails verification", async () => {
