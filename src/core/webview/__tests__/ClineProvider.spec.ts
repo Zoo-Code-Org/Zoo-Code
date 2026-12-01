@@ -11200,17 +11200,17 @@ describe("ClineProvider", () => {
 					attempted.push(view)
 				},
 			})
-			let reported: unknown
-			try {
-				await disposeBuiltProvidersAndReportCleanupErrors([
-					makeView("sidebar"),
-					makeView("first-editor"),
-					makeView("second-editor"),
-				])
-			} catch (cleanupReport: unknown) {
-				reported = cleanupReport
-			}
-			expect(reported).toBeUndefined()
+			// Review comment 4754554494: awaited directly, so a rejection fails this row by itself. The
+			// earlier shape captured whatever the helper threw into a variable and compared it with
+			// undefined, which also passes for a helper that reports cleanupErrors[0] whatever the walk
+			// collected: after a clean walk that value is undefined too, so the capture could not tell
+			// "reported nothing" from "reported something".
+			await disposeBuiltProvidersAndReportCleanupErrors([
+				makeView("sidebar"),
+				makeView("first-editor"),
+				makeView("second-editor"),
+			])
+			// The reverse creation order stays pinned because the review asks for it to stay.
 			expect(attempted).toEqual(["second-editor", "first-editor", "sidebar"])
 		})
 
