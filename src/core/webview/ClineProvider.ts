@@ -154,6 +154,8 @@ import {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	repinTaskProfilePin,
+	restoredProfileOriginOf,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
@@ -1602,78 +1604,131 @@ export class ClineProvider
 			}
 		}
 
+		// Settings snapshot for the Task constructor. On the profile-restore path it is
+		// captured inside the provider-profile mutation queue, right after the decision's
+		// activation, so no interleaved user profile switch can leave the task built from
+		// settings that do not match the decided profile.
+		let restoredStateSnapshot: Awaited<ReturnType<ClineProvider["getState"]>> | undefined
+
 		// If the history item has a saved API config name (provider profile), restore it.
 		// This overrides any mode-based config restoration above, because the task's
 		// specific provider profile takes precedence over mode defaults.
+		//
+		// The read -> decide -> activate -> settings-capture sequence runs inside the
+		// provider-profile mutation queue, so a user profile switch cannot interleave
+		// between the profile snapshot, the decision, and the settings capture (the
+		// decision would otherwise pin one profile name while the task is built from
+		// another profile's settings).
 		if (historyItem.apiConfigName && !skipProfileRestoreFromHistory) {
-			const listApiConfig = await this.providerSettingsManager.listConfig()
-			// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
-			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
-			const profile = listApiConfig.find(({ name }) => name === historyItem.apiConfigName)
-			// The profile active at restore time is the user's latest choice; a pin naming a
-			// different profile is stale (the task saved it before the switch). Resolving the
-			// active name against the profile list keeps a dangling pointer out of the decision.
-			const currentApiConfigName = this.getGlobalState("currentApiConfigName")
-			const activeProfileName = listApiConfig.some(({ name }) => name === currentApiConfigName)
-				? currentApiConfigName
-				: undefined
-			const decision = resolveRestoreProfileActivation({
-				pinnedApiConfigName: historyItem.apiConfigName,
-				activeProfileName,
-				pinnedProfileExists: !!profile,
-			})
+			// The narrowed pin, captured before the queue closure: historyItem is
+			// reassigned on the refresh path, so its narrowing does not survive into
+			// the callback.
+			const pinnedApiConfigName: string = historyItem.apiConfigName
+			const restoreOutcome = await this.enqueueProviderProfileMutation(
+				async (signal) => {
+					const listApiConfig = await this.providerSettingsManager.listConfig()
+					// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
+					await this.updateGlobalState("listApiConfigMeta", listApiConfig)
+					const profile = listApiConfig.find(({ name }) => name === pinnedApiConfigName)
+					// The profile active at restore time is the user's latest choice; a pin naming a
+					// different profile is stale (the task saved it before the switch). Resolving the
+					// active name against the profile list keeps a dangling pointer out of the decision.
+					const currentApiConfigName = this.getGlobalState("currentApiConfigName")
+					const activeProfileName = listApiConfig.some(({ name }) => name === currentApiConfigName)
+						? currentApiConfigName
+						: undefined
+					// A pinned profile missing from the validated list may still exist in the
+					// settings file with a schema validation failure; listConfig drops such
+					// entries, which would make a recoverable profile look deleted.
+					const pinnedProfileOnDisk = !profile
+						? await this.providerSettingsManager.hasRawConfigName(pinnedApiConfigName)
+						: false
+					const decision = resolveRestoreProfileActivation({
+						pinnedApiConfigName,
+						activeProfileName,
+						pinnedProfileExists: !!profile,
+						// A delegated child carries its own task-local profile (delegation never
+						// changes the global profile), so the global active profile must not win.
+						profileOrigin: restoredProfileOriginOf(historyItem),
+					})
 
-			// Stryker disable next-line OptionalChaining: profile is always defined here; resolveRestoreProfileActivation returns a reactivation only when pinnedProfileExists holds, and the caller computes that flag as !!profile, so no reachable input distinguishes profile?.name from profile.name
-			if (decision.reactivateProfileName && profile?.name && profile.apiProvider) {
-				try {
-					await this.activateProviderProfile(
-						{ name: profile.name },
-						{
-							persistModeConfig: false,
-							persistTaskHistory: false,
-							expectedCurrentTaskId: historyItem.id,
-						},
-					)
-				} catch (error) {
-					// Log the error but continue with task restoration.
-					this.log(
-						`Failed to restore API configuration '${historyItem.apiConfigName}' for task: ${
-							error instanceof Error ? error.message : String(error)
-						}. Continuing with current configuration.`,
-					)
-				}
-			} else if (decision.refreshedApiConfigName) {
-				// The pin names a profile that is not in effect at restore time. Keep the user's
-				// active profile (and its context window) and re-pin the task to it, so later
-				// restores do not flip the configuration back to the stale profile.
-				this.log(
-					`Restoring task ${historyItem.id} with active profile '${decision.refreshedApiConfigName}' instead of stale pinned profile '${historyItem.apiConfigName}'.`,
-				)
-				// Re-pin through a copy: historyItem is the store-owned cached record, and
-				// mutating it in place would make the store's delta compare treat apiConfigName
-				// as unchanged, so the stale pin would survive on disk. The store updates its
-				// cache only through its own write path; the restore steps below read the
-				// refreshed pin from this copy.
-				const repinnedHistoryItem = { ...historyItem, apiConfigName: decision.refreshedApiConfigName }
-				try {
-					await this.updateTaskHistory(repinnedHistoryItem)
-				} catch (error) {
-					// The previous task is already evicted here; a failed pin write must not
-					// abort the restore. Continue with the active configuration and the
-					// refreshed in-memory pin.
-					this.log(
-						`Failed to persist re-pinned profile '${decision.refreshedApiConfigName}' for task ${historyItem.id}: ${
-							error instanceof Error ? error.message : String(error)
-						}. Continuing restore with the active configuration.`,
-					)
-				}
-				historyItem = repinnedHistoryItem
-			} else if (!decision.reactivateProfileName) {
-				// Profile no longer exists, log warning but continue
-				this.log(
-					`Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
-				)
-			}
+					if (signal.aborted) {
+						return { decision, pinnedProfileOnDisk, state: await this.getState() }
+					}
+
+					// Stryker disable next-line OptionalChaining: resolveRestoreProfileActivation returns a reactivation only when pinnedProfileExists holds, and the caller computes that flag as !!profile, so no reachable input distinguishes profile?.name from profile.name
+					if (decision.reactivateProfileName && profile?.name && profile.apiProvider) {
+						try {
+							// Already inside the mutation queue: call the unlocked activation
+							// directly so the restore does not wait behind itself.
+							await this.activateProviderProfileUnlocked(
+								{ name: profile.name },
+								{
+									persistModeConfig: false,
+									persistTaskHistory: false,
+									expectedCurrentTaskId: historyItem.id,
+								},
+								signal,
+							)
+						} catch (error) {
+							// Log the error but continue with task restoration.
+							this.log(
+								`Failed to restore API configuration '${historyItem.apiConfigName}' for task: ${
+									error instanceof Error ? error.message : String(error)
+								}. Continuing with current configuration.`,
+							)
+						}
+					} else if (decision.refreshedApiConfigName) {
+						if (pinnedProfileOnDisk) {
+							// The pinned profile exists in the settings file but failed validation
+							// on load, so it is absent from the profile list. Keep the saved name
+							// and warn instead of overwriting a pin the user may still recover.
+							this.log(
+								`Provider profile '${historyItem.apiConfigName}' exists but failed to load. Keeping the saved profile and using the current configuration.`,
+							)
+						} else {
+							// The pin names a profile that is not in effect at restore time. Keep the user's
+							// active profile (and its context window) and re-pin the task to it, so later
+							// restores do not flip the configuration back to the stale profile.
+							this.log(
+								`Restoring task ${historyItem.id} with active profile '${decision.refreshedApiConfigName}' instead of stale pinned profile '${historyItem.apiConfigName}'.`,
+							)
+							try {
+								// Re-pin through the store's own write path: an atomic patch of only
+								// apiConfigName on the current record, so the refresh can neither
+								// revert newer token counts with the stale snapshot nor serialize
+								// the live rootTask/parentTask references the cancel-rehydrate
+								// path attaches to historyItem.
+								await this.repinTaskProfile(historyItem.id, decision.refreshedApiConfigName)
+							} catch (error) {
+								// The previous task is already evicted here; a failed pin write must not
+								// abort the restore. Continue with the active configuration and the
+								// refreshed in-memory pin.
+								this.log(
+									`Failed to persist re-pinned profile '${decision.refreshedApiConfigName}' for task ${historyItem.id}: ${
+										error instanceof Error ? error.message : String(error)
+									}. Continuing restore with the active configuration.`,
+								)
+							}
+							// Local copy for the Task construction only; the store record was
+							// already re-pinned through repinTaskProfile.
+							historyItem = { ...historyItem, apiConfigName: decision.refreshedApiConfigName }
+						}
+					} else if (!decision.reactivateProfileName) {
+						// Nothing to reactivate or refresh: warn but continue with the
+						// current configuration.
+						this.log(
+							pinnedProfileOnDisk
+								? `Provider profile '${historyItem.apiConfigName}' exists but failed to load. Keeping the saved profile and using the current configuration.`
+								: `Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
+						)
+					}
+
+					return { decision, pinnedProfileOnDisk, state: await this.getState() }
+				},
+				{ runToCompletion: true },
+			)
+			restoredStateSnapshot = restoreOutcome.state
 		} else if (historyItem.apiConfigName && skipProfileRestoreFromHistory) {
 			this.log(
 				`Skipping restore of provider profile '${historyItem.apiConfigName}' for task ${historyItem.id} in CLI runtime.`,
@@ -1681,7 +1736,7 @@ export class ClineProvider
 		}
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
-			await this.getState()
+			restoredStateSnapshot ?? (await this.getState())
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1715,6 +1770,13 @@ export class ClineProvider
 			}
 
 			if (oldTask) {
+				// The old task's final save writes its own pin (saveClineMessages persists
+				// _taskApiConfigName). Sync it to the restored record's pin first, so the
+				// abort cannot write the stale profile name back over a refresh that has
+				// already landed.
+				if (historyItem.apiConfigName) {
+					oldTask.setTaskApiConfigName(historyItem.apiConfigName)
+				}
 				// Abort the old task to stop running processes and mark as abandoned
 				try {
 					await oldTask.abortTask(true)
@@ -2501,9 +2563,10 @@ export class ClineProvider
 
 	async deleteProviderProfile(profileToDelete: ProviderSettingsEntry) {
 		const globalSettings = this.contextProxy.getValues()
+		const deletedWasActive = profileToDelete.name === globalSettings.currentApiConfigName
 		let profileToActivate: string | undefined = globalSettings.currentApiConfigName
 
-		if (profileToDelete.name === profileToActivate) {
+		if (deletedWasActive) {
 			profileToActivate = this.getProviderProfileEntries().find(({ name }) => name !== profileToDelete.name)?.name
 		}
 
@@ -2518,6 +2581,22 @@ export class ClineProvider
 			currentApiConfigName: profileToActivate,
 			listApiConfigMeta: entries,
 		})
+
+		if (deletedWasActive) {
+			// Deleting the active profile must leave the active name naming the settings
+			// in effect. Activate the fallback the same way the webview delete path does,
+			// so a later task restore cannot pin a name whose settings were never loaded
+			// and run the deleted profile's settings under the new name.
+			try {
+				await this.activateProviderProfile({ name: profileToActivate })
+			} catch (error) {
+				this.log(
+					`Failed to activate profile '${profileToActivate}' after deleting '${profileToDelete.name}': ${
+						error instanceof Error ? error.message : String(error)
+					}. The active name changed but its settings were not loaded.`,
+				)
+			}
+		}
 
 		await this.postStateToWebview()
 	}
@@ -3785,6 +3864,38 @@ export class ClineProvider
 	 * @param options.broadcast Whether to broadcast the updated history to the webview (default: true)
 	 * @returns The updated task history array
 	 */
+	/**
+	 * Re-pin a task's provider profile through the store's own write path: an atomic
+	 * read-update-write under the store lock that patches only `apiConfigName` on the
+	 * current record. A refresh therefore cannot revert newer token counts or
+	 * timestamps with the caller's stale snapshot, and it cannot serialize the live
+	 * `rootTask`/`parentTask` references that the cancel-rehydrate path attaches to
+	 * the history item copy. The missing-record error, the recent-tasks cache clear
+	 * and the webview update are handled here.
+	 */
+	private async repinTaskProfile(taskId: string, apiConfigName: string): Promise<void> {
+		const patchPin = (current: HistoryItem) => repinTaskProfilePin(current, apiConfigName)
+		try {
+			await this.taskHistoryStore.atomicReadAndUpdate(taskId, patchPin)
+		} catch (error) {
+			const notCached =
+				error instanceof Error &&
+				error.message === `[TaskHistoryStore] atomicReadAndUpdate: task ${taskId} not found in cache`
+			if (!notCached) throw error
+			// The cache lost the record (an invalidation raced the restore): reload once.
+			await this.taskHistoryStore.invalidate(taskId)
+			if (!this.taskHistoryStore.get(taskId)) throw error
+			await this.taskHistoryStore.atomicReadAndUpdate(taskId, patchPin)
+		}
+		this.recentTasksCache = undefined
+		if (this.isViewLaunched) {
+			const updatedItem = this.taskHistoryStore.get(taskId)
+			if (updatedItem) {
+				await this.postMessageToWebview({ type: "taskHistoryItemUpdated", taskHistoryItem: updatedItem })
+			}
+		}
+	}
+
 	async updateTaskHistory(item: HistoryItem, options: { broadcast?: boolean } = {}): Promise<HistoryItem[]> {
 		const { broadcast = true } = options
 

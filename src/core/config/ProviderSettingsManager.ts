@@ -415,6 +415,27 @@ export class ProviderSettingsManager {
 	}
 
 	/**
+	 * True when a config with this name exists in the raw settings file, including
+	 * entries that schema validation drops from listConfig on load.
+	 */
+	public async hasRawConfigName(name: string): Promise<boolean> {
+		try {
+			return await this.lock(async () => {
+				const content = await this.context.secrets.get(this.secretsKey)
+				if (!content) {
+					return false
+				}
+				const parsed = JSON.parse(content) as { apiConfigs?: Record<string, unknown> }
+				return !!parsed.apiConfigs && Object.prototype.hasOwnProperty.call(parsed.apiConfigs, name)
+			})
+		} catch {
+			// An unreadable or unparsable file resolves nothing; the caller keeps the
+			// saved pin rather than treating the profile as recoverable.
+			return false
+		}
+	}
+
+	/**
 	 * Save a config with the given name.
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).

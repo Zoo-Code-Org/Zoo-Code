@@ -14,6 +14,12 @@
 //   decision that reactivates must never also refresh.
 // - LegacyFallback: with no resolvable active profile, an existing pinned
 //   profile is reactivated exactly as before the change.
+// - ChildPinStable: a delegated child's restore never refreshes the child's
+//   task-local pin to the global active profile and never overwrites it.
+
+import type { RestoreProfileOrigin } from "../task-persistence/taskLifecycle"
+
+export type { RestoreProfileOrigin }
 
 /** A profile to re-activate, or undefined to leave the active configuration untouched. */
 export interface RestoreProfileDecision {
@@ -30,6 +36,8 @@ export interface RestoreProfileInput {
 	activeProfileName: string | undefined
 	/** Whether the pinned profile still exists in the profile list. */
 	pinnedProfileExists: boolean
+	/** Whether the pinned task runs a delegated child's task-local profile or the user's global choice. */
+	profileOrigin: RestoreProfileOrigin
 }
 
 /**
@@ -37,6 +45,9 @@ export interface RestoreProfileInput {
  *
  * Rules:
  * - No pin: nothing to do; the active configuration stays untouched.
+ * - Delegated child: the child's own task-local profile (selected at delegation by
+ *   selectHandoffExecutionContext) is authoritative; the child is never re-pinned
+ *   to the global active profile and its saved profile is never overwritten.
  * - Pin exists and no active profile resolves: legacy fallback re-activates the pin.
  * - Pin exists and equals the active profile: re-activate it (idempotent re-apply
  *   of the saved profile settings, unchanged behavior for restores without a switch).
@@ -46,10 +57,20 @@ export interface RestoreProfileInput {
  *   active profile when one resolves.
  */
 export function resolveRestoreProfileActivation(input: RestoreProfileInput): RestoreProfileDecision {
-	const { pinnedApiConfigName, activeProfileName, pinnedProfileExists } = input
+	const { pinnedApiConfigName, activeProfileName, pinnedProfileExists, profileOrigin } = input
 
 	if (!pinnedApiConfigName) {
 		return { reactivateProfileName: undefined, refreshedApiConfigName: undefined }
+	}
+
+	if (profileOrigin === "delegated-child") {
+		// Delegation never changes the global profile, so the active global profile is
+		// not the user's choice for this child: restore the child's own pin (the
+		// legacy behavior) and never refresh it to the global profile.
+		if (!pinnedProfileExists) {
+			return { reactivateProfileName: undefined, refreshedApiConfigName: undefined }
+		}
+		return { reactivateProfileName: pinnedApiConfigName, refreshedApiConfigName: undefined }
 	}
 
 	if (!pinnedProfileExists) {
