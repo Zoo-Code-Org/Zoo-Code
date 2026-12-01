@@ -1,6 +1,7 @@
 // npx vitest run core/subagents/__tests__/SubagentManager.spec.ts
 
 import * as fs from "fs/promises"
+import * as path from "path"
 
 import type { SubagentDefinition } from "@roo-code/types"
 
@@ -485,7 +486,7 @@ describe("SubagentManager", () => {
 			await expect(manager.readTranscript("run-1")).resolves.toBe("[]")
 
 			expect(vi.mocked(fs.readFile)).toHaveBeenCalledWith(
-				"/mock/global-storage/tasks/run-1/api_conversation_history.json",
+				path.join("/mock", "global-storage", "tasks", "run-1", "api_conversation_history.json"),
 				"utf8",
 			)
 		})
