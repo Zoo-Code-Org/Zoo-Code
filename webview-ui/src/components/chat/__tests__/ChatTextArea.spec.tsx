@@ -1834,7 +1834,9 @@ describe("ChatTextArea", () => {
 			// The enhancedPrompt response rewrites the input programmatically;
 			// in jsdom there is no execCommand, so the setInputValue fallback
 			// runs and never fires the textarea onChange. The handler must
-			// signal unconditionally.
+			// signal unconditionally. Pin execCommand absent because an earlier
+			// test mocks it and the mock persists on the document.
+			Object.defineProperty(document, "execCommand", { value: undefined, writable: true })
 			const { container } = render(<ChatTextArea {...defaultProps} inputValue="write tests" />)
 			const textarea = getTextarea(container)
 			// The typing signal proves the baseline before the enhancement lands.
