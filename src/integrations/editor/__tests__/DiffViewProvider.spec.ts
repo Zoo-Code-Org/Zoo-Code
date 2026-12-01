@@ -5121,17 +5121,18 @@ describe("DiffViewProvider", () => {
 				// block competes with it, the region is refused for being framed twice, and the
 				// rollback the buffer does name is lost.
 				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
-				const { document, saveDoc } = revertUndoSetup(
-					"shared\nnew2\nlast\nnew1\nshared\nnew1\nshared\nmine\nshared\nnew2\nlast\n",
-					{
-						original: "first\nold1\nshared\nold2\nlast\n",
-						previewed: "first\nnew1\nshared\nnew2\nlast\n",
-					},
-				)
-
-				await diffViewProvider.revertChanges()
-
 				try {
+					// The awaited call sits inside the try so the finally below restores the spy even
+					// when the rollback itself rejects.
+					const { document, saveDoc } = revertUndoSetup(
+						"shared\nnew2\nlast\nnew1\nshared\nnew1\nshared\nmine\nshared\nnew2\nlast\n",
+						{
+							original: "first\nold1\nshared\nold2\nlast\n",
+							previewed: "first\nnew1\nshared\nnew2\nlast\n",
+						},
+					)
+
+					await diffViewProvider.revertChanges()
 					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
 					// Cast because the structural WorkspaceEdit double omits the real class's types.
 					const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
@@ -5155,6 +5156,47 @@ describe("DiffViewProvider", () => {
 				} finally {
 					warnSpy.mockRestore()
 				}
+			})
+
+			it("restores the warning channel when the guarded rollback call rejects", async () => {
+				// The reviewer's complaint written as a test of its own. revertChanges() and the
+				// setup that feeds it ran outside the try that owns warnSpy.mockRestore(), so a
+				// rejection there skips the restore: nothing in this file puts the channel back -
+				// vitest.config.ts, vitest.misc.config.ts and vitest.setup.ts set no restoreMocks
+				// or clearMocks, and this spec declares no afterEach that restores - so a leaked
+				// spy mutes console.warn for every row that follows it. Here the guarded block is
+				// the shape under review, and the rejection is written so that both shapes of it
+				// still reach the assertions: inside the block the spy is meant to be live (the
+				// restore is the finally's job), and after the block the channel has to be real
+				// again, which is the guarantee the rows behind this one depend on.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				// Cast because revertChanges is private and the spy needs the object that holds it.
+				const rollbackHolder = Object.getPrototypeOf(diffViewProvider) as { revertChanges: () => Promise<void> }
+				const rollbackSpy = vi
+					.spyOn(rollbackHolder, "revertChanges")
+					.mockRejectedValue(new Error("rollback write rejected"))
+				const facts = { reachedRejection: false, spyLiveInsideCatch: false }
+				try {
+					try {
+						revertUndoSetup("shared\nnew2\nlast\nnew1\nshared\nnew1\nshared\nmine\nshared\nnew2\nlast\n", {
+							original: "first\nold1\nshared\nold2\nlast\n",
+							previewed: "first\nnew1\nshared\nnew2\nlast\n",
+						})
+						await diffViewProvider.revertChanges()
+					} catch {
+						facts.reachedRejection = true
+						facts.spyLiveInsideCatch = vi.isMockFunction(console.warn)
+					} finally {
+						warnSpy.mockRestore()
+						rollbackSpy.mockRestore()
+					}
+				} catch {
+					// The shape the reviewer objects to lifts the awaited call out of the guarded
+					// block, and the rejection then escapes here without the finally ever running.
+				}
+				expect(facts.reachedRejection).toBe(true)
+				expect(facts.spyLiveInsideCatch).toBe(true)
+				expect(vi.isMockFunction(console.warn)).toBe(false)
 			})
 
 			it("pushes the boundary past both framed copies of the region it refused", async () => {
