@@ -10511,6 +10511,177 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("unwinds a pin past the deletion that blocked it once that deletion rolls back", async () => {
+			// Review comment 4753606259 (and its TLA model over the same restore legs): a deletion that found its
+			// re-pointed name gone gave up for good, so when a later deletion restored the pin to the middle
+			// profile the earlier failure stayed uncompensated. Both deletions failed here, yet the stored pin
+			// still named the profile the second deletion re-pointed it to, so reopening the closed view selected
+			// that profile instead of the one it pinned before either deletion. A second view in the same write
+			// group selects a profile of its own while the first deletion is still in flight, because the reviewer
+			// asks that any newer user selection survive the unwind: that view owes nothing and has to stay where
+			// its user left it. Profiles, view ids and error text are unique to this cell because the doubles in
+			// this suite keep state between cells.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			let firstDeletion: Promise<void> | undefined
+			let secondDeletion: Promise<void> | undefined
+			let releaseFirstActivation: () => void = () => {}
+			const firstHold = new Promise<void>((resolve) => {
+				releaseFirstActivation = resolve
+			})
+			let releaseSecondActivation: () => void = () => {}
+			const secondHold = new Promise<void>((resolve) => {
+				releaseSecondActivation = resolve
+			})
+			const goneView = "chainclosed-goneView-view"
+			const chosenView = "chainclosed-chosenView-view"
+			const pinOf = (viewId: string): string | undefined =>
+				(
+					mockContext.globalState.get("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+				)[viewId]?.currentApiConfigName
+			const claims = ClineProvider["durableViewPinWriteOwnersByViewId"]
+			const deferred = ClineProvider["deferredViewPinRollbacksByViewId"]
+			const originalProfile: ProviderSettingsEntry = {
+				name: "chainclosed-original-profile",
+				id: "chainclosed-original-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const replacementProfile: ProviderSettingsEntry = {
+				name: "chainclosed-replacement-profile",
+				id: "chainclosed-replacement-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const thirdProfile: ProviderSettingsEntry = {
+				name: "chainclosed-third-profile",
+				id: "chainclosed-third-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "chainclosed-keeper-profile",
+				id: "chainclosed-keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			try {
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const first = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const second = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const gone = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const chosen = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(first, second, gone, chosen)
+				const manager = first.providerSettingsManager
+				for (const entry of [originalProfile, replacementProfile, thirdProfile, keeperProfile]) {
+					await manager.saveConfig(entry.name, {
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "chainclosed-" + entry.id + "-key",
+						id: entry.id,
+					})
+				}
+				await manager.activateProfile({ name: replacementProfile.name })
+				const seedSurfaces = async (instance: ClineProvider) => {
+					await instance.contextProxy.setValue("listApiConfigMeta", [
+						thirdProfile,
+						originalProfile,
+						replacementProfile,
+						keeperProfile,
+					])
+					await instance.contextProxy.setValue("currentApiConfigName", replacementProfile.name)
+				}
+				await seedSurfaces(first)
+				await seedSurfaces(second)
+				await seedSurfaces(gone)
+				await seedSurfaces(chosen)
+				await gone.setViewStateId(goneView)
+				await gone.saveViewState("currentApiConfigName", originalProfile.name)
+				await chosen.setViewStateId(chosenView)
+				await chosen.saveViewState("currentApiConfigName", originalProfile.name)
+				const priorClaimWasRecorded = claims.has(goneView)
+				const priorClaim = claims.get(goneView)
+				await gone.dispose()
+				const firstActivation = vi.spyOn(first.providerSettingsManager, "activateProfile")
+				const secondActivation = vi.spyOn(second.providerSettingsManager, "activateProfile")
+				cleanups.push(() => {
+					firstActivation.mockRestore()
+					secondActivation.mockRestore()
+				})
+				firstActivation.mockImplementation(async () => {
+					await firstHold
+					throw new Error("chainclosed first activation down")
+				})
+				secondActivation.mockImplementation(async () => {
+					await secondHold
+					throw new Error("chainclosed second activation down")
+				})
+				firstDeletion = first.deleteProviderProfile(originalProfile)
+				for (let attempt = 0; attempt < 50 && pinOf(goneView) !== replacementProfile.name; attempt++) {
+					await new Promise<void>((resolve) => setImmediate(resolve))
+				}
+				expect(pinOf(goneView)).toBe(replacementProfile.name)
+				secondDeletion = second.deleteProviderProfile(replacementProfile)
+				for (let attempt = 0; attempt < 50 && pinOf(goneView) !== thirdProfile.name; attempt++) {
+					await new Promise<void>((resolve) => setImmediate(resolve))
+				}
+				expect(pinOf(goneView)).toBe(thirdProfile.name)
+				// A newer selection of its own while both deletions are in flight: this view is nobody else deferred
+				// unwind, and the rollback below has to leave it where its user left it.
+				await chosen.saveViewState("currentApiConfigName", keeperProfile.name)
+				releaseFirstActivation()
+				await expect(firstDeletion).rejects.toThrow("chainclosed first activation down")
+				await ClineProvider["persistedViewStateWriteQueue"]
+				releaseSecondActivation()
+				await expect(secondDeletion).rejects.toThrow("chainclosed second activation down")
+				await ClineProvider["persistedViewStateWriteQueue"]
+				expect(pinOf(goneView)).toBe(originalProfile.name)
+				expect(claims.has(goneView)).toBe(priorClaimWasRecorded)
+				expect(claims.get(goneView)).toBe(priorClaim)
+				expect(pinOf(chosenView)).toBe(keeperProfile.name)
+				expect(deferred.has(goneView)).toBe(false)
+				expect(deferred.has(chosenView)).toBe(false)
+			} finally {
+				releaseFirstActivation()
+				releaseSecondActivation()
+				try {
+					await firstDeletion?.catch(() => {})
+					await secondDeletion?.catch(() => {})
+					await ClineProvider["persistedViewStateWriteQueue"]
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
+				}
+			}
+		})
+
 		it("keeps the pin claim whose durable entry is still stored when the claim bound is crossed", async () => {
 			// Review comment 4749512304: the pin claims keyed by the persisted view id are dropped oldest
 			// inserted first once the record passes the bound the durable map is kept to, so the claim that

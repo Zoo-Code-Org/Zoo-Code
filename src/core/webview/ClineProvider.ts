@@ -182,6 +182,16 @@ type DeferredViewPinRollback = {
 }
 
 /**
+ * A deferred pin rollback a blocking deletion discharged: the view it applies to and the claim its
+ * restored value belonged to before the first deletion moved the pin.
+ */
+type DischargedViewPinRollback = {
+	viewId: string
+	hadPriorClaim: boolean
+	priorClaim: symbol | undefined
+}
+
+/**
  * Values that can be held in a view-local state buffer (in-memory) and, for the
  * non-secret subset, persisted durably per stable view id.
  */
@@ -1148,6 +1158,46 @@ export class ClineProvider
 			}
 			ClineProvider.durableViewPinWriteOwnersByViewId.delete(trackedViewId)
 		}
+	}
+
+	/**
+	 * Records what this deletion still owes on a pin a newer deletion is holding, so the rollback that
+	 * unblocks it can finish the unwind. Called from the restore merge leg when an entry this deletion
+	 * had re-pointed no longer names that replacement: the move past this deletion own replacement was
+	 * another deletion own doing, so the pin waits for the writer the id-keyed claim names, and what it
+	 * comes back to is the value this deletion read before it changed anything. Only a defined claim
+	 * qualifies - a claim a user wrote, or no claim at all, means a newer selection owns the pin and
+	 * nothing is owed for it. A deeper overlap updates the writer being waited on but keeps the value
+	 * already owed, so stacked deletions unwind to the first value rather than to a middle one. Past
+	 * the bound the durable claim record is kept to the obligation is not recorded, and the recovery
+	 * stays reported as incomplete the way it was.
+	 */
+	private _deferViewPinRollbackToClaimHolder(
+		viewStateId: string,
+		entry: PersistedViewState,
+		blockedByOwner: symbol,
+		priorPinWriteOwners: Map<string, symbol | undefined> | undefined,
+	): void {
+		const claims = ClineProvider.durableViewPinWriteOwnersByViewId
+		const holder = claims.get(viewStateId)
+		if (!claims.has(viewStateId) || holder === undefined || holder === blockedByOwner) {
+			return
+		}
+		const owed = ClineProvider.deferredViewPinRollbacksByViewId.get(viewStateId)
+		if (owed) {
+			owed.awaitingOwner = holder
+			return
+		}
+		if (ClineProvider.deferredViewPinRollbacksByViewId.size >= ClineProvider.MAX_PERSISTED_VIEW_STATES) {
+			return
+		}
+		const hadPriorClaim = priorPinWriteOwners?.has(viewStateId) === true
+		ClineProvider.deferredViewPinRollbacksByViewId.set(viewStateId, {
+			awaitingOwner: holder,
+			entry,
+			hadPriorClaim,
+			priorClaim: hadPriorClaim ? priorPinWriteOwners?.get(viewStateId) : undefined,
+		})
 	}
 
 	private async repointPersistedViewStates(
@@ -4346,6 +4396,11 @@ export class ClineProvider
 						// rewriting it here would undo that newer state instead of undoing this
 						// deletion.
 						if (current[viewId]?.currentApiConfigName !== rePointedProfileName) {
+							// The entry moved past this deletion own replacement, so the pin is not its own to undo
+							// yet: the writer the id-keyed claim names is still holding it. What this deletion read
+							// before it changed anything stays owed to it, and the deletion holding the claim unwinds
+							// it when its own rollback hands the claim back.
+							this._deferViewPinRollbackToClaimHolder(viewId, entry, pinWriteOwner, priorPinWriteOwners)
 							continue
 						}
 						// The name match above is not ownership. A sibling that selected the replacement itself wrote
@@ -4379,6 +4434,22 @@ export class ClineProvider
 						merged[viewId] = entry
 						restoredViewIds.push(viewId)
 					}
+					// A pin an earlier rollback owed and this deletion now hands back unwinds in this same write:
+					// the earlier deletion read a value this deletion never touched, and stopping at this deletion
+					// own replacement would leave the pin on a middle profile although both deletions failed. The
+					// claim bookkeeping below puts the record under the writer that value really belonged to.
+					const dischargedRollbacks: DischargedViewPinRollback[] = []
+					for (const [owedViewId, obligation] of ClineProvider.deferredViewPinRollbacksByViewId) {
+						if (obligation.awaitingOwner !== pinWriteOwner || !restoredViewIds.includes(owedViewId)) {
+							continue
+						}
+						merged[owedViewId] = obligation.entry
+						dischargedRollbacks.push({
+							viewId: owedViewId,
+							hadPriorClaim: obligation.hadPriorClaim,
+							priorClaim: obligation.priorClaim,
+						})
+					}
 					if (restoredViewIds.length > 0) {
 						await this.contextProxy.setValue("viewStates", merged)
 						// Recorded only after the write landed: a restore whose write threw
@@ -4408,6 +4479,18 @@ export class ClineProvider
 								continue
 							}
 							ClineProvider.durableViewPinWriteOwnersByViewId.delete(viewId)
+						}
+						// The value that came back belonged to the writer the earlier deletion captured, not to this
+						// deletion: the record goes under that writer - a recorded undefined is written back as one,
+						// a view with no captured claim loses the key again - and the obligation this write
+						// discharged is dropped.
+						for (const discharged of dischargedRollbacks) {
+							if (discharged.hadPriorClaim) {
+								this["_rememberDurableViewPinWriteOwner"](discharged.viewId, discharged.priorClaim)
+							} else {
+								ClineProvider.durableViewPinWriteOwnersByViewId.delete(discharged.viewId)
+							}
+							ClineProvider.deferredViewPinRollbacksByViewId.delete(discharged.viewId)
 						}
 					}
 				})
