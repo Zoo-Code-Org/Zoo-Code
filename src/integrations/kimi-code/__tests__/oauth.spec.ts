@@ -1329,4 +1329,79 @@ describe("KimiCodeOAuthManager", () => {
 		expect(values.get(key)).toContain("rotated-refresh")
 		expect(manager.getState().status).toBe("authenticated")
 	})
+
+	it("keeps a replacement refresh's commit marker when the older refresh finishes last", async () => {
+		// The older refresh is still draining its invalid_grant delete when the replacement starts
+		// saving. Its finally may clear only its own marker: clearing the replacement's would make
+		// the replacement's next ownership check read "cancelled" and roll back the rotated pair.
+		const key = "kimi-code-oauth-credentials"
+		const { context, values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		let releaseDelete: () => void = () => {}
+		const deleteGate = new Promise<void>((resolve) => {
+			releaseDelete = resolve
+		})
+		const deleted: string[] = []
+		vi.mocked(context.secrets.delete).mockImplementation(async (deletedKey) => {
+			await deleteGate
+			deleted.push(deletedKey)
+			values.delete(deletedKey)
+		})
+		let releaseStore: () => void = () => {}
+		const storeGate = new Promise<void>((resolve) => {
+			releaseStore = resolve
+		})
+		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
+			await storeGate
+			values.set(storedKey, value)
+		})
+		let resolveFirstPost!: (response: Response) => void
+		let posts = 0
+		vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+			posts++
+			if (posts === 1) {
+				return new Promise<Response>((resolve) => {
+					resolveFirstPost = resolve
+				})
+			}
+			return Promise.resolve(
+				new Response(
+					JSON.stringify({ access_token: "replacement", refresh_token: "rotated-refresh", expires_in: 3600 }),
+					{ status: 200 },
+				),
+			)
+		})
+
+		const leaving = new AbortController()
+		const leavingWaiter = manager.getAccessToken(false, leaving.signal)
+		await vi.waitFor(() => expect(posts).toBe(1))
+		resolveFirstPost(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }))
+		await vi.waitFor(() => expect(context.secrets.delete).toHaveBeenCalledOnce())
+		// Its only waiter detaches while that delete is still parked.
+		leaving.abort()
+		await expect(leavingWaiter).rejects.toMatchObject({ name: "AbortError" })
+
+		// The replacement starts, resolves, and parks inside its own store with its marker set.
+		const staying = new AbortController()
+		const stayingWaiter = manager.getAccessToken(false, staying.signal)
+		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
+		expect(manager["refreshCommitting"]).toBe(manager["refreshController"])
+
+		// The older refresh finishes last, then the replacement's only waiter cancels mid-store.
+		releaseDelete()
+		await vi.waitFor(() => expect(deleted).toHaveLength(1))
+		staying.abort()
+		await expect(stayingWaiter).rejects.toMatchObject({ name: "AbortError" })
+		releaseStore()
+		await vi.waitFor(() => expect(values.get(key)).toContain("rotated-refresh"))
+
+		// One delete (the older refresh's invalid_grant), and no rollback of the newer write.
+		expect(deleted).toHaveLength(1)
+		expect(manager.getState().status).toBe("authenticated")
+	})
 })

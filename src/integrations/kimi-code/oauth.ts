@@ -264,12 +264,12 @@ export class KimiCodeOAuthManager {
 	private refreshPromise: Promise<string | null> | null = null
 	private refreshController: AbortController | null = null
 	private refreshWaiters: Set<{ signal?: AbortSignal }> | null = null
-	// Commit phase: the token POST has resolved and the rotated pair is on its way to SecretStorage.
-	// Detaching the last waiter still aborts the POST controller (nothing is left to cancel), but it
-	// must not revoke ownership of the write that is already in flight: the rotated refresh token is
-	// issued once, so rolling back the only copy strands the next launch at the sign-in screen. A
-	// replacement refresh waits for this phase to end instead of racing the store with a second POST.
-	private refreshCommitting = false
+	// Commit phase: the controller of the refresh whose token POST has resolved and whose rotated pair
+	// is on its way to SecretStorage. Detaching the last waiter still aborts that controller (nothing
+	// is left to cancel), but it must not revoke ownership of the write already in flight: the rotated
+	// refresh token is issued once, so rolling back the only copy strands the next launch at the
+	// sign-in screen. A replacement refresh waits for this phase to end instead of racing the store.
+	private refreshCommitting: AbortController | null = null
 	// Sign-out fence: while credentials are being cleared no new refresh may start, so the drain
 	// in clearCredentials() terminates and a caller cannot re-install what its delete removes. The
 	// fence is a count rather than a flag because two sign-outs can overlap - the first one's
@@ -397,11 +397,12 @@ export class KimiCodeOAuthManager {
 		// one window where a cancellation no longer revokes ownership: the write it would roll back is
 		// the rotated pair this very refresh obtained, and no later POST can re-issue it.
 		const ownsThisRefresh = () =>
-			generation === this.credentialsGeneration && (this.refreshCommitting || !controller.signal.aborted)
+			generation === this.credentialsGeneration &&
+			(this.refreshCommitting === controller || !controller.signal.aborted)
 		this.refreshPromise = refreshKimiCodeAccessToken(credentials, controller.signal)
 			.then(async (next) => {
 				// The POST resolved, so the save that follows owns its write until it settles.
-				this.refreshCommitting = true
+				this.refreshCommitting = controller
 				if (!(await this.saveCredentials(next, ownsThisRefresh))) return null
 				return next.accessToken
 			})
@@ -425,7 +426,13 @@ export class KimiCodeOAuthManager {
 				return null
 			})
 			.finally(() => {
-				this.refreshCommitting = false
+				// Only the refresh that is committing may clear the marker. An older refresh can still
+				// be draining its invalid_grant delete when a replacement has already started saving;
+				// an unconditional reset here would drop the replacement's marker, and its next
+				// ownership check would then roll back the rotated pair it had just stored.
+				if (this.refreshCommitting === controller) {
+					this.refreshCommitting = null
+				}
 				// A replacement refresh may have started while this one was settling: only the
 				// still-current refresh may clear the shared state.
 				if (this.refreshController !== controller) {
