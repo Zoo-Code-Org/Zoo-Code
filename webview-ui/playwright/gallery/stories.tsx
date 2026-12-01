@@ -532,6 +532,20 @@ export const stories: Record<string, Story> = {
 			await import("@/components/settings/__tests__/ExperimentalSettings.visual.fixture")
 		return <ExperimentalSettingsStory />
 	},
+	"subagent-group-card": async () => {
+		const { SubagentGroupCardStory } = await import("@/components/chat/__tests__/SubagentGroupCard.visual.fixture")
+		return <SubagentGroupCardStory />
+	},
+	"subagent-activity-feed": async () => {
+		const { SubagentActivityFeedStory } =
+			await import("@/components/chat/__tests__/SubagentActivityFeed.visual.fixture")
+		return <SubagentActivityFeedStory />
+	},
+	"subagent-header-chip": async () => {
+		const { SubagentHeaderChipStory } =
+			await import("@/components/chat/__tests__/SubagentHeaderChip.visual.fixture")
+		return <SubagentHeaderChipStory />
+	},
 	"ui-settings-long-locale": async () => {
 		const { UISettingsStory } = await import("@/components/settings/__tests__/UISettings.visual.fixture")
 		return <UISettingsStory initialState={{ language: "ru" }} />

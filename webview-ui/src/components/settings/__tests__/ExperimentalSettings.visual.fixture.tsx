@@ -13,6 +13,12 @@ export function ExperimentalSettingsStory() {
 		[EXPERIMENT_IDS.DYNAMIC_THINKING_EFFORT]: true,
 	})
 
+	// The subagent section renders only with a cached-state setter; a live value
+	// keeps the screenshot deterministic and shows the enabled controls.
+	const [subagentsEnabled, setSubagentsEnabled] = useState(true)
+	const [maxConcurrentSubagents, setMaxConcurrentSubagents] = useState(3)
+	const [defaultSubagentMaxTurns, setDefaultSubagentMaxTurns] = useState(12)
+
 	return (
 		<AppProviders>
 			<div
@@ -22,6 +28,20 @@ export function ExperimentalSettingsStory() {
 					experiments={experiments}
 					apiConfiguration={{}}
 					setExperimentEnabled={(id, enabled) => setExperiments((current) => ({ ...current, [id]: enabled }))}
+					subagentsEnabled={subagentsEnabled}
+					maxConcurrentSubagents={maxConcurrentSubagents}
+					defaultSubagentMaxTurns={defaultSubagentMaxTurns}
+					setCachedStateField={(field, value) => {
+						if (field === "subagentsEnabled") {
+							setSubagentsEnabled(Boolean(value))
+						}
+						if (field === "maxConcurrentSubagents") {
+							setMaxConcurrentSubagents(Number(value))
+						}
+						if (field === "defaultSubagentMaxTurns") {
+							setDefaultSubagentMaxTurns(Number(value))
+						}
+					}}
 				/>
 			</div>
 		</AppProviders>
