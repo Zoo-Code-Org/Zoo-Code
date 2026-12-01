@@ -2,6 +2,8 @@ import type OpenAI from "openai"
 
 import { isForbiddenSubagentTool, type SubagentDefinition } from "@roo-code/types"
 
+import { isMcpTool } from "../../utils/mcp-name"
+
 /**
  * Tools a read-only subagent may keep even when its definition lists no
  * explicit tool set. Everything that can mutate the workspace, run commands or
@@ -36,6 +38,12 @@ function toolName(tool: OpenAI.Chat.ChatCompletionTool): string | undefined {
  * therefore never re-enable a forbidden tool or remove the only way to finish.
  */
 export function isToolAllowedForSubagent(name: string, definition: SubagentDefinition): boolean {
+	// A dynamic MCP declaration (`mcp--server--tool`) offers exactly the
+	// capability of `use_mcp_tool`, so the definition's lists must be read under
+	// that canonical name. Otherwise a deny list naming `use_mcp_tool` would not
+	// cover the dynamic tools the model can call instead.
+	const policyName = isMcpTool(name) ? "use_mcp_tool" : name
+
 	if (isForbiddenSubagentTool(name)) {
 		return false
 	}
@@ -44,15 +52,15 @@ export function isToolAllowedForSubagent(name: string, definition: SubagentDefin
 		return true
 	}
 
-	if ((definition.disallowedTools ?? []).includes(name)) {
+	if ((definition.disallowedTools ?? []).includes(policyName)) {
 		return false
 	}
 
-	if (definition.tools && !definition.tools.includes(name)) {
+	if (definition.tools && !definition.tools.includes(policyName)) {
 		return false
 	}
 
-	if (definition.readonly === true && !SUBAGENT_READONLY_TOOLS.has(name)) {
+	if (definition.readonly === true && !SUBAGENT_READONLY_TOOLS.has(policyName)) {
 		return false
 	}
 

@@ -378,6 +378,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				const includedTools = rawIncludedTools?.map((tool) => resolveToolAlias(tool))
 
 				try {
+					// A subagent definition's tool policy covers MCP calls too. The
+					// dynamic name resolves against the canonical `use_mcp_tool`
+					// entry, so a definition that denies MCP tools cannot be bypassed
+					// by calling a `mcp--server--tool` declaration directly.
+					if (cline.subagent && !isToolAllowedForSubagent(mcpBlock.name, cline.subagent.definition)) {
+						throw new Error(`Tool "${mcpBlock.name}" is not available to a subagent.`)
+					}
+
 					// Validate under the canonical "use_mcp_tool" name: the requirements map
 					// is keyed by canonical/alias names, so the dynamic mcp_* name would never
 					// key-match a disabledTools or excludedTools entry naming use_mcp_tool.

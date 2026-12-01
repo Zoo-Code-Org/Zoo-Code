@@ -285,6 +285,82 @@ describe("SubagentManager", () => {
 		await running
 	})
 
+	it("waits for a run cancelled earlier before it finalizes the parent", async () => {
+		const running = spawn()
+		await flush()
+
+		// The live card's cancel arrives before the parent is deleted, so the
+		// run is already terminal when cancelAllForParent looks at it.
+		expect(manager.cancel("run-1")).toBe(true)
+		expect(factory.runs[0].cancelCount).toBe(1)
+
+		let settled = false
+		const cancelling = manager.cancelAllForParent("parent-1").then(() => {
+			settled = true
+		})
+		await flush()
+
+		// The child is still winding down: the barrier must wait for its
+		// settlement even though cancel() now reports it as already terminal.
+		expect(settled).toBe(false)
+		expect(parentTask.updateSubagentGroupMessage).not.toHaveBeenCalled()
+
+		factory.runs[0].resolve(outcome("run-1", { status: "cancelled" }))
+		await cancelling
+
+		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
+		await running
+	})
+
+	it("makes a concurrent finalizer wait for the in-flight finalization", async () => {
+		let releaseWrite!: () => void
+		parentTask.updateSubagentGroupMessage.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					releaseWrite = resolve
+				}),
+		)
+
+		const run = spawn()
+		await flush()
+		factory.runs[0].resolve(outcome("run-1"))
+		await run
+
+		const first = manager.finalizeGroup("group-1")
+		await flush()
+		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
+
+		// A second caller (a delete reaching the same group) must not return
+		// while the leader write is still in flight.
+		let secondSettled = false
+		const second = manager.finalizeGroup("group-1").then(() => {
+			secondSettled = true
+		})
+		await flush()
+		expect(secondSettled).toBe(false)
+		expect(provider.taskHistoryStore.atomicReadAndUpdate).not.toHaveBeenCalled()
+
+		releaseWrite()
+		await Promise.all([first, second])
+
+		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
+		expect(provider.taskHistoryStore.atomicReadAndUpdate).toHaveBeenCalledTimes(1)
+	})
+
+	it("logs a failed group snapshot write and still lands the history metadata", async () => {
+		parentTask.updateSubagentGroupMessage.mockRejectedValueOnce(new Error("disk full"))
+
+		const run = spawn()
+		await flush()
+		factory.runs[0].resolve(outcome("run-1"))
+		await run
+
+		await expect(manager.finalizeGroup("group-1")).resolves.toBeUndefined()
+
+		expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk full"))
+		expect(provider.taskHistoryStore.atomicReadAndUpdate).toHaveBeenCalledTimes(1)
+	})
+
 	it("finalizes the group once, writes the leader row and links history metadata", async () => {
 		const first = spawn()
 		const second = spawn()

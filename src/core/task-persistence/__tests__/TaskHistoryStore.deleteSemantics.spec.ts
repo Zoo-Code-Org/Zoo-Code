@@ -168,6 +168,53 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 		},
 	)
 
+	describe("tombstones survive a reader that sees the leftover file", () => {
+		it.each(["delete", "deleteMany"] as const)(
+			"%s keeps reconcile from restoring a row whose unlink failed",
+			async (operation) => {
+				const store = createStore()
+				await store.initialize()
+				const history = makeHistoryItem({ id: "restore-guard" })
+				await store.upsert(history)
+				const filePath = historyFilePath(storagePath, history.id)
+
+				// A non-ENOENT unlink failure leaves the canonical file behind.
+				vi.mocked(fs.unlink).mockRejectedValue(
+					Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" }),
+				)
+				if (operation === "delete") await store.delete(history.id)
+				else await store.deleteMany([history.id])
+				expect(store.get(history.id)).toBeUndefined()
+				await expect(fs.access(filePath)).resolves.toBeUndefined()
+
+				vi.mocked(fs.unlink).mockImplementation(actualFs.unlink)
+
+				// The leftover file must not reappear as history: a restored row
+				// would silently drop every later write through the tombstone.
+				await store.reconcile({ forceRefresh: true })
+
+				expect(store.get(history.id)).toBeUndefined()
+			},
+		)
+
+		it("keeps invalidate() from restoring a deleted task", async () => {
+			const store = createStore()
+			await store.initialize()
+			const history = makeHistoryItem({ id: "invalidate-guard" })
+			await store.upsert(history)
+
+			vi.mocked(fs.unlink).mockRejectedValue(
+				Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" }),
+			)
+			await store.delete(history.id)
+			vi.mocked(fs.unlink).mockImplementation(actualFs.unlink)
+
+			await store.invalidate("invalidate-guard")
+
+			expect(store.get("invalidate-guard")).toBeUndefined()
+		})
+	})
+
 	describe("delete()", () => {
 		it("unlinks under the shared per-file lock, evicts cache and mtime, and writes through once", async () => {
 			const store = createStore()

@@ -99,6 +99,42 @@ describe("filterToolsForSubagent", () => {
 		const noNameTool = { type: "function", function: {} } as OpenAI.Chat.ChatCompletionTool
 		expect(toolNames(filterToolsForSubagent([noNameTool], baseDefinition))).toEqual([undefined])
 	})
+
+	it("applies a use_mcp_tool deny to the dynamic mcp-- tool declarations", () => {
+		// A dynamic MCP declaration is the same capability as use_mcp_tool, so
+		// denying the canonical name must remove every mcp-- entry.
+		const names = toolNames(
+			filterToolsForSubagent([tool("mcp--server--search"), tool("read_file")], {
+				...baseDefinition,
+				disallowedTools: ["use_mcp_tool"],
+			}),
+		)
+
+		expect(names).toEqual(["read_file"])
+		expect(
+			filterAllowedFunctionNamesForSubagent(["mcp--server--search", "read_file"], {
+				...baseDefinition,
+				disallowedTools: ["use_mcp_tool"],
+			}),
+		).toEqual(["read_file"])
+	})
+
+	it("keeps an MCP tool the definition does not deny", () => {
+		expect(toolNames(filterToolsForSubagent([tool("mcp--server--search")], baseDefinition))).toEqual([
+			"mcp--server--search",
+		])
+	})
+
+	it("removes MCP tools from a read-only agent", () => {
+		expect(
+			toolNames(
+				filterToolsForSubagent([tool("mcp--server--search"), tool("read_file")], {
+					...baseDefinition,
+					readonly: true,
+				}),
+			),
+		).toEqual(["read_file"])
+	})
 })
 
 describe("filterAllowedFunctionNamesForSubagent", () => {

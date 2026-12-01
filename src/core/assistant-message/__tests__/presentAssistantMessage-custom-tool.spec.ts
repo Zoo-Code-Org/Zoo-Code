@@ -51,6 +51,7 @@ vi.mock("@roo-code/telemetry", () => ({
 
 import { customToolRegistry } from "@roo-code/core"
 import { newTaskTool } from "../../tools/NewTaskTool"
+import { useMcpToolTool } from "../../tools/UseMcpToolTool"
 
 // The snapshot the presenter consumes; the getState doubles below deliberately
 // disagree with it so any surviving live-read re-entry is caught by assertions.
@@ -1160,6 +1161,96 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 					}),
 				]),
 			)
+		})
+
+		it("rejects an MCP tool call the subagent definition denies", async () => {
+			const handle = vi.spyOn(useMcpToolTool, "handle").mockResolvedValue(undefined)
+
+			try {
+				mockTask.subagent = {
+					runId: "run-1",
+					groupId: "group-1",
+					definition: {
+						name: "explore",
+						description: "Explores",
+						systemPrompt: "Explore.",
+						source: "builtin",
+						disallowedTools: ["use_mcp_tool"],
+					},
+				}
+				mockTask.providerRef = {
+					deref: () => ({
+						getMcpHub: () => ({ findServerNameBySanitizedName: () => "test-server" }),
+					}),
+				}
+				mockTask.assistantMessageContent = [
+					{
+						type: "mcp_tool_use",
+						id: "tool_call_mcp_denied",
+						name: "mcp--test-server--test-tool",
+						serverName: "test-server",
+						toolName: "test-tool",
+						arguments: {},
+						partial: false,
+					},
+				]
+
+				await presentAssistantMessage(mockTask, baseSnapshot)
+
+				// The deny list naming use_mcp_tool covers the dynamic mcp-- declaration.
+				expect(handle).not.toHaveBeenCalled()
+				expect(mockTask.userMessageContent).toEqual(
+					expect.arrayContaining([
+						expect.objectContaining({
+							type: "tool_result",
+							tool_use_id: "tool_call_mcp_denied",
+							is_error: true,
+							content: expect.stringContaining("not available to a subagent"),
+						}),
+					]),
+				)
+			} finally {
+				handle.mockRestore()
+			}
+		})
+
+		it("runs an MCP tool call the subagent definition allows", async () => {
+			const handle = vi.spyOn(useMcpToolTool, "handle").mockResolvedValue(undefined)
+
+			try {
+				mockTask.subagent = {
+					runId: "run-1",
+					groupId: "group-1",
+					definition: {
+						name: "explore",
+						description: "Explores",
+						systemPrompt: "Explore.",
+						source: "builtin",
+					},
+				}
+				mockTask.providerRef = {
+					deref: () => ({
+						getMcpHub: () => ({ findServerNameBySanitizedName: () => "test-server" }),
+					}),
+				}
+				mockTask.assistantMessageContent = [
+					{
+						type: "mcp_tool_use",
+						id: "tool_call_mcp_allowed",
+						name: "mcp--test-server--test-tool",
+						serverName: "test-server",
+						toolName: "test-tool",
+						arguments: {},
+						partial: false,
+					},
+				]
+
+				await presentAssistantMessage(mockTask, baseSnapshot)
+
+				expect(handle).toHaveBeenCalledTimes(1)
+			} finally {
+				handle.mockRestore()
+			}
 		})
 
 		it("allows a tool the subagent definition offers", async () => {

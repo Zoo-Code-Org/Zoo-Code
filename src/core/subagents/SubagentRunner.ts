@@ -207,17 +207,24 @@ export class SubagentRunner {
 			}
 
 			const tokenUsage = task.getTokenUsage()
+			const summary = task.subagentSummary ?? ""
+			const partial = task.subagentPartial || undefined
 			const transcriptPath = await getTaskDirectoryPath(provider.context.globalStorageUri.fsPath, runId).then(
 				(directory) => path.join(directory, "api_conversation_history.json"),
 			)
+
+			// The child owns file watchers and context trackers; a headless run is
+			// never reopened, so they must be released or every spawn keeps them
+			// registered for the life of the extension host.
+			await this.disposeChild()
 
 			return {
 				runId,
 				agentName: definition.name,
 				status,
-				summary: task.subagentSummary ?? "",
+				summary,
 				error,
-				partial: task.subagentPartial || undefined,
+				partial,
 				filesRead: [...this.filesRead],
 				filesModified: [...this.filesModified],
 				durationMs: Date.now() - this.startedAt,
@@ -235,6 +242,10 @@ export class SubagentRunner {
 				}).catch(() => undefined)
 			}
 
+			// A failed run ends too, so its child is released here as well.
+			// `disposeChild` is idempotent for a run that already disposed.
+			await this.disposeChild()
+
 			return {
 				runId,
 				agentName: definition.name,
@@ -248,6 +259,28 @@ export class SubagentRunner {
 				tokenUsage: { input: 0, output: 0 },
 				worktree,
 			}
+		}
+	}
+
+	/**
+	 * Releases the child task's resources. Idempotent (`Task#dispose` keeps one
+	 * promise), so the cancel path's `abortTask` and this call cannot double-free.
+	 */
+	private async disposeChild(): Promise<void> {
+		const task = this.task
+
+		if (!task) {
+			return
+		}
+
+		try {
+			await task.dispose()
+		} catch (error) {
+			this.options.log?.(
+				`[subagent] ${this.options.runId} failed to dispose its task: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			)
 		}
 	}
 

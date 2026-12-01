@@ -392,6 +392,13 @@ export class TaskHistoryStore {
 			const liveIds = new Set<string>()
 
 			for (const taskId of onDiskIds) {
+				// A tombstoned id was deleted on purpose. A file that survived a
+				// failed unlink must not bring the row back: once restored, later
+				// upserts would be dropped by the same tombstone.
+				if (this.deletedTaskIds.has(taskId)) {
+					continue
+				}
+
 				try {
 					const taskFilePath = await this.getTaskFilePath(taskId)
 					const { mtimeMs } = await fs.stat(taskFilePath).catch(async (error: unknown) => {
@@ -821,6 +828,14 @@ export class TaskHistoryStore {
 	 */
 	async invalidate(taskId: string): Promise<void> {
 		return this.withLock(async () => {
+			// Re-reading a deleted task would restore a row the tombstone keeps
+			// refusing to write, so the cache stays empty for that id.
+			if (this.deletedTaskIds.has(taskId)) {
+				this.cache.delete(taskId)
+				this.taskFileMtimes.delete(taskId)
+				return
+			}
+
 			try {
 				const item = await this.readTaskFile(taskId)
 				if (item) {

@@ -82,6 +82,12 @@ interface GroupRecord {
 	runs: Map<string, RunRecord>
 	emitTimer?: ReturnType<typeof setTimeout>
 	/**
+	 * The in-flight finalization of this group. A second caller (a cancel, a
+	 * delete) must wait for it instead of returning at the `completedAt` guard,
+	 * or it could remove task storage while the leader write still runs.
+	 */
+	finalizing?: Promise<void>
+	/**
 	 * Set when the group is dropped from the manager. The record can stay
 	 * reachable through an in-flight `execute` closure, and a late progress
 	 * patch or transcript must not emit or buffer for a deleted parent.
@@ -299,9 +305,12 @@ export class SubagentManager {
 			}
 
 			for (const run of [...group.runs.values()]) {
-				if (this.cancel(run.snapshot.runId)) {
-					settlements.push(run.promise)
-				}
+				// The promise is awaited for every run in the scope, not only for the
+				// ones this call cancelled: a run cancelled earlier (from the live
+				// card) has a terminal status but its child may still be winding
+				// down, and its last save must land before the caller deletes.
+				this.cancel(run.snapshot.runId)
+				settlements.push(run.promise)
 			}
 			affected.push(group)
 		}
@@ -521,6 +530,13 @@ export class SubagentManager {
 	}
 
 	private async completeGroupIfDone(group: GroupRecord): Promise<void> {
+		// A finalizer already in flight owns the writes for this group; a second
+		// caller waits for it rather than returning early on `completedAt`.
+		if (group.finalizing) {
+			await group.finalizing
+			return
+		}
+
 		if (this.disposed || group.removed || group.completedAt) {
 			return
 		}
@@ -537,13 +553,27 @@ export class SubagentManager {
 		this.scheduleEmit(group)
 
 		const parentTask = group.runs.get(group.order[0])?.parentTask
-		if (parentTask) {
-			// Persist the final group on the leader row so a reloaded chat can
-			// render the card without the live stream.
-			await parentTask.updateSubagentGroupMessage(group.groupId, runs).catch(() => {})
-		}
+		group.finalizing = (async () => {
+			if (parentTask) {
+				// Persist the final group on the leader row so a reloaded chat can
+				// render the card without the live stream. A failed save leaves the
+				// group terminal, so it is never retried: it must be logged, not
+				// dropped silently.
+				try {
+					await parentTask.updateSubagentGroupMessage(group.groupId, runs)
+				} catch (error) {
+					this.options.log?.(
+						`[subagent] failed to persist the final group ${group.groupId}: ${
+							error instanceof Error ? error.message : String(error)
+						}`,
+					)
+				}
+			}
 
-		await this.persistHistoryMeta(group, runs)
+			await this.persistHistoryMeta(group, runs)
+		})()
+
+		await group.finalizing
 	}
 
 	/**

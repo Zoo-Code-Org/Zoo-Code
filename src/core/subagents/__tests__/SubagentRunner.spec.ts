@@ -14,6 +14,7 @@ vi.mock("../../../utils/storage", () => ({
 type MockTaskInstance = {
 	run: ReturnType<typeof vi.fn>
 	abortTask: ReturnType<typeof vi.fn>
+	dispose: ReturnType<typeof vi.fn>
 	getTokenUsage: () => { totalTokensIn: number; totalTokensOut: number }
 	subagentStopRequested: boolean
 	subagentPartial: boolean
@@ -39,6 +40,7 @@ vi.mock("../../task/Task", () => {
 		maxTurns?: number
 		run = vi.fn(() => (runRejectsWith ? Promise.reject(runRejectsWith) : Promise.resolve(undefined)))
 		abortTask = vi.fn(async () => undefined)
+		dispose = vi.fn(async () => undefined)
 		getTokenUsage = () => ({ totalTokensIn: 12, totalTokensOut: 3 })
 
 		constructor(options: {
@@ -151,6 +153,30 @@ describe("SubagentRunner", () => {
 			tokenUsage: { input: 12, output: 3 },
 		})
 		expect(lastTask.run).toHaveBeenCalledTimes(1)
+	})
+
+	it("releases the child task after a completed run", async () => {
+		const runner = new SubagentRunner(makeOptions())
+		const promise = runner.run()
+
+		// The outcome must be captured before disposal clears the child's state.
+		lastTask.subagentStopRequested = true
+		lastTask.subagentSummary = "Found it"
+		const outcome = await promise
+
+		expect(lastTask.dispose).toHaveBeenCalledTimes(1)
+		expect(outcome).toMatchObject({ status: "completed", summary: "Found it" })
+	})
+
+	it("releases the child task when the run fails", async () => {
+		runRejectsWith = new Error("api down")
+		const runner = new SubagentRunner(makeOptions())
+		const promise = runner.run()
+
+		lastTask.subagentStopRequested = false
+		await promise
+
+		expect(lastTask.dispose).toHaveBeenCalledTimes(1)
 	})
 
 	it("reports a failed outcome when the task stops without completion", async () => {
