@@ -96,6 +96,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		// them - a registry entry survives a failed or unstable verification, and the
 		// completeness it earned may describe bytes this call read but never verified.
 		const verifiedReadTokens = new Map<string, string>()
+		// The version the queued publish content of each path was built from, recorded by the publishing
+		// read that produced it. The registry keeps one entry per path and the guard publishes against that
+		// standing entry (guardedWrite.ts:604 reads it, :627 and :677 hand its version to replaceIfVersion),
+		// so this map is the only place left that still knows which version the queued bytes came from. Any
+		// later read of the path - whatever its intent - is compared against it before its own observe is
+		// allowed to replace the entry.
+		const queuedPublishVersions = new Map<string, string>()
 		const forgetToolObservationsIfCurrent = (): void => {
 			for (const [observedPath, entry] of toolObservations) {
 				if (task.observationRegistry.get(observedPath) === entry) {
@@ -179,21 +186,22 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				if (preReadStats && postReadStats) {
 					const preReadToken = versionTokenOfStat(preReadStats)
 					if (preReadToken === versionTokenOfStat(postReadStats)) {
-						// Two update hunks of one patch read the same path twice, and the registry keeps one
-						// entry per path. A verified read here therefore replaces the token an earlier verified
-						// read left, while the content that earlier read produced is still queued for a publish.
-						// When the two tokens differ the file moved between the reads, so the first publish would
-						// compare against the version the second read found and write bytes built from the older
-						// one: the change that landed in between would vanish while the tool reported success.
-						// Refuse instead - the publish would have trusted this reading, and a refusal costs
-						// nothing a re-read of the patch cannot recover. Only a publishing read is at stake: a
-						// "record" read publishes nothing, since a delete unlinks whatever is on disk.
-						const earlierVerifiedToken = verifiedReadTokens.get(absolutePath)
-						if (
-							intent === "publish" &&
-							earlierVerifiedToken !== undefined &&
-							earlierVerifiedToken !== preReadToken
-						) {
+						// The registry keeps one entry per path, and the guarded publish compares against that standing
+						// entry rather than against the version the read that produced the content verified:
+						// guardedWrite.ts:604 reads the entry and :627, :677 hand its version to replaceIfVersion. A later
+						// read of this path that verifies a different version therefore re-bases a publish whose bytes came
+						// from an earlier one - the change that landed in between would vanish while the tool reported
+						// success. Two shapes reach here: a second publishing read of one path (row 4753503024), and the
+						// delete read of one patch landing after the update read queued its content (row 4754923949), where
+						// the delete publishes nothing of its own, so the version it saw is harmless to the delete and still
+						// replaces the entry the update's publish is about to run on. Refuse both: the publish would have
+						// trusted a reading that no longer describes the file, and a refusal costs nothing a re-read of the
+						// patch cannot recover. A publishing read is refused by the same term as a record read, because its
+						// own content is queued and the earlier queued token is the one its publish would have trusted.
+						const queuedPublishToken = queuedPublishVersions.get(absolutePath)
+						// Bytes are queued for a publish of this path, and this read disproves the version they were built
+						// from. One entry per path means that publish would run against this read's version instead.
+						if (queuedPublishToken !== undefined && queuedPublishToken !== preReadToken) {
 							throw new ApplyPatchError(
 								`Cannot apply patch to ${filePath}: the file changed between two reads of this path, so the content a hunk built no longer describes the version the publish would have replaced. apply_patch refuses rather than dropping the change that landed in between; re-read the file and re-apply the patch.`,
 							)
@@ -203,6 +211,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						// call read. The move branch in handleUpdateFile below consults it (it is
 						// threaded there as a parameter) before granting the entry.
 						verifiedReadTokens.set(absolutePath, preReadToken)
+						// A publishing read queues content: record the version that content was built from. A record read
+						// queues nothing, so it must not move this - the queued bytes still describe the version the
+						// publishing read verified, and a later refusal has to be about that version.
+						if (intent === "publish") {
+							queuedPublishVersions.set(absolutePath, preReadToken)
+						}
 						// The tool's own hunk read, not a model read. When the model already observed the
 						// file, keep the completeness it earned and only on the version it was earned on; a
 						// partial view stays partial. With no prior observation the model has seen only the

@@ -270,13 +270,21 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 -written by another writer
 +modified second content
 *** End Patch`
-	// The same divergence reached through a read that publishes nothing: a delete records the content
-	// it removes but publishes by unlinking, so a newer version at its read is no reason to refuse.
+	// The same divergence reached through a read that publishes nothing. A delete records the content it
+	// removes and publishes by unlinking, so its own read is not a publish - but the registry keeps one
+	// entry per path, and the guarded publish runs on that standing entry, so a delete read that sees a
+	// newer version still re-bases the publish the update read queued. The rows below take both
+	// directions: one version between the reads publishes, two versions refuse.
 	const updateThenDeletePatch = `*** Begin Patch
 *** Update File: src/thing.ts
 @@
 -original file content
 +modified file content
+*** Delete File: src/thing.ts
+*** End Patch`
+
+	// A delete on its own: one read, one unlink, no content the tool built and no compare-and-swap.
+	const deleteOnlyPatch = `*** Begin Patch
 *** Delete File: src/thing.ts
 *** End Patch`
 
@@ -891,14 +899,28 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		}
 	})
 
-	it("lets a delete publish when the file moved between the update read and its own read", async () => {
-		// The scope of the refusal above, pinned from the other side: a "record" read publishes
-		// nothing - a delete removes whatever is on disk and records the content it removed only
-		// for the diff - so a newer version at its read is no reason to refuse. The update
-		// publishes on the version its own read verified, the delete then unlinks the file, and
-		// refusing either one would deny the model an operation the change between the reads
-		// does not endanger.
+	it("refuses the patch when the delete read of the same path sees a newer version", async () => {
+		// Row 4754923949 (Major - Data Integrity & Integration - Heavy lift, the reviewer's own labels) is
+		// headed "The update can overwrite a newer file version." and says: "The delete read stores the
+		// newer file version in the observation registry, which keeps one entry per path. The update then
+		// publishes content built from the older version. The change made by the other writer is lost, and
+		// the tool reports success." It asks for the design decision first: "Either refuse the update when
+		// a later read of the same path sees a different version, or keep the update's verified baseline
+		// through the delete read. Then change the test to assert that behavior."
+		//
+		// The refusal is the choice, and the reason is that the other choice does not save the operation.
+		// Keep the update on its own verified baseline and the publish still compares against a version that
+		// is no longer on disk: guardedWrite.ts:299 answers "Stale version ... re-read the file, then
+		// retry", but only after the user approved and after the diff view opened, so the same refusal costs
+		// an approval, an opened tab and a reverted buffer. Refusing inside the read lands where the
+		// two-update refusal of row 4753503024 already lands - before any approval, before any write - and
+		// the model's remediation is the same single re-read either way.
 		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		const reg = mockTask.observationRegistry
+		// Read one answers with the identity every committed row uses, so its pair agrees and verifies. Both
+		// stats of read two - the delete's - answer with a newer version that agrees with itself: the file
+		// really did move, and this read can prove it. The bytes change with the version, because it is the
+		// content a publish would have written that has to stay honest here.
 		let sourceStats = 0
 		let sourceReads = 0
 		const newerIdentity = {
@@ -930,28 +952,145 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 				toolCallId: "delete-after-update-with-a-write-in-between",
 			})
 
-			// The delete read is the record-intent one and it saw the newer version: two reads, each
-			// bracketed by its own pair.
+			// Both reads ran, each bracketed by its own pair of probes: the refusal is about the two versions
+			// those reads named, not about a read that never happened.
 			expect(sourceReads).toBe(2)
 			expect(sourceStats).toBe(4)
-			// The update published on the version its own read verified, with edit-kind semantics,
-			// and the delete then unlinked the file the other writer left.
-			expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
-			expect(mockSaveDirectly.mock.calls[0]?.[5]).toBe("edit")
+			// The persist path, both halves of it. The update published nothing - no guarded save and no
+			// saveChanges fallback - so no content built from the older version reached the disk.
+			expect(mockSaveDirectly).not.toHaveBeenCalled()
+			expect(mockSaveChanges).not.toHaveBeenCalled()
+			// And the delete unlinked nothing: it is the second hunk of the same patch, and the refusal stops
+			// the patch while it is still being read, so the file the other writer changed is still there for
+			// the model to re-read before it decides again.
+			expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+			expect(mockTask.didEditFile).toBe(false)
+			expect(mockTask.fileContextTracker.trackFileContext).not.toHaveBeenCalled()
+			// Nothing was offered to the user: a patch about to be refused must not spend an approval.
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain(
+				"Cannot apply patch to src/thing.ts: the file changed between two reads of this path",
+			)
+			expect(reported).toContain("re-read the file and re-apply the patch")
+			expect(reported).not.toContain("Saved file")
+			expect(reported).not.toContain("Successfully deleted")
+			// The refusal is a tool error the model is told about, not an exception handed to handleError, and
+			// it is counted as a mistake exactly once.
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.recordToolError).toHaveBeenCalledWith("apply_patch")
+			expect(mockTask.consecutiveMistakeCount).toBe(1)
+			// Neither read's observation survives the refusal. The update read recorded one entry, the delete
+			// read replaced it with another (one entry per path), and both were recorded by this call: a
+			// leftover partial entry would authorize a later edit of content nobody in this call still holds.
+			expect(reg.get(targetKey)).toBeUndefined()
+		} finally {
+			// Hand the doubles back whatever the assertions decide: beforeEach clears calls but keeps
+			// implementations, so an implementation left running answers every later row as well, and a mutant
+			// reading then reports rows it did not touch.
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+			mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+		}
+	})
+
+	it("lets a delete follow an update of one path when both reads saw one version", async () => {
+		// The scope of the refusal above, pinned from the other side: what refuses is the disagreement
+		// between the two reads, not the presence of two reads. Nothing moved here - every probe answers
+		// with the identity this file's default double gives and every read the same bytes - so the update
+		// publishes on the version it read and the delete then unlinks.
+		//
+		// This is also where the published content and the baseline are pinned, the half of row 4754923949
+		// that says of the row it replaces: "It checks one edit save, the unlink, and the success message. It
+		// does not check the published content or its baseline, so it cannot detect the stale write."
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		const reg = mockTask.observationRegistry
+
+		await tool.execute({ patch: updateThenDeletePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "delete-after-update-without-a-write-in-between",
+		})
+
+		// The persist call in full: the path the patch named, the content the update read built from the
+		// version it verified, and edit semantics - an update hunk is a targeted change, not a full-file
+		// replacement. The seventh parameter is completeOverride and the eighth is the approval flag for a
+		// target outside every workspace root; the row pins both rather than leaving them out.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+		expect(mockSaveDirectly).toHaveBeenCalledWith(
+			"src/thing.ts",
+			"modified file content\n",
+			false,
+			true,
+			1000,
+			"edit",
+			undefined,
+			false,
+			undefined,
+		)
+		// The baseline is the standing registry entry the guard reads at publish time
+		// (guardedWrite.ts:604, :627). This row pins the version that entry holds while the publish runs: the
+		// version both reads verified. Read two cannot have re-based it, because it read the same file.
+		expect(reg.get(targetKey)?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(targetKey)
+		// Both operations were offered to the user: nothing was refused on the way.
+		expect(mockAskApproval).toHaveBeenCalledTimes(2)
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).toContain("Successfully deleted src/thing.ts")
+		expect(reported).not.toContain("the file changed between two reads")
+		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(mockTask.consecutiveMistakeCount).toBe(0)
+	})
+
+	it("delete: unlinks a file whose version moved after the model read it, asking no guard", async () => {
+		// The standalone delete case, in its own row as row 4754923949 asks ("Keep the standalone delete
+		// case in a separate test"). A delete publishes by unlinking (ApplyPatchTool.ts:487): the version its
+		// own read saw is the version it removes, so no content built from an older read is written over
+		// another writer's change - that change is deleted, which is what the patch asked for. The stale
+		// version here is the point: it is the state the refusal above keys on, and a delete alone must not
+		// be refused by it.
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		const reg = mockTask.observationRegistry
+		// The model read this path in full at the version every committed row uses; the disk moved on to the
+		// identity this row arms for every probe of the path.
+		reg.observe(targetKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		const movedIdentity = {
+			dev: 7n,
+			ino: 4242n,
+			size: 1235n,
+			mtimeNs: 1_700_000_000_222_000_000n,
+			ctimeNs: 1_700_000_000_333_000_000n,
+		}
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
+			String(target) === targetKey ? Promise.resolve(movedIdentity) : sharedIdentity(target),
+		)
+
+		try {
+			await tool.execute({ patch: deleteOnlyPatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "delete-with-a-stale-model-observation",
+			})
+
+			// No guarded save was asked for at all: a delete never reaches the compare-and-swap the refusal
+			// above protects, so there is no baseline for it to get wrong.
+			expect(mockSaveDirectly).not.toHaveBeenCalled()
+			expect(mockSaveChanges).not.toHaveBeenCalled()
 			expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(targetKey)
-			// Both operations were offered to the user: nothing was refused on the way.
-			expect(mockAskApproval).toHaveBeenCalledTimes(2)
 			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
 			expect(reported).toContain("Successfully deleted src/thing.ts")
 			expect(reported).not.toContain("the file changed between two reads")
 			expect(mockHandleError).not.toHaveBeenCalled()
 			expect(mockTask.consecutiveMistakeCount).toBe(0)
+			// What the read does leave behind: the entry now names the version the delete read verified, and
+			// only that - the model's completeness was earned on the version it read, not on this one, so a
+			// later full-file write to a recreated path stays gated.
+			expect(reg.get(targetKey)?.version).toBe("7:4242:1235:1700000000222000000:1700000000333000000")
+			expect(reg.get(targetKey)?.complete).toBe(false)
 		} finally {
-			// Hand the doubles back whatever the assertions decide: beforeEach clears calls but
-			// keeps implementations, so an implementation left running answers every later row as
-			// well, and a mutant reading then reports rows it did not touch.
 			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
-			mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
 		}
 	})
 	it("add: publishes the new file through the guarded saveDirectly with create kind", async () => {
