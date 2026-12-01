@@ -127,6 +127,27 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 	)
 
 	it.each(["delete", "deleteMany"] as const)(
+		"%s leaves a tombstone so a late upsert cannot recreate history",
+		async (operation) => {
+			const store = createStore()
+			await store.initialize()
+			const history = makeHistoryItem({ id: "late-writer" })
+			await store.upsert(history)
+
+			if (operation === "delete") await store.delete(history.id)
+			else await store.deleteMany([history.id])
+
+			// A finishing child or a throttled save can upsert after the delete.
+			await store.upsert({ ...history, task: "Late save" })
+
+			expect(store.get(history.id)).toBeUndefined()
+			await expect(readFileWithMissingRetry(historyFilePath(storagePath, history.id))).rejects.toMatchObject({
+				code: "ENOENT",
+			})
+		},
+	)
+
+	it.each(["delete", "deleteMany"] as const)(
 		"%s preserves the canonical file if backup cleanup fails",
 		async (operation) => {
 			const store = createStore()

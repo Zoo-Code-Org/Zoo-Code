@@ -2117,7 +2117,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							groupId: this.subagent.groupId,
 							parentTaskId: this.parentTaskId ?? "",
 							agentName: this.subagent.definition.name,
-							status: "running",
 						},
 					},
 					{ broadcast: false },

@@ -208,7 +208,12 @@ export const subagentHistoryMetaSchema = z.object({
 	groupId: z.string(),
 	parentTaskId: z.string(),
 	agentName: z.string(),
-	status: subagentStatusSchema,
+	/**
+	 * The terminal run status. A save made while the run is still active omits
+	 * it; `SubagentManager` writes it from the terminal snapshot when the group
+	 * completes, so a stored value is never a stale `"running"`.
+	 */
+	status: subagentStatusSchema.optional(),
 	partial: z.boolean().optional(),
 })
 

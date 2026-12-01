@@ -49,7 +49,10 @@ function makeProvider(state: Record<string, unknown> = {}) {
 		log: vi.fn(),
 		getState: vi.fn(async () => ({ maxConcurrentSubagents: 2, defaultSubagentMaxTurns: 5, ...state })),
 		postMessageToWebview: vi.fn(async (_message: unknown) => undefined),
-		taskHistoryStore: { atomicReadAndUpdate: vi.fn(async () => undefined) },
+		taskHistoryStore: {
+			get: vi.fn((taskId: string): { id: string } | undefined => ({ id: taskId })),
+			atomicReadAndUpdate: vi.fn(async () => undefined),
+		},
 	}
 }
 
@@ -121,6 +124,7 @@ describe("SubagentManager", () => {
 		manager = new SubagentManager({
 			provider: provider as unknown as ClineProvider,
 			createRunner: factory.createRunner,
+			log: provider.log,
 		})
 	}
 
@@ -246,10 +250,18 @@ describe("SubagentManager", () => {
 		const queued = spawn()
 		await flush()
 
-		await manager.cancelAllForParent("parent-1")
+		const cancelling = manager.cancelAllForParent("parent-1")
+		await flush()
 
 		expect(factory.runs[0].cancelCount).toBe(1)
 		await expect(queued).resolves.toMatchObject({ status: "cancelled" })
+
+		// The group is not finalized while the cancelled child still winds down:
+		// its last save must land before the parent turns the snapshot terminal.
+		expect(parentTask.updateSubagentGroupMessage).not.toHaveBeenCalled()
+
+		factory.runs[0].resolve(outcome("run-1", { status: "cancelled" }))
+		await cancelling
 
 		// The group is finalized so a re-rendered chat shows cancelled runs
 		// instead of a stale "running" snapshot.
@@ -258,7 +270,6 @@ describe("SubagentManager", () => {
 			expect.objectContaining({ runId: "run-2", status: "cancelled" }),
 		])
 
-		factory.runs[0].resolve(outcome("run-1", { status: "cancelled" }))
 		await running
 	})
 
@@ -285,6 +296,31 @@ describe("SubagentManager", () => {
 
 		await manager.finalizeGroup("group-1")
 		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
+	})
+
+	it("skips history metadata for a run that has no history row", async () => {
+		provider.taskHistoryStore.get.mockReturnValue(undefined)
+
+		const run = spawn()
+		await flush()
+		factory.runs[0].resolve(outcome("run-1"))
+		await run
+
+		await manager.finalizeGroup("group-1")
+
+		expect(provider.taskHistoryStore.atomicReadAndUpdate).not.toHaveBeenCalled()
+	})
+
+	it("logs a failed history metadata write without failing the group", async () => {
+		provider.taskHistoryStore.atomicReadAndUpdate.mockRejectedValueOnce(new Error("store locked"))
+
+		const run = spawn()
+		await flush()
+		factory.runs[0].resolve(outcome("run-1"))
+		await run
+
+		await expect(manager.finalizeGroup("group-1")).resolves.toBeUndefined()
+		expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("store locked"))
 	})
 
 	it("does not finalize a group while a run is still active", async () => {
@@ -399,13 +435,37 @@ describe("SubagentManager", () => {
 		expect(manager.requestTranscript("run-del")).toHaveLength(0)
 
 		provider.postMessageToWebview.mockClear()
-		onTranscript!(msg) // re-buffers, but the (now-closed) viewer must not post
+		onTranscript!(msg) // dropped: the run no longer has an owner
 		const liveCalls = provider.postMessageToWebview.mock.calls.filter(
 			(call) => (call[0] as { type?: string })?.type === "subagentTranscriptChunk",
 		)
 		expect(liveCalls).toHaveLength(0)
+		expect(manager.requestTranscript("run-del")).toHaveLength(0)
 
 		factory.runs[0].resolve(outcome("run-del"))
 		await run
+	})
+
+	it("drops the group and run records for a deleted parent", async () => {
+		const run = spawn({ runId: "run-gone" })
+		await flush()
+
+		manager.clearStateForParent("parent-1")
+
+		// The group is gone, so cancelling the run can no longer reach it and the
+		// runner is not asked to stop.
+		expect(manager.cancel("run-gone")).toBe(false)
+		expect(factory.runs[0].cancelCount).toBe(0)
+
+		// Finalizing the removed group writes no history metadata and no leader
+		// message, so a deleted parent leaves nothing behind.
+		await manager.finalizeGroup("group-1")
+		expect(parentTask.updateSubagentGroupMessage).not.toHaveBeenCalled()
+		expect(provider.taskHistoryStore.atomicReadAndUpdate).not.toHaveBeenCalled()
+
+		// The parent batch still settles: removal drops the record, not the
+		// promise it already handed to the caller.
+		factory.runs[0].resolve(outcome("run-gone"))
+		await expect(run).resolves.toMatchObject({ runId: "run-gone", status: "completed" })
 	})
 })

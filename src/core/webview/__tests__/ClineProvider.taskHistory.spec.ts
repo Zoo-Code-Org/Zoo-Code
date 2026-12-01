@@ -2,6 +2,7 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.taskHistory.spec.ts
 
 import * as vscode from "vscode"
+import * as fs from "fs/promises"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
@@ -11,6 +12,7 @@ import { ContextProxy } from "../../config/ContextProxy"
 import { Task } from "../../task/Task"
 import { ProfileValidator } from "../../../shared/ProfileValidator"
 import { ClineProvider } from "../ClineProvider"
+import type { SubagentManager } from "../../subagents/SubagentManager"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
 import { ShadowCheckpointService } from "../../../services/checkpoints/ShadowCheckpointService"
 
@@ -20,16 +22,21 @@ vi.mock("p-wait-for", () => ({
 	default: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock("fs/promises", () => ({
-	mkdir: vi.fn().mockResolvedValue(undefined),
-	writeFile: vi.fn().mockResolvedValue(undefined),
-	readFile: vi.fn().mockResolvedValue(""),
-	readdir: vi.fn().mockResolvedValue([]),
-	unlink: vi.fn().mockResolvedValue(undefined),
-	rmdir: vi.fn().mockResolvedValue(undefined),
-	access: vi.fn().mockResolvedValue(undefined),
-	rm: vi.fn().mockResolvedValue(undefined),
-}))
+vi.mock("fs/promises", () => {
+	const mockedFs = {
+		mkdir: vi.fn().mockResolvedValue(undefined),
+		writeFile: vi.fn().mockResolvedValue(undefined),
+		readFile: vi.fn().mockResolvedValue(""),
+		readdir: vi.fn().mockResolvedValue([]),
+		unlink: vi.fn().mockResolvedValue(undefined),
+		rmdir: vi.fn().mockResolvedValue(undefined),
+		access: vi.fn().mockResolvedValue(undefined),
+		rm: vi.fn().mockResolvedValue(undefined),
+	}
+	// `ClineProvider` imports the default export; mirror the named exports on it
+	// so the mocked `rm` is the one the directory-cleanup path calls.
+	return { ...mockedFs, default: mockedFs }
+})
 
 vi.mock("axios", () => ({
 	default: {
@@ -1322,6 +1329,66 @@ describe("ClineProvider Task History Synchronization", () => {
 	})
 
 	describe("deleteTaskWithId", () => {
+		it("waits for an active child run to settle before rows and directories are removed", async () => {
+			await provider.updateTaskHistory(createHistoryItem({ id: "live-parent", task: "Parent" }), {
+				broadcast: false,
+			})
+			const subagentMeta = {
+				runId: "live-run",
+				groupId: "live-parent",
+				parentTaskId: "live-parent",
+				agentName: "explore",
+			}
+			const child = createHistoryItem({
+				id: "live-run",
+				task: "Active run",
+				parentTaskId: "live-parent",
+				subagent: subagentMeta,
+			})
+			await provider.updateTaskHistory(child, { broadcast: false })
+
+			const order: string[] = []
+			// The double provides the two members deleteTaskWithId calls.
+			provider["subagentManagerInstance"] = {
+				cancelAllForParent: vi.fn(async () => {
+					order.push("cancel")
+					// The child's own final save lands while the parent awaits it.
+					await provider.updateTaskHistory(
+						{ ...child, subagent: { ...subagentMeta, status: "cancelled" } },
+						{ broadcast: false },
+					)
+					order.push("settled")
+				}),
+				clearStateForParent: vi.fn(() => {
+					order.push("clear")
+				}),
+			} as unknown as SubagentManager
+
+			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			const removeRows = provider.taskHistoryStore.deleteMany.bind(provider.taskHistoryStore)
+			vi.spyOn(provider.taskHistoryStore, "deleteMany").mockImplementation(async (ids) => {
+				order.push("deleteMany")
+				await removeRows(ids)
+			})
+			vi.mocked(fs.rm).mockImplementation(async () => {
+				order.push("rm")
+			})
+
+			try {
+				await provider.deleteTaskWithId("live-parent")
+			} finally {
+				vi.mocked(fs.rm).mockResolvedValue(undefined)
+			}
+
+			expect(provider.taskHistoryStore.get("live-parent")).toBeUndefined()
+			expect(provider.taskHistoryStore.get("live-run")).toBeUndefined()
+			// The rows and the directory go only after the run settled; the
+			// directory goes last so nothing can write into it again.
+			expect(order.indexOf("settled")).toBeLessThan(order.indexOf("deleteMany"))
+			expect(order.indexOf("deleteMany")).toBeLessThan(order.indexOf("rm"))
+			expect(vi.mocked(fs.rm)).toHaveBeenCalledWith("/test/task/path", { recursive: true, force: true })
+		})
+
 		it("deletes hidden subagent transcripts owned by the deleted task", async () => {
 			await provider.updateTaskHistory(createHistoryItem({ id: "agent-parent", task: "Parent" }), {
 				broadcast: false,

@@ -81,6 +81,12 @@ interface GroupRecord {
 	order: string[]
 	runs: Map<string, RunRecord>
 	emitTimer?: ReturnType<typeof setTimeout>
+	/**
+	 * Set when the group is dropped from the manager. The record can stay
+	 * reachable through an in-flight `execute` closure, and a late progress
+	 * patch or transcript must not emit or buffer for a deleted parent.
+	 */
+	removed?: boolean
 }
 
 export interface SpawnSubagentParams {
@@ -134,20 +140,44 @@ export class SubagentManager {
 		return this.transcriptBuffers.get(runId) ?? []
 	}
 
-	/** Drops buffers and viewer subscriptions for every run of a parent task. */
+	/**
+	 * Drops every group, run record, buffer, viewer subscription and timer of a
+	 * parent task. Called after the parent's runs are cancelled (or when the task
+	 * is deleted), so a deleted parent keeps no Task, runner or group reference
+	 * in this manager.
+	 */
 	clearStateForParent(parentTaskId: string): void {
-		for (const group of this.groups.values()) {
-			if (group.parentTaskId !== parentTaskId) {
-				continue
-			}
-			for (const run of group.runs.values()) {
-				this.liveViewers.delete(run.snapshot.runId)
-				this.transcriptBuffers.delete(run.snapshot.runId)
+		for (const [groupId, group] of [...this.groups]) {
+			if (group.parentTaskId === parentTaskId) {
+				this.removeGroup(groupId, group)
 			}
 		}
 	}
 
+	private removeGroup(groupId: string, group: GroupRecord): void {
+		group.removed = true
+
+		if (group.emitTimer) {
+			clearTimeout(group.emitTimer)
+			group.emitTimer = undefined
+		}
+
+		for (const runId of group.runs.keys()) {
+			this.liveViewers.delete(runId)
+			this.transcriptBuffers.delete(runId)
+			this.runToGroup.delete(runId)
+		}
+
+		this.groups.delete(groupId)
+	}
+
 	private handleTranscript(message: SubagentTranscriptMessage): void {
+		// A transcript that arrives after the parent was deleted has no owner.
+		// Buffering it would retain memory for a task that no longer exists.
+		if (!this.runToGroup.has(message.runId)) {
+			return
+		}
+
 		const buffer = (this.transcriptBuffers.get(message.runId) ?? []).concat(message)
 		if (buffer.length > MAX_TRANSCRIPT_BUFFER) {
 			buffer.splice(0, buffer.length - MAX_TRANSCRIPT_BUFFER)
@@ -251,23 +281,35 @@ export class SubagentManager {
 
 	/**
 	 * Cancels every non-terminal run of a parent task, e.g. on task cancel or
-	 * "new task". After settling the runs it finalizes each affected group so
-	 * the terminal (cancelled) snapshots are persisted into the leader message.
-	 * Without this the webview re-renders cancelled runs as still "running" when
-	 * it rebuilds the chat from saved state after an abort.
+	 * "new task". It waits for each cancelled child to settle before it finalizes
+	 * the group, so the terminal snapshot, transcript and history row are written
+	 * before a caller deletes the task storage. After settling the runs it
+	 * finalizes each affected group so the terminal (cancelled) snapshots are
+	 * persisted into the leader message. Without this the webview re-renders
+	 * cancelled runs as still "running" when it rebuilds the chat from saved
+	 * state after an abort.
 	 */
 	async cancelAllForParent(parentTaskId: string): Promise<void> {
 		const affected: GroupRecord[] = []
+		const settlements: Promise<unknown>[] = []
+
 		for (const group of this.groups.values()) {
 			if (group.parentTaskId !== parentTaskId) {
 				continue
 			}
 
 			for (const run of [...group.runs.values()]) {
-				this.cancel(run.snapshot.runId)
+				if (this.cancel(run.snapshot.runId)) {
+					settlements.push(run.promise)
+				}
 			}
 			affected.push(group)
 		}
+
+		// A running child stops asynchronously. Wait for its own settlement, not
+		// only the cancel request, so it cannot write a history row or transcript
+		// after the caller removed them.
+		await Promise.allSettled(settlements)
 
 		for (const group of affected) {
 			await this.completeGroupIfDone(group)
@@ -295,21 +337,16 @@ export class SubagentManager {
 
 	dispose(): void {
 		this.disposed = true
-		this.liveViewers.clear()
-		this.transcriptBuffers.clear()
-		for (const group of this.groups.values()) {
-			if (group.emitTimer) {
-				clearTimeout(group.emitTimer)
-				group.emitTimer = undefined
-			}
+		for (const [groupId, group] of [...this.groups]) {
 			for (const run of group.runs.values()) {
 				if (!isTerminal(run.snapshot.status)) {
 					run.runnerRef.current?.requestCancel()
 				}
 			}
+			this.removeGroup(groupId, group)
 		}
-		this.groups.clear()
-		this.runToGroup.clear()
+		this.liveViewers.clear()
+		this.transcriptBuffers.clear()
 	}
 
 	private getOrCreateGroup(groupId: string, parentTaskId: string): GroupRecord {
@@ -469,7 +506,7 @@ export class SubagentManager {
 	}
 
 	private async completeGroupIfDone(group: GroupRecord): Promise<void> {
-		if (this.disposed || group.completedAt) {
+		if (this.disposed || group.removed || group.completedAt) {
 			return
 		}
 
@@ -491,15 +528,28 @@ export class SubagentManager {
 			await parentTask.updateSubagentGroupMessage(group.groupId, runs).catch(() => {})
 		}
 
-		this.persistHistoryMeta(group, runs)
+		await this.persistHistoryMeta(group, runs)
 	}
 
-	private persistHistoryMeta(group: GroupRecord, runs: SubagentRunSnapshot[]): void {
+	/**
+	 * Writes the terminal run metadata onto each transcript's history row.
+	 *
+	 * Awaited by `completeGroupIfDone`: the caller may delete the rows right
+	 * after, and an unawaited upsert could recreate one. Called only for terminal
+	 * snapshots, so the stored status is the terminal one.
+	 */
+	private async persistHistoryMeta(group: GroupRecord, runs: SubagentRunSnapshot[]): Promise<void> {
 		// Never inside a group/slot lock: the history store has its own lock and
 		// `atomicReadAndUpdate` is not reentrant.
 		for (const snapshot of runs) {
-			void this.options.provider.taskHistoryStore
-				.atomicReadAndUpdate(snapshot.runId, (item) => ({
+			// A run that never got a history row has nothing to annotate. The
+			// store rejects the update for an uncached id, so skip it explicitly.
+			if (!this.options.provider.taskHistoryStore.get(snapshot.runId)) {
+				continue
+			}
+
+			try {
+				await this.options.provider.taskHistoryStore.atomicReadAndUpdate(snapshot.runId, (item) => ({
 					...item,
 					subagent: {
 						runId: snapshot.runId,
@@ -510,15 +560,20 @@ export class SubagentManager {
 						partial: snapshot.partial,
 					},
 				}))
-				.catch(() => {
-					// The transcript write already owns durability; a missing
-					// history row must not fail the run.
-				})
+			} catch (error) {
+				// The transcript write already owns durability; a metadata failure
+				// must not fail the run, but it is no longer silent.
+				this.options.log?.(
+					`[subagent] failed to persist history metadata for ${snapshot.runId}: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				)
+			}
 		}
 	}
 
 	private scheduleEmit(group: GroupRecord): void {
-		if (this.disposed || group.emitTimer) {
+		if (this.disposed || group.removed || group.emitTimer) {
 			return
 		}
 
@@ -529,6 +584,10 @@ export class SubagentManager {
 	}
 
 	private emit(group: GroupRecord): void {
+		if (group.removed) {
+			return
+		}
+
 		const runs = group.order
 			.map((runId) => group.runs.get(runId)?.snapshot)
 			.filter((snapshot): snapshot is SubagentRunSnapshot => !!snapshot)
