@@ -1994,8 +1994,12 @@ export class DiffViewProvider {
 			// bare copy ends - no edit at all, plus a report that says which state it ended in.
 			let framedTwice = false
 			let sidesDiffer = false
+			// The same side can frame the region twice as well: the previewed text sits on two
+			// line edges with the same surviving neighbour, and nothing in the buffer says which
+			// copy the preview wrote. It ends the way the other two do - no edit, plus a report.
+			let sameSideTwice = false
 			for (const attempt of attempts) {
-				if (placed || ambiguousBare || framedTwice || sidesDiffer) {
+				if (placed || ambiguousBare || framedTwice || sameSideTwice || sidesDiffer) {
 					break
 				}
 				// An empty needle is not a search: every offset answers it, so the scan would land on
@@ -2031,7 +2035,7 @@ export class DiffViewProvider {
 						// not a fact the buffer holds.
 						if (
 							attempt.side === "framed" &&
-							this.framedCopyAgain(current, attempt.needle, attempt.lead, attempt.width, found + 1)
+							this.secondEligibleCopy(current, attempt.needle, attempt.lead, attempt.width, found + 1)
 						) {
 							framedTwice = true
 							break
@@ -2046,6 +2050,18 @@ export class DiffViewProvider {
 								: undefined
 						if (otherSide !== undefined && otherSide !== start) {
 							sidesDiffer = true
+							break
+						}
+						// A second copy of the previewed text framed by the same side is the same refusal
+						// the fully framed text already gets: which copy the preview wrote is not a fact this
+						// buffer holds, so the region gets no edit and the report says the copy is doubled.
+						// The far side answering the very same offset is no second copy - that answer is this
+						// match, and the scan below starts after it, so it is not counted again.
+						if (
+							(attempt.side === "right" || attempt.side === "left") &&
+							this.secondEligibleCopy(current, attempt.needle, attempt.lead, attempt.width, found + 1)
+						) {
+							sameSideTwice = true
 							break
 						}
 						regions.push({ start, end, text: removed })
@@ -2073,9 +2089,10 @@ export class DiffViewProvider {
 				// A skip is only honest if it says why: no neighbour line survived at all, or
 				// surviving neighbours disagree about the place.
 				let reason: "ambiguous" | "absent" | "conflicting" = sidesDiffer ? "conflicting" : "ambiguous"
-				if (ambiguousBare || framedTwice || sidesDiffer) {
-					// Two framed copies of the previewed text and no fact in the buffer picks
-					// between them: this region gets no edit at all.
+				if (ambiguousBare || framedTwice || sameSideTwice || sidesDiffer) {
+					// Two eligible copies of the previewed text - framed twice, or framed twice over by
+					// one surviving neighbour - and no fact in the buffer picks between them: this region
+					// gets no edit at all.
 					at = undefined
 				} else if (bareOnly) {
 					// Exactly one does: that is the place the preview mapped to.
@@ -2149,11 +2166,12 @@ export class DiffViewProvider {
 	}
 
 	/**
-	 * True when the fully framed text sits on line edges again after the copy that was about
-	 * to be accepted. Two framed copies and nothing in the buffer picks between them, so the
-	 * region gets no edit at all.
+	 * True when the needle the search just accepted sits on line edges again after that copy.
+	 * The scan asks this about a fully framed match and about a match one surviving neighbour
+	 * framed on its own: either way, two eligible copies and nothing in the buffer picks
+	 * between them, so the region gets no edit at all.
 	 */
-	private framedCopyAgain(current: string, needle: string, lead: number, width: number, from: number): boolean {
+	private secondEligibleCopy(current: string, needle: string, lead: number, width: number, from: number): boolean {
 		let searchFrom = from
 		for (;;) {
 			const found = current.indexOf(needle, searchFrom)
