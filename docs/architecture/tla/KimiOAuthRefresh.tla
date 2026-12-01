@@ -1,0 +1,93 @@
+---- MODULE KimiOAuthRefresh ----
+\* Models the shared refresh state in src/integrations/kimi-code/oauth.ts.
+\* Source: the caller detach in awaitRefresh. Sink: the credential write in writeCredentials.
+\* Failure 1: a waiter that detaches while the server is answering drops the pair the server issued.
+\*   The provider rotated the refresh token, so that pair is the only copy of it.
+\* Failure 2: a sign-out that lands during a refresh still lets that refresh write its pair.
+\* Invariants: IssuedPairKept (failure 1), SignOutWins (failure 2).
+\* Expected before any run: both invariants hold in the model. The sabotage variant fails in 2 states.
+\* Run status: TLC was NOT run for this file. The machine that wrote it has no Java and no TLA+ jar,
+\*   so ./check.sh could not be executed. Run it before merging: TLA_JAR=<jar> ./check.sh KimiOAuthRefresh
+\* Cost: 5 actions, 1 constant, 5 variables. The state space is small; expect under a second.
+\* Not modeled: the device-flow polling, the request deadline, and the write chain ordering of two
+\*   concurrent saves. Those are covered by the unit rows in __tests__/oauth.spec.ts.
+\* Review: written after the change. It is not an independent first pass.
+
+CONSTANT Sabotage   \* TRUE runs the sabotage variant: a detach during the answer drops the pair
+
+VARIABLE phase      \* "idle", "posted", "answered", "done"
+VARIABLE waiters    \* 0 or 1: one shared refresh, one caller
+VARIABLE saved      \* "old" or "new": the persisted pair
+VARIABLE signedOut  \* TRUE after a sign-out
+VARIABLE gen        \* credentials generation, the token a write must still hold
+VARIABLE captured   \* the generation the running refresh captured
+
+vars == <<phase, waiters, saved, signedOut, gen, captured>>
+
+TypeOK ==
+    /\ phase \in {"idle", "posted", "answered", "done"}
+    /\ waiters \in 0..1
+    /\ saved \in {"old", "new"}
+    /\ signedOut \in BOOLEAN
+    /\ gen \in 0..2
+    /\ captured \in 0..2
+
+Init ==
+    /\ phase = "idle"
+    /\ waiters = 0
+    /\ saved = "old"
+    /\ signedOut = FALSE
+    /\ gen = 0
+    /\ captured = 0
+
+\* A caller starts the shared refresh and captures the generation it will write under.
+Start ==
+    /\ phase = "idle"
+    /\ phase' = "posted"
+    /\ captured' = gen
+    /\ waiters' = 1
+    /\ UNCHANGED <<saved, signedOut, gen>>
+
+\* The server answers. The rotated pair now exists in the response body.
+Answer ==
+    /\ phase = "posted"
+    /\ phase' = "answered"
+    /\ UNCHANGED <<waiters, saved, signedOut, gen, captured>>
+
+\* The last waiter detaches. Cancelling the wait is allowed. Dropping the answered pair is not.
+Detach ==
+    /\ waiters = 1
+    /\ waiters' = 0
+    /\ IF Sabotage /\ phase = "answered"
+       THEN /\ phase' = "done"
+            /\ saved' = "old"
+            /\ UNCHANGED <<signedOut, gen, captured>>
+       ELSE UNCHANGED <<phase, saved, signedOut, gen, captured>>
+
+\* The write runs under the ownership check: the captured generation must still be current.
+Store ==
+    /\ phase = "answered"
+    /\ captured = gen
+    /\ ~signedOut
+    /\ phase' = "done"
+    /\ saved' = "new"
+    /\ UNCHANGED <<waiters, signedOut, gen, captured>>
+
+\* Sign-out advances the generation and deletes the pair, during a refresh or after it.
+SignOut ==
+    /\ ~signedOut
+    /\ signedOut' = TRUE
+    /\ gen' = gen + 1
+    /\ saved' = "old"
+    /\ UNCHANGED <<phase, waiters, captured>>
+
+Next == Start \/ Answer \/ Detach \/ Store \/ SignOut
+
+Spec == Init /\ [][Next]_vars
+
+\* Failure 1: the server answered and nobody signed out, so the persisted pair is the issued one.
+IssuedPairKept == phase = "done" /\ ~signedOut => saved = "new"
+
+\* Failure 2: a sign-out during a refresh keeps the store from landing after it.
+SignOutWins == signedOut => saved = "old"
+====
