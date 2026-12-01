@@ -2387,7 +2387,16 @@ export class DiffViewProvider {
 			if (found === -1 || found < searchFrom) {
 				return false
 			}
-			if (found === 0 || current.charAt(found - 1) === "\n") {
+			// Both edges of the neighbour line, not just the first. An anchor that carries its own
+			// line ending ends the line it starts on; an anchor without one only ends a line at
+			// a separator or at the end of the buffer. `tail` at the start of `tailspin` begins
+			// on a line edge and is still not a line that survived.
+			const startsOnALine = found === 0 || current.charAt(found - 1) === "\n"
+			const endsOnALine =
+				anchor.endsWith("\n") ||
+				found + anchor.length === current.length ||
+				current.charAt(found + anchor.length) === "\n"
+			if (startsOnALine && endsOnALine) {
 				return true
 			}
 			searchFrom = found + 1

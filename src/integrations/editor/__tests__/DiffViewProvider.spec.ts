@@ -5359,6 +5359,83 @@ describe("DiffViewProvider", () => {
 				}
 			})
 
+			it("reports a refusal as unframed when the only neighbour line is the prefix of a longer one", async () => {
+				// The reviewer fixture for the second edge. The record names `tail` as the line
+				// after the region, and it names it without a line ending because the file ended
+				// there. The save holds `tailspin`: the text starts on a line edge, which is the
+				// edge this method used to check, and then runs on inside a longer line, which
+				// is the edge it did not look at. The neighbour the record named is gone, so the
+				// refusal has to say no line frames the region rather than borrow a line the
+				// user typed for a different word.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\ntailspin\ntailspin\n", {
+					original: "head\nold\ntail",
+					previewed: "head\nnew\ntail",
+				})
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).toContain(
+						'previewUndoRegions: rollback conflict (absent) - the original text "old\\n" (no surviving line frames it)',
+					)
+					// The neighbour that does not exist cannot frame the region twice either.
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("(ambiguous)")
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("still frames a refusal with a neighbour that ends on a line separator", async () => {
+				// The accept half of the same rule, so the new edge test cannot be satisfied by
+				// rejecting everything: `tail` here stops at a newline the user saved, which is
+				// a whole neighbour line, so the refusal is framed and has to say so. It occurs
+				// twice, so the region still gets no edit.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\ntail\ntail", {
+					original: "head\nold\ntail",
+					previewed: "head\nnew\ntail",
+				})
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).toContain(
+						'previewUndoRegions: rollback conflict (ambiguous) - the original text "old\\n" (surviving lines frame it twice)',
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("accepts a neighbour at the end of the buffer after passing a longer line", async () => {
+				// The other accept edge, and the reason the scan has to keep going: the first
+				// `tail` is the prefix of `tailspin` and is refused, the second runs to the end
+				// of the buffer with no separator after it, which is a line that survived. A
+				// rule that stopped at the first occurrence would report this as unframed.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\ntailspin\ntail", {
+					original: "head\nold\ntail",
+					previewed: "head\nnew\ntail",
+				})
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).toContain(
+						'previewUndoRegions: rollback conflict (ambiguous) - the original text "old\\n" (surviving lines frame it twice)',
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
 			it("reports an absent anchor when the survivor is only a substring of a line", async () => {
 				// The reviewer fixture: the tail neighbour the record names is present in the buffer
 				// only as the tail of the user's own line. The placement rules already refuse it - the
