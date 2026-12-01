@@ -15,9 +15,17 @@ ESLint also rejected appending --no-cache to a script with --cache-strategy. The
 (* Cost: one agent, about seven minutes including checks. No delegates. No unexpected runtime defect was found.
 The model checks cache policy. It does not prove ESLint or Turbo behavior. *)
 (* PR #2757 review item 8: this model covers the extension only. Other workspaces keep their existing ESLint cache policy.
-The policy is unchanged. Mode and invariant names now state extension scope. Review counts appear in LocalTestRunner. *)
+The policy is unchanged. Mode and invariant names now state extension scope. Historical totals appear in LocalTestRunner. *)
 (* PR #2757 incremental review finding 10: extension lint runs outside Turbo. Remove the unused Turbo cache state.
-No claim is made about other workspace caches. Current review counts appear in LocalTestRunner. *)
+No claim is made about other workspace caches. Historical totals appear in LocalTestRunner. *)
+(* Local Search review, scope finding 1: gap. PR boundaries are outside this command-policy model. No PR thread exists.
+The lint source is package.json; its sink is the Code QA Lint step. Both changes stay in this PR at the user's request. *)
+(* Review follow-up expectation: no new model failure. Preserve both lint invariants and both sabotage failures.
+Failures to prevent: CI reads a stale cache; staged checks lose their separate content cache. *)
+(* Review follow-up result: 32 states pass both invariants; both sabotage configs fail. Nine workflow tests pass.
+No new model defect was found. Separate branch contents were checked before the user chose to keep one PR. *)
+(* Review follow-up cost: one agent, two model gates per subsystem, focused tests, and one branch ownership check. No delegates.
+The initial sandbox run failed because TLC could not open a local socket. The permitted run passed. *)
 EXTENDS Naturals
 CONSTANTS FreshCI, CacheLocal
 VARIABLES mode, current, previous, entryValid, outcome

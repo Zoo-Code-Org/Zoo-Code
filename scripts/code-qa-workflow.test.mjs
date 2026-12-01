@@ -124,38 +124,6 @@ describe("platform unit-test workflow", () => {
 	})
 })
 
-describe("Knip quality gate", () => {
-	it("runs analyzer challenge tests and both dependency graphs without allowing failure", () => {
-		const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "package.json"), "utf8"))
-		assert.equal(manifest.scripts.knip, "knip --treat-config-hints-as-errors")
-		assert.equal(manifest.scripts["knip:production"], "knip --production --treat-config-hints-as-errors")
-		assert.equal(manifest.scripts["test:knip-policy"], "node --test scripts/knip-policy.test.mjs")
-		for (const [stepName, command] of [
-			["Verify Knip guardrails", "pnpm test:knip-policy"],
-			["Run knip checks", "pnpm knip"],
-			["Run production Knip checks", "pnpm knip:production"],
-		]) {
-			assert.match(workflowStep(stepName), new RegExp(`run: ${command}\\s*$`))
-			assert.doesNotMatch(workflowStep(stepName), /continue-on-error|if:/)
-		}
-		const job = workflow.match(/\n {4}knip:\n(?<body>[\s\S]*?)\n {4}compile:/)?.groups?.body
-		assert.ok(job, "missing knip job")
-		assert.doesNotMatch(job, /continue-on-error|if:/)
-	})
-})
-
-describe("Code QA dependency install", () => {
-	it("installs every job with a frozen lockfile", () => {
-		const setups = workflow.match(/uses: \.\/\.github\/actions\/setup-node-pnpm\n/g) ?? []
-		const frozen =
-			workflow.match(
-				/uses: \.\/\.github\/actions\/setup-node-pnpm\n\s+with:\n\s+install-args: "--frozen-lockfile"\n/g,
-			) ?? []
-		assert.ok(setups.length > 0, "missing setup-node-pnpm steps")
-		assert.equal(frozen.length, setups.length)
-	})
-})
-
 // ExtensionCiChecksCurrent: extension CI runs ESLint directly without its file cache.
 describe("lint cache policy", () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "package.json"), "utf8"))
@@ -188,6 +156,38 @@ describe("lint cache policy", () => {
 		assert.ok(!freshCommand.some((option) => option === "--cache" || option.startsWith("--cache-")))
 		assert.match(workflowStep("Lint"), /run: pnpm lint:ci\s*$/)
 		assert.doesNotMatch(workflowStep("Lint"), /continue-on-error|if:/)
+	})
+})
+
+describe("Knip quality gate", () => {
+	it("runs analyzer challenge tests and both dependency graphs without allowing failure", () => {
+		const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "package.json"), "utf8"))
+		assert.equal(manifest.scripts.knip, "knip --treat-config-hints-as-errors")
+		assert.equal(manifest.scripts["knip:production"], "knip --production --treat-config-hints-as-errors")
+		assert.equal(manifest.scripts["test:knip-policy"], "node --test scripts/knip-policy.test.mjs")
+		for (const [stepName, command] of [
+			["Verify Knip guardrails", "pnpm test:knip-policy"],
+			["Run knip checks", "pnpm knip"],
+			["Run production Knip checks", "pnpm knip:production"],
+		]) {
+			assert.match(workflowStep(stepName), new RegExp(`run: ${command}\\s*$`))
+			assert.doesNotMatch(workflowStep(stepName), /continue-on-error|if:/)
+		}
+		const job = workflow.match(/\n {4}knip:\n(?<body>[\s\S]*?)\n {4}compile:/)?.groups?.body
+		assert.ok(job, "missing knip job")
+		assert.doesNotMatch(job, /continue-on-error|if:/)
+	})
+})
+
+describe("Code QA dependency install", () => {
+	it("installs every job with a frozen lockfile", () => {
+		const setups = workflow.match(/uses: \.\/\.github\/actions\/setup-node-pnpm\n/g) ?? []
+		const frozen =
+			workflow.match(
+				/uses: \.\/\.github\/actions\/setup-node-pnpm\n\s+with:\n\s+install-args: "--frozen-lockfile"\n/g,
+			) ?? []
+		assert.ok(setups.length > 0, "missing setup-node-pnpm steps")
+		assert.equal(frozen.length, setups.length)
 	})
 })
 

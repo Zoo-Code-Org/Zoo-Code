@@ -2,7 +2,7 @@
 (* Sources: scripts/test-local.mjs runTurbo, turboOption, concurrency selection, and turbo.json. Sinks: actual Turbo parsing and the installed Vitest worker.
 Failures: tests start before bundling, worker limits are lost, duplicate default flags reject the test step, or logs misreport it. *)
 (* Current review: 16 summary findings and inline CodeQL thread PRRT_kwDOSK-bwM68n0NV on PR #2757.
-Cumulative ratchet totals: added 6, covered 3, gap 30 across 39 findings. The prior round added 1, covered 1, and recorded 15 gaps. *)
+Cumulative ratchet totals: added 6, covered 3, gap 31 across 40 findings. The prior round added 1, covered 1, and recorded 15 gaps. *)
 (* Finding 1 adds option-count and concurrency-log invariants. Finding 16 is covered by the existing no-CI reader input.
 Other findings concern process launch APIs, parser oracles, test construction, CI wiring, model structure, prose, or PR scope. *)
 (* Expectation: injecting a default when a caller already supplied the option makes actual Turbo reject the test step.
@@ -30,6 +30,14 @@ Results: 36 states pass all eight invariants; all ten sabotage configs fail. TLC
 Failures: CI loses npm_execpath; the worker log ignores overrides; cumulative review totals omit a round. *)
 (* Tests check the pnpm run source, both runner test sinks, and worker log values for every limit case.
 These follow-up corrections refine the existing gaps. Native Windows execution remains a CI check. *)
+(* Local Search review, scope finding 1: gap. PR boundaries are outside this runner model. No PR thread exists.
+Both changes stay in this PR at the user's request. Existing runner functions and test sinks remain unchanged. *)
+(* Review follow-up expectation: no new model failure. Preserve all eight invariants and all ten sabotage failures.
+Failure to prevent: separating commands loses worker limits, bundle order, argument routing, or failure handling. *)
+(* Review follow-up result: 36 states pass eight invariants; ten sabotage configs fail. 59 runner/workflow and 24 extension tests pass.
+No new model defect was found. Separate branch contents were checked before the user chose to keep one PR. *)
+(* Review follow-up cost: one agent, two model gates per subsystem, focused tests, and one branch ownership check. No delegates.
+The initial sandbox run failed because TLC could not open a local socket. The permitted run passed. *)
 EXTENDS Naturals
 CONSTANTS WorkerValues, TaskValues, ReaderCases, RequireBundle, PassWorkers, PassConcurrency, RespectCI, ForwardThroughTurbo, ReportSpawnError, PreserveArgs, AvoidDuplicateFlags, ReportEffectiveConcurrency, RespectBoundary, FlagCases, Args
 VARIABLES bundle, tests, workers, tasks, emittedWorkers, emittedTasks, emittedArgs, spawnError, reported
