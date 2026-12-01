@@ -8018,6 +8018,12 @@ describe("ClineProvider", () => {
 				// deletion owns a pin it wrote itself, not a pin the user moved afterwards.
 				expect(third["viewLocalState"].currentApiConfigName).toBe("chosen-profile")
 				expect(third["viewLocalState"].apiConfiguration).toEqual(chosenSettings)
+				// The deletion re-pointed this view stored pin from the deleted profile onto the
+				// replacement before this cell queued its own selection; the durable rollback must
+				// restore only the pins it still owns, so the choice this view made of its own stays
+				// on disk too - review comment 4746420935 asks for the stored value, not just the
+				// buffer, and the stored value here is the user own choice.
+				expect(durablePin("stable-third-view")).toBe("chosen-profile")
 				// N5: the view whose write failed is left on the profile it was already serving, and its
 				// durable entry is rolled back with every other pin: nothing was replayed onto it.
 				expect(second["viewLocalState"].currentApiConfigName).toBe("old-profile")
