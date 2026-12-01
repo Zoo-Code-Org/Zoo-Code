@@ -565,6 +565,133 @@ describe("API - configuration", () => {
 		expect(postStateToWebview).not.toHaveBeenCalled()
 	})
 
+	it("restores a prior shared apiKey when the mode write fails after it", async () => {
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const setModeConfig = vi.fn().mockRejectedValue(new Error("mode write down"))
+		const sharedBefore = { apiProvider: providerIdentifiers.anthropic, apiKey: "sk-shared-old" }
+		// apiKey is secret-shaped, so getConfiguration() drops it from the snapshot the rollback replays;
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getProviderProfileEntries: vi.fn().mockReturnValue([]),
+			getValues: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.anthropic, apiKey: "sk-shared-new" }),
+			setValues,
+			contextProxy: {
+				getValue: vi.fn((key: string) => (key === "apiKey" ? "sk-shared-old" : undefined)),
+				setValues,
+				getProviderSettings: vi.fn().mockReturnValue(sharedBefore),
+				setProviderSettings,
+			},
+			providerSettingsManager: {
+				saveConfig,
+				deleteConfig,
+				hasConfig,
+				getProfile,
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+				setModeConfig,
+				runExclusiveAcrossInstances: runManagerSectionInline,
+			},
+			setModeConfig,
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
+			postStateToWebview,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await expect(
+			api.setConfiguration({
+				currentApiConfigName: "pinned",
+				apiKey: "sk-shared-new",
+				modeApiConfigs: { act: "mode-x" },
+			}),
+		).rejects.toThrow("mode write down")
+
+		expect(setModeConfig).toHaveBeenCalled()
+		// The compensation replays every key this call wrote. The filtered snapshot holds no
+		// apiKey at all, so a build that replays the snapshot writes the stored apiKey back
+		// as undefined and the prior value is lost even though the caller sees the failure.
+		const replayCalls = setValues.mock.calls
+			.map((call) => call[0] as Record<string, unknown>)
+			.filter((values) => values !== null && Object.prototype.hasOwnProperty.call(values, "apiKey"))
+		const replay = replayCalls.at(-1)
+		expect(replay?.apiKey).toBe("sk-shared-old")
+		expect(replay?.apiKey).not.toBe(undefined)
+	})
+
+	it("restores a prior shared vertexKeyFile when the mode write fails after it", async () => {
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const setModeConfig = vi.fn().mockRejectedValue(new Error("mode write down"))
+		const sharedBefore = { apiProvider: providerIdentifiers.anthropic }
+		// vertexKeyFile is a sensitive provider key: the getter surface drops it, and the
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			getProviderProfileEntries: vi.fn().mockReturnValue([]),
+			getValues: vi.fn().mockReturnValue({
+				apiProvider: providerIdentifiers.anthropic,
+				vertexKeyFile: "C:/secrets/vertex-new.json",
+			}),
+			setValues,
+			contextProxy: {
+				getValue: vi.fn((key: string) => (key === "vertexKeyFile" ? "C:/secrets/vertex-old.json" : undefined)),
+				setValues,
+				getProviderSettings: vi.fn().mockReturnValue(sharedBefore),
+				setProviderSettings,
+			},
+			providerSettingsManager: {
+				saveConfig,
+				deleteConfig,
+				hasConfig,
+				getProfile,
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+				setModeConfig,
+				runExclusiveAcrossInstances: runManagerSectionInline,
+			},
+			setModeConfig,
+			localModeConfigIds: new Map<string, string>(),
+			getLocalModeConfigId(mode: Mode) {
+				return ClineProvider.prototype.getLocalModeConfigId.call(this, mode)
+			},
+			restoreLocalModeConfig(mode: Mode, localId: string | undefined) {
+				ClineProvider.prototype.restoreLocalModeConfig.call(this, mode, localId)
+			},
+			postStateToWebview,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await expect(
+			api.setConfiguration({
+				currentApiConfigName: "pinned",
+				vertexKeyFile: "C:/secrets/vertex-new.json",
+				modeApiConfigs: { act: "mode-x" },
+			}),
+		).rejects.toThrow("mode write down")
+
+		expect(setModeConfig).toHaveBeenCalled()
+		// The compensation replays every key this call wrote. The filtered snapshot holds no
+		// vertexKeyFile at all, so a build that replays the snapshot writes the stored vertexKeyFile back
+		// as undefined and the prior value is lost even though the caller sees the failure.
+		const replayCalls = setValues.mock.calls
+			.map((call) => call[0] as Record<string, unknown>)
+			.filter((values) => values !== null && Object.prototype.hasOwnProperty.call(values, "vertexKeyFile"))
+		const replay = replayCalls.at(-1)
+		expect(replay?.vertexKeyFile).toBe("C:/secrets/vertex-old.json")
+		expect(replay?.vertexKeyFile).not.toBe(undefined)
+	})
+
 	it("replays a written key the snapshot did not hold instead of leaving it pinned", async () => {
 		const written: Array<{ values: RooCodeSettings; options?: { savedProfileName?: string } }> = []
 		const setValues = vi.fn(async (values: RooCodeSettings, options?: { savedProfileName?: string }) => {

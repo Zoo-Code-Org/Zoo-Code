@@ -956,6 +956,31 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			Object.entries(this.getConfiguration()).filter(([key]) => !isNonPortableSettingsKey(key)),
 		)
 		const previousSharedSettings = this.sidebarProvider.contextProxy.getProviderSettings()
+		// The snapshot above is the filtered getter map: it drops every secret-shaped key and every
+		// sensitive provider key, so it cannot hold the prior value of exactly the keys a settings
+		// payload most often carries - apiKey, vertexKeyFile, openAiHeaders. Read each key this
+		// call is about to write through a sensitive-aware reader before the write and keep those
+		// reads: the shared provider-settings reader owns the profile-shaped keys, and the per-key
+		// reader sees the secret cache and the flat sensitive values the getter surface hides.
+		// The replay below takes the snapshot where the snapshot holds the key and this capture
+		// everywhere the snapshot is blind, so a stored value is never written back as undefined
+		// just because the getter map filtered the key out.
+		const priorWrittenValues = new Map<string, RooCodeSettings[keyof RooCodeSettings]>()
+		for (const key of Object.keys(forwardValues)) {
+			if (key in previousSharedSettings) {
+				priorWrittenValues.set(
+					key,
+					previousSharedSettings[
+						key as keyof typeof previousSharedSettings
+					] as RooCodeSettings[keyof RooCodeSettings],
+				)
+				continue
+			}
+			const priorValue = this.sidebarProvider.contextProxy.getValue(key as keyof RooCodeSettings)
+			if (priorValue !== undefined) {
+				priorWrittenValues.set(key, priorValue as RooCodeSettings[keyof RooCodeSettings])
+			}
+		}
 		// getConfiguration() folds this view overlay into the merged copy, so its mode and profile pin
 		// are this view values rather than the shared ones. Snapshot the shared pair here: the rollback
 		// below replays the merged copy through setValues, which writes both keys to shared global
@@ -1258,7 +1283,10 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			// this call own payload carried it.
 			const writtenKeys = Object.keys(forwardValues)
 			const replayValues = Object.fromEntries(
-				writtenKeys.map((key) => [key, snapshotValues[key as keyof RooCodeSettings]]),
+				writtenKeys.map((key) => [
+					key,
+					key in snapshotValues ? snapshotValues[key as keyof RooCodeSettings] : priorWrittenValues.get(key),
+				]),
 			) as RooCodeSettings
 			// Which profile the views return to is read from the snapshot, not from the replay
 			// filter: a payload that never wrote currentApiConfigName leaves the pin out of the
