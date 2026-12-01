@@ -179,6 +179,25 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				if (preReadStats && postReadStats) {
 					const preReadToken = versionTokenOfStat(preReadStats)
 					if (preReadToken === versionTokenOfStat(postReadStats)) {
+						// Two update hunks of one patch read the same path twice, and the registry keeps one
+						// entry per path. A verified read here therefore replaces the token an earlier verified
+						// read left, while the content that earlier read produced is still queued for a publish.
+						// When the two tokens differ the file moved between the reads, so the first publish would
+						// compare against the version the second read found and write bytes built from the older
+						// one: the change that landed in between would vanish while the tool reported success.
+						// Refuse instead - the publish would have trusted this reading, and a refusal costs
+						// nothing a re-read of the patch cannot recover. Only a publishing read is at stake: a
+						// "record" read publishes nothing, since a delete unlinks whatever is on disk.
+						const earlierVerifiedToken = verifiedReadTokens.get(absolutePath)
+						if (
+							intent === "publish" &&
+							earlierVerifiedToken !== undefined &&
+							earlierVerifiedToken !== preReadToken
+						) {
+							throw new ApplyPatchError(
+								`Cannot apply patch to ${filePath}: the file changed between two reads of this path, so the content a hunk built no longer describes the version the publish would have replaced. apply_patch refuses rather than dropping the change that landed in between; re-read the file and re-apply the patch.`,
+							)
+						}
 						// The two stats agreed: this exact version was read and verified, and only a
 						// completeness carried onto this token may authorize a publish of what this
 						// call read. The move branch in handleUpdateFile below consults it (it is

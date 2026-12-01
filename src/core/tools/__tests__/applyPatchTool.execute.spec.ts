@@ -255,6 +255,31 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 -original file content
 +modified file content
 *** End Patch`
+	// One path, two updates, and a write by somebody else between the reads: apply_patch reads the
+	// file per update entry, so the first hunk's content came from a version that is no longer on
+	// disk when its publish runs. The first row below refuses that state. The fixture spells out
+	// which read saw which bytes, so the refusal is about the two versions and not about a chunk
+	// that failed to match: the second hunk targets the content the other writer left.
+	const samePathTwoUpdatesPatch = `*** Begin Patch
+*** Update File: src/thing.ts
+@@
+-original file content
++modified first content
+*** Update File: src/thing.ts
+@@
+-written by another writer
++modified second content
+*** End Patch`
+	// The same divergence reached through a read that publishes nothing: a delete records the content
+	// it removes but publishes by unlinking, so a newer version at its read is no reason to refuse.
+	const updateThenDeletePatch = `*** Begin Patch
+*** Update File: src/thing.ts
+@@
+-original file content
++modified file content
+*** Delete File: src/thing.ts
+*** End Patch`
+
 	// The destination spelled through a link of the same directory, naming its own file: the other
 	// direction of the pair the same-file rows pin below.
 	const moveThroughAliasPatch = `*** Begin Patch
@@ -696,6 +721,149 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// The read was not skipped: the publish was still attempted through the guard.
 		expect(mockSaveDirectly).toHaveBeenCalled()
 		expect(mockHandleError).toHaveBeenCalledWith("apply patch", guardError)
+	})
+	it("refuses two updates of one path when the file changed between the reads", async () => {
+		// Row 4753503024 (Major - Data Integrity & Integration - Heavy lift) is headed "Same-path
+		// hunks can publish stale content." and asks that each save check "the version its own
+		// content came from", or that the call "refuse when reads of the same path observe
+		// different versions". The registry keeps one entry per path, so the second read below
+		// replaces the token the first read verified while the content that read produced is
+		// still queued for publish: the first publish would compare against the version the
+		// second read found and write bytes built from the older one, the change the other
+		// writer landed would vanish, and the tool would report success. This row pins the
+		// refusal alternative the row allows.
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		const reg = mockTask.observationRegistry
+		// Read one answers with the identity every committed row uses, so its pair agrees and
+		// verifies. Both stats of read two answer with a newer version that agrees with itself:
+		// the file really did move, and this read can prove it. The bytes change with the
+		// version, because it is the content a publish would have written that has to stay
+		// honest here.
+		let sourceStats = 0
+		let sourceReads = 0
+		const newerIdentity = {
+			dev: 7n,
+			ino: 4242n,
+			size: 1235n,
+			mtimeNs: 1_700_000_000_222_000_000n,
+			ctimeNs: 1_700_000_000_333_000_000n,
+		}
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === targetKey && ++sourceStats > 2) {
+				return Promise.resolve(newerIdentity)
+			}
+			return sharedIdentity(target)
+		})
+		mockedFsPromises.default.readFile.mockImplementation(() => {
+			sourceReads += 1
+			return Promise.resolve(
+				Buffer.from(sourceReads === 1 ? "original file content\n" : "written by another writer\n"),
+			)
+		})
+
+		try {
+			await tool.execute({ patch: samePathTwoUpdatesPatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "two-updates-one-path-changed-between-reads",
+			})
+
+			// Both reads ran, each bracketed by its own pair of probes: the refusal is about the two
+			// versions those reads named, not about a read that never happened.
+			expect(sourceReads).toBe(2)
+			expect(sourceStats).toBe(4)
+			// Nothing was published and no approval was asked: the refusal lands while the patch is
+			// still being processed, before either hunk is offered to the user.
+			expect(mockSaveDirectly).not.toHaveBeenCalled()
+			expect(mockSaveChanges).not.toHaveBeenCalled()
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain(
+				"Cannot apply patch to src/thing.ts: the file changed between two reads of this path",
+			)
+			expect(reported).toContain("re-read the file and re-apply the patch")
+			expect(reported).not.toContain("Saved file")
+			// The refusal is a tool error the model is told about, not an exception handed to
+			// handleError, and it is counted as a mistake exactly once.
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.recordToolError).toHaveBeenCalledWith("apply_patch")
+			expect(mockTask.consecutiveMistakeCount).toBe(1)
+			// The observation this call recorded is withdrawn with the refusal, so it cannot
+			// authorize a later write of content nobody has in hand.
+			expect(reg.get(targetKey)).toBeUndefined()
+		} finally {
+			// Hand the doubles back whatever the assertions decide: beforeEach clears calls but
+			// keeps implementations, so an implementation left running answers every later row as
+			// well, and a mutant reading then reports rows it did not touch.
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+			mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+		}
+	})
+
+	it("lets a delete publish when the file moved between the update read and its own read", async () => {
+		// The scope of the refusal above, pinned from the other side: a "record" read publishes
+		// nothing - a delete removes whatever is on disk and records the content it removed only
+		// for the diff - so a newer version at its read is no reason to refuse. The update
+		// publishes on the version its own read verified, the delete then unlinks the file, and
+		// refusing either one would deny the model an operation the change between the reads
+		// does not endanger.
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		let sourceStats = 0
+		let sourceReads = 0
+		const newerIdentity = {
+			dev: 7n,
+			ino: 4242n,
+			size: 1235n,
+			mtimeNs: 1_700_000_000_222_000_000n,
+			ctimeNs: 1_700_000_000_333_000_000n,
+		}
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === targetKey && ++sourceStats > 2) {
+				return Promise.resolve(newerIdentity)
+			}
+			return sharedIdentity(target)
+		})
+		mockedFsPromises.default.readFile.mockImplementation(() => {
+			sourceReads += 1
+			return Promise.resolve(
+				Buffer.from(sourceReads === 1 ? "original file content\n" : "written by another writer\n"),
+			)
+		})
+
+		try {
+			await tool.execute({ patch: updateThenDeletePatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "delete-after-update-with-a-write-in-between",
+			})
+
+			// The delete read is the record-intent one and it saw the newer version: two reads, each
+			// bracketed by its own pair.
+			expect(sourceReads).toBe(2)
+			expect(sourceStats).toBe(4)
+			// The update published on the version its own read verified, with edit-kind semantics,
+			// and the delete then unlinked the file the other writer left.
+			expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+			expect(mockSaveDirectly.mock.calls[0]?.[5]).toBe("edit")
+			expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(targetKey)
+			// Both operations were offered to the user: nothing was refused on the way.
+			expect(mockAskApproval).toHaveBeenCalledTimes(2)
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain("Successfully deleted src/thing.ts")
+			expect(reported).not.toContain("the file changed between two reads")
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.consecutiveMistakeCount).toBe(0)
+		} finally {
+			// Hand the doubles back whatever the assertions decide: beforeEach clears calls but
+			// keeps implementations, so an implementation left running answers every later row as
+			// well, and a mutant reading then reports rows it did not touch.
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+			mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+		}
 	})
 	it("add: publishes the new file through the guarded saveDirectly with create kind", async () => {
 		mockedFileExistsAtPath.mockResolvedValueOnce(false)
