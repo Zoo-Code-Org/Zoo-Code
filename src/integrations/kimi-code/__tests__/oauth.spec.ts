@@ -1404,4 +1404,93 @@ describe("KimiCodeOAuthManager", () => {
 		expect(deleted).toHaveLength(1)
 		expect(manager.getState().status).toBe("authenticated")
 	})
+
+	it("does not delete a newer value written before a stale save reaches its rollback read", async () => {
+		// The rollback is read, compare, delete on a SecretStorage with no compare-and-delete: a value
+		// that replaced this save's own write while the store was parked must not be removed by it.
+		const key = "kimi-code-oauth-credentials"
+		const initial = JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 })
+		const { context, values } = createContext()
+		values.set(key, initial)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		let written = ""
+		let releaseStore: () => void = () => {}
+		const storeGate = new Promise<void>((resolve) => {
+			releaseStore = resolve
+		})
+		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
+			written = value
+			// The write lands, then the manager's post-store ownership check parks here.
+			values.set(storedKey, value)
+			await storeGate
+		})
+		let reads = 0
+		vi.mocked(context.secrets.get).mockImplementation(async () => {
+			reads++
+			return reads === 1 ? initial : "newer-credentials"
+		})
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }),
+				{ status: 200 },
+			),
+		)
+
+		const staleSave = manager.getAccessToken()
+		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
+		// A newer write supersedes this save while its store is parked.
+		manager["credentialsGeneration"]++
+		values.set(key, "newer-credentials")
+		releaseStore()
+		await expect(staleSave).resolves.toBeNull()
+
+		expect(written).toContain("rotated-refresh")
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+		expect(values.get(key)).toBe("newer-credentials")
+	})
+
+	it("does not delete when the stored value changes between the two rollback reads", async () => {
+		// The re-read exists because the read above it can already be stale by the time the delete is
+		// issued: a value that lands in that window must survive as well.
+		const key = "kimi-code-oauth-credentials"
+		const initial = JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 })
+		const { context, values } = createContext()
+		values.set(key, initial)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		let written = ""
+		let releaseStore: () => void = () => {}
+		const storeGate = new Promise<void>((resolve) => {
+			releaseStore = resolve
+		})
+		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
+			written = value
+			// The write lands, then the manager's post-store ownership check parks here.
+			values.set(storedKey, value)
+			await storeGate
+		})
+		let reads = 0
+		vi.mocked(context.secrets.get).mockImplementation(async () => {
+			reads++
+			// 1: loadCredentials, 2: the rollback's first read (this save's own value), 3: the re-read.
+			if (reads === 1) return initial
+			return reads === 2 ? written : "newer-credentials"
+		})
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }),
+				{ status: 200 },
+			),
+		)
+
+		const staleSave = manager.getAccessToken()
+		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
+		manager["credentialsGeneration"]++
+		releaseStore()
+		await expect(staleSave).resolves.toBeNull()
+
+		expect(reads).toBe(3)
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+	})
 })

@@ -254,6 +254,19 @@ const delay = (milliseconds: number, signal: AbortSignal) =>
 		signal.addEventListener("abort", onAbort, { once: true })
 	})
 
+/**
+ * Abort a shared refresh POST after the current task instead of inside the abort handler.
+ *
+ * A token response that already arrived is the only copy of a rotated refresh token, and its save
+ * starts in the microtask the POST's own resolution queued. Aborting synchronously here would let a
+ * caller start a replacement POST from the same tick - reusing the old refresh token - and reach its
+ * ownership check only after that first save committed, discarding the pair it obtained. Queuing the
+ * abort keeps the caller's cancellation immediate while a settled POST still commits first.
+ */
+function scheduleSharedAbort(controller: AbortController | null, reason?: unknown): void {
+	queueMicrotask(() => controller?.abort(reason))
+}
+
 export class KimiCodeOAuthManager {
 	private context: ExtensionContext | null = null
 	private credentials: KimiCodeCredentials | null = null
@@ -270,6 +283,11 @@ export class KimiCodeOAuthManager {
 	// refresh token is issued once, so rolling back the only copy strands the next launch at the
 	// sign-in screen. A replacement refresh waits for this phase to end instead of racing the store.
 	private refreshCommitting: AbortController | null = null
+	// Known limit: a cancellation that lands while the token response body is still being read ends
+	// that read, so no pair is received and the pre-refresh pair stays stored. The server may already
+	// have rotated the token, which leaves the stored refresh token unverifiable until the next
+	// refresh attempt. SecretStorage has no compare-and-delete, so there is no safe way to reconcile
+	// that unknown outcome from here; the pair is persisted only when it actually arrived.
 	// Sign-out fence: while credentials are being cleared no new refresh may start, so the drain
 	// in clearCredentials() terminates and a caller cannot re-install what its delete removes. The
 	// fence is a count rather than a flag because two sign-outs can overlap - the first one's
@@ -471,7 +489,7 @@ export class KimiCodeOAuthManager {
 		}
 		if (signal.aborted) {
 			waiters.delete(waiter)
-			if (waiters.size === 0) controller?.abort(signal.reason)
+			if (waiters.size === 0) scheduleSharedAbort(controller, signal.reason)
 			return Promise.reject(createOAuthAbortError())
 		}
 		return new Promise<string | null>((resolve, reject) => {
@@ -486,7 +504,7 @@ export class KimiCodeOAuthManager {
 				cleanup()
 				reject(createOAuthAbortError())
 				// Abort the shared POST only when nobody else is waiting for its result.
-				if (waiters.size === 0) controller?.abort(signal.reason)
+				if (waiters.size === 0) scheduleSharedAbort(controller, signal.reason)
 			}
 			signal.addEventListener("abort", onAbort, { once: true })
 			void promise.then(
