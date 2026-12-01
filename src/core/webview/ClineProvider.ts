@@ -1021,7 +1021,7 @@ export class ClineProvider
 			// awaits a sibling re-pin clears the claim and the rollback leaves that newer choice alone.
 			if ("currentApiConfigName" in values) {
 				this.durableViewPinWriteOwner = options.pinWriteOwner
-				ClineProvider.rememberDurableViewPinWriteOwner(viewStateId, options.pinWriteOwner)
+				this._rememberDurableViewPinWriteOwner(viewStateId, options.pinWriteOwner)
 			}
 		})
 
@@ -1066,10 +1066,12 @@ export class ClineProvider
 	 * write queue like every other viewStates mutation.
 	 */
 	/**
+	/**
 	 * Hands every durable pin a whole-map write just re-pointed to the writer that committed it, so a
-	 * rollback in flight can tell its own write from a newer one. Only a live view holds the record:
-	 * an entry whose view is closed has no buffer that could disagree with its own storage, and both
-	 * rollback legs compare the record only against views they also have to replay.
+	 * rollback in flight can tell its own write from a newer one. A live view also carries the record
+	 * in its own field; the record keyed by the persisted view id is written for every view the write
+	 * touched, closed ones included, because it is that record - not the field - the durable merge
+	 * leg reads when the view it re-pointed is no longer alive.
 	 */
 	private _recordDurableViewPinWriteOwners(viewStateIds: readonly string[], owner: symbol | undefined): void {
 		if (viewStateIds.length === 0) {
@@ -1081,21 +1083,39 @@ export class ClineProvider
 			if (holder) {
 				holder.durableViewPinWriteOwner = owner
 			}
+			// An entry this write re-pointed while its view was closed has no field to hold the
+			// claim, so the only writer left recorded on it is the claim its own last write left
+			// behind. The rollback then reads a pin this deletion moved as somebody else own and
+			// never rolls it back.
+			this._rememberDurableViewPinWriteOwner(viewStateId, owner)
 		}
 	}
 
 	/**
 	 * Records a pin-write claim under the persisted view id it applies to, so the record of who
-	 * wrote a view pin survives the view. Undefined is a recorded value, not the absence of one: an
-	 * ordinary selection clears the claim, and the record has to say so. Entries are dropped oldest
-	 * first past the same bound the durable viewStates map is kept to (MAX_PERSISTED_VIEW_STATES).
-	 * Eviction is a real fallback, not a free bound: a view whose record was dropped falls back to
-	 * the profile-name rule at the merge leg, which is the rule that loses a selection a closed view
-	 * had completed - past 50 distinct claimed view ids the defect this ledger removes reappears for
-	 * the evicted views.
+	 * wrote a view pin survives the view. Undefined is a recorded value, not the absence of one:
+	 * an ordinary selection clears the claim, and the record has to say so. Past the same bound
+	 * the durable viewStates map is kept to (MAX_PERSISTED_VIEW_STATES) the claims whose durable
+	 * entry is gone go first: a claim that describes no stored pin describes nothing a reload can
+	 * read, while a claim whose entry is still stored still describes the view a reload will
+	 * open. Only when every claim still has a stored entry does the bound fall on the oldest
+	 * claim, and that claim then falls back to the profile-name rule at the merge leg.
 	 */
-	private static rememberDurableViewPinWriteOwner(viewStateId: string, owner: symbol | undefined): void {
+	private _rememberDurableViewPinWriteOwner(viewStateId: string, owner: symbol | undefined): void {
 		ClineProvider.durableViewPinWriteOwnersByViewId.set(viewStateId, owner)
+		if (ClineProvider.durableViewPinWriteOwnersByViewId.size <= ClineProvider.MAX_PERSISTED_VIEW_STATES) {
+			return
+		}
+		const storedViewIds = new Set(Object.keys(this.getPersistedViewStates({ fresh: true })))
+		for (const trackedViewId of ClineProvider.durableViewPinWriteOwnersByViewId.keys()) {
+			if (storedViewIds.has(trackedViewId)) {
+				continue
+			}
+			ClineProvider.durableViewPinWriteOwnersByViewId.delete(trackedViewId)
+			if (ClineProvider.durableViewPinWriteOwnersByViewId.size <= ClineProvider.MAX_PERSISTED_VIEW_STATES) {
+				return
+			}
+		}
 		for (const trackedViewId of ClineProvider.durableViewPinWriteOwnersByViewId.keys()) {
 			if (ClineProvider.durableViewPinWriteOwnersByViewId.size <= ClineProvider.MAX_PERSISTED_VIEW_STATES) {
 				break
@@ -4384,23 +4404,27 @@ export class ClineProvider
 		const unreconciled: string[] = []
 		for (const change of liveChanges) {
 			const { instance } = change
-			if (instance.pinnedProfileName !== change.appliedPin) {
-				continue
-			}
+			// Whether this deletion own durable restore brought the view back is the question that
+			// decides what to report, so it is asked first: a view whose stored pin still holds the
+			// replacement is an incomplete recovery whatever its buffer does, because moving the
+			// buffer alone would break the agreement the rollback exists to restore. Asking the
+			// live-pin question first skipped exactly the views whose two layers disagree, and the
+			// report stayed silent about them.
 			if (!rolledBackViewIds.has(instance.viewStateId)) {
-				// Storage still holds the replacement this re-pin committed, so this view's
-				// buffer is the layer that would have to move; moving it alone would break
-				// the agreement the rollback exists to restore. Report it, do not repair it.
 				unreconciled.push(instance.viewStateId)
 				continue
 			}
-			// Both checks above ask what the view pins now and whether its stored pin came
-			// back. Neither can see a view that saved a selection of its own after that
-			// restore: such a view pins the very name this deletion had applied, and its id
-			// is recorded because the durable leg did roll it back. Its own write took the
-			// durable claim with it, and its buffer already agrees with the profile its entry
-			// now holds, so replaying the previous pin here would put the buffer under a name
-			// its own storage no longer carries.
+			if (instance.pinnedProfileName !== change.appliedPin) {
+				// Somebody moved this view off the applied name after the re-pin; the replay below is
+				// written for a view still sitting on that name.
+				continue
+			}
+			// What is left asks who wrote the pin the durable leg brought back. Neither check can
+			// see a view that saved a selection of its own after that restore: such a view pins the
+			// very name this deletion had applied, and its id is recorded because the durable leg
+			// did roll it back. Its own write took the durable claim with it, and its buffer already
+			// agrees with the profile its entry now holds, so replaying the previous pin here would
+			// put the buffer under a name its own storage no longer carries.
 			if (instance.durableViewPinWriteOwner !== pinWriteOwner) {
 				continue
 			}

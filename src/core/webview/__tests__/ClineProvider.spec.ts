@@ -8601,19 +8601,18 @@ describe("ClineProvider", () => {
 				// leg skips.
 				expect(second["viewLocalState"].currentApiConfigName).toBe("old-profile")
 				expect(durablePin("second-sibling-view")).toBe("keeper-profile")
-				// N4: the incomplete-recovery report names the sibling whose two layers already agree and says
-				// nothing about the sibling whose two layers disagree: the replay returns for any view that no
-				// longer pins the replacement, before the check that decides what to report. The comment above that
-				// call says a view left on the replacement because its durable restore did not land is reported as
-				// an incomplete recovery instead, so this silence is a gap in this lane own production (the
-				// 0504d2f710 and 7abab15a3a cells), pinned here as it stands and repaired by the follow-up cell
-				// rather than written away here.
+				// N4: the incomplete-recovery report names both siblings now. The first because its own re-pin
+				// came back and its live pin no longer carries the applied name; the second because its stored
+				// pin never came back at all. The check that decides what to report runs before the check that
+				// asks what the view pins now, so a view left on the replacement is reported whichever way its
+				// buffer moved - which is what the comment above that call promises and what this cell used to
+				// pin as silence (review comments 4748688446 and the production cell that follows it).
 				const incompleteReport = rollbackLogLines
 					.filter((line) => line.includes("incomplete view-pin rollback"))
 					.join(" ; ")
 				expect(rollbackLogLines.filter((line) => line.includes("incomplete view-pin rollback")).length).toBe(1)
 				expect(incompleteReport).toContain("stable-sibling-view")
-				expect(incompleteReport).not.toContain("second-sibling-view")
+				expect(incompleteReport).toContain("second-sibling-view")
 				// N5: the rollback reports the leg that failed and names the write that rejected it.
 				expect(
 					rollbackLogLines.some((line) =>
@@ -9755,14 +9754,18 @@ describe("ClineProvider", () => {
 
 				// The semantic core, read where it lives: stable-editor-view carries a recorded claim that the
 				// user own selection then cleared - a record whose value is none - while stable-legacy-view
-				// carries no record of any write at all. The compensation follows the record in the first case
-				// and the profile name in the second. These reads sit after the behavioral asserts above on
-				// purpose: a build without the record fails first on the durable outcome it is meant to explain,
-				// not on a missing property.
+				// carries the claim this deletion own re-point wrote into it (review comment 4749512310): a
+				// whole-map re-point records the writer on every entry it rewrote, the closed view own
+				// included, so the merge leg no longer has to fall back on the profile name for it. The
+				// compensation follows the cleared record in the first case and this deletion own record in
+				// the second. These reads sit after the behavioral asserts above on purpose: a build that
+				// records nobody, or records a writer that never wrote, fails first on the durable outcome
+				// they are meant to explain.
 				const pinClaims = ClineProvider["durableViewPinWriteOwnersByViewId"]
 				expect(pinClaims.has("stable-editor-view")).toBe(true)
 				expect(pinClaims.get("stable-editor-view")).toBeUndefined()
-				expect(pinClaims.has("stable-legacy-view")).toBe(false)
+				expect(pinClaims.has("stable-legacy-view")).toBe(true)
+				expect(pinClaims.get("stable-legacy-view")).toBeDefined()
 			} finally {
 				releaseHeldRePin?.()
 				try {
@@ -9777,6 +9780,296 @@ describe("ClineProvider", () => {
 					for (const instance of built.reverse()) {
 						await instance.dispose()
 					}
+				}
+			}
+		})
+
+		it("rolls back a closed view pin this deletion re-pointed instead of leaving it on the replacement", async () => {
+			// Review comment 4749512310: a whole-map re-point hands the pin claim to the writer that
+			// committed it, but only for a view that is still alive - the record is copied onto the live
+			// instance, and the record keyed by the persisted view id is left to whatever that view own
+			// last write said. A view that closed inside the deletion window therefore keeps the claim its
+			// own selection left, which for an ordinary selection is the cleared value, and the durable
+			// merge leg reads that as "somebody else wrote this pin" and skips the entry. The user own
+			// consequence: after a failed deletion a closed view stays pinned to the replacement in the
+			// layer a reload reads, although this deletion was the last writer on that entry and the
+			// rollback is undoing its own change. This cell closes a view that pinned the deleted profile,
+			// lets the deletion re-point it, fails a sibling re-pin so the deletion compensates, and reads
+			// the closed entry back out of storage. Profiles, ids and error text are unique to this cell
+			// because the doubles in this suite keep state between cells.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			let deletion: Promise<void> | undefined
+			let deletionObserved: Promise<void> | undefined
+			let triggerRejected = 0
+			let releaseHeldWrite: (() => void) | undefined
+			const goneView = "closedfix-gone-view"
+			const heldView = "closedfix-held-view"
+			const heldWriteGate = new Promise<void>((resolveGate) => {
+				releaseHeldWrite = () => {
+					releaseHeldWrite = undefined
+					resolveGate()
+				}
+			})
+			const pinOf = (viewStateId: string): string | undefined =>
+				(
+					mockContext.globalState.get("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+				)[viewStateId]?.currentApiConfigName
+			const claims = ClineProvider["durableViewPinWriteOwnersByViewId"]
+			const oldProfile: ProviderSettingsEntry = {
+				name: "closedfix-old-profile",
+				id: "closedfix-old-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "closedfix-keeper-profile",
+				id: "closedfix-keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const keeperSettings = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "closedfix-keeper-key",
+				id: "closedfix-keeper-id",
+			}
+			try {
+				vi.useFakeTimers()
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const held = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const gone = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(provider, held, gone)
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", keeperProfile.name)
+				await provider.contextProxy.setProviderSettings(keeperSettings)
+				await provider.setViewStateId("closedfix-sidebar-view")
+				await provider.saveViewState("currentApiConfigName", keeperProfile.name)
+				await provider.saveViewState("apiConfiguration", keeperSettings)
+				await held.setViewStateId(heldView)
+				await held.saveViewState("currentApiConfigName", oldProfile.name)
+				await gone.setViewStateId(goneView)
+				await gone.saveViewState("currentApiConfigName", oldProfile.name)
+				// The view this cell is about closes for good before the deletion starts: its entry stays in
+				// storage, the instance leaves the registry the rollback reads, and the claim left on that
+				// entry is the one its own selection recorded.
+				await gone.dispose()
+				built.splice(built.indexOf(gone), 1)
+				expect(ClineProvider.getAllInstances().includes(gone)).toBe(false)
+				expect(pinOf(goneView)).toBe("closedfix-old-profile")
+				const claimBeforeDeletion = claims.get(goneView)
+				const proxy = held.contextProxy
+				const issueToStorage = proxy.setValue.bind(proxy)
+				const writeIssuer = new WeakMap<object, string>()
+				// Double assertion: setValue is generic over the state key and the wrapper only ever forwards
+				// one key/value pair through it, so the wrapper is re-typed to that pair shape.
+				const setValueSpy = vi.spyOn(proxy, "setValue").mockImplementation(((key: string, value: unknown) => {
+					if (key === "viewStates" && value && typeof value === "object") {
+						writeIssuer.set(value as object, "held-sibling")
+					}
+					return issueToStorage(key as never, value as never)
+				}) as typeof proxy.setValue)
+				cleanups.push(() => setValueSpy.mockRestore())
+				const storageSeam = mockContext.globalState as unknown as {
+					update: (key: string, value: unknown) => unknown
+				}
+				const durableUpdate = storageSeam.update
+				cleanups.push(() => {
+					storageSeam.update = durableUpdate
+				})
+				storageSeam.update = (key: string, value: unknown) => {
+					if (key !== "viewStates") {
+						return durableUpdate(key, value)
+					}
+					const states = value as Record<string, { currentApiConfigName?: string } | undefined>
+					const heldPin = states[heldView]?.currentApiConfigName
+					if (
+						heldPin === keeperProfile.name &&
+						writeIssuer.get(value as object) === "held-sibling" &&
+						triggerRejected === 0
+					) {
+						// The held sibling own re-pin write, parked and then rejected: that rejection is what opens
+						// the compensation whose rollback this cell reads.
+						triggerRejected++
+						return heldWriteGate.then(() => Promise.reject(new Error("closedfix held re-pin write down")))
+					}
+					return durableUpdate(key, value)
+				}
+				for (const instance of [provider, held]) {
+					const postSpy = vi.spyOn(instance, "postStateToWebview").mockResolvedValue(undefined)
+					cleanups.push(() => postSpy.mockRestore())
+				}
+				const manager = provider.providerSettingsManager
+				vi.spyOn(manager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(manager, "listConfig").mockResolvedValue([keeperProfile])
+				vi.spyOn(manager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(manager, "saveConfig").mockResolvedValue("closedfix-restored")
+				vi.spyOn(manager, "activateProfile").mockResolvedValue({
+					name: keeperProfile.name,
+					id: keeperProfile.id,
+					apiProvider: providerIdentifiers.anthropic,
+				})
+				vi.spyOn(manager, "getSelectionAndModeConfigs").mockResolvedValue({
+					currentApiConfigName: keeperProfile.name,
+					modeApiConfigs: {},
+				})
+				vi.spyOn(manager, "getProfile").mockImplementation(async (params) =>
+					"name" in params && params.name === oldProfile.name
+						? { name: oldProfile.name, apiProvider: providerIdentifiers.openrouter, id: oldProfile.id }
+						: {
+								name: keeperProfile.name,
+								apiProvider: providerIdentifiers.anthropic,
+								id: keeperProfile.id,
+							},
+				)
+				deletion = provider.deleteProviderProfile(oldProfile)
+				deletionObserved = deletion.catch(() => {})
+				for (let pumped = 0; pumped < 200 && triggerRejected === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				// P1: the re-point has landed for both views and the held sibling own write is still in flight,
+				// so the writer this deletion used is readable on a view that is live. The closed entry was
+				// re-pointed by that very same write.
+				expect(triggerRejected).toBe(1)
+				expect(pinOf(heldView)).toBe("closedfix-keeper-profile")
+				expect(pinOf(goneView)).toBe("closedfix-keeper-profile")
+				const deletionToken = held["durableViewPinWriteOwner"]
+				expect(deletionToken).toBeDefined()
+				expect(claimBeforeDeletion).not.toBe(deletionToken)
+				releaseHeldWrite?.()
+				for (let pumped = 0; pumped < 200; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				await deletionObserved
+				await vi.advanceTimersByTimeAsync(0)
+				await ClineProvider["persistedViewStateWriteQueue"]
+				// N1: the rollback put the deleted profile back for the live sibling that never selected anything
+				// of its own, so the repair is not a rollback that restores nobody.
+				expect(pinOf(heldView)).toBe("closedfix-old-profile")
+				// N2: the closed view own entry comes back too. Today it stays on the replacement: the re-point
+				// recorded this deletion on no record that survives the view, so the merge leg reads the cleared
+				// claim its own selection left and calls a pin this deletion moved somebody else own.
+				expect(pinOf(goneView)).toBe("closedfix-old-profile")
+				// N3: read where the review puts it - the record on that entry now names this deletion, where
+				// before the deletion it named nobody. The value is asserted, not just the presence of a record.
+				expect(claims.get(goneView)).toBe(deletionToken)
+				// N4: the deletion rejects with the failure that opened the compensation.
+				await expect(deletion).rejects.toThrow("closedfix held re-pin write down")
+			} finally {
+				releaseHeldWrite?.()
+				try {
+					await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+					await deletionObserved
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					vi.useRealTimers()
+					await ClineProvider["persistedViewStateWriteQueue"]
+					for (const instance of built.reverse()) {
+						await instance.dispose()
+					}
+				}
+			}
+		})
+
+		it("keeps the pin claim whose durable entry is still stored when the claim bound is crossed", async () => {
+			// Review comment 4749512304: the pin claims keyed by the persisted view id are dropped oldest
+			// inserted first once the record passes the bound the durable map is kept to, so the claim that
+			// goes can be one that still describes a pin in storage while the claims that stay describe
+			// entries no reload will ever read. A closed view has no other record, so losing that claim puts
+			// it back under the profile-name rule the record exists to replace. This cell fills the record to
+			// the bound with real durable pin writes, leaves exactly one of those entries in storage - the
+			// one the oldest claim describes - and crosses the bound with one more write. The durable map is
+			// set directly here, so nothing this cell asserts depends on how the viewStates pruning rule
+			// keeps entries: the stored content is written out in full below. The claims are ordinary
+			// selections, whose recorded value is the cleared one, so what this cell pins is which record
+			// survives the bound. Profile and view ids are unique to this cell.
+			const maxClaims = ClineProvider["MAX_PERSISTED_VIEW_STATES"]
+			const ledger = ClineProvider["durableViewPinWriteOwnersByViewId"]
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			// The record is module-level and this file shares it between cells: snapshot it and put it back
+			// exactly, so filling it past the bound here cannot decide what a later cell reads.
+			const ledgerBefore = new Map(ledger)
+			cleanups.push(() => {
+				ledger.clear()
+				for (const [viewId, owner] of ledgerBefore) {
+					ledger.set(viewId, owner)
+				}
+			})
+			try {
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(provider)
+				await provider.contextProxy.setValue("listApiConfigMeta", [
+					{ name: "claim-keeper-profile", id: "claim-keeper-id", apiProvider: providerIdentifiers.anthropic },
+				])
+				await provider.setViewStateId("claim-home-view")
+				const claimIds = Array.from({ length: maxClaims }, (_unused, index) => `claim-view-${index}`)
+				const guardedView = claimIds[0]
+				// Each claim is a real durable pin write by a real view: the view moves to the id, saves the
+				// profile, and the write records the claim under that id, oldest claim first.
+				for (const viewId of claimIds) {
+					await provider.setViewStateId(viewId)
+					await provider.saveViewState("currentApiConfigName", "claim-keeper-profile")
+				}
+				expect(ledger.size).toBe(maxClaims)
+				// Exactly one stored entry is left, and it is the one the oldest claim describes.
+				await provider.contextProxy.setValue("viewStates", {
+					[guardedView]: {
+						currentApiConfigName: "claim-keeper-profile",
+						updatedAt: 1700000000000,
+					},
+				})
+				// Crossing the bound with one more claim: under an oldest-first rule the record that goes is the
+				// guarded one - the only claim still describing a pin a reload will read - while every claim
+				// that describes a removed entry stays.
+				await provider.setViewStateId("claim-newest-view")
+				await provider.saveViewState("currentApiConfigName", "claim-keeper-profile")
+				// N1: the claim whose durable entry is still in the stored map survives the bound.
+				expect(ledger.has(guardedView)).toBe(true)
+				// N2: the bound is still honored, and what left the record is a claim whose entry is gone.
+				expect(ledger.size).toBeLessThanOrEqual(maxClaims)
+				expect(ledger.has("claim-newest-view")).toBe(true)
+				const staleClaimsLeft = [...ledger.keys()].filter(
+					(viewId) => viewId.startsWith("claim-view-") && viewId !== guardedView,
+				).length
+				expect(staleClaimsLeft).toBe(maxClaims - 2)
+			} finally {
+				for (const cleanup of cleanups.reverse()) {
+					cleanup()
+				}
+				await ClineProvider["persistedViewStateWriteQueue"]
+				for (const instance of built.reverse()) {
+					await instance.dispose()
 				}
 			}
 		})
@@ -10142,9 +10435,12 @@ describe("ClineProvider", () => {
 						(line) => line.includes("incomplete view-pin rollback") && line.includes("stable-first-view"),
 					),
 				).toBe(true)
-				// N3: the view whose own write failed is not in that report: its buffer never took the
-				// replacement, so nothing of its own is left stranded on it.
-				expect(rollbackLogs.some((line) => line.includes("stable-second-view"))).toBe(false)
+				// N3: the view whose own write failed is in that report too. Its buffer never took the
+				// replacement, so nothing of its own is left stranded on it - but its stored pin still holds
+				// the replacement, and the check that decides what to report now runs before the check that
+				// asks what the view pins, so a view the durable leg could not bring back is named whichever
+				// way its buffer moved.
+				expect(rollbackLogs.some((line) => line.includes("stable-second-view"))).toBe(true)
 				expect(second["viewLocalState"].currentApiConfigName).toBe("old-profile")
 				expect(second["viewLocalState"].apiConfiguration).toEqual(deletedSettings)
 				// N4: the storage leg reports its own failure and keeps the original deletion failure for the
