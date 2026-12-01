@@ -281,7 +281,6 @@ export class KimiCodeOAuthManager {
 	// rotated pair, so the shared abort stops here - a waiter that detaches now only drops its own
 	// wait, and the read finishes under the request deadline before the save runs.
 	private refreshAnswered = false
-	private canAbortRefresh = () => !this.refreshAnswered
 	private credentialWrites: Promise<unknown> = Promise.resolve()
 	// Sign-out fence: while credentials are being cleared no new refresh may start, so the drain
 	// in clearCredentials() terminates and a caller cannot re-install what its delete removes. The
@@ -320,8 +319,9 @@ export class KimiCodeOAuthManager {
 	 * check, the store and any rollback therefore run inside the chain, one write at a time.
 	 */
 	private saveCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean = () => true): Promise<boolean> {
-		const write = () => this.writeCredentials(credentials, isCurrent)
-		const queued = this.credentialWrites.then(write, write)
+		const queued = this.credentialWrites
+			.catch(() => false)
+			.then(() => this.writeCredentials(credentials, isCurrent))
 		this.credentialWrites = queued.catch(() => false)
 		return queued
 	}
@@ -499,7 +499,7 @@ export class KimiCodeOAuthManager {
 		}
 		if (signal.aborted) {
 			waiters.delete(waiter)
-			if (waiters.size === 0) scheduleSharedAbort(controller, waiters, this.canAbortRefresh, signal.reason)
+			if (waiters.size === 0) scheduleSharedAbort(controller, waiters, () => !this.refreshAnswered, signal.reason)
 			return Promise.reject(createOAuthAbortError())
 		}
 		return new Promise<string | null>((resolve, reject) => {
@@ -514,7 +514,8 @@ export class KimiCodeOAuthManager {
 				cleanup()
 				reject(createOAuthAbortError())
 				// Abort the shared POST only when nobody else is waiting for its result.
-				if (waiters.size === 0) scheduleSharedAbort(controller, waiters, this.canAbortRefresh, signal.reason)
+				if (waiters.size === 0)
+					scheduleSharedAbort(controller, waiters, () => !this.refreshAnswered, signal.reason)
 			}
 			signal.addEventListener("abort", onAbort, { once: true })
 			void promise.then(
