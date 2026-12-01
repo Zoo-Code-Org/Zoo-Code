@@ -316,8 +316,8 @@ describe("SubagentManager", () => {
 		let releaseWrite!: () => void
 		parentTask.updateSubagentGroupMessage.mockImplementationOnce(
 			() =>
-				new Promise<void>((resolve) => {
-					releaseWrite = resolve
+				new Promise<undefined>((resolve) => {
+					releaseWrite = () => resolve(undefined)
 				}),
 		)
 
