@@ -10363,6 +10363,154 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("restores a rolled back pin from the id-keyed claim over the open view own token", async () => {
+			// Review comment 4753606247: the durable merge leg asked the open view own field who wrote a pin,
+			// but that field is the record for replaying a pin into an open view, not the record for deciding
+			// what storage should hold. Two deletions on one stored pin: the second rollback restores the pin the
+			// second deletion moved and puts the first deletion claim back on the id-keyed record, while the open
+			// view own field keeps the second deletion token. The first rollback then skipped a pin its own record
+			// called its own, so the editor - whose live buffer never moved, because both activations failed
+			// before any live re-pin step - stayed pinned to the middle replacement in the layer a reload reads:
+			// what was on screen still served the original profile while reopening selected the replacement.
+			// This cell keeps the editor open, fails the second deletion first, and reads the stored pin and the
+			// claim back. Profiles, view ids and error text are unique to this cell because the doubles in this
+			// suite keep state between cells.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			let firstDeletion: Promise<void> | undefined
+			let secondDeletion: Promise<void> | undefined
+			let releaseFirstActivation: () => void = () => {}
+			const firstHold = new Promise<void>((resolve) => {
+				releaseFirstActivation = resolve
+			})
+			const editorView = "claimopen-editorView-view"
+			const pinOf = (viewId: string): string | undefined =>
+				(
+					mockContext.globalState.get("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+				)[viewId]?.currentApiConfigName
+			const claims = ClineProvider["durableViewPinWriteOwnersByViewId"]
+			const deferred = ClineProvider["deferredViewPinRollbacksByViewId"]
+			const originalProfile: ProviderSettingsEntry = {
+				name: "claimopen-original-profile",
+				id: "claimopen-original-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const replacementProfile: ProviderSettingsEntry = {
+				name: "claimopen-replacement-profile",
+				id: "claimopen-replacement-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const thirdProfile: ProviderSettingsEntry = {
+				name: "claimopen-third-profile",
+				id: "claimopen-third-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "claimopen-keeper-profile",
+				id: "claimopen-keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			try {
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const first = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const second = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const editor = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(first, second, editor)
+				const manager = first.providerSettingsManager
+				for (const entry of [originalProfile, replacementProfile, thirdProfile, keeperProfile]) {
+					await manager.saveConfig(entry.name, {
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "claimopen-" + entry.id + "-key",
+						id: entry.id,
+					})
+				}
+				await manager.activateProfile({ name: replacementProfile.name })
+				const seedSurfaces = async (instance: ClineProvider) => {
+					await instance.contextProxy.setValue("listApiConfigMeta", [
+						thirdProfile,
+						originalProfile,
+						replacementProfile,
+						keeperProfile,
+					])
+					await instance.contextProxy.setValue("currentApiConfigName", replacementProfile.name)
+				}
+				await seedSurfaces(first)
+				await seedSurfaces(second)
+				await seedSurfaces(editor)
+				await editor.setViewStateId(editorView)
+				await editor.saveViewState("currentApiConfigName", originalProfile.name)
+				const priorClaimWasRecorded = claims.has(editorView)
+				const priorClaim = claims.get(editorView)
+				const firstActivation = vi.spyOn(first.providerSettingsManager, "activateProfile")
+				const secondActivation = vi.spyOn(second.providerSettingsManager, "activateProfile")
+				cleanups.push(() => {
+					firstActivation.mockRestore()
+					secondActivation.mockRestore()
+				})
+				firstActivation.mockImplementation(async () => {
+					await firstHold
+					throw new Error("claimopen first activation down")
+				})
+				secondActivation.mockRejectedValue(new Error("claimopen second activation down"))
+				firstDeletion = first.deleteProviderProfile(originalProfile)
+				for (let attempt = 0; attempt < 50 && pinOf(editorView) !== replacementProfile.name; attempt++) {
+					await new Promise<void>((resolve) => setImmediate(resolve))
+				}
+				expect(pinOf(editorView)).toBe(replacementProfile.name)
+				secondDeletion = second.deleteProviderProfile(replacementProfile)
+				await expect(secondDeletion).rejects.toThrow("claimopen second activation down")
+				await ClineProvider["persistedViewStateWriteQueue"]
+				// The second rollback landed: the pin sits on the middle replacement and the claim the first
+				// deletion wrote is back on the record, while the open view own field still names the second
+				// deletion token.
+				expect(pinOf(editorView)).toBe(replacementProfile.name)
+				releaseFirstActivation()
+				await expect(firstDeletion).rejects.toThrow("claimopen first activation down")
+				await ClineProvider["persistedViewStateWriteQueue"]
+				expect(editor["viewLocalState"].currentApiConfigName).toBe(originalProfile.name)
+				expect(pinOf(editorView)).toBe(originalProfile.name)
+				expect(claims.has(editorView)).toBe(priorClaimWasRecorded)
+				expect(claims.get(editorView)).toBe(priorClaim)
+				expect(deferred.has(editorView)).toBe(false)
+			} finally {
+				releaseFirstActivation()
+				try {
+					await firstDeletion?.catch(() => {})
+					await secondDeletion?.catch(() => {})
+					await ClineProvider["persistedViewStateWriteQueue"]
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
+				}
+			}
+		})
+
 		it("keeps the pin claim whose durable entry is still stored when the claim bound is crossed", async () => {
 			// Review comment 4749512304: the pin claims keyed by the persisted view id are dropped oldest
 			// inserted first once the record passes the bound the durable map is kept to, so the claim that

@@ -170,6 +170,18 @@ import { PendingEditOperationStore, type PendingEditOperationInput } from "./Pen
 type PersistedViewState = NonNullable<GlobalState["viewStates"]>[string]
 
 /**
+ * What a failed profile deletion still owes on a view pin a newer deletion is holding: the value
+ * the earlier deletion read before it re-pointed the entry, the claim that value belonged to, and
+ * the token of the deletion whose claim is blocking the unwind.
+ */
+type DeferredViewPinRollback = {
+	awaitingOwner: symbol
+	entry: PersistedViewState
+	hadPriorClaim: boolean
+	priorClaim: symbol | undefined
+}
+
+/**
  * Values that can be held in a view-local state buffer (in-memory) and, for the
  * non-secret subset, persisted durably per stable view id.
  */
@@ -312,6 +324,20 @@ export class ClineProvider
 	 * cleared its claim, and that has to stay readable after the view goes away.
 	 */
 	private static readonly durableViewPinWriteOwnersByViewId = new Map<string, symbol | undefined>()
+	/**
+	 * Rollback obligations an earlier profile deletion left on a pin a newer deletion still holds.
+	 * A rollback that finds its own re-pointed name gone cannot undo that pin yet - a newer deletion
+	 * moved it on - but the pin must not stay on that newer replacement once the newer deletion rolls
+	 * back either: a failed deletion has to leave a pin at the value it held before the first deletion
+	 * moved it. The obligation records what the earlier deletion still owes, keyed by the persisted
+	 * view id the same way the write claims are, and the deletion the claim names discharges it inside
+	 * its own restore write, so overlapping failed deletions unwind a pin one step per failed deletion
+	 * instead of stopping at the last replacement. A claim a user wrote is not a blocking deletion: a
+	 * newer selection owns that pin for good, so nothing is owed for it, and an obligation already
+	 * waiting on a view is dropped the moment a different writer claims it - the writer it waited on no
+	 * longer controls the pin.
+	 */
+	private static readonly deferredViewPinRollbacksByViewId = new Map<string, DeferredViewPinRollback>()
 	private static persistedViewStateWriteQueue: Promise<void> = Promise.resolve()
 	private disposables: vscode.Disposable[] = []
 	private webviewDisposables: vscode.Disposable[] = []
@@ -4326,22 +4352,27 @@ export class ClineProvider
 						// this very name into its own entry, and its own re-pin was declined at the queued name check
 						// because the name already matched, so no live change was recorded for it either. Restoring
 						// that entry here undoes the choice the user made while the live view stays on the profile they
-						// chose, and a reload then undoes it a second time. Ownership is the writer token this deletion
-						const holder = ClineProvider.getAllInstances().find(
-							(instance) => instance.viewStateId === viewId,
-						)
-						// The live view is the primary record of who wrote this pin, but it is not the only one: a
-						// view that closes while this deletion awaits a sibling takes the field with it and leaves the
-						// entry its user selected still in storage. The claim keyed by the persisted view id was written
-						// by the writes themselves, so it still says whether that closed view made this choice or this
-						// deletion did. An entry no write of this session ever claimed - one this deletion re-pointed
-						// while its view was already gone, or one an earlier session left under a name that happens to
-						// match - has no record to contradict the name rule, and the name rule above stands on its own
-						// there.
+						// chose, and a reload then undoes it a second time. Ownership is the writer named by the claim
+						// keyed by the persisted view id: the write paths stamp that record themselves, a rollback that
+						// hands a claim back updates it, and it outlives both the view whose field it mirrors and the
+						// deletion whose token it carries. The live field is not consulted here. A view that closes
+						// while this deletion awaits a sibling takes its field with it, and a deletion that already
+						// rolled back left its own token on that field while the record said the pin had gone back to
+						// an earlier writer, so a merge leg that asked the field would skip a pin the record calls its
+						// own. Replaying a pin into an open view is the other leg and keeps its own current-owner
+						// guard there, so a newer live choice is still never overwritten. An entry no write of this
+						// session ever claimed - one this deletion re-pointed while its view was already gone, or one
+						// an earlier session left under a name that happens to match - has no record to contradict the
+						// name rule, and only there does this deletion fall back to the field of the live view holding
+						// the id, so a view whose entry was re-keyed out from under its own claim is still asked who
+						// wrote it.
+						const durableClaims = ClineProvider.durableViewPinWriteOwnersByViewId
+						const holder = durableClaims.has(viewId)
+							? undefined
+							: ClineProvider.getAllInstances().find((instance) => instance.viewStateId === viewId)
 						const claimedByAnotherWriter = holder
 							? holder.durableViewPinWriteOwner !== pinWriteOwner
-							: ClineProvider.durableViewPinWriteOwnersByViewId.has(viewId) &&
-								ClineProvider.durableViewPinWriteOwnersByViewId.get(viewId) !== pinWriteOwner
+							: durableClaims.has(viewId) && durableClaims.get(viewId) !== pinWriteOwner
 						if (claimedByAnotherWriter) {
 							continue
 						}
