@@ -22,6 +22,12 @@ const createContext = () => {
 	}
 }
 
+// One successful rotation response, shared by the rows that only need the pair to arrive.
+const rotatedTokenResponse = () =>
+	new Response(JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }), {
+		status: 200,
+	})
+
 describe("KimiCodeOAuthManager", () => {
 	beforeEach(() => vi.restoreAllMocks())
 	afterEach(() => vi.useRealTimers())
@@ -1283,12 +1289,7 @@ describe("KimiCodeOAuthManager", () => {
 			await storeGate
 			values.set(storedKey, value)
 		})
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(
-			new Response(
-				JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }),
-				{ status: 200 },
-			),
-		)
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
 		const leaving = new AbortController()
 		const leavingWaiter = manager.getAccessToken(false, leaving.signal)
 		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
@@ -1317,12 +1318,7 @@ describe("KimiCodeOAuthManager", () => {
 		)
 		const manager = new KimiCodeOAuthManager()
 		manager.initialize(context)
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(
-			new Response(
-				JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }),
-				{ status: 200 },
-			),
-		)
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
 
 		await expect(manager.getAccessToken(false, new AbortController().signal)).resolves.toBe("rotated")
 		expect(context.secrets.delete).not.toHaveBeenCalled()
@@ -1430,12 +1426,7 @@ describe("KimiCodeOAuthManager", () => {
 			reads++
 			return reads === 1 ? initial : "newer-credentials"
 		})
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(
-			new Response(
-				JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }),
-				{ status: 200 },
-			),
-		)
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
 
 		const staleSave = manager.getAccessToken()
 		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
@@ -1477,12 +1468,7 @@ describe("KimiCodeOAuthManager", () => {
 			if (reads === 1) return initial
 			return reads === 2 ? written : "newer-credentials"
 		})
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(
-			new Response(
-				JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }),
-				{ status: 200 },
-			),
-		)
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
 
 		const staleSave = manager.getAccessToken()
 		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
