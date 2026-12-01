@@ -583,6 +583,27 @@ export class ClineProvider
 	private wroteUnderTemporaryViewStateId = false
 
 	/**
+	 * The mutation that last committed a write naming a profile into this view durable pin, held as
+	 * an opaque token rather than as the name it wrote. A view commits its own selections with no
+	 * token, which clears the record: from then on the view owns its own pin. Only a profile deletion
+	 * carries one, stamped when that deletion re-points the entry, and its compensation puts a pin
+	 * back only while its own token is still on it. The stored profile name cannot carry this claim:
+	 * the replacement name is one a sibling can select itself, so a matching name says nothing about
+	 * who wrote it.
+	 */
+	private durableViewPinWriteOwner: symbol | undefined
+
+	/**
+	 * The token of the profile deletion currently running on this view, and undefined outside one.
+	 * The deletion drives the activation path to move its own view onto the replacement, and that
+	 * path saves through the same view-local save a selection from the webview uses, so the writer
+	 * has to name the deletion here as well: read on its own, that write looks exactly like this view
+	 * selecting the replacement, and both rollback legs would leave a pin this deletion still owns.
+	 * A view on which no deletion runs keeps clearing its own claim.
+	 */
+	private activeProfileDeletionPinOwner: symbol | undefined
+
+	/**
 	 * Local state buffer for this specific view instance.
 	 * Used to isolate mode, apiConfiguration, and other fields from the shared ContextProxy singleton
 	 * when running in parallel (multi-tab) mode.
@@ -922,7 +943,10 @@ export class ClineProvider
 	 * and are re-keyed to the stable view id when the webview registers one, so a change
 	 * that lands before the launch message stays durable instead of being lost.
 	 */
-	private async savePersistedViewState(values: Partial<PersistedViewState>): Promise<void> {
+	private async savePersistedViewState(
+		values: Partial<PersistedViewState>,
+		options: { pinWriteOwner?: symbol } = {},
+	): Promise<void> {
 		// Capture the id at change time: a write belongs to the view that was active
 		// when the change was made, even if a newer id is registered while it is queued.
 		const viewStateId = this.viewStateId
@@ -985,6 +1009,17 @@ export class ClineProvider
 			if (wroteEntry && viewStateId === this.viewId) {
 				this.wroteUnderTemporaryViewStateId = true
 			}
+			// A write that names a profile is this view staking a claim on its own pin, so only such a write
+			// moves the claim: a mode-only write names no profile and is not a selection. The writer identity
+			// moves it, not the value it wrote - a view that selects the very profile a profile deletion had
+			// just written into that entry owns the entry from then on, and that deletion has nothing left to
+			// roll back. Every writer but a profile deletion passes no token, which is how a later selection
+			// takes a pin away from a rollback that is still in flight.
+			// The fallback names the deletion running on this view, whose own activation writes a
+			// profile into this pin through this very save; no other writer supplies a token.
+			if ("currentApiConfigName" in values) {
+				this.durableViewPinWriteOwner = options.pinWriteOwner ?? this.activeProfileDeletionPinOwner
+			}
 		})
 
 		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})
@@ -1027,13 +1062,34 @@ export class ClineProvider
 	 * rehydrate a missing profile name after a reload. Runs through the serialized
 	 * write queue like every other viewStates mutation.
 	 */
+	/**
+	 * Hands every durable pin a whole-map write just re-pointed to the writer that committed it, so a
+	 * rollback in flight can tell its own write from a newer one. Only a live view holds the record:
+	 * an entry whose view is closed has no buffer that could disagree with its own storage, and both
+	 * rollback legs compare the record only against views they also have to replay.
+	 */
+	private _recordDurableViewPinWriteOwners(viewStateIds: readonly string[], owner: symbol | undefined): void {
+		if (viewStateIds.length === 0) {
+			return
+		}
+		const instances = ClineProvider.getAllInstances()
+		for (const viewStateId of viewStateIds) {
+			const holder = instances.find((instance) => instance.viewStateId === viewStateId)
+			if (holder) {
+				holder.durableViewPinWriteOwner = owner
+			}
+		}
+	}
+
 	private async repointPersistedViewStates(
 		removedProfileName: string,
 		replacementProfileName: string,
+		options: { pinWriteOwner?: symbol } = {},
 	): Promise<void> {
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
 			const states = this.getPersistedViewStates({ fresh: true })
 			let changed = false
+			const rePointedViewIds: string[] = []
 
 			for (const [viewId, entry] of Object.entries(states)) {
 				if (entry?.currentApiConfigName !== removedProfileName) {
@@ -1041,6 +1097,7 @@ export class ClineProvider
 				}
 
 				changed = true
+				rePointedViewIds.push(viewId)
 				const { currentApiConfigName: _removed, ...rest } = entry
 
 				if (rest.mode) {
@@ -1066,6 +1123,8 @@ export class ClineProvider
 					}
 					throw error
 				}
+				// Recorded only after the write landed: a re-point that never reached storage claimed no pin.
+				this._recordDurableViewPinWriteOwners(rePointedViewIds, options.pinWriteOwner)
 			}
 		})
 
@@ -3906,6 +3965,11 @@ export class ClineProvider
 		// already started when the mutation timed out changes live state that no earlier snapshot names,
 		// so the record has to come from the re-pin itself.
 		const rePinLiveChanges: SiblingProfileRePinLiveChange[] = []
+		// One opaque token for this deletion. Every durable pin this deletion re-points is stamped with
+		// it, and both rollback legs put a pin back only while that stamp is still there: the name this
+		// deletion writes is a name a sibling can write too, so only the writer identity tells this
+		// deletion own write from a newer selection of the same profile.
+		const pinWriteOwner = Symbol("deleteProviderProfile durable view pin writes")
 
 		// Remove the profile from the settings store (context.secrets) so it cannot be
 		// resurrected by a later listApiConfigMeta sync. A not-found rejection means
@@ -3927,9 +3991,15 @@ export class ClineProvider
 		}
 
 		try {
+			// Credit this view own writes to this deletion for the whole write group below: the
+			// activation inside it moves this view onto the replacement through the same
+			// view-local save a selection from the webview uses, and read on its own that write is
+			// indistinguishable from a selection this rollback may not undo. The finally below puts
+			// this view own saves back under its own authorship.
+			this.activeProfileDeletionPinOwner = pinWriteOwner
 			// Re-point any persisted view pin that referenced the deleted profile so views
 			// do not rehydrate a missing profile name after a reload.
-			await this.repointPersistedViewStates(profileToDelete.name, profileToActivate)
+			await this.repointPersistedViewStates(profileToDelete.name, profileToActivate, { pinWriteOwner })
 
 			// Whether this deletion has to re-anchor this view onto the replacement. The second leg
 			// is a view whose own pin names the deleted profile. The first leg is narrower than it
@@ -3978,6 +4048,7 @@ export class ClineProvider
 					profileToActivate,
 					replacementSettings,
 					rePinLiveChanges,
+					pinWriteOwner,
 				)
 				return
 			}
@@ -4058,6 +4129,7 @@ export class ClineProvider
 				profileToActivate,
 				survivingSettings,
 				rePinLiveChanges,
+				pinWriteOwner,
 			)
 
 			// Everything this deletion can still put back is behind this line: the manager record, the
@@ -4188,6 +4260,19 @@ export class ClineProvider
 						if (current[viewId]?.currentApiConfigName !== rePointedProfileName) {
 							continue
 						}
+						// The name match above is not ownership. A sibling that selected the replacement itself wrote
+						// this very name into its own entry, and its own re-pin was declined at the queued name check
+						// because the name already matched, so no live change was recorded for it either. Restoring
+						// that entry here undoes the choice the user made while the live view stays on the profile they
+						// chose, and a reload then undoes it a second time. Ownership is the writer token this deletion
+						// stamped when it re-pointed the entry. An entry whose view is no longer live has no record to
+						// compare against: nothing could have moved it, so the name rule above stands on its own there.
+						const holder = ClineProvider.getAllInstances().find(
+							(instance) => instance.viewStateId === viewId,
+						)
+						if (holder && holder.durableViewPinWriteOwner !== pinWriteOwner) {
+							continue
+						}
 						merged[viewId] = entry
 						restoredViewIds.push(viewId)
 					}
@@ -4199,6 +4284,9 @@ export class ClineProvider
 						for (const viewId of restoredViewIds) {
 							rolledBackViewIds.add(viewId)
 						}
+						// The restore is itself a name-carrying write, so it re-claims the pins it put back: the live leg
+						// below then replays only views nobody selected after this line.
+						this._recordDurableViewPinWriteOwners(restoredViewIds, pinWriteOwner)
 					}
 				})
 				ClineProvider.persistedViewStateWriteQueue = restore.catch(() => {})
@@ -4232,6 +4320,9 @@ export class ClineProvider
 				// failure - not a repair error - what the caller sees.
 			}
 			throw error
+		} finally {
+			// This deletion is done writing through this view, in either direction.
+			this.activeProfileDeletionPinOwner = undefined
 		}
 	}
 
@@ -4720,6 +4811,7 @@ export class ClineProvider
 		replacementName: string,
 		replacementSettings: ProviderSettings | undefined,
 		liveChanges: SiblingProfileRePinLiveChange[],
+		pinWriteOwner: symbol,
 	): Promise<void> {
 		const affected = ClineProvider.getAllInstances().filter(
 			(instance) => instance !== this && instance.pinnedProfileName === deletedProfileName,
@@ -4782,7 +4874,9 @@ export class ClineProvider
 					}
 					liveChanges.push(liveChange)
 					// Direct private access: compile-time safe across sibling instances.
-					await instance._saveViewLocalStateFromMutation(values)
+					// The token rides on this write: this re-pin is the deletion writing the view pin, not the
+					// view choosing it, so the claim on the entry stays with the deletion.
+					await instance._saveViewLocalStateFromMutation(values, { pinWriteOwner })
 					// The active task of a view pinned to the deleted profile holds its own API
 					// handler and sticky profile name built from the deleted profile: rebuild
 					// the handler with the replacement's settings and re-point the sticky name,
@@ -6376,8 +6470,9 @@ export class ClineProvider
 	 */
 	private async _saveViewLocalStateFromMutation(
 		values: Partial<RooCodeSettings> & Partial<ExtensionState>,
+		options: { pinWriteOwner?: symbol } = {},
 	): Promise<void> {
-		await this._persistViewLocalStateFromMutation(values)
+		await this._persistViewLocalStateFromMutation(values, options)
 		this._updateViewLocalStateFromMutation(values)
 	}
 
@@ -6435,6 +6530,7 @@ export class ClineProvider
 	 */
 	private async _persistViewLocalStateFromMutation(
 		values: Partial<RooCodeSettings> & Partial<ExtensionState>,
+		options: { pinWriteOwner?: symbol } = {},
 	): Promise<void> {
 		const persistedValues: Partial<PersistedViewState> = {}
 
@@ -6447,7 +6543,7 @@ export class ClineProvider
 		}
 
 		if ("mode" in persistedValues || "currentApiConfigName" in persistedValues) {
-			await this.savePersistedViewState(persistedValues)
+			await this.savePersistedViewState(persistedValues, options)
 		}
 	}
 

@@ -8310,12 +8310,15 @@ describe("ClineProvider", () => {
 				expect(second["viewLocalState"].currentApiConfigName).toBe("old-profile")
 				expect(second["viewLocalState"].apiConfiguration).toEqual(deletedSettings)
 				expect(durablePin("stable-second-view")).toBe("old-profile")
-				// N4: the view that selected the replacement itself is not reverted by a record of a write it never
-				// received: the re-pin declined that view at its own name check, so the rollback has no claim on
-				// its pin. Its durable entry is the merge leg residual this series pins separately (see the
-				// residual note in this PR), so only the live layers are asserted here.
+				// N4: the view that selected the replacement itself is not reverted at all. Its own re-pin was
+				// declined at the queued name check because it had already chosen the replacement, and the merge
+				// leg declines it too: the name its durable entry holds is one this deletion wrote AND one that
+				// view wrote itself afterwards, so the name cannot say whose write it is - only the writer token
+				// can. Restoring the entry here would undo the selection in storage while the live view stayed on
+				// the profile the user chose, and the reload would then undo the choice a second time.
 				expect(third["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
 				expect(third["viewLocalState"].apiConfiguration).toEqual(keeperSettings)
+				expect(durablePin("stable-third-view")).toBe("keeper-profile")
 			} finally {
 				instancesSpy.mockRestore()
 				storageSeam.update = durableUpdate
