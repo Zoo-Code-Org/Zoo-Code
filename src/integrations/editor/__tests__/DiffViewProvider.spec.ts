@@ -5291,23 +5291,31 @@ describe("DiffViewProvider", () => {
 					previewed: "head\nnew\n",
 				})
 
-				await diffViewProvider.revertChanges()
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
 
-				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
-				// Cast because the structural WorkspaceEdit double omits the real class's types.
-				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
-					vscode.Uri,
-					{ start: { line: number; character: number }; end: { line: number; character: number } },
-					string,
-				]
-				expect(uri).toBe(document.uri)
-				expect(text).toBe("old\n")
-				// A zero-width range at offset 5 - line 1 column 0 - just after the whole neighbour line.
-				expect(range.start.line).toEqual({ line: 1, character: 0 })
-				expect(range.start.character).toEqual({ line: 1, character: 0 })
-				// Located, so nothing was skipped and nothing was reported.
-				expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("rollback conflict")
-				expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+					// Cast because the structural WorkspaceEdit double omits the real class's types.
+					const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+						vscode.Uri,
+						{ start: { line: number; character: number }; end: { line: number; character: number } },
+						string,
+					]
+					expect(uri).toBe(document.uri)
+					expect(text).toBe("old\n")
+					// A zero-width range at offset 5 - line 1 column 0 - just after the whole neighbour line.
+					expect(range.start.line).toEqual({ line: 1, character: 0 })
+					expect(range.start.character).toEqual({ line: 1, character: 0 })
+					// Located, so nothing was skipped and nothing was reported.
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain(
+						"rollback conflict",
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
 			})
 
 			it("reports an absent anchor when the survivor is only a substring of a line", async () => {
@@ -5359,23 +5367,31 @@ describe("DiffViewProvider", () => {
 					previewed: "new\ntail\n",
 				})
 
-				await diffViewProvider.revertChanges()
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
 
-				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
-				// Cast because the structural WorkspaceEdit double omits the real class's types.
-				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
-					vscode.Uri,
-					{ start: { line: number; character: number }; end: { line: number; character: number } },
-					string,
-				]
-				expect(uri).toBe(document.uri)
-				expect(text).toBe("old\n")
-				// A zero-width range at offset 5 - line 1 column 0 - the edge the whole neighbour line starts on.
-				expect(range.start.line).toEqual({ line: 1, character: 0 })
-				expect(range.start.character).toEqual({ line: 1, character: 0 })
-				// Located, so nothing was skipped and nothing was reported.
-				expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("rollback conflict")
-				expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+					// Cast because the structural WorkspaceEdit double omits the real class's types.
+					const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+						vscode.Uri,
+						{ start: { line: number; character: number }; end: { line: number; character: number } },
+						string,
+					]
+					expect(uri).toBe(document.uri)
+					expect(text).toBe("old\n")
+					// A zero-width range at offset 5 - line 1 column 0 - the edge the whole neighbour line starts on.
+					expect(range.start.line).toEqual({ line: 1, character: 0 })
+					expect(range.start.character).toEqual({ line: 1, character: 0 })
+					// Located, so nothing was skipped and nothing was reported.
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain(
+						"rollback conflict",
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
 			})
 
 			it("reports the refusal whose only named neighbour line the buffer holds twice", async () => {
