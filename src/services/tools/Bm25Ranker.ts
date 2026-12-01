@@ -4,8 +4,7 @@ import { Ranker, ToolDoc } from "./types"
 type IndexedDocument = {
 	item: ToolDoc
 	termFrequencies: Map<string, number>
-	toolName: string
-	qualifiedName: string
+	names: string[]
 	length: number
 	index: number
 }
@@ -27,20 +26,25 @@ export class Bm25Ranker implements Ranker {
 
 		this.ensureIndex(items)
 
-		const named = new Set(nameWords(query))
+		const literal = new Set(nameWords(query))
+		const normalized = new Set(Array.from(literal, normalizeForComparison))
+		const nameMatch = ({ names }: IndexedDocument) =>
+			names.some((name) => literal.has(name))
+				? 2
+				: names.some((name) => normalized.has(normalizeForComparison(name)))
+					? 1
+					: 0
 		const scores = this.documents
 			.map((document) => ({
 				document,
-				exact: named.has(document.toolName) || named.has(document.qualifiedName),
+				match: nameMatch(document),
 				score: this.score(document, new Set(queryTerms)),
 			}))
-			.filter(({ exact, score }) => exact || score > 0)
+			.filter(({ match, score }) => match > 0 || score > 0)
 
 		scores.sort(
 			(left, right) =>
-				Number(right.exact) - Number(left.exact) ||
-				right.score - left.score ||
-				left.document.index - right.document.index,
+				right.match - left.match || right.score - left.score || left.document.index - right.document.index,
 		)
 
 		return scores.slice(0, k).map(({ document }) => document.item)
@@ -63,8 +67,9 @@ export class Bm25Ranker implements Ranker {
 			return {
 				item,
 				termFrequencies,
-				toolName: normalizeForComparison(item.toolName.toLowerCase()),
-				qualifiedName: normalizeForComparison(buildMcpToolName(item.serverName, item.toolName).toLowerCase()),
+				names: [item.toolName, buildMcpToolName(item.serverName, item.toolName)].map((name) =>
+					name.toLowerCase(),
+				),
 				length: Array.from(termFrequencies.values()).reduce((total, count) => total + count, 0),
 				index,
 			}
@@ -106,14 +111,13 @@ function tokenize(value: string): string[] {
 }
 
 // Only identifier words name a tool, so the prose word "search" does not outrank context.
-// A qualified word names only the tool of that server. "-" equals "_", so a server name can contain "__".
+// A literal name match ranks above a match that treats "-" and "_" as equal.
 function nameWords(query: string): string[] {
 	return query
 		.normalize("NFC")
 		.toLowerCase()
 		.split(/[^\p{L}\p{M}\p{N}_-]+/u)
 		.filter((word) => /[_-]/.test(word))
-		.map(normalizeForComparison)
 }
 
 // BM25F-style field boost: a name term counts NAME_WEIGHT times, so a tool that only mentions a name ranks lower.
