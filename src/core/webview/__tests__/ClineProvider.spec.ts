@@ -6552,6 +6552,137 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("restores the deleting view pin and settings overlay when a post-delete write fails", async () => {
+			// Review thread 4746968703 (printed at ClineProvider.ts line 3705 with original_line
+			// 3705) names the gap: the re-pin pass re-points this view pin and overlay before the
+			// last write of the group, and the compensation restored the record, the list, the
+			// shared selection, the shared settings and the durable pins, but nothing put the
+			// in-memory pair back, so getState() kept serving the survivor while every store named
+			// the deleted profile again. The failure lands after the re-pin, which is how that
+			// thread frames it.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const oldProfile: ProviderSettingsEntry = {
+					name: "old-profile",
+					id: "old-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				const deletedSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "deleting-view-buffered-settings",
+				}
+				// The global selection points at the survivor while this view still pins the
+				// profile being deleted: the deletion re-points this view's own pair below.
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				provider["viewLocalState"].currentApiConfigName = "old-profile"
+				provider["viewLocalState"].apiConfiguration = deletedSettings
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
+					if ("name" in params && params.name === "old-profile") {
+						return {
+							name: "old-profile",
+							id: "old-id",
+							apiProvider: providerIdentifiers.openrouter,
+							openRouterApiKey: "deleting-view-buffered-settings",
+						}
+					}
+					return {
+						name: "keeper-profile",
+						id: "keeper-id",
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "keeper-key",
+					}
+				})
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("x")
+				// A write of the group after the re-pin fails: the record and the durable
+				// surfaces go back, and so must this view buffer.
+				vi.spyOn(provider, "postStateToWebview").mockRejectedValue(new Error("state write down"))
+				await expect(provider.deleteProviderProfile(oldProfile)).rejects.toThrow("state write down")
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				expect(provider["viewLocalState"].apiConfiguration).toEqual(deletedSettings)
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await provider.dispose()
+			}
+		})
+
+		it("leaves the deleting view pin and overlay on the survivor when the deletion lands", async () => {
+			// The other half of review thread 4746968703 ask that the fix cover both
+			// outcomes: when every write of the group commits, the re-pointed pin and
+			// overlay must stay on the survivor. This row is the over-restore guard - it
+			// holds on the parent bytes too, because nothing there moved on success.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const oldProfile: ProviderSettingsEntry = {
+					name: "old-profile",
+					id: "old-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				// The survivor settings carry the record minus its name: the id stays, so the
+				// overlay must match the survivor record field for field.
+				const survivorSettings = {
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				}
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				provider["viewLocalState"].currentApiConfigName = "old-profile"
+				provider["viewLocalState"].apiConfiguration = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "deleting-view-buffered-settings",
+				}
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
+					if ("name" in params && params.name === "old-profile") {
+						return {
+							name: "old-profile",
+							id: "old-id",
+							apiProvider: providerIdentifiers.openrouter,
+							openRouterApiKey: "deleting-view-buffered-settings",
+						}
+					}
+					return {
+						name: "keeper-profile",
+						id: "keeper-id",
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "keeper-key",
+					}
+				})
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("x")
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				await provider.deleteProviderProfile(oldProfile)
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				expect(provider["viewLocalState"].apiConfiguration).toEqual(survivorSettings)
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await provider.dispose()
+			}
+		})
+
 		it("does not re-point a pinned sibling's task that follows another profile when its profile is deleted", async () => {
 			// Defensive: the doubles in this suite can leave console writes pending
 			// at worker teardown.

@@ -3703,6 +3703,18 @@ export class ClineProvider
 			)
 		}
 
+		// This view's own pin and settings overlay are re-pointed inside the group below,
+		// while the compensation at the end of this method restores only the durable
+		// surfaces: the record, the list, the shared selection, the shared settings and the
+		// persisted pins. Nothing put this view's in-memory pair back, so a failure after
+		// the re-point left getState() serving the survivor while every store named the
+		// deleted profile again. Captured before the first write of the group, together
+		// with the two facts the group branches on, and restored with them.
+		const priorViewPin = this.viewLocalState.currentApiConfigName
+		const priorViewOverlay = this.viewLocalState.apiConfiguration
+		const viewWasPinnedToDeleted = priorViewPin === profileToDelete.name
+		const deletedWasGlobal = profileToDelete.name === globalSettings.currentApiConfigName
+
 		try {
 			const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
 
@@ -3741,12 +3753,10 @@ export class ClineProvider
 				}
 			}
 
-			// Capture this view's pin before any rewrite: a view pinned to the
-			// deleted profile while the global selection points elsewhere must still be
-			// reconfigured, or getState() would keep the deleted profile's settings under
-			// the surviving profile's name.
-			const viewWasPinnedToDeleted = this.viewLocalState.currentApiConfigName === profileToDelete.name
-			const deletedWasGlobal = profileToDelete.name === globalSettings.currentApiConfigName
+			// The pin and the two facts this group branches on were captured above, before the
+			// first write: a view pinned to the deleted profile while the global selection points
+			// elsewhere must still be reconfigured, or getState() would keep the deleted
+			// profile's settings under the surviving profile's name.
 
 			if (viewWasPinnedToDeleted) {
 				// This view's pin now dangles: re-point it. setValue also persists the
@@ -3881,6 +3891,23 @@ export class ClineProvider
 				this.log(
 					`[deleteProviderProfile] failed to restore the shared provider settings: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
 				)
+			}
+			// Undo this deletion's re-point of this view's own buffer, the two values the
+			// re-point above moved: the durable merge below only reaches entries that still
+			// name the deleted profile, so an in-memory pin left on the survivor would keep
+			// serving the survivor settings once the stores name the deleted profile again.
+			// An absent pin stays absent, matching the activation rollback's restore.
+			if (viewWasPinnedToDeleted) {
+				try {
+					await this._saveViewLocalStateFromMutation({
+						currentApiConfigName: priorViewPin,
+						apiConfiguration: priorViewOverlay,
+					})
+				} catch (restoreError) {
+					this.log(
+						`[deleteProviderProfile] failed to restore this view's live pin and settings overlay: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+					)
+				}
 			}
 			try {
 				const restore = ClineProvider.persistedViewStateWriteQueue.then(async () => {
