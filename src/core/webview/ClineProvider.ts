@@ -948,6 +948,11 @@ export class ClineProvider
 				}
 			}
 
+			// A tombstone is a claim that the entry is gone. A write whose durable store
+			// rejected may not leave behind a claim this call made, and may not drop a claim
+			// it found already made, so the membership is recorded here - before either branch
+			// touches it - and restored to exactly that if the write below rejects.
+			const wasCleared = ClineProvider.clearedViewStateIds.has(viewStateId)
 			let wroteEntry = false
 			if (!next.mode && !next.currentApiConfigName) {
 				delete states[viewStateId]
@@ -968,6 +973,16 @@ export class ClineProvider
 			try {
 				await this.contextProxy.setValue("viewStates", pruned)
 			} catch (error) {
+				// The durable map still holds what this write tried to change, so the tombstone
+				// has to say what it said before the attempt: the clear branch's add comes off,
+				// the re-pin branch's delete goes back on. It is restored before the snapshot
+				// restore so the two claims about the same map stay in step even when that
+				// restore itself fails.
+				if (wasCleared) {
+					ClineProvider.clearedViewStateIds.add(viewStateId)
+				} else {
+					ClineProvider.clearedViewStateIds.delete(viewStateId)
+				}
 				// A rejected write leaves the in-memory map holding the attempted value, so the
 				// compensation must come from the snapshot taken before this write mutated
 				// anything: re-reading the map here would persist the change whose write failed
@@ -1144,12 +1159,20 @@ export class ClineProvider
 				return
 			}
 
+			// The re-key touches two tombstones: it claims the temporary id is gone, and it
+			// un-claims the stable id it moves the entry onto. Both are claims about durable
+			// storage, so each is recorded before the attempt and restored to the recorded
+			// value if the write below rejects.
+			const wasClearedPrevious = ClineProvider.clearedViewStateIds.has(previousViewStateId)
+			const wasClearedNext = ClineProvider.clearedViewStateIds.has(nextViewStateId)
+			let movedToNext = false
 			delete states[previousViewStateId]
 			ClineProvider.clearedViewStateIds.add(previousViewStateId)
 
 			if (!states[nextViewStateId]) {
 				states[nextViewStateId] = previous
 				ClineProvider.clearedViewStateIds.delete(nextViewStateId)
+				movedToNext = true
 			}
 
 			const pruned = this.prunePersistedViewStates(states)
@@ -1161,6 +1184,21 @@ export class ClineProvider
 			try {
 				await this.contextProxy.setValue("viewStates", pruned)
 			} catch (error) {
+				// Neither tombstone claim survives a write that never landed: the temporary id
+				// goes back to whatever it claimed before this call, and the stable id only comes
+				// back onto the list if this call was the one that took it off.
+				if (wasClearedPrevious) {
+					ClineProvider.clearedViewStateIds.add(previousViewStateId)
+				} else {
+					ClineProvider.clearedViewStateIds.delete(previousViewStateId)
+				}
+				if (movedToNext) {
+					if (wasClearedNext) {
+						ClineProvider.clearedViewStateIds.add(nextViewStateId)
+					} else {
+						ClineProvider.clearedViewStateIds.delete(nextViewStateId)
+					}
+				}
 				// A rejected write leaves the in-memory map holding the attempted value, so the
 				// compensation must come from the snapshot taken before this write mutated
 				// anything: re-reading the map here would persist the change whose write failed

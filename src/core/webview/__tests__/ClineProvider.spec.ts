@@ -8624,6 +8624,189 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("restores an entry an evicting activation pruned when the save that un-pinned it was rejected", async () => {
+			// Review cid 4751099424 family (persistence tombstone on the save/re-key pair): a
+			// tombstone claims the durable map holds no entry under that id, and the rollback
+			// gate at ClineProvider.ts L3253 reads it before restoring a pruned entry, so a
+			// write whose durable store rejected - it changed nothing there - may not leave one
+			// behind for a pin no user removed. clearedViewStateIds is process-level
+			// (ClineProvider.ts L329) and this suite has no reset helper for it, so the ids
+			// here are normalized to a known membership: the assertions are about this row.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("stable-tomb-a-view")
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				// The sibling view's pin, and the oldest entry: the row's pin write prunes it.
+				"tomb-a-view": { mode: "architect", currentApiConfigName: "tomb-a-profile", updatedAt: 0 },
+			}
+			for (let i = 1; i <= 50; i++) {
+				seeded["tomb-fill-" + i] = { mode: "code", updatedAt: i }
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			ClineProvider["clearedViewStateIds"].delete("tomb-a-view")
+
+			// A second provider owns the sibling view and un-pins it: nothing persistable is
+			// left, so the write deletes the entry and claims the id, and the durable store
+			// rejects that change - the entry stays stored.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling["setViewStateId"]("tomb-a-view")
+			const unpinFailure = vi.spyOn(mockContext.globalState, "update").mockImplementationOnce(async () => {
+				throw new Error("durable un-pin failed")
+			})
+			await expect(
+				sibling["savePersistedViewState"]({ mode: undefined, currentApiConfigName: undefined }),
+			).rejects.toThrow("durable un-pin failed")
+			unpinFailure.mockRestore()
+
+			// The activation snapshot is taken now, while the pin is still stored.
+			const snapshot = provider["_snapshotProfileActivationState"]()
+			// This view's own pin write lands and evicts the two oldest entries; only the
+			// pin matters below, the filler is the control that the rollback itself ran.
+			await provider["savePersistedViewState"]({
+				mode: "code",
+				currentApiConfigName: "new-profile",
+				updatedAt: 9001,
+			})
+
+			// The group then fails, so the rollback is what has to bring the pin back.
+			await provider["_restoreProfileActivationState"](snapshot)
+
+			const restored = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			expect(restored["tomb-fill-1"]).toEqual({ mode: "code", updatedAt: 1 })
+			// The evicted pin is back in the restored map with its own metadata - the row's
+			// claim assertion below is the half that the rollback gate actually reads.
+			expect(restored["tomb-a-view"]).toEqual({
+				mode: "architect",
+				currentApiConfigName: "tomb-a-profile",
+				updatedAt: 0,
+			})
+			expect(ClineProvider["clearedViewStateIds"].has("tomb-a-view")).toBe(false)
+			await provider.dispose()
+			await sibling.dispose()
+		})
+		it("keeps the tombstone an earlier landed clear set when a later clear write rejects", async () => {
+			// The undo removes only the claim this call made. A claim an earlier clear that
+			// landed put there stands: that clear really did remove the entry when it ran.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("stable-tomb-b-view")
+			await provider.contextProxy.setValue("viewStates", {
+				"tomb-b-view": { currentApiConfigName: "tomb-b-profile", updatedAt: 1 },
+			})
+			ClineProvider["clearedViewStateIds"].delete("tomb-b-view")
+			await provider["clearPersistedViewState"]("tomb-b-view")
+			expect(ClineProvider["clearedViewStateIds"].has("tomb-b-view")).toBe(true)
+
+			// The entry is written back into storage without going through a clear, so the
+			// claim that predates the next call is still there when that call runs.
+			await provider.contextProxy.setValue("viewStates", {
+				...(provider.contextProxy.getValue("viewStates") as Record<string, unknown>),
+				"tomb-b-view": { currentApiConfigName: "tomb-b-profile", updatedAt: 2 },
+			})
+
+			const clearFailure = vi.spyOn(mockContext.globalState, "update").mockImplementationOnce(async () => {
+				throw new Error("durable clear failed")
+			})
+			await expect(provider["clearPersistedViewState"]("tomb-b-view")).rejects.toThrow("durable clear failed")
+			clearFailure.mockRestore()
+
+			expect(ClineProvider["clearedViewStateIds"].has("tomb-b-view")).toBe(true)
+			expect(provider.contextProxy.getValue("viewStates")).toMatchObject({
+				"tomb-b-view": { currentApiConfigName: "tomb-b-profile" },
+			})
+			await provider.dispose()
+		})
+		it("restores the tombstone a re-pin write removed when that write rejects", async () => {
+			// The other half of the same rule: the re-pin branch drops the claim because the
+			// entry is being written back. When the durable write rejects, nothing was written
+			// back, so the claim has to be put back where it was found.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("tomb-c-view")
+			ClineProvider["clearedViewStateIds"].delete("tomb-c-view")
+			await provider["savePersistedViewState"]({
+				mode: "architect",
+				currentApiConfigName: "tomb-c-profile",
+				updatedAt: 1,
+			})
+			expect(ClineProvider["clearedViewStateIds"].has("tomb-c-view")).toBe(false)
+			await provider["clearPersistedViewState"]()
+			expect(ClineProvider["clearedViewStateIds"].has("tomb-c-view")).toBe(true)
+
+			const writeFailure = vi.spyOn(mockContext.globalState, "update").mockImplementationOnce(async () => {
+				throw new Error("durable re-pin failed")
+			})
+			await expect(
+				provider["savePersistedViewState"]({
+					mode: "architect",
+					currentApiConfigName: "tomb-c-profile",
+					updatedAt: 2,
+				}),
+			).rejects.toThrow("durable re-pin failed")
+			writeFailure.mockRestore()
+
+			expect(ClineProvider["clearedViewStateIds"].has("tomb-c-view")).toBe(true)
+			// And the entry the rejected write tried to recreate stayed out of storage.
+			const after = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			expect(after["tomb-c-view"]).toBeUndefined()
+			await provider.dispose()
+		})
+		it("restores both tombstone claims a rejected re-key touched", async () => {
+			// The re-key claims the temporary id is gone and un-claims the stable id it moves
+			// the entry onto. A rejected write landed neither half, so neither claim may stay.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			ClineProvider["clearedViewStateIds"].delete(provider.viewId)
+			ClineProvider["clearedViewStateIds"].delete("tomb-d-stable")
+			// Author the temporary entry through the real write path so this instance owns it.
+			await provider["savePersistedViewState"]({ mode: "architect", updatedAt: 1 })
+			// The stable slot is claimed and empty, exactly the state a re-key moves into.
+			await provider["clearPersistedViewState"]("tomb-d-stable")
+			expect(ClineProvider["clearedViewStateIds"].has(provider.viewId)).toBe(false)
+			expect(ClineProvider["clearedViewStateIds"].has("tomb-d-stable")).toBe(true)
+
+			const writeFailure = vi.spyOn(mockContext.globalState, "update").mockImplementationOnce(async () => {
+				throw new Error("durable re-key failed")
+			})
+			await expect(provider["rekeyPersistedViewStateEntry"]("tomb-d-stable")).rejects.toThrow(
+				"durable re-key failed",
+			)
+			writeFailure.mockRestore()
+
+			expect(ClineProvider["clearedViewStateIds"].has(provider.viewId)).toBe(false)
+			expect(ClineProvider["clearedViewStateIds"].has("tomb-d-stable")).toBe(true)
+			const after = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			expect(after[provider.viewId]).toMatchObject({ mode: "architect" })
+			expect(after["tomb-d-stable"]).toBeUndefined()
+			await provider.dispose()
+		})
+
 		it("does not resurrect a sibling pin cleared after the activation snapshot", async () => {
 			const provider = new ClineProvider(
 				mockContext,
