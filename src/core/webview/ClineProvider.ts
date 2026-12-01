@@ -424,13 +424,16 @@ export class ClineProvider
 	 *
 	 * `boundExecutionOnly` moves where the 30 s is measured from: the bound is armed when this
 	 * mutation's own callback begins, so time spent queued behind an earlier mutation does not
-	 * consume it, and an expiry aborts the mutation the way every other in-flight timeout does.
+	 * consume it, and an expiry aborts the controller the way every other in-flight timeout does.
 	 * Use it for a repair whose job is to follow the mutation ahead of it (review cid 4750230092):
 	 * waiting the bound out while queued used to report failure to the caller without the repair
 	 * ever running, so the name the mutation's rollback had just restored stood. The bound is
-	 * re-anchored, not removed: an execution that runs past it still aborts and still rejects its
-	 * caller, so awaiting one of these enqueues is not open-ended once its own work has begun.
-	 * `runToCompletion` still keeps the queue owned until the mutation settles.
+	 * re-anchored, not removed: an execution that runs past it still aborts its signal and still
+	 * rejects its caller, so awaiting one of these enqueues is not open-ended once its own work
+	 * has begun. Whether that abort does anything is the callback's call: a callback that never
+	 * consults the signal keeps running and its write can still land, so for that mutation the
+	 * 30 s is a deadline on the caller and not a cancellation of the write - review cid 4751099434.
+	 * `runToCompletion` still keeps the queue owned until that write settles.
 	 */
 	private enqueueProviderProfileMutation<T>(
 		fn: (signal: AbortSignal) => Promise<T>,
@@ -465,10 +468,13 @@ export class ClineProvider
 			() => {
 				if (options.boundExecutionOnly) {
 					// The bound was armed when the callback started, so this is a run that overran
-					// its own bound, not a wait in the queue: cancel the in-flight mutation and
-					// release the caller, as for any other timeout.
+					// its own bound, not a wait in the queue. The signal is aborted for contract
+					// uniformity, because that is what every other expiry here does; a callback that
+					// never consults it - the shared-selection repair does not - keeps running and its
+					// write can still land, so what expired is the caller's deadline, not the write
+					// (review cid 4751099434).
 					controller.abort()
-					this.log("Provider profile mutation timed out; aborting in-flight mutation")
+					this.log("Provider profile mutation timed out for its caller; the write is still pending")
 					return
 				}
 				if (options.runToCompletion) {
@@ -500,8 +506,10 @@ export class ClineProvider
 			},
 		)
 
-		// Advance from the timeout-bounded result. Each fn checks its AbortSignal before
-		// writing state, so advancing the queue on timeout cannot produce stale overwrites.
+		// Advance from the timeout-bounded result. On the default path order safety comes from each
+		// fn checking its signal before writing state. A callback that ignores the signal is safe
+		// here for a different reason: `runToCompletion` below advances the queue from `run`, so
+		// the next mutation waits for that write instead of racing it (review cid 4751099434).
 		this.providerProfileMutationQueue = (options.runToCompletion ? run : callerResult).then(
 			() => undefined,
 			() => undefined,
@@ -561,6 +569,10 @@ export class ClineProvider
 	 * it spends queued is not its own time to run, and burning the 30 s on that wait used
 	 * to refuse the repair outright: the caller saw a timeout, the repair never wrote, and
 	 * the name the rollback restored - a name the committed rename had deleted - stood.
+	 *
+	 * The 30 s on this path is a deadline for the caller, not a cancellation of the write: the
+	 * callback never consults the signal, so a write already in flight lands anyway - review cid
+	 * 4751099434. Queue ownership is untouched: the tail advances from the write itself.
 	 */
 	public async enqueueSharedProfileSelectionRepair(name: string): Promise<void> {
 		return this.enqueueProviderProfileMutation(

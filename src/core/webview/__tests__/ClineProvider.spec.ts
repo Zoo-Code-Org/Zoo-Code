@@ -6555,11 +6555,11 @@ describe("ClineProvider", () => {
 
 		it("aborts the shared-selection repair whose own execution runs past the bound", async () => {
 			// Review cid 4750230092, the bound half of the ask. Moving where the 30 s starts must not
-			// remove it: the rename awaits this repair inside its catch (webviewMessageHandler.ts
-			// line 2786), and without a bound that await has no ceiling once the write began. Nothing
-			// is queued ahead here, so this is the execution running past its bound. The settle state
-			// is recorded rather than awaited, so a missing bound reads as a wrong recorded state
-			// instead of a hung test.
+			// remove it: the rename awaits this repair inside its catch (webviewMessageHandler.ts:2800
+			// at db9b7fa083 - this cite read 2786 when the row was committed, which was the parent's
+			// numbering, not this commit's). Nothing is queued ahead here, so this is the execution
+			// running past its bound. The settle state is recorded rather than awaited, so a missing
+			// bound reads as a wrong recorded state instead of a hung test.
 			vi.useFakeTimers()
 			const provider = new ClineProvider(
 				mockContext,
@@ -6595,12 +6595,22 @@ describe("ClineProvider", () => {
 					repairState = "rejected"
 				},
 			)
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+			// Review cid 4751099424 asks for both sides of the bound. One step past the bound could not
+			// tell an expiry at 30 s from one a millisecond early, so the row now walks up to the edge
+			// and crosses it: still pending one millisecond short, the timeout error on that millisecond.
+			await vi.advanceTimersByTimeAsync(0)
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS - 1)
+			expect(repairState).toBe("running")
+			expect(settledWrites).toEqual([])
+			await vi.advanceTimersByTimeAsync(1)
 			// The execution passed its bound: the caller is released with the timeout instead of
-			// waiting on a write that has not settled, and the mutation is cancelled the way every
-			// other in-flight timeout cancels.
+			// waiting on a write that has not settled. Its signal is aborted, and for this callback
+			// that is a contract gesture rather than a cancellation - the write is still outstanding
+			// (review cid 4751099434, the log below says so).
 			expect(repairState).toBe("rejected")
-			expect(logSpy).toHaveBeenCalledWith("Provider profile mutation timed out; aborting in-flight mutation")
+			expect(logSpy).toHaveBeenCalledWith(
+				"Provider profile mutation timed out for its caller; the write is still pending",
+			)
 			expect(settledWrites).toEqual([])
 			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
 			releaseWrite()

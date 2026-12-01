@@ -2769,17 +2769,19 @@ export const webviewMessageHandler = async (
 					// currently activated provider profile.
 					await provider.activateProviderProfile({ name: newName })
 				} catch (error) {
-					// The ask at this file's line 2690 offers two shapes for a failed rename:
-					// roll it back, or treat it as committed and make the shared selection name a
-					// profile that exists. A rejection from the activation above arrives after the
+					// Review cid 4746979132 (anchored at webviewMessageHandler.ts:2764 in the bytes that
+					// review saw) offered two shapes for a failed rename: run the repair inside the
+					// provider profile mutation queue after activation settles, or keep the committed
+					// name in the rollback. A rejection from the activation above arrives after the
 					// transaction committed - oldName already deleted, views and tasks already
 					// re-pointed - so this branch takes the second shape: the rename stands and the
 					// shared selection is moved onto the stored name instead of left on the deleted one.
 					// The repair has a failure of its own to report, and reporting it must not cost the
 					// user the rename notification: the failure is recorded here, the log and the
 					// notification below still run, and the rejection is rethrown once they have. A
-					// silent catch would leave the message dispatch (ClineProvider.ts line 2834) never
-					// seeing a repair that did not land - review cid 4750230092 asks that this stays
+					// silent catch would leave the message dispatch (ClineProvider.ts onReceiveMessage,
+					// at rethrowing its failure; ClineProvider.ts:2872 at 01ea0ffdaa) never seeing a repair
+					// that did not land - review cid 4750230092 asks that this stays
 					// visible to the caller as well as to the user.
 					let selectionRepairFailure: { error: unknown } | undefined
 					if (renameCommitted && committedNewName) {
@@ -2815,7 +2817,7 @@ export const webviewMessageHandler = async (
 
 					vscode.window.showErrorMessage(t("common:errors.rename_api_config"))
 					// The repair failure is rethrown only after the user has been told: the dispatch
-					// wrapper still sees the rejection (it rethrows at ClineProvider.ts line 2834),
+					// wrapper still sees the rejection (it rethrows at ClineProvider.ts:2872 at 01ea0ffdaa),
 					// and the log plus the notification above are what the user gets either way.
 					if (selectionRepairFailure) {
 						throw selectionRepairFailure.error
