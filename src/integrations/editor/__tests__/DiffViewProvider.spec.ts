@@ -5370,6 +5370,93 @@ describe("DiffViewProvider", () => {
 					warnSpy.mockRestore()
 				}
 			})
+
+			it("refuses the rollback a scan placed past the copy it never saw", async () => {
+				// The reviewer's buffer, spelled the reviewer's way: P below is the block the preview
+				// wrote, the saved file is that block twice over with a line the user typed after each
+				// copy, and it opens with the first two lines of the block and a third line the user
+				// rewrote. The first region is refused on its own grounds - its two sides name different
+				// lines - and that refusal pushed the search boundary to where that region's last
+				// candidate ended. The second region has a copy that begins before that point and ends
+				// past it, so a scan that starts at the point never sees it, and the region lands on the
+				// user's own new2 line - the text a refusal is supposed to leave alone. Run from the
+				// boundary the region was searched from, the scan sees that copy, the boundary moves
+				// past it, and the second region is refused for being framed twice instead.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const P = "new1\nshared\nnew2\nlast\nhead\n"
+				const { saveDoc } = revertUndoSetup("new1\nshared\nA\n" + P + "new1\nX\n" + P + "new1\nY\n", {
+					original: P + "old1\nshared\nold2\nlast\n",
+					previewed: P + "new1\nshared\nnew2\nlast\n",
+				})
+
+				await diffViewProvider.revertChanges()
+
+				try {
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (conflicting) - the original text "old1\\n" (its two sides name different lines)',
+							),
+						),
+					).toBe(true)
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (ambiguous) - the original text "old2\\n" (surviving lines frame it twice)',
+							),
+						),
+					).toBe(true)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(diffViewProvider.isEditing).toBe(false)
+					expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("keeps the boundary at the furthest scan result when a later scan falls short", async () => {
+				// The guard for the second half of the reviewer's direction: the boundary is the
+				// furthest thing any refusal scan found, not whatever the last of them happened to
+				// return. This buffer comes from a differential search over generated buffers, and it
+				// is the state that separates the two readings: the two scans for these refusals
+				// disagree - one reaches past the duplicated line the other stops at - so rewriting
+				// the boundary from the later, shorter result drops it back onto the duplicate the
+				// user typed and places the second region there. This row's verdict is the same on the
+				// byte version before this commit and on this one: its job is to be the row that
+				// reddens when the maximum is dropped, and nothing else.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("b\nmine\nc\nold\nold\nc\nold\nc\n", {
+					original: "b\nmine\nc\na\nc\nshared\n",
+					previewed: "b\nmine\nc\nold\nc\nold\nc\n",
+				})
+
+				await diffViewProvider.revertChanges()
+
+				try {
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (conflicting) - the original text "a\\n" (its two sides name different lines)',
+							),
+						),
+					).toBe(true)
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (ambiguous) - the original text "shared\\n" (surviving lines frame it twice)',
+							),
+						),
+					).toBe(true)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(diffViewProvider.isEditing).toBe(false)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
 		})
 
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a

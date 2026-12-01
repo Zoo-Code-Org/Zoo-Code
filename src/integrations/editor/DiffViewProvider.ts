@@ -2154,13 +2154,19 @@ export class DiffViewProvider {
 					// of these places and names none of them, so a later region may only land after the
 					// last. Deriving the boundary from the edits list instead would leave it behind the
 					// region it just refused, because a refusal is exactly the case with no edit.
+					// Every scan in this loop starts from the boundary the region itself was searched
+					// from, not from where the scan before it stopped. A copy that begins before that
+					// stop and ends past it is invisible to a scan that starts at it, and skipping such
+					// a copy leaves the boundary short of the last place the buffer holds this region,
+					// which is what lets a later region land on a line the user wrote. The boundary is
+					// the furthest of the scan results, so a region framed once still rolls back.
 					for (const scan of regionScans) {
 						const past = this.lastEligibleCopyEnd(
 							current,
 							scan.needle,
 							scan.lead,
 							scan.width,
-							regionEnd,
+							prevEnd,
 							scan.landing,
 						)
 						if (past !== undefined && past > regionEnd) {
