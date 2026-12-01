@@ -175,7 +175,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		currentTaskIdRef.current = currentTaskId
 	}, [currentTaskId])
 
-	useEffect(() => {
+	// Mirror the committed render into the refs inside the layout phase: a
+	// click that lands between the DOM commit and the passive-effect flush
+	// must read the ask and message state of the render it clicked (#998
+	// review, human round 1 — a stale ref here sent the response without
+	// its named row).
+	useLayoutEffect(() => {
 		messagesRef.current = messages
 	}, [messages])
 
@@ -315,7 +320,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	>(new Map())
 
 	const clineAskRef = useRef(clineAsk)
-	useEffect(() => {
+	useLayoutEffect(() => {
 		clineAskRef.current = clineAsk
 	}, [clineAsk])
 
