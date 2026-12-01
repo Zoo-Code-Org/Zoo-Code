@@ -10682,6 +10682,147 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("drops a deferred pin rollback once a newer writer claims the pin", async () => {
+			// Review comment 4753606259 asks that retained rollback state keep any newer user selection, and an
+			// obligation that outlives the deletion it waited on is a newer selection a later rollback would still
+			// undo. The blocking deletion here succeeds, so the pin stays on its replacement and the earlier
+			// failure owes the pin it moved; the open view then selects a profile of its own. The obligation has
+			// to go with the claim it waited on, so the view ends where its user left it and nothing is left for a
+			// later rollback to rewrite. Profiles, view ids and error text are unique to this cell because the
+			// doubles in this suite keep state between cells.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			let firstDeletion: Promise<void> | undefined
+			let secondDeletion: Promise<void> | undefined
+			let releaseFirstActivation: () => void = () => {}
+			const firstHold = new Promise<void>((resolve) => {
+				releaseFirstActivation = resolve
+			})
+			const staleView = "chainstale-staleView-view"
+			const pinOf = (viewId: string): string | undefined =>
+				(
+					mockContext.globalState.get("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+				)[viewId]?.currentApiConfigName
+			const claims = ClineProvider["durableViewPinWriteOwnersByViewId"]
+			const deferred = ClineProvider["deferredViewPinRollbacksByViewId"]
+			const originalProfile: ProviderSettingsEntry = {
+				name: "chainstale-original-profile",
+				id: "chainstale-original-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const replacementProfile: ProviderSettingsEntry = {
+				name: "chainstale-replacement-profile",
+				id: "chainstale-replacement-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const thirdProfile: ProviderSettingsEntry = {
+				name: "chainstale-third-profile",
+				id: "chainstale-third-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "chainstale-keeper-profile",
+				id: "chainstale-keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			try {
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const first = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const second = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				const pinned = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(first, second, pinned)
+				const manager = first.providerSettingsManager
+				for (const entry of [originalProfile, replacementProfile, thirdProfile, keeperProfile]) {
+					await manager.saveConfig(entry.name, {
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "chainstale-" + entry.id + "-key",
+						id: entry.id,
+					})
+				}
+				await manager.activateProfile({ name: replacementProfile.name })
+				const seedSurfaces = async (instance: ClineProvider) => {
+					await instance.contextProxy.setValue("listApiConfigMeta", [
+						thirdProfile,
+						originalProfile,
+						replacementProfile,
+						keeperProfile,
+					])
+					await instance.contextProxy.setValue("currentApiConfigName", replacementProfile.name)
+				}
+				await seedSurfaces(first)
+				await seedSurfaces(second)
+				await seedSurfaces(pinned)
+				await pinned.setViewStateId(staleView)
+				await pinned.saveViewState("currentApiConfigName", originalProfile.name)
+				const firstActivation = vi.spyOn(first.providerSettingsManager, "activateProfile")
+				cleanups.push(() => {
+					firstActivation.mockRestore()
+				})
+				firstActivation.mockImplementation(async () => {
+					await firstHold
+					throw new Error("chainstale first activation down")
+				})
+				firstDeletion = first.deleteProviderProfile(originalProfile)
+				for (let attempt = 0; attempt < 50 && pinOf(staleView) !== replacementProfile.name; attempt++) {
+					await new Promise<void>((resolve) => setImmediate(resolve))
+				}
+				expect(pinOf(staleView)).toBe(replacementProfile.name)
+				secondDeletion = second.deleteProviderProfile(replacementProfile)
+				// The blocking deletion succeeds this time through the real manager activation, so the pin
+				// lands on its replacement and the claim that activation stamped stays there.
+				await secondDeletion
+				await ClineProvider["persistedViewStateWriteQueue"]
+				expect(pinOf(staleView)).toBe(thirdProfile.name)
+				releaseFirstActivation()
+				await expect(firstDeletion).rejects.toThrow("chainstale first activation down")
+				await ClineProvider["persistedViewStateWriteQueue"]
+				expect(deferred.has(staleView)).toBe(true)
+				expect(deferred.get(staleView)?.entry?.currentApiConfigName).toBe(originalProfile.name)
+				expect(deferred.get(staleView)?.hadPriorClaim).toBe(true)
+				// A newer selection of its own now takes the pin: the obligation that waited on the succeeded
+				// deletion has to go with the claim it waited on.
+				await pinned.saveViewState("currentApiConfigName", keeperProfile.name)
+				expect(pinOf(staleView)).toBe(keeperProfile.name)
+				expect(claims.has(staleView)).toBe(true)
+				expect(deferred.has(staleView)).toBe(false)
+			} finally {
+				try {
+					await firstDeletion?.catch(() => {})
+					await secondDeletion?.catch(() => {})
+					await ClineProvider["persistedViewStateWriteQueue"]
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					await disposeBuiltProvidersAndReportCleanupErrors(built)
+				}
+			}
+		})
+
 		it("keeps the pin claim whose durable entry is still stored when the claim bound is crossed", async () => {
 			// Review comment 4749512304: the pin claims keyed by the persisted view id are dropped oldest
 			// inserted first once the record passes the bound the durable map is kept to, so the claim that

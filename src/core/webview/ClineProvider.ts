@@ -1138,6 +1138,13 @@ export class ClineProvider
 	 * claim, and that claim then falls back to the profile-name rule at the merge leg.
 	 */
 	private _rememberDurableViewPinWriteOwner(viewStateId: string, owner: symbol | undefined): void {
+		// A claim this write replaces supersedes anything an earlier deletion was still owed on this pin:
+		// the writer that obligation waited on no longer controls it, and letting a later rollback rewrite
+		// a pin its user moved would undo a newer choice for an older failure.
+		const waitingRollback = ClineProvider.deferredViewPinRollbacksByViewId.get(viewStateId)
+		if (waitingRollback && waitingRollback.awaitingOwner !== owner) {
+			ClineProvider.deferredViewPinRollbacksByViewId.delete(viewStateId)
+		}
 		ClineProvider.durableViewPinWriteOwnersByViewId.set(viewStateId, owner)
 		if (ClineProvider.durableViewPinWriteOwnersByViewId.size <= ClineProvider.MAX_PERSISTED_VIEW_STATES) {
 			return
