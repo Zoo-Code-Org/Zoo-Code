@@ -695,6 +695,22 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		})
 		return { errors }
 	}
+	// Answers both destination probes as an absent file does. The move handler reads the
+	// destination's identity (ApplyPatchTool.ts:677-:685) and the create guard asks fs.access
+	// twice - once for the freshness test (guardedWrite.ts:645 via :155), once inside
+	// createIfAbsent (:200). The committed fixture answered all three with "present" while these
+	// rows seeded no destination observation, which is exactly the state the create guard
+	// refuses. Every other path keeps answering what it answered before, so source probes are
+	// left alone.
+	const armDestinationAbsent = (destKey: string): void => {
+		const enoent = (): Error => Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
+			String(target) === destKey ? Promise.reject(enoent()) : Promise.resolve(_identityOf(String(target))),
+		)
+		mockedFsPromises.default.access.mockImplementation((target: unknown) =>
+			String(target) === destKey ? Promise.reject(enoent()) : Promise.resolve(undefined),
+		)
+	}
 
 	it("update: does not observe when the pre- and post-read tokens disagree", async () => {
 		// The file changed mid-read: pre/post stats differ, so no observation is
@@ -965,6 +981,12 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	})
 
 	it("move: publishes the destination through the guarded saveDirectly with create kind", async () => {
+		// The destination is a fresh path: nothing was read there and nothing is there, which is
+		// the one state a create publish needs no observation for. Arming it for real is what
+		// keeps the guard's verdict - not the double's - in charge of whether this publishes.
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		armDestinationAbsent(destKey)
+
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
@@ -1243,6 +1265,15 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		const destKey = path.resolve("/workspace/project", "src/new.ts")
 		const BASE_INO = 2n ** 53n
 		const NEIGHBOUR_INO = BASE_INO + 1n
+		// Both names have to be there for the identity compare to be the subject at all, and a present
+		// destination is writable by a create publish only when it was read in full: with a partial
+		// source view, moving onto an existing destination is refused outright
+		// (ApplyPatchTool.ts:757-:766). So the source read is recorded complete and both entries are
+		// seeded at the very tokens the stats below answer with - the seventh argument below then
+		// reports true because the source view really was complete.
+		const reg = mockTask.observationRegistry
+		reg.observe(sourceKey, `7:${String(BASE_INO)}:1234:1700000000123456789:1700000000789999999`, true)
+		reg.observe(destKey, `7:${String(NEIGHBOUR_INO)}:1234:1700000000123456789:1700000000789999999`, true)
 		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
 			Promise.resolve(
 				String(target) === destKey
@@ -1266,7 +1297,7 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			true,
 			1000,
 			"create",
-			false,
+			true,
 			false,
 			undefined,
 		)
@@ -1279,6 +1310,23 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// source's directory, so the move has to happen: content published at the destination, the
 		// source unlinked, a report produced. Refusing this pair would be the spelling-instead-of-
 		// identity bug in reverse, and it is why the check asks the filesystem.
+		// Both spellings have to name a file for the compare to be asked at all, and a present
+		// destination is writable by a create publish only when it was read in full; with a partial
+		// source view the move onto an existing destination is refused outright
+		// (ApplyPatchTool.ts:757-:766). The source read is therefore recorded complete, and the
+		// destination gets a complete observation at the token its own identity answers with.
+		const reg = mockTask.observationRegistry
+		reg.observe(
+			path.resolve("/workspace/project", "src/old.ts"),
+			"7:4242:1234:1700000000123456789:1700000000789999999",
+			true,
+		)
+		reg.observe(
+			path.resolve("/workspace/project", "src/aliasDir/new.ts"),
+			"7:4444:1234:1700000000123456789:1700000000789999999",
+			true,
+		)
+
 		await tool.execute({ patch: moveThroughAliasPatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
@@ -1293,7 +1341,7 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			true,
 			1000,
 			"create",
-			false,
+			true,
 			false,
 			undefined,
 		)
@@ -1476,9 +1524,11 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		const reg = mockTask.observationRegistry
 		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", false)
 		reg.observe(destKey, "7:4343:1234:1700000000123456789:1700000000789999999", true)
-		mockedFsPromises.default.access.mockRejectedValueOnce(
-			Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }),
-		)
+		// The destination was read and then deleted, so it has to stay absent for every probe that
+		// asks - the move's own and the guard's two - not just for the first one. A one-shot
+		// ENOENT was consumed by the move's probe and left the guard's freshness test answering
+		// "present", the state the guard refuses for a partial observation.
+		armDestinationAbsent(destKey)
 		const completeAtPublish: Array<boolean | undefined> = []
 		mockSaveDirectly.mockImplementationOnce(async () => {
 			completeAtPublish.push(reg.get(destKey)?.complete)
@@ -1563,6 +1613,9 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const destKey = path.resolve("/workspace/project", "src/new.ts")
 		const reg = mockTask.observationRegistry
+		// The destination is fresh: a create onto an absent path needs no prior read, so the
+		// completeness this row reports is earned by the source read alone.
+		armDestinationAbsent(destKey)
 		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
 		mockSaveDirectly.mockImplementationOnce(async () => {
 			reg.observe(destKey, "7:4343:1234:1700000000123456789:1700000000789999999", true)
@@ -1589,6 +1642,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	it("move: authorizes the destination publish as complete when the source was read in full", async () => {
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		mockTask.observationRegistry.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		// Fresh destination, read in full at the source: this is the pair of facts that makes the
+		// complete claim true, and the guard has to be able to write the destination for the
+		// publish to be a publish at all.
+		armDestinationAbsent(path.resolve("/workspace/project", "src/new.ts"))
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -1620,9 +1677,9 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		const reg = mockTask.observationRegistry
 		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", false)
 		reg.observe(destKey, "7:4343:1234:1700000000123456789:1700000000789999999", true)
-		mockedFsPromises.default.access.mockRejectedValueOnce(
-			Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }),
-		)
+		// Absent for every probe, not for the first one only: the guard asks the same question the
+		// move does, and a one-shot ENOENT left it a present file to replace with a partial view.
+		armDestinationAbsent(destKey)
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -1661,10 +1718,16 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// Fail only the stat that follows the hunk read. The pre-read stat, and everything after
 		// - the same-file identity pair the move check asks - keep answering with the per-path
 		// identity the committed rows rely on, so the flow reaches the publish like any other move.
+		// The destination's own stat answers ENOENT as well, because that is what the access probe
+		// below already answers: a row that says the destination is gone has to say it gone to both
+		// primitives, or the guard reads a present file at the very path the move just deleted.
 		let sourceStats = 0
 		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
 			if (String(target) === sourceKey && ++sourceStats === 2) {
 				return Promise.reject(Object.assign(new Error("EIO: i/o error, stat failed"), { code: "EIO" }))
+			}
+			if (String(target) === destKey) {
+				return Promise.reject(Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }))
 			}
 			return Promise.resolve(_identityOf(String(target)))
 		})
@@ -1985,6 +2048,11 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		const destKey = path.resolve("/workspace/project", "src/new.ts")
 		const reg = mockTask.observationRegistry
 		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		// The subject is a destination that committed and then conflicted with unsaved buffer
+		// edits, so the destination is a present file the guard had to be willing to write:
+		// that needs a complete observation at its own token. The withdrawal asserted below is
+		// still the point - it starts here and the finally sweep removes it.
+		reg.observe(destKey, "7:4343:1234:1700000000123456789:1700000000789999999", true)
 		mockSaveDirectly.mockRejectedValueOnce(
 			new CommittedWriteBufferConflictError(
 				destKey,
@@ -2008,11 +2076,15 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(reported.message).toContain("src/new.ts committed but")
 		expect(reported.message).toContain("src/old.ts was not removed")
 		expect(reported.message).toContain("do not retry")
-		// The half-applied state is stated, not implied: the source was never unlinked, and the
-		// destination's tool-recorded observation is withdrawn by the finally sweep, so it cannot
-		// authorize a later edit of content the model never read.
+		// The half-applied state is stated, not implied: the source was never unlinked. The
+		// destination keeps the entry the model earned on its own read - a move this layer refused
+		// does not rewrite a read it never touched. This is where honest arming changed what the
+		// row can claim: the committed fixture asserted undefined here, and that was only true
+		// because the row had put nothing at the destination at all, so there was nothing to
+		// withdraw and no state the guard was ever being asked to write.
 		expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
-		expect(reg.get(destKey)).toBeUndefined()
+		expect(reg.get(destKey)?.complete).toBe(true)
+		expect(reg.get(destKey)?.version).toBe("7:4343:1234:1700000000123456789:1700000000789999999")
 	})
 
 	it("move: the destination cannot claim completeness when the source was never observed", async () => {
@@ -2059,6 +2131,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// downgrade, and the carry must not dereference a missing observation.
 		const destKey = path.resolve("/workspace/project", "src/new.ts")
 		const reg = mockTask.observationRegistry
+		// Nothing was read at the destination and nothing is there: the pair the create guard
+		// accepts without an observation. Arm the second half, or this is a publish the double
+		// granted and the guard would have refused.
+		armDestinationAbsent(destKey)
 		reg.observe(
 			path.resolve("/workspace/project", "src/old.ts"),
 			"7:4242:1234:1700000000123456789:1700000000789999999",
@@ -2083,6 +2159,9 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	it("move: withdraws the source observation when its unlink fails after the destination published", async () => {
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const reg = mockTask.observationRegistry
+		// The destination is fresh, so the publish this row orders against the source unlink is
+		// one the guard would actually perform rather than one only the double accepted.
+		armDestinationAbsent(path.resolve("/workspace/project", "src/new.ts"))
 		const events: string[] = []
 		mockedFsPromises.default.unlink.mockImplementationOnce(async () => {
 			events.push("unlink")
