@@ -4281,21 +4281,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.emit(RooCodeEventName.TaskStarted)
 
 		while (!this.abort) {
-			// A headless run stops at its turn cap instead of looping forever.
-			// `subagentPartial` tells the parent the report is incomplete.
-			// A `maxTurns` of 0 means unlimited, so the cap only applies when > 0.
-			if (
-				this.subagent &&
-				this.maxTurns !== undefined &&
-				this.maxTurns > 0 &&
-				this.subagentTurnCount >= this.maxTurns
-			) {
-				this.subagentPartial = true
-				break
-			}
-
-			this.subagentTurnCount++
-
 			const didEndLoop = await this.recursivelyMakeClineRequests(nextUserContent, includeFileDetails)
 			includeFileDetails = false // We only need file details the first time.
 
@@ -4344,6 +4329,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			if (this.abort) {
 				throw new Error(`[RooCode#recursivelyMakeRooRequests] task ${this.taskId}.${this.instanceId} aborted`)
+			}
+
+			// A headless run stops at its turn cap at the request boundary, not
+			// only at the outer loop: one call to this method can send several
+			// requests through the stack. A retry of the current request belongs
+			// to the same turn. `maxTurns` of 0 means unlimited.
+			const isRequestRetry = (currentItem.retryAttempt ?? 0) > 0
+			if (this.subagent && !isRequestRetry) {
+				if (this.maxTurns !== undefined && this.maxTurns > 0 && this.subagentTurnCount >= this.maxTurns) {
+					this.subagentPartial = true
+					return true
+				}
+
+				this.subagentTurnCount++
 			}
 
 			if (this.consecutiveMistakeLimit > 0 && this.consecutiveMistakeCount >= this.consecutiveMistakeLimit) {
