@@ -6556,6 +6556,134 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("compensates the mode mapping when the mapping write is the one that fails", async () => {
+			// Review cid 4746968719. The explicit mapping used to be written after the group,
+			// so a rejected mapping reported a failed activation while the manager selection,
+			// the shared settings and this view's pin had already moved - and the compensation
+			// had already run past them, so nothing put them back. The mapping is one of the
+			// group's writes now, so this failure compensates the mapping along with the rest.
+			// The prior mapping is a real id: the row checks the restored VALUE, not merely that
+			// something was written back.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(true)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("new-id")
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "getCurrentProfileName").mockResolvedValue("old-profile")
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("old-mode-id")
+			const mappingWrites = vi
+				.spyOn(provider.providerSettingsManager, "setModeConfig")
+				.mockRejectedValue(new Error("mode mapping write failed"))
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+			await expect(provider.activateProviderProfile({ name: "new-profile" })).rejects.toThrow(
+				"mode mapping write failed",
+			)
+
+			// The attempt, then the restore of the id the activation overwrote: two calls, and
+			// the second one names the prior mapping rather than the new one.
+			expect(mappingWrites.mock.calls).toEqual([
+				["code", "new-id"],
+				["code", "old-mode-id"],
+			])
+			// The writes that used to survive this failure are compensated with it.
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+			await provider.dispose()
+		})
+
+		it("restores an absent prior mode mapping when the mapping write fails", async () => {
+			// The other shape of the same compensation: a mode with no mapping yet. Restoring
+			// "the prior value" here means leaving the mode unmapped, not inventing an id.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(true)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("new-id")
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "getCurrentProfileName").mockResolvedValue("old-profile")
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			const mappingWrites = vi
+				.spyOn(provider.providerSettingsManager, "setModeConfig")
+				.mockRejectedValue(new Error("mode mapping write failed"))
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+			await expect(provider.activateProviderProfile({ name: "new-profile" })).rejects.toThrow(
+				"mode mapping write failed",
+			)
+
+			expect(mappingWrites.mock.calls).toEqual([
+				["code", "new-id"],
+				["code", undefined],
+			])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+			await provider.dispose()
+		})
+
+		it("writes the mode mapping on its own when the activation skips the current task rebuild", async () => {
+			// The one path that still writes the mapping outside the group: an activation that
+			// skips the rebuild has no group and nothing to compensate, so the mapping is a
+			// single write and no restore follows it.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("old-mode-id")
+			const mappingWrites = vi
+				.spyOn(provider.providerSettingsManager, "setModeConfig")
+				.mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+			await provider.activateProviderProfile({ name: "new-profile" }, { skipCurrentTaskRebuild: true })
+
+			expect(mappingWrites.mock.calls).toEqual([["code", "new-id"]])
+			await provider.dispose()
+		})
+
 		it("does not resurrect a pruned sibling entry that the sibling cleared mid-window", async () => {
 			const provider = new ClineProvider(
 				mockContext,

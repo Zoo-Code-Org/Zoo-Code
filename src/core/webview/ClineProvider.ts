@@ -4074,6 +4074,26 @@ export class ClineProvider
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
 
+		// The mode has to be known before the group below, because the explicit mode mapping
+		// is one of the writes this activation performs. Read afterwards, the mapping landed
+		// after the compensation had already run: a rejected mapping write then reported
+		// failure while the manager selection, the shared settings and this view's pin had
+		// already changed, and nothing put them back. Review cid 4746968719 restores the
+		// mapping inside the same compensation as those writes, so the read moves ahead of
+		// the group. The single getState call is the group's own - the paths below read the
+		// mode from here rather than asking again.
+		const { mode } = await this.getState()
+		const writesModeConfig = id && persistModeConfig
+		let priorModeConfigId: string | undefined
+		if (writesModeConfig) {
+			try {
+				priorModeConfigId = await this.providerSettingsManager.getModeConfigId(mode)
+			} catch {
+				// Best-effort snapshot, as in upsertProviderProfile: when the prior mapping
+				// cannot be read the compensation restores the mapping as absent.
+			}
+		}
+
 		if (!skipCurrentTaskRebuild) {
 			// See `upsertProviderProfile` for a description of what this is doing.
 			const activationSnapshot = this._snapshotProfileActivationState()
@@ -4085,6 +4105,12 @@ export class ClineProvider
 					// activated profile: a plain ContextProxy write would leave a stale loaded
 					// currentApiConfigName shadowing the new value in getValues().
 					this.setValue("currentApiConfigName", name),
+					// The explicit mode mapping joins the group: a rejected mapping write is now a
+					// rejected activation, so the compensation above runs over it together with the
+					// selection, the settings and the pin rather than being skipped because the
+					// mapping was still to come. Route through this.setModeConfig so this provider's
+					// cached mapping commits with the activation, as in upsertProviderProfile.
+					...(writesModeConfig ? [this.setModeConfig(mode, id)] : []),
 					this.contextProxy.setProviderSettings(providerSettings),
 					// setProviderSettings writes the shared store directly, bypassing the
 					// view-local mutation path: clear this view's buffered apiConfiguration
@@ -4101,14 +4127,35 @@ export class ClineProvider
 				// Compensate every write that may have landed before the failure,
 				// including the manager selection written by activateProfile.
 				await this._restoreProviderManagerSelection(managerSelectionSnapshot)
+				// The mode mapping is compensated here, between the manager selection and the
+				// shared and per-view state: the manager store is what the profile list and the
+				// shared settings are derived from, and the mapping belongs with them rather than
+				// after them. Restoring it through the manager rather than this.setModeConfig
+				// keeps the cache out of the rollback - the cache is rebuilt by the state restore
+				// below - and an absent prior mapping restores as absent. A failed restore is
+				// logged, not thrown, so it can neither strand the rest of the compensation nor
+				// replace the original failure. Same shape as upsertProviderProfile's mode-mapping
+				// restore.
+				if (writesModeConfig) {
+					try {
+						await this.providerSettingsManager.setModeConfig(mode, priorModeConfigId as string)
+					} catch (restoreError) {
+						this.log(
+							`[ClineProvider] profile-activation rollback failed for the mode mapping: ${
+								restoreError instanceof Error ? restoreError.message : String(restoreError)
+							}`,
+						)
+					}
+				}
 				await this._restoreProfileActivationState(activationSnapshot)
 				throw error
 			}
 		}
 
-		const { mode } = await this.getState()
-
-		if (id && persistModeConfig) {
+		// The group above owns the mapping write for every activation that rebuilds the
+		// current task. Without that group - a restoration-style activation that skips the
+		// rebuild - there is nothing to compensate, so the mapping is written on its own.
+		if (writesModeConfig && skipCurrentTaskRebuild) {
 			await this.setModeConfig(mode, id)
 		}
 
