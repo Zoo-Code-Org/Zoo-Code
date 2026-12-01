@@ -154,8 +154,11 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		const activeToolCallIds = new Set<string>()
 
 		// An iterator error is normalized only after the usage record below has been handed to the
-		// caller, so a mid-stream failure cannot bypass the tokens already streamed.
+		// caller, so a mid-stream failure cannot bypass the tokens already streamed. The failure is
+		// tracked beside its value because a rejection can carry `undefined`, and that rejection must
+		// still reach the handler instead of ending the stream normally after partial output.
 		let streamError: unknown = undefined
+		let streamFailed = false
 
 		try {
 			for await (const chunk of stream) {
@@ -242,6 +245,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			// iterator itself (e.g. a mid-stream abort); record them here so the usage
 			// record below still reaches the caller before the normalized error does.
 			streamError = error
+			streamFailed = true
 		}
 
 		// Usage before the verdict: a captured usage record must reach the caller ahead of an
@@ -251,7 +255,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			yield this.processUsageMetrics(lastUsage, this.getModel().info)
 		}
 
-		if (streamError !== undefined) {
+		if (streamFailed) {
 			throw handleOpenAIRequestError(streamError, this.providerName, metadata?.abortSignal)
 		}
 

@@ -305,6 +305,13 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let lastUsage
 			const activeToolCallIds = new Set<string>()
 
+			// An iterator error is normalized only after the usage record below has been handed to
+			// the caller. The failure is tracked beside its value because a rejection can carry
+			// `undefined`, and that rejection must still reach the handler instead of completing
+			// the stream after partial output.
+			let streamError: unknown = undefined
+			let streamFailed = false
+
 			try {
 				for await (const chunk of stream) {
 					// Streaming-loop abort defense: the for-await above already pulled this
@@ -342,9 +349,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					}
 				}
 			} catch (error) {
-				// The creation-site catch does not cover errors raised by the async
-				// iterator itself (e.g. a mid-stream abort); normalize them the same way.
-				throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
+				// The creation-site catch does not cover errors raised by the async iterator itself
+				// (e.g. a mid-stream abort); record them so the usage record below still reaches the
+				// caller before the normalized error does.
+				streamError = error
+				streamFailed = true
 			}
 
 			// Usage before the verdict: a stream that recorded usage and then observed the cancellation
@@ -352,6 +361,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// streamed disappears from the task's accounting exactly when the stream stops early.
 			if (lastUsage) {
 				yield this.processUsageMetrics(lastUsage, modelInfo)
+			}
+
+			if (streamFailed) {
+				throw handleOpenAIRequestError(streamError, this.providerName, metadata?.abortSignal)
 			}
 
 			// Post-loop abort defense: a signal that aborted while the loop was running must
@@ -601,13 +614,23 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					extraBody: this.extraBody,
 					reasoningScope: responsesReasoningScope(this.client.baseURL),
 				})
-				const response = await this.client.responses.create(
-					{ ...body, stream: false },
-					{
-						...(options?.abortSignal ? { signal: options.abortSignal } : {}),
-						...(hasUsableTimeout(options?.timeoutMs) ? { timeout: toSdkTimeoutMs(options.timeoutMs) } : {}),
-					},
-				)
+				let response
+				try {
+					response = await this.client.responses.create(
+						{ ...body, stream: false },
+						{
+							...(options?.abortSignal ? { signal: options.abortSignal } : {}),
+							...(hasUsableTimeout(options?.timeoutMs)
+								? { timeout: toSdkTimeoutMs(options.timeoutMs) }
+								: {}),
+						},
+					)
+				} catch (error) {
+					// A native abort raised while the Responses body is read must reach the caller as
+					// the provider's abort contract, exactly as the Chat Completions branch below does;
+					// the outer catch only rewraps errors a branch has already normalized.
+					throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal)
+				}
 				assertResponsesApiSuccess(response)
 				return response.output
 					.flatMap((item) =>

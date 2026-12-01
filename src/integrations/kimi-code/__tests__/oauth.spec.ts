@@ -1263,7 +1263,7 @@ describe("KimiCodeOAuthManager", () => {
 		expect(manager.getState().status).toBe("authenticated")
 	})
 
-	it("keeps a cancelled refresh's rollback delete from reaching a newer write", async () => {
+	it("keeps the credentials a cancelled waiter was storing when it detached", async () => {
 		const key = "kimi-code-oauth-credentials"
 		const { context, values } = createContext()
 		values.set(
@@ -1272,90 +1272,61 @@ describe("KimiCodeOAuthManager", () => {
 		)
 		const manager = new KimiCodeOAuthManager()
 		manager.initialize(context)
-		// Both saves park inside secrets.store so the writes land in the order the race allows. The
-		// rollback's re-read parks too, which is what a newer store completing between the rollback's
-		// first read and its delete looks like from the manager's side.
-		const parkedWrites: { value: string; release: () => void }[] = []
-		vi.mocked(context.secrets.store).mockImplementation(
-			(storedKey, value) =>
-				new Promise<void>((resolve) =>
-					parkedWrites.push({
-						value,
-						release: () => {
-							values.set(storedKey, value)
-							resolve()
-						},
-					}),
-				),
+		// The store parks so the only waiter detaches while the rotated pair is already on its way to
+		// SecretStorage. The provider rotated that refresh token, so the write cannot be reproduced:
+		// rolling it back would delete the only copy and strand the next launch at the sign-in screen.
+		let releaseStore: () => void = () => {}
+		const storeGate = new Promise<void>((resolve) => {
+			releaseStore = resolve
+		})
+		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
+			await storeGate
+			values.set(storedKey, value)
+		})
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }),
+				{ status: 200 },
+			),
 		)
-		// The read that answers with the cancelled refresh's own token is that refresh's rollback read:
-		// no other read in either chain can see that write on disk. The read after it is the re-read
-		// that guards the delete, so it waits here.
-		const readValues: (string | undefined)[] = []
-		let parkReread: () => void = () => {}
-		const rereadGate = new Promise<void>((resolve) => {
-			parkReread = resolve
-		})
-		let gateOpen = false
-		vi.mocked(context.secrets.get).mockImplementation(async (readKey) => {
-			if (gateOpen) {
-				await rereadGate
-			}
-			const stored = values.get(readKey)
-			readValues.push(stored)
-			if (stored?.includes("cancelled")) {
-				gateOpen = true
-			}
-			return stored
-		})
-		let resolveFirstPost!: (response: Response) => void
-		let posts = 0
-		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
-			posts++
-			if (posts === 1) {
-				return new Promise<Response>((resolve) => {
-					resolveFirstPost = resolve
-				})
-			}
-			return Promise.resolve(
-				new Response(
-					JSON.stringify({ access_token: "replacement", refresh_token: "rotated", expires_in: 3600 }),
-					{ status: 200 },
-				),
-			)
-		})
-		// Refresh A starts for one caller, its POST resolves, and its save parks inside secrets.store.
 		const leaving = new AbortController()
 		const leavingWaiter = manager.getAccessToken(false, leaving.signal)
-		await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledOnce())
-		resolveFirstPost(
-			new Response(JSON.stringify({ access_token: "cancelled", refresh_token: "rotated", expires_in: 3600 }), {
-				status: 200,
-			}),
-		)
-		await vi.waitFor(() => expect(parkedWrites).toHaveLength(1))
-		expect(parkedWrites[0]?.value).toContain("cancelled")
-		// Its last waiter cancels, so A's controller aborts. The next caller starts a replacement
-		// refresh, and nothing has changed the generation the two refreshes captured.
+		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
 		leaving.abort()
 		await expect(leavingWaiter).rejects.toMatchObject({ name: "AbortError" })
-		const replacementWaiter = manager.getAccessToken(false)
-		await vi.waitFor(() => expect(parkedWrites).toHaveLength(2))
-		expect(parkedWrites[1]?.value).toContain("replacement")
-		expect(posts).toBe(2)
-		// A's write lands first, so its rollback reads its own token back and its re-read parks here.
-		parkedWrites[0]?.release()
-		await vi.waitFor(() => expect(readValues.some((stored) => stored?.includes("cancelled"))).toBe(true))
-		// The replacement's write completes while that re-read is parked: the delete must not be issued
-		// once a newer value is on disk, because the delete would land on it.
-		parkedWrites[1]?.release()
-		parkReread()
-		await expect(replacementWaiter).resolves.toBe("replacement")
+		releaseStore()
+		await vi.waitFor(() => expect(values.get(key)).toContain("rotated-refresh"))
+		// The value on disk is this refresh's own write, so the ownership check must not delete it.
 		expect(context.secrets.delete).not.toHaveBeenCalled()
-		expect(values.get(key)).toContain("replacement")
-		expect(values.get(key)).not.toContain("cancelled")
 		expect(manager.getState().status).toBe("authenticated")
-		expect(await manager.getAccessToken()).toBe("replacement")
-		expect(posts).toBe(2)
+		// A fresh manager reads what was kept, which is the relaunch path the rollback broke.
+		const reloaded = new KimiCodeOAuthManager()
+		reloaded.initialize(context)
+		expect(await reloaded.isAuthenticated()).toBe(true)
+		expect(await reloaded.getAccessToken()).toBe("rotated")
+	})
+
+	it("stores the refreshed credentials when the waiter never detaches", async () => {
+		// Positive control for the row above: the same fixture without a cancellation stores the
+		// rotated pair and issues no rollback delete, so the kept write is not an artifact of the race.
+		const key = "kimi-code-oauth-credentials"
+		const { context, values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 }),
+				{ status: 200 },
+			),
+		)
+
+		await expect(manager.getAccessToken(false, new AbortController().signal)).resolves.toBe("rotated")
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+		expect(values.get(key)).toContain("rotated-refresh")
+		expect(manager.getState().status).toBe("authenticated")
 	})
 })

@@ -264,6 +264,12 @@ export class KimiCodeOAuthManager {
 	private refreshPromise: Promise<string | null> | null = null
 	private refreshController: AbortController | null = null
 	private refreshWaiters: Set<{ signal?: AbortSignal }> | null = null
+	// Commit phase: the token POST has resolved and the rotated pair is on its way to SecretStorage.
+	// Detaching the last waiter still aborts the POST controller (nothing is left to cancel), but it
+	// must not revoke ownership of the write that is already in flight: the rotated refresh token is
+	// issued once, so rolling back the only copy strands the next launch at the sign-in screen. A
+	// replacement refresh waits for this phase to end instead of racing the store with a second POST.
+	private refreshCommitting = false
 	// Sign-out fence: while credentials are being cleared no new refresh may start, so the drain
 	// in clearCredentials() terminates and a caller cannot re-install what its delete removes. The
 	// fence is a count rather than a flag because two sign-outs can overlap - the first one's
@@ -368,8 +374,9 @@ export class KimiCodeOAuthManager {
 		}
 		if (this.clearFenceCount > 0) return null
 		// A pending refresh whose controller was already aborted can never settle successfully:
-		// start a replacement even if the old promise has not run its finally yet.
-		if (!this.refreshPromise || this.refreshController?.signal.aborted) {
+		// start a replacement even if the old promise has not run its finally yet. A refresh that
+		// is committing its own write is the exception - it still settles with that write's token.
+		if (!this.refreshPromise || (this.refreshController?.signal.aborted && !this.refreshCommitting)) {
 			this.startRefresh(credentials)
 		}
 		return this.awaitRefresh(signal)
@@ -386,10 +393,15 @@ export class KimiCodeOAuthManager {
 		// this refresh's controller was aborted (the check in getAccessToken), so the cancellation half
 		// is what keeps a cancelled refresh from advancing the generation while a replacement that
 		// captured the same generation is still storing - without it, that replacement would fail its
-		// own post-store check and delete the credentials it had just written.
-		const ownsThisRefresh = () => generation === this.credentialsGeneration && !controller.signal.aborted
+		// own post-store check and delete the credentials it had just written. The commit phase is the
+		// one window where a cancellation no longer revokes ownership: the write it would roll back is
+		// the rotated pair this very refresh obtained, and no later POST can re-issue it.
+		const ownsThisRefresh = () =>
+			generation === this.credentialsGeneration && (this.refreshCommitting || !controller.signal.aborted)
 		this.refreshPromise = refreshKimiCodeAccessToken(credentials, controller.signal)
 			.then(async (next) => {
+				// The POST resolved, so the save that follows owns its write until it settles.
+				this.refreshCommitting = true
 				if (!(await this.saveCredentials(next, ownsThisRefresh))) return null
 				return next.accessToken
 			})
@@ -413,6 +425,7 @@ export class KimiCodeOAuthManager {
 				return null
 			})
 			.finally(() => {
+				this.refreshCommitting = false
 				// A replacement refresh may have started while this one was settling: only the
 				// still-current refresh may clear the shared state.
 				if (this.refreshController !== controller) {

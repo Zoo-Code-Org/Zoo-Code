@@ -1232,6 +1232,30 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 		expect(result.message).toBe("TestProvider completion error: upstream died")
 	})
 
+	it("rejects when the iterator rejects with undefined instead of completing", async () => {
+		// A rejection whose reason is `undefined` is still a failure. Tracking the failure only
+		// through the captured value made the post-loop check read "no error", so the stream
+		// completed normally after the partial output it had already emitted.
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield { choices: [{ delta: { content: "partial " } }] }
+				throw undefined
+			})(),
+		)
+
+		const collected: unknown[] = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of handler.createMessage("system prompt", [])) {
+					collected.push(chunk)
+				}
+			})(),
+		)
+
+		expect(collected).toMatchObject([{ type: "text", text: "partial " }])
+		expect(result.message).toBe("TestProvider completion error: undefined")
+	})
+
 	it("discards a completePrompt response that arrives after the caller aborted", async () => {
 		// The create() call resolves normally while the caller's abort lands in the same
 		// window: the post-await re-check must discard the response and raise the abort
