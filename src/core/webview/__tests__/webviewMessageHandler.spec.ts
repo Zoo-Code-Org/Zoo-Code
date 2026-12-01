@@ -90,6 +90,7 @@ import { flushModels, getModels } from "../../../api/providers/fetchers/modelCac
 import { getLMStudioModels } from "../../../api/providers/fetchers/lmstudio"
 import { getCommands } from "../../../services/command/commands"
 import { ensureDcgInstalled } from "../../../services/destructive-command-guard"
+import { flushMacrotasks } from "../../../test-utils/timers"
 import {
 	handleCreateRule,
 	handleDeleteRule,
@@ -3609,6 +3610,80 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
 			}),
 		).rejects.toThrow("repair write rejected")
+	})
+
+	it("shows the rename error before awaiting a repair that has not begun", async () => {
+		// Review cid 4751099445: "If activation times out but never settles, the repair waits
+		// behind it without a deadline. Line 2816 never shows the rename error. Show the error
+		// before awaiting the repair. Keep the repair queued and report its result separately."
+		// The quoted line is webviewMessageHandler.ts:2816 at 01ea0ffdaa - the notification, which
+		// sat below the repair await. The repair is asked for behind the mutation that timed out,
+		// so this await has no ceiling until that write begins: a repair that never reaches its
+		// turn leaves the handler parked, and everything written after the await - the rename log
+		// and the notification with it - is never reached. The double below never settles, so the
+		// row sees that state directly instead of inferring it from a timeout. The drains below
+		// use the shared setImmediate helper, so the row touches no timer state: a failed
+		// assertion here cannot leave fake timers installed for the rows that run after it, and
+		// nothing here depends on the wall clock, the file system, or vitest's default timeout.
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		// Asked for and never answered: no resolution, no rejection. That is what a repair still
+		// queued behind an unsettled mutation looks like from the caller's side.
+		let settleRepair!: (outcome: "settled" | "rejected") => void
+		const repair = vi.fn(
+			() =>
+				new Promise<void>((resolve, reject) => {
+					settleRepair = (outcome) => {
+						if (outcome === "settled") {
+							resolve()
+							return
+						}
+						reject(new Error("repair write rejected"))
+					}
+				}),
+		)
+		provider.enqueueSharedProfileSelectionRepair = repair
+		const dispatch = webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+		// The settle state is recorded rather than awaited, so a notification that never arrived
+		// reads as a failed assertion here instead of a hung test.
+		let dispatchState = "pending"
+		void dispatch.then(
+			() => {
+				dispatchState = "settled"
+			},
+			() => {
+				dispatchState = "rejected"
+			},
+		)
+		await flushMacrotasks()
+		// The handler has reached its await: the repair was requested once, the user has already
+		// been told the rename failed, and the rename's own error line is already in the log -
+		// while the dispatch is still parked on a repair that has not begun.
+		expect(repair).toHaveBeenCalledTimes(1)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("common:errors.rename_api_config")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration:"))
+		expect(dispatchState).toBe("pending")
+		// The repair answers late, and badly. The user was told already, so the rejection is free
+		// to travel on its own channel: that is where the message dispatch learns the shared
+		// selection never landed, and the repair's own failure line is logged next to it.
+		settleRepair("rejected")
+		await flushMacrotasks()
+		await expect(dispatch).rejects.toThrow("repair write rejected")
+		expect(dispatchState).toBe("rejected")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining("Shared profile selection repair failed after rename:"),
+		)
 	})
 
 	it("re-points views with the stored record instead of the raw webview payload", async () => {

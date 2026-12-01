@@ -2776,13 +2776,21 @@ export const webviewMessageHandler = async (
 					// transaction committed - oldName already deleted, views and tasks already
 					// re-pointed - so this branch takes the second shape: the rename stands and the
 					// shared selection is moved onto the stored name instead of left on the deleted one.
+					// The rename is reported before anything else in this catch is awaited - review cid
+					// 4751099445. The repair below is queued behind the mutation that timed out, so this
+					// catch cannot assume that await returns: a repair that never reaches its turn leaves
+					// the handler parked, and a notification written after that await is never shown.
+					provider.log(
+						`Error rename api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
+					)
+					vscode.window.showErrorMessage(t("common:errors.rename_api_config"))
 					// The repair has a failure of its own to report, and reporting it must not cost the
-					// user the rename notification: the failure is recorded here, the log and the
-					// notification below still run, and the rejection is rethrown once they have. A
-					// silent catch would leave the message dispatch (ClineProvider.ts onReceiveMessage,
-					// at rethrowing its failure; ClineProvider.ts:2872 at 01ea0ffdaa) never seeing a repair
-					// that did not land - review cid 4750230092 asks that this stays
-					// visible to the caller as well as to the user.
+					// user the notification above: the failure is recorded here, logged on its own line,
+					// and rethrown once the user has been told. A silent catch would leave the message
+					// dispatch (ClineProvider.ts onReceiveMessage, at rethrowing its failure;
+					// ClineProvider.ts:2872 at 01ea0ffdaa) never seeing a repair that did not land -
+					// review cid 4750230092 asks that this stays visible to the caller as well as to the
+					// user.
 					let selectionRepairFailure: { error: unknown } | undefined
 					if (renameCommitted && committedNewName) {
 						// Review cid 4746979132: the activation above runs with runToCompletion, so a
@@ -2811,14 +2819,10 @@ export const webviewMessageHandler = async (
 							)
 						}
 					}
-					provider.log(
-						`Error rename api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
-					)
-
-					vscode.window.showErrorMessage(t("common:errors.rename_api_config"))
-					// The repair failure is rethrown only after the user has been told: the dispatch
-					// wrapper still sees the rejection (it rethrows at ClineProvider.ts:2872 at 01ea0ffdaa),
-					// and the log plus the notification above are what the user gets either way.
+					// Rethrown because the notification is not the whole report: the dispatch wrapper
+					// rethrows its own failure (ClineProvider.ts:2872 at 01ea0ffdaa) and that is how a
+					// caller learns the shared selection never landed. The user was told above, so
+					// rethrowing here cannot cost them that notification.
 					if (selectionRepairFailure) {
 						throw selectionRepairFailure.error
 					}
