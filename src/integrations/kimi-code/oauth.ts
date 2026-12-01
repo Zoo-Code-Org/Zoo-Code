@@ -85,7 +85,6 @@ function createOAuthAbortError(): Error {
 interface CancellingPost {
 	response: Response
 	settle: () => void
-	detachCaller: () => void
 }
 
 async function postForm(
@@ -105,9 +104,6 @@ async function postForm(
 		signal?.removeEventListener("abort", forwardAbort)
 		clearTimeout(timeout)
 	}
-	// Headers arrived: the server has issued the pair, so the caller's stop must no longer abandon
-	// the body. Only the request deadline bounds the rest of the read.
-	const detachCaller = () => signal?.removeEventListener("abort", forwardAbort)
 	try {
 		const response = await fetch(endpoint, {
 			method: "POST",
@@ -118,7 +114,10 @@ async function postForm(
 			body: new URLSearchParams(values).toString(),
 			signal: controller.signal,
 		})
-		return { response, settle, detachCaller }
+		// The server answered, so the caller's stop no longer abandons the body: only the request
+		// deadline bounds the rest of the read, and a pair already on the wire is kept.
+		signal?.removeEventListener("abort", forwardAbort)
+		return { response, settle }
 	} catch (error) {
 		// Nothing will read a body from a POST that never produced a response, so the forwarder
 		// is detached on this path and nothing else.
@@ -148,15 +147,12 @@ async function readOAuthError(response: Response): Promise<KimiCodeOAuthError> {
 }
 
 export async function requestDeviceAuthorization(signal?: AbortSignal) {
-	const { response, settle, detachCaller } = await postForm(
+	const { response, settle } = await postForm(
 		KIMI_CODE_OAUTH_CONFIG.deviceAuthorizationEndpoint,
 		{ client_id: KIMI_CODE_OAUTH_CONFIG.clientId },
 		signal,
 	)
 	try {
-		// The server answered, so its body is read under the request deadline instead of the caller's
-		// signal: a response that is already on the wire is not abandoned.
-		detachCaller()
 		if (!response.ok) throw await readOAuthError(response)
 		return deviceAuthorizationSchema.parse(await response.json())
 	} finally {
@@ -165,7 +161,7 @@ export async function requestDeviceAuthorization(signal?: AbortSignal) {
 }
 
 async function requestDeviceToken(deviceCode: string, signal?: AbortSignal): Promise<KimiCodeCredentials> {
-	const { response, settle, detachCaller } = await postForm(
+	const { response, settle } = await postForm(
 		KIMI_CODE_OAUTH_CONFIG.tokenEndpoint,
 		{
 			grant_type: KIMI_CODE_OAUTH_CONFIG.deviceGrantType,
@@ -175,7 +171,6 @@ async function requestDeviceToken(deviceCode: string, signal?: AbortSignal): Pro
 		signal,
 	)
 	try {
-		detachCaller()
 		if (!response.ok) throw await readOAuthError(response)
 		const tokens = tokenResponseSchema.parse(await response.json())
 		if (!tokens.refresh_token) throw new Error("Kimi Code OAuth did not return a refresh token")
@@ -198,7 +193,7 @@ export async function refreshKimiCodeAccessToken(
 ): Promise<KimiCodeCredentials> {
 	// The caller's signal aborts the token POST itself, not just the caller's wait: a cancelled
 	// task must not keep a refresh request in flight before the server answers.
-	const { response, settle, detachCaller } = await postForm(
+	const { response, settle } = await postForm(
 		KIMI_CODE_OAUTH_CONFIG.tokenEndpoint,
 		{
 			grant_type: "refresh_token",
@@ -208,11 +203,9 @@ export async function refreshKimiCodeAccessToken(
 		signal,
 	)
 	try {
-		// Headers arrived, so the provider has rotated the refresh token already. The pair in this
-		// body is the only copy of it: a caller's stop must not abandon the read. The request
-		// deadline still bounds it, and the save runs through the ownership check below.
+		// The provider rotated the refresh token when it answered, so the pair in this body is the
+		// only copy of it. The save runs through the ownership check below.
 		onHeaders?.()
-		detachCaller()
 		if (!response.ok) throw await readOAuthError(response)
 		const tokens = tokenResponseSchema.parse(await response.json())
 		return {
