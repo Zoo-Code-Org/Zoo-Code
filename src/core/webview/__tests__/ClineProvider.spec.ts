@@ -9071,6 +9071,136 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("restores an evicted sibling entry with the value it held just before the eviction", async () => {
+			// Review cid 4751662076: the activation rollback re-inserts every entry the retention
+			// prune dropped. It read the value the entry had when activation started, so a sibling
+			// that rewrote that entry inside the activation group had its committed write rolled
+			// back out by a rollback that never made it. The restored value has to be the one the
+			// eviction actually removed.
+			// Cell U's finding was about when an eviction is recorded - only after the store took the
+			// map. This row is about a different thing: which value the record carries. A row that
+			// only checked the id list, or only checked that the entry came back, passes for both.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("w1-stable-view")
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				// The sibling's pinned entry, and the oldest one: the activation's pin write below is
+				// the growth that has to evict it.
+				"w1-sibling-view": { mode: "code", currentApiConfigName: "w1-old-profile", updatedAt: 0 },
+			}
+			// The cap is 50 entries (ClineProvider.ts:MAX_PERSISTED_VIEW_STATES at 007ba09a95), so
+			// this fixture starts exactly at it.
+			for (let i = 1; i <= 49; i++) {
+				seeded["w1-fill-" + i] = { mode: "code", updatedAt: i }
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			ClineProvider["clearedViewStateIds"].delete("w1-sibling-view")
+			// A second provider owns the sibling view and can write to the same durable map while
+			// this view's activation group is in flight.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling["setViewStateId"]("w1-sibling-view")
+			// The activation snapshot is taken now: at this moment the entry still says code.
+			const snapshot = provider["_snapshotProfileActivationState"]()
+			const siblingWrite = { mode: "architect", currentApiConfigName: "w1-old-profile", updatedAt: 0 }
+			await sibling["savePersistedViewState"](siblingWrite)
+			// Premise: the sibling's rewrite really landed, and keeping its older updatedAt is what
+			// makes this entry the one the activation's growth evicts. Read it from the durable store:
+			// the write was made through the other instance's ContextProxy, so this view's proxy cache
+			// only ever holds its own writes, while the activation's prune reads the stored map.
+			expect(mockContext.globalState.get("viewStates")).toMatchObject({ "w1-sibling-view": siblingWrite })
+			// The activation's own pin write is the growth the cap has to answer.
+			await provider["savePersistedViewState"]({ currentApiConfigName: "w1-new-profile", updatedAt: 9001 })
+			const afterEviction = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			expect(Object.keys(afterEviction)).toHaveLength(50)
+			expect(afterEviction["w1-sibling-view"]).toBeUndefined()
+			expect(provider["prunedViewIdsDuringActivation"]).toEqual(["w1-sibling-view"])
+			// The activation group then fails, so the rollback is what has to put the entry back.
+			await provider["_restoreProfileActivationState"](snapshot)
+			const restored = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			// The entry comes back with the mode the sibling committed after the snapshot, not the
+			// one activation started with.
+			expect(restored["w1-sibling-view"]).toEqual(siblingWrite)
+			// The whole map: the 49 fillers untouched, the entry back with its full post-eviction
+			// metadata, and this view's own entry gone again because the rollback restores the pin
+			// this view did not have before the group.
+			expect(restored).toEqual({ ...seeded, "w1-sibling-view": siblingWrite })
+			expect(restored["w1-stable-view"]).toBeUndefined()
+			expect(ClineProvider["clearedViewStateIds"].has("w1-sibling-view")).toBe(false)
+			await provider.dispose()
+			await sibling.dispose()
+		})
+
+		it("keeps the clear tombstone ahead of the eviction record when the sibling cleared after the eviction", async () => {
+			// The other half of the rollback rule, which the new value source must not disturb: a
+			// tracked eviction whose id a sibling has since cleared on purpose is not resurrected,
+			// even though the eviction record now holds a real value for it. The clear is a later
+			// committed decision about the same map, so the tombstone outranks the record.
+			// A mutant that reads the recorded value and writes it back without consulting the
+			// tombstone passes every other assertion in this row.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("w2-stable-view")
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				// The oldest entry: the pin write below is the growth that evicts it.
+				"w2-clear-view": { mode: "code", currentApiConfigName: "w2-old-profile", updatedAt: 0 },
+			}
+			// Same cap fixture as the row above: exactly at 50 entries.
+			for (let i = 1; i <= 49; i++) {
+				seeded["w2-fill-" + i] = { mode: "code", updatedAt: i }
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			ClineProvider["clearedViewStateIds"].delete("w2-clear-view")
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling["setViewStateId"]("w2-clear-view")
+			const snapshot = provider["_snapshotProfileActivationState"]()
+			await provider["savePersistedViewState"]({ currentApiConfigName: "w2-new-profile", updatedAt: 9001 })
+			const afterEviction = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			// Premise: the eviction is tracked, so the restore loop really does hold a value for it
+			// by the time the rollback runs; without this the skip below could pass for an id that
+			// was never recorded at all.
+			expect(afterEviction["w2-clear-view"]).toBeUndefined()
+			expect(provider["prunedViewIdsDuringActivation"]).toEqual(["w2-clear-view"])
+			// The sibling then un-pins its own view, and that write lands: the id carries a
+			// tombstone by the time the rollback reaches it.
+			await sibling["savePersistedViewState"]({ mode: undefined, currentApiConfigName: undefined })
+			expect(ClineProvider["clearedViewStateIds"].has("w2-clear-view")).toBe(true)
+			await provider["_restoreProfileActivationState"](snapshot)
+			const restored = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			// The tombstone wins: the cleared entry stays out of the map.
+			expect(restored["w2-clear-view"]).toBeUndefined()
+			// The whole map after the two decisions the user actually made: every filler still
+			// there, the cleared pin gone, and the map one entry below the cap because the clear
+			// committed after the eviction that dropped it.
+			const expectedMap = { ...seeded }
+			delete expectedMap["w2-clear-view"]
+			expect(restored).toEqual(expectedMap)
+			expect(Object.keys(restored)).toHaveLength(49)
+			await provider.dispose()
+			await sibling.dispose()
+		})
+
 		it("re-points live views pinned to a renamed profile onto the new name", async () => {
 			const provider = new ClineProvider(
 				mockContext,

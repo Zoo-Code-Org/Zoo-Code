@@ -287,7 +287,6 @@ type ProfileActivationSnapshot = {
 	viewCurrentApiConfigName: string | undefined
 	providerSettings: RooCodeSettings
 	viewApiConfiguration: ProviderSettings | undefined
-	viewStates: Record<string, PersistedViewState>
 }
 
 type ProviderManagerSnapshot = {
@@ -629,6 +628,16 @@ export class ClineProvider
 	 * store rejected.
 	 */
 	private prunedViewIdsDuringActivation: string[] = []
+
+	/**
+	 * The value each tracked eviction dropped, keyed by view id: the entry as the
+	 * retention prune saw it in the map it handed to the store, recorded with the same
+	 * landed write that records the id above. A sibling view writes to the same durable
+	 * map while an activation group is in flight, so the entry the activation evicted can
+	 * hold a value newer than the one the activation snapshot captured. The rollback
+	 * restores this value, because that is the value eviction actually removed.
+	 */
+	private prunedViewEntriesDuringActivation = new Map<string, PersistedViewState>()
 
 	/**
 	 * This view's pinned profile name from the view-local buffer. Exposed for
@@ -991,9 +1000,7 @@ export class ClineProvider
 				// undoes the tombstone claim this call made, so an eviction that never committed
 				// must not join the list either: this instance's rollback then restores only what
 				// one of its landed writes really evicted.
-				if (evicted.length > 0) {
-					this.prunedViewIdsDuringActivation.push(...evicted)
-				}
+				this._recordActivationEvictions(evicted, states)
 			} catch (error) {
 				// The durable map still holds what this write tried to change, so the tombstone
 				// has to say what it said before the attempt: the clear branch's add comes off,
@@ -1117,9 +1124,7 @@ export class ClineProvider
 					// activation's rollback nothing it did not really do. The prune stays where it
 					// is - this site makes no tombstone claim and no write precedes the throw, so
 					// moving it inside would be provably equivalent.
-					if (evicted.length > 0) {
-						this.prunedViewIdsDuringActivation.push(...evicted)
-					}
+					this._recordActivationEvictions(evicted, states)
 				} catch (error) {
 					// A rejected write leaves the in-memory map holding the attempted value, so the
 					// compensation must come from the snapshot taken before this write mutated
@@ -1150,6 +1155,23 @@ export class ClineProvider
 				.sort(([, a], [, b]) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
 				.slice(0, ClineProvider.MAX_PERSISTED_VIEW_STATES),
 		)
+	}
+
+	/**
+	 * Record an eviction together with the value it dropped. Called only after the store
+	 * took the pruned map, so both records describe writes that really landed. The value
+	 * comes from the map the prune ran on, not from the activation snapshot: an entry a
+	 * sibling rewrote between the snapshot and the eviction has to come back with that
+	 * newer value, or the rollback undoes a write the sibling already committed.
+	 */
+	private _recordActivationEvictions(evicted: string[], statesBeforePrune: Record<string, PersistedViewState>): void {
+		if (evicted.length === 0) {
+			return
+		}
+		this.prunedViewIdsDuringActivation.push(...evicted)
+		for (const viewId of evicted) {
+			this.prunedViewEntriesDuringActivation.set(viewId, statesBeforePrune[viewId])
+		}
 	}
 
 	/**
@@ -1210,9 +1232,7 @@ export class ClineProvider
 				await this.contextProxy.setValue("viewStates", kept)
 				// The catch below puts both tombstone claims back, so an eviction this write
 				// only attempted stays out of the list too.
-				if (evicted.length > 0) {
-					this.prunedViewIdsDuringActivation.push(...evicted)
-				}
+				this._recordActivationEvictions(evicted, states)
 			} catch (error) {
 				// Neither tombstone claim survives a write that never landed: the temporary id
 				// goes back to whatever it claimed before this call, and the stable id only comes
@@ -3197,8 +3217,10 @@ export class ClineProvider
 	 * concurrent write group so a failure can compensate the writes that landed.
 	 */
 	private _snapshotProfileActivationState(): ProfileActivationSnapshot {
-		// The rollback may only restore entries this activation's own writes evict.
+		// The rollback may only restore entries this activation's own writes evict, and only
+		// with the values those writes dropped: both records start empty here.
 		this.prunedViewIdsDuringActivation = []
+		this.prunedViewEntriesDuringActivation.clear()
 		// Capture only the provider-settings keys. getValues() returns the whole
 		// global state, and restoring that copy would write unrelated keys
 		// (viewStates, mode, taskHistory, ...) back over changes that legitimately
@@ -3215,10 +3237,10 @@ export class ClineProvider
 			viewCurrentApiConfigName: this.viewLocalState?.currentApiConfigName,
 			providerSettings,
 			viewApiConfiguration: this.viewLocalState?.apiConfiguration,
-			// The activation's pin write merges into and prunes the durable map: the
-			// rollback needs the exact pre-activation map to bring back any sibling the
-			// pruning evicted, entry metadata included.
-			viewStates: this.getPersistedViewStates({ fresh: true }),
+			// The durable viewStates map is not captured here: the entries the activation's
+			// writes evict are restored from the eviction record, which holds what each one
+			// held when the prune dropped it - possibly a value a sibling wrote after this
+			// snapshot, which a copy taken here would only restore the older value over.
 		}
 	}
 
@@ -3269,17 +3291,20 @@ export class ClineProvider
 		try {
 			// Restore the siblings the activation's pruning evicted, last, so it
 			// lands after the overlay restore's own pin write, with their original
-			// entry metadata. Only tracked evictions are restored: an entry a
-			// sibling deleted on purpose after the snapshot is newer than the
-			// snapshot too, and resurrecting it would undo the sibling's clear on
-			// reload. The mutation queue is per-instance, so sibling views keep
-			// writing to the durable map while an activation group is in flight;
-			// merge, never replace, to leave those newer writes alone.
+			// entry metadata - the metadata they had when the eviction dropped them,
+			// not the metadata the activation started with: a sibling can rewrite an
+			// entry between the snapshot and the eviction, and the value it committed
+			// is the value this restore has to put back. Only tracked evictions are
+			// restored: an entry a sibling deleted on purpose after the snapshot is
+			// newer than the snapshot too, and resurrecting it would undo the
+			// sibling's clear on reload. The mutation queue is per-instance, so
+			// sibling views keep writing to the durable map while an activation group
+			// is in flight; merge, never replace, to leave those newer writes alone.
 			const restore = ClineProvider.persistedViewStateWriteQueue.then(async () => {
 				const current = this.getPersistedViewStates({ fresh: true })
 				const merged = { ...current }
 				for (const viewId of this.prunedViewIdsDuringActivation) {
-					const entry = snapshot.viewStates[viewId]
+					const entry = this.prunedViewEntriesDuringActivation.get(viewId)
 					if (entry && !Object.hasOwn(merged, viewId) && !ClineProvider.clearedViewStateIds.has(viewId)) {
 						merged[viewId] = entry
 					}
