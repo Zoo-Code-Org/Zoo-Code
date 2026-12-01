@@ -626,10 +626,13 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						},
 					)
 				} catch (error) {
-					// A native abort raised while the Responses body is read must reach the caller as
-					// the provider's abort contract, exactly as the Chat Completions branch below does;
-					// the outer catch only rewraps errors a branch has already normalized.
-					throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal)
+					// Only an abort is normalized here. A native abort raised while the Responses body is
+					// read must reach the caller as the provider's contract error, as the Chat Completions
+					// branch below does; any other failure is wrapped once, by the outer catch.
+					if (isRequestAborted(error, options?.abortSignal)) {
+						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal)
+					}
+					throw error
 				}
 				assertResponsesApiSuccess(response)
 				return response.output

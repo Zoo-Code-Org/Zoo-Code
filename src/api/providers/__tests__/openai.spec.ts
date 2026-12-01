@@ -1395,9 +1395,11 @@ describe("OpenAiHandler", () => {
 			const gen = nonStreamingHandler.createMessage("system prompt", [], metadata)
 			const first = await gen.next()
 			expect(first.value).toEqual({ type: "text", text: "Test response" })
-			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: mockOptions.openAiModelId }), {
-				signal: controller.signal,
-			})
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ model: mockOptions.openAiModelId }),
+				expect.anything(),
+			)
+			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
 		})
 
 		it("should pass the metadata abort signal to the o3-family streaming request", async () => {

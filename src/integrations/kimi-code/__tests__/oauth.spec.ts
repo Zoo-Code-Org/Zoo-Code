@@ -1,5 +1,7 @@
 import type { ExtensionContext } from "vscode"
 
+import { captureError } from "../../../test-utils/errors"
+
 import {
 	KIMI_CODE_OAUTH_CONFIG,
 	KimiCodeOAuthManager,
@@ -172,6 +174,42 @@ describe("KimiCodeOAuthManager", () => {
 		expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true)
 		expect(values.has("kimi-code-oauth-credentials")).toBe(true)
 		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("bounds the answered body read with the request deadline", async () => {
+		// The deadline must still be armed after the headers arrive: a stalled success body is bounded
+		// by it, and the timer is cleared once the read settles.
+		vi.useFakeTimers()
+		let postSignal: AbortSignal | undefined
+		vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+			postSignal = init?.signal as AbortSignal | undefined
+			const body = new Promise<unknown>((_resolve, reject) => {
+				postSignal?.addEventListener(
+					"abort",
+					() => reject(new DOMException("This operation was aborted", "AbortError")),
+					{ once: true },
+				)
+			})
+			return Promise.resolve(Object.assign(new Response("", { status: 200 }), { json: () => body }))
+		})
+		const credentials: KimiCodeCredentials = {
+			type: "kimi-code",
+			accessToken: "old",
+			refreshToken: "refresh",
+			expiresAt: 0,
+		}
+
+		// The rejection is captured before the clock moves, so the stalled body's abort never lands as
+		// an unhandled rejection inside the fake-timer step.
+		const pending = captureError(refreshKimiCodeAccessToken(credentials))
+		await vi.advanceTimersByTimeAsync(0)
+		expect(postSignal?.aborted, "the headers arrived and the body is still pending").toBe(false)
+
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect((await pending).name).toBe("AbortError")
+		expect(postSignal?.aborted, "the deadline reached the pending body").toBe(true)
+		expect(vi.getTimerCount()).toBe(0)
+		vi.useRealTimers()
 	})
 
 	it("keeps the newer polling lifecycle when a prior poll finishes cancellation", async () => {
@@ -596,7 +634,10 @@ describe("KimiCodeOAuthManager", () => {
 		await expect(secondResult).resolves.toBe("new")
 	})
 
-	it("aborts the shared refresh POST once every waiter cancelled", async () => {
+	it("lets the shared refresh POST finish after every waiter cancelled and stores its pair", async () => {
+		// The server rotates the refresh token when it answers, so a pair already on the wire is the
+		// only copy of it. A detach only stops that caller's wait; the POST finishes and its pair is
+		// stored.
 		const { context, values } = createContext()
 		values.set(
 			"kimi-code-oauth-credentials",
@@ -605,11 +646,11 @@ describe("KimiCodeOAuthManager", () => {
 		const manager = new KimiCodeOAuthManager()
 		manager.initialize(context)
 		let fetchedSignal: AbortSignal | undefined
+		let resolveFetch!: (response: Response) => void
 		vi.spyOn(globalThis, "fetch").mockImplementation(((_url, init) => {
-			const signal = (init as RequestInit)?.signal as AbortSignal
-			fetchedSignal = signal
-			return new Promise<Response>((_resolve, reject) => {
-				signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+			fetchedSignal = (init as RequestInit)?.signal as AbortSignal
+			return new Promise<Response>((resolve) => {
+				resolveFetch = resolve
 			})
 		}) as typeof fetch)
 
@@ -617,21 +658,18 @@ describe("KimiCodeOAuthManager", () => {
 		const second = new AbortController()
 		const firstResult = manager.getAccessToken(false, first.signal).catch((error: Error) => error.name)
 		const secondResult = manager.getAccessToken(false, second.signal).catch((error: Error) => error.name)
-		await vi.waitFor(() => {
-			expect(fetchedSignal).toBeDefined()
-		})
+		await vi.waitFor(() => expect(fetchedSignal).toBeDefined())
 
 		first.abort()
-		expect(fetchedSignal?.aborted).toBe(false)
 		second.abort()
-
 		await expect(firstResult).resolves.toBe("AbortError")
 		await expect(secondResult).resolves.toBe("AbortError")
-		await vi.waitFor(() => {
-			expect(fetchedSignal?.aborted).toBe(true)
-		})
-		// A fully cancelled refresh never stores or deletes credentials.
-		expect(context.secrets.store).not.toHaveBeenCalled()
+		// Nobody is waiting any more, and the POST is still allowed to finish.
+		expect(fetchedSignal?.aborted).toBe(false)
+
+		resolveFetch(rotatedTokenResponse())
+		await vi.waitFor(() => expect(manager.getState().status).toBe("authenticated"))
+		expect(values.get("kimi-code-oauth-credentials")).toContain("rotated-refresh")
 		expect(context.secrets.delete).not.toHaveBeenCalled()
 	})
 
@@ -1401,9 +1439,10 @@ describe("KimiCodeOAuthManager", () => {
 		const leavingWaiter = manager.getAccessToken(false, leaving.signal)
 		await vi.waitFor(() => expect(posts).toBe(1))
 		const replacedRefresh = manager["refreshPromise"]
-		// Its only waiter detaches before the server answered, so that POST is cancelled and replaced.
+		// Its only waiter detaches, and the POST itself dies before it answers, so a replacement starts.
 		leaving.abort()
 		await expect(leavingWaiter).rejects.toMatchObject({ name: "AbortError" })
+		manager["refreshController"]?.abort()
 		const staying = new AbortController()
 		const stayingWaiter = manager.getAccessToken(false, staying.signal)
 		await vi.waitFor(() => expect(stored).toHaveLength(1))

@@ -114,8 +114,8 @@ async function postForm(
 			body: new URLSearchParams(values).toString(),
 			signal: controller.signal,
 		})
-		// The server answered, so the caller's stop no longer abandons the body: only the request
-		// deadline bounds the rest of the read, and a pair already on the wire is kept.
+		// The caller's stop no longer abandons the body: only the request deadline bounds the rest of
+		// the read, and a pair that is already on the wire is kept.
 		signal?.removeEventListener("abort", forwardAbort)
 		return { response, settle }
 	} catch (error) {
@@ -189,7 +189,6 @@ async function requestDeviceToken(deviceCode: string, signal?: AbortSignal): Pro
 export async function refreshKimiCodeAccessToken(
 	credentials: KimiCodeCredentials,
 	signal?: AbortSignal,
-	onHeaders?: () => void,
 ): Promise<KimiCodeCredentials> {
 	// The caller's signal aborts the token POST itself, not just the caller's wait: a cancelled
 	// task must not keep a refresh request in flight before the server answers.
@@ -205,7 +204,6 @@ export async function refreshKimiCodeAccessToken(
 	try {
 		// The provider rotated the refresh token when it answered, so the pair in this body is the
 		// only copy of it. The save runs through the ownership check below.
-		onHeaders?.()
 		if (!response.ok) throw await readOAuthError(response)
 		const tokens = tokenResponseSchema.parse(await response.json())
 		return {
@@ -239,48 +237,21 @@ const delay = (milliseconds: number, signal: AbortSignal) =>
 		signal.addEventListener("abort", onAbort, { once: true })
 	})
 
-/**
- * Abort a shared refresh POST after the current task instead of inside the abort handler.
- *
- * A token response that already arrived is the only copy of a rotated refresh token, and its save
- * starts in the microtask the POST's own resolution queued. Aborting synchronously here would let a
- * caller start a replacement POST from the same tick - reusing the old refresh token - and reach its
- * ownership check only after that first save committed, discarding the pair it obtained. Queuing the
- * abort keeps the caller's cancellation immediate while a settled POST still commits first.
- */
-function scheduleSharedAbort(
-	controller: AbortController | null,
-	waiters: Set<{ signal?: AbortSignal }>,
-	canAbort: () => boolean,
-	reason?: unknown,
-): void {
-	queueMicrotask(() => {
-		// A caller can join between the detach and this callback: abort only while nobody waits and
-		// the server has not answered yet.
-		if (waiters.size === 0 && canAbort()) controller?.abort(reason)
-	})
-}
-
 export class KimiCodeOAuthManager {
 	private context: ExtensionContext | null = null
 	private credentials: KimiCodeCredentials | null = null
 	private state: KimiCodeOAuthState = { status: "idle" }
 	// One shared refresh POST with independent waiter cancellation: each caller races the shared
-	// promise against its own signal, and the POST itself is aborted only after every waiter is
-	// gone.
+	// promise against its own signal. The POST is never aborted on a detach - the server rotates the
+	// refresh token when it answers, so a pair on the wire is the only copy of it.
 	private refreshPromise: Promise<string | null> | null = null
 	private refreshController: AbortController | null = null
 	private refreshWaiters: Set<{ signal?: AbortSignal }> | null = null
 	// Commit phase: the controller of the refresh whose token POST has resolved and whose rotated pair
-	// is on its way to SecretStorage. Detaching the last waiter still aborts that controller (nothing
-	// is left to cancel), but it must not revoke ownership of the write already in flight: the rotated
-	// refresh token is issued once, so rolling back the only copy strands the next launch at the
-	// sign-in screen. A replacement refresh waits for this phase to end instead of racing the store.
+	// is on its way to SecretStorage. It must not lose ownership of that write: the rotated refresh
+	// token is issued once, so rolling back the only copy strands the next launch at the sign-in
+	// screen. A replacement refresh waits for this phase to end instead of racing the store.
 	private refreshCommitting: AbortController | null = null
-	// Response phase: the server answered the token POST. Its body carries the only copy of the
-	// rotated pair, so the shared abort stops here - a waiter that detaches now only drops its own
-	// wait, and the read finishes under the request deadline before the save runs.
-	private refreshAnswered = false
 	private credentialWrites: Promise<unknown> = Promise.resolve()
 	// Sign-out fence: while credentials are being cleared no new refresh may start, so the drain
 	// in clearCredentials() terminates and a caller cannot re-install what its delete removes. The
@@ -408,7 +379,6 @@ export class KimiCodeOAuthManager {
 		const controller = new AbortController()
 		this.refreshController = controller
 		this.refreshWaiters = new Set()
-		this.refreshAnswered = false
 		// Only this refresh may change persisted state: its captured generation must still be current
 		// and its controller must not have been cancelled. A replacement refresh can start only after
 		// this refresh's controller was aborted (the check in getAccessToken), so the cancellation half
@@ -421,9 +391,7 @@ export class KimiCodeOAuthManager {
 			generation === this.credentialsGeneration &&
 			this.refreshController === controller &&
 			(this.refreshCommitting === controller || !controller.signal.aborted)
-		// A replaced refresh answering late must not mark the current one as answered.
-		const markAnswered = () => this.refreshController === controller && (this.refreshAnswered = true)
-		this.refreshPromise = refreshKimiCodeAccessToken(credentials, controller.signal, markAnswered)
+		this.refreshPromise = refreshKimiCodeAccessToken(credentials, controller.signal)
 			.then(async (next) => {
 				// A pair that arrives after this refresh was replaced is dropped: a replacement was
 				// started because this POST looked dead, and its answer owns the stored value now.
@@ -462,7 +430,6 @@ export class KimiCodeOAuthManager {
 				// still-current refresh may clear the shared state, so a replaced refresh cannot
 				// drop the response-phase flag of the one that took over.
 				if (this.refreshController !== controller) return
-				this.refreshAnswered = false
 				this.refreshPromise = null
 				this.refreshController = null
 				this.refreshWaiters = null
@@ -479,9 +446,6 @@ export class KimiCodeOAuthManager {
 	private awaitRefresh(signal?: AbortSignal): Promise<string | null> {
 		const promise = this.refreshPromise
 		const waiters = this.refreshWaiters
-		// Capture the controller with the waiter set: a waiter that joined this refresh must never
-		// abort a replacement refresh it was never enrolled in.
-		const controller = this.refreshController
 		if (!promise) return Promise.resolve(null)
 		if (!waiters) return promise
 
@@ -493,8 +457,9 @@ export class KimiCodeOAuthManager {
 			return promise.finally(() => waiters.delete(waiter))
 		}
 		if (signal.aborted) {
+			// A waiter that stops only drops its own wait: the shared POST is not cancelled, because a
+			// token the server already rotated cannot be produced again.
 			waiters.delete(waiter)
-			if (waiters.size === 0) scheduleSharedAbort(controller, waiters, () => !this.refreshAnswered, signal.reason)
 			return Promise.reject(createOAuthAbortError())
 		}
 		return new Promise<string | null>((resolve, reject) => {
@@ -508,9 +473,6 @@ export class KimiCodeOAuthManager {
 				if (settled) return
 				cleanup()
 				reject(createOAuthAbortError())
-				// Abort the shared POST only when nobody else is waiting for its result.
-				if (waiters.size === 0)
-					scheduleSharedAbort(controller, waiters, () => !this.refreshAnswered, signal.reason)
 			}
 			signal.addEventListener("abort", onAbort, { once: true })
 			void promise.then(
