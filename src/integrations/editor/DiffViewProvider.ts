@@ -1956,8 +1956,24 @@ export class DiffViewProvider {
 			]
 			if (added !== "") {
 				attempts.push(
-					{ needle: added + after, lead: 0, width: added.length, side: "right" },
-					{ needle: before + added, lead: before.length, width: added.length, side: "left" },
+					// A one-sided needle is only one-sided when its anchor is there to hold it: with no line
+					// before the region, the needle built from that neighbour is the previewed text on its
+					// own, and the bare attempt below searches the very same text under stricter terms.
+					// Building it anyway let an anchor-less copy win the region on an anchor the record
+					// never had, which is a place no neighbour frames.
+					...(after !== ""
+						? [{ needle: added + after, lead: 0, width: added.length, side: "right" as const }]
+						: []),
+					...(before !== ""
+						? [
+								{
+									needle: before + added,
+									lead: before.length,
+									width: added.length,
+									side: "left" as const,
+								},
+							]
+						: []),
 					// The previewed text on its own is a needle the buffer answers anywhere. The very
 					// line the preview wrote can sit untouched where the preview never reached - the
 					// unchanged tail of the file is the usual copy - and swapping that copy for the
@@ -1981,6 +1997,12 @@ export class DiffViewProvider {
 			for (const attempt of attempts) {
 				if (placed || ambiguousBare || framedTwice || sidesDiffer) {
 					break
+				}
+				// An empty needle is not a search: every offset answers it, so the scan would land on
+				// the last line edge in the buffer for a region that has no previewed text and no
+				// surviving neighbour - a place a search ran out to, not one the buffer names.
+				if (attempt.needle === "") {
+					continue
 				}
 				let from = prevEnd
 				for (;;) {
@@ -2068,12 +2090,22 @@ export class DiffViewProvider {
 					// about.
 					const offset = this.missingRegionOffset(current, before, after, prevEnd)
 					at = offset === undefined ? undefined : { start: offset, end: offset }
-					// No neighbour line left is a different state from a neighbour the buffer holds
-					// twice, and the report tells them apart.
+					// Which refusal this is has to be read off the buffer, not off the record: a neighbour
+					// the record names and the buffer does not hold leaves the region with no surviving
+					// line framing it, the same state as one where the record named none.
+					reason = this.rollbackAnchorsSurvive(current, before, after) ? "ambiguous" : "absent"
+					// A neighbour line the buffer holds twice is the other way the refusal lands.
+					reason = before === "" && after === "" ? "absent" : "ambiguous"
 					reason = before === "" && after === "" ? "absent" : "ambiguous"
 				}
 				if (at === undefined) {
-					this.reportRollbackConflict(removed, reason)
+					// Which class the refusal belongs to is read off the buffer, not off which search
+					// failed: when nothing the record names survives in the buffer, no line frames the
+					// region twice - nothing frames it, whatever the previewed text did on its own.
+					this.reportRollbackConflict(
+						removed,
+						this.rollbackAnchorsSurvive(current, before, after) ? reason : "absent",
+					)
 				} else {
 					regions.push({ start: at.start, end: at.end, text: removed })
 					prevEnd = at.end
@@ -2202,6 +2234,15 @@ export class DiffViewProvider {
 	 * The answer that replaces a guessed rollback: the buffer keeps the bytes it was saved
 	 * with, and the log names the region the rollback refused to place.
 	 */
+	/**
+	 * True when a neighbour line the preview record names is still in the buffer. Only
+	 * then can a refusal honestly be called a region the surviving lines frame twice;
+	 * when neither neighbour survives the save, no line frames it at all.
+	 */
+	private rollbackAnchorsSurvive(current: string, before: string, after: string): boolean {
+		return (before !== "" && current.includes(before)) || (after !== "" && current.includes(after))
+	}
+
 	private reportRollbackConflict(removed: string, reason: "ambiguous" | "absent" | "conflicting"): void {
 		const detail =
 			removed === "" ? "a previewed addition" : "the original text " + JSON.stringify(removed.slice(0, 40))

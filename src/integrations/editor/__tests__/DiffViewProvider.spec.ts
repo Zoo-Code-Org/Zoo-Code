@@ -4681,6 +4681,132 @@ describe("DiffViewProvider", () => {
 				expect(range.start.character).toEqual({ line: 1, character: 0 })
 				expect(saveDoc).toHaveBeenCalledTimes(1)
 			})
+
+			it("refuses to put back a deletion whose preview left neither text nor anchor", async () => {
+				// The model deleted the whole file and the user typed a line of their own and saved it.
+				// Nothing the preview wrote survives as text and no neighbour line exists at all, so the
+				// only needle this region has is the empty one - and every offset answers it, the very
+				// last line edge included. Accepting that match writes the original text at the end of
+				// the buffer on a place a search ran out to, not one the buffer names: the saved line
+				// stays and the log says which region the rollback refused to place.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\n", { original: "old", previewed: "" })
+
+				// The no-throw rule of this method: a refusal is a report plus an untouched buffer,
+				// never a rejection the caller has to survive.
+				const outcome = await diffViewProvider.revertChanges().then(
+					() => ({ status: "fulfilled" as const }),
+					(reason: unknown) => ({ status: "rejected" as const, reason }),
+				)
+
+				try {
+					expect(outcome.status).toBe("fulfilled")
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (absent) - the original text "old" (no surviving line frames it)',
+							),
+						),
+					).toBe(true)
+					// Keeping the buffer is still the ordinary teardown: one save of the bytes the user
+					// saved, the session closed in the same turn, the recorded preview cleared with it.
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(diffViewProvider.isEditing).toBe(false)
+					expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("restores the whole buffer when it still equals the empty preview", async () => {
+				// The pair of the row above: nobody typed anything after the preview emptied the file, so
+				// the historical full rollback still applies. The refusal above is specific to a buffer the
+				// user changed under the preview, not a blanket answer for an empty preview.
+				const { document, saveDoc } = revertUndoSetup("", { original: "old", previewed: "" })
+
+				await diffViewProvider.revertChanges()
+
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				// Cast because the structural WorkspaceEdit double omits the real class's types.
+				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{ start: { line: number; character: number }; end: { line: number; character: number } },
+					string,
+				]
+				expect(uri).toBe(document.uri)
+				expect(text).toBe("old")
+				// The whole buffer is the range and the buffer is empty: both ends fold to line 0.
+				expect(range.start.line).toEqual({ line: 0, character: 0 })
+				expect(range.start.character).toEqual({ line: 0, character: 0 })
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+			})
+
+			it("refuses a match whose one anchor is empty rather than anchoring nothing", async () => {
+				// The model replaced the first line of the file and there is no line before it: the left
+				// anchor is empty by construction. A search built from that anchor is the previewed text
+				// on its own, and the buffer answers it wherever the user left it - here the end of the
+				// buffer, where the tail neighbour the preview kept is gone. Matching on an empty anchor
+				// puts the original text somewhere the preview never mapped, so the rollback refuses,
+				// reports the state and the saved bytes stand.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\nnew\n", {
+					original: "old\ntail\n",
+					previewed: "new\ntail\n",
+				})
+
+				const outcome = await diffViewProvider.revertChanges().then(
+					() => ({ status: "fulfilled" as const }),
+					(reason: unknown) => ({ status: "rejected" as const, reason }),
+				)
+
+				try {
+					expect(outcome.status).toBe("fulfilled")
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (absent) - the original text "old\\n" (no surviving line frames it)',
+							),
+						),
+					).toBe(true)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(diffViewProvider.isEditing).toBe(false)
+					expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("still places the match the surviving anchor does frame", async () => {
+				// The pair of the row above, same record and same empty left anchor: the tail neighbour is
+				// still there, the previewed line sits on it, and nothing else competes. An empty anchor
+				// costs the search that leans on it; it does not blind the rollback to the copy the other
+				// neighbour really frames.
+				const { document, saveDoc } = revertUndoSetup("mine\nnew\ntail\n", {
+					original: "old\ntail\n",
+					previewed: "new\ntail\n",
+				})
+
+				await diffViewProvider.revertChanges()
+
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				// Cast because the structural WorkspaceEdit double omits the real class's types.
+				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{ start: { line: number; character: number }; end: { line: number; character: number } },
+					string,
+				]
+				expect(uri).toBe(document.uri)
+				expect(text).toBe("old\n")
+				// The zero-width? no: a replacement of offsets 5..9 - line 1 column 0 to line 2 column 0 -
+				// the copy the tail line frames.
+				expect(range.start.line).toEqual({ line: 1, character: 0 })
+				expect(range.start.character).toEqual({ line: 2, character: 0 })
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+			})
 		})
 
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a
