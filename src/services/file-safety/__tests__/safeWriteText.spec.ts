@@ -2124,5 +2124,84 @@ describe("caller-staged file protected through publication", () => {
 			// for it to be honored by.
 			expect(checks).toBe(1)
 		})
+		it("refuses the commit rename when the cancellation lands while the backup copy is still pending", async () => {
+			const targetPath = commitBoundarySetup()
+			// The copy is held, not waved through: the cancellation must arrive while the
+			// backup copy is genuinely still in flight, not merely between two synchronous
+			// statements the way the openSync rows above simulate.
+			let copyStarted = false
+			let releaseCopy: () => void = () => {}
+			const copyGate = new Promise<void>((resolve) => {
+				releaseCopy = resolve
+			})
+			vi.mocked(fs.copyFile).mockImplementationOnce(async () => {
+				copyStarted = true
+				await copyGate
+			})
+			let cancelled = false
+			const run = safeWriteText(targetPath, "cancelled during backup body", {
+				platform: "linux",
+				backup: true,
+				isCancelled: () => cancelled,
+			})
+			await vi.waitFor(() => {
+				expect(copyStarted).toBe(true)
+			})
+			// The task dies while the copy is still running, then the copy completes.
+			cancelled = true
+			releaseCopy()
+			await expect(run).rejects.toThrow(CommitCancelledError)
+			// The refusal lands where the contract puts it: at the commit rename, after the
+			// copy and before any publish. A check moved back to before the copy would have
+			// been consulted before this cancellation existed, the copy and the staging would
+			// have run unimpeded, and the rename below would have published a cancelled write.
+			expect(vi.mocked(fs.rename)).not.toHaveBeenCalled()
+			// Shared pre-commit cleanup discards both survivors: the seeded backup (the
+			// second openSync call recorded its exact path) and the staged temp (the first),
+			// because a pre-commit failure leaves the target holding its old content and the
+			// copy beside it is redundant.
+			const backup = vi.mocked(fsSync.openSync).mock.calls[1]?.[0]
+			expect(backup).toBeDefined()
+			expect(backup).toContain("safeWriteText.bak")
+			expect(vi.mocked(fs.unlink)).toHaveBeenCalledWith(backup)
+			const staged = vi.mocked(fsSync.openSync).mock.calls[0]?.[0]
+			expect(staged).toBeDefined()
+			expect(vi.mocked(fs.unlink)).toHaveBeenCalledWith(staged)
+		})
+		it("keeps a committed publish published when the cancellation lands after the rename was submitted", async () => {
+			const targetPath = commitBoundarySetup()
+			// The rename is held after submission: the cancellation arrives once the publish
+			// is in the kernel's hands and the writer has stopped consulting the flag - the
+			// exactly-once row above pins that nobody consults it again. Honoring a late
+			// cancellation here would un-commit a fact.
+			let renameStarted = false
+			let releaseRename: () => void = () => {}
+			const renameGate = new Promise<void>((resolve) => {
+				releaseRename = resolve
+			})
+			vi.mocked(fs.rename).mockImplementationOnce(async () => {
+				renameStarted = true
+				await renameGate
+			})
+			let cancelled = false
+			const run = safeWriteText(targetPath, "committed in flight body", {
+				platform: "linux",
+				isCancelled: () => cancelled,
+			})
+			await vi.waitFor(() => {
+				expect(renameStarted).toBe(true)
+			})
+			cancelled = true
+			releaseRename()
+			// The call resolves: no CommitCancelledError reaches a caller after the commit
+			// rename was submitted and completed.
+			await run
+			expect(vi.mocked(fs.rename)).toHaveBeenCalledTimes(1)
+			// Success-path teardown stands: the staged temp became the published file, so
+			// the refusal cleanup unlink never names it.
+			const staged = vi.mocked(fsSync.openSync).mock.calls[0]?.[0]
+			expect(staged).toBeDefined()
+			expect(vi.mocked(fs.unlink)).not.toHaveBeenCalledWith(staged)
+		})
 	})
 })
