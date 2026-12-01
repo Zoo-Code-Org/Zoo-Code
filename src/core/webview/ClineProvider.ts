@@ -820,11 +820,13 @@ export class ClineProvider
 			// The task we are leaving is removed from the stack but its headless
 			// subagents would otherwise keep running. Cancel and persist them so
 			// they stop and no longer show as "running" after a new task / switch.
-			await this.getSubagentManager()
-				.cancelAllForParent(current.taskId)
-				.catch(() => {
-					// A closed manager or failing store must not block the switch.
-				})
+			// Guard the manager because test stubs implement this method without
+			// constructing a SubagentManager.
+			try {
+				await this.getSubagentManager?.().cancelAllForParent(current.taskId)
+			} catch {
+				// A closed manager or failing store must not block the switch.
+			}
 		}
 		await this.removeClineFromStack()
 		if (storedHistory?.status === "active" && storedHistory.parentTaskId) {

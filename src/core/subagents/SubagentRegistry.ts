@@ -198,7 +198,9 @@ export class SubagentRegistry {
 
 				const existing = this.definitions.get(definition.name)
 				if (existing && existing.source !== "builtin") {
-					this.options.onWarning?.(`Agent "${definition.name}" from ${filePath} overrides an existing definition`)
+					this.options.onWarning?.(
+						`Agent "${definition.name}" from ${filePath} overrides an existing definition`,
+					)
 				}
 
 				this.definitions.set(definition.name, definition)
@@ -277,7 +279,14 @@ export function getBuiltinSubagents(): SubagentDefinition[] {
 				"- Finish with attempt_completion. The result must be a compact report: findings, exact file paths with line numbers, and open questions.",
 			].join("\n"),
 			readonly: true,
-			tools: ["read_file", "search_files", "list_files", "codebase_search", "attempt_completion", "update_todo_list"],
+			tools: [
+				"read_file",
+				"search_files",
+				"list_files",
+				"codebase_search",
+				"attempt_completion",
+				"update_todo_list",
+			],
 			maxTurns: 15,
 			isolation: "none",
 			color: "blue",
@@ -296,7 +305,14 @@ export function getBuiltinSubagents(): SubagentDefinition[] {
 				"- Finish with attempt_completion. The result must list each finding as: severity, file:line, what is wrong, and why it matters. If you find nothing, say so explicitly.",
 			].join("\n"),
 			readonly: true,
-			tools: ["read_file", "search_files", "list_files", "codebase_search", "attempt_completion", "update_todo_list"],
+			tools: [
+				"read_file",
+				"search_files",
+				"list_files",
+				"codebase_search",
+				"attempt_completion",
+				"update_todo_list",
+			],
 			maxTurns: 15,
 			isolation: "none",
 			color: "purple",

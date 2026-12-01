@@ -67,9 +67,7 @@ const outcome = (runId: string, overrides: Partial<SubagentToolOutcome> = {}): S
 })
 
 const toolResults = (task: Task) =>
-	task.userMessageContent.filter(
-		(block): block is Anthropic.ToolResultBlockParam => block.type === "tool_result",
-	)
+	task.userMessageContent.filter((block): block is Anthropic.ToolResultBlockParam => block.type === "tool_result")
 
 describe("Task subagent batch", () => {
 	beforeEach(() => {

@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "プロバイダー",
 		"modes": "モード",
+		"subagents": "サブエージェント",
 		"mcp": "MCPサーバー",
 		"worktrees": "Worktrees",
 		"autoApprove": "自動承認",

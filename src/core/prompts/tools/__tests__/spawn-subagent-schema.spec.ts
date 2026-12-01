@@ -3,9 +3,7 @@
 import { getNativeTools } from "../native-tools"
 
 function spawnSubagentTool() {
-	const tool = getNativeTools().find(
-		(t) => "function" in t && t.function?.name === "spawn_subagent",
-	)
+	const tool = getNativeTools().find((t) => "function" in t && t.function?.name === "spawn_subagent")
 	if (!tool || !("function" in tool)) {
 		throw new Error("spawn_subagent tool not advertised")
 	}

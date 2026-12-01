@@ -173,11 +173,7 @@ export class SubagentRunner {
 				log?.(`[subagent] ${runId} ended with an error: ${(error as Error).message}`)
 			}
 
-			const status = this.cancelled
-				? "cancelled"
-				: task.subagentStopRequested
-					? "completed"
-					: "failed"
+			const status = this.cancelled ? "cancelled" : task.subagentStopRequested ? "completed" : "failed"
 
 			const error =
 				status === "failed"
@@ -195,10 +191,9 @@ export class SubagentRunner {
 			}
 
 			const tokenUsage = task.getTokenUsage()
-			const transcriptPath = await getTaskDirectoryPath(
-				provider.context.globalStorageUri.fsPath,
-				runId,
-			).then((directory) => path.join(directory, "api_conversation_history.json"))
+			const transcriptPath = await getTaskDirectoryPath(provider.context.globalStorageUri.fsPath, runId).then(
+				(directory) => path.join(directory, "api_conversation_history.json"),
+			)
 
 			return {
 				runId,
@@ -300,7 +295,9 @@ function describeAction(toolName: string, params: Record<string, unknown>, fileP
 		case "list_files":
 			return filePath ? `Listing ${filePath}` : "Listing files"
 		case "codebase_search":
-			return typeof params.query === "string" ? `Searching the codebase for ${params.query}` : "Searching the codebase"
+			return typeof params.query === "string"
+				? `Searching the codebase for ${params.query}`
+				: "Searching the codebase"
 		case "execute_command":
 			return typeof params.command === "string" ? `Running ${params.command}` : "Running a command"
 		case "write_to_file":

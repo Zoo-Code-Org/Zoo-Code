@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "提供商",
 		"modes": "模式",
+		"subagents": "子代理",
 		"mcp": "MCP 服务",
 		"worktrees": "Worktrees",
 		"autoApprove": "自动批准",

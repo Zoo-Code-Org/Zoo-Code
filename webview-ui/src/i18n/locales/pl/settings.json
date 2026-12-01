@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Dostawcy",
 		"modes": "Tryby",
+		"subagents": "Podagenci",
 		"mcp": "Serwery MCP",
 		"worktrees": "Worktrees",
 		"autoApprove": "Auto-zatwierdzanie",

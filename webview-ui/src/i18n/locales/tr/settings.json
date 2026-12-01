@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Sağlayıcılar",
 		"modes": "Modlar",
+		"subagents": "Alt ajanlar",
 		"mcp": "MCP Sunucuları",
 		"worktrees": "Worktrees",
 		"autoApprove": "Oto-Onay",

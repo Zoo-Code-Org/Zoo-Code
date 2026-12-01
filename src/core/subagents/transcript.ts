@@ -9,10 +9,7 @@ import type { SubagentTranscriptBlock } from "@roo-code/types"
  * viewer virtualizes so the DOM stays bounded. Images are dropped because the
  * viewer renders text only.
  */
-export function toTranscriptBlocks(
-	content: unknown,
-	reasoning: string | undefined,
-): SubagentTranscriptBlock[] {
+export function toTranscriptBlocks(content: unknown, reasoning: string | undefined): SubagentTranscriptBlock[] {
 	const blocks: SubagentTranscriptBlock[] = []
 
 	if (typeof reasoning === "string" && reasoning.length > 0) {

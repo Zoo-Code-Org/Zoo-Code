@@ -7,7 +7,9 @@ import type { SubagentToolOutcome } from "./types"
 export function formatSubagentOutcome(outcome: SubagentToolOutcome): string {
 	const lines: string[] = []
 
-	lines.push(`Subagent "${outcome.agentName}" ${outcome.status}${outcome.partial ? " (partial: max turns reached)" : ""}.`)
+	lines.push(
+		`Subagent "${outcome.agentName}" ${outcome.status}${outcome.partial ? " (partial: max turns reached)" : ""}.`,
+	)
 
 	if (outcome.durationMs !== undefined) {
 		lines.push(

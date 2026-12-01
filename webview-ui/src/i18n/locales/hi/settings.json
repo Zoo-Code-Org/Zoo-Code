@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "प्रदाता",
 		"modes": "मोड",
+		"subagents": "सबएजेंट",
 		"mcp": "एमसीपी सर्वर",
 		"worktrees": "Worktrees",
 		"autoApprove": "अनुमोदन",

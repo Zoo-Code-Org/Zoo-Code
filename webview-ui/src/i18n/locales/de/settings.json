@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Anbieter",
 		"modes": "Modi",
+		"subagents": "Subagenten",
 		"mcp": "MCP-Server",
 		"worktrees": "Worktrees",
 		"autoApprove": "Auto-Genehmigung",

@@ -106,16 +106,19 @@ describe("SubagentTool", () => {
 		expect(harness.manager.spawn).toHaveBeenCalledWith({
 			parentTask: harness.task,
 			definition,
-			request: { agent: "explore", description: "Find auth", prompt: "Locate auth", model: undefined, isolation: undefined },
+			request: {
+				agent: "explore",
+				description: "Find auth",
+				prompt: "Locate auth",
+				model: undefined,
+				isolation: undefined,
+			},
 			runId: "tool-1",
 			groupId: "tool-1",
 			toolUseId: "tool-1",
 		})
 		expect(harness.registerSubagentCall).toHaveBeenCalledWith("tool-1", expect.any(Promise))
-		expect(harness.say).toHaveBeenCalledWith(
-			"tool",
-			expect.stringContaining('"tool":"spawnSubagent"'),
-		)
+		expect(harness.say).toHaveBeenCalledWith("tool", expect.stringContaining('"tool":"spawnSubagent"'))
 		expect(harness.pushToolResult).not.toHaveBeenCalled()
 	})
 
@@ -171,9 +174,7 @@ describe("SubagentTool", () => {
 		)
 
 		expect(harness.manager.spawn).not.toHaveBeenCalled()
-		expect(harness.pushToolResult).toHaveBeenCalledWith(
-			expect.stringContaining("cannot spawn another subagent"),
-		)
+		expect(harness.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("cannot spawn another subagent"))
 	})
 
 	it("lists the available agents for an unknown name", async () => {

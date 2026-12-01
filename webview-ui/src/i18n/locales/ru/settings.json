@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Провайдеры",
 		"modes": "Режимы",
+		"subagents": "Суб-агенты",
 		"mcp": "Серверы MCP",
 		"worktrees": "Worktrees",
 		"autoApprove": "Автоодобрение",

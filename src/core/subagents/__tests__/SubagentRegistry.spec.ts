@@ -97,11 +97,7 @@ describe("SubagentRegistry", () => {
 		const registry = new SubagentRegistry({ cwd, homeDir, watch: false })
 		await registry.load()
 
-		expect(registry.getAll().map((definition) => definition.name)).toEqual([
-			"explore",
-			"general",
-			"reviewer",
-		])
+		expect(registry.getAll().map((definition) => definition.name)).toEqual(["explore", "general", "reviewer"])
 		expect(registry.getCatalog()).toEqual(
 			expect.arrayContaining([{ name: "explore", description: expect.any(String) }]),
 		)

@@ -36,16 +36,19 @@ const ALL_TOOLS = [
 describe("filterToolsForSubagent", () => {
 	it("always removes the forbidden tools, even when the definition allows them", () => {
 		const names = toolNames(
-			filterToolsForSubagent(ALL_TOOLS, { ...baseDefinition, tools: ["spawn_subagent", "new_task", "read_file"] }),
+			filterToolsForSubagent(ALL_TOOLS, {
+				...baseDefinition,
+				tools: ["spawn_subagent", "new_task", "read_file"],
+			}),
 		)
 
 		expect(names).toEqual(["read_file"])
 	})
 
 	it("keeps the definition allow list", () => {
-		expect(toolNames(filterToolsForSubagent(ALL_TOOLS, { ...baseDefinition, tools: ["read_file", "list_files"] }))).toEqual(
-			["read_file", "list_files"],
-		)
+		expect(
+			toolNames(filterToolsForSubagent(ALL_TOOLS, { ...baseDefinition, tools: ["read_file", "list_files"] })),
+		).toEqual(["read_file", "list_files"])
 	})
 
 	it("applies the deny list before the allow list", () => {

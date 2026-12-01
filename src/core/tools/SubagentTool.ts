@@ -25,11 +25,7 @@ interface SpawnSubagentToolParams {
 export class SubagentTool extends BaseTool<"spawn_subagent"> {
 	readonly name = "spawn_subagent" as const
 
-	async execute(
-		params: SpawnSubagentToolParams,
-		task: Task,
-		callbacks: ToolCallbacks,
-	): Promise<void> {
+	async execute(params: SpawnSubagentToolParams, task: Task, callbacks: ToolCallbacks): Promise<void> {
 		const { agent, description, prompt, model, isolation } = params
 		const { pushToolResult, toolCallId } = callbacks
 
@@ -57,9 +53,7 @@ export class SubagentTool extends BaseTool<"spawn_subagent"> {
 		// The prompt omits the tool when the feature is off; enforce the same
 		// flag at execution so a hallucinated call cannot start a child run.
 		if (provider.contextProxy?.getValue("subagentsEnabled") !== true) {
-			pushToolResult(
-				formatResponse.toolError("Subagents are disabled. Turn them on in Settings > Subagents."),
-			)
+			pushToolResult(formatResponse.toolError("Subagents are disabled. Turn them on in Settings > Subagents."))
 			return
 		}
 
@@ -81,9 +75,7 @@ export class SubagentTool extends BaseTool<"spawn_subagent"> {
 				.map(({ name }) => name)
 				.join(", ")
 			pushToolResult(
-				formatResponse.toolError(
-					`Unknown subagent "${agent}". Available agents: ${available || "(none)"}.`,
-				),
+				formatResponse.toolError(`Unknown subagent "${agent}". Available agents: ${available || "(none)"}.`),
 			)
 			return
 		}

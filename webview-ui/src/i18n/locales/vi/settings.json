@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Nhà cung cấp",
 		"modes": "Chế độ",
+		"subagents": "Tiểu tác nhân",
 		"mcp": "Máy chủ MCP",
 		"worktrees": "Worktrees",
 		"autoApprove": "Phê duyệt",

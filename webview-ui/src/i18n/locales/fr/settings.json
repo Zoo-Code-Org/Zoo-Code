@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Fournisseurs",
 		"modes": "Modes",
+		"subagents": "Sous-agents",
 		"mcp": "Serveurs MCP",
 		"worktrees": "Worktrees",
 		"autoApprove": "Auto-approbation",

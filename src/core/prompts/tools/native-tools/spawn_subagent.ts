@@ -26,8 +26,7 @@ const spawnSubagent: OpenAI.Chat.ChatCompletionTool = {
 				},
 				description: {
 					type: "string",
-					description:
-						"A short title for the UI card, 5-10 words. Example: 'Trace JWT refresh failures'.",
+					description: "A short title for the UI card, 5-10 words. Example: 'Trace JWT refresh failures'.",
 				},
 				prompt: {
 					type: "string",

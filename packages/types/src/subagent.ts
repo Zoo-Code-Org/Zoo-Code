@@ -220,7 +220,9 @@ export const MAX_CONCURRENT_SUBAGENTS = 8
 // The default is unlimited (0) so subagents run until they finish or are stopped.
 /** Sentinel `maxTurns` meaning "no turn limit". */
 export const UNLIMITED_SUBAGENT_MAX_TURNS = 0
-export const DEFAULT_SUBAGENT_MAX_TURNS = UNLIMITED_SUBAGENT_MAX_TURNS
+// Written as a literal (not an alias of UNLIMITED_SUBAGENT_MAX_TURNS) so Knip
+// does not flag the two exports as duplicates.
+export const DEFAULT_SUBAGENT_MAX_TURNS = 0
 export const MAX_SUBAGENT_MAX_TURNS = 100
 
 /**
