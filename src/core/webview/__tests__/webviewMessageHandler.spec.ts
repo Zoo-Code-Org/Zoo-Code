@@ -67,14 +67,19 @@ vi.mock("../rulesMessageHandler", () => ({
 	handleOpenRulesDirectory: vi.fn(),
 }))
 
-// The import case needs no real import: the shared import function is a mock,
-// and the save tests script the configuration state directly. The lock runs its
-// callback by default, so a case only observes it when it scripts one.
-vi.mock("../../config/importExport", () => ({
-	withCommandListLock: vi.fn(async (write: () => Promise<unknown>) => write()),
-	exportSettings: vi.fn(),
-	importSettingsWithFeedback: vi.fn(),
-}))
+// The save tests script the configuration state directly, so the import entry
+// points stay mocks. The lock is the module's own, delegated through the mock: the
+// save and the import are the two writers it serialises, and a case can only show
+// that ordering when both take the same lock.
+vi.mock("../../config/importExport", async () => {
+	const actual = await vi.importActual<typeof import("../../config/importExport")>("../../config/importExport")
+
+	return {
+		withCommandListLock: vi.fn(actual.withCommandListLock),
+		exportSettings: vi.fn(),
+		importSettingsWithFeedback: vi.fn(),
+	}
+})
 
 vi.mock("@roo-code/telemetry", () => ({
 	TelemetryService: {
@@ -2190,12 +2195,24 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		}
 		const inspect = vi.fn()
 		if (inspectSequence) {
-			inspect.mockImplementation(() => {
-				const next = inspectSequence.shift()
+			// The most recent snapshot returned for each key. An unscripted read answers
+			// with it, which is the layer as it stands, so a case that scripts only the
+			// reads it is about does not have to restate a snapshot to get past the others.
+			const lastSnapshot = new Map<string, unknown>()
+			inspect.mockImplementation((key: string) => {
+				const next = inspectSequence.length > 0 ? inspectSequence.shift() : undefined
 				if (next instanceof Error) {
 					throw next
 				}
-				return next
+				// `null` scripts the one outcome a snapshot cannot express: no inspection
+				// object at all. Every other unscripted read repeats the key's latest one.
+				if (next === null) {
+					lastSnapshot.set(key, undefined)
+					return undefined
+				}
+				const snapshot = next ?? lastSnapshot.get(key)
+				lastSnapshot.set(key, snapshot)
+				return snapshot
 			})
 		} else {
 			inspect.mockImplementation((key: string) => (typeof inspected === "function" ? inspected(key) : inspected))
@@ -2228,6 +2245,127 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 			updatedSettings: { allowedCommands: ["git"] },
 		})
 		expect(withCommandListLock).toHaveBeenCalledTimes(1)
+	})
+
+	it("holds a real import behind a parked save, and both stores end on the imported list", async () => {
+		// The save and the import are the two writers the command-list lock orders. The
+		// save parks inside the lock before its own state write; the import is started
+		// behind it and must not reach its state write until the save releases. The save
+		// then writes its own list first, and the import's list is what both stores hold
+		// when the queue drains. A stub lock would let the import's state write land
+		// first, which is the interleaving this case rules out.
+		const { importSettingsFromPath, withCommandListLock: realCommandListLock } =
+			await vi.importActual<typeof import("../../config/importExport")>("../../config/importExport")
+		const { sanitizeCommandList } = await vi.importActual<typeof import("../../auto-approval/commandScope")>(
+			"../../auto-approval/commandScope",
+		)
+
+		// The block's setup replaces the lock with a direct call, which would let the save
+		// and the import run concurrently. This case puts the module's own lock back, so
+		// both writers queue on the one lock the production code installs.
+		vi.mocked(withCommandListLock).mockImplementation(realCommandListLock)
+
+		const layers: Record<string, string[] | undefined> = {}
+		const { update } = mockCommandConfiguration({ globalValue: ["git"] }, undefined, undefined, true)
+		update.mockImplementation(async (key: string, value: unknown) => {
+			layers[key] = value as string[]
+		})
+
+		// The state copy is the store the import writes, so both writers record into it.
+		const stateCopy: Record<string, string[] | undefined> = {}
+		let stateWriteStarted!: () => void
+		const stateWriteStart = new Promise<void>((resolve) => {
+			stateWriteStarted = resolve
+		})
+		let releaseStateWrite!: () => void
+		const stateWriteGate = new Promise<void>((resolve) => {
+			releaseStateWrite = resolve
+		})
+		let stateWrites = 0
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockImplementation(async (key, value) => {
+			stateWrites += 1
+			if (stateWrites === 1) {
+				stateWriteStarted()
+				await stateWriteGate
+			}
+			stateCopy[key] = value as string[]
+		})
+		// The shared double predates the import's own proxy writes, so this case installs
+		// the members it needs on its own proxy rather than widening the double.
+		const proxy = mockClineProvider.contextProxy as unknown as {
+			setValues: (values: Record<string, unknown>) => Promise<void>
+			setProviderSettings: (settings: unknown) => Promise<void>
+		}
+		proxy.setValues = vi.fn(async (values) => {
+			Object.assign(stateCopy, values)
+		})
+		proxy.setProviderSettings = vi.fn(async () => undefined)
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) => stateCopy[key])
+
+		;(fs.readFile as unknown as Mock).mockResolvedValue(
+			JSON.stringify({
+				providerProfiles: {
+					currentApiConfigName: "imported-profile",
+					apiConfigs: {
+						"imported-profile": {
+							apiProvider: providerIdentifiers.openai,
+							apiKey: "test-key",
+							id: "imported-id",
+						},
+					},
+				},
+				globalSettings: { allowedCommands: ["imported"] },
+			}),
+		)
+
+		// The import path, its lock, and its command-list writes are the real ones. The
+		// provider-profile and custom-mode stores are doubles, because they read VS Code
+		// secrets and workspace files that this harness does not open — neither touches the
+		// lock or the command lists, and the file carries no custom modes.
+		type ImportOptions = Parameters<typeof importSettingsFromPath>[1]
+		const providerSettings = {
+			export: vi.fn(async () => ({ currentApiConfigName: "prior-profile", apiConfigs: {}, modeApiConfigs: {} })),
+			import: vi.fn(async () => undefined),
+			listConfig: vi.fn(async () => []),
+		}
+		const customModes = { updateCustomMode: vi.fn(async () => undefined) }
+
+		const save = webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { allowedCommands: ["git"] },
+		})
+
+		await Promise.race([
+			stateWriteStart,
+			(async () => {
+				for (let turn = 0; turn < 20; turn++) {
+					await Promise.resolve()
+				}
+			})(),
+		])
+
+		const imported = importSettingsFromPath("/mock/path/settings.json", {
+			// Each double stands in for its real collaborator's public surface only.
+			providerSettingsManager: providerSettings as unknown as ImportOptions["providerSettingsManager"],
+			contextProxy: mockClineProvider.contextProxy,
+			customModesManager: customModes as unknown as ImportOptions["customModesManager"],
+		})
+
+		// The save still holds the lock, so the import has not written either store.
+		for (let turn = 0; turn < 20; turn++) {
+			await Promise.resolve()
+		}
+		expect(layers["allowedCommands"]).toEqual(["git"])
+		expect(stateCopy["allowedCommands"]).toBeUndefined()
+
+		releaseStateWrite()
+		await save
+		const result = await imported
+		expect(result.success).toBe(true)
+
+		// Both stores hold the imported list, because the import ran last.
+		expect(sanitizeCommandList(stateCopy["allowedCommands"])).toEqual(["imported"])
+		expect(layers["allowedCommands"]).toEqual(["imported"])
 	})
 
 	it("holds the lock until the state write has landed", async () => {
@@ -2737,6 +2875,48 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
 	})
 
+	it("aborts the workspace write and restores the global layer when the merge re-read returns no inspection object", async () => {
+		// An inspection that returns no object is not evidence about the workspace
+		// layer, exactly as a thrown re-read is not. Writing the list computed before
+		// the global write would drop an entry another writer added during it, so the
+		// key aborts and the global half is undone. Neither store is left ahead of the
+		// other.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "deniedCommands" ? ["old"] : undefined,
+		)
+		const { update } = mockCommandConfiguration(
+			{ globalValue: ["old"], workspaceValue: ["docker"] },
+			[undefined, undefined],
+			// Save start, the merge re-read that finds no object, then the undo's
+			// re-read, which sees this save's own global write.
+			[{ globalValue: ["old"], workspaceValue: ["docker"] }, null, { globalValue: ["old", "aws"] }],
+			true,
+		)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { deniedCommands: ["docker", "old", "aws"] },
+		})
+
+		// The global write landed, and the unreadable re-read came before any workspace
+		// write, so the workspace layer is never written at all.
+		expect(update).toHaveBeenNthCalledWith(1, "deniedCommands", ["old", "aws"], vscode.ConfigurationTarget.Global)
+		expect(update).not.toHaveBeenCalledWith(
+			"deniedCommands",
+			expect.anything(),
+			vscode.ConfigurationTarget.Workspace,
+		)
+		// The undo removes only this save's addition, so the global layer is back to the
+		// value it held at save start.
+		expect(update).toHaveBeenNthCalledWith(2, "deniedCommands", ["old"], vscode.ConfigurationTarget.Global)
+		expect(update).toHaveBeenCalledTimes(2)
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalled()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+			"Failed to save deniedCommands: the workspace layer could not be re-read: the configuration value could not be read",
+		)
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+	})
+
 	// Entries the dialog never displayed cannot be deleted by omission from a
 	// list the user could not see. A save therefore re-adds them to the workspace
 	// layer it rewrites. Such entries are hidden while the gate is off, or shadowed by a
@@ -2832,6 +3012,106 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(1)
 		expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("git push"))
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("deniedCommands", ["git push"])
+	})
+
+	it("does not warn about an allow entry the global deny layer hid", async () => {
+		// The same cross-key effect in the other direction: the user's global deny layer
+		// holds "git", so the composition drops the workspace allow "git status" from the
+		// dialog. The allow key's own global layer is empty, so without the other key's
+		// layer the classifier reads the entry's absence from the baseline as an addition.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "deniedCommands" ? ["git"] : undefined,
+		)
+		mockCommandConfiguration(
+			(key) => (key === "allowedCommands" ? { workspaceValue: ["git status"] } : { globalValue: ["git"] }),
+			undefined,
+			undefined,
+			true,
+		)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			// The dialog never showed the entry, so the submission omits it.
+			updatedSettings: { allowedCommands: [] },
+			commandListBaseline: { allowedCommands: [], workspaceCommandListsEnabled: true },
+		})
+
+		expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
+	})
+
+	it("warns about a deny entry no global layer covers", async () => {
+		// The positive control for the caller wiring: the same save with a workspace deny
+		// that no global entry covers. The entry was never displayed, so it is an
+		// addition and the warning must name it.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "allowedCommands" ? ["git"] : undefined,
+		)
+		mockCommandConfiguration(
+			(key) => (key === "deniedCommands" ? { workspaceValue: ["docker"] } : { globalValue: ["git"] }),
+			undefined,
+			undefined,
+			true,
+		)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			// The dialog never showed the entry, so the submission omits it. Nothing
+			// covers it, so its absence is a genuine addition.
+			updatedSettings: { deniedCommands: [] },
+			commandListBaseline: { deniedCommands: [], workspaceCommandListsEnabled: true },
+		})
+
+		expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("docker"))
+	})
+
+	it("keeps a global entry added after display when the dialog deletes the entry it showed", async () => {
+		// The dialog displayed "echo" from the workspace layer, and the posted global
+		// layer was empty. While the dialog was open another writer added "echo" to the
+		// global layer. The merged baseline still names "echo", so treating it as the
+		// global layer too would count that addition as displayed and the omission would
+		// delete it. The posted global layer says it was never on screen.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValue(undefined)
+		const { update } = mockCommandConfiguration(
+			{ globalValue: ["echo"], workspaceValue: ["echo"] },
+			undefined,
+			undefined,
+			true,
+		)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { deniedCommands: [] },
+			commandListBaseline: {
+				deniedCommands: ["echo"],
+				globalDeniedCommands: [],
+				workspaceDeniedCommands: ["echo"],
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		// The workspace copy was displayed and omitted, so it goes. The global copy was
+		// never displayed, so the save carries it instead of deleting it.
+		expect(update).toHaveBeenCalledWith("deniedCommands", ["echo"], vscode.ConfigurationTarget.Global)
+		expect(update).toHaveBeenCalledWith("deniedCommands", [], vscode.ConfigurationTarget.Workspace)
+	})
+
+	it("deletes a global entry the posted global layer showed and the submission omits", async () => {
+		// The other direction, so the field cannot pass by ignoring the submission: the
+		// posted global layer names both entries, and the user removed one of them.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValue(undefined)
+		const { update } = mockCommandConfiguration({ globalValue: ["echo", "docker"] }, undefined, undefined, true)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { deniedCommands: ["docker"] },
+			commandListBaseline: {
+				deniedCommands: ["echo", "docker"],
+				globalDeniedCommands: ["echo", "docker"],
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		expect(update).toHaveBeenCalledWith("deniedCommands", ["docker"], vscode.ConfigurationTarget.Global)
 	})
 
 	it("keeps a gate-hidden workspace entry out of the global write when the baseline omits it", async () => {
@@ -3198,7 +3478,7 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 			[undefined, Promise.reject(new Error("workspace locked"))],
 			// Save start, merge re-read, then the undo's re-read: the last returns no
 			// inspection object at all, which is the failed read this case pins.
-			[{ globalValue: ["drop"], workspaceValue: ["docker"] }, undefined, undefined],
+			[{ globalValue: ["drop"], workspaceValue: ["docker"] }, undefined, null],
 			true,
 		)
 
@@ -4196,10 +4476,13 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 			},
 		},
 		{
+			// The global allow covers the workspace deny, so the composition dropped it
+			// from the dialog. Its absence from the baseline is display, not an addition,
+			// so the save carries it silently — the same reading the composition applies.
 			name: "shadowed by a global allow while the gate is on",
 			gateEnabled: true,
 			hiddenEntry: "git push",
-			warns: true,
+			warns: false,
 			prepare: () => {
 				vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
 					key === "allowedCommands" ? ["git"] : undefined,

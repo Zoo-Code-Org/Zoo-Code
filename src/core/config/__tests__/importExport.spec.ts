@@ -965,6 +965,38 @@ describe("importExport", () => {
 			expect(update).toHaveBeenCalledWith("allowedCommands", ["git"], vscode.ConfigurationTarget.Global)
 		})
 
+		it("restores no command-list key when a provider-only import fails after the snapshot", async () => {
+			// The import file carries provider profiles and no command lists, so the state
+			// write touches neither list. Restoring both keys from the snapshot would
+			// rewrite lists this import never touched, and a rejected restore would report
+			// a failure for a setting the import did not change.
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({}))
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+			mockLayeredCommandListConfig({ allowedCommands: ["git"], deniedCommands: ["prior-deny"] })
+
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands" ? ["git"] : key === "deniedCommands" ? ["prior-deny"] : undefined,
+			)
+			mockContextProxy.setValues.mockRejectedValue(new Error("state write failed"))
+			// A restore that never runs cannot fail, so an unrestored key here would mean
+			// the restore named a list the import did not write.
+			mockContextProxy.setValue.mockRejectedValue(new Error("restore rejected"))
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("allowedCommands", expect.anything())
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("deniedCommands", expect.anything())
+			// No restore error names a command list.
+			expect(result.error).not.toContain("could not be restored in extension state")
+		})
+
 		it("keeps both layers pre-import when the second key's write rejects", async () => {
 			const filePath = "/mock/path/settings.json"
 			;(fs.readFile as Mock).mockResolvedValue(
@@ -1185,17 +1217,23 @@ describe("importExport", () => {
 				thirdRan = true
 			})
 
-			await flushMacrotasks()
-			expect(holderInside).toBe(true)
-			// The lock is still held, so nothing behind it has run. This is the
-			// assertion that fails if the lock stops serialising; without it the
-			// assertions after the release would pass on a lock that held nothing.
-			expect(thirdRan).toBe(false)
-			// The rejecting callback is behind the holder too, so it will run inside
-			// the lock. That is the fact a case which never takes the lock cannot show.
-			expect(rejectingRan).toBe(false)
+			try {
+				await flushMacrotasks()
+				expect(holderInside).toBe(true)
+				// The lock is still held, so nothing behind it has run. This is the
+				// assertion that fails if the lock stops serialising; without it the
+				// assertions after the release would pass on a lock that held nothing.
+				expect(thirdRan).toBe(false)
+				// The rejecting callback is behind the holder too, so it will run inside
+				// the lock. That is the fact a case which never takes the lock cannot show.
+				expect(rejectingRan).toBe(false)
+			} finally {
+				// The release is unconditional. A failed assertion above must not leave
+				// the holder parked on the gate, because the lock it holds is shared by
+				// every later writer in this file and they would all queue behind it.
+				gate.resolve()
+			}
 
-			gate.resolve()
 			await holder
 			// The queue is first-in-first-out, so the rejecting callback can only run
 			// once the holder releases. Its error reaches this caller unswallowed.
@@ -1204,6 +1242,40 @@ describe("importExport", () => {
 
 			await third
 			expect(thirdRan).toBe(true)
+		})
+
+		it("frees the lock for a later writer when an assertion fails while the holder is parked", async () => {
+			// The holder parks inside the lock, and the assertion inside the guarded
+			// region is forced to fail. The release is in a `finally`, so the holder
+			// still settles and the next writer gets the lock. Without it the lock stays
+			// held by a test that already failed, and every later writer in this file
+			// waits on a gate nothing will resolve.
+			const gate = createDeferred<void>()
+			void withCommandListLock(async () => {
+				await gate.promise
+			})
+			await flushMacrotasks()
+
+			let assertionFailure: unknown
+			try {
+				expect("the lock is held here").toBe("the lock was not held here")
+			} catch (error) {
+				assertionFailure = error
+			} finally {
+				gate.resolve()
+			}
+			expect(assertionFailure).toBeDefined()
+
+			// Bounded, so a stranded lock reports a named failure instead of hanging the
+			// case. A free lock lets the queued writer run inside the microtask flush.
+			const laterWriterRan = await Promise.race([
+				withCommandListLock(async () => true),
+				(async () => {
+					await flushMacrotasks()
+					return false
+				})(),
+			])
+			expect(laterWriterRan).toBe(true)
 		})
 
 		it("holds a second import back until the first released the lock", async () => {

@@ -1337,12 +1337,12 @@ describe("SettingsView - Unsaved Changes Detection", () => {
 		const saveId = lastSaveRequestId(postMessage)
 		expect(saveId).toBeDefined()
 
-		// The global write landed, but the merged list still holds "echo" from the
-		// workspace copy, so the merged list's own write is judged not landed.
+		// The merged list still holds "echo" from the workspace copy, so the merged
+		// write is judged not landed. The refresh posts no global layer, so the save has
+		// no per-layer evidence and the merged judgement is the only one it can make.
 		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
 			...defaultExtensionState,
 			allowedCommands: ["echo", "ls"],
-			globalAllowedCommands: [],
 			workspaceCommandListsEnabled: true,
 			showRelativeTimes: false,
 		})
@@ -2111,5 +2111,66 @@ describe("SettingsView - Unsaved Changes Detection", () => {
 		await waitFor(() =>
 			expect(screen.getByTestId("current-deny-list")).toHaveTextContent(JSON.stringify(["docker"])),
 		)
+	})
+
+	it("clears the hold when a global deletion lands and a workspace copy keeps the entry in the merged list", async () => {
+		// Global and workspace both hold "echo". The dialog shows one merged entry and
+		// the user deletes it. The global write lands, so the global layer no longer
+		// holds "echo" — but the workspace copy keeps it in the merged list, which is
+		// the pair the host posts. Judging the save on the merged list alone keeps the
+		// hold up, and the retry then re-sends the deletion from the restored baseline.
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			...defaultExtensionState,
+			allowedCommands: ["echo"],
+			globalAllowedCommands: ["echo"],
+			workspaceCommandListsEnabled: true,
+		})
+		vi.mocked(AutoApproveSettings).mockImplementation(
+			({ setCachedStateField, allowedCommands }: React.ComponentProps<typeof AutoApproveSettings>) => (
+				<div>
+					<span data-testid="current-allow-list">{JSON.stringify(allowedCommands)}</span>
+					<button data-testid="clear-allow-list" onClick={() => setCachedStateField("allowedCommands", [])}>
+						Clear allow list
+					</button>
+				</div>
+			),
+		)
+		const view = renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			queryClient,
+		})
+
+		fireEvent.click(await screen.findByTestId("clear-allow-list"))
+		await waitFor(() => expect(screen.getByTestId("save-button")).toBeEnabled())
+
+		// The buffered list edit is itself what asks the host for an answer, so no
+		// unrelated display change is needed to route this save through the settle.
+		fireEvent.click(screen.getByTestId("save-button"))
+		const saveId = lastSaveRequestId(postMessage)
+		expect(saveId).toBeDefined()
+		// The premise: the save's baseline is the list the dialog displayed, so the
+		// submission's empty list is a deletion the settle has to judge.
+		expect(updateSettingsPosts()[0].commandListBaseline).toEqual(
+			expect.objectContaining({ allowedCommands: ["echo"], workspaceAllowedCommands: [] }),
+		)
+
+		// The global layer lost "echo" while the workspace copy still holds it, so the
+		// merged list repeats the entry the dialog deleted and gains one from a third
+		// writer. The added entry is what distinguishes this post from the dispatched
+		// lists, so the settle runs against it instead of holding the answer.
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			...defaultExtensionState,
+			allowedCommands: ["echo", "ls"],
+			globalAllowedCommands: [],
+			workspaceCommandListsEnabled: true,
+			showRelativeTimes: false,
+		})
+		view.rerender(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />)
+		answerSave(saveId, { success: true })
+
+		// The hold clears on the global layer's own evidence, so the settle releases the
+		// lists and leaves the form clean. Judging on the merged list alone keeps the hold,
+		// which leaves Save enabled until the timeout settles the save as failed.
+		await waitFor(() => expect(screen.getByTestId("save-button")).toBeDisabled())
+		expect(updateSettingsPosts()).toHaveLength(1)
 	})
 })

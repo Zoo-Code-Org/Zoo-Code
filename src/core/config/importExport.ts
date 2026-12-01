@@ -177,6 +177,9 @@ async function applySettingsImport(
 	// written after a successful import, so it needs no restore; the two command-list
 	// stores are written below, and these hold the copies the failure path puts back.
 	let priorStateCopy: Pick<GlobalSettings, "allowedCommands" | "deniedCommands"> | undefined
+	// The command-list keys this import writes into extension state. Empty until the
+	// snapshot is taken, because the settings are not parsed before then.
+	let stateCommandListKeys: readonly (keyof Pick<GlobalSettings, "allowedCommands" | "deniedCommands">)[] = []
 	let importedCommandLists: ImportedCommandListWrite[] = []
 
 	try {
@@ -268,6 +271,14 @@ async function applySettingsImport(
 			allowedCommands: contextProxy.getValue("allowedCommands"),
 			deniedCommands: contextProxy.getValue("deniedCommands"),
 		}
+		// The state write is one `setValues` call, so the command-list keys it can
+		// touch are exactly the ones the settings carry as arrays. The same predicate
+		// gates `writeImportedCommandLists`, so the restore below names the keys the
+		// import wrote rather than both keys of the snapshot. A provider-only import
+		// therefore rewrites no list and reports no restore error for one.
+		stateCommandListKeys = (["allowedCommands", "deniedCommands"] as const).filter((key) =>
+			Array.isArray(sanitizedGlobalSettings[key]),
+		)
 
 		// The configuration half comes first, matching the save's order. With one
 		// order, the two writers cannot interleave into stores that disagree, and a
@@ -311,7 +322,7 @@ async function applySettingsImport(
 		if (priorStateCopy) {
 			const unrestoredKeys: string[] = []
 
-			for (const key of ["allowedCommands", "deniedCommands"] as const) {
+			for (const key of stateCommandListKeys) {
 				// A restore that rejects is reported in the error text rather than
 				// thrown, so the caller always learns the import failed.
 				try {

@@ -892,6 +892,15 @@ export interface WebviewMessage {
 		 */
 		workspaceAllowedCommands?: string[]
 		workspaceDeniedCommands?: string[]
+		/**
+		 * The global-layer entries the dialog showed, per key: the global counterpart
+		 * of the workspace pair above. Without them the save reads the merged list as
+		 * the global layer too, so a global entry another writer added after the
+		 * dialog opened counts as displayed and its omission deletes it. Absent means
+		 * the sender cannot say, and the save falls back to the merged list.
+		 */
+		globalAllowedCommands?: string[]
+		globalDeniedCommands?: string[]
 	}
 	/** Task configuration applied via `createTask()`. */
 	taskConfiguration?: RooCodeSettings

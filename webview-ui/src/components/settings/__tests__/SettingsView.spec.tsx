@@ -807,6 +807,9 @@ describe("SettingsView - Allowed Commands", () => {
 					deniedCommands: [],
 					workspaceAllowedCommands: ["git"],
 					workspaceDeniedCommands: [],
+					// The global layer the dialog showed beside those lists.
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
 				},
 				updatedSettings: expect.objectContaining({ allowedCommands: ["git", "npm test"] }),
 			}),
@@ -884,6 +887,8 @@ describe("SettingsView - Allowed Commands", () => {
 					workspaceCommandListsEnabled: true,
 					workspaceAllowedCommands: ["git"],
 					workspaceDeniedCommands: [],
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
 				},
 				updatedSettings: expect.not.objectContaining({
 					workspaceCommandListsEnabled: expect.anything(),
@@ -933,6 +938,10 @@ describe("SettingsView - Allowed Commands", () => {
 					workspaceCommandListsEnabled: true,
 					workspaceAllowedCommands: ["git"],
 					workspaceDeniedCommands: [],
+					// The gate flipped during the held-back edit, but the lists and the
+					// global layer they were displayed beside are the stamped ones.
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
 				},
 			}),
 		)
@@ -977,6 +986,8 @@ describe("SettingsView - Allowed Commands", () => {
 					workspaceCommandListsEnabled: true,
 					workspaceAllowedCommands: ["git", "curl"],
 					workspaceDeniedCommands: [],
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
 				},
 				updatedSettings: expect.objectContaining({ allowedCommands: ["git", "curl"] }),
 			}),
@@ -1014,6 +1025,9 @@ describe("SettingsView - Allowed Commands", () => {
 					// list equals the global layer, so the derived share is empty.
 					workspaceAllowedCommands: [],
 					workspaceDeniedCommands: [],
+					// The global layer itself is still posted, and it holds the entry.
+					globalAllowedCommands: ["git"],
+					globalDeniedCommands: [],
 				},
 				updatedSettings: expect.not.objectContaining({ workspaceCommandListsEnabled: expect.anything() }),
 			}),

@@ -189,6 +189,30 @@ const commandListWriteLanded = (baselined: string[], sent: string[], refreshed?:
 	)
 }
 
+// A global write landed when the refreshed global layer holds every entry the dialog
+// kept on screen there and none of the entries it dropped. The merged judgement above
+// cannot answer this on its own: a workspace copy keeps a dropped entry in the merged
+// list, so a global deletion that did land reads as failed. Without a posted global
+// layer, or with nothing displayed in it, there is no evidence either way and the
+// merged judgement stands alone.
+const globalLayerWriteLanded = (
+	displayedGlobal: string[] | undefined,
+	sent: string[],
+	refreshedGlobal: string[] | undefined,
+): boolean => {
+	if (displayedGlobal === undefined || refreshedGlobal === undefined || displayedGlobal.length === 0) {
+		return false
+	}
+
+	const keptGlobally = displayedGlobal.filter((entry) => sent.includes(entry))
+	const droppedGlobally = displayedGlobal.filter((entry) => !sent.includes(entry))
+
+	return (
+		keptGlobally.every((entry) => refreshedGlobal.includes(entry)) &&
+		droppedGlobally.every((entry) => !refreshedGlobal.includes(entry))
+	)
+}
+
 export interface SettingsViewRef {
 	checkUnsaveChanges: (then: () => void) => void
 }
@@ -289,11 +313,19 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		heldSaveResult.current = undefined
 		settleSave.current?.(held.success)
 	}, [extensionState])
-	// Records the baseline, the lists and the buffer generation of the save the host
-	// must answer. The save-result effect reconciles each list against its own write
-	// outcome.
+	// Records the baseline, the lists, the global layer they were displayed beside, and
+	// the buffer generation of the save the host must answer. The save-result effect
+	// reconciles each list against its own write outcome.
 	const submittedListSave = useRef<
-		{ baselined: [string[], string[]]; sent: [string[], string[]]; generation: number } | undefined
+		| {
+				baselined: [string[], string[]]
+				sent: [string[], string[]]
+				// The global layer each list was displayed against. A later post or a
+				// discard rewrites the stamp, so the settle cannot read it from there.
+				globalBaselined: [string[] | undefined, string[] | undefined]
+				generation: number
+		  }
+		| undefined
 	>(undefined)
 
 	// What the dialog last displayed, so a later post counts as an external
@@ -651,6 +683,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 				submittedListSave.current = {
 					baselined: [lastDisplayedAllowed, lastDisplayedDenied],
 					sent: [allowedCommands ?? [], deniedCommands ?? []],
+					globalBaselined: [displayedGlobalAllowed, displayedGlobalDenied],
 					// The buffer this save owns. A reset after this line invalidates it, so
 					// the settle writes no baseline for a buffer the user has discarded.
 					generation: baselineGeneration.current,
@@ -683,6 +716,12 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					// less the global layer posted with it: a global entry appears in both.
 					workspaceAllowedCommands: workspaceDisplayedEntries(lastDisplayedAllowed, displayedGlobalAllowed),
 					workspaceDeniedCommands: workspaceDisplayedEntries(lastDisplayedDenied, displayedGlobalDenied),
+					// The global layer itself, so the save can tell a displayed global entry
+					// from one another writer added after the dialog opened. An absent stamp
+					// layer stays absent rather than becoming an empty one, which the save
+					// reads as "the sender cannot say".
+					globalAllowedCommands: displayedGlobalAllowed,
+					globalDeniedCommands: displayedGlobalDenied,
 				},
 				updatedSettings: {
 					language,
@@ -832,7 +871,21 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 						: baselined
 			const allowedWriteLanded = commandListWriteLanded(save.baselined[0], save.sent[0], refreshedAllowed)
 			const deniedWriteLanded = commandListWriteLanded(save.baselined[1], save.sent[1], refreshedDenied)
-			const everyEditedWriteLanded = allowedWriteLanded && deniedWriteLanded
+			// Each list's write landed if the merged list agrees or the global layer does.
+			// The second reading is what lets a global deletion clear the hold while a
+			// workspace copy keeps the dropped entry in the merged list.
+			const allowedGlobalLanded = globalLayerWriteLanded(
+				save.globalBaselined[0],
+				save.sent[0],
+				latestExtensionState.current.globalAllowedCommands,
+			)
+			const deniedGlobalLanded = globalLayerWriteLanded(
+				save.globalBaselined[1],
+				save.sent[1],
+				latestExtensionState.current.globalDeniedCommands,
+			)
+			const everyEditedWriteLanded =
+				(allowedWriteLanded || allowedGlobalLanded) && (deniedWriteLanded || deniedGlobalLanded)
 			// A restored baseline keeps the global layer it was displayed beside. The
 			// posted layer is that baseline's own only when the write landed, which is
 			// the same condition that keeps the advanced baseline above. An absent

@@ -408,6 +408,9 @@ export interface DisplayedCommandListScopes {
  * @param input.workspaceDisplayed - The workspace-layer entries the dialog showed,
  * when the sender says. Absent means it cannot, and the save then carries every
  * workspace entry rather than deleting one it has no evidence about.
+ * @param input.globalDisplayed - The global-layer entries the dialog showed, when
+ * the sender says. Absent means it cannot, and the merged baseline then stands in
+ * for the global layer.
  * @param input.seededEntries - The entries the shipped default vouches for, from
  * the caller's seeded global copy. A value comparison against the default, never
  * a store-membership test.
@@ -421,6 +424,12 @@ export function displayedCommandListScopes(input: {
 	workspaceNow: string[]
 	gateAtDisplay: boolean | undefined
 	workspaceDisplayed?: string[]
+	/**
+	 * The global-layer entries the dialog showed, when the sender says. Absent means
+	 * the sender cannot say, and the merged baseline then stands in for the global
+	 * layer — which is what treats a global entry added after display as displayed.
+	 */
+	globalDisplayed?: string[]
 	seededEntries: string[]
 }): DisplayedCommandListScopes {
 	const submitted = new Set(sanitizeCommandList(input.incoming))
@@ -443,7 +452,13 @@ export function displayedCommandListScopes(input: {
 			: sanitizeCommandList(input.workspaceDisplayed)
 		: workspace
 	const displayedWorkspaceSet = new Set(displayedWorkspace)
-	const displayedGlobalSet = hasBaseline ? new Set(baseline) : new Set(heldGlobal)
+	// The global layer's own field answers this when the sender sends one. The merged
+	// baseline stands in otherwise: it names every displayed entry, including a global
+	// one another writer added after the dialog opened, and only this field separates
+	// the two.
+	const displayedGlobalSet = hasBaseline
+		? new Set(input.globalDisplayed === undefined ? baseline : sanitizeCommandList(input.globalDisplayed))
+		: new Set(heldGlobal)
 	const configSet = new Set(config)
 
 	// Only a displayed entry can be deleted by omission. Everything else is
@@ -499,6 +514,23 @@ export function resolveWorkspaceWriteTarget(
 	}
 }
 
+/**
+ * The global entries that hide a workspace entry from display.
+ *
+ * This is the single construction of that set. {@link resolveEffectiveCommandLists}
+ * filters both workspace layers against it, so an entry here is one the dialog never
+ * showed and the save therefore has no display evidence about. The concatenation is
+ * deliberately not deduplicated: the composition's output order is part of what the
+ * display and the save both read.
+ *
+ * @param allowGlobal - The `allowedCommands` global layer.
+ * @param denyGlobal - The `deniedCommands` global layer.
+ * @returns Both layers concatenated, allow first.
+ */
+export function globalShadowEntries(allowGlobal: string[], denyGlobal: string[]): string[] {
+	return [...allowGlobal, ...denyGlobal]
+}
+
 export interface CommandListBaselineClassification {
 	/**
 	 * Entries a layer held at save start that the baseline and the submission both
@@ -521,11 +553,11 @@ export interface CommandListBaselineClassification {
  * The gate being on is not enough. The composition drops a workspace entry that
  * a global entry covers, so the dialog never showed it and its absence from the
  * baseline is display, not addition. {@link isShadowedByAnyEntry} is the
- * predicate the composition applies. This function reads one key's layers, so a
- * global entry of the *other* key that covers this one is not seen here: such an
- * entry stays reported, which can raise a warning for an entry the dialog hid.
- * The error is one-directional - the shadow term only ever removes a report, so
- * the residual can add a spurious warning and never suppress a real one.
+ * predicate the composition applies, and {@link globalShadowEntries} is the set
+ * it applies it to. The composition shadows across both keys, so this function
+ * takes the other key's global layer as an input and widens the shadow array to
+ * match. Membership stays single-key: an entry this key's own global layer holds
+ * is always displayed, so it is still reported even when the other key covers it.
  *
  * @param input.baseline - The lists the dialog displayed for this key, or
  * `undefined` when the sender shows no lists.
@@ -535,6 +567,11 @@ export interface CommandListBaselineClassification {
  * @param input.configGlobalAtSaveStart - The configuration's global layer at
  * save start.
  * @param input.gateAtDisplay - The gate as the dialog showed it, if it sent it.
+ * @param input.globalShadowAtSaveStart - The global layers of **both** command
+ * lists at save start, composed as {@link resolveEffectiveCommandLists} composes
+ * them. It widens only the shadow test, so an entry the other key's global layer
+ * hid is not reported as an addition. Absent means only this key's own globals
+ * are considered, which is the pre-existing behaviour.
  * @returns The externally added entries.
  */
 export function classifyCommandListBaseline(input: {
@@ -543,6 +580,7 @@ export function classifyCommandListBaseline(input: {
 	currentScopes: CommandListScopes
 	configGlobalAtSaveStart: string[]
 	gateAtDisplay: boolean | undefined
+	globalShadowAtSaveStart?: string[]
 }): CommandListBaselineClassification {
 	const { baseline, incoming, currentScopes, configGlobalAtSaveStart, gateAtDisplay } = input
 
@@ -558,7 +596,11 @@ export function classifyCommandListBaseline(input: {
 	// The global layer the dialog rendered, which decides whether a workspace-only
 	// entry was shadowed and so never shown.
 	const globalEntriesAtSaveStart = [...new Set([...currentScopes.global, ...configGlobalAtSaveStart])]
+	// Membership stays on this key's own globals: an entry a global layer holds is
+	// always displayed, so reporting it is correct even when the other key covers it.
+	// The shadow test is the one the composition applies, so it sees both keys.
 	const globalEntrySet = new Set(globalEntriesAtSaveStart)
+	const shadowEntries = globalShadowEntries(globalEntriesAtSaveStart, input.globalShadowAtSaveStart ?? [])
 	const externallyAdded = heldAtSaveStart.filter(
 		(entry) =>
 			!baseline.includes(entry) &&
@@ -573,9 +615,7 @@ export function classifyCommandListBaseline(input: {
 			// entry no global layer holds can be hidden this way: a global entry is
 			// always displayed, so an entry a global layer holds was shown even when a
 			// global entry also covers its workspace copy.
-			(globalEntrySet.has(entry) ||
-				gateAtDisplay === false ||
-				!isShadowedByAnyEntry(entry, globalEntriesAtSaveStart)),
+			(globalEntrySet.has(entry) || gateAtDisplay === false || !isShadowedByAnyEntry(entry, shadowEntries)),
 	)
 
 	return { externallyAdded }
@@ -760,7 +800,7 @@ export function resolveEffectiveCommandLists(
 ): EffectiveCommandLists {
 	const globalAllow = allowScopes.global
 	const globalDeny = denyScopes.global
-	const globalEntries = [...globalAllow, ...globalDeny]
+	const globalEntries = globalShadowEntries(globalAllow, globalDeny)
 
 	const keptWorkspaceAllow = enabled
 		? allowScopes.workspace.filter((entry) => !isShadowedByAnyEntry(entry, globalEntries))

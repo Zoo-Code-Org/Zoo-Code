@@ -76,6 +76,7 @@ import {
 	sanitizeCommandList,
 	splitCommandListScopes,
 	workspaceLayerValue,
+	globalShadowEntries,
 } from "../auto-approval/commandScope"
 import { type RouterName, toRouterName } from "../../shared/api"
 import { MessageEnhancer } from "./messageEnhancer"
@@ -820,6 +821,17 @@ export const webviewMessageHandler = async (
 
 				const externallyAddedCommandEntries: string[] = []
 
+				// The composition's own shadow set, built once for the payload from the two
+				// state copies — the same reads `resolveEffectiveCommandLists` is given. The
+				// classifier applies it to each key's shadow test so an entry the other key's
+				// global layer hid is not reported as an addition. The state copy is the
+				// global layer here, so this reads no configuration and cannot add a snapshot
+				// to the per-key count below.
+				const globalShadowAtSaveStart = globalShadowEntries(
+					sanitizeCommandList(getGlobalState("allowedCommands")),
+					sanitizeCommandList(getGlobalState("deniedCommands")),
+				)
+
 				for (const [key, value] of Object.entries(updatedSettings)) {
 					// An invalid display value is ignored, before anything is done for it.
 					if (isInvalidDisplayValue(key, value)) {
@@ -925,6 +937,7 @@ export const webviewMessageHandler = async (
 							currentScopes,
 							configGlobalAtSaveStart,
 							gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
+							globalShadowAtSaveStart,
 						})
 						// The flat baseline is the merged pair, so it names a global entry the
 						// workspace layer never showed. The dialog's per-layer field is the only
@@ -934,6 +947,14 @@ export const webviewMessageHandler = async (
 							key === "allowedCommands"
 								? message.commandListBaseline?.workspaceAllowedCommands
 								: message.commandListBaseline?.workspaceDeniedCommands
+						// The global layer's own field, for the same reason: the merged baseline
+						// cannot say whether a global entry was on screen when the dialog opened.
+						// Without it an entry another writer added since display counts as shown,
+						// and the submission's omission deletes it.
+						const globalDisplayed =
+							key === "allowedCommands"
+								? message.commandListBaseline?.globalAllowedCommands
+								: message.commandListBaseline?.globalDeniedCommands
 						const { writableGlobal, writableWorkspace, displayedGlobal, displayedWorkspace } =
 							displayedCommandListScopes({
 								baseline,
@@ -943,6 +964,7 @@ export const webviewMessageHandler = async (
 								workspaceNow: currentScopes.workspace,
 								gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
 								workspaceDisplayed,
+								globalDisplayed,
 								seededEntries: seededGlobalEntries,
 							})
 						// Both displayed sets, from the same call that applied the deletions: an
@@ -980,9 +1002,15 @@ export const webviewMessageHandler = async (
 								let workspaceReReadFailure: string | undefined
 								try {
 									const freshInspection = config.inspect<string[]>(key)
-									// No inspection object is no evidence about the layer, so the
-									// precomputed list stands rather than counting as a removal.
-									if (freshInspection !== undefined) {
+									// No inspection object is no evidence about the layer, and the
+									// save cannot tell an entry another writer added during the
+									// global write from one it already saw. This is therefore the
+									// same situation as a thrown re-read: the key aborts and the
+									// outer catch undoes the global half, so neither store is left
+									// holding a list computed before that write.
+									if (freshInspection === undefined) {
+										workspaceReReadFailure = "the configuration value could not be read"
+									} else {
 										// Read the target layer's own value, not the layer that wins.
 										// `selectWorkspaceCommandListLayer` answers which layer wins, so a
 										// folder override appearing mid-save makes it report the folder

@@ -1932,6 +1932,77 @@ describe("classifyCommandListBaseline", () => {
 
 		expect(result.externallyAdded).toEqual(["git status"])
 	})
+
+	it("does not report a workspace entry that the other key's global layer covers", () => {
+		// This key is `deniedCommands` and holds no global entry. The `allowedCommands`
+		// global layer holds "git", which the composition also applies to this key's
+		// workspace layer, so the dialog never showed "git status". Its absence from
+		// the baseline is display, not an addition.
+		const result = classifyCommandListBaseline({
+			baseline: [],
+			incoming: [],
+			currentScopes: { global: [], workspace: ["git status"], merged: [] },
+			configGlobalAtSaveStart: [],
+			gateAtDisplay: true,
+			globalShadowAtSaveStart: ["git"],
+		})
+
+		expect(result.externallyAdded).toEqual([])
+	})
+
+	it("still reports a workspace entry the other key's global layer does not cover", () => {
+		// The positive control for the widened shadow array: the other key's global
+		// layer holds an entry that covers nothing here, so this workspace entry was
+		// never hidden and its absence from the baseline is an addition.
+		const result = classifyCommandListBaseline({
+			baseline: [],
+			incoming: [],
+			currentScopes: { global: [], workspace: ["git status"], merged: [] },
+			configGlobalAtSaveStart: [],
+			gateAtDisplay: true,
+			globalShadowAtSaveStart: ["npm"],
+		})
+
+		expect(result.externallyAdded).toEqual(["git status"])
+	})
+
+	it("still reports a global entry the other key's global layer happens to cover", () => {
+		// The entry is in this key's own global layer, so the composition always
+		// displayed it; its absence from the baseline is an addition even though the
+		// other key's global layer covers it. Pins that the membership arm exists:
+		// replacing it with `false` drops this report. It does not pin that the set
+		// stays single-key, because this entry is reported under a widened set too.
+		const result = classifyCommandListBaseline({
+			baseline: [],
+			incoming: [],
+			currentScopes: { global: ["git status"], workspace: [], merged: [] },
+			configGlobalAtSaveStart: [],
+			gateAtDisplay: true,
+			globalShadowAtSaveStart: ["git"],
+		})
+
+		expect(result.externallyAdded).toEqual(["git status"])
+	})
+
+	it("does not report a workspace entry the other key's global layer holds verbatim", () => {
+		// Membership is single-key: this key's global layer is empty, so the entry is
+		// absent from the membership set and the shadow test alone decides it. The
+		// other key's global layer holds "git status" itself, so the composition
+		// dropped the workspace copy from display and its absence from the baseline
+		// is display. A membership set that also held the other key's globals would
+		// match this entry exactly, short-circuit the shadow test, and report an entry
+		// the dialog never showed.
+		const result = classifyCommandListBaseline({
+			baseline: [],
+			incoming: [],
+			currentScopes: { global: [], workspace: ["git status"], merged: [] },
+			configGlobalAtSaveStart: [],
+			gateAtDisplay: true,
+			globalShadowAtSaveStart: ["git status"],
+		})
+
+		expect(result.externallyAdded).toEqual([])
+	})
 })
 
 describe("displayedCommandListScopes", () => {
