@@ -7565,14 +7565,6 @@ describe("ClineProvider", () => {
 			held.release()
 		}
 		await deletion
-		// Drain the queued view-state writes (the stub settles them on setImmediate macrotasks).
-		await Promise.allSettled(
-			[deleter, healthy, failing].map((target) => {
-				const view = target as unknown as Record<string, unknown>
-				const save = view["savePersistedViewState"]
-				return (save as () => Promise<void>)()
-			}),
-		)
 		// Both failed re-pins reached the store exactly once each, and the instrument says which
 		// one came first: the shared selection write, then the sibling re-pin write.
 		expect(rejects.map((entry) => entry.marker)).toEqual(["shared-selection", `sibling-${failingKey}`])
