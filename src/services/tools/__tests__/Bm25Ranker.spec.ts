@@ -122,6 +122,17 @@ describe("Bm25Ranker", () => {
 		},
 	)
 
+	it.each(["mcp--my__server--search", "mcp__my__server__search"])(
+		"ranks the tool of a server whose name contains __ first for %j",
+		(query) => {
+			const serverSearch = tool("my__server", "search", "Look up stored records by key in the local archive")
+			const other = tool("mcp-my-server", "search", "Search my server")
+
+			expect(new Bm25Ranker().rank("mcp my server search", [serverSearch, other], 1)).toEqual([other])
+			expect(new Bm25Ranker().rank(query, [other, serverSearch], 1)).toEqual([serverSearch])
+		},
+	)
+
 	it("does not rank a tool first when the query only shares part of its name", () => {
 		const items = [tool("jira", "get_ticket", "Get a ticket"), tool("jira", "get_ticket_history", "History")]
 

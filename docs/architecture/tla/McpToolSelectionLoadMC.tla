@@ -7,5 +7,9 @@
 \*   The trace attaches jira_1 and jira_2, and the load returns them again. Fixed on that domain holds in 90.
 \* LoadCached uses SearchK = 1, so two loads must attach the two slack tools. It fails in 40 states.
 \*   PR 2777 round 3 allows MaxLoads = 2 loads. Fixed now holds in 120 states.
+\* Review PR 2777 round 4: 0 covered, 0 added, 1 gap. Gap: mcp__my__server__search gets no priority
+\*   for server my__server (thread 4747824497). The spec treats the ranker as an oracle.
+\* Expect: null result. All 14 verdicts stay. A Bm25Ranker test for that server fails on the old code.
+\* Result: as expected. 14 of 14 verdicts stay. The old ranker fails the mcp__my__server__search test.
 EXTENDS McpToolSelectionLifecycleMC
 ====
