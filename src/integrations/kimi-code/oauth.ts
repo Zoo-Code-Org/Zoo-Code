@@ -319,9 +319,7 @@ export class KimiCodeOAuthManager {
 	 * check, the store and any rollback therefore run inside the chain, one write at a time.
 	 */
 	private saveCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean = () => true): Promise<boolean> {
-		const queued = this.credentialWrites
-			.catch(() => false)
-			.then(() => this.writeCredentials(credentials, isCurrent))
+		const queued = this.credentialWrites.then(() => this.writeCredentials(credentials, isCurrent))
 		this.credentialWrites = queued.catch(() => false)
 		return queued
 	}
@@ -423,10 +421,9 @@ export class KimiCodeOAuthManager {
 			generation === this.credentialsGeneration &&
 			this.refreshController === controller &&
 			(this.refreshCommitting === controller || !controller.signal.aborted)
-		this.refreshPromise = refreshKimiCodeAccessToken(credentials, controller.signal, () => {
-			// A replaced refresh answering late must not mark the current one as answered.
-			if (this.refreshController === controller) this.refreshAnswered = true
-		})
+		// A replaced refresh answering late must not mark the current one as answered.
+		const markAnswered = () => this.refreshController === controller && (this.refreshAnswered = true)
+		this.refreshPromise = refreshKimiCodeAccessToken(credentials, controller.signal, markAnswered)
 			.then(async (next) => {
 				// A pair that arrives after this refresh was replaced is dropped: a replacement was
 				// started because this POST looked dead, and its answer owns the stored value now.
@@ -464,9 +461,7 @@ export class KimiCodeOAuthManager {
 				// A replacement refresh may have started while this one was settling: only the
 				// still-current refresh may clear the shared state, so a replaced refresh cannot
 				// drop the response-phase flag of the one that took over.
-				if (this.refreshController !== controller) {
-					return
-				}
+				if (this.refreshController !== controller) return
 				this.refreshAnswered = false
 				this.refreshPromise = null
 				this.refreshController = null
