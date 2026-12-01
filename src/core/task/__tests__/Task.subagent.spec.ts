@@ -22,13 +22,13 @@ const definition: SubagentDefinition = {
 	readonly: true,
 }
 
-function makeProvider() {
+function makeProvider(stateOverride: Record<string, unknown> = {}) {
 	const finalizeGroup = vi.fn(async () => undefined)
 
 	const provider = {
 		log: vi.fn(),
 		context: makeExtensionContext({ globalStorageUri: makeUri("/mock/global-storage") }),
-		getState: vi.fn(async () => ({ mode: "code", currentApiConfigName: "default" })),
+		getState: vi.fn(async () => ({ mode: "code", currentApiConfigName: "default", ...stateOverride })),
 		getSubagentManager: () => ({ finalizeGroup }),
 		postMessageToWebview: vi.fn(async () => undefined),
 		postStateToWebviewThrottled: vi.fn(async () => undefined),
@@ -39,8 +39,8 @@ function makeProvider() {
 	return { provider, finalizeGroup }
 }
 
-function makeTask({ headless = false }: { headless?: boolean } = {}) {
-	const { provider, finalizeGroup } = makeProvider()
+function makeTask({ headless = false, state = {} }: { headless?: boolean; state?: Record<string, unknown> } = {}) {
+	const { provider, finalizeGroup } = makeProvider(state)
 
 	const task = new Task({
 		provider: provider as unknown as ClineProvider,
@@ -209,12 +209,50 @@ describe("Task headless mode", () => {
 		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 	})
 
-	it("answers a tool ask without the webview", async () => {
+	it("denies a gated tool ask the policy does not approve (no user to answer)", async () => {
 		const { task, provider } = makeTask({ headless: true })
 
-		await expect(task.ask("tool", "{}")).resolves.toEqual({ response: "yesButtonClicked" })
+		// Auto-approval is off, so a tool ask resolves to "ask"; a headless run
+		// has no approver and must deny instead of auto-approving.
+		await expect(task.ask("tool", "{}")).resolves.toMatchObject({ response: "noButtonClicked" })
 		expect(task.subagentStopRequested).toBe(false)
 		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+
+	it("approves a gated tool ask when the policy allows it", async () => {
+		const { task } = makeTask({ headless: true, state: { autoApprovalEnabled: true, alwaysAllowReadOnly: true } })
+		const text = JSON.stringify({ tool: "readFile", path: "src/a.ts" })
+
+		await expect(task.ask("tool", text)).resolves.toMatchObject({ response: "yesButtonClicked" })
+	})
+
+	it("denies a denylisted command ask for a headless run and reports the detail", async () => {
+		const { task } = makeTask({
+			headless: true,
+			state: {
+				autoApprovalEnabled: true,
+				alwaysAllowExecute: true,
+				allowedCommands: [],
+				deniedCommands: ["rm -rf"],
+			},
+		})
+
+		const answer = await task.ask("command", "rm -rf /tmp/x")
+
+		expect(answer).toMatchObject({ response: "noButtonClicked" })
+		expect(answer.autoDenyDetail).toMatchObject({ kind: "denylist" })
+	})
+
+	it("denies a protected-file write unless protected writes are auto-approved", async () => {
+		const { task } = makeTask({
+			headless: true,
+			state: { autoApprovalEnabled: true, alwaysAllowWrite: true, alwaysAllowWriteProtected: false },
+		})
+		const text = JSON.stringify({ tool: "writeToFile", path: "AGENTS.md" })
+
+		await expect(task.ask("tool", text, undefined, undefined, true)).resolves.toMatchObject({
+			response: "noButtonClicked",
+		})
 	})
 
 	it("records the final summary when the run says completion_result", async () => {

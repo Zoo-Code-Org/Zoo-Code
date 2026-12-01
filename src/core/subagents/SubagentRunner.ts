@@ -270,9 +270,11 @@ export class SubagentRunner {
 	}
 
 	/**
-	 * Non-interactive policy: the run never waits on a human. Completion is
-	 * accepted immediately and ends the child turn loop via
-	 * `subagentStopRequested` in `Task#ask`.
+	 * Non-interactive policy for asks that carry no approval: the run never waits
+	 * on a human. Completion is accepted immediately and ends the child turn loop
+	 * via `subagentStopRequested` in `Task#ask`. Gated action asks (command, tool,
+	 * use_mcp_server, protected) never reach here; `Task#ask` resolves them
+	 * through `checkAutoApproval` and denies whatever policy does not approve.
 	 */
 	private answerAsk(type: ClineAsk): SubagentAskResult {
 		if (type === "followup") {

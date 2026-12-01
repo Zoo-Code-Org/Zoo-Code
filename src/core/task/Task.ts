@@ -2181,17 +2181,57 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
 		}
 
-		// A headless subagent never blocks on the webview. The runner's policy
-		// auto-approves tools and commands, and a `completion_result` answer ends
-		// the run instead of waiting for a user click.
+		// A headless subagent never blocks on the webview, but it must not bypass
+		// the approval policy either. Gated action asks (commands, tools, MCP use
+		// and protected writes) go through the same `checkAutoApproval` gate as the
+		// parent. With no user to answer an "ask" decision, only an explicit policy
+		// approval runs; everything else denies. Non-action asks (followup,
+		// completion_result, command_output, ...) keep the non-interactive answer.
 		if (this.subagent) {
-			const answer = this.subagent.onAsk?.(type, text) ?? { response: "yesButtonClicked" as ClineAskResponse }
+			const isGatedAsk =
+				isProtected === true || type === "command" || type === "tool" || type === "use_mcp_server"
 
-			if (type === "completion_result" && answer.response === "yesButtonClicked") {
-				this.subagentStopRequested = true
+			if (!isGatedAsk) {
+				const answer = this.subagent.onAsk?.(type, text) ?? {
+					response: "yesButtonClicked" as ClineAskResponse,
+				}
+
+				if (type === "completion_result" && answer.response === "yesButtonClicked") {
+					this.subagentStopRequested = true
+				}
+
+				return answer
 			}
 
-			return answer
+			const gatedProvider = this.providerRef.deref()
+			const gatedState = gatedProvider ? await gatedProvider.getState() : undefined
+
+			// Re-check: an abort during the getState/checkAutoApproval awaits must
+			// not let a gated action through.
+			if (this.abort) {
+				throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
+			}
+
+			const approval = await checkAutoApproval({
+				state: gatedState,
+				cwd: this.cwd,
+				ask: type,
+				text,
+				isProtected,
+				dcgDecision: autoApprovalContext?.dcgDecision,
+				fileTargets: autoApprovalContext?.fileTargets,
+			})
+
+			if (approval.decision === "approve") {
+				return { response: "yesButtonClicked" }
+			}
+
+			// Deny, or an "ask" that nobody can answer. Report the structured denial
+			// (denylist, DCG, blanket, protected) back to the model.
+			return {
+				response: "noButtonClicked",
+				autoDenyDetail: approval.decision === "deny" ? approval.autoDeny : undefined,
+			}
 		}
 
 		let askTs: number
