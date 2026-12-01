@@ -263,8 +263,15 @@ const delay = (milliseconds: number, signal: AbortSignal) =>
  * ownership check only after that first save committed, discarding the pair it obtained. Queuing the
  * abort keeps the caller's cancellation immediate while a settled POST still commits first.
  */
-function scheduleSharedAbort(controller: AbortController | null, reason?: unknown): void {
-	queueMicrotask(() => controller?.abort(reason))
+function scheduleSharedAbort(
+	controller: AbortController | null,
+	waiters: Set<{ signal?: AbortSignal }>,
+	reason?: unknown,
+): void {
+	queueMicrotask(() => {
+		// A caller can join between the detach and this callback: abort only while nobody waits.
+		if (waiters.size === 0) controller?.abort(reason)
+	})
 }
 
 export class KimiCodeOAuthManager {
@@ -489,7 +496,7 @@ export class KimiCodeOAuthManager {
 		}
 		if (signal.aborted) {
 			waiters.delete(waiter)
-			if (waiters.size === 0) scheduleSharedAbort(controller, signal.reason)
+			if (waiters.size === 0) scheduleSharedAbort(controller, waiters, signal.reason)
 			return Promise.reject(createOAuthAbortError())
 		}
 		return new Promise<string | null>((resolve, reject) => {
@@ -504,7 +511,7 @@ export class KimiCodeOAuthManager {
 				cleanup()
 				reject(createOAuthAbortError())
 				// Abort the shared POST only when nobody else is waiting for its result.
-				if (waiters.size === 0) scheduleSharedAbort(controller, signal.reason)
+				if (waiters.size === 0) scheduleSharedAbort(controller, waiters, signal.reason)
 			}
 			signal.addEventListener("abort", onAbort, { once: true })
 			void promise.then(
