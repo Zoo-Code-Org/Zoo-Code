@@ -7405,10 +7405,21 @@ describe("ClineProvider", () => {
 		const memento = mockContext.globalState as unknown as Record<string, unknown>
 		const realUpdate = memento["update"] as (k: string, v: unknown) => Promise<unknown>
 		const created: ClineProvider[] = []
+		// Holds the healthy sibling re-pin write so this test can read that view while production
+		// is still awaiting the durable write. The first healthy re-pin is captured here and released
+		// below; every later view-states write goes straight to the real store method.
+		const heldWrites: { payload: Record<string, Record<string, unknown>>; release: () => void }[] = []
+		let notifyHeldWrite: () => void = () => {}
+		const heldWriteStarted = new Promise<void>((resolve) => {
+			notifyHeldWrite = resolve
+		})
 		// Registered before any setup or assertion can abort the test: an aborted run must still
 		// restore the store method and leave no provider in the static registry, or the siblings
 		// built here leak into the tests that follow and answer from this test store stub.
 		onTestFinished(async () => {
+			for (const held of heldWrites) {
+				held.release()
+			}
 			memento["update"] = realUpdate
 			await Promise.allSettled(created.map((target) => target.dispose()))
 			for (const target of created) {
@@ -7454,6 +7465,16 @@ describe("ClineProvider", () => {
 				if (failingEntry && failingEntry.currentApiConfigName === "survivor") {
 					rejects.push({ marker: `sibling-${failingKey}`, error: siblingWriteError })
 					return neutralizedRejection(siblingWriteError)
+				}
+				const healthyEntry = states ? states[healthyKey] : undefined
+				// Only the first healthy re-pin is held: it is the write production awaits while the
+				// intermediate assertions below read the view.
+				if (heldWrites.length === 0 && healthyEntry && healthyEntry.currentApiConfigName === "survivor") {
+					const held = new Promise<void>((resolve) => {
+						heldWrites.push({ payload: states, release: resolve })
+					})
+					notifyHeldWrite()
+					return held.then(() => realUpdate(key, value))
 				}
 			}
 			return realUpdate(key, value)
@@ -7501,9 +7522,10 @@ describe("ClineProvider", () => {
 		await deleter["setViewStateId"]("f1c-initiating-view")
 		await healthy["setViewStateId"](healthyKey)
 		await failing["setViewStateId"](failingKey)
+		const cfgHealthy = { apiProvider: providerIdentifiers.anthropic, apiKey: "old-healthy" }
 		await healthy["_saveViewLocalStateFromMutation"]({
 			currentApiConfigName: "deleted",
-			apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "old-healthy" },
+			apiConfiguration: cfgHealthy,
 		})
 		const cfgFailing = { apiProvider: providerIdentifiers.anthropic, apiKey: "old-failing" }
 		await failing["_saveViewLocalStateFromMutation"]({
@@ -7516,11 +7538,33 @@ describe("ClineProvider", () => {
 		const postStateSpy = vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
 		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
 		let thrown: unknown = undefined
-		try {
-			await deleter.deleteProviderProfile(profileToDelete)
-		} catch (error) {
+		const deletion = deleter.deleteProviderProfile(profileToDelete).catch((error: unknown) => {
 			thrown = error
+		})
+		// Bounded wait (2000 ms) for the healthy re-pin write to reach the store. The assertions right
+		// after read the instrument, so a fired timeout cannot be mistaken for a pending write.
+		let holdBound: ReturnType<typeof setTimeout> | undefined
+		const holdWindow = new Promise<"timed out">((resolve) => {
+			holdBound = setTimeout(() => resolve("timed out"), 2000)
+		})
+		const holdOutcome = await Promise.race([heldWriteStarted, holdWindow])
+		clearTimeout(holdBound)
+		const statesAtHold =
+			mockContext.globalState.get<Record<string, { currentApiConfigName?: string }>>("viewStates")
+		expect(holdOutcome).not.toBe("timed out")
+		expect(heldWrites).toHaveLength(1)
+		// The pending write already carries the survivor pin, so the assertions below read a view
+		// whose re-pin was written but not accepted, not a view that was never re-pointed at all.
+		expect(heldWrites[0]?.payload[healthyKey]?.currentApiConfigName).toBe("survivor")
+		// While that write is pending neither the in-memory buffer nor the accepted entry has moved:
+		// the buffer must keep matching the pin the store still holds.
+		expect(healthy.pinnedProfileName).toBe(statesAtHold?.[healthyKey]?.currentApiConfigName)
+		expect(healthy.pinnedProfileName).toBe("deleted")
+		expect(healthy.getValues().apiConfiguration).toEqual(cfgHealthy)
+		for (const held of heldWrites) {
+			held.release()
 		}
+		await deletion
 		// Drain the queued view-state writes (the stub settles them on setImmediate macrotasks).
 		await Promise.allSettled(
 			[deleter, healthy, failing].map((target) => {
