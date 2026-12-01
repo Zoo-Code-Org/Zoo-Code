@@ -3548,6 +3548,69 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", "new-profile")
 	})
 
+	it("notifies the user when the queued shared-selection repair itself rejects", async () => {
+		// Review cid 4750230092: the repair is awaited inside this catch, so the rejection
+		// below used to skip the log and the notification that follows it, and the user was
+		// left with the old name deleted and the shared selection still naming it. Both
+		// channels now report it: the repair's own failure, and the rename failure the
+		// handler reports for the activation.
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		provider.enqueueSharedProfileSelectionRepair = vi.fn().mockRejectedValue(new Error("repair write rejected"))
+
+		let escaped: string | undefined
+		try {
+			// The rejection still reaches the dispatch - the row below pins that. This row is
+			// about what the user is told before it does.
+			await webviewMessageHandler(mockClineProvider, {
+				type: "renameApiConfiguration",
+				values: { oldName: "old-profile", newName: "new-profile" },
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			})
+		} catch (error) {
+			escaped = error instanceof Error ? error.message : String(error)
+		}
+
+		expect(escaped).toBe("repair write rejected")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration:"))
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("common:errors.rename_api_config")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining("Shared profile selection repair failed after rename:"),
+		)
+	})
+
+	it("keeps the repair failure visible to the message dispatch after notifying the user", async () => {
+		// The notification must not be bought by swallowing the rejection: the dispatch
+		// wrapper records the diagnostics and rethrows (ClineProvider.ts line 2777), and that
+		// is how a caller learns the repair never landed. Rethrowing after the notification
+		// keeps that channel open.
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		provider.enqueueSharedProfileSelectionRepair = vi.fn().mockRejectedValue(new Error("repair write rejected"))
+
+		await expect(
+			webviewMessageHandler(mockClineProvider, {
+				type: "renameApiConfiguration",
+				values: { oldName: "old-profile", newName: "new-profile" },
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			}),
+		).rejects.toThrow("repair write rejected")
+	})
+
 	it("re-points views with the stored record instead of the raw webview payload", async () => {
 		provider.providerSettingsManager = {
 			runExclusiveAcrossInstances,

@@ -421,34 +421,67 @@ export class ClineProvider
 	 * With `runToCompletion`, a timeout only rejects the caller: the mutation is not aborted and the
 	 * queue advances once it settles. Use it for multi-write mutations that must not stop halfway
 	 * (storage saved but not activated) or overlap with the next mutation.
+	 *
+	 * `boundExecutionOnly` moves where the 30 s is measured from: the bound is armed when this
+	 * mutation's own callback begins, so time spent queued behind an earlier mutation does not
+	 * consume it, and an expiry aborts the mutation the way every other in-flight timeout does.
+	 * Use it for a repair whose job is to follow the mutation ahead of it (review cid 4750230092):
+	 * waiting the bound out while queued used to report failure to the caller without the repair
+	 * ever running, so the name the mutation's rollback had just restored stood. The bound is
+	 * re-anchored, not removed: an execution that runs past it still aborts and still rejects its
+	 * caller, so awaiting one of these enqueues is not open-ended once its own work has begun.
+	 * `runToCompletion` still keeps the queue owned until the mutation settles.
 	 */
 	private enqueueProviderProfileMutation<T>(
 		fn: (signal: AbortSignal) => Promise<T>,
-		options: { runToCompletion?: boolean } = {},
+		options: { runToCompletion?: boolean; boundExecutionOnly?: boolean } = {},
 	): Promise<T> {
 		const controller = new AbortController()
 		// Set when the caller's timeout fires while this mutation is still queued behind a
 		// longer-running one: the callback must not start after its caller already saw a
-		// timeout, or the mutation would change state while reporting failure.
+		// timeout, or the mutation would change state while reporting failure. Under
+		// `boundExecutionOnly` no caller timeout can precede the callback - the bound is not
+		// armed until start() below runs - so this guard keeps its meaning for every mutation
+		// that bounds its wait.
 		let callerTimedOut = false
+		// Resolved by start() when this mutation's own callback begins. Handed to
+		// withProviderProfileMutationTimeout under `boundExecutionOnly` so the bound is armed on
+		// the callback rather than on the enqueue.
+		let beginExecution: () => void = () => {}
+		const executionBegun = new Promise<void>((resolve) => {
+			beginExecution = resolve
+		})
 		// Run fn after either outcome so a rejected mutation never poisons the queue.
 		const start = () => {
 			if (callerTimedOut) {
 				return Promise.reject(new Error("Provider profile mutation timed out while queued"))
 			}
+			beginExecution()
 			return fn(controller.signal)
 		}
 		const run = this.providerProfileMutationQueue.then(start, start)
-		const callerResult = this.withProviderProfileMutationTimeout(run, () => {
-			if (options.runToCompletion) {
-				callerTimedOut = true
-				this.log("Provider profile mutation timed out; waiting for it to finish before the next mutation")
-				return
-			}
+		const callerResult = this.withProviderProfileMutationTimeout(
+			run,
+			() => {
+				if (options.boundExecutionOnly) {
+					// The bound was armed when the callback started, so this is a run that overran
+					// its own bound, not a wait in the queue: cancel the in-flight mutation and
+					// release the caller, as for any other timeout.
+					controller.abort()
+					this.log("Provider profile mutation timed out; aborting in-flight mutation")
+					return
+				}
+				if (options.runToCompletion) {
+					callerTimedOut = true
+					this.log("Provider profile mutation timed out; waiting for it to finish before the next mutation")
+					return
+				}
 
-			controller.abort()
-			this.log("Provider profile mutation timed out; aborting in-flight mutation")
-		})
+				controller.abort()
+				this.log("Provider profile mutation timed out; aborting in-flight mutation")
+			},
+			options.boundExecutionOnly ? executionBegun : undefined,
+		)
 
 		void run.then(
 			() => {
@@ -476,16 +509,34 @@ export class ClineProvider
 		return callerResult
 	}
 
-	private withProviderProfileMutationTimeout<T>(operation: Promise<T>, onTimeout: () => void): Promise<T> {
+	private withProviderProfileMutationTimeout<T>(
+		operation: Promise<T>,
+		onTimeout: () => void,
+		armAfter?: Promise<void>,
+	): Promise<T> {
 		let timeoutId: ReturnType<typeof setTimeout> | undefined
+		let settled = false
 		const timeout = new Promise<never>((_, reject) => {
-			timeoutId = setTimeout(() => {
-				onTimeout()
-				reject(new Error("Provider profile mutation timed out"))
-			}, ClineProvider.PENDING_OPERATION_TIMEOUT_MS)
+			const arm = () => {
+				// An operation that settled before the bound was armed needs no bound: arming
+				// on it afterwards would fire a timeout for work that already finished.
+				if (settled) {
+					return
+				}
+				timeoutId = setTimeout(() => {
+					onTimeout()
+					reject(new Error("Provider profile mutation timed out"))
+				}, ClineProvider.PENDING_OPERATION_TIMEOUT_MS)
+			}
+			if (armAfter) {
+				void armAfter.then(arm)
+			} else {
+				arm()
+			}
 		})
 
 		return Promise.race([operation, timeout]).finally(() => {
+			settled = true
 			if (timeoutId) {
 				clearTimeout(timeoutId)
 			}
@@ -504,13 +555,19 @@ export class ClineProvider
 	 * write lands after that rollback whether the caller timed out or activation
 	 * settled first. The write is the shared setting only - the view-local pin and
 	 * overlay travel on their own mutation paths.
+	 *
+	 * The bound is armed on the write, not on the enqueue (`boundExecutionOnly`): review
+	 * cid 4750230092. This repair exists to follow the mutation ahead of it, so the time
+	 * it spends queued is not its own time to run, and burning the 30 s on that wait used
+	 * to refuse the repair outright: the caller saw a timeout, the repair never wrote, and
+	 * the name the rollback restored - a name the committed rename had deleted - stood.
 	 */
 	public async enqueueSharedProfileSelectionRepair(name: string): Promise<void> {
 		return this.enqueueProviderProfileMutation(
 			async () => {
 				await this.contextProxy.setValue("currentApiConfigName", name)
 			},
-			{ runToCompletion: true },
+			{ runToCompletion: true, boundExecutionOnly: true },
 		)
 	}
 

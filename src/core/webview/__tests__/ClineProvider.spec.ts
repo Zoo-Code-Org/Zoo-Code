@@ -6472,18 +6472,14 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
-		it("keeps a timed-out queued shared-selection repair from writing at all", async () => {
-			// Review cid 4746979132, and the one state where the runToCompletion flag on the
-			// repair enqueue changes an outcome: the repair times out while it is still queued
-			// behind the mutation it waits for. With the flag the queue advances from the
-			// mutation itself, so the timed-out repair never starts - a start refuses a caller
-			// that already saw a timeout - and the only selection write left standing is the
-			// running mutation's restore of the deleted name. Without the flag the queue
-			// advances on the caller-bounded result the moment the repair times out, so both
-			// the repair and whatever follows it overtake the mutation that is still running.
-			// The third mutation below is what makes that difference visible: the repair method
-			// does not read its AbortSignal, so the flag is only observable through who the
-			// queue waits for next.
+		it("lands a queued shared-selection repair whose wait behind the mutation outlasted the bound", async () => {
+			// Review cid 4750230092 restates what this row used to claim about the same state. The
+			// row below once asserted that a repair whose 30 s ran out while it was still queued
+			// writes nothing at all; the finding is that the wait was never the repair's own time
+			// to run, so a repair that waited out the bound is still owed its write. Same state, new
+			// verdict: the mutation's restore of the deleted name lands first and the repaired name
+			// lands after it. The third mutation records the queue order the repair keeps - nothing
+			// queued behind it overtakes the mutation it is waiting for.
 			vi.useFakeTimers()
 			const provider = new ClineProvider(
 				mockContext,
@@ -6505,7 +6501,9 @@ describe("ClineProvider", () => {
 			const gate = new Promise<void>((resolve) => {
 				release = resolve
 			})
-			const mutationTimedOut = expect(
+			// What its caller sees is the mutation timeout, as in the row above: runToCompletion
+			// rejects the caller and leaves the gated run ahead of the repair.
+			const mutation = expect(
 				provider["enqueueProviderProfileMutation"](
 					async () => {
 						await gate
@@ -6516,18 +6514,23 @@ describe("ClineProvider", () => {
 				),
 			).rejects.toThrow("Provider profile mutation timed out")
 			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-
-			const repairTimedOut = expect(provider.enqueueSharedProfileSelectionRepair("new-profile")).rejects.toThrow(
-				"Provider profile mutation timed out",
+			let repairState = "running"
+			const repair = provider.enqueueSharedProfileSelectionRepair("new-profile")
+			void repair.then(
+				() => {
+					repairState = "settled"
+				},
+				() => {
+					repairState = "rejected"
+				},
 			)
+			// The repair has sat behind the mutation for longer than the mutation timeout without
+			// running once. Its bound measures its own write, so the wait has not spent it: the
+			// repair is neither rejected nor written, and it is not the second timer to fire -
+			// this advance is the second 30 s since the repair was queued.
 			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			// The repair has timed out for its caller while the mutation it waits behind is
-			// still running, and it has written nothing.
+			expect(repairState).toBe("running")
 			expect(writes).toEqual([])
-
-			// Bracket access drives the private queue, as in the committed mode-switch row this
-			// one follows. This mutation only records that it started: whether it may start at
-			// all is the question, because the repair sits between it and the running mutation.
 			let followingStarted = false
 			const following = provider["enqueueProviderProfileMutation"](
 				async () => {
@@ -6536,22 +6539,182 @@ describe("ClineProvider", () => {
 				{ runToCompletion: true },
 			)
 			await vi.advanceTimersByTimeAsync(0)
-			// Nothing behind the repair may overtake the mutation that is still running.
 			expect(followingStarted).toBe(false)
-
 			release()
-			await mutationTimedOut
-			await repairTimedOut
-			// Awaiting the following mutation drains everything queued before it: the run, the
-			// repair's refused start, and only then this mutation's own callback.
+			await mutation
+			await repair
+			// The restore of the deleted name, then the repair that follows it through the queue:
+			// the repaired name is the last write the shared selection sees.
+			expect(writes).toEqual(["old-profile", "new-profile"])
 			await following
 			expect(followingStarted).toBe(true)
-			// The mutation's restore of the deleted name is the only selection write that ever
-			// lands: a repair that already reported failure to its caller does not write state
-			// behind that caller's back, so the shared selection stays on a name that exists
-			// rather than on one a timed-out write invented.
-			expect(writes).toEqual(["old-profile"])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("new-profile")
+			vi.useRealTimers()
+			await provider.dispose()
+		})
+
+		it("aborts the shared-selection repair whose own execution runs past the bound", async () => {
+			// Review cid 4750230092, the bound half of the ask. Moving where the 30 s starts must not
+			// remove it: the rename awaits this repair inside its catch (webviewMessageHandler.ts
+			// line 2786), and without a bound that await has no ceiling once the write began. Nothing
+			// is queued ahead here, so this is the execution running past its bound. The settle state
+			// is recorded rather than awaited, so a missing bound reads as a wrong recorded state
+			// instead of a hung test.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			let releaseWrite!: () => void
+			const writeGate = new Promise<void>((resolve) => {
+				releaseWrite = resolve
+			})
+			// Records the write only once it settles, so the row can tell a bound that cancelled the
+			// mutation from a write that landed after the caller was already released.
+			const settledWrites: string[] = []
+			const originalSetValue = provider.contextProxy.setValue.bind(provider.contextProxy)
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
+				if (key === "currentApiConfigName") {
+					await writeGate
+					settledWrites.push(String(value))
+				}
+				return originalSetValue(key, value)
+			})
+			const logSpy = vi.spyOn(provider, "log")
+			let repairState = "running"
+			const repair = provider.enqueueSharedProfileSelectionRepair("new-profile")
+			void repair.then(
+				() => {
+					repairState = "settled"
+				},
+				() => {
+					repairState = "rejected"
+				},
+			)
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+			// The execution passed its bound: the caller is released with the timeout instead of
+			// waiting on a write that has not settled, and the mutation is cancelled the way every
+			// other in-flight timeout cancels.
+			expect(repairState).toBe("rejected")
+			expect(logSpy).toHaveBeenCalledWith("Provider profile mutation timed out; aborting in-flight mutation")
+			expect(settledWrites).toEqual([])
 			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+			releaseWrite()
+			await vi.advanceTimersByTimeAsync(0)
+			// Aborting cannot un-write a ContextProxy write that is already in flight, so the write
+			// does land after the caller was released - and the queue is still owned until it does.
+			expect(settledWrites).toEqual(["new-profile"])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("new-profile")
+			vi.useRealTimers()
+			await provider.dispose()
+		})
+
+		it("aborts a mutation bounded from its own execution when the run overruns the bound", async () => {
+			// The same bound read where its effect is visible to the callback itself. Bound from
+			// execution, the timer is armed when the callback starts, so an overrun cancels the
+			// mutation that is still in flight instead of only releasing its caller.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			let release!: () => void
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			let mutationSignal: AbortSignal | undefined
+			let started = false
+			let mutationState = "running"
+			const mutation = provider["enqueueProviderProfileMutation"](
+				async (signal) => {
+					mutationSignal = signal
+					started = true
+					await gate
+				},
+				{ runToCompletion: true, boundExecutionOnly: true },
+			)
+			void mutation.then(
+				() => {
+					mutationState = "settled"
+				},
+				() => {
+					mutationState = "rejected"
+				},
+			)
+			await vi.advanceTimersByTimeAsync(0)
+			expect(started).toBe(true)
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+			expect(mutationState).toBe("rejected")
+			expect(mutationSignal?.aborted).toBe(true)
+			release()
+			await vi.advanceTimersByTimeAsync(0)
+			vi.useRealTimers()
+			await provider.dispose()
+		})
+
+		it("keeps the queue owned by a repair whose execution timed out until its write settles", async () => {
+			// The state where runToCompletion on the repair enqueue changes an outcome: the repair
+			// passed its bound while its write was still outstanding. Advancing the queue on the
+			// rejected caller instead of on the write would let the mutation behind the repair start
+			// under that write, so its own selection could land first and the late repair would then
+			// overwrite it with the name the rename committed.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			let releaseWrite!: () => void
+			const writeGate = new Promise<void>((resolve) => {
+				releaseWrite = resolve
+			})
+			const settledWrites: string[] = []
+			const originalSetValue = provider.contextProxy.setValue.bind(provider.contextProxy)
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
+				if (key === "currentApiConfigName") {
+					await writeGate
+					settledWrites.push(String(value))
+				}
+				return originalSetValue(key, value)
+			})
+			let repairState = "running"
+			const repair = provider.enqueueSharedProfileSelectionRepair("new-profile")
+			void repair.then(
+				() => {
+					repairState = "settled"
+				},
+				() => {
+					repairState = "rejected"
+				},
+			)
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+			expect(repairState).toBe("rejected")
+			let followingStarted = false
+			const following = provider["enqueueProviderProfileMutation"](
+				async () => {
+					followingStarted = true
+				},
+				{ runToCompletion: true },
+			)
+			await vi.advanceTimersByTimeAsync(0)
+			// The repair already reported failure to its caller, but its write is still outstanding
+			// and the queue is still owned by it: nothing behind it may start under that write.
+			expect(followingStarted).toBe(false)
+			releaseWrite()
+			await following
+			expect(followingStarted).toBe(true)
+			expect(settledWrites).toEqual(["new-profile"])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("new-profile")
 			vi.useRealTimers()
 			await provider.dispose()
 		})

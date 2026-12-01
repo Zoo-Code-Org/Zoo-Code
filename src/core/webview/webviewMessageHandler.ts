@@ -2775,6 +2775,13 @@ export const webviewMessageHandler = async (
 					// transaction committed - oldName already deleted, views and tasks already
 					// re-pointed - so this branch takes the second shape: the rename stands and the
 					// shared selection is moved onto the stored name instead of left on the deleted one.
+					// The repair has a failure of its own to report, and reporting it must not cost the
+					// user the rename notification: the failure is recorded here, the log and the
+					// notification below still run, and the rejection is rethrown once they have. A
+					// silent catch would leave the message dispatch (ClineProvider.ts line 2834) never
+					// seeing a repair that did not land - review cid 4750230092 asks that this stays
+					// visible to the caller as well as to the user.
+					let selectionRepairFailure: { error: unknown } | undefined
 					if (renameCommitted && committedNewName) {
 						// Review cid 4746979132: the activation above runs with runToCompletion, so a
 						// timeout rejects this caller while that mutation - and its rollback, which
@@ -2783,13 +2790,36 @@ export const webviewMessageHandler = async (
 						// profile. The repair is queued behind that mutation instead: the queue
 						// advances from the mutation once it settles, so the repaired name is the
 						// last write whether the rollback arrives late or activation settled first.
-						await provider.enqueueSharedProfileSelectionRepair(committedNewName)
+						//
+						// Review cid 4750230092 moved where that repair's 30 s is measured from: the
+						// bound is armed on the write, not on the enqueue. That takes the queue wait
+						// out as a source of rejection here, but not every source - the write itself
+						// can still reject, and a rename whose repair never landed is not a rename
+						// that quietly succeeded.
+						try {
+							await provider.enqueueSharedProfileSelectionRepair(committedNewName)
+						} catch (repairFailure) {
+							selectionRepairFailure = { error: repairFailure }
+							provider.log(
+								`Shared profile selection repair failed after rename: ${JSON.stringify(
+									repairFailure,
+									Object.getOwnPropertyNames(repairFailure),
+									2,
+								)}`,
+							)
+						}
 					}
 					provider.log(
 						`Error rename api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
 
 					vscode.window.showErrorMessage(t("common:errors.rename_api_config"))
+					// The repair failure is rethrown only after the user has been told: the dispatch
+					// wrapper still sees the rejection (it rethrows at ClineProvider.ts line 2834),
+					// and the log plus the notification above are what the user gets either way.
+					if (selectionRepairFailure) {
+						throw selectionRepairFailure.error
+					}
 				}
 			}
 			break
