@@ -4107,16 +4107,26 @@ export class ClineProvider
 		replacementName: string,
 		replacementSettings: ProviderSettings | undefined,
 	): Promise<void> {
-		const affected = ClineProvider.getAllInstances().filter(
-			(instance) => instance !== this && instance.pinnedProfileName === deletedProfileName,
+		const others = ClineProvider.getAllInstances().filter((instance) => instance !== this)
+		// The re-pin half stays pin-based: only a view whose own pin names the deleted profile may
+		// have its buffer and durable entry moved onto the survivor, and a view that pins another
+		// profile must keep that pin.
+		const pinnedViews = others.filter((instance) => instance.pinnedProfileName === deletedProfileName)
+		// The handler half follows each task own sticky profile name, so a conversation running
+		// under the deleted profile is rebuilt on the survivor settings even when its view pins a
+		// different profile. The two sets are disjoint by construction, so no view is handled twice.
+		const taskBoundViews = others.filter(
+			(instance) =>
+				instance.pinnedProfileName !== deletedProfileName &&
+				instance.getCurrentTask()?.taskApiConfigName === deletedProfileName,
 		)
 
-		if (affected.length === 0) {
+		if (pinnedViews.length === 0 && taskBoundViews.length === 0) {
 			return
 		}
 
-		await Promise.all(
-			affected.map(async (instance) => {
+		await Promise.all([
+			...pinnedViews.map(async (instance) => {
 				const values: Partial<RooCodeSettings> & Partial<ExtensionState> = {
 					currentApiConfigName: replacementName,
 				}
@@ -4147,7 +4157,17 @@ export class ClineProvider
 				}
 				await instance.postStateToWebview()
 			}),
-		)
+			// The task-only half rebuilds the handler and re-points the sticky profile name, and leaves
+			// the buffer alone: that view still pins a different profile, and its own pin must not be
+			// rewritten as a side effect of repairing the conversation.
+			...taskBoundViews.map(async (instance) => {
+				if (replacementSettings) {
+					instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
+				}
+				await instance.persistStickyProviderProfileToCurrentTask(replacementName)
+				await instance.postStateToWebview()
+			}),
+		])
 	}
 
 	/**

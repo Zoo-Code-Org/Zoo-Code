@@ -6432,6 +6432,103 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("reconfigures a sibling task that runs the deleted profile while its view pins another", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const deletedProfile: ProviderSettingsEntry = {
+					name: "old-profile",
+					id: "old-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				const deletedSettings: ProviderSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "deleted-profile-secret",
+				}
+				const keeperSettings: ProviderSettingsWithId = {
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				}
+				const otherSettings: ProviderSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "pinned-elsewhere-key",
+				}
+				await provider.contextProxy.setValue("listApiConfigMeta", [deletedProfile, keeperProfile, {
+					name: "other-profile",
+					id: "other-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				// The sibling view pins a third profile while the conversation it runs follows the
+				// profile being deleted. Selecting the views to repair by pin alone excludes this view
+				// before its task is looked at, so the task keeps the deleted profile handler and sticky
+				// name after the record is gone, and reopening its history cannot resolve that name.
+				sibling["viewLocalState"].currentApiConfigName = "other-profile"
+				sibling["viewLocalState"].apiConfiguration = otherSettings
+				const siblingTask = {
+					taskId: "sibling-task-running-deleted-profile",
+					apiConfiguration: deletedSettings,
+					taskApiConfigName: "old-profile",
+					setTaskApiConfigName: vi.fn((name: string | undefined) => {
+						siblingTask.taskApiConfigName = name ?? ""
+					}),
+					updateApiConfiguration: vi.fn((settings: ProviderSettings) => {
+						siblingTask.apiConfiguration = settings
+					}),
+				}
+				// The double is structural: only the task fields this deletion path reads.
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+				vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+					...keeperSettings,
+					name: "keeper-profile",
+				})
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+
+				await provider.deleteProviderProfile(deletedProfile)
+
+				// The sibling own pin and its overlay name the third profile: the deletion repairs the
+				// conversation, so neither of them may move onto the survivor.
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("other-profile")
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual(otherSettings)
+				// The task ran the deleted profile, so it follows the survivor: settings and sticky name.
+				expect(siblingTask.taskApiConfigName).toBe("keeper-profile")
+				expect(siblingTask.apiConfiguration).toEqual(keeperSettings)
+				const posted = await sibling.getStateToPostToWebview()
+				expect(posted.currentApiConfigName).toBe("keeper-profile")
+				expect(posted.apiConfiguration).toEqual(keeperSettings)
+				// Wait on the serialized view-state write queue so queued persistence finishes before
+				// teardown.
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await sibling.dispose()
+				await provider.dispose()
+			}
+		})
+
 		it("reconfigures the deleting view's own task when that task runs the deleted profile", async () => {
 			vi.spyOn(console, "warn").mockImplementation(() => {})
 			vi.spyOn(console, "error").mockImplementation(() => {})
