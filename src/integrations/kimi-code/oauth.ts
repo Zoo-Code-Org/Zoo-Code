@@ -137,29 +137,8 @@ async function postForm(
 		throw error
 	}
 }
-/** Consume a response body under the caller's signal: an abort while the body is still
- * pending surfaces as this module's cancellation instead of waiting for a stalled read. */
-async function readBodyWithSignal<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-	if (!signal) return read()
-	if (signal.aborted) throw createOAuthAbortError()
-	return new Promise<T>((resolve, reject) => {
-		const onAbort = () => reject(createOAuthAbortError())
-		signal.addEventListener("abort", onAbort, { once: true })
-		void read().then(
-			(value) => {
-				signal.removeEventListener("abort", onAbort)
-				resolve(value)
-			},
-			(error) => {
-				signal.removeEventListener("abort", onAbort)
-				reject(error)
-			},
-		)
-	})
-}
-
-async function readOAuthError(response: Response, signal?: AbortSignal): Promise<KimiCodeOAuthError> {
-	const text = await readBodyWithSignal(() => response.text(), signal)
+async function readOAuthError(response: Response): Promise<KimiCodeOAuthError> {
+	const text = await response.text()
 	try {
 		const parsed = oauthErrorSchema.parse(JSON.parse(text))
 		return new KimiCodeOAuthError(parsed.error_description ?? parsed.error, parsed.error)
@@ -169,21 +148,24 @@ async function readOAuthError(response: Response, signal?: AbortSignal): Promise
 }
 
 export async function requestDeviceAuthorization(signal?: AbortSignal) {
-	const { response, settle } = await postForm(
+	const { response, settle, detachCaller } = await postForm(
 		KIMI_CODE_OAUTH_CONFIG.deviceAuthorizationEndpoint,
 		{ client_id: KIMI_CODE_OAUTH_CONFIG.clientId },
 		signal,
 	)
 	try {
-		if (!response.ok) throw await readOAuthError(response, signal)
-		return deviceAuthorizationSchema.parse(await readBodyWithSignal(() => response.json(), signal))
+		// The server answered, so its body is read under the request deadline instead of the caller's
+		// signal: a response that is already on the wire is not abandoned.
+		detachCaller()
+		if (!response.ok) throw await readOAuthError(response)
+		return deviceAuthorizationSchema.parse(await response.json())
 	} finally {
 		settle()
 	}
 }
 
 async function requestDeviceToken(deviceCode: string, signal?: AbortSignal): Promise<KimiCodeCredentials> {
-	const { response, settle } = await postForm(
+	const { response, settle, detachCaller } = await postForm(
 		KIMI_CODE_OAUTH_CONFIG.tokenEndpoint,
 		{
 			grant_type: KIMI_CODE_OAUTH_CONFIG.deviceGrantType,
@@ -193,8 +175,9 @@ async function requestDeviceToken(deviceCode: string, signal?: AbortSignal): Pro
 		signal,
 	)
 	try {
-		if (!response.ok) throw await readOAuthError(response, signal)
-		const tokens = tokenResponseSchema.parse(await readBodyWithSignal(() => response.json(), signal))
+		detachCaller()
+		if (!response.ok) throw await readOAuthError(response)
+		const tokens = tokenResponseSchema.parse(await response.json())
 		if (!tokens.refresh_token) throw new Error("Kimi Code OAuth did not return a refresh token")
 		return {
 			type: providerIdentifiers.kimiCode,
