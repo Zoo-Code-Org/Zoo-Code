@@ -8654,7 +8654,11 @@ describe("ClineProvider", () => {
 				// The sibling view's pin, and the oldest entry: the row's pin write prunes it.
 				"tomb-a-view": { mode: "architect", currentApiConfigName: "tomb-a-profile", updatedAt: 0 },
 			}
-			for (let i = 1; i <= 50; i++) {
+			// The cap is 50 entries (ClineProvider.ts:MAX_PERSISTED_VIEW_STATES at 633bc039c3), and
+			// a save never leaves the map over it, so this fixture starts exactly at the cap:
+			// the pin write below is then the growth that has to evict one entry, and an entry
+			// that survives that eviction is a store that stopped pruning one entry late.
+			for (let i = 1; i <= 49; i++) {
 				seeded["tomb-fill-" + i] = { mode: "code", updatedAt: i }
 			}
 			await provider.contextProxy.setValue("viewStates", seeded)
@@ -8681,21 +8685,33 @@ describe("ClineProvider", () => {
 
 			// The activation snapshot is taken now, while the pin is still stored.
 			const snapshot = provider["_snapshotProfileActivationState"]()
-			// This view's own pin write lands and evicts the two oldest entries; only the
-			// pin matters below, the filler is the control that the rollback itself ran.
+			// Only the profile pin is written: an activation that also carried a mode would
+			// bring that mode back through the rollback, and the whole-map assertion below
+			// could then match a map holding state no user asked for.
 			await provider["savePersistedViewState"]({
-				mode: "code",
 				currentApiConfigName: "new-profile",
 				updatedAt: 9001,
 			})
+
+			// The write lands, so the growth has to evict exactly the oldest entry - the
+			// sibling pin - and hold the map at the cap.
+			const prunedAfterWrite = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			expect(Object.keys(prunedAfterWrite)).toHaveLength(50)
+			expect(prunedAfterWrite["tomb-a-view"]).toBeUndefined()
 
 			// The group then fails, so the rollback is what has to bring the pin back.
 			await provider["_restoreProfileActivationState"](snapshot)
 
 			const restored = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			// The whole map, not a fragment of it: the 49 fillers untouched, the sibling pin
+			// back with its own metadata, and this view's own entry gone again because the
+			// rollback restores the pin this view did not have before the group. Anything the
+			// rollback leaves behind - a stale mode, a second pin, an entry that outlived the
+			// cap - fails this assertion instead of passing unnoticed.
+			expect(restored).toEqual(seeded)
+			// The filler a cap of 51 would have spared is the control that the eviction really
+			// ran; the claim assertion below is the half the rollback gate reads.
 			expect(restored["tomb-fill-1"]).toEqual({ mode: "code", updatedAt: 1 })
-			// The evicted pin is back in the restored map with its own metadata - the row's
-			// claim assertion below is the half that the rollback gate actually reads.
 			expect(restored["tomb-a-view"]).toEqual({
 				mode: "architect",
 				currentApiConfigName: "tomb-a-profile",
@@ -8871,6 +8887,187 @@ describe("ClineProvider", () => {
 			expect(restored["sibling-view"]).toBeUndefined()
 			expect(restored["old-view"]).toEqual({ mode: "code", updatedAt: 1 })
 			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+			await provider.dispose()
+		})
+
+		it("records an eviction only after the write that made it has landed", async () => {
+			// Review cid 4751662055: prunedViewIdsDuringActivation is the list this instance's
+			// profile-activation rollback restores from, so an id may join it only once a store
+			// has taken the map that dropped it. The rollback path itself cannot show the
+			// difference - the gate at ClineProvider.ts skips an id that is still in the map, so a
+			// claim made by a write whose store rejected is skipped either way (measured) - and the
+			// assertion is therefore about the list itself, read through bracket notation.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("u1-stable")
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				// The oldest entry: the pin write below is the growth that has to evict it.
+				"u1-old": { mode: "code", currentApiConfigName: "u1-old-profile", updatedAt: 1 },
+			}
+			// The cap is 50 entries (ClineProvider.ts:MAX_PERSISTED_VIEW_STATES at 633bc039c3), so
+			// this fixture starts exactly at it and the write below is the growth that evicts one.
+			for (let i = 2; i <= 50; i++) {
+				seeded["u1-fill-" + i] = { mode: "code", updatedAt: i }
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			const storeFailure = vi.spyOn(mockContext.globalState, "update").mockImplementation(async () => {
+				throw new Error("durable pin write failed")
+			})
+			await expect(
+				provider["savePersistedViewState"]({ currentApiConfigName: "u1-profile", updatedAt: 9001 }),
+			).rejects.toThrow("durable pin write failed")
+			storeFailure.mockRestore()
+			// The rejected attempt is read from the durable store, not from this instance's cache:
+			// what a rejection leaves in that cache is the Memento's business, while the list below
+			// is about whether an eviction that never landed got recorded.
+			const afterReject = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			// The rejected write changed nothing stored: the map is still at the cap and still
+			// holds the entry its prune had already dropped, so there is no eviction on record.
+			expect(Object.keys(afterReject)).toHaveLength(50)
+			expect(afterReject["u1-old"]).toEqual(seeded["u1-old"])
+			expect(provider["prunedViewIdsDuringActivation"]).toEqual([])
+			// The control: once a write really lands, the eviction it made does join the list, so
+			// the empty list above is the rejected write and not a list that never records.
+			await provider["savePersistedViewState"]({ currentApiConfigName: "u1-profile-2", updatedAt: 9002 })
+			const afterLand = provider.contextProxy.getValue("viewStates") as Record<string, unknown>
+			expect(Object.keys(afterLand)).toHaveLength(50)
+			expect(afterLand["u1-old"]).toBeUndefined()
+			expect(provider["prunedViewIdsDuringActivation"]).toEqual(["u1-old"])
+			await provider.dispose()
+		})
+
+		it("restores the tombstone claim when the retention prune itself throws", async () => {
+			// Review cid 4751662065: the retention prune reads every stored entry it is about to
+			// hand over, so an entry the sort cannot read throws before anything reaches the
+			// store. Running it inside the same protection as the write is what keeps the
+			// tombstone this call made from surviving a throw that changed nothing stored.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("u2-view")
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				"u2-view": { mode: "code", currentApiConfigName: "u2-profile", updatedAt: 1 },
+				"u2-fill": { mode: "code", updatedAt: 2 },
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			// The corrupt entry is put into the very map object the next fresh read returns: one
+			// seeded through contextProxy.setValue would be dropped on the way in, so it would not
+			// stand for an entry that is already stored (measured before writing this row).
+			const stored = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			stored["u2-broken"] = null
+			ClineProvider["clearedViewStateIds"].delete("u2-view")
+			await expect(
+				provider["savePersistedViewState"]({ mode: undefined, currentApiConfigName: undefined }),
+			).rejects.toThrow(TypeError)
+			// The tombstone this call added is undone, because no store ever took the change it
+			// came from; a kept claim would tell the rollback gate the entry is gone while it is
+			// still in the map below.
+			expect(ClineProvider["clearedViewStateIds"].has("u2-view")).toBe(false)
+			const restored = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			expect(restored).toEqual({ ...seeded, "u2-broken": null })
+			await provider.dispose()
+		})
+
+		it("restores both tombstone claims when the retention prune throws during a re-key", async () => {
+			// The same throw class, this time on the re-key, which moves two tombstones at once:
+			// it claims the temporary id is gone and un-claims the stable id the entry moves onto.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const temporaryViewStateId = provider["viewId"]
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				[temporaryViewStateId]: { mode: "code", currentApiConfigName: "u2b-profile", updatedAt: 1 },
+				"u2b-fill": { mode: "code", updatedAt: 2 },
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			const stored = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			stored["u2b-broken"] = null
+			// clearedViewStateIds is process-level and this suite has no reset helper for it, so
+			// both ids are normalized to a known membership: the assertions are about this row.
+			ClineProvider["clearedViewStateIds"].delete(temporaryViewStateId)
+			ClineProvider["clearedViewStateIds"].delete("u2b-stable")
+			provider["wroteUnderTemporaryViewStateId"] = true
+			await expect(provider["rekeyPersistedViewStateEntry"]("u2b-stable")).rejects.toThrow(TypeError)
+			expect(ClineProvider["clearedViewStateIds"].has(temporaryViewStateId)).toBe(false)
+			expect(ClineProvider["clearedViewStateIds"].has("u2b-stable")).toBe(false)
+			const restored = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			expect(restored).toEqual({ ...seeded, "u2b-broken": null })
+			await provider.dispose()
+		})
+
+		it("records a re-point eviction only after the re-point write has landed", async () => {
+			// Review cid 4751662055 on the profile re-point, which re-stamps every entry that
+			// carried the removed profile name. The map here is stored one entry over the cap -
+			// the state a write whose store rejected leaves behind - so the prune that answers this
+			// re-point drops the oldest filler, and only a landed re-point may record that.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("u4-stable")
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				// The two entries the re-point re-stamps, so both move above every filler.
+				"u4-view-a": { mode: "code", currentApiConfigName: "u4-removed", updatedAt: 7 },
+				"u4-view-b": { mode: "code", currentApiConfigName: "u4-removed", updatedAt: 8 },
+			}
+			for (let i = 2; i <= 51; i++) {
+				seeded["u4-fill-" + i] = { mode: "code", updatedAt: i }
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			// Registering the view persists this view's own entry, so the length this row compares against is
+			// the stored length taken here, not a hand-counted constant.
+			const keysBefore = Object.keys(mockContext.globalState.get("viewStates") as object).length
+			const storeFailure = vi.spyOn(mockContext.globalState, "update").mockImplementation(async () => {
+				throw new Error("durable re-point failed")
+			})
+			await expect(provider["repointPersistedViewStates"]("u4-removed", "u4-replacement")).rejects.toThrow(
+				"durable re-point failed",
+			)
+			storeFailure.mockRestore()
+			// Read from the store, not from this instance's cache: the cache carries what the
+			// Memento applied to it, and a rejection there says nothing about which entries storage
+			// ever lost, so it is the eviction list below that this row is checking.
+			const afterReject = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			// Nothing moved: the rejected re-point left the over-cap map exactly as stored, so the
+			// attempt has no eviction to have recorded.
+			expect(Object.keys(afterReject)).toHaveLength(keysBefore)
+			expect(afterReject["u4-view-a"]).toEqual(seeded["u4-view-a"])
+			expect(afterReject["u4-fill-2"]).toEqual(seeded["u4-fill-2"])
+			expect(provider["prunedViewIdsDuringActivation"]).toEqual([])
+			await provider["repointPersistedViewStates"]("u4-removed", "u4-replacement")
+			const afterLand = provider.contextProxy.getValue("viewStates") as Record<
+				string,
+				{ currentApiConfigName?: string }
+			>
+			// The landed re-point is the growth that takes the stored map over the cap, and the cap
+			// then answers by dropping u4-fill-2: the map comes back to the cap of 50 and that eviction
+			// is what joins the rollback list - and only that one.
+			expect(Object.keys(afterLand)).toHaveLength(50)
+			expect(afterLand["u4-fill-2"]).toBeUndefined()
+			expect(afterLand["u4-view-a"].currentApiConfigName).toBe("u4-replacement")
+			// The rollback list has to hold exactly the entries storage actually lost in this write - the
+			// oldest fillers are the ones the cap drops here, and naming them by hand would hide a prune that
+			// dropped something else.
+			const droppedKeys = Object.keys(afterReject).filter((viewId) => !Object.hasOwn(afterLand, viewId))
+			expect(droppedKeys.length).toBeGreaterThan(0)
+			expect(droppedKeys).toContain("u4-fill-2")
+			expect(provider["prunedViewIdsDuringActivation"]).toEqual(droppedKeys)
 			await provider.dispose()
 		})
 

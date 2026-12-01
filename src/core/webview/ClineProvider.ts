@@ -623,8 +623,10 @@ export class ClineProvider
 
 	/**
 	 * View ids evicted from the durable viewStates map by this instance's writes
-	 * since the last activation snapshot: the rollback restores exactly these
-	 * entries, so a sibling's intentional pin clear is never resurrected.
+	 * since the last activation snapshot, recorded only once the write that dropped
+	 * them has landed: the rollback restores exactly these entries, so a sibling's
+	 * intentional pin clear is never resurrected, and neither is an eviction whose
+	 * store rejected.
 	 */
 	private prunedViewIdsDuringActivation: string[] = []
 
@@ -976,14 +978,22 @@ export class ClineProvider
 				wroteEntry = true
 			}
 
-			const pruned = this.prunePersistedViewStates(states)
-			const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(pruned, viewId))
-			if (evicted.length > 0) {
-				this.prunedViewIdsDuringActivation.push(...evicted)
-			}
-
 			try {
-				await this.contextProxy.setValue("viewStates", pruned)
+				// The retention prune reads every entry it is about to hand to the store, so a
+				// stored entry the sort cannot read (a null value) throws here rather than
+				// reaching the write. Computing the pruned map inside this try is what keeps the
+				// tombstone claim above and the snapshot restore below in step with a store that
+				// such a throw leaves untouched.
+				const kept = this.prunePersistedViewStates(states)
+				const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(kept, viewId))
+				await this.contextProxy.setValue("viewStates", kept)
+				// Retention is recorded for the map the store actually took. The catch below
+				// undoes the tombstone claim this call made, so an eviction that never committed
+				// must not join the list either: this instance's rollback then restores only what
+				// one of its landed writes really evicted.
+				if (evicted.length > 0) {
+					this.prunedViewIdsDuringActivation.push(...evicted)
+				}
 			} catch (error) {
 				// The durable map still holds what this write tried to change, so the tombstone
 				// has to say what it said before the attempt: the clear branch's add comes off,
@@ -1100,12 +1110,16 @@ export class ClineProvider
 			if (changed) {
 				const pruned = this.prunePersistedViewStates(states)
 				const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(pruned, viewId))
-				if (evicted.length > 0) {
-					this.prunedViewIdsDuringActivation.push(...evicted)
-				}
-
 				try {
 					await this.contextProxy.setValue("viewStates", pruned)
+					// Same rule as the pin write and the re-key: an eviction joins the list only
+					// with the write that dropped it, so a re-point whose store rejected leaves this
+					// activation's rollback nothing it did not really do. The prune stays where it
+					// is - this site makes no tombstone claim and no write precedes the throw, so
+					// moving it inside would be provably equivalent.
+					if (evicted.length > 0) {
+						this.prunedViewIdsDuringActivation.push(...evicted)
+					}
 				} catch (error) {
 					// A rejected write leaves the in-memory map holding the attempted value, so the
 					// compensation must come from the snapshot taken before this write mutated
@@ -1187,14 +1201,18 @@ export class ClineProvider
 				movedToNext = true
 			}
 
-			const pruned = this.prunePersistedViewStates(states)
-			const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(pruned, viewId))
-			if (evicted.length > 0) {
-				this.prunedViewIdsDuringActivation.push(...evicted)
-			}
-
 			try {
-				await this.contextProxy.setValue("viewStates", pruned)
+				// As in the pin write: the prune runs inside the protection, so a stored entry
+				// the sort cannot read leaves the two tombstone claims below restored instead
+				// of half-applied over a store that never changed.
+				const kept = this.prunePersistedViewStates(states)
+				const evicted = Object.keys(states).filter((viewId) => !Object.hasOwn(kept, viewId))
+				await this.contextProxy.setValue("viewStates", kept)
+				// The catch below puts both tombstone claims back, so an eviction this write
+				// only attempted stays out of the list too.
+				if (evicted.length > 0) {
+					this.prunedViewIdsDuringActivation.push(...evicted)
+				}
 			} catch (error) {
 				// Neither tombstone claim survives a write that never landed: the temporary id
 				// goes back to whatever it claimed before this call, and the stable id only comes
