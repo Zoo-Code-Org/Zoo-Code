@@ -40,6 +40,7 @@ vi.mock("fs/promises", async () => {
 		mkdtemp: vi.fn(actual.mkdtemp),
 		rm: vi.fn(actual.rm),
 		readdir: vi.fn(actual.readdir),
+		realpath: vi.fn(actual.realpath),
 		mkdir: vi.fn(actual.mkdir),
 	}
 	// fs.lstat is available via { ...actual }
@@ -890,6 +891,25 @@ describe("safeWriteJson", () => {
 		},
 	)
 
+	// The stat double the next rows install answers "is this the backup I made?" by comparing whole
+	// path strings, so it has to be handed every name the same file can be asked about. The writer
+	// stats the backups through the recovery scan, and that scan runs on the canonical spelling of
+	// the target (safeWriteJson.ts:375), while these fixtures name the backups through the spelling
+	// os.tmpdir handed over. On the hosted Windows lanes the two differ for the temp root itself -
+	// realpath reports the long name of a directory os.tmpdir returns in its 8.3 short form - so a
+	// single-spelling match never fires there and the injected failure is dropped without a sound.
+	// The staging-file-mode rows above already match on both spellings for the same reason.
+	async function spellingsOfSameFile(filePath: string): Promise<Set<string>> {
+		const spellings = new Set<string>([filePath])
+		try {
+			// The writer resolves through this same fs module, so both sides read the same answer.
+			spellings.add(String(await fs.realpath(filePath)))
+		} catch {
+			// A file that cannot be resolved is matched by its own spelling only.
+		}
+		return spellings
+	}
+
 	it.each(["ENOENT", "EACCES", "EIO"])(
 		"should preserve backups when another backup stat fails with %s",
 		async (code) => {
@@ -899,8 +919,9 @@ describe("safeWriteJson", () => {
 			await fs.writeFile(unreadableBackup, JSON.stringify({ stale: true }))
 			await fs.writeFile(readableBackup, JSON.stringify({ committed: true }))
 			const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			const unreadableSpellings = await spellingsOfSameFile(unreadableBackup)
 			vi.mocked(fs.stat).mockImplementation(async (backupPath) => {
-				if (backupPath === unreadableBackup) {
+				if (unreadableSpellings.has(String(backupPath))) {
 					throw Object.assign(new Error("Backup stat failed"), { code })
 				}
 				return actual.stat(backupPath)
@@ -916,6 +937,76 @@ describe("safeWriteJson", () => {
 				expect(await readFileContent(unreadableBackup)).toEqual({ stale: true })
 				expect(await readFileContent(readableBackup)).toEqual({ committed: true })
 			}
+		},
+	)
+
+	// The same three refusals where realpath answers with a second name for the same file, which is the
+	// state the hosted Windows lanes are in for their temp root. Locally the second name is modelled by
+	// flipping the drive-letter case: on Windows that is another spelling of the very same file, the
+	// way the 8.3 short form of a directory is, and it is the only spelling difference this writer
+	// cannot be asked to care about. The recovery scan, the backup names and the rollback all still
+	// reach the same bytes under it; what broke was an instrument that recognised one spelling only.
+	// On a POSIX lane realpath has nothing to rename, so these rows repeat the three above; it is the
+	// Windows lane that gives them their second name.
+	async function underSecondSpellingOfSameFile(run: () => Promise<void>): Promise<void> {
+		const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const realRealpath = actual.realpath
+		vi.mocked(fs.realpath).mockImplementation(
+			// The double is a one-argument reader because that is the only shape the writer asks
+			// realpath with; the assertion puts it back into the module's overloaded signature.
+			((target: unknown) =>
+				realRealpath(target as Parameters<typeof realRealpath>[0]).then((spelling) =>
+					/^[A-Z]:/.test(spelling) ? spelling[0].toLowerCase() + spelling.slice(1) : spelling,
+				)) as typeof fs.realpath,
+		)
+		try {
+			await run()
+		} finally {
+			// restoreAllMocks does not bring back a factory implementation installed over a double, so
+			// the delegation back to the real realpath is put back here rather than left to the hook.
+			vi.mocked(fs.realpath).mockImplementation(((...args: Parameters<typeof fs.realpath>) =>
+				Reflect.apply(realRealpath, actual, args)) as typeof fs.realpath)
+		}
+	}
+
+	it.each(["ENOENT", "EACCES", "EIO"])(
+		"preserves backups when another backup stat fails with %s under a second spelling of the same file",
+		async (code) => {
+			await fs.unlink(currentTestFilePath)
+			const unreadableBackup = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_1_alt.tmp`)
+			const readableBackup = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_2_alt.tmp`)
+			await fs.writeFile(unreadableBackup, JSON.stringify({ stale: true }))
+			await fs.writeFile(readableBackup, JSON.stringify({ committed: true }))
+			// mtime is the only recency signal recovery has, and the hosted lanes write both backups
+			// inside one timestamp tick. Pinning them to the same instant makes that state
+			// deterministic here instead of leaving it to how fast the disk answers.
+			const sameInstant = new Date("2026-01-01T00:00:00.000Z")
+			await fs.utimes(unreadableBackup, sameInstant, sameInstant)
+			await fs.utimes(readableBackup, sameInstant, sameInstant)
+			const merge = vi.fn((existing: unknown) => existing)
+			await underSecondSpellingOfSameFile(async () => {
+				const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+				const unreadableSpellings = await spellingsOfSameFile(unreadableBackup)
+				vi.mocked(fs.stat).mockImplementation(async (backupPath) => {
+					if (unreadableSpellings.has(String(backupPath))) {
+						throw Object.assign(new Error("Backup stat failed"), { code })
+					}
+					return actual.stat(backupPath)
+				})
+				if (code === "ENOENT") {
+					// The unreadable backup is the one that is missing, so the readable one is the whole
+					// answer and the tie between them never needs reading.
+					await safeWriteJson(currentTestFilePath, {}, { merge })
+					expect(merge).toHaveBeenCalledWith({ committed: true }, {})
+					return
+				}
+				// The refusal can only come from the injected stat failure, which is the proof that the
+				// injection landed on the spelling the writer actually asked about.
+				await expect(safeWriteJson(currentTestFilePath, {}, { merge })).rejects.toMatchObject({ code })
+				expect(merge).not.toHaveBeenCalled()
+				expect(await readFileContent(unreadableBackup)).toEqual({ stale: true })
+				expect(await readFileContent(readableBackup)).toEqual({ committed: true })
+			})
 		},
 	)
 
