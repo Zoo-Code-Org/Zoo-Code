@@ -1934,27 +1934,34 @@ export class DiffViewProvider {
 			const following = changes[i + 1]
 			const after = following && !following.added && !following.removed ? following.value.slice(0, 40) : ""
 			const before = lastUnchanged.slice(-40)
-			const attempts: { needle: string; lead: number; width: number }[] = [
+			const attempts: { needle: string; lead: number; width: number; bare?: boolean }[] = [
 				{ needle: before + added + after, lead: before.length, width: added.length },
 			]
 			if (added !== "") {
 				attempts.push(
 					{ needle: added + after, lead: 0, width: added.length },
 					{ needle: before + added, lead: before.length, width: added.length },
-					{ needle: added, lead: 0, width: added.length },
+					// The previewed text on its own is a needle the buffer answers anywhere. The very
+					// line the preview wrote can sit untouched where the preview never reached - the
+					// unchanged tail of the file is the usual copy - and swapping that copy for the
+					// original text discards a line no preview ever touched. A bare match counts only
+					// where the neighbours still say the preview landed, and only while nothing says
+					// the choice is not in the buffer to make.
+					{ needle: added, lead: 0, width: added.length, bare: true },
 				)
 			}
 			if (added === "" && before !== "" && after !== "") {
 				attempts.push({ needle: before + after, lead: before.length, width: added.length })
 			}
-			// Text the buffer no longer carries at all is put back at the last accepted
-			// boundary as a zero-width insertion: it was never in the current buffer, so
-			// the region it occupies there has no width.
-			attempts.push({ needle: "", lead: 0, width: 0 })
+			let placed = false
+			let bareOnly: { start: number; end: number } | undefined
+			let ambiguousBare = false
 			for (const attempt of attempts) {
-				let accepted = false
+				if (placed || ambiguousBare) {
+					break
+				}
 				let from = prevEnd
-				while (!accepted) {
+				for (;;) {
 					const found = current.indexOf(attempt.needle, from)
 					// Past the end, indexOf clamps the search index back to the end: a match
 					// at a lower position than the search started from is that clamp, not a
@@ -1969,21 +1976,119 @@ export class DiffViewProvider {
 					const aligned =
 						(start === 0 || current.charAt(start - 1) === "\n") &&
 						(end === current.length || current.charAt(end - 1) === "\n")
-					if (aligned) {
+					if (!aligned) {
+						from = found + 1
+						continue
+					}
+					if (!attempt.bare) {
 						regions.push({ start, end, text: removed })
 						prevEnd = end
-						accepted = true
-					} else {
-						from = found + 1
+						placed = true
+						break
 					}
+					// A bare copy is the preview s own line only where the surviving neighbours
+					// frame it; a second framed copy says the buffer cannot say which copy
+					// the preview wrote.
+					if (!this.previewLandedHere(current, start, end, before, after)) {
+						from = found + 1
+						continue
+					}
+					if (bareOnly) {
+						ambiguousBare = true
+						break
+					}
+					bareOnly = { start, end }
+					from = found + 1
 				}
-				if (accepted) {
-					break
+			}
+			if (!placed) {
+				let at: { start: number; end: number } | undefined
+				// A skip is only honest if it says why: no neighbour line survived at all, or
+				// surviving neighbours disagree about the place.
+				let reason: "ambiguous" | "absent" = "ambiguous"
+				if (ambiguousBare) {
+					// Two framed copies of the previewed text and no fact in the buffer picks
+					// between them: this region gets no edit at all.
+					at = undefined
+				} else if (bareOnly) {
+					// Exactly one does: that is the place the preview mapped to.
+					at = bareOnly
+				} else {
+					// Nothing the preview wrote survives as text, so the region has no width in
+					// the buffer now. Its place is then either a fact about the neighbours - one
+					// surviving neighbour line, occurring exactly once - or it is not known. The
+					// answer used to be the next line edge after the last accepted region, which
+					// lands on the mapped place only by luck; unknown means the buffer keeps the
+					// bytes the user saved and the rollback says which region it refused to guess
+					// about.
+					const offset = this.missingRegionOffset(current, before, after, prevEnd)
+					at = offset === undefined ? undefined : { start: offset, end: offset }
+					// No neighbour line left is a different state from a neighbour the buffer holds
+					// twice, and the report tells them apart.
+					reason = before === "" && after === "" ? "absent" : "ambiguous"
+				}
+				if (at === undefined) {
+					this.reportRollbackConflict(removed, reason)
+				} else {
+					regions.push({ start: at.start, end: at.end, text: removed })
+					prevEnd = at.end
 				}
 			}
 			lastUnchanged = ""
 		}
 		return regions
+	}
+
+	/**
+	 * True when the text around this candidate is the text the preview's own neighbours
+	 * carried. A candidate that fails this is a copy of the previewed line the preview
+	 * never wrote, and rewriting it would discard a line the user already had.
+	 */
+	private previewLandedHere(current: string, start: number, end: number, before: string, after: string): boolean {
+		const leftOk = before === "" || current.slice(0, start).endsWith(before)
+		const rightOk = after === "" || current.startsWith(after, end)
+		return leftOk && rightOk
+	}
+
+	/**
+	 * The one place the surviving neighbours name for a region the buffer no longer
+	 * carries: just after the neighbour line that came before it, or, when that line is
+	 * gone, just before the neighbour line that came after it. A neighbour the buffer
+	 * holds twice names no single place, and neither does the absence of both.
+	 */
+	private missingRegionOffset(current: string, before: string, after: string, from: number): number | undefined {
+		if (before !== "") {
+			const at = current.indexOf(before)
+			if (at === -1 || current.indexOf(before, at + 1) !== -1) {
+				return undefined
+			}
+			const end = at + before.length
+			// The neighbour is a whole line, so its end is a line start; the guard is for
+			// the case where it survives only inside a longer line.
+			return end >= from && (end === current.length || current.charAt(end - 1) === "\n") ? end : undefined
+		}
+		if (after !== "") {
+			const at = current.indexOf(after)
+			if (at === -1 || current.indexOf(after, at + 1) !== -1) {
+				return undefined
+			}
+			return at >= from && (at === 0 || current.charAt(at - 1) === "\n") ? at : undefined
+		}
+		return undefined
+	}
+
+	/**
+	 * The answer that replaces a guessed rollback: the buffer keeps the bytes it was saved
+	 * with, and the log names the region the rollback refused to place.
+	 */
+	private reportRollbackConflict(removed: string, reason: "ambiguous" | "absent"): void {
+		const detail =
+			removed === "" ? "a previewed addition" : "the original text " + JSON.stringify(removed.slice(0, 40))
+		const why = reason === "ambiguous" ? "surviving lines frame it twice" : "no surviving line frames it"
+		console.warn(
+			`previewUndoRegions: rollback conflict (${reason}) - ${detail} (${why}) could not be` +
+				` placed; the buffer was left exactly as saved.`,
+		)
 	}
 
 	/** Return text rewritten to the line endings the sample string uses. */

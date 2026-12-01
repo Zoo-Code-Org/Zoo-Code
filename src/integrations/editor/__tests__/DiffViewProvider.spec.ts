@@ -4245,6 +4245,117 @@ describe("DiffViewProvider", () => {
 				expect(saveDoc).toHaveBeenCalledTimes(1)
 				expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
 			})
+			it("rewrites the line the preview landed on when the same text sits untouched further down", async () => {
+				// The reviewer fixture: the preview changed line 2, the user then replaced that line
+				// with their own and saved, and line 4 carries the very text the preview wrote without
+				// ever having been previewed. The bare search for the previewed text used to answer
+				// with line 4 and put the original text there, discarding a line no preview reached.
+				// The undo lands where the surviving neighbours say the preview landed - line 2, as a
+				// zero-width insertion - and line 4 keeps its bytes. The fixture is written with LF
+				// because the matcher aligns needles to the buffer endings first; what the row is about
+				// is which line gets rewritten.
+				// The warn spy is restored in finally so a failed assertion here cannot leak it.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("head\nmine\ntail\nnew\n", {
+					original: "head\nold\ntail\nnew\n",
+					previewed: "head\nnew\ntail\nnew\n",
+				})
+
+				try {
+					await diffViewProvider.revertChanges()
+
+					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+					const [, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+						vscode.Uri,
+						{
+							start: {
+								line: { line: number; character: number }
+								character: { line: number; character: number }
+							}
+						},
+						string,
+					]
+					// Line 2 - the place the preview wrote - and not line 4, the copy the file already
+					// had before this edit existed.
+					expect(text).toBe("old\n")
+					expect(range.start.line).toEqual({ line: 1, character: 0 })
+					expect(range.start.character).toEqual({ line: 1, character: 0 })
+					// Located, so nothing was skipped and nothing was reported.
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain(
+						"rollback conflict",
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("leaves the buffer alone and reports an absent anchor when no line frames the region", async () => {
+				// The whole preview is one changed run and the user replaced both of its lines with one
+				// line of their own: nothing the preview wrote survives, no unchanged line sits beside
+				// the region, and the region has no width left in the buffer. There is no neighbour to
+				// anchor the original text to at all. The blind answer used to drop it at the next line
+				// edge anyway; here the rollback keeps the saved bytes exactly as they are and reports
+				// the state it ended in. The warn spy is restored in finally so a failed assertion
+				// cannot leak it into the rows that follow.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\n", {
+					original: "b\nc\n",
+					previewed: "B\nC\n",
+				})
+
+				try {
+					await diffViewProvider.revertChanges()
+
+					// No replace at all: the buffer keeps the bytes the user saved, and no copy of the
+					// original block is put anywhere.
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (absent) - the original text "b\\nc\\n"',
+							),
+						),
+					).toBe(true)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("refuses both candidate places and reports an ambiguous anchor when a line names the region twice", async () => {
+				// The neighbour a rollback would anchor on - line 1 - survives twice in this buffer,
+				// once before the rewritten preview line and once after it. One copy names a place;
+				// two name a choice the buffer cannot make, so the region is left alone and the conflict
+				// is reported with the reason instead of the old next-line-edge guess.
+				// The warn spy is restored in finally so a failed assertion here cannot leak it.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("dup\nmine\ndup\nomega\n", {
+					original: "dup\nold\ndup\nomega\n",
+					previewed: "dup\nnew\ndup\nomega\n",
+				})
+
+				try {
+					await diffViewProvider.revertChanges()
+
+					// No replace at all: the buffer keeps the bytes the user saved.
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (ambiguous) - the original text "old\\n"',
+							),
+						),
+					).toBe(true)
+					// Preserving the buffer is still a save of what the user saved; the teardown is
+					// unchanged.
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
 		})
 
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a
