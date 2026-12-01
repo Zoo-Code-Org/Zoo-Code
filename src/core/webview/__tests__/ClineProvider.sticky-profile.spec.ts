@@ -588,13 +588,9 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// it through the public activateProviderProfile would enqueue behind itself
 			// and deadlock the queue (see restore-provider-profile.ts).
 			const activateProviderProfileSpy = vi
-				.spyOn(
-					provider as unknown as {
-						activateProviderProfileUnlocked: ClineProvider["activateProviderProfile"]
-					},
-					"activateProviderProfileUnlocked",
-				)
+				.fn<ClineProvider["activateProviderProfile"]>()
 				.mockResolvedValue(undefined)
+			provider["activateProviderProfileUnlocked"] = activateProviderProfileSpy
 
 			// Mock providerSettingsManager.listConfig
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
@@ -803,16 +799,13 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 					activateCalls.push(args.name)
 				}
 			})
-			vi.spyOn(
-				provider as unknown as {
-					activateProviderProfileUnlocked: ClineProvider["activateProviderProfile"]
-				},
-				"activateProviderProfileUnlocked",
-			).mockImplementation(async (args) => {
-				if ("name" in args) {
-					activateCalls.push(args.name)
-				}
-			})
+			provider["activateProviderProfileUnlocked"] = vi
+				.fn<ClineProvider["activateProviderProfile"]>()
+				.mockImplementation(async (args) => {
+					if ("name" in args) {
+						activateCalls.push(args.name)
+					}
+				})
 
 			// Mock providerSettingsManager methods
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("mode-config-id")
