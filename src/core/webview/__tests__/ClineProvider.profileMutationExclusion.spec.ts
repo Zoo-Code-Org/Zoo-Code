@@ -3,11 +3,10 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import type { ProviderSettings, ProviderSettingsWithId } from "@roo-code/types"
+import type { ProviderSettings } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 import { ContextProxy } from "../../config/ContextProxy"
-import type { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { ClineProvider } from "../ClineProvider"
 
@@ -134,13 +133,50 @@ const PARKED_NAME = "parked-new-profile"
 const SEED_PROFILE_NAME = "seed-profile"
 const STORE_ROUNDS = 300
 
-const SETTINGS_A: ProviderSettings = { apiProvider: providerIdentifiers.anthropic, apiModelId: "model-a" }
-const SETTINGS_B: ProviderSettings = { apiProvider: providerIdentifiers.anthropic, apiModelId: "model-b" }
+// One model id per writer: the marker a write carries is the model id it puts into the stored
+// record, so a serialized payload names the writer that produced it and a row can park that
+// write on its own marker at the storage boundary.
+const MODEL_A = "model-a"
+const MODEL_B = "model-b"
+const MODEL_DEFAULT = "model-default"
+const MODEL_TEST = "model-test"
+const MODEL_SEED = "model-seed"
+const MODEL_MOVED = "model-moved"
+const MODEL_FIRST_WRITER = "model-first-writer"
 const PATCHED_SEED_MODEL_ID = "model-seed-patched"
+
+const SETTINGS_A: ProviderSettings = { apiProvider: providerIdentifiers.anthropic, apiModelId: MODEL_A }
+const SETTINGS_B: ProviderSettings = { apiProvider: providerIdentifiers.anthropic, apiModelId: MODEL_B }
+
+// The stored provider profiles live under one secrets key: the manager private static scope prefix
+// plus api_config (ProviderSettingsManager.secretsKey, which is why one host has one stored
+// profile namespace). Both views route their mocked context.secrets through that key, so the two
+// views really contend for one stored namespace.
+const PROFILES_SECRETS_KEY = "roo_cline_config_api_config"
 
 const storedIdFor = (name: string) => `id-${name}`
 
-type StoreCall = { tag: string; method: string; name: string }
+/**
+ * The recording context.secrets handed to one view: the stored-profiles key is routed to the
+ * shared blob, while every other secret key stays view-local.
+ */
+type ProfilesSecretStorage = {
+	get: (key: string) => Promise<string | undefined>
+	store: (key: string, value: string) => Promise<void>
+	delete: (key: string) => Promise<void>
+}
+
+type BoundaryCall = {
+	tag: string
+	method: "get" | "store" | "delete"
+	/** The payload a store wrote, or the payload a get returned. Absent for a delete. */
+	payload?: string
+	/**
+	 * For a store: the names whose stored record this write changed. A write re-serializes the
+	 * whole blob, so a name whose record comes out identical was not written by this call.
+	 */
+	changed?: string[]
+}
 
 function createDeferredGate() {
 	let release: () => void = () => {}
@@ -151,151 +187,224 @@ function createDeferredGate() {
 }
 
 /**
+ * Key-sorted serialization, so comparing two records is a comparison of the stored value and not
+ * of the key order the schema happened to emit.
+ */
+function canonical(value: unknown): string {
+	if (value === null || typeof value !== "object") {
+		return JSON.stringify(value) ?? "undefined"
+	}
+	if (Array.isArray(value)) {
+		return `[${value.map(canonical).join(",")}]`
+	}
+	const entries = Object.entries(value as Record<string, unknown>)
+		.filter(([, item]) => item !== undefined)
+		.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+	return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`
+}
+
+function parsedRecordOf(payload: string | undefined, name: string): Record<string, unknown> | undefined {
+	if (payload === undefined) {
+		return undefined
+	}
+	try {
+		const profiles = JSON.parse(payload) as { apiConfigs?: Record<string, Record<string, unknown>> }
+		return profiles.apiConfigs?.[name]
+	} catch {
+		return undefined
+	}
+}
+
+function blobNames(payload: string | undefined): string[] {
+	if (payload === undefined) {
+		return []
+	}
+	try {
+		const profiles = JSON.parse(payload) as { apiConfigs?: Record<string, unknown> }
+		return Object.keys(profiles.apiConfigs ?? {})
+	} catch {
+		return []
+	}
+}
+
+function changedNamesBetween(previous: string | undefined, next: string | undefined): string[] {
+	const names = new Set([...blobNames(previous), ...blobNames(next)])
+	return Array.from(names).filter(
+		(name) => canonical(parsedRecordOf(previous, name)) !== canonical(parsedRecordOf(next, name)),
+	)
+}
+
+function recordHoldsMarker(record: Record<string, unknown> | undefined, marker: string): boolean {
+	// Quoted, so a marker cannot be satisfied by a longer model id that merely starts with it.
+	return record !== undefined && canonical(record).includes(`"${marker}"`)
+}
+
+/**
  * One stored provider-profile namespace shared by two views, which is the shape the host
- * produces: the sidebar and each editor tab build their own `ProviderSettingsManager` over
- * the same stored profiles. Every storage call is recorded twice, on entry and on return,
- * tagged by the view that made it, so a row can name which writer reached the store and
- * when. Each write can be parked on a gate opened by payload identity, and the read-back of
- * a name can be armed to fail once a chosen write has landed - that is how a writer is made
- * to reject after its own save succeeded.
+ * produces: the sidebar and each editor tab build their own ProviderSettingsManager over the same
+ * stored profiles. The fixture replaces no manager method. Both views run the real manager - its
+ * per-instance lock, its schema parsing, its load and its store - and share only the serialized
+ * blob behind a recording context.secrets proxy, which tags every boundary call with the view
+ * that made it. Review thread 4748668057 (printed at line 242 with original_line 242) asked for
+ * exactly this: the storage boundary is the seam, and a regression inside the manager - a dropped
+ * id, a read that stops going through secrets, a read path that takes the shared section - now
+ * fails these rows instead of hiding behind a callback that copied production logic.
+ *
+ * A write parks on the gate of the marker its payload carries. armRecordUnreadableAfter makes the
+ * next read after a chosen payload lands return a copy whose apiConfigs lack that name, so the
+ * manager own read-back of a landed write fails through its own not-found path and the writer
+ * compensates through its own restore paths.
  */
 function createSharedProfileStore() {
-	const records = new Map<string, ProviderSettingsWithId>()
-	const entered: StoreCall[] = []
-	const returned: StoreCall[] = []
-	const saveGates = new Map<object, ReturnType<typeof createDeferredGate>>()
-	const unreadable = new Set<string>()
-	let unreadableMarker: { name: string; marker: ProviderSettings } | undefined
-	let currentProfileName = "default"
+	// The shape providerProfilesSchema accepts, so the manager own load() parses the seed exactly as
+	// it parses a write, and initialize() finds every migration already applied and writes nothing.
+	const blob: { value: string | undefined } = {
+		value: JSON.stringify(
+			{
+				currentApiConfigName: "default",
+				apiConfigs: {
+					default: {
+						id: storedIdFor("default"),
+						apiProvider: providerIdentifiers.anthropic,
+						apiModelId: MODEL_DEFAULT,
+					},
+					"test-config": {
+						id: storedIdFor("test-config"),
+						apiProvider: providerIdentifiers.anthropic,
+						apiModelId: MODEL_TEST,
+					},
+					[SEED_PROFILE_NAME]: {
+						id: storedIdFor(SEED_PROFILE_NAME),
+						apiProvider: providerIdentifiers.anthropic,
+						apiModelId: MODEL_SEED,
+					},
+				},
+				modeApiConfigs: {},
+				migrations: {
+					rateLimitSecondsMigrated: true,
+					openAiHeadersMigrated: true,
+					consecutiveMistakeLimitMigrated: true,
+					toolRepetitionLimitsMigrated: true,
+					todoListEnabledMigrated: true,
+					claudeCodeLegacySettingsMigrated: true,
+					routerProviderMigrated: true,
+				},
+			},
+			null,
+			2,
+		),
+	}
 
-	records.set("default", {
-		id: storedIdFor("default"),
-		apiProvider: providerIdentifiers.anthropic,
-		apiModelId: "model-default",
-	})
-	records.set("test-config", {
-		id: storedIdFor("test-config"),
-		apiProvider: providerIdentifiers.anthropic,
-		apiModelId: "model-test",
-	})
-	records.set(SEED_PROFILE_NAME, {
-		id: storedIdFor(SEED_PROFILE_NAME),
-		apiProvider: providerIdentifiers.anthropic,
-		apiModelId: "model-seed",
-	})
+	const entered: BoundaryCall[] = []
+	const landed: BoundaryCall[] = []
+	const storeGates = new Map<string, ReturnType<typeof createDeferredGate>>()
+	let unreadable: { name: string; marker: string } | undefined
+	let poisonNextReadOf: string | undefined
 
-	const nameForId = (id: string) => Array.from(records.entries()).find(([, record]) => record.id === id)?.[0]
-
-	const read = (name: string): ProviderSettingsWithId => {
-		const record = records.get(name)
-		if (!record) {
-			throw new Error(`Config with name ${name} was not found`)
+	const readBlob = (): string | undefined => {
+		const value = blob.value
+		if (poisonNextReadOf === undefined) {
+			return value
 		}
-		if (unreadable.has(name)) {
-			throw new Error(`Config with name ${name} could not be read back`)
+		const name = poisonNextReadOf
+		poisonNextReadOf = undefined
+		if (value === undefined || parsedRecordOf(value, name) === undefined) {
+			return value
 		}
-		return record
+		const profiles = JSON.parse(value) as { apiConfigs: Record<string, unknown> }
+		delete profiles.apiConfigs[name]
+		return JSON.stringify(profiles, null, 2)
+	}
+
+	function createSecrets(tag: string) {
+		// Secret keys other than the stored profiles stay view-local exactly as the fixture had them;
+		// the namespace these rows contend for is the profile namespace.
+		const otherKeys: Record<string, string | undefined> = {}
+		return {
+			get: vi.fn(async (key: string) => {
+				if (key !== PROFILES_SECRETS_KEY) {
+					return otherKeys[key]
+				}
+				const call: BoundaryCall = { tag, method: "get" }
+				entered.push(call)
+				call.payload = readBlob()
+				landed.push(call)
+				return call.payload
+			}),
+			store: vi.fn(async (key: string, value: string) => {
+				if (key !== PROFILES_SECRETS_KEY) {
+					otherKeys[key] = value
+					return
+				}
+				const previous = blob.value
+				const call: BoundaryCall = { tag, method: "store", payload: value }
+				entered.push(call)
+				// A write parks on every gate whose marker its payload carries. A gate stays open once
+				// released, so a later write that merely mentions the same model id walks past it.
+				for (const [marker, gate] of storeGates) {
+					if (value.includes(`"${marker}"`)) {
+						await gate.promise
+					}
+				}
+				call.changed = changedNamesBetween(previous, value)
+				blob.value = value
+				if (unreadable && value.includes(`"${unreadable.marker}"`)) {
+					poisonNextReadOf = unreadable.name
+					unreadable = undefined
+				}
+				landed.push(call)
+			}),
+			delete: vi.fn(async (key: string) => {
+				if (key !== PROFILES_SECRETS_KEY) {
+					delete otherKeys[key]
+					return
+				}
+				const call: BoundaryCall = { tag, method: "delete" }
+				entered.push(call)
+				blob.value = undefined
+				landed.push(call)
+			}),
+		}
 	}
 
 	const store = {
-		record: (name: string) => records.get(name),
-		has: (name: string) => records.has(name),
-		calls: () => entered,
-		enteredCall: (tag: string, method: string, name?: string) =>
+		/** The stored record of a name, read back out of the blob the way the manager reads it. */
+		record: (name: string) => parsedRecordOf(blob.value, name),
+		has: (name: string) => parsedRecordOf(blob.value, name) !== undefined,
+		blobText: () => blob.value,
+		/** A store this view entered whose payload carries marker in the record of name. */
+		enteredStoreOf: (tag: string, name: string, marker: string) =>
 			entered.some(
-				(call) => call.tag === tag && call.method === method && (name === undefined || call.name === name),
+				(call) =>
+					call.method === "store" &&
+					call.tag === tag &&
+					recordHoldsMarker(parsedRecordOf(call.payload, name), marker),
 			),
-		returnedCallCount: (tag: string) => returned.filter((call) => call.tag === tag).length,
-		deferSaveOf: (settings: ProviderSettings) => {
-			saveGates.set(settings, createDeferredGate())
+		/** Reads this view completed through the shared profiles key. */
+		getCount: (tag: string) => landed.filter((call) => call.method === "get" && call.tag === tag).length,
+		/** The views that changed the record of name, in the order those writes landed. */
+		writersOf: (name: string) =>
+			landed.filter((call) => call.method === "store" && call.changed?.includes(name)).map((call) => call.tag),
+		hadRecordDelete: () => landed.some((call) => call.method === "delete"),
+		deferStoreOf: (marker: string) => {
+			storeGates.set(marker, createDeferredGate())
 		},
-		releaseSave: (settings: ProviderSettings) => saveGates.get(settings)?.release(),
+		releaseStore: (marker: string) => storeGates.get(marker)?.release(),
 		releaseAll: () => {
-			for (const gate of saveGates.values()) {
+			for (const gate of storeGates.values()) {
 				gate.release()
 			}
 		},
-		armReadBackFailureAfter: (name: string, marker: ProviderSettings) => {
-			unreadableMarker = { name, marker }
+		armRecordUnreadableAfter: (name: string, marker: string) => {
+			unreadable = { name, marker }
 		},
-		attach(manager: ProviderSettingsManager, tag: string) {
-			vi.spyOn(manager, "hasConfig").mockImplementation(async (name) => {
-				entered.push({ tag, method: "hasConfig", name })
-				const exists = records.has(name)
-				returned.push({ tag, method: "hasConfig", name })
-				return exists
-			})
-			vi.spyOn(manager, "getProfile").mockImplementation(async (params) => {
-				const name = "name" in params ? params.name : (nameForId(params.id) ?? "")
-				entered.push({ tag, method: "getProfile", name })
-				const record = read(name)
-				returned.push({ tag, method: "getProfile", name })
-				return { ...record, name }
-			})
-			vi.spyOn(manager, "saveConfig").mockImplementation(async (name, config) => {
-				entered.push({ tag, method: "saveConfig", name })
-				const gate = saveGates.get(config)
-				if (gate) {
-					await gate.promise
-				}
-				const id = config.id ?? records.get(name)?.id ?? storedIdFor(name)
-				records.set(name, { ...config, id })
-				// A landed write makes the name readable again: an armed read-back failure costs the
-				// writer it was armed for one read, and the writer that runs after it in the shared
-				// section reads the record the compensation above just stored, not a poisoned name.
-				unreadable.delete(name)
-				if (unreadableMarker && unreadableMarker.name === name && unreadableMarker.marker === config) {
-					unreadable.add(name)
-				}
-				returned.push({ tag, method: "saveConfig", name })
-				return id
-			})
-			vi.spyOn(manager, "deleteConfig").mockImplementation(async (name) => {
-				entered.push({ tag, method: "deleteConfig", name })
-				records.delete(name)
-				returned.push({ tag, method: "deleteConfig", name })
-			})
-			vi.spyOn(manager, "listConfig").mockImplementation(async () => {
-				entered.push({ tag, method: "listConfig", name: "*" })
-				const entries = Array.from(records.entries()).map(([name, record]) => ({ name, id: record.id ?? "" }))
-				returned.push({ tag, method: "listConfig", name: "*" })
-				return entries
-			})
-			vi.spyOn(manager, "getCurrentProfileName").mockImplementation(async () => {
-				entered.push({ tag, method: "getCurrentProfileName", name: currentProfileName })
-				const name = currentProfileName
-				returned.push({ tag, method: "getCurrentProfileName", name })
-				return name
-			})
-			vi.spyOn(manager, "activateProfile").mockImplementation(async (args) => {
-				const name = "name" in args ? args.name : (nameForId(args.id) ?? "")
-				entered.push({ tag, method: "activateProfile", name })
-				const record = read(name)
-				currentProfileName = name
-				returned.push({ tag, method: "activateProfile", name })
-				return { ...record, name }
-			})
-			vi.spyOn(manager, "setModeConfig").mockImplementation(async (mode, configId) => {
-				entered.push({ tag, method: "setModeConfig", name: `${mode}:${configId}` })
-				returned.push({ tag, method: "setModeConfig", name: `${mode}:${configId}` })
-			})
-			vi.spyOn(manager, "getModeConfigId").mockImplementation(async (mode) => {
-				entered.push({ tag, method: "getModeConfigId", name: mode })
-				returned.push({ tag, method: "getModeConfigId", name: mode })
-				return undefined
-			})
-			vi.spyOn(manager, "getModeConfigIds").mockImplementation(async () => {
-				entered.push({ tag, method: "getModeConfigIds", name: "*" })
-				returned.push({ tag, method: "getModeConfigIds", name: "*" })
-				return {}
-			})
-		},
+		createSecrets,
 	}
 
 	return store
 }
 
-function createMockContext(): vscode.ExtensionContext {
+function createMockContext(secrets: ProfilesSecretStorage): vscode.ExtensionContext {
 	const globalState: Record<string, unknown> = {
 		mode: "code",
 		currentApiConfigName: "test-config",
@@ -304,7 +413,6 @@ function createMockContext(): vscode.ExtensionContext {
 			{ id: storedIdFor("default"), name: "default" },
 		],
 	}
-	const secrets: Record<string, string | undefined> = {}
 
 	return {
 		extensionPath: "/test/path",
@@ -314,11 +422,7 @@ function createMockContext(): vscode.ExtensionContext {
 			update: vi.fn((key: string, value: unknown) => (globalState[key] = value)),
 			keys: vi.fn(() => Object.keys(globalState)),
 		},
-		secrets: {
-			get: vi.fn((key: string) => secrets[key]),
-			store: vi.fn((key: string, value: string | undefined) => (secrets[key] = value)),
-			delete: vi.fn((key: string) => delete secrets[key]),
-		},
+		secrets,
 		workspaceState: {
 			get: vi.fn(() => undefined),
 			update: vi.fn().mockResolvedValue(undefined),
@@ -331,7 +435,7 @@ function createMockContext(): vscode.ExtensionContext {
 }
 
 async function createView(store: ReturnType<typeof createSharedProfileStore>, tag: string): Promise<ClineProvider> {
-	const context = createMockContext()
+	const context = createMockContext(store.createSecrets(tag))
 	const outputChannel = {
 		appendLine: vi.fn(),
 		clear: vi.fn(),
@@ -360,12 +464,15 @@ async function createView(store: ReturnType<typeof createSharedProfileStore>, ta
 	)
 	// The persisted mode map is not part of this scenario; seed the window-local copy empty.
 	provider["initialModeConfigIds"] = Promise.resolve({})
-	store.attach(provider.providerSettingsManager, tag)
+	// The manager constructor fires its own initialize() against the shared blob, and every later
+	// call chains onto the same per-instance lock. Draining it here keeps a startup write from
+	// landing between the row and its first boundary call, and keeps the seeded records the rows
+	// assert on.
+	await provider.providerSettingsManager["_lock"]
 	await provider.resolveWebviewView(view)
 
 	return provider
 }
-
 async function waitForRounds(rounds: number, condition: () => boolean): Promise<boolean> {
 	for (let round = 0; round < rounds; round++) {
 		if (condition()) {
@@ -400,52 +507,78 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 		store = undefined
 	})
 
+	it("stores the seeded profiles through the real manager read and write paths", async () => {
+		// The premise every row below rests on, and the claim review thread 4748668057 (printed at
+		// line 242 with original_line 242) asked the fixture to hold: these are the manager own
+		// paths. Its load() parses the seeded blob, its profile lookup and selection read go through
+		// the mocked context.secrets boundary, and a write lands through its store(), so a regression
+		// inside the manager fails these rows instead of hiding behind a replaced method.
+		store = createSharedProfileStore()
+		const view = await createView(store, "first")
+		views = [view]
+
+		await expect(view.providerSettingsManager.getProfile({ name: SEED_PROFILE_NAME })).resolves.toStrictEqual({
+			name: SEED_PROFILE_NAME,
+			id: storedIdFor(SEED_PROFILE_NAME),
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: MODEL_SEED,
+		})
+		await expect(view.providerSettingsManager.getCurrentProfileName()).resolves.toBe("default")
+		await expect(view.providerSettingsManager.listConfig()).resolves.toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ name: SEED_PROFILE_NAME, id: storedIdFor(SEED_PROFILE_NAME) }),
+			]),
+		)
+
+		// The write half runs the same way: the id the manager generated is the id the shared blob
+		// ends up holding, through the settings-schema parse and store().
+		const writtenId = await view.providerSettingsManager.saveConfig(PARKED_NAME, SETTINGS_B)
+		expect(writtenId).toBeTruthy()
+		expect(store.record(PARKED_NAME)).toStrictEqual({ ...SETTINGS_B, id: writtenId })
+		expect(store.enteredStoreOf("first", PARKED_NAME, MODEL_B)).toBe(true)
+		expect(store.writersOf(PARKED_NAME)).toEqual(["first"])
+	})
+
 	it("keeps the record of the writer that succeeded when two views create the same new name", async () => {
 		store = createSharedProfileStore()
 		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
 		views = [first, second]
 
-		store.deferSaveOf(SETTINGS_A)
+		store.deferStoreOf(MODEL_A)
 		const firstSave = first.upsertProviderProfile(PROFILE_NAME, SETTINGS_A, false)
-		const parked = await waitForRounds(STORE_ROUNDS, () => store!.enteredCall("first", "saveConfig", PROFILE_NAME))
+		const parked = await waitForRounds(STORE_ROUNDS, () => store!.enteredStoreOf("first", PROFILE_NAME, MODEL_A))
 		expect(parked).toBe(true)
 
-		store.deferSaveOf(SETTINGS_B)
+		store.deferStoreOf(MODEL_B)
 		const secondSave = second.upsertProviderProfile(PROFILE_NAME, SETTINGS_B, false)
 
-		// The interleaving the row names is two snapshots taken before the first write lands.
-		// Waiting for the second writer to finish its two store reads before opening the first
-		// gate makes that ordering a fact rather than a hope; when the writers are serialized the
-		// second one parks on the shared exclusion instead, so this wait is capped by design.
-		await waitForRounds(STORE_ROUNDS, () => store!.returnedCallCount("second") >= 2)
-		store.releaseSave(SETTINGS_A)
+		// The interleaving the row names is two snapshots taken before the first write lands. Waiting
+		// for the second writer to finish its two profile reads before opening the first gate makes
+		// that ordering a fact rather than a hope; on these bytes the writers are serialized on the
+		// shared section, so the second one parks there and this wait runs its full length by design.
+		await waitForRounds(STORE_ROUNDS, () => store!.getCount("second") >= 2)
+		store.releaseStore(MODEL_A)
 
 		const firstResult = await firstSave
-		expect(firstResult).toBe(storedIdFor(PROFILE_NAME))
 
-		store.armReadBackFailureAfter(PROFILE_NAME, SETTINGS_B)
-		store.releaseSave(SETTINGS_B)
+		store.armRecordUnreadableAfter(PROFILE_NAME, MODEL_B)
+		store.releaseStore(MODEL_B)
 		const secondResult = await secondSave
 		expect(secondResult).toBeUndefined()
 
 		// The stored record is the successful writer record, not the settings the failed writer
-		// rejected, and not a record some compensation deleted out from under it.
-		expect(store.record(PROFILE_NAME)?.apiModelId).toBe(SETTINGS_A.apiModelId)
-		expect(store.record(PROFILE_NAME)).toStrictEqual({ ...SETTINGS_A, id: storedIdFor(PROFILE_NAME) })
+		// rejected, and not a record some compensation deleted out from under it - including the id
+		// the successful writer was handed, which the failed writer own rewrite has to preserve.
+		expect(firstResult).toBe(store.record(PROFILE_NAME)?.id)
+		expect(store.record(PROFILE_NAME)?.apiModelId).toBe(MODEL_A)
+		expect(store.record(PROFILE_NAME)).toStrictEqual({ ...SETTINGS_A, id: firstResult })
 		expect(store.has(PROFILE_NAME)).toBe(true)
 
 		// Carriers: both writers really reached the store, in that order, and the failed writer
 		// compensated by restoring rather than by deleting.
-		const writerOrder = Array.from(
-			new Set(
-				store
-					.calls()
-					.filter((call) => call.method === "saveConfig" && call.name === PROFILE_NAME)
-					.map((call) => call.tag),
-			),
-		)
+		const writerOrder = Array.from(new Set(store.writersOf(PROFILE_NAME)))
 		expect(writerOrder).toEqual(["first", "second"])
-		expect(store.calls().some((call) => call.method === "deleteConfig")).toBe(false)
+		expect(store.hadRecordDelete()).toBe(false)
 	})
 
 	it("waits for the stored-record section another view is parked inside before applying a model patch", async () => {
@@ -453,9 +586,9 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
 		views = [first, second]
 
-		store.deferSaveOf(SETTINGS_A)
+		store.deferStoreOf(MODEL_A)
 		const firstSave = first.upsertProviderProfile(PARKED_NAME, SETTINGS_A, false)
-		const parked = await waitForRounds(STORE_ROUNDS, () => store!.enteredCall("first", "saveConfig", PARKED_NAME))
+		const parked = await waitForRounds(STORE_ROUNDS, () => store!.enteredStoreOf("first", PARKED_NAME, MODEL_A))
 		expect(parked).toBe(true)
 
 		let patchSettled = false
@@ -466,73 +599,71 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 			})
 		const settledEarly = await waitForRounds(STORE_ROUNDS, () => patchSettled)
 
-		// Review thread 4748668063 (printed at ClineProvider.ts line 3250 with original_line
-		// 3250) moved this expectation. The patch now takes the same stored-record critical
-		// section the save above holds, so while that save is parked the patch waits with it: the
-		// mutation queue stays per-view - and its per-view timeout budget is asserted by the
-		// provider profile mutation rows in ClineProvider.spec.ts - but the record section is
-		// shared, and a patch that wrote through a parked save had its change undone by the save
-		// that was still in flight.
+		// Review thread 4748668063 (printed at ClineProvider.ts line 3250 with original_line 3250)
+		// moved this expectation. The patch now takes the same stored-record critical section the
+		// save above holds, so while that save is parked at the storage boundary the patch waits with
+		// it: the mutation queue stays per-view - and its per-view timeout budget is asserted by the
+		// provider profile mutation rows in ClineProvider.spec.ts - but the record section is shared,
+		// and a patch that wrote through a parked save had its change undone by the save that was
+		// still in flight.
 		expect(settledEarly).toBe(false)
-		expect(store.enteredCall("second", "saveConfig", SEED_PROFILE_NAME)).toBe(false)
+		expect(store.enteredStoreOf("second", SEED_PROFILE_NAME, PATCHED_SEED_MODEL_ID)).toBe(false)
 
-		store.releaseSave(SETTINGS_A)
+		store.releaseStore(MODEL_A)
 		await Promise.all([firstSave, patch])
 		expect(patchSettled).toBe(true)
 		expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe(PATCHED_SEED_MODEL_ID)
 	})
-
 	it("applies a model patch after another view compensates its failed write of the same profile", async () => {
-		// The lost update review thread 4748668063 names, at the pair of steps above: the save
-		// holds the shared stored-record section, and when its read-back fails its compensation
-		// re-writes the snapshot it took before that save. A model patch for the same profile from
-		// another view that wrote inside that window reported success while the record went back to
-		// the older snapshot, because nothing made the patch wait for the section.
+		// The lost update review thread 4748668063 names, at the pair of steps above: the save holds
+		// the shared stored-record section, and when its read-back of the landed write fails its
+		// compensation re-writes the snapshot it took before that save. A model patch for the same
+		// profile from another view that wrote inside that window reported success while the record
+		// went back to the older snapshot, because nothing made the patch wait for the section.
 		store = createSharedProfileStore()
 		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
 		views = [first, second]
 
-		store.deferSaveOf(SETTINGS_A)
+		store.deferStoreOf(MODEL_A)
 		const firstSave = first.upsertProviderProfile(SEED_PROFILE_NAME, SETTINGS_A, false)
 		const parked = await waitForRounds(STORE_ROUNDS, () =>
-			store!.enteredCall("first", "saveConfig", SEED_PROFILE_NAME),
+			store!.enteredStoreOf("first", SEED_PROFILE_NAME, MODEL_A),
 		)
 		expect(parked).toBe(true)
 
 		// The patch runs on the other view own queue, which the parked save does not hold, and it
 		// reaches the store only after the save above settles - which is the interleaving the thread
-		// names: snapshot taken, save in flight, patch queued behind it.
+		// names: snapshot taken, write in flight, patch queued behind it.
 		const patch = second.updateProfileModel(SEED_PROFILE_NAME, providerIdentifiers.anthropic, {
 			apiModelId: PATCHED_SEED_MODEL_ID,
 		})
-		// The wait below is capped by design, exactly as the row above caps its own: on these
-		// bytes the patch cannot reach the store while the save holds the section, so it runs its
-		// full length, and on the parent bytes the patch reaches the store inside the window and
-		// the wait returns early. Either way the save below is released only after the patch had
-		// its turn, so the interleaving the thread names is a fact rather than a hope.
-		await waitForRounds(STORE_ROUNDS, () => store!.enteredCall("second", "saveConfig", SEED_PROFILE_NAME))
-		store.armReadBackFailureAfter(SEED_PROFILE_NAME, SETTINGS_A)
-		store.releaseSave(SETTINGS_A)
+		// The wait below is capped by design, exactly as the row above caps its own: on these bytes
+		// the patch cannot reach the store while the save holds the section, so the wait runs its full
+		// length, and on the parent bytes the patch reaches the store inside the window and the wait
+		// returns early. Either way the save below is released only after the patch had its turn, so
+		// the interleaving the thread names is a fact rather than a hope.
+		await waitForRounds(STORE_ROUNDS, () =>
+			store!.enteredStoreOf("second", SEED_PROFILE_NAME, PATCHED_SEED_MODEL_ID),
+		)
+		store.armRecordUnreadableAfter(SEED_PROFILE_NAME, MODEL_A)
+		store.releaseStore(MODEL_A)
 		await Promise.all([firstSave, patch])
 
-		// The patch is the last writer of the name, so the compensation above cannot have put its
-		// own older snapshot back over it.
-		const writersOfSeed = store
-			.calls()
-			.filter((call) => call.method === "saveConfig" && call.name === SEED_PROFILE_NAME)
-			.map((call) => call.tag)
+		// The patch is the last writer of the name, so the compensation above cannot have put its own
+		// older snapshot back over it.
+		const writersOfSeed = store.writersOf(SEED_PROFILE_NAME)
 		expect(writersOfSeed.at(-1)).toBe("second")
 		expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe(PATCHED_SEED_MODEL_ID)
 	})
 
 	it("declines a patch whose read went stale while it waited for the shared section", async () => {
-		// The read is part of the section for the same reason the write is, and this row is what
-		// makes that half load-bearing. The patch is queued while the other view parked save is in
-		// flight on the same profile. A patch that took only the write half of the section would
-		// still merge the provider it read before waiting and store that stale provider back over
-		// the record the other view had just written, because the guard above would have compared
-		// the patch against a record that no longer exists. Reading inside the section makes the
-		// guard see the newer provider, so the patch declines to write at all.
+		// The read is part of the section for the same reason the write is, and this row is what makes
+		// that half load-bearing. The patch is queued while the other view parked save is in flight on
+		// the same profile. A patch that took only the write half of the section would still merge the
+		// provider it read before waiting and store that stale provider back over the record the other
+		// view had just written, because the guard would have compared the patch against a record that
+		// no longer exists. Reading inside the section makes the guard see the newer provider, so the
+		// patch declines to write at all.
 		store = createSharedProfileStore()
 		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
 		views = [first, second]
@@ -540,12 +671,12 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 		const movedSettings: ProviderSettings = {
 			apiProvider: providerIdentifiers.openrouter,
 			openRouterApiKey: "moved-by-the-other-view",
-			openRouterModelId: "model-moved",
+			openRouterModelId: MODEL_MOVED,
 		}
-		store.deferSaveOf(movedSettings)
+		store.deferStoreOf(MODEL_MOVED)
 		const firstSave = first.upsertProviderProfile(SEED_PROFILE_NAME, movedSettings, false)
 		const parked = await waitForRounds(STORE_ROUNDS, () =>
-			store!.enteredCall("first", "saveConfig", SEED_PROFILE_NAME),
+			store!.enteredStoreOf("first", SEED_PROFILE_NAME, MODEL_MOVED),
 		)
 		expect(parked).toBe(true)
 
@@ -558,16 +689,13 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 		const settledEarly = await waitForRounds(STORE_ROUNDS, () => patchSettled)
 		expect(settledEarly).toBe(false)
 
-		store.releaseSave(movedSettings)
+		store.releaseStore(MODEL_MOVED)
 		await Promise.all([firstSave, patch])
 		expect(patchSettled).toBe(true)
 
 		// Only the other view wrote the name: the provider guard saw the newer record and the patch
 		// never reached the store.
-		const writersOfSeed = store
-			.calls()
-			.filter((call) => call.method === "saveConfig" && call.name === SEED_PROFILE_NAME)
-			.map((call) => call.tag)
+		const writersOfSeed = store.writersOf(SEED_PROFILE_NAME)
 		expect(writersOfSeed).toEqual(["first"])
 		expect(store.record(SEED_PROFILE_NAME)?.apiProvider).toBe(providerIdentifiers.openrouter)
 	})
@@ -576,9 +704,9 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 		// Scope carrier for the section the row above waits on, and the check that the section is
 		// taken only where the record is touched. A patch that grabbed the section before entering
 		// its own view queue would hold it while sitting behind the unrelated task below, and the
-		// writer below - which needs the section for its own record write - would then wait on a
-		// lock nobody was using. On these bytes the patch has not reached the section yet, so the
-		// writer completes while the patch has not settled.
+		// writer below - which needs the section for its own record write - would then wait on a lock
+		// nobody was using. On these bytes the patch has not reached the section yet, so the writer
+		// completes while the patch has not settled.
 		store = createSharedProfileStore()
 		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
 		views = [first, second]
@@ -598,65 +726,69 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 
 		const firstWriterSettings: ProviderSettings = {
 			apiProvider: providerIdentifiers.anthropic,
-			apiModelId: "model-first-writer",
+			apiModelId: MODEL_FIRST_WRITER,
 		}
 		const firstSave = first.upsertProviderProfile(PARKED_NAME, firstWriterSettings, false)
 		const sameNamespaceSettled = await waitForRounds(STORE_ROUNDS, () =>
-			store!.enteredCall("first", "saveConfig", PARKED_NAME),
+			store!.enteredStoreOf("first", PARKED_NAME, MODEL_FIRST_WRITER),
 		)
 
 		try {
 			expect(sameNamespaceSettled).toBe(true)
 			expect(patchSettled).toBe(false)
-			expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe("model-seed")
+			expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe(MODEL_SEED)
 		} finally {
-			// Review thread 4749096381 (printed at line 590 with original_line 590): the release and the
-			// queue drain used to sit after the assertions above, so a failing assertion left the queued
-			// task and the patch parked on a gate nothing else opened - the afterEach hook releases only
-			// the store save gates, never this local one - and the run then sat out the mutation-queue
-			// timeout, with an unhandled rejection behind the reported failure. Both belong in a finally,
-			// so the gate opens and the queue drains whichever way the assertions go.
+			// Review thread 4749096381 (printed at line 590 with original_line 590), carried over from the
+			// row this one replaces: the release and the drain belong in the finally, so a failing
+			// assertion above cannot leave the queued task and the patch parked on a gate nothing else
+			// opens - the afterEach hook releases the stored-profile gates, never this local one.
 			queueGate.release()
 			await Promise.allSettled([queuedTask, patch, firstSave])
 		}
-
 		expect(patchSettled).toBe(true)
-		expect(store.record(PARKED_NAME)?.apiModelId).toBe("model-first-writer")
+		expect(store.record(PARKED_NAME)?.apiModelId).toBe(MODEL_FIRST_WRITER)
 	})
 
 	it("lets another view read the stored profiles while a view is parked inside its write group", async () => {
-		// Width guard for the same section. While the writer above is parked inside its save, the
-		// locked read paths of another view - the profile list and the profile lookup every
-		// consumer uses - still complete, so the section bounds the record write group rather than
-		// every use of the stored profiles. A shape that put the section around the manager read
-		// path, or around every profile entry point, would be wider than the gap the thread names.
+		// Width guard for the same section. While the writer above is parked inside its save at the
+		// storage boundary, the locked read paths of another view - the profile list and the profile
+		// lookup every consumer uses - still complete through their own manager, so the section bounds
+		// the record write group rather than every use of the stored profiles. A shape that put the
+		// section around a manager read path, or around every profile entry point, would be wider than
+		// the gap the thread names - and on the real manager those reads are the manager own methods,
+		// not callbacks the fixture substituted for them.
 		store = createSharedProfileStore()
 		const [first, second] = await Promise.all([createView(store, "first"), createView(store, "second")])
 		views = [first, second]
 
-		store.deferSaveOf(SETTINGS_A)
+		store.deferStoreOf(MODEL_A)
 		let firstSettled = false
 		const firstSave = first.upsertProviderProfile(PARKED_NAME, SETTINGS_A, false).then((id) => {
 			firstSettled = true
 			return id
 		})
-		const parked = await waitForRounds(STORE_ROUNDS, () => store!.enteredCall("first", "saveConfig", PARKED_NAME))
+		const parked = await waitForRounds(STORE_ROUNDS, () => store!.enteredStoreOf("first", PARKED_NAME, MODEL_A))
 		expect(parked).toBe(true)
 
 		let readsDone = false
 		const profileReads = Promise.all([
 			second.providerSettingsManager.listConfig(),
 			second.providerSettingsManager.getProfile({ name: SEED_PROFILE_NAME }),
-		]).then(() => {
-			readsDone = true
-		})
+		]).then(
+			() => {
+				readsDone = true
+			},
+			// A rejected read is reported by the wait below, not left dangling: an assertion that fails
+			// here would otherwise strand a rejected read behind it.
+			() => undefined,
+		)
 		const readsCompleted = await waitForRounds(STORE_ROUNDS, () => readsDone)
 
 		// The reads finished while the writer above was still parked inside its own write group.
 		expect(readsCompleted).toBe(true)
 		expect(firstSettled).toBe(false)
 
-		store.releaseSave(SETTINGS_A)
+		store.releaseStore(MODEL_A)
 		await Promise.all([firstSave, profileReads])
 		expect(firstSettled).toBe(true)
 	})
