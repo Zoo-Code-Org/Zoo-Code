@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { clearMcpToolAliases, createMcpToolAliasScope, endMcpToolAliasScope } from "../mcp-name-ledger"
+import {
+	clearMcpToolAliases,
+	createMcpToolAliasScope,
+	endMcpToolAliasScope,
+	isMcpToolNameAmbiguous,
+} from "../mcp-name-ledger"
 import { buildMcpToolName, normalizeMcpToolName, parseMcpToolName } from "../mcp-name"
 
 /**
@@ -402,6 +407,121 @@ describe("mcp tool name ledger", () => {
 				serverName: "ab",
 				toolName: "cd",
 			})
+		})
+	})
+
+	describe("ledger invariants under randomized sequences", () => {
+		// docs/architecture/tla/AGENTS.md asks for a property test over the
+		// modeled invariants (CR thread 4747545588). A seeded PRNG drives
+		// random advertise / new-scope / end-scope sequences; after every
+		// step the model state (pairs by scope) predicts what the sink must
+		// answer, and the implementation must agree. The checked rules are
+		// the spec's ExactRoundTrip (a resolved pair was advertised under
+		// that exact name), AmbiguousNamesRefuse (an ambiguous name
+		// resolves to nothing), ActiveScopeResolves (one live pair resolves
+		// to it), and the collapse rule behind both (one lifetime pair
+		// survives scope ends; two lifetime pairs with none live refuse).
+		// Exact built names only, so the oracle reads the exact key.
+		function mulberry32(seed: number): () => number {
+			let a = seed
+			return () => {
+				a |= 0
+				a = (a + 0x6d2b79f5) | 0
+				let t = Math.imul(a ^ (a >>> 15), 1 | a)
+				t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+				return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+			}
+		}
+
+		const SERVERS = ["one.server", "oneserver", "svc", "svc_", "my.server"]
+		const TOOLS = ["tool", "read.file", "readfile", "ping"]
+
+		it("exact-key resolution matches the scope model over 200 random runs", () => {
+			const rng = mulberry32(0x2338)
+			const pick = <T>(items: T[]): T => items[Math.floor(rng() * items.length)]!
+
+			for (let trial = 0; trial < 200; trial++) {
+				clearMcpToolAliases()
+				// Model state: function name -> pair -> scopes still holding it.
+				const model = new Map<string, Map<string, Set<string>>>()
+				// One generation is live from the start; builds advertise
+				// under a live scope, the way getMcpServerTools does.
+				const live = new Set<string>([createMcpToolAliasScope()])
+				const built = new Set<string>()
+
+				const check = (functionName: string) => {
+					const byPair = model.get(functionName)
+					const lifetime = byPair ? [...byPair.keys()] : []
+					const activePairs = byPair
+						? [...byPair.entries()].filter(([, scopes]) => scopes.size > 0).map(([pair]) => pair)
+						: []
+					const parsed = parseMcpToolName(functionName)
+					const ctx = JSON.stringify({
+						functionName,
+						lifetime,
+						activePairs,
+						modelScopeSets: [...(model.get(functionName) ?? new Map()).entries()].map(([pair, scopes]) => [
+							pair,
+							[...scopes],
+						]),
+					})
+					if (activePairs.length > 1) {
+						// AmbiguousNamesRefuse: two live pairs refuse.
+						expect(parsed, `CTX ${ctx}`).toBeNull()
+						expect(isMcpToolNameAmbiguous(functionName), `CTX ${ctx}`).toBe(true)
+					} else if (activePairs.length === 1) {
+						// ActiveScopeResolves: the one live pair resolves to it.
+						const [serverName, toolName] = JSON.parse(activePairs[0]!) as [string, string]
+						expect(parsed, `CTX ${ctx}`).toStrictEqual({ serverName, toolName })
+					} else if (lifetime.length > 1) {
+						// Two lifetime pairs with every scope gone refuse.
+						expect(parsed, `CTX ${ctx}`).toBeNull()
+					} else if (lifetime.length === 1) {
+						// ExactRoundTrip: the one lifetime pair still resolves,
+						// and it is a pair an advertisement put under the name.
+						const [serverName, toolName] = JSON.parse(lifetime[0]!) as [string, string]
+						expect(parsed, `CTX ${ctx}`).toStrictEqual({ serverName, toolName })
+					}
+				}
+
+				for (let step = 0; step < 40; step++) {
+					const roll = rng()
+					if (roll < 0.55 && live.size > 0) {
+						// Advertise: build a random pair under a random live
+						// scope. Builds always carry a live scope, like the
+						// production callers do.
+						const serverName = pick(SERVERS)
+						const toolName = pick(TOOLS)
+						const scope = pick([...live])
+						const functionName = buildMcpToolName(serverName, toolName, scope)
+						const pair = JSON.stringify([serverName, toolName])
+						const byPair = model.get(functionName) ?? new Map<string, Set<string>>()
+						const scopes = byPair.get(pair) ?? new Set<string>()
+						scopes.add(scope)
+						byPair.set(pair, scopes)
+						model.set(functionName, byPair)
+						built.add(functionName)
+					} else if (roll < 0.75 || live.size === 0) {
+						// NewScope: a fresh generation starts.
+						live.add(createMcpToolAliasScope())
+					} else {
+						// EndScope: one live generation stops advertising; its
+						// holds drop from the model, exactly like
+						// endMcpToolAliasScope.
+						const ended = pick([...live])
+						endMcpToolAliasScope(ended)
+						live.delete(ended)
+						for (const byPair of model.values()) {
+							for (const scopes of byPair.values()) {
+								scopes.delete(ended)
+							}
+						}
+					}
+					for (const functionName of built) {
+						check(functionName)
+					}
+				}
+			}
 		})
 	})
 })
