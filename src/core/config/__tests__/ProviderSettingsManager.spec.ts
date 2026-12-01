@@ -1497,6 +1497,131 @@ describe("ProviderSettingsManager", () => {
 		})
 	})
 
+	describe("GetCurrentProfileName", () => {
+		// The stored shape every row below reads back: one selectable profile plus the default, with
+		// every migration flag set so initialize() writes nothing.
+		const profilesSelecting = (currentApiConfigName: string): ProviderProfiles => ({
+			currentApiConfigName,
+			apiConfigs: {
+				default: { id: "default" },
+				chosen: { apiProvider: providerIdentifiers.anthropic, id: "chosen-id" },
+			},
+			modeApiConfigs: {},
+			migrations: {
+				rateLimitSecondsMigrated: true,
+				openAiHeadersMigrated: true,
+				consecutiveMistakeLimitMigrated: true,
+				toolRepetitionLimitsMigrated: true,
+				todoListEnabledMigrated: true,
+				claudeCodeLegacySettingsMigrated: true,
+				routerProviderMigrated: true,
+			},
+		})
+
+		// The text the method produces for a secrets failure: its own prefix over the load wrap over
+		// the host error. Asserted as a whole so dropping the wrap - or replacing it with a rethrow -
+		// is a failing assertion rather than a message change.
+		const wrappedStorageFailure =
+			"Failed to read the active profile: Failed to read provider profiles from secrets: Error: Storage failed"
+
+		/**
+		 * Drains the manager startup chain, parks this manager next secrets read, and queues a
+		 * same-manager write behind it. The per-instance lock the method takes is what keeps that write
+		 * out of storage while the selection read is inside its critical section: without the lock the
+		 * queued write runs its own read and write while the selection read is still parked, so the
+		 * counts below depend on the lock. They are returned rather than asserted here so each test
+		 * names the assertion that goes red.
+		 */
+		async function startReadWithWriteQueuedBehindIt(storedProfiles: string | undefined) {
+			await providerSettingsManager.initialize()
+			const readsBefore = mockSecrets.get.mock.calls.length
+			const storesBefore = mockSecrets.store.mock.calls.length
+			let settleParkedRead: (settlement: { value?: string; error?: Error }) => void = () => {}
+			const parkedRead = new Promise<string | undefined>((resolve, reject) => {
+				settleParkedRead = (settlement) =>
+					settlement.error ? reject(settlement.error) : resolve(settlement.value)
+			})
+			mockSecrets.get.mockImplementationOnce(() => parkedRead)
+			const selection = providerSettingsManager.getCurrentProfileName()
+			const queuedWrite = providerSettingsManager.saveConfig("chosen", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "written-after-the-selection-read",
+				id: "chosen-id",
+			})
+			await new Promise((resolve) => setTimeout(resolve, 0))
+			return {
+				selection,
+				queuedWrite,
+				release: () => settleParkedRead({ value: storedProfiles }),
+				fail: () => settleParkedRead({ error: new Error("Storage failed") }),
+				readCallsWhileParked: mockSecrets.get.mock.calls.length - readsBefore,
+				storeCallsWhileParked: mockSecrets.store.mock.calls.length - storesBefore,
+			}
+		}
+
+		it("returns the selection the stored profiles carry, after the write queued behind its lock", async () => {
+			const storedProfiles = JSON.stringify(profilesSelecting("chosen"))
+			mockSecrets.get.mockResolvedValue(storedProfiles)
+
+			await providerSettingsManager.initialize()
+			await providerSettingsManager.activateProfile({ name: "chosen" })
+			const persistedCalls = mockSecrets.store.mock.calls
+			const activated = JSON.parse(persistedCalls[persistedCalls.length - 1][1] as string)
+			expect(activated.currentApiConfigName).toBe("chosen")
+
+			const read = await startReadWithWriteQueuedBehindIt(storedProfiles)
+			// Lock: the queued write has not reached its own secrets read, let alone storage.
+			expect(read.readCallsWhileParked).toBe(1)
+			expect(read.storeCallsWhileParked).toBe(0)
+
+			read.release()
+			// Field read: the selection the stored profiles carry - not the record the queued write
+			// stored after it, and not nothing.
+			await expect(read.selection).resolves.toBe("chosen")
+			await expect(read.queuedWrite).resolves.toBe("chosen-id")
+
+			// Error wrap: the same read through the same lock, failed at the secrets boundary.
+			mockSecrets.get.mockRejectedValueOnce(new Error("Storage failed"))
+			await expect(providerSettingsManager.getCurrentProfileName()).rejects.toThrow(wrappedStorageFailure)
+		})
+
+		it("answers with its own default selection when nothing is stored", async () => {
+			// Nothing stored: the fresh-install default selection is what a consumer reads back. There is
+			// no stored shape in which this method answers with nothing - providerProfilesSchema requires
+			// the selection field, so a blob that omits it is the wrapped parse failure asserted below -
+			// so the unset case reports a default, not an undefined.
+			const read = await startReadWithWriteQueuedBehindIt(undefined)
+			expect(read.readCallsWhileParked).toBe(1)
+			expect(read.storeCallsWhileParked).toBe(0)
+
+			read.release()
+			await expect(read.selection).resolves.toBe("default")
+			await expect(read.queuedWrite).resolves.toBe("chosen-id")
+
+			const { currentApiConfigName: _omitted, ...blobWithoutSelection } = profilesSelecting("chosen")
+			mockSecrets.get.mockResolvedValue(JSON.stringify(blobWithoutSelection))
+			await expect(providerSettingsManager.getCurrentProfileName()).rejects.toThrow(
+				"Failed to read the active profile:",
+			)
+		})
+
+		it("rejects with its own wrapped message when the secrets read fails, and stays usable", async () => {
+			const storedProfiles = JSON.stringify(profilesSelecting("chosen"))
+			mockSecrets.get.mockResolvedValue(storedProfiles)
+
+			const read = await startReadWithWriteQueuedBehindIt(storedProfiles)
+			expect(read.readCallsWhileParked).toBe(1)
+			expect(read.storeCallsWhileParked).toBe(0)
+
+			read.fail()
+			await expect(read.selection).rejects.toThrow(wrappedStorageFailure)
+			await expect(read.queuedWrite).resolves.toBe("chosen-id")
+
+			// A rejected critical section does not strand the lock: the next read through it still
+			// answers with the stored selection.
+			await expect(providerSettingsManager.getCurrentProfileName()).resolves.toBe("chosen")
+		})
+	})
 	describe("syncCloudProfiles", () => {
 		it("should add new cloud profiles without secret keys", async () => {
 			const existingConfig: ProviderProfiles = {
