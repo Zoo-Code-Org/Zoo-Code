@@ -1087,17 +1087,17 @@ describe("KimiCodeOAuthManager", () => {
 		expect(fetchSpy).toHaveBeenCalledTimes(2)
 	})
 
-	it("cancels a token exchange whose response body stalls after the caller aborts", async () => {
+	it("keeps the rotated pair when the caller stops after the response headers arrive", async () => {
+		// The provider rotated the token when it answered, so the pair in this body is the only copy
+		// of it: the caller's stop must not abandon the read.
 		const controller = new AbortController()
-		const bodyReads: string[] = []
-		const stalledResponse = new Response("", { status: 200 })
-		vi.spyOn(stalledResponse, "json").mockImplementation(() => {
-			bodyReads.push("json")
-			return new Promise<Record<string, unknown>>(() => {})
+		let resolveBody: (value: unknown) => void = () => {}
+		const bodyPending = new Promise<Record<string, unknown>>((resolve) => {
+			resolveBody = resolve as (value: unknown) => void
 		})
+		const stalledResponse = new Response("", { status: 200 })
+		vi.spyOn(stalledResponse, "json").mockImplementation(() => bodyPending)
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(stalledResponse)
-		// The token refresher takes the credentials record by its declared shape, so the double is
-		// annotated rather than asserted: an unannotated literal widens `type` to string.
 		const credentials: KimiCodeCredentials = {
 			type: "kimi-code",
 			accessToken: "old",
@@ -1105,31 +1105,31 @@ describe("KimiCodeOAuthManager", () => {
 			expiresAt: 0,
 		}
 		const pending = refreshKimiCodeAccessToken(credentials, controller.signal)
-		await vi.waitFor(() => expect(bodyReads).toEqual(["json"]))
+		await vi.waitFor(() => expect(stalledResponse.json).toHaveBeenCalled())
 		controller.abort()
-		await expect(pending).rejects.toMatchObject({ name: "AbortError" })
-		// An already-cancelled caller must not even start the body read.
-		const aborted = new AbortController()
-		aborted.abort()
-		await expect(refreshKimiCodeAccessToken(credentials, aborted.signal)).rejects.toMatchObject({
-			name: "AbortError",
+		resolveBody({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 })
+
+		await expect(pending).resolves.toMatchObject({
+			accessToken: "rotated",
+			refreshToken: "rotated-refresh",
 		})
-		expect(bodyReads).toEqual(["json"])
 	})
 
-	it("cancels the underlying response when the caller aborts during the token body read", async () => {
-		// The wrapper rejection alone is not cancellation: the fetch signal that carries the POST must
-		// still be armed while the body is pending, or a replacement refresh can start on top of a
-		// response this caller has already given up on.
+	it("does not abort the answered response when the caller stops during the token body read", async () => {
+		// Only the POST before the server answers is cancelled: the response stream stays open, so a
+		// pair the provider already issued still reaches the store.
 		let fetchedSignal: AbortSignal | undefined
-		const bodyReads: string[] = []
-		const bodyPending = new Promise<unknown>(() => {})
+		let bodyReadStarted = false
+		let resolveBody: (value: unknown) => void = () => {}
+		const bodyPending = new Promise<unknown>((resolve) => {
+			resolveBody = resolve
+		})
 		vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
 			fetchedSignal = init?.signal as AbortSignal | undefined
 			return Promise.resolve(
 				Object.assign(new Response("", { status: 200 }), {
 					json: () => {
-						bodyReads.push("json")
+						bodyReadStarted = true
 						return bodyPending
 					},
 				}),
@@ -1143,25 +1143,28 @@ describe("KimiCodeOAuthManager", () => {
 			expiresAt: 0,
 		}
 		const pending = refreshKimiCodeAccessToken(credentials, controller.signal)
-		await vi.waitFor(() => expect(bodyReads).toEqual(["json"]))
-		expect(fetchedSignal?.aborted, "the POST signal stays live while the body is pending").toBe(false)
+		await vi.waitFor(() => expect(bodyReadStarted).toBe(true))
 		controller.abort()
-		await expect(pending).rejects.toMatchObject({ name: "AbortError" })
-		expect(fetchedSignal?.aborted, "the abort reached the underlying response").toBe(true)
+		expect(fetchedSignal?.aborted, "the abort no longer reaches the answered response").toBe(false)
+		resolveBody({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 })
+		await expect(pending).resolves.toMatchObject({ refreshToken: "rotated-refresh" })
 	})
 
-	it("cancels the underlying response when the caller aborts during a stalled OAuth error body", async () => {
-		// The failure path reads a body too. An error body that stalls must be cancelled the same way,
-		// or the rejected refresh still holds the response open after the caller is gone.
+	it("honors an answered error body's verdict after the caller stops", async () => {
+		// The failure path reads a body too. Once the headers are in, the verdict in that body is
+		// authoritative, so a caller's stop must not abandon it.
 		let fetchedSignal: AbortSignal | undefined
-		const bodyReads: string[] = []
-		const textPending = new Promise<string>(() => {})
+		let bodyReadStarted = false
+		let resolveBody: (value: string) => void = () => {}
+		const textPending = new Promise<string>((resolve) => {
+			resolveBody = resolve
+		})
 		vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
 			fetchedSignal = init?.signal as AbortSignal | undefined
 			return Promise.resolve(
 				Object.assign(new Response("", { status: 400, statusText: "Bad Request" }), {
 					text: () => {
-						bodyReads.push("text")
+						bodyReadStarted = true
 						return textPending
 					},
 				}),
@@ -1175,15 +1178,13 @@ describe("KimiCodeOAuthManager", () => {
 			expiresAt: 0,
 		}
 		const pending = refreshKimiCodeAccessToken(credentials, controller.signal)
-		await vi.waitFor(() => expect(bodyReads).toEqual(["text"]))
-		expect(fetchedSignal?.aborted, "the POST signal stays live while the error body is pending").toBe(false)
+		await vi.waitFor(() => expect(bodyReadStarted).toBe(true))
 		controller.abort()
-		await expect(pending).rejects.toMatchObject({
-			name: "AbortError",
-			message: "The Kimi Code OAuth request was aborted",
-		})
-		expect(fetchedSignal?.aborted, "the abort reached the underlying error-body response").toBe(true)
+		expect(fetchedSignal?.aborted, "the answered error body is not abandoned").toBe(false)
+		resolveBody(JSON.stringify({ error: "invalid_grant" }))
+		await expect(pending).rejects.toMatchObject({ code: "invalid_grant" })
 	})
+
 	it("never aborts a replacement refresh on behalf of a waiter enrolled in the previous one", async () => {
 		const { context, values } = createContext()
 		values.set(
@@ -1255,10 +1256,9 @@ describe("KimiCodeOAuthManager", () => {
 				status: 200,
 			}),
 		)
-		// Observe the stale refresh finishing: its chained promise settles once its save decision is
-		// made. Its POST died on the shared abort, so settling means the late response was processed and
-		// judged, not that some other write happened.
-		await expect(firstRefresh).rejects.toMatchObject({ name: "AbortError" })
+		// The replaced refresh settles without a token: its pair arrived after a replacement took the
+		// refresh state, so the save is refused and nothing is written.
+		await expect(firstRefresh).resolves.toBeNull()
 		// It no longer owns the refresh state, so it refuses the write before storing: the replacement is
 		// the only credential write in this test, and the late token never reaches storage.
 		expect(storedWrites).toHaveLength(1)
@@ -1326,10 +1326,9 @@ describe("KimiCodeOAuthManager", () => {
 		expect(manager.getState().status).toBe("authenticated")
 	})
 
-	it("keeps a replacement refresh's commit marker when the older refresh finishes last", async () => {
-		// The older refresh is still draining its invalid_grant delete when the replacement starts
-		// saving. Its finally may clear only its own marker: clearing the replacement's would make
-		// the replacement's next ownership check read "cancelled" and roll back the rotated pair.
+	it("stores the rotated pair when the only caller stops during the token body read", async () => {
+		// End to end: the caller that stopped never sees the token, but the pair the provider issued
+		// is still the only copy of a rotated refresh token, so it reaches the store.
 		const key = "kimi-code-oauth-credentials"
 		const { context, values } = createContext()
 		values.set(
@@ -1338,67 +1337,91 @@ describe("KimiCodeOAuthManager", () => {
 		)
 		const manager = new KimiCodeOAuthManager()
 		manager.initialize(context)
-		let releaseDelete: () => void = () => {}
-		const deleteGate = new Promise<void>((resolve) => {
-			releaseDelete = resolve
+		let bodyReadStarted = false
+		let resolveBody: (value: unknown) => void = () => {}
+		const bodyPending = new Promise<unknown>((resolve) => {
+			resolveBody = resolve
 		})
-		const deleted: string[] = []
-		vi.mocked(context.secrets.delete).mockImplementation(async (deletedKey) => {
-			await deleteGate
-			deleted.push(deletedKey)
-			values.delete(deletedKey)
-		})
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			Object.assign(new Response("", { status: 200 }), {
+				json: () => {
+					bodyReadStarted = true
+					return bodyPending
+				},
+			}),
+		)
+		const controller = new AbortController()
+		const waiter = manager.getAccessToken(false, controller.signal)
+		await vi.waitFor(() => expect(bodyReadStarted).toBe(true))
+		controller.abort()
+		await expect(waiter).rejects.toMatchObject({ name: "AbortError" })
+		resolveBody({ access_token: "rotated", refresh_token: "rotated-refresh", expires_in: 3600 })
+
+		await vi.waitFor(() => expect(manager.getState().status).toBe("authenticated"))
+		expect(values.get(key)).toContain("rotated-refresh")
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+	})
+
+	it("keeps a replacement refresh's commit marker when the replaced refresh answers last", async () => {
+		// A refresh whose waiters all left is replaced. Its answer can still arrive after the
+		// replacement started storing; that late answer must not touch the replacement's marker, or
+		// the replacement's next ownership check would read "cancelled" and roll back its write.
+		const key = "kimi-code-oauth-credentials"
+		const { context, values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
 		let releaseStore: () => void = () => {}
 		const storeGate = new Promise<void>((resolve) => {
 			releaseStore = resolve
 		})
+		const stored: string[] = []
 		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
-			await storeGate
+			stored.push(value)
+			// The write lands, then the manager's post-store ownership check parks here.
 			values.set(storedKey, value)
+			await storeGate
 		})
-		let resolveFirstPost!: (response: Response) => void
+		let resolveFirst!: (response: Response) => void
 		let posts = 0
 		vi.spyOn(globalThis, "fetch").mockImplementation(() => {
 			posts++
 			if (posts === 1) {
 				return new Promise<Response>((resolve) => {
-					resolveFirstPost = resolve
+					resolveFirst = resolve
 				})
 			}
-			return Promise.resolve(
-				new Response(
-					JSON.stringify({ access_token: "replacement", refresh_token: "rotated-refresh", expires_in: 3600 }),
-					{ status: 200 },
-				),
-			)
+			return Promise.resolve(rotatedTokenResponse())
 		})
 
 		const leaving = new AbortController()
 		const leavingWaiter = manager.getAccessToken(false, leaving.signal)
 		await vi.waitFor(() => expect(posts).toBe(1))
-		resolveFirstPost(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }))
-		await vi.waitFor(() => expect(context.secrets.delete).toHaveBeenCalledOnce())
-		// Its only waiter detaches while that delete is still parked.
+		const replacedRefresh = manager["refreshPromise"]
+		// Its only waiter detaches before the server answered, so that POST is cancelled and replaced.
 		leaving.abort()
 		await expect(leavingWaiter).rejects.toMatchObject({ name: "AbortError" })
-
-		// The replacement starts, resolves, and parks inside its own store with its marker set.
 		const staying = new AbortController()
 		const stayingWaiter = manager.getAccessToken(false, staying.signal)
-		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
+		await vi.waitFor(() => expect(stored).toHaveLength(1))
 		expect(manager["refreshCommitting"]).toBe(manager["refreshController"])
 
-		// The older refresh finishes last, then the replacement's only waiter cancels mid-store.
-		releaseDelete()
-		await vi.waitFor(() => expect(deleted).toHaveLength(1))
+		// The replaced refresh answers last: it is not current, so it neither marks nor stores.
+		resolveFirst(rotatedTokenResponse())
+		await expect(replacedRefresh).resolves.toBeNull()
+		expect(manager["refreshCommitting"]).toBe(manager["refreshController"])
+
+		// The replacement's own waiter now cancels mid-store: its write must survive.
 		staying.abort()
 		await expect(stayingWaiter).rejects.toMatchObject({ name: "AbortError" })
 		releaseStore()
-		await vi.waitFor(() => expect(values.get(key)).toContain("rotated-refresh"))
-
-		// One delete (the older refresh's invalid_grant), and no rollback of the newer write.
-		expect(deleted).toHaveLength(1)
-		expect(manager.getState().status).toBe("authenticated")
+		await vi.waitFor(() => expect(manager.getState().status).toBe("authenticated"))
+		expect(values.get(key)).toContain("rotated-refresh")
+		expect(stored).toHaveLength(1)
+		expect(context.secrets.delete).not.toHaveBeenCalled()
 	})
 
 	it("does not delete a newer value written before a stale save reaches its rollback read", async () => {
