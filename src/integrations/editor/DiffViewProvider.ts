@@ -1934,30 +1934,52 @@ export class DiffViewProvider {
 			const following = changes[i + 1]
 			const after = following && !following.added && !following.removed ? following.value.slice(0, 40) : ""
 			const before = lastUnchanged.slice(-40)
-			const attempts: { needle: string; lead: number; width: number; bare?: boolean }[] = [
-				{ needle: before + added + after, lead: before.length, width: added.length },
+			// Which anchors a needle really carries decides which check protects its accept: a needle built
+			// from both neighbours has to be the only such copy, a needle built from one neighbour has to
+			// agree with the far side about the place, a needle with no neighbour at all is accepted where it
+			// first lands as before, and the previewed text on its own stays guarded by the veto below.
+			type AttemptSide = "framed" | "right" | "left" | "none" | "bare"
+			const attempts: { needle: string; lead: number; width: number; side: AttemptSide }[] = [
+				{
+					needle: before + added + after,
+					lead: before.length,
+					width: added.length,
+					side:
+						before !== "" && after !== ""
+							? "framed"
+							: after !== ""
+								? "right"
+								: before !== ""
+									? "left"
+									: "none",
+				},
 			]
 			if (added !== "") {
 				attempts.push(
-					{ needle: added + after, lead: 0, width: added.length },
-					{ needle: before + added, lead: before.length, width: added.length },
+					{ needle: added + after, lead: 0, width: added.length, side: "right" },
+					{ needle: before + added, lead: before.length, width: added.length, side: "left" },
 					// The previewed text on its own is a needle the buffer answers anywhere. The very
 					// line the preview wrote can sit untouched where the preview never reached - the
 					// unchanged tail of the file is the usual copy - and swapping that copy for the
 					// original text discards a line no preview ever touched. A bare match counts only
 					// where the neighbours still say the preview landed, and only while nothing says
 					// the choice is not in the buffer to make.
-					{ needle: added, lead: 0, width: added.length, bare: true },
+					{ needle: added, lead: 0, width: added.length, side: "bare" },
 				)
 			}
 			if (added === "" && before !== "" && after !== "") {
-				attempts.push({ needle: before + after, lead: before.length, width: added.length })
+				attempts.push({ needle: before + after, lead: before.length, width: added.length, side: "framed" })
 			}
 			let placed = false
 			let bareOnly: { start: number; end: number } | undefined
 			let ambiguousBare = false
+			// Two more ways the buffer declines to name the place: the fully framed copy sits in it twice,
+			// and the two sides of the region each name a different copy. Both end the way an ambiguous
+			// bare copy ends - no edit at all, plus a report that says which state it ended in.
+			let framedTwice = false
+			let sidesDiffer = false
 			for (const attempt of attempts) {
-				if (placed || ambiguousBare) {
+				if (placed || ambiguousBare || framedTwice || sidesDiffer) {
 					break
 				}
 				let from = prevEnd
@@ -1977,14 +1999,33 @@ export class DiffViewProvider {
 					// appends a line the separator the buffer shows after that run is the user's. The
 					// region then ends just before that separator - still a line edge - and putting the
 					// original text back leaves the newline the user typed exactly where the user typed it.
-					const aligned =
-						(start === 0 || current.charAt(start - 1) === "\n") &&
-						(end === current.length || current.charAt(end - 1) === "\n" || current.charAt(end) === "\n")
-					if (!aligned) {
+					if (!this.previewRegionOnLineEdges(current, start, end)) {
 						from = found + 1
 						continue
 					}
-					if (!attempt.bare) {
+					if (attempt.side !== "bare") {
+						// A framed match is only the answer when it is the only framed copy: the buffer
+						// can hold the whole neighbourhood twice, and then which copy the preview wrote is
+						// not a fact the buffer holds.
+						if (
+							attempt.side === "framed" &&
+							this.framedCopyAgain(current, attempt.needle, attempt.lead, attempt.width, found + 1)
+						) {
+							framedTwice = true
+							break
+						}
+						// A one-sided match is only the answer while the neighbour on the far side does not
+						// name a different copy of the previewed text. The right-side search runs first, so
+						// without this the earlier copy wins over a place the left neighbour names. A framed
+						// match needs no such agreement - both neighbours are already inside its needle.
+						const otherSide =
+							attempt.side === "right" || attempt.side === "left"
+								? this.otherSidePlace(current, attempt.side, before, added, after, prevEnd)
+								: undefined
+						if (otherSide !== undefined && otherSide !== start) {
+							sidesDiffer = true
+							break
+						}
 						regions.push({ start, end, text: removed })
 						prevEnd = end
 						placed = true
@@ -2009,8 +2050,8 @@ export class DiffViewProvider {
 				let at: { start: number; end: number } | undefined
 				// A skip is only honest if it says why: no neighbour line survived at all, or
 				// surviving neighbours disagree about the place.
-				let reason: "ambiguous" | "absent" = "ambiguous"
-				if (ambiguousBare) {
+				let reason: "ambiguous" | "absent" | "conflicting" = sidesDiffer ? "conflicting" : "ambiguous"
+				if (ambiguousBare || framedTwice || sidesDiffer) {
 					// Two framed copies of the previewed text and no fact in the buffer picks
 					// between them: this region gets no edit at all.
 					at = undefined
@@ -2055,6 +2096,73 @@ export class DiffViewProvider {
 	}
 
 	/**
+	 * True when a candidate region starts just after a newline and ends on one too - the test
+	 * every accepted match has to pass, shared so the searches added below ask the same
+	 * question the scan itself asks.
+	 */
+	private previewRegionOnLineEdges(current: string, start: number, end: number): boolean {
+		return (
+			(start === 0 || current.charAt(start - 1) === "\n") &&
+			(end === current.length || current.charAt(end - 1) === "\n" || current.charAt(end) === "\n")
+		)
+	}
+
+	/**
+	 * True when the fully framed text sits on line edges again after the copy that was about
+	 * to be accepted. Two framed copies and nothing in the buffer picks between them, so the
+	 * region gets no edit at all.
+	 */
+	private framedCopyAgain(current: string, needle: string, lead: number, width: number, from: number): boolean {
+		let searchFrom = from
+		for (;;) {
+			const found = current.indexOf(needle, searchFrom)
+			// Past the end, indexOf clamps the search index back to the end: a match at a
+			// lower position than the search started from is that clamp, not a second copy.
+			if (found === -1 || found < searchFrom) {
+				return false
+			}
+			const start = found + lead
+			if (this.previewRegionOnLineEdges(current, start, start + width)) {
+				return true
+			}
+			searchFrom = found + 1
+		}
+	}
+
+	/**
+	 * The place the surviving neighbour on the other side of the region frames, when it frames
+	 * one at all. A one-sided match earns an edit only while this answer either does not exist
+	 * or names the very same region.
+	 */
+	private otherSidePlace(
+		current: string,
+		side: "right" | "left",
+		before: string,
+		added: string,
+		after: string,
+		from: number,
+	): number | undefined {
+		const otherAnchor = side === "right" ? before : after
+		if (otherAnchor === "") {
+			return undefined
+		}
+		const needle = side === "right" ? before + added : added + after
+		const lead = side === "right" ? before.length : 0
+		let searchFrom = from
+		for (;;) {
+			const found = current.indexOf(needle, searchFrom)
+			if (found === -1 || found < searchFrom) {
+				return undefined
+			}
+			const start = found + lead
+			if (this.previewRegionOnLineEdges(current, start, start + added.length)) {
+				return start
+			}
+			searchFrom = found + 1
+		}
+	}
+
+	/**
 	 * The one place the surviving neighbours name for a region the buffer no longer
 	 * carries: just after the neighbour line that came before it, or, when that line is
 	 * gone, just before the neighbour line that came after it. A neighbour the buffer
@@ -2085,10 +2193,15 @@ export class DiffViewProvider {
 	 * The answer that replaces a guessed rollback: the buffer keeps the bytes it was saved
 	 * with, and the log names the region the rollback refused to place.
 	 */
-	private reportRollbackConflict(removed: string, reason: "ambiguous" | "absent"): void {
+	private reportRollbackConflict(removed: string, reason: "ambiguous" | "absent" | "conflicting"): void {
 		const detail =
 			removed === "" ? "a previewed addition" : "the original text " + JSON.stringify(removed.slice(0, 40))
-		const why = reason === "ambiguous" ? "surviving lines frame it twice" : "no surviving line frames it"
+		const why =
+			reason === "ambiguous"
+				? "surviving lines frame it twice"
+				: reason === "absent"
+					? "no surviving line frames it"
+					: "its two sides name different lines"
 		console.warn(
 			`previewUndoRegions: rollback conflict (${reason}) - ${detail} (${why}) could not be` +
 				` placed; the buffer was left exactly as saved.`,
