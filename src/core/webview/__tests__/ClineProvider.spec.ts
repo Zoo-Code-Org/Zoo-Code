@@ -9415,6 +9415,72 @@ describe("ClineProvider", () => {
 			await sibling.dispose()
 		})
 
+		it("keeps each activation group's rollback to the evictions its own writes made", async () => {
+			// Review cid 4753366490: the rollback read the eviction record off this instance,
+			// where every landed write - activation or not - pushes one shared list, and any
+			// new activation snapshot restarts it. Tracking has to belong to the activation
+			// whose rollback consumes it. One provider here runs two activation groups
+			// without a rollback in between: the first group's save evicts the oldest entry,
+			// a second activation starts (which displaces the first group's record from the
+			// shared list), and its own save evicts the next oldest. Rolling back the second
+			// group must restore only its own eviction, and rolling back the first must still
+			// restore what its own write dropped. A rollback that reads the shared list at
+			// restore time gets the wrong group's content: it resurrects what it should not,
+			// or fails to resurrect its own.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("g1-stable")
+			// The durable map sits exactly at the cap: each group's pin write is growth
+			// that has to evict the oldest entry then standing.
+			const seeded: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {
+				"g1-evict-view": { mode: "code", currentApiConfigName: "g-old-profile", updatedAt: 0 },
+			}
+			for (let i = 1; i <= 49; i++) {
+				seeded["g-fill-" + i] = { mode: "code", updatedAt: i }
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			// Tombstone membership is process-level, so the two ids the rollbacks must
+			// restore are normalized here first: nothing in this row clears them, but a
+			// leftover claim from another module run could gate the restore on its own.
+			ClineProvider["clearedViewStateIds"].delete("g1-evict-view")
+			ClineProvider["clearedViewStateIds"].delete("g-fill-1")
+			const firstGroup = provider["_snapshotProfileActivationState"]()
+			await provider["savePersistedViewState"]({ currentApiConfigName: "g1-new-profile", updatedAt: 9101 })
+			// The second activation starts on the same instance while the first group has
+			// been saved but not rolled back.
+			await provider["setViewStateId"]("g2-stable")
+			const secondGroup = provider["_snapshotProfileActivationState"]()
+			await provider["savePersistedViewState"]({ currentApiConfigName: "g2-new-profile", updatedAt: 9202 })
+			await provider["_restoreProfileActivationState"](secondGroup)
+			const afterSecond = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			// The second group's rollback restores its own eviction: the fill its pin write
+			// dropped is back with the value the eviction removed. And it stops there - the
+			// entry the first group evicted was not this group's write, so this rollback
+			// may not resurrect it on the way.
+			expect(afterSecond["g-fill-1"]).toEqual(seeded["g-fill-1"])
+			expect(afterSecond["g1-evict-view"]).toBeUndefined()
+			await provider["_restoreProfileActivationState"](firstGroup)
+			const afterFirst = mockContext.globalState.get("viewStates") as Record<string, unknown>
+			// The first group's record has to have survived the second activation starting:
+			// rolling this group back still restores what its own write evicted, with the
+			// value that eviction dropped. On the shared list the first group's entry was
+			// already displaced by the time its rollback ran - that is what this row drives
+			// red against a rollback that reads the list instead of its group's record.
+			expect(afterFirst["g1-evict-view"]).toEqual(seeded["g1-evict-view"])
+			// The rest of the accounting: the fill the second rollback restored stays
+			// restored, and the first group's pin stands - neither rollback un-pins it
+			// (a rollback's overlay restore lands on the view id this instance carries, by
+			// then the second group's).
+			expect(afterFirst["g-fill-1"]).toEqual(seeded["g-fill-1"])
+			expect((afterFirst["g1-stable"] as Record<string, unknown> | undefined)?.currentApiConfigName).toBe("g1-new-profile")
+			await provider.dispose()
+		})
+
 		it("re-points live views pinned to a renamed profile onto the new name", async () => {
 			const provider = new ClineProvider(
 				mockContext,

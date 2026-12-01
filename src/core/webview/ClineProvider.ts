@@ -281,12 +281,27 @@ function releaseProfileCreate(name: string): boolean {
 	return false
 }
 
+/**
+ * The evictions belonging to one activation group: the ids and dropped values that
+ * this instance's writes land while the group is in flight. The record is created
+ * when the group's snapshot starts and travels with that snapshot, so a rollback
+ * always consumes its own group's content even when a later activation has already
+ * started on the same instance and restarted the shared tracking list.
+ */
+type ActivationEvictionRecord = {
+	viewIds: string[]
+	entries: Map<string, PersistedViewState>
+}
+
 type ProfileActivationSnapshot = {
 	listApiConfigMeta: ProviderSettingsEntry[] | undefined
 	currentApiConfigName: string | undefined
 	viewCurrentApiConfigName: string | undefined
 	providerSettings: RooCodeSettings
 	viewApiConfiguration: ProviderSettings | undefined
+	// The evictions this group's writes land; its rollback consumes this record,
+	// not the instance's shared list.
+	viewStateEvictions: ActivationEvictionRecord
 }
 
 type ProviderManagerSnapshot = {
@@ -621,23 +636,38 @@ export class ClineProvider
 	private viewLocalState: Partial<ExtensionState> = {}
 
 	/**
-	 * View ids evicted from the durable viewStates map by this instance's writes
-	 * since the last activation snapshot, recorded only once the write that dropped
-	 * them has landed: the rollback restores exactly these entries, so a sibling's
-	 * intentional pin clear is never resurrected, and neither is an eviction whose
-	 * store rejected.
+	 * View ids evicted from the durable viewStates map by this instance's landed
+	 * writes since the last activation snapshot on this instance,
+	 * _recordActivationEvictions appends only after the write that dropped them
+	 * landed, so a rollback restores exactly these entries: a sibling's intentional
+	 * pin clear is never resurrected, and neither is an eviction whose store
+	 * rejected. While the current activation group's window is open this list holds
+	 * the same content as that group's snapshot record; once a newer snapshot has
+	 * started, the rollback consumes the record - see activationEvictionRecord - and
+	 * this list just tracks the instance's recent writes.
 	 */
 	private prunedViewIdsDuringActivation: string[] = []
 
 	/**
 	 * The value each tracked eviction dropped, keyed by view id: the entry as the
 	 * retention prune saw it in the map it handed to the store, recorded with the same
-	 * landed write that records the id above. A sibling view writes to the same durable
-	 * map while an activation group is in flight, so the entry the activation evicted can
-	 * hold a value newer than the one the activation snapshot captured. The rollback
+	 * landed write that records the id above and in the current activation group's
+	 * snapshot record. A sibling view writes to the same durable map while an
+	 * activation group is in flight, so the entry the activation evicted can hold a
+	 * value newer than the one the activation snapshot captured. The rollback
 	 * restores this value, because that is the value eviction actually removed.
 	 */
 	private prunedViewEntriesDuringActivation = new Map<string, PersistedViewState>()
+
+	/**
+	 * The eviction record the instance's writes currently fill:
+	 * _snapshotProfileActivationState points it at a fresh record that travels with
+	 * the snapshot it returns, and _recordActivationEvictions fills it alongside the
+	 * shared lists above. A rollback consumes its own snapshot's record; a later
+	 * activation replaces the pointer but can never reach the earlier record. The
+	 * pointer is released when that snapshot's window closes.
+	 */
+	private activationEvictionRecord: ActivationEvictionRecord | null = null
 
 	/**
 	 * This view's pinned profile name from the view-local buffer. Exposed for
@@ -1186,6 +1216,16 @@ export class ClineProvider
 		this.prunedViewIdsDuringActivation.push(...evicted)
 		for (const viewId of evicted) {
 			this.prunedViewEntriesDuringActivation.set(viewId, statesBeforePrune[viewId])
+		}
+		const operation = this.activationEvictionRecord
+		if (operation) {
+			// Side by side with the shared lists: the record the current activation's
+			// snapshot carries is what its rollback consumes, and the shared list may
+			// have been restarted by a newer activation long before that rollback runs.
+			operation.viewIds.push(...evicted)
+			for (const viewId of evicted) {
+				operation.entries.set(viewId, statesBeforePrune[viewId])
+			}
 		}
 	}
 
@@ -3242,7 +3282,13 @@ export class ClineProvider
 	 */
 	private _snapshotProfileActivationState(): ProfileActivationSnapshot {
 		// The rollback may only restore entries this activation's own writes evict, and only
-		// with the values those writes dropped: both records start empty here.
+		// with the values those writes dropped. The record is created here and travels with
+		// the snapshot below: a newer activation replaces the instance's pointer but can
+		// never reach this record, so each rollback consumes exactly its own group's
+		// evictions. The shared fields carry the window's content for callers that inspect
+		// this instance's landed writes.
+		const viewStateEvictions: ActivationEvictionRecord = { viewIds: [], entries: new Map() }
+		this.activationEvictionRecord = viewStateEvictions
 		this.prunedViewIdsDuringActivation = []
 		this.prunedViewEntriesDuringActivation.clear()
 		// Capture only the provider-settings keys. getValues() returns the whole
@@ -3261,6 +3307,7 @@ export class ClineProvider
 			viewCurrentApiConfigName: this.viewLocalState?.currentApiConfigName,
 			providerSettings,
 			viewApiConfiguration: this.viewLocalState?.apiConfiguration,
+			viewStateEvictions,
 			// The durable viewStates map is not captured here: the entries the activation's
 			// writes evict are restored from the eviction record, which holds what each one
 			// held when the prune dropped it - possibly a value a sibling wrote after this
@@ -3314,21 +3361,27 @@ export class ClineProvider
 		}
 		try {
 			// Restore the siblings the activation's pruning evicted, last, so it
-			// lands after the overlay restore's own pin write, with their original
-			// entry metadata - the metadata they had when the eviction dropped them,
-			// not the metadata the activation started with: a sibling can rewrite an
-			// entry between the snapshot and the eviction, and the value it committed
-			// is the value this restore has to put back. Only tracked evictions are
-			// restored: an entry a sibling deleted on purpose after the snapshot is
-			// newer than the snapshot too, and resurrecting it would undo the
-			// sibling's clear on reload. The mutation queue is per-instance, so
-			// sibling views keep writing to the durable map while an activation group
-			// is in flight; merge, never replace, to leave those newer writes alone.
+			// lands after the overlay restore's own pin write. The loop consumes the
+			// record the snapshot carries: the shared list on this instance restarts
+			// with every newer activation snapshot, and a rollback that ran after a
+			// newer activation had started would otherwise consume the newer group's
+			// content - resurrecting what it should leave alone, or missing its own.
+			// Entries come back with their original entry metadata - the metadata
+			// they had when the eviction dropped them, not the metadata the activation
+			// started with: a sibling can rewrite an entry between the snapshot and
+			// the eviction, and the value it committed is the value this restore has
+			// to put back. Only tracked evictions are restored: an entry a sibling
+			// deleted on purpose after the snapshot is newer than the snapshot too,
+			// and resurrecting it would undo the sibling's clear on reload. The
+			// mutation queue is per-instance, so sibling views keep writing to the
+			// durable map while an activation group is in flight; merge, never
+			// replace, to leave those newer writes alone.
+			const viewStateEvictions = snapshot.viewStateEvictions
 			const restore = ClineProvider.persistedViewStateWriteQueue.then(async () => {
 				const current = this.getPersistedViewStates({ fresh: true })
 				const merged = { ...current }
-				for (const viewId of this.prunedViewIdsDuringActivation) {
-					const entry = this.prunedViewEntriesDuringActivation.get(viewId)
+				for (const viewId of viewStateEvictions.viewIds) {
+					const entry = viewStateEvictions.entries.get(viewId)
 					if (entry && !Object.hasOwn(merged, viewId) && !ClineProvider.clearedViewStateIds.has(viewId)) {
 						merged[viewId] = entry
 					}
@@ -3341,6 +3394,12 @@ export class ClineProvider
 			this.log(
 				`[ClineProvider] profile-activation rollback failed for the durable viewStates map: ${error instanceof Error ? error.message : String(error)}`,
 			)
+		}
+		if (this.activationEvictionRecord === snapshot.viewStateEvictions) {
+			// This snapshot's window has closed: later writes belong to no activation
+			// until a new snapshot starts, and must not keep filling a record that
+			// no rollback will ever consume.
+			this.activationEvictionRecord = null
 		}
 	}
 
