@@ -4,13 +4,13 @@
 \* resolved against the profile list by ClineProvider.createTaskWithHistoryItemUnlocked.
 \* Sink: the decision record (reactivateProfileName, refreshedApiConfigName) consumed by
 \* the same method: reactivate calls activateProviderProfile, refresh rewrites the pin
-\* through updateTaskHistory (persisted to the task file) and hands the record to the
-\* Task constructor.
+\* through the repinTaskProfilePin reducer (persisted to the task file) and hands the
+\* record to the Task constructor.
 \* Failure: restore re-activates a stale pinned profile, so the resumed task and the
 \* task header keep the old provider's context window (issue #970).
 \* Invariants (first version written before the fix):
 \*   FollowActive. With an existing pin and a resolvable active profile different from
-\*   it, the decision must not reactivate the pinned profile.
+\*   it, a user restore must not reactivate the pinned profile.
 \*   PinNamesEffect. A refresh names exactly the active profile, and a reactivation
 \*   never also refreshes.
 \*   LegacyFallback. With no resolvable active profile, an existing pin is reactivated.
@@ -20,20 +20,39 @@
 \*   the cached one (input rule in Valid); mutating the cached record in place makes
 \*   the store's delta compare drop apiConfigName, so the stale pin survives on disk
 \*   (CR thread on ClineProvider.ts:1651).
-\*   WriteFailureRestores. The restore reaches Task construction even when the refresh
-\*   pin write rejects (CR thread on ClineProvider.ts:1652).
+\*   WriteFailureRestores. The restore reaches Task construction with the reachability
+\*   it would have had if the write had succeeded: Proceed must not read the write
+\*   outcome, because a failed refresh write is caught (CR thread on
+\*   ClineProvider.ts:1652).
+\* Added in the PR 2649 human review round (edelauna, 2026-11-30):
+\*   ChildPinStable. A delegated child's restore never refreshes and reactivates only
+\*   the child's own task-local pin (thread on restore-provider-profile.ts:66;
+\*   delegation never changes the global profile, so the global active profile is not
+\*   the user's choice for the child).
+\*   RefreshNamesEffectiveActive. A refresh names the profile active at write time.
+\*   The input rule switchActive = active in Valid models the provider-profile
+\*   mutation queue: a user switch cannot interleave between the decision's snapshot
+\*   and the write (thread on ClineProvider.ts:1620; RestoreProfileDecision.NoQueue.cfg
+\*   sabotages the rule away).
+\*   NoWritePreservesPin. When no write lands, the persisted record keeps its own
+\*   current pin (input.savedPin), not the pin on the caller's possibly stale history
+\*   copy (input.pin) - the old-history-copy ownership (threads on ClineProvider.ts
+\*   :1657/1659; a full-copy write would revert newer fields). StalePin.cfg now
+\*   sabotages a full-copy write.
+\*   Proceed is inp.withinTimeout, no longer a constant: the queue timeout is the one
+\*   modeled stopper, so restored varies across reachable states and
+\*   WriteFailureRestores has content (thread on RestoreProfileDecision.tla:103).
 \* Run each config on RestoreProfileDecisionMC.tla. The MC module holds the sabotage.
 \* Expected: Spec.cfg passes every invariant; Sabotage.cfg fails FollowActive;
 \* CacheAlias.cfg fails RefreshPersists; WriteAbort.cfg fails WriteFailureRestores;
-\* StalePin.cfg fails NoWritePreservesPin.
-\* Result: Spec.cfg checks and holds all seven invariants in 48 distinct states.
-\* CacheAlias.cfg violates RefreshPersists (21 states), Sabotage.cfg violates
-\* FollowActive (27 states), WriteAbort.cfg violates WriteFailureRestores (15
-\* states), StalePin.cfg violates NoWritePreservesPin (13 states); no other
-\* invariant breaks in any run.
+\* StalePin.cfg fails NoWritePreservesPin; ChildRestore.cfg fails ChildPinStable;
+\* NoQueue.cfg fails RefreshNamesEffectiveActive.
+\* Result: Spec.cfg checks and holds all nine invariants; each sabotage cfg violates
+\* the invariant it names (state counts in the check log, see the commit message).
 \* Not modeled: the profile list (pinnedProfileExists is an oracle the caller computes),
-\* the activateProviderProfile side effects, mode restoration, and the CLI runtime
-\* skip flag (checked before the decision runs).
+\* the activateProviderProfile settings side effects, mode restoration, and the CLI
+\* runtime skip flag (checked before the decision runs). The settings capture after the
+\* activation is modeled only through the serialization rule in Valid.
 \* Cost: TLC finishes in under 1 second per config.
 \* Review (PR 2649, round on d58eaba2c): 1 covered (LegacyFallback - the missing-profile
 \* proof case of the Regression Evidence check), 2 added (RefreshPersists + the
@@ -59,6 +78,15 @@
 \* fallback it pins: the no-write path now persists the selected input's pin,
 \* factored as PersistedPin so StalePin.cfg sabotages the stale form; CR thread
 \* RestoreProfileDecision.tla:109), 0 covered, 0 gap.
+\* Review (PR 2649, human round 1, edelauna 2026-11-30): 3 added (ChildPinStable +
+\* the origin input, thread restore-provider-profile.ts:66; RefreshNamesEffectiveActive
+\* + the switchActive input and the queue rule in Valid, thread ClineProvider.ts:1620;
+\* the savedPin input making NoWritePreservesPin pin the persisted record's own pin
+\* instead of the caller's copy, threads ClineProvider.ts:1657/1659), 1 changed
+\* (Proceed is inp.withinTimeout instead of TRUE so WriteFailureRestores is a real
+\* constraint; WriteAbort.cfg still fails it, thread RestoreProfileDecision.tla:103),
+\* 1 covered (FollowActive and LegacyFallback were already the stale-pin and
+\* missing-profile behavior the round's other threads restate).
 
 CONSTANT NoActive   \* sentinel: no resolvable active profile at restore time
 
@@ -71,11 +99,17 @@ Keep == "keep"          \* decision marker: preserve the stored pin
 
 Input ==
     [pin: {"p1", "p2", "absent"}, active: {"p1", "p2", NoActive},
-     pinExists: BOOLEAN, pinWriteOk: BOOLEAN, distinctRecord: BOOLEAN]
+     pinExists: BOOLEAN, pinWriteOk: BOOLEAN, distinctRecord: BOOLEAN,
+     origin: {"user", "child"}, savedPin: {"p1", "p2", "absent"},
+     switchActive: {"p1", "p2", NoActive}, withinTimeout: BOOLEAN]
 
-\* Mirrors resolveRestoreProfileActivation rule for rule.
+\* Mirrors resolveRestoreProfileActivation rule for rule, origin included: a
+\* delegated child's own task-local pin is authoritative and never refreshed.
 Decide(inp) ==
     IF inp.pin = "absent" THEN [r |-> NoProfile, f |-> Keep]
+    ELSE IF inp.origin = "child" THEN
+        IF inp.pinExists THEN [r |-> inp.pin, f |-> Keep]
+        ELSE [r |-> NoProfile, f |-> Keep]
     ELSE IF ~inp.pinExists THEN
         IF inp.active # NoActive THEN [r |-> NoProfile, f |-> inp.active]
         ELSE [r |-> NoProfile, f |-> Keep]
@@ -87,27 +121,34 @@ Decide(inp) ==
 Refreshes(inp) == Decide(inp).f # Keep
 
 \* The sink: the pin persisted after one restore. A refresh whose write succeeds on
-\* a record distinct from the store-cached one rewrites the pin; every other path
-\* writes nothing, so the pin the history item carried in stays persisted.
+\* a record distinct from the store-cached one patches the pin on the store's current
+\* record; every other path writes nothing, so the persisted record keeps its own
+\* current pin - never the pin on the caller's possibly stale history copy.
 PersistedPin(dec, inp, prev) ==
-    IF dec.f # Keep /\ inp.pinWriteOk /\ inp.distinctRecord THEN dec.f ELSE inp.pin
+    IF dec.f # Keep /\ inp.pinWriteOk /\ inp.distinctRecord THEN dec.f ELSE inp.savedPin
 
-\* Caller rules: no existing flag for an absent pin, and a refresh write is built
-\* from a record distinct from the store-cached one (a copy), never the cached
-\* record itself.
+\* Caller rules: no existing flag for an absent pin; a refresh write is built from a
+\* record distinct from the store-cached one (a copy), never the cached record; and
+\* the mutation queue serializes the restore, so no user switch can interleave
+\* between the decision's profile snapshot and the write.
 Valid(inp) ==
     /\ ((inp.pin = "absent") => (~inp.pinExists))
     /\ (Refreshes(inp) => inp.distinctRecord)
+    /\ inp.switchActive = inp.active
 
-\* The restore reaches Task construction even after a failed refresh write.
-Proceed(dec, inp) == TRUE
+\* The queue timeout is the one modeled stopper: with runToCompletion a failed
+\* refresh write is caught and the restore still reaches Task construction, while a
+\* timeout rejects the caller before it. Not a constant, so restored varies.
+Proceed(dec, inp) == inp.withinTimeout
 
 Init ==
     /\ input = [pin |-> "absent", active |-> NoActive, pinExists |-> FALSE,
-                pinWriteOk |-> TRUE, distinctRecord |-> TRUE]
+                pinWriteOk |-> TRUE, distinctRecord |-> TRUE,
+                origin |-> "user", savedPin |-> "absent",
+                switchActive |-> NoActive, withinTimeout |-> TRUE]
     /\ decision = Decide(input)
-    /\ storedPin = input.pin
-    /\ restored = TRUE
+    /\ storedPin = input.savedPin
+    /\ restored = Proceed(Decide(input), input)
 
 Next ==
     \E inp \in Input :
@@ -128,24 +169,41 @@ TypeOK ==
     /\ restored \in BOOLEAN
 
 FollowActive ==
-    (input.pin # "absent" /\ input.pinExists /\ input.active # NoActive /\ input.active # input.pin)
-        => decision.r = NoProfile
+    (input.pin # "absent" /\ input.origin = "user" /\ input.pinExists
+        /\ input.active # NoActive /\ input.active # input.pin) => decision.r = NoProfile
 
 PinNamesEffect ==
     /\ (decision.f # Keep) => decision.f = input.active
     /\ (decision.r # NoProfile) => decision.f = Keep
 
 LegacyFallback ==
-    (input.pin # "absent" /\ input.pinExists /\ input.active = NoActive) => decision.r = input.pin
+    (input.pin # "absent" /\ input.origin = "user" /\ input.pinExists
+        /\ input.active = NoActive) => decision.r = input.pin
 
 RefreshPersists ==
     (decision.f # Keep /\ input.pinWriteOk) => storedPin = decision.f
 
 \* No write landed (no refresh, a failed refresh write, or an aliased record the
-\* store's delta compare drops): the persisted pin is the one the input carried in.
+\* store's delta compare drops): the persisted record keeps its own current pin, so
+\* the caller's stale history copy cannot overwrite a newer one.
 NoWritePreservesPin ==
-    (~(decision.f # Keep /\ input.pinWriteOk /\ input.distinctRecord)) => storedPin = input.pin
+    (~(decision.f # Keep /\ input.pinWriteOk /\ input.distinctRecord)) => storedPin = input.savedPin
 
-WriteFailureRestores == restored
+\* A delegated child is never refreshed to the global profile and reactivates only
+\* its own task-local pin.
+ChildPinStable ==
+    (input.origin = "child") =>
+        /\ decision.f = Keep
+        /\ (decision.r # NoProfile) => decision.r = input.pin
+
+\* The queue serialized the restore, so a refresh names the profile active at write
+\* time - the same profile the decision snapshotted.
+RefreshNamesEffectiveActive ==
+    (decision.f # Keep) => decision.f = input.switchActive
+
+\* The restore reaches Task construction with the reachability it would have had if
+\* the refresh write had succeeded: Proceed must not read the write outcome.
+WriteFailureRestores ==
+    restored = Proceed(decision, [input EXCEPT !.pinWriteOk = TRUE])
 
 ====
