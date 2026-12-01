@@ -1128,10 +1128,18 @@ export class ClineProvider
 		removedProfileName: string,
 		replacementProfileName: string,
 		options: { pinWriteOwner?: symbol } = {},
-	): Promise<void> {
+	): Promise<Map<string, symbol | undefined>> {
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
 			const states = this.getPersistedViewStates({ fresh: true })
 			let changed = false
+			// Snapshot the claims this write is about to overwrite, per view, while still
+			// inside the queued write and before the record below: key presence means a claim
+			// was recorded for that view (an undefined value is a recorded value, the same rule
+			// the claim map documents above), and a view with no key here had none. A deletion
+			// that re-points twice needs the claim its own re-point replaced, not the one a
+			// later deletion left behind.
+			const recordedOwners = ClineProvider.durableViewPinWriteOwnersByViewId
+			const priorPinWriteOwners = new Map<string, symbol | undefined>()
 			const rePointedViewIds: string[] = []
 
 			for (const [viewId, entry] of Object.entries(states)) {
@@ -1140,6 +1148,9 @@ export class ClineProvider
 				}
 
 				changed = true
+				if (recordedOwners.has(viewId)) {
+					priorPinWriteOwners.set(viewId, recordedOwners.get(viewId))
+				}
 				rePointedViewIds.push(viewId)
 				const { currentApiConfigName: _removed, ...rest } = entry
 
@@ -1169,10 +1180,11 @@ export class ClineProvider
 				// Recorded only after the write landed: a re-point that never reached storage claimed no pin.
 				this._recordDurableViewPinWriteOwners(rePointedViewIds, options.pinWriteOwner)
 			}
+			return priorPinWriteOwners
 		})
 
-		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})
-		await write
+		ClineProvider.persistedViewStateWriteQueue = write.then(() => {}).catch(() => {})
+		return await write
 	}
 
 	/**
@@ -3975,6 +3987,11 @@ export class ClineProvider
 		// the secrets-backed record gone while metadata and view pins still
 		// reference it.
 		let previousRecord: Awaited<ReturnType<ProviderSettingsManager["getProfile"]>> | undefined
+		// The pin-write claims this deletion own re-point is about to overwrite, view by
+		// view. Held as a local rather than a field: two overlapping deletions must not share
+		// one snapshot, or the second re-point would overwrite the first capture - the very
+		// failure this restores.
+		let priorPinWriteOwners: Map<string, symbol | undefined> | undefined
 		try {
 			previousRecord = await this.providerSettingsManager.getProfile({ name: profileToDelete.name })
 		} catch (error) {
@@ -4040,7 +4057,9 @@ export class ClineProvider
 			// leaves that newer choice alone.
 			// Re-point any persisted view pin that referenced the deleted profile so views
 			// do not rehydrate a missing profile name after a reload.
-			await this.repointPersistedViewStates(profileToDelete.name, profileToActivate, { pinWriteOwner })
+			priorPinWriteOwners = await this.repointPersistedViewStates(profileToDelete.name, profileToActivate, {
+				pinWriteOwner,
+			})
 
 			// Whether this deletion has to re-anchor this view onto the replacement. The second leg
 			// is a view whose own pin names the deleted profile. The first leg is narrower than it
@@ -4337,9 +4356,28 @@ export class ClineProvider
 						for (const viewId of restoredViewIds) {
 							rolledBackViewIds.add(viewId)
 						}
-						// The restore is itself a name-carrying write, so it re-claims the pins it put back: the live leg
-						// below then replays only views nobody selected after this line.
+						// The restore is itself a name-carrying write, so it claims the pins it put back on the
+						// live record: the live replay leg below then replays only views nobody selected after
+						// this line.
 						this._recordDurableViewPinWriteOwners(restoredViewIds, pinWriteOwner)
+						// Then put back the claims this deletion own re-point replaced, on the id-keyed record
+						// only: an entry re-pointed while its view was closed has no field to hold the claim,
+						// so that record is the only one its rollback can read, and leaving the re-point token
+						// on it is what makes an earlier deletion skip a pin the later deletion never owned.
+						// Absence and a recorded undefined are two different states, and the captured map keeps
+						// them apart the way the record does - a key present with an undefined value was
+						// recorded, no key was not - so a recorded undefined is written back as one and a view
+						// with no captured key loses the key again. Every view this loop restores named the
+						// deleted profile in this deletion own snapshot, so no captured key here means this
+						// deletion found no claim to capture. The live holder field is left to the claim the
+						// restore itself wrote, so a newer live choice is never claimed away.
+						for (const viewId of restoredViewIds) {
+							if (priorPinWriteOwners?.has(viewId) === true) {
+								this["_rememberDurableViewPinWriteOwner"](viewId, priorPinWriteOwners.get(viewId))
+								continue
+							}
+							ClineProvider.durableViewPinWriteOwnersByViewId.delete(viewId)
+						}
 					}
 				})
 				ClineProvider.persistedViewStateWriteQueue = restore.catch(() => {})

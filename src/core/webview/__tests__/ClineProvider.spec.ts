@@ -9841,10 +9841,14 @@ describe("ClineProvider", () => {
 				// records nobody, or records a writer that never wrote, fails first on the durable outcome
 				// they are meant to explain.
 				const pinClaims = ClineProvider["durableViewPinWriteOwnersByViewId"]
+				// The record-layer assertions below follow the new requirement from review
+				// 4750462846 - capture the prior claim with each re-point and restore it with
+				// the pin - so a legacy view whose prior claim was never recorded goes back to
+				// no record at all. The pin-layer assertions above this line are unchanged.
 				expect(pinClaims.has("stable-editor-view")).toBe(true)
 				expect(pinClaims.get("stable-editor-view")).toBeUndefined()
-				expect(pinClaims.has("stable-legacy-view")).toBe(true)
-				expect(pinClaims.get("stable-legacy-view")).toBeDefined()
+				expect(pinClaims.has("stable-legacy-view")).toBe(false)
+				expect(pinClaims.get("stable-legacy-view")).toBeUndefined()
 			} finally {
 				releaseHeldRePin?.()
 				try {
@@ -9861,6 +9865,260 @@ describe("ClineProvider", () => {
 					}
 				}
 			}
+		})
+
+		it("restores the first overlapping deletion pin claim together with the closed view pin", async () => {
+			const first = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const closed = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const claims = ClineProvider["durableViewPinWriteOwnersByViewId"]
+			const pinOf = (viewId: string): string | undefined =>
+				(
+					mockContext.globalState.get("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+				)[viewId]?.currentApiConfigName
+			const originalProfile: ProviderSettingsEntry = {
+				name: "overlap-original-profile",
+				id: "overlap-original-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const replacementProfile: ProviderSettingsEntry = {
+				name: "overlap-replacement-profile",
+				id: "overlap-replacement-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "overlap-keeper-profile",
+				id: "overlap-keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const manager = first.providerSettingsManager
+			for (const entry of [originalProfile, replacementProfile, keeperProfile]) {
+				await manager.saveConfig(entry.name, {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "overlap-" + entry.id + "-key",
+					id: entry.id,
+				})
+			}
+			await manager.activateProfile({ name: keeperProfile.name })
+			const seedSurfaces = async (instance: ClineProvider) => {
+				await instance.contextProxy.setValue("listApiConfigMeta", [
+					originalProfile,
+					replacementProfile,
+					keeperProfile,
+				])
+				await instance.contextProxy.setValue("currentApiConfigName", replacementProfile.name)
+			}
+			// Each provider reads these surfaces through its own proxy, which caches what globalState
+			// held when it loaded: a proxy that never saw an active profile reports no profile to
+			// activate and refuses the deletion instead of reaching the re-point.
+			await seedSurfaces(first)
+			await seedSurfaces(closed)
+			await closed.setViewStateId("overlap-closed-view")
+			await closed.saveViewState("currentApiConfigName", originalProfile.name)
+			const priorClaim = claims.get("overlap-closed-view")
+			const priorClaimWasRecorded = claims.has("overlap-closed-view")
+			await closed.dispose()
+			const firstPost = vi.spyOn(first, "postStateToWebview").mockResolvedValue(undefined)
+			let releaseFirstActivation: () => void = () => {}
+			const firstHold = new Promise<void>((resolve) => {
+				releaseFirstActivation = resolve
+			})
+			const firstActivation = vi
+				.spyOn(first.providerSettingsManager, "activateProfile")
+				.mockImplementation(async () => {
+					await firstHold
+					throw new Error("overlap first activation down")
+				})
+			const firstDeletion = first.deleteProviderProfile(originalProfile)
+			// The second deletion starts while the first waits for its activation step, and only
+			// after the first re-point landed: its view now names the replacement the second
+			// deletion removes, which is the overlap the reviewer describes.
+			for (let attempt = 0; attempt < 50 && pinOf("overlap-closed-view") !== replacementProfile.name; attempt++) {
+				await new Promise<void>((resolve) => setImmediate(resolve))
+			}
+			expect(pinOf("overlap-closed-view")).toBe(replacementProfile.name)
+			const second = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await seedSurfaces(second)
+			const secondPost = vi.spyOn(second, "postStateToWebview").mockResolvedValue(undefined)
+			const secondActivation = vi
+				.spyOn(second.providerSettingsManager, "activateProfile")
+				.mockRejectedValue(new Error("overlap second activation down"))
+			const secondDeletion = second.deleteProviderProfile(replacementProfile)
+			// Both re-points landed before either deletion failed, so the second re-point replaced
+			// the first deletion claim on the closed view - the overwrite the reviewer points at.
+			await expect(secondDeletion).rejects.toThrow("overlap second activation down")
+			await ClineProvider["persistedViewStateWriteQueue"]
+			expect(pinOf("overlap-closed-view")).toBe(replacementProfile.name)
+			expect(claims.get("overlap-closed-view")).not.toBe(priorClaim)
+			releaseFirstActivation()
+			await expect(firstDeletion).rejects.toThrow("overlap first activation down")
+			await ClineProvider["persistedViewStateWriteQueue"]
+			// The first rollback puts the pin it wrote back together with the claim its own re-point
+			// replaced on the id-keyed record - not the token the second deletion left behind - so
+			// the closed view ends where it stood before either deletion, and the record describes
+			// the writer that pin actually had.
+			expect(pinOf("overlap-closed-view")).toBe(originalProfile.name)
+			expect(claims.has("overlap-closed-view")).toBe(priorClaimWasRecorded)
+			expect(claims.get("overlap-closed-view")).toBe(priorClaim)
+			firstActivation.mockRestore()
+			secondActivation.mockRestore()
+			firstPost.mockRestore()
+			secondPost.mockRestore()
+			await Promise.all([first, second, closed].map((instance) => instance.dispose()))
+		})
+
+		it("leaves a newer live selection alone while restoring the overlapping deletion pin", async () => {
+			const first = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const closed = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const live = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const claims = ClineProvider["durableViewPinWriteOwnersByViewId"]
+			const pinOf = (viewId: string): string | undefined =>
+				(
+					mockContext.globalState.get("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+				)[viewId]?.currentApiConfigName
+			const originalProfile: ProviderSettingsEntry = {
+				name: "overlap-original-profile",
+				id: "overlap-original-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const replacementProfile: ProviderSettingsEntry = {
+				name: "overlap-replacement-profile",
+				id: "overlap-replacement-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "overlap-keeper-profile",
+				id: "overlap-keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const manager = first.providerSettingsManager
+			for (const entry of [originalProfile, replacementProfile, keeperProfile]) {
+				await manager.saveConfig(entry.name, {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "overlap-" + entry.id + "-key",
+					id: entry.id,
+				})
+			}
+			await manager.activateProfile({ name: keeperProfile.name })
+			const seedSurfaces = async (instance: ClineProvider) => {
+				await instance.contextProxy.setValue("listApiConfigMeta", [
+					originalProfile,
+					replacementProfile,
+					keeperProfile,
+				])
+				await instance.contextProxy.setValue("currentApiConfigName", replacementProfile.name)
+			}
+			// Each provider reads these surfaces through its own proxy, which caches what globalState
+			// held when it loaded: a proxy that never saw an active profile reports no profile to
+			// activate and refuses the deletion instead of reaching the re-point.
+			await seedSurfaces(first)
+			await seedSurfaces(closed)
+			await seedSurfaces(live)
+			await live.setViewStateId("overlap-live-view")
+			await live.saveViewState("currentApiConfigName", originalProfile.name)
+			await closed.setViewStateId("overlap-closed-view")
+			await closed.saveViewState("currentApiConfigName", originalProfile.name)
+			const priorClaim = claims.get("overlap-closed-view")
+			const priorClaimWasRecorded = claims.has("overlap-closed-view")
+			await closed.dispose()
+			const firstPost = vi.spyOn(first, "postStateToWebview").mockResolvedValue(undefined)
+			let releaseFirstActivation: () => void = () => {}
+			const firstHold = new Promise<void>((resolve) => {
+				releaseFirstActivation = resolve
+			})
+			const firstActivation = vi
+				.spyOn(first.providerSettingsManager, "activateProfile")
+				.mockImplementation(async () => {
+					await firstHold
+					throw new Error("overlap first activation down")
+				})
+			const firstDeletion = first.deleteProviderProfile(originalProfile)
+			// The second deletion starts while the first waits for its activation step, and only
+			// after the first re-point landed: its view now names the replacement the second
+			// deletion removes, which is the overlap the reviewer describes.
+			for (let attempt = 0; attempt < 50 && pinOf("overlap-closed-view") !== replacementProfile.name; attempt++) {
+				await new Promise<void>((resolve) => setImmediate(resolve))
+			}
+			expect(pinOf("overlap-closed-view")).toBe(replacementProfile.name)
+			const second = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await seedSurfaces(second)
+			const secondPost = vi.spyOn(second, "postStateToWebview").mockResolvedValue(undefined)
+			const secondActivation = vi
+				.spyOn(second.providerSettingsManager, "activateProfile")
+				.mockRejectedValue(new Error("overlap second activation down"))
+			const secondDeletion = second.deleteProviderProfile(replacementProfile)
+			// Both re-points landed before either deletion failed, so the second re-point replaced
+			// the first deletion claim on the closed view - the overwrite the reviewer points at.
+			await expect(secondDeletion).rejects.toThrow("overlap second activation down")
+			await ClineProvider["persistedViewStateWriteQueue"]
+			expect(pinOf("overlap-closed-view")).toBe(replacementProfile.name)
+			expect(claims.get("overlap-closed-view")).not.toBe(priorClaim)
+			// The live view chooses for itself after the second rollback: the ownership guard is
+			// what keeps that newer selection out of the first rollback reach.
+			await live.saveViewState("currentApiConfigName", keeperProfile.name)
+			releaseFirstActivation()
+			await expect(firstDeletion).rejects.toThrow("overlap first activation down")
+			await ClineProvider["persistedViewStateWriteQueue"]
+			expect(pinOf("overlap-live-view")).toBe(keeperProfile.name)
+			// The first rollback puts the pin it wrote back together with the claim its own re-point
+			// replaced on the id-keyed record - not the token the second deletion left behind - so
+			// the closed view ends where it stood before either deletion, and the record describes
+			// the writer that pin actually had.
+			expect(pinOf("overlap-closed-view")).toBe(originalProfile.name)
+			expect(claims.has("overlap-closed-view")).toBe(priorClaimWasRecorded)
+			expect(claims.get("overlap-closed-view")).toBe(priorClaim)
+			firstActivation.mockRestore()
+			secondActivation.mockRestore()
+			firstPost.mockRestore()
+			secondPost.mockRestore()
+			await Promise.all([first, second, closed, live].map((instance) => instance.dispose()))
 		})
 
 		it("rolls back a closed view pin this deletion re-pointed instead of leaving it on the replacement", async () => {
@@ -9959,6 +10217,7 @@ describe("ClineProvider", () => {
 				expect(ClineProvider.getAllInstances().includes(gone)).toBe(false)
 				expect(pinOf(goneView)).toBe("closedfix-old-profile")
 				const claimBeforeDeletion = claims.get(goneView)
+				const claimKeyBeforeDeletion = claims.has(goneView)
 				const proxy = held.contextProxy
 				const issueToStorage = proxy.setValue.bind(proxy)
 				const writeIssuer = new WeakMap<object, string>()
@@ -10048,9 +10307,13 @@ describe("ClineProvider", () => {
 				// recorded this deletion on no record that survives the view, so the merge leg reads the cleared
 				// claim its own selection left and calls a pin this deletion moved somebody else own.
 				expect(pinOf(goneView)).toBe("closedfix-old-profile")
-				// N3: read where the review puts it - the record on that entry now names this deletion, where
-				// before the deletion it named nobody. The value is asserted, not just the presence of a record.
-				expect(claims.get(goneView)).toBe(deletionToken)
+				// N3: read where the review puts it - the record on that entry goes back to what it
+				// was before this deletion re-pointed it. The closed view own selection write
+				// recorded an undefined claim, so the key is present here with an undefined
+				// value; presence and value are asserted apart because a claim restored as an
+				// absent key is a different state from a claim recorded as undefined.
+				expect(claims.has(goneView)).toBe(claimKeyBeforeDeletion)
+				expect(claims.get(goneView)).toBe(claimBeforeDeletion)
 				// N4: the deletion rejects with the failure that opened the compensation.
 				await expect(deletion).rejects.toThrow("closedfix held re-pin write down")
 				// Reviewer 4750462837 asked what the store holds once the rollback settles: the
