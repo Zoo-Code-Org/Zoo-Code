@@ -4002,6 +4002,101 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("restores the map captured before a rejected view-state save", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				await provider["setViewStateId"]("stable-sidebar-view")
+				await provider.saveViewState("currentApiConfigName", "durable-profile")
+				const durableBeforeWrite = {
+					...(mockContext.globalState.get("viewStates") as Record<string, unknown>),
+				}
+				// The double models the Memento contract ContextProxy documents: an update lands in
+				// the in-memory copy before the durable write settles, so after a rejection the map
+				// read back is the attempted one rather than what storage kept.
+				const originalUpdate = mockContext.globalState.update.bind(mockContext.globalState)
+				const updateSpy = vi
+					.spyOn(mockContext.globalState, "update")
+					.mockImplementationOnce(async (...args: Parameters<typeof mockContext.globalState.update>) => {
+						await originalUpdate(...args)
+						throw new Error("durable write rejected after the in-memory update")
+					})
+
+				await expect(provider.saveViewState("currentApiConfigName", "rejected-profile")).rejects.toThrow(
+					"durable write rejected after the in-memory update",
+				)
+
+				// Durable storage must go back to the map this write started from. Re-reading the map
+				// inside the catch would report the attempted map and persist the pin whose save failed.
+				expect(mockContext.globalState.get("viewStates")).toEqual(durableBeforeWrite)
+				expect(provider["getPersistedViewStates"]({ fresh: true })).toEqual(durableBeforeWrite)
+				expect(
+					(
+						provider["getPersistedViewStates"]({ fresh: true })["stable-sidebar-view"] as Record<
+							string,
+							unknown
+						>
+					).currentApiConfigName,
+				).toBe("durable-profile")
+				// The buffer is only updated after the durable write lands, so the rejected name never
+				// enters the view state either.
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("durable-profile")
+				updateSpy.mockRestore()
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await provider.dispose()
+			}
+		})
+
+		it("restores the map captured before a rejected re-point write", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				await provider["setViewStateId"]("stable-sidebar-view")
+				// A closed view left a pin naming the profile that is about to be removed.
+				await provider.contextProxy.setValue("viewStates", {
+					"closed-view": { mode: "code", currentApiConfigName: "profile-old", updatedAt: 1 },
+					"other-view": { mode: "architect", currentApiConfigName: "profile-keep", updatedAt: 2 },
+				})
+				const durableBeforeWrite = {
+					...(mockContext.globalState.get("viewStates") as Record<string, unknown>),
+				}
+				const originalUpdate = mockContext.globalState.update.bind(mockContext.globalState)
+				const updateSpy = vi
+					.spyOn(mockContext.globalState, "update")
+					.mockImplementationOnce(async (...args: Parameters<typeof mockContext.globalState.update>) => {
+						await originalUpdate(...args)
+						throw new Error("durable write rejected after the in-memory update")
+					})
+
+				await expect(provider["repointPersistedViewStates"]("profile-old", "profile-new")).rejects.toThrow(
+					"durable write rejected after the in-memory update",
+				)
+
+				// The re-point never reached disk, so the stored map must be the one captured before
+				// the rewrite: a closed view may not rehydrate a profile name that was never written.
+				expect(mockContext.globalState.get("viewStates")).toEqual(durableBeforeWrite)
+				expect(
+					(provider["getPersistedViewStates"]({ fresh: true })["closed-view"] as Record<string, unknown>)
+						.currentApiConfigName,
+				).toBe("profile-old")
+				updateSpy.mockRestore()
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await provider.dispose()
+			}
+		})
+
 		it("should merge concurrent persisted updates from separate provider instances without lost viewStates", async () => {
 			const provider1 = new ClineProvider(
 				mockContext,

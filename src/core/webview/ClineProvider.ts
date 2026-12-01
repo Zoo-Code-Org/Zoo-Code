@@ -838,6 +838,11 @@ export class ClineProvider
 		// when the change was made, even if a newer id is registered while it is queued.
 		const viewStateId = this.viewStateId
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
+			// The Memento applies an update to its in-memory map before the durable write settles,
+			// so reading it after a rejection reports the map this write attempted rather than what
+			// storage kept. Capture the map written while it is still the durable value, and
+			// restore that snapshot if the write rejects.
+			const durableBeforeWrite = this.context.globalState.get<GlobalState["viewStates"]>("viewStates")
 			const states = this.getPersistedViewStates({ fresh: true })
 			// The first write to an unowned temporary id claims the slot instead of merging
 			// into it: temporary names restart from 0 on every host start, so an entry under
@@ -884,17 +889,15 @@ export class ClineProvider
 			try {
 				await this.contextProxy.setValue("viewStates", pruned)
 			} catch (error) {
-				// updateGlobalState applies the new map to the in-memory cache before
-				// the durable write, so a rejected write leaves the cache claiming an
-				// entry that never reached disk. Restore the cache to the value durable
-				// storage actually holds (undefined when the key was never written); the
-				// cache update lands even if this compensating write also fails, so
-				// readers cannot observe the lost entry either way.
+				// A rejected write leaves the in-memory map holding the attempted value, so the
+				// compensation must come from the snapshot taken before this write mutated
+				// anything: re-reading the map here would persist the change whose write failed
+				// (a rejected pin would become durable on the next write).
 				try {
-					await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
+					await this.contextProxy.setValue("viewStates", durableBeforeWrite)
 				} catch {
-					// The cache is updated before the durable attempt: it matches the
-					// durable value regardless of whether this restore write landed.
+					// The snapshot is what storage held when this write started: the restore is
+					// correct whether or not this compensating write itself landed.
 				}
 				throw error
 			}
@@ -916,6 +919,11 @@ export class ClineProvider
 	 */
 	private async clearPersistedViewState(viewStateId = this.viewStateId): Promise<void> {
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
+			// The Memento applies an update to its in-memory map before the durable write settles,
+			// so reading it after a rejection reports the map this write attempted rather than what
+			// storage kept. Capture the map cleared while it is still the durable value, and
+			// restore that snapshot if the write rejects.
+			const durableBeforeWrite = this.context.globalState.get<GlobalState["viewStates"]>("viewStates")
 			const states = this.getPersistedViewStates({ fresh: true })
 			delete states[viewStateId]
 			// The tombstone claims the entry is gone, so only a landed clear may leave
@@ -932,17 +940,15 @@ export class ClineProvider
 				if (!wasCleared) {
 					ClineProvider.clearedViewStateIds.delete(viewStateId)
 				}
-				// updateGlobalState applies the new map to the in-memory cache before
-				// the durable write, so a rejected write leaves the cache missing an
-				// entry that durable storage still holds. Restore the cache to the
-				// value storage actually holds (undefined when the key was never
-				// written); the cache update lands even if this compensating write
-				// also fails, so readers cannot observe the loss either way.
+				// A rejected write leaves the in-memory map holding the attempted value, so the
+				// compensation must come from the snapshot taken before this write mutated
+				// anything: re-reading the map here would persist the change whose write failed
+				// (a clear would erase an entry durable storage still holds).
 				try {
-					await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
+					await this.contextProxy.setValue("viewStates", durableBeforeWrite)
 				} catch {
-					// The cache is updated before the durable attempt: it matches the
-					// durable value regardless of whether this restore write landed.
+					// The snapshot is what storage held when this write started: the restore is
+					// correct whether or not this compensating write itself landed.
 				}
 				throw error
 			}
@@ -962,6 +968,11 @@ export class ClineProvider
 		replacementProfileName: string,
 	): Promise<void> {
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
+			// The Memento applies an update to its in-memory map before the durable write settles,
+			// so reading it after a rejection reports the map this write attempted rather than what
+			// storage kept. Capture the map re-pointed while it is still the durable value, and
+			// restore that snapshot if the write rejects.
+			const durableBeforeWrite = this.context.globalState.get<GlobalState["viewStates"]>("viewStates")
 			const states = this.getPersistedViewStates({ fresh: true })
 			let changed = false
 
@@ -990,15 +1001,15 @@ export class ClineProvider
 				try {
 					await this.contextProxy.setValue("viewStates", pruned)
 				} catch (error) {
-					// updateGlobalState applies the new map to the in-memory cache
-					// before the durable write: restore the cache to the value durable
-					// storage actually holds so closed-view pins cannot serve re-pointed
-					// names that never reached disk, then let the caller compensate.
+					// A rejected write leaves the in-memory map holding the attempted value, so the
+					// compensation must come from the snapshot taken before this write mutated
+					// anything: re-reading the map here would persist the change whose write failed
+					// (a closed view would serve a re-pointed name that never reached disk).
 					try {
-						await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
+						await this.contextProxy.setValue("viewStates", durableBeforeWrite)
 					} catch {
-						// The cache is updated before the durable attempt: it matches the
-						// durable value regardless of whether this restore write landed.
+						// The snapshot is what storage held when this write started: the restore is
+						// correct whether or not this compensating write itself landed.
 					}
 					throw error
 				}
@@ -1042,6 +1053,11 @@ export class ClineProvider
 				return
 			}
 
+			// The Memento applies an update to its in-memory map before the durable write settles,
+			// so reading it after a rejection reports the map this write attempted rather than what
+			// storage kept. Capture the map re-keyed while it is still the durable value, and
+			// restore that snapshot if the write rejects.
+			const durableBeforeWrite = this.context.globalState.get<GlobalState["viewStates"]>("viewStates")
 			const states = this.getPersistedViewStates({ fresh: true })
 			const previous = states[previousViewStateId]
 
@@ -1066,17 +1082,15 @@ export class ClineProvider
 			try {
 				await this.contextProxy.setValue("viewStates", pruned)
 			} catch (error) {
-				// updateGlobalState applies the new map to the in-memory cache before
-				// the durable write, so a rejected re-key would leave the cache serving
-				// the stable entry while durable storage still holds the temporary one.
-				// Restore the cache to the value durable storage actually holds (the same
-				// rollback savePersistedViewState applies), so a later load or a retry of
-				// the registration sees the pre-rekey entry.
+				// A rejected write leaves the in-memory map holding the attempted value, so the
+				// compensation must come from the snapshot taken before this write mutated
+				// anything: re-reading the map here would persist the change whose write failed
+				// (a re-key would make the stable id durable while the temporary entry is still the stored one).
 				try {
-					await this.contextProxy.setValue("viewStates", this.context.globalState.get("viewStates"))
+					await this.contextProxy.setValue("viewStates", durableBeforeWrite)
 				} catch {
-					// The cache is updated before the durable attempt: it matches the
-					// durable value regardless of whether this restore write landed.
+					// The snapshot is what storage held when this write started: the restore is
+					// correct whether or not this compensating write itself landed.
 				}
 				throw error
 			}
