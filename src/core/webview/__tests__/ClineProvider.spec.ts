@@ -9367,12 +9367,11 @@ describe("ClineProvider", () => {
 							{ currentApiConfigName?: string } | undefined
 						>
 					)[viewStateId]?.currentApiConfigName
-				// The instance registry is environment, and a view that closes leaves it: this cell drives that
-				// removal itself so the rollback can be observed with the entry still in storage and no live owner.
+				// The instance registry is environment, and a view that closes leaves it. Review comment
+				// 4749512297: this cell kept a stand-in list and edited that list itself, so it could pass even
+				// if disposal left the editor registered. Nothing here replaces the registry any more - the
+				// rollback below reads the real one, and the editor leaves it by disposing.
 				const liveViews = [provider, editor, held]
-				const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
-				cleanups.push(() => instancesSpy.mockRestore())
-				instancesSpy.mockReturnValue(liveViews)
 				for (const instance of liveViews) {
 					const postSpy = vi.spyOn(instance, "postStateToWebview").mockResolvedValue(undefined)
 					cleanups.push(() => postSpy.mockRestore())
@@ -9427,9 +9426,10 @@ describe("ClineProvider", () => {
 				await editor.saveViewState("currentApiConfigName", "keeper-profile")
 				expect(durablePin("stable-editor-view")).toBe("keeper-profile")
 				// P3: the editor closes inside the same window. Its entry stays in storage; only the live view -
-				// and with it the record of who wrote that pin - goes away.
-				liveViews.splice(liveViews.indexOf(editor), 1)
+				// and with it the record of who wrote that pin - goes away, by disposal, out of the registry the
+				// rollback itself reads (review comment 4749512297).
 				await editor.dispose()
+				expect(ClineProvider.getAllInstances().includes(editor)).toBe(false)
 				releaseHeldRePin?.()
 				for (let pumped = 0; pumped < 200; pumped++) {
 					await vi.advanceTimersByTimeAsync(0)
@@ -9465,6 +9465,183 @@ describe("ClineProvider", () => {
 				expect(pinClaims.has("stable-editor-view")).toBe(true)
 				expect(pinClaims.get("stable-editor-view")).toBeUndefined()
 				expect(pinClaims.has("stable-legacy-view")).toBe(false)
+			} finally {
+				releaseHeldRePin?.()
+				try {
+					await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+					await deletionObserved
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					vi.useRealTimers()
+					await ClineProvider["persistedViewStateWriteQueue"]
+					for (const instance of built.reverse()) {
+						await instance.dispose()
+					}
+				}
+			}
+		})
+
+		it("restores the secrets-backed profile record through the real manager when a sibling re-pin fails", async () => {
+			// Review comment 4749102045: the deletion cells around this one replace the manager own record
+			// operations with spies - deleteConfig, saveConfig, getProfile - so a build that skipped either
+			// record write would still pass their pin assertions: a spy reports success without touching the
+			// record. This cell keeps the real manager over the secrets store this file already seeds: the
+			// record is written by saveConfig, removed by the deletion own deleteConfig, and put back by the
+			// compensation through the same real write path. Only the VS Code storage doubles the whole file
+			// already replaces are replaced here.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			let deletion: Promise<void> | undefined
+			let deletionObserved: Promise<void> | undefined
+			let heldRePinEntered = 0
+			let releaseHeldRePin: (() => void) | undefined
+			// The sibling re-pin parks on this gate before it reaches the serialized durable write queue, so
+			// the deletion can be observed after its own record delete committed and before any compensation
+			// leg ran. The gate is declared outside the protected scope below so its finally can release it.
+			const heldRePin = new Promise<void>((resolveHeld) => {
+				releaseHeldRePin = () => {
+					releaseHeldRePin = undefined
+					resolveHeld()
+				}
+			})
+			// Profiles live in one secrets blob under the manager own key, and the shared doubles keep state
+			// between cells: the profile names and view ids below are unique to this cell so no other view
+			// in the registry can follow them.
+			const profilesKey = "roo_cline_config_api_config"
+			const storedProfileNames = (): string[] => {
+				// Double assertion: the shared secrets double resolves synchronously behind the Thenable type,
+				// and this is the exact blob the manager re-reads on a reload.
+				const stored = mockContext.secrets.get(profilesKey) as unknown as string | undefined
+				const parsed = stored ? (JSON.parse(stored) as { apiConfigs?: Record<string, unknown> }) : undefined
+				return Object.keys(parsed?.apiConfigs ?? {})
+			}
+			const profilesBefore = mockContext.secrets.get(profilesKey) as unknown as string | undefined
+			cleanups.push(() => {
+				// The shared secrets double resolves synchronously behind the Thenable types: this puts the
+				// profiles blob back exactly as this cell found it, seeded profiles included.
+				if (profilesBefore === undefined) {
+					void mockContext.secrets.delete(profilesKey)
+				} else {
+					void mockContext.secrets.store(profilesKey, profilesBefore)
+				}
+			})
+			try {
+				vi.useFakeTimers()
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(provider)
+				const held = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(held)
+				const oldProfile: ProviderSettingsEntry = {
+					name: "record-old-profile",
+					id: "record-old-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "record-keeper-profile",
+					id: "record-keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				const oldSettings = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "record-old-key",
+					id: "record-old-id",
+				}
+				const keeperSettings = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "record-keeper-key",
+					id: "record-keeper-id",
+				}
+				// The manager instance below is the one the deletion uses, so the seed is the production write
+				// path itself: saveConfig stores under the id given, the blob is rewritten, and a later read
+				// re-parses those bytes.
+				const manager = provider.providerSettingsManager
+				await manager.saveConfig(oldProfile.name, oldSettings)
+				await manager.saveConfig(keeperProfile.name, keeperSettings)
+				await manager.activateProfile({ name: keeperProfile.name })
+				expect(storedProfileNames()).toContain(oldProfile.name)
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", keeperProfile.name)
+				await provider.contextProxy.setProviderSettings(keeperSettings)
+				await provider.setViewStateId("record-sidebar-view")
+				await provider.saveViewState("currentApiConfigName", keeperProfile.name)
+				await provider.saveViewState("apiConfiguration", keeperSettings)
+				await held.setViewStateId("record-held-view")
+				await held.saveViewState("currentApiConfigName", oldProfile.name)
+				for (const instance of [provider, held]) {
+					const postSpy = vi.spyOn(instance, "postStateToWebview").mockResolvedValue(undefined)
+					cleanups.push(() => postSpy.mockRestore())
+				}
+				const rollbackLogLines: string[] = []
+				const logSpy = vi.spyOn(provider, "log").mockImplementation((line: string) => {
+					rollbackLogLines.push(String(line))
+				})
+				cleanups.push(() => logSpy.mockRestore())
+				// Hold the sibling re-pin before it touches durable storage: the deletion waits inside it, and
+				// the compensation legs - the record restore included - only start when this write settles.
+				const heldSink = held["_saveViewLocalStateFromMutation"].bind(held)
+				held["_saveViewLocalStateFromMutation"] = async () => {
+					heldRePinEntered++
+					await heldRePin
+					throw new Error("held sibling re-pin write down")
+				}
+				cleanups.push(() => {
+					held["_saveViewLocalStateFromMutation"] = heldSink
+				})
+				deletion = provider.deleteProviderProfile(oldProfile)
+				deletionObserved = deletion.catch(() => {})
+				for (let pumped = 0; pumped < 200 && heldRePinEntered === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				// P1: the deletion is parked inside the sibling re-pin, and the record delete has already
+				// committed for real: the profile is gone from the stored blob, not merely reported as gone,
+				// and no compensation leg has run yet - so an absence observed here is the deletion own doing.
+				expect(heldRePinEntered).toBe(1)
+				expect(await manager.hasConfig(oldProfile.name)).toBe(false)
+				expect(storedProfileNames()).not.toContain(oldProfile.name)
+				expect(
+					rollbackLogLines.filter((line) => line.includes("failed to restore the manager record")),
+				).toHaveLength(0)
+				releaseHeldRePin?.()
+				for (let pumped = 0; pumped < 200; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				await deletionObserved
+				await vi.advanceTimersByTimeAsync(0)
+				await ClineProvider["persistedViewStateWriteQueue"]
+				// N1: the deletion still rejects with the failure it hit, and the compensation put the record
+				// back through the real manager: hasConfig and getProfile below re-read the stored bytes.
+				await expect(deletion).rejects.toThrow("held sibling re-pin write down")
+				expect(await manager.hasConfig(oldProfile.name)).toBe(true)
+				// N2: restored with its original id, the one the mode mappings and any task pin still name.
+				// A restore that minted a new id would leave the record present but unreachable, and only the
+				// durable read below can see the difference.
+				const restored = await manager.getProfile({ name: oldProfile.name })
+				expect(restored.name).toBe(oldProfile.name)
+				expect(restored.id).toBe("record-old-id")
+				expect(restored.apiKey).toBe("record-old-key")
+				expect(storedProfileNames()).toContain(oldProfile.name)
+				// N3: the record restore leg reported nothing: it ran on the real manager and landed.
+				expect(
+					rollbackLogLines.filter((line) => line.includes("failed to restore the manager record")),
+				).toHaveLength(0)
 			} finally {
 				releaseHeldRePin?.()
 				try {
