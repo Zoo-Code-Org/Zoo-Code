@@ -2099,11 +2099,20 @@ export class DiffViewProvider {
 	 * True when a candidate region starts just after a newline and ends on one too - the test
 	 * every accepted match has to pass, shared so the searches added below ask the same
 	 * question the scan itself asks.
+	 *
+	 * A buffer that separates its lines with CRLF ends the line after a previewed EOF line
+	 * with a pair the record never mentions, because the recorded run carried no separator of
+	 * its own. The region ends where that pair begins and consumes neither byte, so the pair
+	 * keeps the place the user gave it. A carriage return that begins no pair stays inside a
+	 * line and is not an edge.
 	 */
 	private previewRegionOnLineEdges(current: string, start: number, end: number): boolean {
 		return (
 			(start === 0 || current.charAt(start - 1) === "\n") &&
-			(end === current.length || current.charAt(end - 1) === "\n" || current.charAt(end) === "\n")
+			(end === current.length ||
+				current.charAt(end - 1) === "\n" ||
+				current.charAt(end) === "\n" ||
+				(current.charAt(end) === "\r" && current.charAt(end + 1) === "\n"))
 		)
 	}
 

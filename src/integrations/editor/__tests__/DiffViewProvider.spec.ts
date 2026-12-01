@@ -4627,6 +4627,60 @@ describe("DiffViewProvider", () => {
 					warnSpy.mockRestore()
 				}
 			})
+
+			it("accepts a previewed EOF line whose next line is separated by CRLF", async () => {
+				// The record says the previewed line carried no separator of its own, and this buffer is
+				// CRLF, so the separator after the previewed line is the one the file uses. The region ends
+				// where that pair begins, without consuming either byte: the original text goes between the
+				// previewed bytes and the pair, the pair survives after it, and the user line is untouched.
+				const { document, saveDoc } = revertUndoSetup("head\r\nnew\r\nuser\r\n", {
+					original: "head\r\nold",
+					previewed: "head\r\nnew",
+				})
+
+				await diffViewProvider.revertChanges()
+
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{ start: { line: number; character: number }; end: { line: number; character: number } },
+					string,
+				]
+				expect(uri).toBe(document.uri)
+				expect(text).toBe("old")
+				// Folded offsets 6 to 9: the previewed bytes themselves, not a zero-width insertion in front
+				// of them - a zero-width insertion is what glues the original text onto the previewed one.
+				expect(range.start.line).toEqual({ line: 1, character: 0 })
+				expect(range.start.character).toEqual({ line: 1, character: 3 })
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+			})
+
+			it("keeps a lone carriage return out of the line edges that locate a rollback", async () => {
+				// A carriage return that begins no pair sits inside a line, so a match that ends on it is
+				// not on a line edge and is skipped. The region then goes to the one place the surviving
+				// left neighbour names - just after that neighbour line - and the text the user put after
+				// the stray carriage return is left alone.
+				const { document, saveDoc } = revertUndoSetup("head\r\nnew\ruser\r\n", {
+					original: "head\r\nold",
+					previewed: "head\r\nnew",
+				})
+
+				await diffViewProvider.revertChanges()
+
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{ start: { line: number; character: number }; end: { line: number; character: number } },
+					string,
+				]
+				expect(uri).toBe(document.uri)
+				expect(text).toBe("old")
+				// Folded offsets 6 to 6: the boundary the left neighbour names, not 6 to 9, which would eat
+				// the previewed bytes to keep a carriage return that begins no pair.
+				expect(range.start.line).toEqual({ line: 1, character: 0 })
+				expect(range.start.character).toEqual({ line: 1, character: 0 })
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+			})
 		})
 
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a
