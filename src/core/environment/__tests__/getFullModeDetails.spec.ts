@@ -76,6 +76,15 @@ describe("getFullModeDetails", () => {
 		)
 	})
 
+	it("passes empty global instructions when cwd is provided without them", async () => {
+		const result = await getFullModeDetails("debug", undefined, undefined, { cwd: "/test/path" })
+
+		expect(addCustomInstructions).toHaveBeenCalledWith(expect.any(String), "", "/test/path", "debug", {
+			language: undefined,
+		})
+		expect(result.customInstructions).toBe("Combined instructions")
+	})
+
 	it("falls back to first mode for non-existent mode", async () => {
 		const result = await getFullModeDetails("non-existent")
 		expect(result).toMatchObject({
