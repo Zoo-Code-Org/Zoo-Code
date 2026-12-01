@@ -105,6 +105,8 @@
 \* Review PR 2779 round 2: 2 covered, 0 added, 0 gap. The tooltip text was wrong, not the model.
 \*   Covered: Condense sets selection to {} (thread 4733444686). Turn 1 is the task message (thread 4733444681).
 \* Review PR 2779 round 3: 1 covered, 0 added, 0 gap. Catalog is the mode-scoped set (thread 4733662329).
+\* Review PR 2779 round 4: 0 covered, 1 added, 0 gap. Spec finding: WebviewRead resolved again (thread 4735227272).
+\*   Expect: Fixed holds and RawState fails. Result: as expected. Fixed holds in 141 states.
 \* Manual test, task 01a22a0e: 1 added, 2 gap. Four mcp_load calls named jira_search_tickets and got none.
 \* Failure 7: a load returns only attached tools, so an unattached relevant tool never comes.
 \* Invariant 7: LoadAddsNew. If a relevant tool is not attached, a load attaches a new relevant tool.
@@ -183,9 +185,9 @@ RankQueryTools == IF Variant = "TaskTextRerank" THEN TopicA ELSE RelevantTools
 Resolve(v) == IF v < 0 THEN DefaultSearchTurns ELSE v
 
 \* Each reader gets the output of the reader before it. getState reads storage.
-\* build-tools and McpToolSelection.select use the getState value as it is. They do not resolve again.
+\* getStateToPostToWebview, build-tools and McpToolSelection.select use the getState value as it is.
 StateRead(v) == IF Variant = "RawState" THEN v ELSE Resolve(v)
-WebviewRead(v) == Resolve(StateRead(v))
+WebviewRead(v) == StateRead(v)
 GateRead(v) == StateRead(v)
 WindowRead(v) ==
     IF Variant = "FalsyDefault" /\ GateRead(v) = 0 THEN DefaultSearchTurns ELSE GateRead(v)
