@@ -86,7 +86,7 @@ export class McpToolSelection {
 			const epoch = this.epoch
 			const scope = this.scope
 			const unattached = scope.filter((tool) => !this.names.has(toolName(tool)))
-			const newMatches = unattached.length > 0 ? await this.rank(query, unattached, k) : []
+			const newMatches = await this.rank(query, unattached, k)
 			const ranked = newMatches.length > 0 ? newMatches : await this.rank(query, scope, k)
 			if (this.epoch !== epoch) return undefined
 			const firstByName = new Map<string, ToolDoc>()
