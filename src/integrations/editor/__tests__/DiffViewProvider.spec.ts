@@ -5196,6 +5196,180 @@ describe("DiffViewProvider", () => {
 					warnSpy.mockRestore()
 				}
 			})
+
+			it("refuses a rollback whose only anchor survives inside another line", async () => {
+				// The line the preview left in front of the region is gone, and the very same text is
+				// still in the buffer - as the tail of a longer line. A neighbour that survives only
+				// inside another line is not a line the rollback can anchor to: the point just after
+				// that substring is in the middle of the user's line, and putting the original text
+				// there rewrites a line no preview touched. The search already refused to place the
+				// region; the report has to say the same thing the search found, that no surviving
+				// line frames it, rather than naming a neighbour that is only a substring.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("ahead\nmine\nnew\n", {
+					original: "head\nold\n",
+					previewed: "head\nnew\n",
+				})
+
+				// The no-throw rule of this method: a refusal is a report plus an untouched buffer,
+				// never a rejection the caller has to survive.
+				const outcome = await diffViewProvider.revertChanges().then(
+					() => ({ status: "fulfilled" as const }),
+					(reason: unknown) => ({ status: "rejected" as const, reason }),
+				)
+
+				try {
+					expect(outcome.status).toBe("fulfilled")
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (absent) - the original text "old\\n" (no surviving line frames it)',
+							),
+						),
+					).toBe(true)
+					// Keeping the buffer is still the ordinary teardown: one save of the bytes the user
+					// saved, the session closed in the same turn, the recorded preview cleared with it.
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(diffViewProvider.isEditing).toBe(false)
+					expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("places the rollback after a left neighbour that survives as its own line", async () => {
+				// The pair of the row above, same record, and the neighbour line whole instead of
+				// buried in a longer line: the point after it is a line edge, the rollback still
+				// inserts the original text there, and nothing is reported.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { document, saveDoc } = revertUndoSetup("head\nmine\nnew\n", {
+					original: "head\nold\n",
+					previewed: "head\nnew\n",
+				})
+
+				await diffViewProvider.revertChanges()
+
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				// Cast because the structural WorkspaceEdit double omits the real class's types.
+				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{ start: { line: number; character: number }; end: { line: number; character: number } },
+					string,
+				]
+				expect(uri).toBe(document.uri)
+				expect(text).toBe("old\n")
+				// A zero-width range at offset 5 - line 1 column 0 - just after the whole neighbour line.
+				expect(range.start.line).toEqual({ line: 1, character: 0 })
+				expect(range.start.character).toEqual({ line: 1, character: 0 })
+				// Located, so nothing was skipped and nothing was reported.
+				expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("rollback conflict")
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+			})
+
+			it("reports an absent anchor when the survivor is only a substring of a line", async () => {
+				// The reviewer fixture: the tail neighbour the record names is present in the buffer
+				// only as the tail of the user's own line. The placement rules already refuse it - the
+				// substring does not start a line - so the refusal has to be reported as a region no
+				// surviving line frames, not as one two surviving lines frame twice.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine-tail\n", {
+					original: "old\ntail\n",
+					previewed: "new\ntail\n",
+				})
+
+				// The no-throw rule of this method: a refusal is a report plus an untouched buffer,
+				// never a rejection the caller has to survive.
+				const outcome = await diffViewProvider.revertChanges().then(
+					() => ({ status: "fulfilled" as const }),
+					(reason: unknown) => ({ status: "rejected" as const, reason }),
+				)
+
+				try {
+					expect(outcome.status).toBe("fulfilled")
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (absent) - the original text "old\\n" (no surviving line frames it)',
+							),
+						),
+					).toBe(true)
+					// Keeping the buffer is still the ordinary teardown: one save of the bytes the user
+					// saved, the session closed in the same turn, the recorded preview cleared with it.
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(diffViewProvider.isEditing).toBe(false)
+					expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("still counts a neighbour line that survives as its own line", async () => {
+				// The pair of the row above, same record, and the tail neighbour on an edge of its
+				// own: the region has a place again, the rollback inserts the original text at it,
+				// and nothing is reported.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { document, saveDoc } = revertUndoSetup("mine\ntail\n", {
+					original: "old\ntail\n",
+					previewed: "new\ntail\n",
+				})
+
+				await diffViewProvider.revertChanges()
+
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				// Cast because the structural WorkspaceEdit double omits the real class's types.
+				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{ start: { line: number; character: number }; end: { line: number; character: number } },
+					string,
+				]
+				expect(uri).toBe(document.uri)
+				expect(text).toBe("old\n")
+				// A zero-width range at offset 5 - line 1 column 0 - the edge the whole neighbour line starts on.
+				expect(range.start.line).toEqual({ line: 1, character: 0 })
+				expect(range.start.character).toEqual({ line: 1, character: 0 })
+				// Located, so nothing was skipped and nothing was reported.
+				expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain("rollback conflict")
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+			})
+
+			it("reports the refusal whose only named neighbour line the buffer holds twice", async () => {
+				// The row that decides which reading of the refusal the code states. One neighbour is
+				// named, it survives as its own line, and the buffer holds that line twice, so the
+				// region has no place - the duplicated line is exactly what the search cannot pick a
+				// side of. A surviving line does frame it here, so the refusal has to be reported as
+				// framed twice rather than as one nothing frames, and the only way to know that is to
+				// read the buffer: the record, which names a single neighbour, cannot tell the two
+				// states apart on its own.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("mine\ntail\nmine\ntail\n", {
+					original: "old\ntail\n",
+					previewed: "new\ntail\n",
+				})
+
+				try {
+					expect(await diffViewProvider.revertChanges()).toBeUndefined()
+					// Both copies of the neighbour line are candidates, so no offset is named and
+					// nothing is written.
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (ambiguous) - the original text "old\\n" (surviving lines frame it twice)',
+							),
+						),
+					).toBe(true)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(diffViewProvider.isEditing).toBe(false)
+					expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
 		})
 
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a

@@ -2141,11 +2141,10 @@ export class DiffViewProvider {
 					at = offset === undefined ? undefined : { start: offset, end: offset }
 					// Which refusal this is has to be read off the buffer, not off the record: a neighbour
 					// the record names and the buffer does not hold leaves the region with no surviving
-					// line framing it, the same state as one where the record named none.
+					// line framing it, the same state as one where the record named none. The other way
+					// a refusal lands is a neighbour line the buffer holds twice - there a surviving line
+					// does frame the region, and the buffer itself is what tells the two apart.
 					reason = this.rollbackAnchorsSurvive(current, before, after) ? "ambiguous" : "absent"
-					// A neighbour line the buffer holds twice is the other way the refusal lands.
-					reason = before === "" && after === "" ? "absent" : "ambiguous"
-					reason = before === "" && after === "" ? "absent" : "ambiguous"
 				}
 				if (at === undefined) {
 					// Which class the refusal belongs to is read off the buffer, not off which search
@@ -2326,9 +2325,11 @@ export class DiffViewProvider {
 				return undefined
 			}
 			const end = at + before.length
-			// The neighbour is a whole line, so its end is a line start; the guard is for
-			// the case where it survives only inside a longer line.
-			return end >= from && (end === current.length || current.charAt(end - 1) === "\n") ? end : undefined
+			// The neighbour has to have survived as one of the user's own lines, so the test is on
+			// where the occurrence starts: the tail of a longer line is not a line to anchor to.
+			// Its end is then a line start on its own, because the record stores the neighbour
+			// together with its line ending.
+			return end >= from && (at === 0 || current.charAt(at - 1) === "\n") ? end : undefined
 		}
 		if (after !== "") {
 			const at = current.indexOf(after)
@@ -2350,7 +2351,31 @@ export class DiffViewProvider {
 	 * when neither neighbour survives the save, no line frames it at all.
 	 */
 	private rollbackAnchorsSurvive(current: string, before: string, after: string): boolean {
-		return (before !== "" && current.includes(before)) || (after !== "" && current.includes(after))
+		return this.survivesAsLine(current, before) || this.survivesAsLine(current, after)
+	}
+
+	/**
+	 * True when the text occurs in the buffer starting on a line edge. A neighbour that only
+	 * fits inside a longer line is not a line anything survived as, and a refusal that names
+	 * one has to say which line it read.
+	 */
+	private survivesAsLine(current: string, anchor: string): boolean {
+		if (anchor === "") {
+			return false
+		}
+		let searchFrom = 0
+		for (;;) {
+			const found = current.indexOf(anchor, searchFrom)
+			// Past the end indexOf clamps the search index back to the end: a lower position
+			// than the search started from is that clamp, not another occurrence.
+			if (found === -1 || found < searchFrom) {
+				return false
+			}
+			if (found === 0 || current.charAt(found - 1) === "\n") {
+				return true
+			}
+			searchFrom = found + 1
+		}
 	}
 
 	private reportRollbackConflict(removed: string, reason: "ambiguous" | "absent" | "conflicting"): void {
