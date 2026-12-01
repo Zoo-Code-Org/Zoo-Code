@@ -300,6 +300,18 @@ export class ClineProvider
 	private static nextViewId = 0
 	private static readonly MAX_PERSISTED_VIEW_STATES = 50
 	private static readonly MAX_VIEW_STATE_ID_LENGTH = 64
+	/**
+	 * Pin-write claims keyed by the persisted view id, mirroring durableViewPinWriteOwner below.
+	 * The per-instance field dies with the view while the durable entry it stakes does not: a
+	 * profile-deletion rollback that runs after that view closed has nothing else to consult, and
+	 * matching on the stored profile name then matches the name that deletion itself wrote into the
+	 * entry. Only the write path that commits a write naming a profile records here, so a pin this
+	 * deletion moved for a view that was already gone stays unrecorded and the profile-name rule
+	 * still decides it: a closed view that never selected a profile of its own can still be rolled
+	 * back. Undefined is a recorded value, not the absence of one - a view that selected for itself
+	 * cleared its claim, and that has to stay readable after the view goes away.
+	 */
+	private static readonly durableViewPinWriteOwnersByViewId = new Map<string, symbol | undefined>()
 	private static persistedViewStateWriteQueue: Promise<void> = Promise.resolve()
 	private disposables: vscode.Disposable[] = []
 	private webviewDisposables: vscode.Disposable[] = []
@@ -1009,6 +1021,7 @@ export class ClineProvider
 			// awaits a sibling re-pin clears the claim and the rollback leaves that newer choice alone.
 			if ("currentApiConfigName" in values) {
 				this.durableViewPinWriteOwner = options.pinWriteOwner
+				ClineProvider.rememberDurableViewPinWriteOwner(viewStateId, options.pinWriteOwner)
 			}
 		})
 
@@ -1068,6 +1081,26 @@ export class ClineProvider
 			if (holder) {
 				holder.durableViewPinWriteOwner = owner
 			}
+		}
+	}
+
+	/**
+	 * Records a pin-write claim under the persisted view id it applies to, so the record of who
+	 * wrote a view pin survives the view. Undefined is a recorded value, not the absence of one: an
+	 * ordinary selection clears the claim, and the record has to say so. Entries are dropped oldest
+	 * first past the same bound the durable viewStates map is kept to (MAX_PERSISTED_VIEW_STATES).
+	 * Eviction is a real fallback, not a free bound: a view whose record was dropped falls back to
+	 * the profile-name rule at the merge leg, which is the rule that loses a selection a closed view
+	 * had completed - past 50 distinct claimed view ids the defect this ledger removes reappears for
+	 * the evicted views.
+	 */
+	private static rememberDurableViewPinWriteOwner(viewStateId: string, owner: symbol | undefined): void {
+		ClineProvider.durableViewPinWriteOwnersByViewId.set(viewStateId, owner)
+		for (const trackedViewId of ClineProvider.durableViewPinWriteOwnersByViewId.keys()) {
+			if (ClineProvider.durableViewPinWriteOwnersByViewId.size <= ClineProvider.MAX_PERSISTED_VIEW_STATES) {
+				break
+			}
+			ClineProvider.durableViewPinWriteOwnersByViewId.delete(trackedViewId)
 		}
 	}
 
@@ -4255,12 +4288,22 @@ export class ClineProvider
 						// because the name already matched, so no live change was recorded for it either. Restoring
 						// that entry here undoes the choice the user made while the live view stays on the profile they
 						// chose, and a reload then undoes it a second time. Ownership is the writer token this deletion
-						// stamped when it re-pointed the entry. An entry whose view is no longer live has no record to
-						// compare against: nothing could have moved it, so the name rule above stands on its own there.
 						const holder = ClineProvider.getAllInstances().find(
 							(instance) => instance.viewStateId === viewId,
 						)
-						if (holder && holder.durableViewPinWriteOwner !== pinWriteOwner) {
+						// The live view is the primary record of who wrote this pin, but it is not the only one: a
+						// view that closes while this deletion awaits a sibling takes the field with it and leaves the
+						// entry its user selected still in storage. The claim keyed by the persisted view id was written
+						// by the writes themselves, so it still says whether that closed view made this choice or this
+						// deletion did. An entry no write of this session ever claimed - one this deletion re-pointed
+						// while its view was already gone, or one an earlier session left under a name that happens to
+						// match - has no record to contradict the name rule, and the name rule above stands on its own
+						// there.
+						const claimedByAnotherWriter = holder
+							? holder.durableViewPinWriteOwner !== pinWriteOwner
+							: ClineProvider.durableViewPinWriteOwnersByViewId.has(viewId) &&
+								ClineProvider.durableViewPinWriteOwnersByViewId.get(viewId) !== pinWriteOwner
+						if (claimedByAnotherWriter) {
 							continue
 						}
 						merged[viewId] = entry

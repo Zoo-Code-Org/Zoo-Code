@@ -9179,6 +9179,230 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("keeps a closed editor own selection out of the failed profile deletion rollback", async () => {
+			// Review comment 4749102052: an editor can select the replacement while this deletion still awaits a
+			// sibling re-pin. Its own write moves the pin claim onto itself, and while the view is live the
+			// rollback reads that claim and leaves the entry alone. Close the view inside the same window and the
+			// claim goes with it: the durable entry stays behind, the rollback finds no live owner, falls back to
+			// matching the profile name - the very name this deletion wrote into that entry - and pushes the
+			// deleted profile back into the layer a reload reads, undoing a selection the user had already
+			// completed. This cell pins the outcome where the review puts it, in durable storage, and keeps the
+			// sibling that never selected anything of its own restored, so the fix cannot be to restore nobody.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			let deletion: Promise<void> | undefined
+			let deletionObserved: Promise<void> | undefined
+			let heldRePinEntered = 0
+			let releaseHeldRePin: (() => void) | undefined
+			// The held sibling re-pin parks on this promise before it reaches the serialized durable write queue,
+			// so the deleting view stays inside the window this review describes while the other editor selects,
+			// commits that selection to storage and closes. Declared outside the protected scope below so its
+			// finally block can still release it when an assertion threw first.
+			const heldRePin = new Promise<void>((resolveHeld) => {
+				releaseHeldRePin = () => {
+					releaseHeldRePin = undefined
+					resolveHeld()
+				}
+			})
+			try {
+				vi.useFakeTimers()
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const provider = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"sidebar",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(provider)
+				const editor = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(editor)
+				const held = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					new ContextProxy(mockContext),
+					new WebviewFocusTracker(),
+				)
+				built.push(held)
+				const oldProfile: ProviderSettingsEntry = {
+					name: "old-profile",
+					id: "old-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				const keeperProfile: ProviderSettingsEntry = {
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				const deletedSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					apiKey: "old-profile-key",
+					id: "old-id",
+				}
+				const keeperSettings = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+					id: "keeper-id",
+				}
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				await provider.contextProxy.setProviderSettings(keeperSettings)
+				await provider.setViewStateId("stable-sidebar-view")
+				await provider.saveViewState("currentApiConfigName", "keeper-profile")
+				await provider.saveViewState("apiConfiguration", keeperSettings)
+				await editor.setViewStateId("stable-editor-view")
+				await editor.saveViewState("currentApiConfigName", "old-profile")
+				await held.setViewStateId("stable-held-view")
+				await held.saveViewState("currentApiConfigName", "old-profile")
+
+				// A third view that was never live in this session: its entry is planted straight into durable
+				// storage, so no write of this session ever claimed its pin and the claim record has nothing to
+				// say about it. The deletion re-points the entry (its view is not live, so nothing is recorded
+				// for it either) and the rollback decides it on the profile name alone.
+				const seededStates = mockContext.globalState.get("viewStates") as Record<
+					string,
+					{ currentApiConfigName?: string } | undefined
+				>
+				await mockContext.globalState.update("viewStates", {
+					...seededStates,
+					"stable-legacy-view": {
+						...seededStates["stable-held-view"],
+						currentApiConfigName: "old-profile",
+					},
+				})
+				const durablePin = (viewStateId: string): string | undefined =>
+					(
+						mockContext.globalState.get("viewStates") as Record<
+							string,
+							{ currentApiConfigName?: string } | undefined
+						>
+					)[viewStateId]?.currentApiConfigName
+				// The instance registry is environment, and a view that closes leaves it: this cell drives that
+				// removal itself so the rollback can be observed with the entry still in storage and no live owner.
+				const liveViews = [provider, editor, held]
+				const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+				cleanups.push(() => instancesSpy.mockRestore())
+				instancesSpy.mockReturnValue(liveViews)
+				for (const instance of liveViews) {
+					const postSpy = vi.spyOn(instance, "postStateToWebview").mockResolvedValue(undefined)
+					cleanups.push(() => postSpy.mockRestore())
+				}
+				const rollbackLogLines: string[] = []
+				const logSpy = vi.spyOn(provider, "log").mockImplementation((line: string) => {
+					rollbackLogLines.push(String(line))
+				})
+				cleanups.push(() => logSpy.mockRestore())
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([keeperProfile])
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				})
+				vi.spyOn(provider.providerSettingsManager, "getSelectionAndModeConfigs").mockResolvedValue({
+					currentApiConfigName: "keeper-profile",
+					modeApiConfigs: {},
+				})
+				vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("restored")
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) =>
+					"name" in params && params.name === "old-profile"
+						? { name: "old-profile", ...deletedSettings }
+						: { name: "keeper-profile", ...keeperSettings },
+				)
+				// Hold the last sibling re-pin before it touches durable storage: the deletion stays waiting, and
+				// the re-pin pass has already committed the other editor own re-pin in both layers.
+				const heldSink = held["_saveViewLocalStateFromMutation"].bind(held)
+				held["_saveViewLocalStateFromMutation"] = async () => {
+					heldRePinEntered++
+					await heldRePin
+					throw new Error("held sibling re-pin write down")
+				}
+				cleanups.push(() => {
+					held["_saveViewLocalStateFromMutation"] = heldSink
+				})
+				deletion = provider.deleteProviderProfile(oldProfile)
+				deletionObserved = deletion.catch(() => {})
+				for (let pumped = 0; pumped < 200 && heldRePinEntered === 0; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				// P1: the deletion is parked on the held sibling re-pin, and the other editor re-pin already
+				// committed - durable storage and that view own buffer both name the replacement.
+				expect(heldRePinEntered).toBe(1)
+				expect(durablePin("stable-editor-view")).toBe("keeper-profile")
+				expect(editor["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				// P2: the user of that editor finishes a selection of the very profile this deletion had applied.
+				// The write is its own, so it carries no deletion token and the view owns its pin from here on.
+				await editor.saveViewState("currentApiConfigName", "keeper-profile")
+				expect(durablePin("stable-editor-view")).toBe("keeper-profile")
+				// P3: the editor closes inside the same window. Its entry stays in storage; only the live view -
+				// and with it the record of who wrote that pin - goes away.
+				liveViews.splice(liveViews.indexOf(editor), 1)
+				await editor.dispose()
+				releaseHeldRePin?.()
+				for (let pumped = 0; pumped < 200; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				await deletionObserved
+				await vi.advanceTimersByTimeAsync(0)
+				await ClineProvider["persistedViewStateWriteQueue"]
+				// N1 (review comment 4749102052): the selection the user completed while the deletion waited is
+				// still what durable storage carries for that view. The view is gone, so a rollback that has lost
+				// the ownership record cannot read the choice anywhere else: matching on the profile name here
+				// matches the name this deletion wrote, and the reload would hand that user the deleted profile.
+				expect(durablePin("stable-editor-view")).toBe("keeper-profile")
+				// N2: the sibling that never selected anything of its own is still rolled back: this deletion wrote
+				// that pin, nothing newer moved it, and the fix must not turn into restoring nobody.
+				expect(durablePin("stable-held-view")).toBe("old-profile")
+
+				// N3: the same deletion, one closed view whose pin no write of this session ever claimed: there
+				// is no record to follow, so the profile-name rule decides it and the pin this deletion moved
+				// there comes back. N1 above and N3 here are the two states the fix has to tell apart - a
+				// recorded absence of claim (a selection the user completed) is not the same fact as no record
+				// at all - and both are read in durable storage, where a reload reads them too.
+				expect(durablePin("stable-legacy-view")).toBe("old-profile")
+				// N4: the deletion rejects with the sibling failure it hit, not with a repair of its own.
+				await expect(deletion).rejects.toThrow("held sibling re-pin write down")
+
+				// The semantic core, read where it lives: stable-editor-view carries a recorded claim that the
+				// user own selection then cleared - a record whose value is none - while stable-legacy-view
+				// carries no record of any write at all. The compensation follows the record in the first case
+				// and the profile name in the second. These reads sit after the behavioral asserts above on
+				// purpose: a build without the record fails first on the durable outcome it is meant to explain,
+				// not on a missing property.
+				const pinClaims = ClineProvider["durableViewPinWriteOwnersByViewId"]
+				expect(pinClaims.has("stable-editor-view")).toBe(true)
+				expect(pinClaims.get("stable-editor-view")).toBeUndefined()
+				expect(pinClaims.has("stable-legacy-view")).toBe(false)
+			} finally {
+				releaseHeldRePin?.()
+				try {
+					await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+					await deletionObserved
+				} finally {
+					for (const cleanup of cleanups.reverse()) {
+						cleanup()
+					}
+					vi.useRealTimers()
+					await ClineProvider["persistedViewStateWriteQueue"]
+					for (const instance of built.reverse()) {
+						await instance.dispose()
+					}
+				}
+			}
+		})
+
 		it("replays a rolled-back sibling live pin only where its stored pin came back too", async () => {
 			// Review comment 4746420955 asks the live replay to follow the durable outcome: the durable merge
 			// leg and the live repair leg roll the same views back in two layers, and today they decide
