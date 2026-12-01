@@ -80,6 +80,11 @@ describe("filterToolsForSubagent", () => {
 
 		expect(names).toEqual(["read_file"])
 	})
+
+	it("keeps a tool entry that has no callable name", () => {
+		const noNameTool = { type: "function", function: {} } as OpenAI.Chat.ChatCompletionTool
+		expect(toolNames(filterToolsForSubagent([noNameTool], baseDefinition))).toEqual([undefined])
+	})
 })
 
 describe("filterAllowedFunctionNamesForSubagent", () => {
@@ -94,5 +99,19 @@ describe("filterAllowedFunctionNamesForSubagent", () => {
 		)
 
 		expect(names).toEqual(["read_file", "attempt_completion"])
+	})
+
+	it("applies the deny and allow lists in the callable-name list", () => {
+		const names = filterAllowedFunctionNamesForSubagent(["read_file", "write_to_file", "list_files"], {
+			...baseDefinition,
+			tools: ["read_file"],
+			disallowedTools: ["list_files"],
+		})
+
+		expect(names).toEqual(["read_file"])
+	})
+
+	it("returns undefined names when the list is empty", () => {
+		expect(filterAllowedFunctionNamesForSubagent([], baseDefinition)).toEqual([])
 	})
 })

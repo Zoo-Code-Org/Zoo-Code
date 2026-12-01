@@ -29,4 +29,22 @@ describe("toTranscriptBlocks", () => {
 	it("returns only reasoning when content is missing", () => {
 		expect(toTranscriptBlocks(undefined, "reflection")).toEqual([{ type: "reasoning", text: "reflection" }])
 	})
+
+	it("skips image and other non-rendered block types", () => {
+		const blocks = toTranscriptBlocks([{ type: "image", source: {} }, { type: "tool_use" }], undefined)
+		expect(blocks).toEqual([{ type: "tool_use", id: "undefined", name: "tool", input: "{}" }])
+	})
+
+	it("joins string tool-result arrays with newlines", () => {
+		const [block] = toTranscriptBlocks([{ type: "tool_result", tool_use_id: "t1", content: ["a", "b"] }], undefined)
+		expect(block).toEqual({ type: "tool_result", id: "t1", content: "a\nb" })
+	})
+
+	it("stringifies non-array, non-string tool results", () => {
+		const [block] = toTranscriptBlocks(
+			[{ type: "tool_result", tool_use_id: "t2", content: { ok: true } }],
+			undefined,
+		)
+		expect(block).toEqual({ type: "tool_result", id: "t2", content: '{\n  "ok": true\n}' })
+	})
 })

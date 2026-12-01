@@ -20,6 +20,9 @@ type MockTaskInstance = {
 	subagentSummary?: string
 	subagent?: SubagentTaskContext
 	context?: SubagentTaskContext
+	apiConfiguration?: Record<string, unknown>
+	workspacePath?: string
+	maxTurns?: number
 }
 let lastTask: MockTaskInstance
 // Set before runner.run() so the mock task's run() can reject on the first call.
@@ -31,12 +34,23 @@ vi.mock("../../task/Task", () => {
 		subagentStopRequested = false
 		subagentPartial = false
 		subagentSummary?: string
+		apiConfiguration?: Record<string, unknown>
+		workspacePath?: string
+		maxTurns?: number
 		run = vi.fn(() => (runRejectsWith ? Promise.reject(runRejectsWith) : Promise.resolve(undefined)))
 		abortTask = vi.fn(async () => undefined)
 		getTokenUsage = () => ({ totalTokensIn: 12, totalTokensOut: 3 })
 
-		constructor(options: { subagent?: SubagentTaskContext }) {
+		constructor(options: {
+			subagent?: SubagentTaskContext
+			apiConfiguration?: Record<string, unknown>
+			workspacePath?: string
+			maxTurns?: number
+		}) {
 			this.subagent = options.subagent
+			this.apiConfiguration = options.apiConfiguration
+			this.workspacePath = options.workspacePath
+			this.maxTurns = options.maxTurns
 			lastTask = this as unknown as MockTaskInstance
 		}
 	}
@@ -312,5 +326,98 @@ describe("SubagentRunner", () => {
 		const text = formatSubagentOutcome(outcome)
 		expect(text).toContain('Subagent "explore" completed.')
 		expect(text).toContain("Summary:\ndone")
+	})
+
+	it("applies a model override to the child api configuration", async () => {
+		const runner = new SubagentRunner(
+			makeOptions({
+				request: {
+					agent: "explore",
+					description: "run-1",
+					prompt: "x",
+					isolation: "none",
+					model: "claude-code",
+				},
+			}),
+		)
+		const promise = runner.run()
+
+		expect(lastTask.apiConfiguration).toMatchObject({
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "claude-code",
+		})
+		expect(lastTask.workspacePath).toBe("/workspace")
+
+		lastTask.subagentStopRequested = true
+		await promise
+	})
+
+	it("forwards a transcript chunk to the listener without throwing", () => {
+		const runner = new SubagentRunner(makeOptions())
+		const message = {
+			runId: "run-1",
+			groupId: "group-1",
+			seq: 1,
+			role: "assistant" as const,
+			blocks: [{ type: "text" as const, text: "hi" }],
+		}
+
+		expect(() => runner.forwardTranscript(message)).not.toThrow()
+	})
+
+	it("cleans up the worktree when the finalize step throws", async () => {
+		finalizeWorktreeMock.mockRejectedValue(new Error("busy"))
+		const runner = new SubagentRunner(
+			makeOptions({ request: { agent: "explore", description: "run-1", prompt: "x", isolation: "worktree" } }),
+		)
+		const promise = runner.run()
+		await vi.waitFor(() => expect(lastTask).toBeDefined())
+
+		lastTask.subagentStopRequested = true
+		const outcome = await promise
+
+		// The happy-path finalize rejects and the catch fallback retries it
+		// with a swallow guard, leaving outcome.worktree undefined.
+		expect(finalizeWorktreeMock).toHaveBeenCalledTimes(2)
+		expect(outcome.status).toBe("failed")
+		expect(outcome.worktree).toBeUndefined()
+	})
+
+	it("describes every tool action and caps the live activity feed", async () => {
+		const onProgress = vi.fn()
+		const runner = new SubagentRunner(makeOptions({ onProgress }))
+		const promise = runner.run()
+
+		const context = lastTask.subagent
+		expect(context).toBeDefined()
+
+		const calls: Array<[string, Record<string, unknown>]> = [
+			["search_files", { regex: "zoo", path: "/a.ts" }],
+			["search_files", { path: "/a.ts" }],
+			["list_files", { path: "/src" }],
+			["list_files", {}],
+			["codebase_search", { query: "provider", path: "/" }],
+			["execute_command", { command: "pnpm test" }],
+			["write_to_file", { path: "/x.ts" }],
+			["edit", { path: "/edit.ts" }],
+			["attempt_completion", {}],
+			["unbundled_tool", {}],
+		]
+		for (const [tool, params] of calls) {
+			context!.onToolUse?.(tool, params)
+		}
+
+		// Overflow MAX_ACTIVITY (50) so the trailing splice runs.
+		for (let i = 0; i < 55; i++) {
+			context!.onToolUse?.("read_file", { path: `/file-${i}.ts` })
+		}
+
+		const total = calls.length + 55
+		lastTask.subagentStopRequested = true
+		const outcome = await promise
+
+		expect(outcome.toolCallCount).toBe(total)
+		const lastPatch = onProgress.mock.calls.at(-1)?.[0]
+		expect(lastPatch?.activity.length).toBe(50)
 	})
 })
