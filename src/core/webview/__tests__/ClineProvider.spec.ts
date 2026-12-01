@@ -11084,10 +11084,19 @@ describe("ClineProvider", () => {
 			const attempted: string[] = []
 			const cleanupFirstEditorDown = new Error("cleanup-first-editor-down")
 			const cleanupSecondEditorDown = new Error("cleanup-second-editor-down")
+			// Review comment 4754554479: the sidebar cleanup stays pending. Doubles that resolve at
+			// once cannot tell a helper that awaits each disposal from one that calls dispose and moves
+			// on: the attempt order, the collected rejections and the reported AggregateError all look
+			// the same. Holding the gate makes the pending leg observable, and finally releases it.
+			let releaseSidebar: () => void = () => {}
+			const sidebarGate = new Promise<void>((resolve) => {
+				releaseSidebar = resolve
+			})
 			const sidebar = {
 				view: "sidebar",
 				dispose: async () => {
 					attempted.push("sidebar")
+					await sidebarGate
 				},
 			}
 			const firstEditor = {
@@ -11105,10 +11114,37 @@ describe("ClineProvider", () => {
 				},
 			}
 			let reported: unknown
+			let cleanupPromise: Promise<void> | undefined
+			let cleanupOutcome: Promise<string> | undefined
 			try {
-				await disposeBuiltProvidersAndReportCleanupErrors([sidebar, firstEditor, secondEditor])
-			} catch (cleanupReport: unknown) {
-				reported = cleanupReport
+				cleanupPromise = disposeBuiltProvidersAndReportCleanupErrors([sidebar, firstEditor, secondEditor])
+				// Settles to a word either way: the race below never sees a rejection, and the
+				// rejection stays handled even when an assertion above throws before the await.
+				cleanupOutcome = cleanupPromise.then(
+					() => "fulfilled",
+					() => "rejected",
+				)
+				for (let attempt = 0; attempt < 50 && attempted.length < 3; attempt++) {
+					await new Promise<void>((resolve) => setImmediate(resolve))
+				}
+				// Mid-flight measure: every provider was attempted and the helper own promise is still
+				// unsettled because it waits on the sidebar cleanup. A helper that called dispose
+				// without awaiting it settles here instead, and this race answers "rejected".
+				expect(attempted).toEqual(["second-editor", "first-editor", "sidebar"])
+				const settled = await Promise.race([
+					cleanupOutcome,
+					new Promise<string>((resolve) => setImmediate(() => resolve("pending"))),
+				])
+				expect(settled).toBe("pending")
+				releaseSidebar()
+				try {
+					await cleanupPromise
+				} catch (cleanupReport: unknown) {
+					reported = cleanupReport
+				}
+			} finally {
+				releaseSidebar()
+				await cleanupOutcome
 			}
 			expect(reported).toBeInstanceOf(AggregateError)
 			if (!(reported instanceof AggregateError)) {
