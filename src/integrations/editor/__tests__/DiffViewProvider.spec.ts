@@ -5057,6 +5057,145 @@ describe("DiffViewProvider", () => {
 				// Two looks: the rejected copy, then the answer that nothing follows it.
 				expect(inspections).toBe(2)
 			}, 2000)
+
+			it("keeps the block the user added when a refused region stands before a later one", async () => {
+				// The reviewer fixture for 4750384746, byte for byte: the preview rewrote two
+				// separate regions and the user's save moved the buffer, so the preview's first
+				// region now has two right-side copies - a refusal, and no edit for it. The only
+				// copy of the previewed text the second region has is the one inside the block the
+				// user added at the top. A refusal that leaves the search boundary where it was
+				// lets the later region land in that block, and the rollback writes old2 over the
+				// new2 the user typed there. A refusal has to push the boundary past every place
+				// the refused region could have landed, so this buffer keeps its bytes and both
+				// regions report their refusal.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("shared\nnew2\nlast\nnew1\nshared\nnew1\nshared\nmine\n", {
+					original: "first\nold1\nshared\nold2\nlast\n",
+					previewed: "first\nnew1\nshared\nnew2\nlast\n",
+				})
+
+				// The no-throw rule of this method: a refusal is a report plus an untouched buffer,
+				// never a rejection the caller has to survive.
+				const outcome = await diffViewProvider.revertChanges().then(
+					() => ({ status: "fulfilled" as const }),
+					(reason: unknown) => ({ status: "rejected" as const, reason }),
+				)
+
+				try {
+					expect(outcome.status).toBe("fulfilled")
+					// Nothing is written anywhere: the block the user added keeps its own new2, and the
+					// refused region spends none of the user's bytes on a place it cannot name.
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (ambiguous) - the original text "old1\\n" (surviving lines frame it twice)',
+							),
+						),
+					).toBe(true)
+					// The later region is refused rather than relocated: once the search starts after
+					// both of the refused region's copies, this buffer holds no copy of its previewed
+					// text anywhere at or after the boundary.
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (ambiguous) - the original text "old2\\n" (surviving lines frame it twice)',
+							),
+						),
+					).toBe(true)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+					expect(diffViewProvider.isEditing).toBe(false)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("rolls back a uniquely framed region that sits after both candidates of the refused one", async () => {
+				// The other half, without which the refusal above could quietly become "never place
+				// anything": the same preview and the same user block, plus the second region framed
+				// by both of its neighbours once more - after both copies the first region was
+				// refused for. The boundary stops between those candidates and that framed copy, so
+				// the copy is unique from where the search runs and the rollback takes it. With the
+				// boundary left at zero - the state 4750384746 is about - the copy inside the user
+				// block competes with it, the region is refused for being framed twice, and the
+				// rollback the buffer does name is lost.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { document, saveDoc } = revertUndoSetup(
+					"shared\nnew2\nlast\nnew1\nshared\nnew1\nshared\nmine\nshared\nnew2\nlast\n",
+					{
+						original: "first\nold1\nshared\nold2\nlast\n",
+						previewed: "first\nnew1\nshared\nnew2\nlast\n",
+					},
+				)
+
+				await diffViewProvider.revertChanges()
+
+				try {
+					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+					// Cast because the structural WorkspaceEdit double omits the real class's types.
+					const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+						vscode.Uri,
+						{ start: { line: number; character: number }; end: { line: number; character: number } },
+						string,
+					]
+					expect(uri).toBe(document.uri)
+					expect(text).toBe("old2\n")
+					// Offsets 53 to 58 - line 9 column 0 to line 10 column 0 - the framed copy that sits
+					// after both candidates, not the copy at offsets 7 to 12 inside the block the user
+					// added.
+					expect(range.start.line).toEqual({ line: 9, character: 0 })
+					expect(range.start.character).toEqual({ line: 10, character: 0 })
+					// The refused region is still refused while the later one rolls back: this row is
+					// not the refusal disappearing, it is the boundary moving past it.
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0])).join(" ")
+					expect(warnings).toContain('the original text "old1\\n" (surviving lines frame it twice)')
+					expect(warnings).not.toContain('the original text "old2\\n"')
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("pushes the boundary past both framed copies of the region it refused", async () => {
+				// The same coupling through the other refusal. Here the fully framed copy of the first
+				// region - neighbour line, previewed line, neighbour line - sits in the buffer twice, so
+				// the region is refused as framed twice, and the second region has its only copy between
+				// those two copies. Pushing past the last eligible place means the boundary lands
+				// after the second copy and the second region is refused as well; a refusal that
+				// advanced nothing leaves the boundary at zero and the rollback writes oldB into
+				// the middle of the block the user duplicated.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("head\nnewA\nmid\nnewB\ntail\nhead\nnewA\nmid\nx\n", {
+					original: "head\noldA\nmid\noldB\ntail\n",
+					previewed: "head\nnewA\nmid\nnewB\ntail\n",
+				})
+
+				try {
+					expect(await diffViewProvider.revertChanges()).toBeUndefined()
+					// The framed copy at offsets 14 to 19 sits between the two doubled copies, so it
+					// is behind the boundary the refusal had to set and nothing is written.
+					expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+					const warnings = warnSpy.mock.calls.map((call) => String(call[0]))
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (ambiguous) - the original text "oldA\\n" (surviving lines frame it twice)',
+							),
+						),
+					).toBe(true)
+					expect(
+						warnings.some((value) =>
+							value.includes(
+								'previewUndoRegions: rollback conflict (ambiguous) - the original text "oldB\\n" (surviving lines frame it twice)',
+							),
+						),
+					).toBe(true)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
 		})
 
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a

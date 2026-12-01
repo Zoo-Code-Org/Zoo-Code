@@ -1915,6 +1915,11 @@ export class DiffViewProvider {
 		const changes = diff.diffLines(this.stripAllBOMs(alignedOriginal), alignedPreviewed)
 		const regions: { start: number; end: number; text: string }[] = []
 		let lastUnchanged = ""
+		// The search boundary for the runs after this one: the offset a later region may not
+		// land before. It is written once per changed run, from what that run's own scan found
+		// (regionEnd below), and never read off the edits list. A run the buffer refuses to
+		// place has no edit to derive an advance from, and a boundary left behind a refused
+		// region lets the next region match a copy that stands before it.
 		let prevEnd = 0
 		for (let i = 0; i < changes.length; i++) {
 			const run = changes[i]
@@ -1998,6 +2003,17 @@ export class DiffViewProvider {
 			// line edges with the same surviving neighbour, and nothing in the buffer says which
 			// copy the preview wrote. It ends the way the other two do - no edit, plus a report.
 			let sameSideTwice = false
+			// What this run's own scan learned about the region's places, kept apart from the
+			// edits list: regionEnd is the offset past the last eligible place the scan can find,
+			// and regionScans are the searches that have to run to their end before that offset is
+			// known. An accepted place sets it directly; a refusal pushes it with the searches.
+			let regionEnd = prevEnd
+			const regionScans: {
+				needle: string
+				lead: number
+				width: number
+				landing?: { before: string; after: string }
+			}[] = []
 			for (const attempt of attempts) {
 				if (placed || ambiguousBare || framedTwice || sameSideTwice || sidesDiffer) {
 					break
@@ -2038,6 +2054,7 @@ export class DiffViewProvider {
 							this.secondEligibleCopy(current, attempt.needle, attempt.lead, attempt.width, found + 1)
 						) {
 							framedTwice = true
+							regionScans.push({ needle: attempt.needle, lead: attempt.lead, width: attempt.width })
 							break
 						}
 						// A one-sided match is only the answer while the neighbour on the far side does not
@@ -2050,6 +2067,12 @@ export class DiffViewProvider {
 								: undefined
 						if (otherSide !== undefined && otherSide !== start) {
 							sidesDiffer = true
+							regionScans.push({ needle: attempt.needle, lead: attempt.lead, width: attempt.width })
+							regionScans.push({
+								needle: attempt.side === "right" ? before + added : added + after,
+								lead: attempt.side === "right" ? before.length : 0,
+								width: added.length,
+							})
 							break
 						}
 						// A second copy of the previewed text framed by the same side is the same refusal
@@ -2062,10 +2085,11 @@ export class DiffViewProvider {
 							this.secondEligibleCopy(current, attempt.needle, attempt.lead, attempt.width, found + 1)
 						) {
 							sameSideTwice = true
+							regionScans.push({ needle: attempt.needle, lead: attempt.lead, width: attempt.width })
 							break
 						}
 						regions.push({ start, end, text: removed })
-						prevEnd = end
+						regionEnd = end
 						placed = true
 						break
 					}
@@ -2078,6 +2102,14 @@ export class DiffViewProvider {
 					}
 					if (bareOnly) {
 						ambiguousBare = true
+						// A bare copy is eligible only where the surviving neighbours agree with it, so
+						// this is the one needle whose copies have to be checked against them.
+						regionScans.push({
+							needle: attempt.needle,
+							lead: attempt.lead,
+							width: attempt.width,
+							landing: { before, after },
+						})
 						break
 					}
 					bareOnly = { start, end }
@@ -2119,15 +2151,36 @@ export class DiffViewProvider {
 					// Which class the refusal belongs to is read off the buffer, not off which search
 					// failed: when nothing the record names survives in the buffer, no line frames the
 					// region twice - nothing frames it, whatever the previewed text did on its own.
+					// The refusal still moves the boundary: the buffer holds this region at every one
+					// of these places and names none of them, so a later region may only land after the
+					// last. Deriving the boundary from the edits list instead would leave it behind the
+					// region it just refused, because a refusal is exactly the case with no edit.
+					for (const scan of regionScans) {
+						const past = this.lastEligibleCopyEnd(
+							current,
+							scan.needle,
+							scan.lead,
+							scan.width,
+							regionEnd,
+							scan.landing,
+						)
+						if (past !== undefined && past > regionEnd) {
+							regionEnd = past
+						}
+					}
 					this.reportRollbackConflict(
 						removed,
 						this.rollbackAnchorsSurvive(current, before, after) ? reason : "absent",
 					)
 				} else {
 					regions.push({ start: at.start, end: at.end, text: removed })
-					prevEnd = at.end
+					regionEnd = at.end
 				}
 			}
+			// The boundary the next run searches from, written by this run's scan whichever
+			// way the run ended: an accepted place, the place the neighbours name, or past the
+			// last eligible place of a region the buffer refused to place.
+			prevEnd = regionEnd
 			lastUnchanged = ""
 		}
 		return regions
@@ -2183,6 +2236,45 @@ export class DiffViewProvider {
 			const start = found + lead
 			if (this.previewRegionOnLineEdges(current, start, start + width)) {
 				return true
+			}
+			searchFrom = found + 1
+		}
+	}
+
+	/**
+	 * The end of the last copy of a needle that sits on line edges at or after from,
+	 * or nothing when the buffer holds no such copy. secondEligibleCopy answers whether
+	 * a second place exists and stops at the first one it finds; this runs to the end,
+	 * because a refused region has to leave the search boundary past every place it
+	 * could have landed on and the last of them is the only answer that does that. The
+	 * framed and one-sided needles already carry the neighbour that framed them, so a
+	 * copy of one counts on line edges alone; a bare needle carries no neighbour at
+	 * all, so its copies count only where the surviving neighbours agree with them.
+	 */
+	private lastEligibleCopyEnd(
+		current: string,
+		needle: string,
+		lead: number,
+		width: number,
+		from: number,
+		landing?: { before: string; after: string },
+	): number | undefined {
+		let last: number | undefined
+		let searchFrom = from
+		for (;;) {
+			const found = current.indexOf(needle, searchFrom)
+			// Past the end, indexOf clamps the search index back to the end: a match at a
+			// lower position than the search started from is that clamp, not a copy.
+			if (found === -1 || found < searchFrom) {
+				return last
+			}
+			const start = found + lead
+			const end = start + width
+			const eligible =
+				this.previewRegionOnLineEdges(current, start, end) &&
+				(landing === undefined || this.previewLandedHere(current, start, end, landing.before, landing.after))
+			if (eligible) {
+				last = end
 			}
 			searchFrom = found + 1
 		}
