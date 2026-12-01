@@ -1,0 +1,316 @@
+// npx vitest run core/subagents/__tests__/SubagentRunner.spec.ts
+
+import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
+
+import type { SubagentDefinition } from "@roo-code/types"
+import { SubagentRunner, type RunSubagentOptions } from "../SubagentRunner"
+import type { SubagentSpawnRequest, SubagentTaskContext } from "../types"
+
+vi.mock("../../../utils/storage", () => ({
+	getTaskDirectoryPath: vi.fn(async () => "/global-storage/run-1"),
+}))
+
+// Holds a reference to the last mock Task instance the runner built.
+type MockTaskInstance = {
+	run: ReturnType<typeof vi.fn>
+	abortTask: ReturnType<typeof vi.fn>
+	getTokenUsage: () => { totalTokensIn: number; totalTokensOut: number }
+	subagentStopRequested: boolean
+	subagentPartial: boolean
+	subagentSummary?: string
+	subagent?: SubagentTaskContext
+	context?: SubagentTaskContext
+}
+let lastTask: MockTaskInstance
+// Set before runner.run() so the mock task's run() can reject on the first call.
+let runRejectsWith: Error | undefined
+
+vi.mock("../../task/Task", () => {
+	const Task = class {
+		subagent?: SubagentTaskContext
+		subagentStopRequested = false
+		subagentPartial = false
+		subagentSummary?: string
+		run = vi.fn(() => (runRejectsWith ? Promise.reject(runRejectsWith) : Promise.resolve(undefined)))
+		abortTask = vi.fn(async () => undefined)
+		getTokenUsage = () => ({ totalTokensIn: 12, totalTokensOut: 3 })
+
+		constructor(options: { subagent?: SubagentTaskContext }) {
+			this.subagent = options.subagent
+			lastTask = this as unknown as MockTaskInstance
+		}
+	}
+	return { Task }
+})
+
+vi.mock("../worktree", () => ({
+	createSubagentWorktree: vi.fn(async () => "/worktrees/run-1"),
+	finalizeSubagentWorktree: vi.fn(async () => ({
+		path: "/worktrees/run-1",
+		kept: false,
+		filesChanged: 0,
+	})),
+}))
+
+import { createSubagentWorktree, finalizeSubagentWorktree } from "../worktree"
+import { formatSubagentOutcome } from "../formatSubagentResult"
+
+const createWorktreeMock = vi.mocked(createSubagentWorktree)
+const finalizeWorktreeMock = vi.mocked(finalizeSubagentWorktree)
+
+const definition: SubagentDefinition = {
+	name: "explore",
+	description: "Explores",
+	systemPrompt: "Explore.",
+	source: "builtin",
+	readonly: true,
+}
+
+function makeParentTask() {
+	return {
+		cwd: "/workspace",
+		taskId: "parent-1",
+		apiConfiguration: {
+			apiProvider: providerIdentifiers.anthropic,
+			apiKey: "test-key",
+			consecutiveMistakeLimit: 3,
+			toolRepetitionSoftLimit: 2,
+		},
+	}
+}
+
+function makeProvider() {
+	return {
+		context: { globalStorageUri: { fsPath: "/global-storage" } },
+	}
+}
+
+function makeOptions(overrides: Partial<RunSubagentOptions> = {}): RunSubagentOptions {
+	return {
+		provider: makeProvider() as never,
+		parentTask: makeParentTask() as never,
+		definition,
+		request: {
+			agent: "explore",
+			description: "run-1",
+			prompt: "Investigate",
+			isolation: "none",
+		} as SubagentSpawnRequest,
+		runId: "run-1",
+		groupId: "group-1",
+		toolUseId: "tool-1",
+		maxTurns: 5,
+		onProgress: vi.fn(),
+		onTranscript: vi.fn(),
+		log: vi.fn(),
+		...overrides,
+	}
+}
+
+describe("SubagentRunner", () => {
+	beforeEach(() => {
+		lastTask = undefined as unknown as MockTaskInstance
+		runRejectsWith = undefined
+		createWorktreeMock.mockReset()
+		finalizeWorktreeMock.mockReset()
+		createWorktreeMock.mockResolvedValue("/worktrees/run-1" as never)
+		finalizeWorktreeMock.mockResolvedValue({ path: "/worktrees/run-1", kept: false, filesChanged: 0 } as never)
+	})
+
+	it("runs a subagent and returns a completed outcome", async () => {
+		const onProgress = vi.fn()
+		const runner = new SubagentRunner(makeOptions({ onProgress }))
+
+		const promise = runner.run()
+		expect(lastTask).toBeDefined()
+
+		lastTask.subagentStopRequested = true
+		lastTask.subagentSummary = "Found it"
+		const outcome = await promise
+
+		expect(outcome).toMatchObject({
+			runId: "run-1",
+			agentName: "explore",
+			status: "completed",
+			summary: "Found it",
+			toolCallCount: 0,
+			tokenUsage: { input: 12, output: 3 },
+		})
+		expect(lastTask.run).toHaveBeenCalledTimes(1)
+	})
+
+	it("reports a failed outcome when the task stops without completion", async () => {
+		const runner = new SubagentRunner(makeOptions())
+		const promise = runner.run()
+
+		lastTask.subagentStopRequested = false
+		const outcome = await promise
+
+		expect(outcome.status).toBe("failed")
+		expect(outcome.error).toContain("stopped before calling attempt_completion")
+	})
+
+	it("reports a partial failed outcome at maxTurns", async () => {
+		const runner = new SubagentRunner(makeOptions())
+		const promise = runner.run()
+
+		lastTask.subagentStopRequested = false
+		lastTask.subagentPartial = true
+		const outcome = await promise
+
+		expect(outcome.status).toBe("failed")
+		expect(outcome.partial).toBe(true)
+		expect(outcome.error).toContain("Reached maxTurns (5)")
+	})
+
+	it("marks a run cancelled when requestCancel was called before completion", async () => {
+		const runner = new SubagentRunner(makeOptions({ maxTurns: 0 }))
+		const promise = runner.run()
+
+		lastTask.subagentStopRequested = false
+		runner.requestCancel()
+		expect(lastTask.abortTask).toHaveBeenCalledWith(true)
+
+		// requestCancel aborts the child; the run is then cancelled.
+		lastTask.run.mockResolvedValueOnce(undefined)
+		const outcome = await promise
+		expect(outcome.status).toBe("cancelled")
+	})
+
+	it("reports cancelled when requestCancel fires before the task is created", async () => {
+		const runner = new SubagentRunner(makeOptions())
+		runner.requestCancel()
+		// The run has not been started, so no task exists yet and abort is
+		// skipped; the run still labels its outcome cancelled.
+		const outcome = await runner.run()
+		expect(outcome.status).toBe("cancelled")
+	})
+
+	it("creates a worktree when isolation is worktree", async () => {
+		const runner = new SubagentRunner(
+			makeOptions({ request: { agent: "explore", description: "run-1", prompt: "x", isolation: "worktree" } }),
+		)
+		const promise = runner.run()
+
+		expect(createWorktreeMock).toHaveBeenCalledWith({
+			repoPath: "/workspace",
+			worktreePath: expect.stringContaining("run-1"),
+			log: expect.any(Function),
+		})
+
+		await vi.waitFor(() => expect(lastTask).toBeDefined())
+		lastTask.subagentStopRequested = true
+
+		const outcome = await promise
+		expect(finalizeWorktreeMock).toHaveBeenCalledWith({
+			repoPath: "/workspace",
+			worktreePath: "/worktrees/run-1",
+			log: expect.any(Function),
+		})
+		expect(outcome.worktree).toEqual({ path: "/worktrees/run-1", kept: false, filesChanged: 0 })
+	})
+
+	it("tracks read and write tool activity through the progress callback", async () => {
+		const onProgress = vi.fn()
+		const runner = new SubagentRunner(makeOptions({ onProgress }))
+		const promise = runner.run()
+
+		const context = lastTask.subagent
+		expect(context).toBeDefined()
+		context!.onToolUse?.("read_file", { file_path: "/a.ts" })
+		context!.onToolUse?.("write_to_file", { file_path: "/b.ts" })
+
+		expect(onProgress).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				filesRead: ["/a.ts"],
+				filesModified: ["/b.ts"],
+				toolCallCount: 2,
+			}),
+		)
+
+		lastTask.subagentStopRequested = true
+		const outcome = await promise
+		expect(outcome.filesRead).toEqual(["/a.ts"])
+		expect(outcome.filesModified).toEqual(["/b.ts"])
+		expect(outcome.toolCallCount).toBe(2)
+	})
+
+	it("answers a followup ask with an instruction and other asks with yes", async () => {
+		const runner = new SubagentRunner(makeOptions())
+		const promise = runner.run()
+
+		const context = lastTask.subagent
+		const followup = context!.onAsk?.("followup" as never)
+		expect(followup).toMatchObject({
+			response: "messageResponse",
+			text: expect.stringContaining("best assumption"),
+		})
+
+		const plan = context!.onAsk?.("planModeResponse" as never)
+		expect(plan).toEqual({ response: "yesButtonClicked" })
+
+		lastTask.subagentStopRequested = true
+		await promise
+	})
+
+	it("emits transcript chunks with an incrementing sequence", async () => {
+		const onTranscript = vi.fn()
+		const runner = new SubagentRunner(makeOptions({ onTranscript }))
+		const promise = runner.run()
+
+		const context = lastTask.subagent
+		const blocks = [{ type: "text" as const, text: "hi" }]
+		context!.onTranscriptMessage?.("assistant", blocks)
+
+		expect(onTranscript).toHaveBeenCalledWith({
+			runId: "run-1",
+			groupId: "group-1",
+			seq: 1,
+			role: "assistant",
+			blocks,
+		})
+
+		lastTask.subagentStopRequested = true
+		await promise
+	})
+
+	it("swallows a task run error and reports a failed outcome", async () => {
+		const log = vi.fn()
+		runRejectsWith = new Error("api down")
+		const runner = new SubagentRunner(makeOptions({ log }))
+		const promise = runner.run()
+
+		lastTask.subagentStopRequested = false
+		const outcome = await promise
+
+		// run() logs the error instead of rejecting; the run is failed because
+		// the child did not complete before stopping.
+		expect(log).toHaveBeenCalledWith(expect.stringContaining("ended with an error: api down"))
+		expect(outcome.status).toBe("failed")
+		expect(outcome.error).toContain("stopped before calling attempt_completion")
+	})
+
+	it("falls back to a failed outcome when resolution throws before a status", async () => {
+		const runner = new SubagentRunner(makeOptions())
+		const promise = runner.run()
+
+		// Make getTokenUsage throw during the resolution phase.
+		lastTask.getTokenUsage = (() => {
+			throw new Error("resolution broke")
+		}) as never
+
+		await expect(promise).resolves.toMatchObject({ status: "failed", error: "resolution broke" })
+	})
+
+	it("logs a readable formatted outcome", async () => {
+		const runner = new SubagentRunner(makeOptions())
+		const promise = runner.run()
+		lastTask.subagentStopRequested = true
+		lastTask.subagentSummary = "done"
+		const outcome = await promise
+
+		const text = formatSubagentOutcome(outcome)
+		expect(text).toContain('Subagent "explore" completed.')
+		expect(text).toContain("Summary:\ndone")
+	})
+})
