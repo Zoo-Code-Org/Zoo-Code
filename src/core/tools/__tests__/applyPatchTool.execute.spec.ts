@@ -8,7 +8,7 @@ import path from "path"
 import * as fsPromises from "fs/promises"
 import type { Task } from "../../task/Task"
 import { ObservationRegistry } from "../../task/observationRegistry"
-import { guardedWrite } from "../guardedWrite"
+import { guardedWrite, type GuardedWriteKind, type GuardedWriteOptions } from "../guardedWrite"
 import { ApplyPatchTool } from "../ApplyPatchTool"
 import { CommittedWriteBufferConflictError } from "../../../integrations/editor/committedWriteBufferConflictError"
 import { PostCommitDurabilityError } from "../../../services/file-safety/safeWriteText"
@@ -643,6 +643,59 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(observed?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
 	})
 
+	// Hands the save double to the guard the tool is really talking to. The double forwards the
+	// kind, content and completeness exactly as the tool chose them, so a publish that asked for
+	// create semantics is refused by the create guard and one that asked for edit semantics by the
+	// edit guard. Rows that pin a remediation used to write the expected text into the double by
+	// hand, which let either guard pass. (Row 4753503048.) The argument list is taken as unknown
+	// and narrowed here, because the double itself is an untyped vi.fn().
+	const isGuardedWriteKind = (value: unknown): value is GuardedWriteKind =>
+		value === "create" || value === "update" || value === "edit"
+	const delegateSaveDoubleToGuard = (
+		onCall?: (relPath: string, writeKind: GuardedWriteKind) => void,
+	): { errors: unknown[] } => {
+		const errors: unknown[] = []
+		mockSaveDirectly.mockImplementation(async (...args: unknown[]) => {
+			const [
+				relPath,
+				content,
+				,
+				,
+				,
+				writeKind,
+				completeOverride,
+				approvedOutsideWorkspace,
+				approvedCanonicalTarget,
+			] = args
+			if (typeof relPath !== "string" || typeof content !== "string" || !isGuardedWriteKind(writeKind)) {
+				throw new Error(`unexpected saveDirectly arguments: ${JSON.stringify(args.slice(0, 6))}`)
+			}
+			const options: GuardedWriteOptions = {}
+			if (typeof approvedOutsideWorkspace === "boolean") {
+				options.approvedOutsideWorkspace = approvedOutsideWorkspace
+			}
+			if (typeof approvedCanonicalTarget === "string") {
+				options.approvedCanonicalTarget = approvedCanonicalTarget
+			}
+			onCall?.(relPath, writeKind)
+			try {
+				await guardedWrite(
+					mockTask as Task,
+					relPath,
+					content,
+					writeKind,
+					typeof completeOverride === "boolean" ? completeOverride : undefined,
+					options,
+				)
+			} catch (error) {
+				errors.push(error)
+				throw error
+			}
+			return { newProblemsMessage: "", userEdits: undefined, finalContent: content }
+		})
+		return { errors }
+	}
+
 	it("update: does not observe when the pre- and post-read tokens disagree", async () => {
 		// The file changed mid-read: pre/post stats differ, so no observation is
 		// recorded and the guarded publish surfaces the unobserved-existing
@@ -651,10 +704,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		statMock.mockResolvedValueOnce({ dev: 7n, ino: 4242n, size: 1234n, mtimeNs: 1n, ctimeNs: 2n })
 		statMock.mockResolvedValueOnce({ dev: 7n, ino: 4242n, size: 9999n, mtimeNs: 3n, ctimeNs: 4n })
 
-		const guardError = new Error(
-			"File already exists at src/thing.ts and was not read before this write -- read the file first, then retry.",
-		)
-		mockSaveDirectly.mockRejectedValue(guardError)
+		// The refusal is the guard's own. An update hunk publishes as an edit, so the remediation
+		// is the edit one; the create guard's text written here by hand would have let a publish
+		// that asked for create semantics pass this row unchanged. (Row 4753503048.)
+		const guardSeen = delegateSaveDoubleToGuard()
 
 		await tool.execute({ patch: updatePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -664,10 +717,16 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		})
 
 		expect(mockTask.observationRegistry.has(path.resolve("/workspace/project", "src/thing.ts"))).toBe(false)
-		// The rejection value is controlled here, so assert the exact error that
-		// reached handleError instead of any call: a stat or parse failure would
-		// otherwise satisfy a bare toHaveBeenCalled().
-		expect(mockHandleError).toHaveBeenCalledWith("apply patch", guardError)
+		// Assert the exact rejection that reached handleError: the text the edit guard actually
+		// produces, plus the identity of the object the guard threw and the tool reported.
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "GuardRejectedError",
+				message: "File not read yet -- read the file, then retry.",
+			}),
+		)
+		expect(mockHandleError.mock.calls[0]?.[1]).toBe(guardSeen.errors[0])
 	})
 
 	it("update: does not observe when the post-read stat rejects", async () => {
@@ -680,10 +739,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		statMock.mockResolvedValueOnce({ dev: 7n, ino: 4242n, size: 1234n, mtimeNs: 1n, ctimeNs: 2n })
 		statMock.mockRejectedValueOnce(new Error("EACCES: permission denied"))
 
-		const guardError = new Error(
-			"File already exists at src/thing.ts and was not read before this write -- read the file first, then retry.",
-		)
-		mockSaveDirectly.mockRejectedValue(guardError)
+		// The refusal is the guard's own. An update hunk publishes as an edit, so the remediation
+		// is the edit one; the create guard's text written here by hand would have let a publish
+		// that asked for create semantics pass this row unchanged. (Row 4753503048.)
+		const guardSeen = delegateSaveDoubleToGuard()
 
 		await tool.execute({ patch: updatePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -693,7 +752,14 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		})
 
 		expect(mockTask.observationRegistry.has(path.resolve("/workspace/project", "src/thing.ts"))).toBe(false)
-		expect(mockHandleError).toHaveBeenCalledWith("apply patch", guardError)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "GuardRejectedError",
+				message: "File not read yet -- read the file, then retry.",
+			}),
+		)
+		expect(mockHandleError.mock.calls[0]?.[1]).toBe(guardSeen.errors[0])
 	})
 
 	it("update: does not observe when the pre-read stat rejects", async () => {
@@ -705,10 +771,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		statMock.mockRejectedValueOnce(new Error("EACCES: permission denied"))
 		statMock.mockResolvedValueOnce({ dev: 7n, ino: 4242n, size: 1234n, mtimeNs: 1n, ctimeNs: 2n })
 
-		const guardError = new Error(
-			"File already exists at src/thing.ts and was not read before this write -- read the file first, then retry.",
-		)
-		mockSaveDirectly.mockRejectedValue(guardError)
+		// The refusal is the guard's own. An update hunk publishes as an edit, so the remediation
+		// is the edit one; the create guard's text written here by hand would have let a publish
+		// that asked for create semantics pass this row unchanged. (Row 4753503048.)
+		const guardSeen = delegateSaveDoubleToGuard()
 
 		await tool.execute({ patch: updatePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -720,7 +786,14 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockTask.observationRegistry.has(path.resolve("/workspace/project", "src/thing.ts"))).toBe(false)
 		// The read was not skipped: the publish was still attempted through the guard.
 		expect(mockSaveDirectly).toHaveBeenCalled()
-		expect(mockHandleError).toHaveBeenCalledWith("apply patch", guardError)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "GuardRejectedError",
+				message: "File not read yet -- read the file, then retry.",
+			}),
+		)
+		expect(mockHandleError.mock.calls[0]?.[1]).toBe(guardSeen.errors[0])
 	})
 	it("refuses two updates of one path when the file changed between the reads", async () => {
 		// Row 4753503024 (Major - Data Integrity & Integration - Heavy lift) is headed "Same-path
@@ -1951,10 +2024,7 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		const reg = mockTask.observationRegistry
 		mockedFsPromises.default.stat.mockImplementationOnce(() => Promise.reject(new Error("stat failed")))
 		const observedAtPublish: boolean[] = []
-		mockSaveDirectly.mockImplementationOnce(async () => {
-			observedAtPublish.push(reg.has(destKey))
-			return { newProblemsMessage: "", userEdits: undefined, finalContent: "new content" }
-		})
+		const guardSeen = delegateSaveDoubleToGuard(() => observedAtPublish.push(reg.has(destKey)))
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -1965,12 +2035,22 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 
 		expect(reg.get(path.resolve("/workspace/project", "src/old.ts"))).toBeUndefined()
 		expect(observedAtPublish).toEqual([false])
-		await expect(guardedWrite(mockTask as Task, "src/new.ts", "full replacement", "create")).rejects.toThrow(
-			"File already exists at " +
-				"src/new.ts" +
-				" and was not read before this write -- read the file first, then retry.",
+		// The guard ran inside the tool's own publish, so its refusal is reported the way every
+		// other guard refusal is - through handleError, naming the destination - and the
+		// source unlink never happens because the move never published. (Row 4753503083: the
+		// success double let the tool unlink src/old.ts and the rejection was only checked
+		// afterwards, from outside the publish.)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "GuardRejectedError",
+				message:
+					"File already exists at src/new.ts and was not read before this write -- read the file first, then retry.",
+			}),
 		)
-		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(mockHandleError.mock.calls[0]?.[1]).toBe(guardSeen.errors[0])
+		expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+		expect(reg.get(destKey)).toBeUndefined()
 	})
 
 	it("move: leaves an unobserved destination alone when the source read was partial", async () => {
@@ -2003,9 +2083,15 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	it("move: withdraws the source observation when its unlink fails after the destination published", async () => {
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const reg = mockTask.observationRegistry
-		mockedFsPromises.default.unlink.mockRejectedValueOnce(
-			Object.assign(new Error("EPERM: operation not permitted, unlink"), { code: "EPERM" }),
-		)
+		const events: string[] = []
+		mockedFsPromises.default.unlink.mockImplementationOnce(async () => {
+			events.push("unlink")
+			throw Object.assign(new Error("EPERM: operation not permitted, unlink"), { code: "EPERM" })
+		})
+		mockSaveDirectly.mockImplementationOnce(async () => {
+			events.push("save")
+			return { newProblemsMessage: "", userEdits: undefined, finalContent: "new content" }
+		})
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -2015,6 +2101,13 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		})
 
 		expect(mockSaveDirectly).toHaveBeenCalled()
+		// The order the finding rests on: the destination publishes first and only then is the
+		// source unlink attempted, once, against the source path. (Row 4753503104.)
+		expect(events).toEqual(["save", "unlink"])
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledTimes(1)
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
+		expect(mockHandleError).not.toHaveBeenCalled()
 		expect(reg.has(sourceKey)).toBe(false)
 		// The consequence the finding names: with the source observation gone, a follow-up
 		// targeted write to the source needs a real read instead of riding on the leftover.
@@ -2024,10 +2117,17 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	})
 
 	it("update: surfaces the unobserved-existing remediation as a tool error", async () => {
-		const guardError = new Error(
-			"File already exists at src/thing.ts and was not read before this write -- read the file first, then retry.",
-		)
-		mockSaveDirectly.mockRejectedValue(guardError)
+		// The row has to earn its refusal for real: on the shared identity the read records an
+		// observation and the guard accepts the write, so the bracketing pair below is made to
+		// disagree and nothing is observed. Handing the publish to the guard is what exposed this
+		// - the injected rejection had been standing in for a state the row never armed.
+		const statMock = mockedFsPromises.default.stat
+		statMock.mockResolvedValueOnce({ dev: 7n, ino: 4242n, size: 1234n, mtimeNs: 1n, ctimeNs: 2n })
+		statMock.mockResolvedValueOnce({ dev: 7n, ino: 4242n, size: 9999n, mtimeNs: 3n, ctimeNs: 4n })
+		// The refusal is the guard's own. An update hunk publishes as an edit, so the remediation
+		// is the edit one; the create guard's text written here by hand would have let a publish
+		// that asked for create semantics pass this row unchanged. (Row 4753503048.)
+		const guardSeen = delegateSaveDoubleToGuard()
 
 		await tool.execute({ patch: updatePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -2036,7 +2136,14 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			toolCallId: "test-tool-call-id",
 		})
 
-		expect(mockHandleError).toHaveBeenCalledWith("apply patch", guardError)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "GuardRejectedError",
+				message: "File not read yet -- read the file, then retry.",
+			}),
+		)
+		expect(mockHandleError.mock.calls[0]?.[1]).toBe(guardSeen.errors[0])
 		expect(vi.mocked(mockTask.diffViewProvider.reset)).toHaveBeenCalled()
 		expect(mockTask.didEditFile).toBe(false)
 		expect(mockPushToolResult).not.toHaveBeenCalledWith("Saved file")
