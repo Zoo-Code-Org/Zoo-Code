@@ -605,12 +605,21 @@ describe("ClineProvider - provider profile mutation exclusion", () => {
 			store!.enteredCall("first", "saveConfig", PARKED_NAME),
 		)
 
-		expect(sameNamespaceSettled).toBe(true)
-		expect(patchSettled).toBe(false)
-		expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe("model-seed")
+		try {
+			expect(sameNamespaceSettled).toBe(true)
+			expect(patchSettled).toBe(false)
+			expect(store.record(SEED_PROFILE_NAME)?.apiModelId).toBe("model-seed")
+		} finally {
+			// Review thread 4749096381 (printed at line 590 with original_line 590): the release and the
+			// queue drain used to sit after the assertions above, so a failing assertion left the queued
+			// task and the patch parked on a gate nothing else opened - the afterEach hook releases only
+			// the store save gates, never this local one - and the run then sat out the mutation-queue
+			// timeout, with an unhandled rejection behind the reported failure. Both belong in a finally,
+			// so the gate opens and the queue drains whichever way the assertions go.
+			queueGate.release()
+			await Promise.allSettled([queuedTask, patch, firstSave])
+		}
 
-		queueGate.release()
-		await Promise.all([queuedTask, patch, firstSave])
 		expect(patchSettled).toBe(true)
 		expect(store.record(PARKED_NAME)?.apiModelId).toBe("model-first-writer")
 	})
