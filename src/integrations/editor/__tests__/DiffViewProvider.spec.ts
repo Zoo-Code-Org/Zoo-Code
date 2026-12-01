@@ -4356,6 +4356,85 @@ describe("DiffViewProvider", () => {
 					warnSpy.mockRestore()
 				}
 			})
+
+			it("accepts a previewed EOF line located by the newline the user typed", async () => {
+				// The reviewer fixture: the file ended without a trailing newline, the preview rewrote that
+				// last line, and the user then typed a line of their own and saved. The recorded run ends
+				// the recorded text, so it carries no separator of its own, and the separator the buffer
+				// shows after the previewed line is the one the user typed. The region still ends at a
+				// line edge - the edge that separator begins on - and the rollback leaves the user newline
+				// in front of the user line. matchLineEndings normalizes the record to the buffer endings
+				// first, so what this row is about is which line is swapped and which separator survives.
+				// The warn spy is restored in finally so a failed assertion here cannot leak it.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { document, saveDoc } = revertUndoSetup("head\nnew\nuser\n", {
+					original: "head\nold",
+					previewed: "head\nnew",
+				})
+
+				try {
+					await diffViewProvider.revertChanges()
+
+					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+					const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+						vscode.Uri,
+						{ start: { line: number; character: number }; end: { line: number; character: number } },
+						string,
+					]
+					expect(uri).toBe(document.uri)
+					// The previewed line goes back to the original text, and the replacement brings no newline
+					// with it: the newline that keeps the buffer whole is the one the user typed at offset 8.
+					expect(text).toBe("old")
+					// The mocked Range double folds a two-argument construction into start as
+					// { line: from, character: to }: the pair is offset 5 - just after head - to offset 8, that is
+					// line 1 column 0 to line 1 column 3 - inside the previewed line and in front of the newline
+					// the user typed.
+					expect(range.start.line).toEqual({ line: 1, character: 0 })
+					expect(range.start.character).toEqual({ line: 1, character: 3 })
+					expect(range.end).toEqual({ line: undefined, character: undefined })
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain(
+						"rollback conflict",
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
+			it("keeps the user appended copy of the previewed line out of the rollback", async () => {
+				// The same EOF shape, and the line the user typed happens to carry the very text the preview
+				// wrote. The scan takes the first match on line edges - the line the preview landed on -
+				// and the copy inside the appended text is left alone byte for byte: a match inside the
+				// text the user added is not the place the preview mapped to, and one replace is the whole
+				// rollback. The warn spy is restored in finally so a failed assertion here cannot leak it.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const { saveDoc } = revertUndoSetup("head\nnew\nnew\n", {
+					original: "head\nold",
+					previewed: "head\nnew",
+				})
+
+				try {
+					await diffViewProvider.revertChanges()
+
+					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+					const [, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+						vscode.Uri,
+						{ start: { line: number; character: number }; end: { line: number; character: number } },
+						string,
+					]
+					expect(text).toBe("old")
+					// Folded offsets 5 to 8 - the previewed line the preview wrote - and not 9 to 12, the copy
+					// the user appended after it: line 1 column 0 to line 1 column 3.
+					expect(range.start.line).toEqual({ line: 1, character: 0 })
+					expect(range.start.character).toEqual({ line: 1, character: 3 })
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain(
+						"rollback conflict",
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
 		})
 
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a

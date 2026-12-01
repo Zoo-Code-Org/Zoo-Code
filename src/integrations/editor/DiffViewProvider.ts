@@ -1971,11 +1971,15 @@ export class DiffViewProvider {
 					}
 					const start = found + attempt.lead
 					const end = start + attempt.width
-					// Changed runs are whole lines: a region starts just after a newline
-					// and ends on the newline its last line carries.
+					// Changed runs are whole lines: a region starts just after a newline and ends on the
+					// newline its last line carries. The exception is the tail of a record: a previewed run
+					// that ended the recorded text carried no separator of its own, and once the user
+					// appends a line the separator the buffer shows after that run is the user's. The
+					// region then ends just before that separator - still a line edge - and putting the
+					// original text back leaves the newline the user typed exactly where the user typed it.
 					const aligned =
 						(start === 0 || current.charAt(start - 1) === "\n") &&
-						(end === current.length || current.charAt(end - 1) === "\n")
+						(end === current.length || current.charAt(end - 1) === "\n" || current.charAt(end) === "\n")
 					if (!aligned) {
 						from = found + 1
 						continue

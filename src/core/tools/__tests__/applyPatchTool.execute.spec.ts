@@ -1587,6 +1587,99 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(reg.get(sourceKey)?.complete).toBe(true)
 		expect(mockHandleError).not.toHaveBeenCalled()
 	})
+	it("move: withdraws the stored token when the later read rejects at its pre-read", async () => {
+		// Finding 4747783171 asks for the probe that rejects after an earlier read already verified.
+		// The two neighbours of this state are pinned above: one rejects the only read this execute
+		// makes, so no token was stored yet and the withdrawal has nothing to act on there; the other
+		// rejects nothing - its later pair answers with two different versions, which runs the
+		// disagreed-pair clear rather than the clear for a probe that could not answer at all. Here
+		// the in-place update read verifies first and stores its version, and the move read of the
+		// same path pre-reads an EIO while its post-read answers normally: the pair names no version,
+		// verification did not happen, and a standing token describes a version this call cannot
+		// connect to the bytes it found. It is withdrawn, and the move hands the guard false.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const reg = mockTask.observationRegistry
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		// The in-place update read is stats one and two and answers with the identity every
+		// committed row uses, so its pair agrees and verifies. Stat 3 belongs to the move
+		// read of the same path and rejects with EIO.
+		let sourceStats = 0
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === sourceKey && ++sourceStats === 3) {
+				return Promise.reject(Object.assign(new Error("EIO: i/o error, stat failed"), { code: "EIO" }))
+			}
+			return Promise.resolve(_identityOf(String(target)))
+		})
+
+		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-token-withdrawn-by-rejected-preread",
+		})
+
+		// Both publishes ran: the in-place update first, then the move onto the destination.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
+		// The seventh argument is the completeness authorization the move hands the guard. With
+		// the stored token still standing the entry version equals it and the argument is true;
+		// a probe that could not answer must withdraw it, so the honest claim is false.
+		expect(mockSaveDirectly.mock.calls[1]?.[6]).toBe(false)
+		// The move completed and the model earned entry is untouched: what the rejected probe
+		// withdraws is this execute map entry, not the read the model actually made.
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
+		expect(reg.get(sourceKey)?.complete).toBe(true)
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("move: withdraws the stored token when the later read rejects at its post-read", async () => {
+		// The other member of the pair, and the one a withdrawal keyed on the pre-read alone would
+		// miss: the pre-read of the move read answers with the file identity while the post-read
+		// rejects with EIO. The in-place update read verified and stored its version first. A probe
+		// that cannot answer says nothing about the version the pair was meant to prove, so the
+		// standing token is withdrawn for exactly the reason the disagreed pair withdraws its own,
+		// and the honest argument to the create guard is false. The publish still runs: what the
+		// guard makes of the destination is the guard business, not a reason to claim a full read.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const reg = mockTask.observationRegistry
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		// The in-place update read is stats one and two and answers with the identity every
+		// committed row uses, so its pair agrees and verifies. Stat 4 belongs to the move
+		// read of the same path and rejects with EIO.
+		let sourceStats = 0
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === sourceKey && ++sourceStats === 4) {
+				return Promise.reject(Object.assign(new Error("EIO: i/o error, stat failed"), { code: "EIO" }))
+			}
+			return Promise.resolve(_identityOf(String(target)))
+		})
+
+		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-token-withdrawn-by-rejected-postread",
+		})
+
+		// Both publishes ran: the in-place update first, then the move onto the destination.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
+		// The seventh argument is the completeness authorization the move hands the guard. With
+		// the stored token still standing the entry version equals it and the argument is true;
+		// a probe that could not answer must withdraw it, so the honest claim is false.
+		expect(mockSaveDirectly.mock.calls[1]?.[6]).toBe(false)
+		// The move completed and the model earned entry is untouched: what the rejected probe
+		// withdraws is this execute map entry, not the read the model actually made.
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
+		expect(reg.get(sourceKey)?.complete).toBe(true)
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
 
 	// Row 4507855182 (measured): the destination commits and the source unlink below never runs,
 	// so a move that hits a buffer conflict is half-applied. The report has to name both paths
