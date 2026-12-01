@@ -2568,8 +2568,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// released — immediately when idle, or when the last request, retry,
 		// background drain, or condense that leased it settles.
 		const previousApi = this.api
+		// Construction first. A handler constructor can reject settings the profile schema
+		// accepts - an Azure AI Inference base URL together with openAiUseResponsesApi is
+		// one - and a task that keeps running on its old handler must not end up reporting
+		// settings that no handler was ever built for. The profile-mutation rollback
+		// re-points a renamed task through its sticky profile name, and a task whose rebuild
+		// threw before that name was written is skipped by that reverse pass, so nothing
+		// downstream would undo a settings half this call had already assigned. Until
+		// construction returns this method touches neither the settings, nor the handler,
+		// nor the release queue.
+		const nextApi = buildApiHandler(newApiConfiguration)
 		this.apiConfiguration = newApiConfiguration
-		this.api = buildApiHandler(this.apiConfiguration)
+		this.api = nextApi
 		this.retireApi(previousApi)
 
 		// Refresh only the soft tool-repetition limit from the new profile so an
