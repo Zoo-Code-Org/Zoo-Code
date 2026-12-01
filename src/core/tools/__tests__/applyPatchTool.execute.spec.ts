@@ -1604,11 +1604,25 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// committed row uses, so its pair agrees and verifies. Stat 3 belongs to the move
 		// read of the same path and rejects with EIO.
 		let sourceStats = 0
+		// The move asks the filesystem what each of its two names refers to, so the destination has
+		// a probe of its own in this state. The patch is about to create that path, and a double
+		// that answers it with a file identity describes a file already sitting there beside a
+		// publish the guard is about to run in create mode - the one state the create guard
+		// refuses. The answer is recorded so the row cannot drift back to the lying world.
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const destStatAnswers: string[] = []
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
 		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
 			if (String(target) === sourceKey && ++sourceStats === 3) {
 				return Promise.reject(Object.assign(new Error("EIO: i/o error, stat failed"), { code: "EIO" }))
 			}
-			return Promise.resolve(_identityOf(String(target)))
+			if (String(target) === destKey) {
+				destStatAnswers.push("ENOENT")
+				return Promise.reject(
+					Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" }),
+				)
+			}
+			return sharedIdentity(target)
 		})
 
 		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
@@ -1632,7 +1646,20 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
 		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
 		expect(reg.get(sourceKey)?.complete).toBe(true)
+		// The destination was probed and answered absent: that is the only state a create-mode
+		// publish tells the truth about. The answer comes from the double itself, so pinning it
+		// here is what stops the fixture from describing the path as present again in silence.
+		expect(destStatAnswers).toEqual(["ENOENT"])
+		// The destination access probe at ApplyPatchTool.ts:729 belongs to the branch that
+		// downgrades an existing destination the model had read. This state observes the source
+		// only, so that branch never runs and the shared access double is never asked about the
+		// destination. Pinned rather than answered, because the fixture makes no claim about a
+		// probe this state does not make.
+		expect(mockedFsPromises.default.access.mock.calls.map((call) => String(call[0]))).not.toContain(destKey)
 		expect(mockHandleError).not.toHaveBeenCalled()
+		// Hand the stat double back: beforeEach clears calls but keeps implementations, so an
+		// implementation set inside one row answers for every later row as well.
+		mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
 	})
 
 	it("move: withdraws the stored token when the later read rejects at its post-read", async () => {
@@ -1650,11 +1677,25 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// committed row uses, so its pair agrees and verifies. Stat 4 belongs to the move
 		// read of the same path and rejects with EIO.
 		let sourceStats = 0
+		// The move asks the filesystem what each of its two names refers to, so the destination has
+		// a probe of its own in this state. The patch is about to create that path, and a double
+		// that answers it with a file identity describes a file already sitting there beside a
+		// publish the guard is about to run in create mode - the one state the create guard
+		// refuses. The answer is recorded so the row cannot drift back to the lying world.
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const destStatAnswers: string[] = []
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
 		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
 			if (String(target) === sourceKey && ++sourceStats === 4) {
 				return Promise.reject(Object.assign(new Error("EIO: i/o error, stat failed"), { code: "EIO" }))
 			}
-			return Promise.resolve(_identityOf(String(target)))
+			if (String(target) === destKey) {
+				destStatAnswers.push("ENOENT")
+				return Promise.reject(
+					Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" }),
+				)
+			}
+			return sharedIdentity(target)
 		})
 
 		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
@@ -1678,7 +1719,20 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
 		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
 		expect(reg.get(sourceKey)?.complete).toBe(true)
+		// The destination was probed and answered absent: that is the only state a create-mode
+		// publish tells the truth about. The answer comes from the double itself, so pinning it
+		// here is what stops the fixture from describing the path as present again in silence.
+		expect(destStatAnswers).toEqual(["ENOENT"])
+		// The destination access probe at ApplyPatchTool.ts:729 belongs to the branch that
+		// downgrades an existing destination the model had read. This state observes the source
+		// only, so that branch never runs and the shared access double is never asked about the
+		// destination. Pinned rather than answered, because the fixture makes no claim about a
+		// probe this state does not make.
+		expect(mockedFsPromises.default.access.mock.calls.map((call) => String(call[0]))).not.toContain(destKey)
 		expect(mockHandleError).not.toHaveBeenCalled()
+		// Hand the stat double back: beforeEach clears calls but keeps implementations, so an
+		// implementation set inside one row answers for every later row as well.
+		mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
 	})
 
 	// Row 4507855182 (measured): the destination commits and the source unlink below never runs,
