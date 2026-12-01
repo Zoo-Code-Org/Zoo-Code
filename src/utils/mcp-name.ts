@@ -7,7 +7,7 @@ import {
 	isMcpToolNameAmbiguous,
 	resolveMcpToolAlias,
 	recordMcpToolAlias,
-	resolveMcpToolEcho,
+	resolveMcpToolEchoRecord,
 	isMcpToolEchoAmbiguous,
 } from "./mcp-name-ledger"
 
@@ -137,7 +137,7 @@ export function sanitizeMcpName(name: string): string {
  *
  * @returns A sanitized function name in the format mcp--serverName--toolName
  */
-export function buildMcpToolName(serverName: string, toolName: string, scopeId?: string): string {
+export function computeMcpToolName(serverName: string, toolName: string): string {
 	const sanitizedServer = sanitizeMcpName(serverName)
 	const sanitizedTool = sanitizeMcpName(toolName)
 
@@ -145,114 +145,101 @@ export function buildMcpToolName(serverName: string, toolName: string, scopeId?:
 	const fullName = `${MCP_TOOL_PREFIX}${MCP_TOOL_SEPARATOR}${sanitizedServer}${MCP_TOOL_SEPARATOR}${sanitizedTool}`
 
 	// Truncate if necessary (max 64 chars for Gemini)
-	const functionName = fullName.length > 64 ? fullName.slice(0, 64) : fullName
+	return fullName.length > 64 ? fullName.slice(0, 64) : fullName
+}
+
+/**
+ * Record the original server and tool names under a function name that a
+ * build is about to advertise. Callers that deduplicate or filter after
+ * computing the name (getMcpServerTools) record only the pairs that survive
+ * as advertised tools, so an unadvertised pair never turns a valid name
+ * ambiguous (CR thread 4747545462).
+ *
+ * @param functionName - The exact function name being advertised
+ * @param serverName - The MCP server name
+ * @param toolName - The MCP tool name
+ * @param scopeId - Optional scope of the build (createMcpToolAliasScope)
+ */
+export function recordMcpToolName(functionName: string, serverName: string, toolName: string, scopeId?: string): void {
+	recordMcpToolAlias(functionName, serverName, toolName, scopeId)
+}
+
+/**
+ * Build a full MCP tool function name from server and tool names and record
+ * the original pair under it.
+ *
+ * The format is: mcp--{sanitized_server_name}--{sanitized_tool_name}
+ * The total length is capped at 64 characters to conform to API limits.
+ *
+ * @param serverName - The MCP server name
+ * @param toolName - The MCP tool name
+ * @param scopeId - Optional scope of the build (createMcpToolAliasScope).
+ * The caller's ledger records are released together when the scope ends,
+ * so a replaced server's pair stops conflicting with its replacement.
+ * Builds without a scope record for the whole process.
+ *
+ * @returns A sanitized function name in the format mcp--serverName--toolName
+ */
+export function buildMcpToolName(serverName: string, toolName: string, scopeId?: string): string {
+	const functionName = computeMcpToolName(serverName, toolName)
 
 	// The sanitized name may have lost characters (dots, spaces) or length.
 	// Record the original pair under the exact name the model will call, so
 	// parseMcpToolName can hand them back (issue #2338).
-	recordMcpToolAlias(functionName, serverName, toolName, scopeId)
+	recordMcpToolName(functionName, serverName, toolName, scopeId)
 
 	return functionName
 }
 
 /**
- * Upper bound on the "__" runs a name may carry before candidate key
- * enumeration is skipped. Models rewrite the "--" separator as "__", and a
- * server or tool name may hold its own "__", so more than one position can
- * be a separator. Each subset of runs maps back to "--" to form one
- * candidate ledger key. Real names carry a handful of runs; a name beyond
- * this bound keeps the legacy split behavior instead of a combinatorial
- * search over the ledger.
+ * One parse outcome: the pair plus, when the ledger resolved it, the exact
+ * function name an advertisement used. An unresolved-but-not-ambiguous
+ * name keeps the legacy split behavior.
  */
-const MAX_CANDIDATE_SEPARATORS = 6
-
-/**
- * Build every candidate ledger key for an echoed function name.
- *
- * The model echoes "mcp--svc__prod--readfile" as "mcp__svc__prod__readfile",
- * where the first and last "__" are rewritten separators and the middle one
- * belongs to the server name. A single normalized form cannot recover that
- * key, so each subset of "__" runs is mapped back to "--" and checked
- * against the ledger. The raw form itself is skipped: the caller already
- * tried it as an exact key.
- */
-function ledgerCandidateKeys(mcpToolName: string): string[] {
-	const segments = mcpToolName.split("__")
-	const runs = segments.length - 1
-	if (runs < 1 || runs > MAX_CANDIDATE_SEPARATORS) {
-		return []
-	}
-	const keys: string[] = []
-	for (let mask = 1; mask < 1 << runs; mask++) {
-		let key = segments[0]
-		for (let i = 0; i < runs; i++) {
-			key += (mask & (1 << i) ? MCP_TOOL_SEPARATOR : "__") + segments[i + 1]
-		}
-		keys.push(key)
-	}
-	return keys
+export interface McpToolNameParse {
+	serverName: string
+	toolName: string
+	/** The recorded function name, when the ledger resolved the input. */
+	advertisedName?: string
 }
 
+type McpLedgerLookup = McpToolNameParse | "ambiguous" | undefined
+
 /**
- * Parse an MCP tool function name back into server and tool names.
- * This handles both hyphen and underscore separators using fuzzy matching.
- *
- * A name the ledger marks ambiguous resolves to null: it was advertised for
- * two different pairs, so no pair is safe to return.
- *
- * @param mcpToolName - The full MCP tool name (e.g., "mcp--weather--get_forecast" or "mcp__weather__get_forecast")
- * @returns An object with serverName and toolName, or null if parsing fails
+ * Run the ledger lookups for one candidate name. The exact key answers
+ * first; then the echo keys of the raw and the normalized form. A name
+ * that carries both structural separators dashed ("mcp--svc--tool") skips
+ * the echo lookups: the canonical form parses by its own separators, and
+ * an echo lookup would let the other half of a hyphen/underscore boundary
+ * pair resolve for it (CR thread 4747545501). The ambiguity checks still
+ * read the echo space, so a conflicted echo refuses a canonical name too.
+ * Echo keys fold "-" into "_", so an echo that also rewrites hyphens finds
+ * the recorded binding or refuses a shared one instead of reaching the
+ * legacy split (CR thread 4747545523).
  */
-export function parseMcpToolName(mcpToolName: string): { serverName: string; toolName: string } | null {
-	// Prefer the exact pair recorded when the name was built: sanitization may
-	// have deleted characters that the split below can never restore (issue
-	// #2338). The raw name is tried first, then the recorded echo bindings of
-	// the raw and the normalized form. Models rewrite the "--" separators as
-	// "__", and a separator can overlap an underscore the server or tool name
-	// already carries, so no split of the echoed string recovers every
-	// recorded key (CR thread 4713678648): the ledger indexes each record by
-	// its echo form instead. An echo bound to two different pairs resolves to
-	// nothing here; the ambiguity check below refuses the call.
-	const normalizedName = normalizeMcpToolName(mcpToolName)
-	const alias =
-		resolveMcpToolAlias(mcpToolName) ?? resolveMcpToolEcho(mcpToolName) ?? resolveMcpToolEcho(normalizedName)
-	if (alias) {
-		return { serverName: alias.serverName, toolName: alias.toolName }
+function ledgerLookup(mcpToolName: string, normalizedName: string): McpLedgerLookup {
+	const exact = resolveMcpToolAlias(mcpToolName)
+	if (exact) {
+		return { serverName: exact.serverName, toolName: exact.toolName, advertisedName: mcpToolName }
 	}
 
-	// An echoed name whose server or tool name carries its own "__" hides the
-	// recorded key: the rewrite of the separators cannot be told apart from
-	// the name's own underscores. Enumerate the candidate keys instead.
-	// Every candidate must agree on one pair; two different pairs, or a
-	// candidate the ledger marks ambiguous, leave the call unresolved.
-	let candidate: { serverName: string; toolName: string } | undefined
-	let ambiguous =
+	const dashedSeparators = (mcpToolName.match(/--/g) ?? []).length >= 2
+	if (!dashedSeparators) {
+		const echo = resolveMcpToolEchoRecord(mcpToolName) ?? resolveMcpToolEchoRecord(normalizedName)
+		if (echo) {
+			return { serverName: echo.serverName, toolName: echo.toolName, advertisedName: echo.functionName }
+		}
+	}
+
+	const ambiguous =
 		isMcpToolNameAmbiguous(mcpToolName) ||
 		isMcpToolNameAmbiguous(normalizedName) ||
 		isMcpToolEchoAmbiguous(mcpToolName) ||
 		isMcpToolEchoAmbiguous(normalizedName)
-	for (const key of ledgerCandidateKeys(mcpToolName)) {
-		if (isMcpToolNameAmbiguous(key)) {
-			ambiguous = true
-			break
-		}
-		const hit = resolveMcpToolAlias(key)
-		if (!hit) {
-			continue
-		}
-		if (candidate && (candidate.serverName !== hit.serverName || candidate.toolName !== hit.toolName)) {
-			ambiguous = true
-			break
-		}
-		candidate ??= hit
-	}
-	if (ambiguous) {
-		return null
-	}
-	if (candidate) {
-		return { serverName: candidate.serverName, toolName: candidate.toolName }
-	}
+	return ambiguous ? "ambiguous" : undefined
+}
 
+function legacySplit(normalizedName: string): McpToolNameParse | null {
 	// Normalize the name to handle both separator styles
 	const prefix = MCP_TOOL_PREFIX + MCP_TOOL_SEPARATOR
 	if (!normalizedName.startsWith(prefix)) {
@@ -279,6 +266,76 @@ export function parseMcpToolName(mcpToolName: string): { serverName: string; too
 		serverName,
 		toolName,
 	}
+}
+
+/**
+ * Parse an MCP tool function name back into server and tool names.
+ *
+ * An explicit internal test seam: production resolves through
+ * parseMcpToolNameResolved, which additionally carries the advertised
+ * function name; this thin wrapper keeps the plain pair shape the specs
+ * assert on.
+ *
+ * A name the ledger marks ambiguous resolves to null: it was advertised for
+ * two different pairs, so no pair is safe to return.
+ *
+ * @param mcpToolName - The full MCP tool name (e.g., "mcp--weather--get_forecast" or "mcp__weather__get_forecast")
+ * @returns An object with serverName and toolName, or null if parsing fails
+ * @internal
+ */
+export function parseMcpToolName(mcpToolName: string): { serverName: string; toolName: string } | null {
+	const parsed = parseMcpToolNameResolved(mcpToolName)
+	return parsed ? { serverName: parsed.serverName, toolName: parsed.toolName } : null
+}
+
+/**
+ * Parse an MCP tool function name, carrying the advertised function name
+ * when the ledger resolved the input. The exact pair recorded when the name
+ * was built wins first: sanitization may have deleted characters that the
+ * legacy split can never restore (issue #2338). The echo lookups then cover
+ * the rewrites models send, where a separator can overlap a hyphen or
+ * underscore the name already carries and no split recovers the recorded
+ * key (CR thread 4713678648). An ambiguous name resolves to null.
+ *
+ * @param mcpToolName - The full MCP tool name (e.g., "mcp--weather--get_forecast" or "mcp__weather__get_forecast")
+ * @returns The parse with the advertised name when known, or null if parsing fails
+ */
+export function parseMcpToolNameResolved(mcpToolName: string): McpToolNameParse | null {
+	const normalizedName = normalizeMcpToolName(mcpToolName)
+
+	const lookup = ledgerLookup(mcpToolName, normalizedName)
+	if (lookup === "ambiguous") {
+		return null
+	}
+	if (lookup) {
+		return { serverName: lookup.serverName, toolName: lookup.toolName, advertisedName: lookup.advertisedName }
+	}
+
+	// Names no build ever produced keep the legacy split behavior.
+	return legacySplit(normalizedName)
+}
+
+/**
+ * Why a model-sent MCP tool name must refuse, when it must. Returns a
+ * message for a name the ledger marks ambiguous — two different pairs were
+ * advertised under it, so no routing is safe — and undefined for any other
+ * name. Callers turn the message into an explicit tool error, so the model
+ * learns the refusal instead of seeing "Unknown tool" (CR thread
+ * 4747545511).
+ */
+export function getMcpToolNameRejection(mcpToolName: string): string | undefined {
+	if (!isMcpTool(mcpToolName)) {
+		return undefined
+	}
+	const normalizedName = normalizeMcpToolName(mcpToolName)
+	if (ledgerLookup(mcpToolName, normalizedName) !== "ambiguous") {
+		return undefined
+	}
+	return (
+		`Tool name "${mcpToolName}" is ambiguous: it was advertised for more than one ` +
+		`MCP server and tool pair, so the call was refused instead of routing to the wrong server. ` +
+		`The server list changed recently; ask for the current MCP tool list and call the advertised name again.`
+	)
 }
 
 /**

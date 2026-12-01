@@ -16,7 +16,13 @@ import type {
 	ApiStreamToolCallDeltaChunk,
 	ApiStreamToolCallEndChunk,
 } from "../../api/transform/stream"
-import { MCP_TOOL_PREFIX, MCP_TOOL_SEPARATOR, parseMcpToolName, normalizeMcpToolName } from "../../utils/mcp-name"
+import {
+	MCP_TOOL_PREFIX,
+	MCP_TOOL_SEPARATOR,
+	isMcpTool,
+	parseMcpToolNameResolved,
+	normalizeMcpToolName,
+} from "../../utils/mcp-name"
 
 /**
  * Helper type to extract properly typed native arguments for a given tool.
@@ -750,12 +756,14 @@ export class NativeToolCallParser {
 	}): ToolUse<TName> | McpToolUse | null {
 		// Check if this is a dynamic MCP tool (mcp--serverName--toolName)
 		// Also handle models that output underscores instead of hyphens (mcp__serverName__toolName)
-		const mcpPrefix = MCP_TOOL_PREFIX + MCP_TOOL_SEPARATOR
-
 		if (typeof toolCall.name === "string") {
-			// Normalize the tool name to handle models that output underscores instead of hyphens
-			const normalizedName = normalizeMcpToolName(toolCall.name)
-			if (normalizedName.startsWith(mcpPrefix)) {
+			// Forward every MCP-shaped name, not only names that normalize to
+			// the mcp-- prefix: a mixed-separator echo (mcp__server--tool) never
+			// normalizes, but the ledger resolves it through its recorded key
+			// when it was advertised (CR thread 4747545572).
+			if (isMcpTool(toolCall.name)) {
+				// Normalize the tool name to handle models that output underscores instead of hyphens
+				const normalizedName = normalizeMcpToolName(toolCall.name)
 				// Forward the raw echoed name too: normalizing collapses the
 				// "__" runs that belong to the server or tool name itself, and
 				// the ledger lookup needs them intact to find the recorded key.
@@ -1140,7 +1148,7 @@ export class NativeToolCallParser {
 			// The raw echoed name is preferred: parseMcpToolName rebuilds the
 			// recorded ledger key from it, keeping the "__" runs that belong to
 			// the server or tool name instead of normalizing them away first.
-			const parsed = parseMcpToolName(toolCall.rawName ?? toolCall.name)
+			const parsed = parseMcpToolNameResolved(toolCall.rawName ?? toolCall.name)
 			if (!parsed) {
 				console.error(`Invalid dynamic MCP tool name format: ${toolCall.name} (normalized: ${normalizedName})`)
 				return null
@@ -1151,8 +1159,11 @@ export class NativeToolCallParser {
 			const result: McpToolUse = {
 				type: "mcp_tool_use" as const,
 				id: toolCall.id,
-				// Keep the original tool name (e.g., "mcp--serverName--toolName") for API history
-				name: toolCall.name,
+				// History keeps the name the ledger resolved: a resolved echo
+				// names the advertisement the model meant, so a follow-up turn
+				// echoes the advertised form again (CR thread 4747545559).
+				// Names the legacy split produced keep the model's string.
+				name: parsed.advertisedName ?? toolCall.name,
 				serverName,
 				toolName,
 				arguments: args,

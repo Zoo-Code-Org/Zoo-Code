@@ -7,10 +7,12 @@
  * names: a tool "System.readFile" reaches the server as "SystemreadFile"
  * (issue #2338). The ledger records the original pair under the exact
  * function name at advertisement time and hands it back at parse time.
- * It also indexes every record under the name's echo form, the string a
- * model produces when it rewrites each "--" separator as "__", so a
- * parser can check all bindings of an echoed name before it resolves
- * anything (CR thread 4713678648).
+ * It also indexes every record under the name's echo key, the string a
+ * model produces when it rewrites each "--" separator as "__" (some
+ * models also rewrite the remaining hyphens as underscores, so the key
+ * treats "-" and "_" as equal, CR thread 4747545523), so a parser can
+ * check all bindings of an echoed name before it resolves anything
+ * (CR thread 4713678648).
  *
  * Records are scoped. Every build of an MCP tool list runs inside a scope
  * owned by the caller (McpHub creates one per server-list generation and
@@ -48,13 +50,25 @@ interface PairRecord extends McpToolAlias {
 const ledger = new Map<string, Map<string, PairRecord>>()
 
 /**
- * Echo form -> the function names recorded under it. Two distinct function
- * names can share one echo form when a separator overlaps an underscore the
- * server or tool name already carries: "mcp--svc_--ping" and
- * "mcp--svc--_ping" both echo as "mcp__svc___ping". A shared echo binds two
- * pairs to one name and must refuse (CR thread 4713678648).
+ * Echo key -> the function names recorded under it. The key is the echo
+ * form with "-" and "_" folded together, so a model that rewrites every
+ * hyphen to an underscore still lands on the recorded binding. Two
+ * distinct function names can share one key when a separator overlaps a
+ * hyphen or underscore the name already carries: "mcp--svc_--ping" and
+ * "mcp--svc--_ping" share "mcp__svc___ping". A shared key binds two pairs
+ * to one name and must refuse (CR thread 4713678648).
  */
 const echoIndex = new Map<string, string[]>()
+
+/**
+ * The echo key of a function name: every "--" run becomes "__", then the
+ * leftover hyphens fold into underscores. Record and lookup run the same
+ * replace, so a built name whose hyphens touch a separator (a server name
+ * that ends in "-" builds "mcp--svc---tool") matches its echo key too.
+ */
+function echoKeyOf(name: string): string {
+	return name.replace(/--/g, "__").replace(/-/g, "_")
+}
 
 /**
  * The scope of records made without one (the ToolRouter ranking path and
@@ -109,6 +123,15 @@ function recordsOf(functionName: string): PairRecord[] {
 	return records ? [...records.values()] : []
 }
 
+interface LedgerEntry {
+	functionName: string
+	record: PairRecord
+}
+
+function entriesOf(functionNames: string[]): LedgerEntry[] {
+	return functionNames.flatMap((functionName) => recordsOf(functionName).map((record) => ({ functionName, record })))
+}
+
 /**
  * Record the original server and tool names under an advertised function
  * name, as advertised by the given scope (or without a scope).
@@ -140,9 +163,9 @@ export function recordMcpToolAlias(functionName: string, serverName: string, too
 	} else {
 		records.set(key, { serverName, toolName, scopes: new Set([scopeId ?? UNSCOPED]) })
 	}
-	// Index the record under its echo form. sanitizeMcpName collapses "--"
-	// inside names, so the only "--" in a built name are its two separators.
-	const echo = functionName.replace(/--/g, "__")
+	// Index the record under its echo key, computed by the same replace at
+	// record and lookup time.
+	const echo = echoKeyOf(functionName)
 	const names = echoIndex.get(echo)
 	if (names) {
 		if (!names.includes(functionName)) {
@@ -154,22 +177,32 @@ export function recordMcpToolAlias(functionName: string, serverName: string, too
 }
 
 /**
- * Collapse records to one resolvable pair. Exactly one live pair wins.
+ * Collapse entries to one resolvable pair. Exactly one live pair wins.
  * With no live pair, exactly one lifetime pair still resolves, so a name
  * keeps working across scope ends. Two distinct live pairs, or two
  * lifetime pairs with every scope gone, are ambiguous: no pair is safe to
- * return. No records at all means the name is unknown.
+ * return. No entries at all means the name is unknown. The surviving
+ * entry's function name rides along, so an echoed input can report the
+ * name an advertisement actually used.
  */
-function collapse(records: PairRecord[]): McpToolAlias | "ambiguous" | "unknown" {
-	const active = records.filter((record) => record.scopes.size > 0)
-	const pool = active.length > 0 ? active : records
-	const distinct = new Map<string, PairRecord>()
-	for (const record of pool) {
-		distinct.set(pairKey(record.serverName, record.toolName), record)
+function collapseEntries(
+	entries: LedgerEntry[],
+): { pair: McpToolAlias; functionName: string } | "ambiguous" | "unknown" {
+	const active = entries.filter((entry) => entry.record.scopes.size > 0)
+	const pool = active.length > 0 ? active : entries
+	const distinct = new Map<string, LedgerEntry>()
+	for (const entry of pool) {
+		distinct.set(pairKey(entry.record.serverName, entry.record.toolName), entry)
 	}
 	if (distinct.size === 1) {
-		const [record] = distinct.values()
-		return record ? { serverName: record.serverName, toolName: record.toolName } : "unknown"
+		const entry = distinct.values().next().value
+		if (!entry) {
+			return "unknown"
+		}
+		return {
+			pair: { serverName: entry.record.serverName, toolName: entry.record.toolName },
+			functionName: entry.functionName,
+		}
 	}
 	return distinct.size === 0 ? "unknown" : "ambiguous"
 }
@@ -178,13 +211,14 @@ function collapse(records: PairRecord[]): McpToolAlias | "ambiguous" | "unknown"
  * Return the original pair recorded for a function name, if any.
  *
  * Ambiguous names resolve to undefined, like names no build ever produced.
- * Callers keep their legacy split for unknown names, but parseMcpToolName
- * consults isMcpToolNameAmbiguous first so an ambiguous name never falls
- * through to a split of the wire form.
+ * Callers keep their legacy split for unknown names. parseMcpToolName tries
+ * the exact and echo lookups first; both return nothing for an ambiguous
+ * name, and its explicit ambiguity checks refuse the call before the
+ * legacy split runs.
  */
 export function resolveMcpToolAlias(functionName: string): McpToolAlias | undefined {
-	const collapsed = collapse(recordsOf(functionName))
-	return typeof collapsed === "string" ? undefined : collapsed
+	const collapsed = collapseEntries(entriesOf([functionName]))
+	return typeof collapsed === "string" ? undefined : collapsed.pair
 }
 
 /**
@@ -193,36 +227,38 @@ export function resolveMcpToolAlias(functionName: string): McpToolAlias | undefi
  * advertised and every scope has since ended.
  */
 export function isMcpToolNameAmbiguous(functionName: string): boolean {
-	return collapse(recordsOf(functionName)) === "ambiguous"
+	return collapseEntries(entriesOf([functionName])) === "ambiguous"
 }
 
 /**
- * Return the pair bound to an echoed function name, when its records
- * collapse to exactly one pair. A shared echo — two recorded names behind
- * one echo form — resolves to nothing while both are live, like a
- * conflicted name: the echo cannot tell the scopes apart.
+ * Return the pair bound to an echoed name, with the function name the
+ * winning record used. The echo key folds "-" into "_", so an echo that
+ * also rewrites hyphens lands on the recorded binding (CR thread
+ * 4747545523). A key shared by two recorded names resolves to nothing
+ * while they bind different pairs, like a conflicted name: the echo
+ * cannot tell the scopes apart.
  */
-export function resolveMcpToolEcho(name: string): McpToolAlias | undefined {
-	const names = echoIndex.get(name.replace(/--/g, "__"))
+export function resolveMcpToolEchoRecord(name: string): (McpToolAlias & { functionName: string }) | undefined {
+	const names = echoIndex.get(echoKeyOf(name))
 	if (!names) {
 		return undefined
 	}
-	const collapsed = collapse(names.flatMap(recordsOf))
-	return typeof collapsed === "string" ? undefined : collapsed
+	const collapsed = collapseEntries(entriesOf(names))
+	return typeof collapsed === "string" ? undefined : { ...collapsed.pair, functionName: collapsed.functionName }
 }
 
 /**
- * Whether an echoed name cannot safely resolve to any pair: its records
- * bind more than one live pair, or more than one lifetime pair with every
+ * Whether an echoed name cannot safely resolve to any pair: its key binds
+ * more than one live pair, or more than one lifetime pair with every
  * scope gone. Such an echo must refuse instead of falling through to a
  * split of the wire form.
  */
 export function isMcpToolEchoAmbiguous(name: string): boolean {
-	const names = echoIndex.get(name.replace(/--/g, "__"))
+	const names = echoIndex.get(echoKeyOf(name))
 	if (!names) {
 		return false
 	}
-	return collapse(names.flatMap(recordsOf)) === "ambiguous"
+	return collapseEntries(entriesOf(names)) === "ambiguous"
 }
 
 /**

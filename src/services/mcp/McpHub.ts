@@ -177,6 +177,15 @@ export class McpHub {
 	private aliasScopeId = createMcpToolAliasScope()
 
 	/**
+	 * The server-list shape the current scope advertises: name, source, and
+	 * the prompt-enabled tool names. Only a change here rotates the scope
+	 * (getMcpToolAliasScopeId), so a status or alwaysAllow change keeps the
+	 * live scope and an in-flight call keeps resolving until the next build
+	 * (CR thread 4747545543).
+	 */
+	private aliasAdvertisementKey = ""
+
+	/**
 	 * The ledger scope tool-list builds advertise under. End-of-scope is
 	 * owned by the hub: it rotates the scope on every server-list change.
 	 * The token this hands out may already have ended by the time a racing
@@ -1911,22 +1920,55 @@ export class McpHub {
 			})),
 		)
 		if (key !== this.serverListKey) {
-			// The old server list's advertisements end here: rotate the
-			// ledger scope first, then end the previous one, so a build
-			// racing into the window records under the live scope. A
-			// renamed or removed server's pair stops being advertised and
-			// no longer conflicts with its replacement. A disposed hub
-			// must not rotate: dispose() already ended its scope, and a
-			// scope created inside the awaited cleanup would stay live
-			// with nobody to end it, so builds racing through cleanup
-			// would record pairs that stay advertised after disposal (CR
-			// thread 4729026198). The ledger refuses records under the
-			// ended scope, which getToolAliasScopeId() still returns.
-			if (!this.isDisposed) {
+			// The old server list's advertisements end here when the tools the
+			// list advertises changed: rotate the ledger scope first, then end
+			// the previous one, so the next build records under the live
+			// scope. A renamed or removed server's pair stops being advertised
+			// and no longer conflicts with its replacement. A status,
+			// alwaysAllow, or config-only change does not rotate: the tools
+			// the list advertises are the same, so ending the live scope would
+			// refuse an in-flight call until the next build re-recorded it
+			// (CR thread 4747545543). A disposed hub must not rotate:
+			// dispose() already ended its scope, and a scope created inside
+			// the awaited cleanup would stay live with nobody to end it, so
+			// builds racing through cleanup would record pairs that stay
+			// advertised after disposal (CR thread 4729026198). The ledger
+			// refuses records under the ended scope, which
+			// getToolAliasScopeId() still returns.
+			//
+			// Race window: the connection changes above land across awaits,
+			// while this rotation is a synchronous pair of statements, so no
+			// build interleaves between them. A build CAN run between the
+			// connection change and this notify; it records under the
+			// still-live old scope, and the rotation releases those records
+			// with the old generation. The refusal direction is safe: a name
+			// two such records advertise for two pairs stays refused until
+			// the next build re-advertises one pair.
+			// The key mirrors what getServers() hands the builds (disabled
+			// servers dropped, project server wins per name), so a disable
+			// flip or a shadowed server's tool change rotates too: the
+			// advertisement itself changed. A status-only change keeps the
+			// same shape and never rotates.
+			const advertisementKey = JSON.stringify(
+				this.getServers().map((server) => ({
+					name: server.name,
+					source: server.source,
+					tools: server.tools?.map((tool) => ({
+						name: tool.name,
+						enabled: tool.enabledForPrompt !== false,
+					})),
+				})),
+			)
+			if (
+				!this.isDisposed &&
+				this.aliasAdvertisementKey !== "" &&
+				advertisementKey !== this.aliasAdvertisementKey
+			) {
 				const previousScope = this.aliasScopeId
 				this.aliasScopeId = createMcpToolAliasScope()
 				endMcpToolAliasScope(previousScope)
 			}
+			this.aliasAdvertisementKey = advertisementKey
 			this.serverListKey = key
 			this.serverListEvents.emit("changed")
 		}
