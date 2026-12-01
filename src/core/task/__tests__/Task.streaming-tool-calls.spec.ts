@@ -3,6 +3,8 @@ import * as path from "path"
 import * as vscode from "vscode"
 import { Task } from "../Task"
 import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
+import { buildMcpToolName } from "../../../utils/mcp-name"
+import { clearMcpToolAliases } from "../../../utils/mcp-name-ledger"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { WebviewFocusTracker } from "../../webview/WebviewFocusTracker"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
@@ -804,6 +806,7 @@ describe("Task - Streaming Tool Call Handling", () => {
 			saveClineMessages: () => Promise<boolean>
 			streamingToolCallIndices: Map<string, number>
 			assistantMessageContent: unknown[]
+			userMessageContentReady: boolean
 		}
 
 		function getTaskStreamingAccess(task: Task): TaskStreamingTestAccess {
@@ -817,7 +820,7 @@ describe("Task - Streaming Tool Call Handling", () => {
 			nativeArgs?: { path?: string; content?: string }
 		}
 
-		async function createStreamingTask() {
+		async function createStreamingTask(options: { runPresenter?: boolean } = {}) {
 			const task = new Task({
 				provider: mockProvider,
 				apiConfiguration: mockApiConfig,
@@ -833,7 +836,9 @@ describe("Task - Streaming Tool Call Handling", () => {
 				inputPrice: 0.3,
 				outputPrice: 1.5,
 			})
-			vi.spyOn(getTaskStreamingAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			if (!options.runPresenter) {
+				vi.spyOn(getTaskStreamingAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			}
 			vi.spyOn(getTaskStreamingAccess(task), "saveClineMessages").mockResolvedValue(true)
 			return task
 		}
@@ -1069,6 +1074,84 @@ describe("Task - Streaming Tool Call Handling", () => {
 			expect(content[0].id).toBe("toolu_mcp1")
 			expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("reusing call ID toolu_mcp1"))
 			warnSpy.mockRestore()
+		})
+
+		it("a ledger-refused MCP call on the complete tool_call path lands a final placeholder block", async () => {
+			// CR thread 4747545511: a refused MCP name must not vanish. The
+			// tool_call path pushes a final placeholder tool_use block (so the
+			// provider receives a matching tool_result and can retry) instead
+			// of only logging. The presenter is the next test's subject; here
+			// the claim is the wiring.
+			clearMcpToolAliases()
+			buildMcpToolName("one.server", "tool")
+			buildMcpToolName("oneserver", "tool")
+
+			const task = await createStreamingTask()
+
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() =>
+				asyncStreamFrom<ApiStreamChunk>([
+					{
+						type: "tool_call",
+						id: "call_refused_A",
+						name: "mcp__oneserver__tool",
+						arguments: "{}",
+					},
+				]),
+			)
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "test" }])
+
+			const content = getTaskStreamingAccess(task).assistantMessageContent as {
+				type?: string
+				name?: string
+				partial?: boolean
+				id?: string
+			}[]
+			const refused = content.find((block) => block.type === "tool_use" && block.name === "mcp__oneserver__tool")
+			expect(refused).toBeDefined()
+			expect(refused?.partial).toBe(false)
+			expect(refused?.id).toBe("call_refused_A")
+			clearMcpToolAliases()
+		})
+
+		it("the presenter answers a refused MCP name with the ambiguity as an explicit tool error", async () => {
+			// CR thread 4747545511: the refusal must reach the model as an
+			// explicit tool error with a matching tool_result for the id it
+			// sent - not "Unknown tool" and not silence. The placeholder block
+			// is exactly what the refused tool_call path pushes; the real
+			// presenter runs against it without the request loop.
+			clearMcpToolAliases()
+			buildMcpToolName("one.server", "tool")
+			buildMcpToolName("oneserver", "tool")
+
+			const task = await createStreamingTask({ runPresenter: true })
+			;(getTaskStreamingAccess(task) as unknown as { requestPolicySnapshot: unknown }).requestPolicySnapshot = {
+				disabledTools: [],
+				customModes: [],
+			}
+
+			getTaskStreamingAccess(task).assistantMessageContent.push({
+				type: "tool_use",
+				id: "call_refused_B",
+				name: "mcp__oneserver__tool",
+				params: {},
+				partial: false,
+			})
+			getTaskStreamingAccess(task).userMessageContentReady = false
+			getTaskStreamingAccess(task).presentAssistantMessageSafe()
+
+			await vi.waitFor(() => {
+				expect(task.userMessageContent).toContainEqual(
+					expect.objectContaining({
+						type: "tool_result",
+						tool_use_id: "call_refused_B",
+						is_error: true,
+						content: expect.stringContaining("ambiguous"),
+					}),
+				)
+			})
+			expect(task.consecutiveMistakeCount).toBe(1)
+			clearMcpToolAliases()
 		})
 	})
 })

@@ -15,6 +15,9 @@ import { McpOAuthClientProvider } from "../McpOAuthClientProvider"
 import { OAUTH_FLOW_TIMEOUT_MS } from "../constants"
 import { t } from "../../../i18n"
 import { clearMcpToolAliases, recordMcpToolAlias, resolveMcpToolAlias } from "../../../utils/mcp-name-ledger"
+import { parseMcpToolName } from "../../../utils/mcp-name"
+import { getMcpServerTools } from "../../../core/prompts/tools/native-tools/mcp_server"
+import type { McpServer } from "@roo-code/types"
 
 type McpHubPrivate = {
 	watchMcpSettingsFile: () => Promise<void>
@@ -337,6 +340,98 @@ describe("McpHub", () => {
 			const functionName = "mcp--dispose-server--test-tool"
 			recordMcpToolAlias(functionName, "dispose-server", "test-tool", hub.getToolAliasScopeId())
 			expect(resolveMcpToolAlias(functionName)).toBeUndefined()
+		})
+
+		it("rotating on a server-list change releases the old pair and the new pair resolves", async () => {
+			// CR thread 4747545534: the rotation on a server-list change must
+			// end the previous generation's scope, so a replaced server's
+			// pair stops being advertised and the replacement's pair
+			// resolves. Without the rotation both pairs stay live and the
+			// shared function name stays ambiguous.
+			clearMcpToolAliases()
+
+			const notify = async (target: McpHubType) =>
+				(
+					target as unknown as { notifyWebviewOfServerChanges: () => Promise<void> }
+				).notifyWebviewOfServerChanges()
+
+			const server = (name: string): McpServer => ({
+				name,
+				config: JSON.stringify({ type: "stdio", command: "node" }),
+				status: "connected" as const,
+				source: "global",
+				tools: [{ name: "tool", description: "t" }],
+			})
+
+			// Generation one: one.server/tool is advertised.
+			mcpHub.connections = [{ type: "disconnected", client: null, transport: null, server: server("one.server") }]
+			await notify(mcpHub)
+			const scopeOne = mcpHub.getToolAliasScopeId()
+			expect(getMcpServerTools(mcpHub)).toHaveLength(1)
+
+			// Generation two: the server renamed; same function name, new pair.
+			mcpHub.connections = [{ type: "disconnected", client: null, transport: null, server: server("oneserver") }]
+			await notify(mcpHub)
+			expect(mcpHub.getToolAliasScopeId()).not.toBe(scopeOne)
+
+			expect(getMcpServerTools(mcpHub)).toHaveLength(1)
+			expect(parseMcpToolName("mcp--oneserver--tool")).toStrictEqual({
+				serverName: "oneserver",
+				toolName: "tool",
+			})
+		})
+
+		it("a status-only change keeps the live scope so an in-flight call still resolves", async () => {
+			// CR thread 4747545543: a status or alwaysAllow change ends the
+			// old serverListKey, but the tools the list advertises are the
+			// same, so the scope must NOT rotate. After a rename, ending the
+			// live scope would leave two lifetime pairs under one name and
+			// refuse an in-flight call until the next build re-recorded it.
+			clearMcpToolAliases()
+
+			const notify = async (target: McpHubType) =>
+				(
+					target as unknown as { notifyWebviewOfServerChanges: () => Promise<void> }
+				).notifyWebviewOfServerChanges()
+
+			const server = (name: string, status: "connected" | "disconnected" | "connecting"): McpServer => ({
+				name,
+				config: JSON.stringify({ type: "stdio", command: "node" }),
+				status,
+				source: "global",
+				tools: [{ name: "tool", description: "t" }],
+			})
+
+			// Generation one: one.server/tool is advertised under scope one.
+			mcpHub.connections = [
+				{ type: "disconnected", client: null, transport: null, server: server("one.server", "connected") },
+			]
+			await notify(mcpHub)
+			getMcpServerTools(mcpHub)
+
+			// Generation two: renamed server, still connected.
+			mcpHub.connections = [
+				{ type: "disconnected", client: null, transport: null, server: server("oneserver", "connected") },
+			]
+			await notify(mcpHub)
+			const scopeTwo = mcpHub.getToolAliasScopeId()
+			getMcpServerTools(mcpHub)
+			expect(parseMcpToolName("mcp--oneserver--tool")).toStrictEqual({
+				serverName: "oneserver",
+				toolName: "tool",
+			})
+
+			// A status flip is not an advertisement change: the scope stays,
+			// and the in-flight call keeps resolving.
+			mcpHub.connections = [
+				{ type: "disconnected", client: null, transport: null, server: server("oneserver", "disconnected") },
+			]
+			await notify(mcpHub)
+			expect(mcpHub.getToolAliasScopeId()).toBe(scopeTwo)
+			expect(parseMcpToolName("mcp--oneserver--tool")).toStrictEqual({
+				serverName: "oneserver",
+				toolName: "tool",
+			})
 		})
 	})
 

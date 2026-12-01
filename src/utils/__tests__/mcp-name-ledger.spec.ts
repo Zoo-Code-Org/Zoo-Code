@@ -79,7 +79,7 @@ describe("mcp tool name ledger", () => {
 			})
 		})
 
-		it("repeated builds of one pair stay resolvable", () => {
+		it("repeated builds of one pair stay resolvable (the repeat test, deduplicated per CR thread 4747545592)", () => {
 			const functionName = buildMcpToolName("a.b", "c.d")
 			buildMcpToolName("a.b", "c.d")
 			buildMcpToolName("a.b", "c.d")
@@ -111,14 +111,32 @@ describe("mcp tool name ledger", () => {
 			expect(parseMcpToolName("mcp--oneserver--tool")).toBeNull()
 		})
 
-		it("repeated builds of one pair keep the name resolvable", () => {
-			const functionName = buildMcpToolName("one.server", "tool")
-			buildMcpToolName("one.server", "tool")
-			buildMcpToolName("one.server", "tool")
+		it("a pair held in two scopes still conflicts after the first scope ends", () => {
+			// CR thread 4747545479: re-recording must ATTACH the second scope
+			// to the existing record (record.scopes.add). One pair recorded in
+			// scope one and scope two, scope one ends, then a colliding pair
+			// records in scope two: the name binds the live survivor AND the
+			// live collision, so it must refuse. Without the scopes.add line
+			// the re-record never joins scope two, the ended scope kills the
+			// only active hold, and the name would wrongly resolve to the
+			// colliding pair instead of refusing.
+			const first = createMcpToolAliasScope()
+			const functionName = buildMcpToolName("one.server", "tool", first)
+			buildMcpToolName("one.server", "tool", first)
+
+			const second = createMcpToolAliasScope()
+			buildMcpToolName("one.server", "tool", second)
 			expect(parseMcpToolName(functionName)).toStrictEqual({
 				serverName: "one.server",
 				toolName: "tool",
 			})
+
+			endMcpToolAliasScope(first)
+
+			buildMcpToolName("oneserver", "tool", second)
+
+			expect(parseMcpToolName(functionName)).toBeNull()
+			expect(parseMcpToolName(normalizeMcpToolName("mcp__oneserver__tool"))).toBeNull()
 		})
 	})
 
@@ -273,9 +291,9 @@ describe("mcp tool name ledger", () => {
 		it("a key recorded for two pairs refuses its echoed name instead of the legacy split", () => {
 			// Regression evidence (CR pre-merge check, PR 2669): two builds
 			// whose tool names sanitize to one wire form conflict on one key.
-			// The candidate-key loop finds the conflicted key under this echo;
-			// removing that check (or the echo-binding refusal) lets the
-			// legacy split return a pair no safe resolution backs.
+			// The echo-binding refusal (isMcpToolEchoAmbiguous) refuses the
+			// echoed name; removing it lets the legacy split return a pair no
+			// safe resolution backs.
 			buildMcpToolName("svc__prod", "readfile")
 			buildMcpToolName("svc__prod", "read.file")
 			expect(parseMcpToolName("mcp__svc__prod__readfile")).toBeNull()
@@ -308,9 +326,53 @@ describe("mcp tool name ledger", () => {
 			expect(parseMcpToolName("mcp--svc--_ping")).toStrictEqual({ serverName: "svc", toolName: "_ping" })
 		})
 
-		it("a name with more underscore runs than the enumeration bound keeps the legacy split", () => {
-			// Seven "__" runs exceed MAX_CANDIDATE_SEPARATORS; no ledger key
-			// is recorded for this shape, so the split decides.
+		it("an echo that also rewrites hyphens resolves a hyphenated name's pair", () => {
+			// CR thread 4747545523: a model that rewrites EVERY hyphen to an
+			// underscore sends mcp__svc___tool for the built
+			// mcp--svc---tool (a server name ending in "-"; the separator's
+			// two hyphens plus the name's own hyphen). The echo key folds "-"
+			// into "_", so record and lookup land on the same key instead of
+			// the echo missing the ledger and the legacy split splitting
+			// "svc" wrong.
+			const functionName = buildMcpToolName("svc-", "tool")
+			expect(functionName).toBe("mcp--svc---tool")
+			expect(parseMcpToolName("mcp__svc___tool")).toStrictEqual({
+				serverName: "svc-",
+				toolName: "tool",
+			})
+		})
+
+		it("two hyphenated names sharing one folded echo key refuse their echo", () => {
+			// The fold makes echo matching treat "-" and "_" as equal, so two
+			// names that differ only in that character share one key:
+			// mcp--my-server--get-user and mcp--my_server--get-user both fold
+			// to mcp__my_server__get_user. Two pairs behind one echo must
+			// refuse, exactly like an underscore-boundary collision.
+			buildMcpToolName("my-server", "get-user")
+			buildMcpToolName("my_server", "get-user")
+			expect(parseMcpToolName("mcp__my_server__get_user")).toBeNull()
+		})
+
+		it("a canonical hyphenated name keeps resolving while its folded echo refuses", () => {
+			// The refusal covers the echo form only: each canonical name has
+			// exactly one recorded pair, so both keep resolving exactly.
+			buildMcpToolName("my-server", "get-user")
+			buildMcpToolName("my_server", "get-user")
+			expect(parseMcpToolName("mcp--my-server--get-user")).toStrictEqual({
+				serverName: "my-server",
+				toolName: "get-user",
+			})
+			expect(parseMcpToolName("mcp--my_server--get-user")).toStrictEqual({
+				serverName: "my_server",
+				toolName: "get-user",
+			})
+		})
+
+		it("an echo of a shape no build ever produced keeps the legacy split", () => {
+			// No build recorded a key whose echo matches this shape, so the
+			// echo lookups miss and the split decides (the enumeration bound
+			// is gone since the echo index replaced the candidate loop, CR
+			// thread 4747545517).
 			const echoed = "mcp__a__b__c__d__e__f__g__h"
 			expect(parseMcpToolName(echoed)).toStrictEqual({
 				serverName: "a",

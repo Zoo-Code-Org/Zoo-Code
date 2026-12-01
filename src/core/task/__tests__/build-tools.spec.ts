@@ -36,6 +36,7 @@ vi.mock("@roo-code/core", () => ({
 }))
 
 import { buildNativeToolsArrayWithRestrictions } from "../build-tools"
+import { createMcpToolAliasScope } from "../../../utils/mcp-name-ledger"
 
 /**
  * ClineProvider is a heavy class; build-tools only reads `context` and
@@ -46,13 +47,15 @@ import { buildNativeToolsArrayWithRestrictions } from "../build-tools"
  */
 type ProviderDouble = {
 	context: Pick<vscode.ExtensionContext, "extensionPath" | "globalStoragePath" | "storagePath" | "logPath">
-	getMcpHub: () => Pick<McpHub, "getServers"> | undefined
+	getMcpHub: () => Pick<McpHub, "getServers" | "getToolAliasScopeId"> | undefined
 }
 
 function makeProvider(servers: McpServer[] = []): ClineProvider {
 	const provider: ProviderDouble = {
 		context: { extensionPath: "/mock", globalStoragePath: "/mock", storagePath: "/mock", logPath: "/mock" },
-		getMcpHub: () => ({ getServers: () => servers }),
+		// The build records under the hub's live scope; each double owns a
+		// fresh one, like a real hub's per-generation scope.
+		getMcpHub: () => ({ getServers: () => servers, getToolAliasScopeId: () => createMcpToolAliasScope() }),
 	}
 	return provider as ClineProvider
 }
