@@ -65,6 +65,66 @@ describe("convertToBedrockConverseMessages", () => {
 		expect(result[2].content).toEqual([{ text: "Done." }])
 	})
 
+	describe.each([
+		{ blockType: "reasoning", block: { type: "reasoning", text: "Plan.", summary: [] } },
+		{ blockType: "thinking", block: { type: "thinking", thinking: "Plan.", signature: "sig" } },
+	])("with a $blockType block and preserveReasoning", ({ block }) => {
+		const assistant = { role: "assistant", content: [block, { type: "text", text: "Done." }] }
+		const replayed = [{ reasoningContent: { reasoningText: { text: "Plan." } } }, { text: "Done." }]
+
+		it.each([
+			{
+				next: "a string user message",
+				following: [{ role: "user", content: "next" }],
+				expected: [{ text: "Done." }],
+			},
+			{
+				next: "an array user message",
+				following: [{ role: "user", content: [{ type: "text", text: "next" }] }],
+				expected: [{ text: "Done." }],
+			},
+			{
+				next: "a tool_result message",
+				following: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] }],
+				expected: replayed,
+			},
+			{
+				// Tool results often arrive with extra text in the same user message.
+				next: "a tool_result message with text",
+				following: [
+					{
+						role: "user",
+						content: [
+							{ type: "tool_result", tool_use_id: "t1", content: "ok" },
+							{ type: "text", text: "<environment_details>" },
+						],
+					},
+				],
+				expected: replayed,
+			},
+			{ next: "no message", following: [], expected: replayed },
+		])("handles $next after the assistant turn", ({ following, expected }) => {
+			const messages = [assistant, ...following] as unknown as Anthropic.Messages.MessageParam[]
+
+			const result = convertToBedrockConverseMessages(messages, { preserveReasoning: true })
+
+			expect(result[0].content).toStrictEqual(expected)
+		})
+	})
+
+	it.each([
+		{ blockType: "reasoning", block: { type: "reasoning", summary: [] } },
+		{ blockType: "thinking", block: { type: "thinking", signature: "sig" } },
+	])("does not convert a $blockType block without text to reasoning content", ({ block }) => {
+		const messages = [
+			{ role: "assistant", content: [block, { type: "text", text: "Done." }] },
+		] as unknown as Anthropic.Messages.MessageParam[]
+
+		const [{ content }] = convertToBedrockConverseMessages(messages, { preserveReasoning: true })
+
+		expect(content).not.toContainEqual(expect.objectContaining({ reasoningContent: expect.anything() }))
+	})
+
 	it("drops reasoning and thinking blocks for models that do not preserve reasoning", () => {
 		// Signed thinking bypasses Task's reasoning filter, so the converter must not send it to e.g. Claude.
 		const messages = [

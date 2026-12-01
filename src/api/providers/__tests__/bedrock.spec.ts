@@ -76,6 +76,7 @@ import { makeCreateMessageMetadata } from "../../../test-utils/api"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import type { ApiStreamChunk } from "../../transform/stream"
+import { REASONING_ONLY_PLACEHOLDER } from "../../transform/bedrock-converse-format"
 import { OutputTokenLimitError } from "../utils/output-token-limit-error"
 
 // Get access to the mocked functions
@@ -208,6 +209,17 @@ describe("AwsBedrockHandler", () => {
 			{ text: "Done." },
 			{ toolUse: { toolUseId: "t1", name: "read_file", input: {} } },
 		])
+	})
+
+	it("drops stored reasoning when no model info is given", () => {
+		const provider = new AwsBedrockHandler({ apiModelId: "minimax.minimax-m2", awsRegion: "us-east-1" })
+		const history = [
+			{ role: "assistant", content: [{ type: "reasoning", text: "Plan.", summary: [] }] },
+		] as unknown as Anthropic.Messages.MessageParam[]
+
+		const { messages } = provider["convertToBedrockConverseMessages"](history)
+
+		expect(messages[0].content).toStrictEqual([{ text: REASONING_ONLY_PLACEHOLDER }])
 	})
 
 	describe("getModel", () => {
