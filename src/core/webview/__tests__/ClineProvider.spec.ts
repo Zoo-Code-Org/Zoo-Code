@@ -6473,11 +6473,15 @@ describe("ClineProvider", () => {
 					apiProvider: providerIdentifiers.openrouter,
 					openRouterApiKey: "pinned-elsewhere-key",
 				}
-				await provider.contextProxy.setValue("listApiConfigMeta", [deletedProfile, keeperProfile, {
-					name: "other-profile",
-					id: "other-id",
-					apiProvider: providerIdentifiers.openrouter,
-				}])
+				await provider.contextProxy.setValue("listApiConfigMeta", [
+					deletedProfile,
+					keeperProfile,
+					{
+						name: "other-profile",
+						id: "other-id",
+						apiProvider: providerIdentifiers.openrouter,
+					},
+				])
 				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
 				// The sibling view pins a third profile while the conversation it runs follows the
 				// profile being deleted. Selecting the views to repair by pin alone excludes this view
@@ -7898,6 +7902,76 @@ describe("ClineProvider", () => {
 			const viewStates = mockContext.globalState.get("viewStates") as Record<string, Record<string, unknown>>
 			expect(viewStates["stable-sidebar-view"].currentApiConfigName).toBe("profile-new")
 			await provider.dispose()
+		})
+		it("re-names a task that follows the renamed profile while its view pins another", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const renamedSettings: ProviderSettingsWithId = {
+					id: "renamed-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "renamed-key",
+				}
+				const pinnedElsewhereSettings: ProviderSettings = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "pinned-elsewhere-key",
+				}
+				const staleTaskSettings: ProviderSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "pre-rename-key",
+				}
+				// The sibling view pins a third profile, while the conversation it runs still follows
+				// the name being renamed. Selecting the views to repair by pin alone leaves that task
+				// holding a sticky name that stops resolving once the record moves.
+				sibling["viewLocalState"].currentApiConfigName = "profile-elsewhere"
+				sibling["viewLocalState"].apiConfiguration = pinnedElsewhereSettings
+				const siblingTask = {
+					taskId: "sibling-task-following-renamed-profile",
+					apiConfiguration: staleTaskSettings,
+					taskApiConfigName: "profile-old",
+					setTaskApiConfigName: vi.fn((name: string | undefined) => {
+						siblingTask.taskApiConfigName = name ?? ""
+					}),
+					updateApiConfiguration: vi.fn((settings: ProviderSettings) => {
+						siblingTask.apiConfiguration = settings
+					}),
+				}
+				// The double is structural: only the task fields this rename path reads.
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					siblingTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+				vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+				await provider["repointViewLocalStateAfterProfileRename"]("profile-old", "profile-new", renamedSettings)
+
+				// The sibling own pin names a third profile: neither the pin nor its overlay may move.
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("profile-elsewhere")
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual(pinnedElsewhereSettings)
+				// The task followed the renamed record, so its sticky name and handler move with it.
+				expect(siblingTask.taskApiConfigName).toBe("profile-new")
+				expect(siblingTask.apiConfiguration).toEqual(renamedSettings)
+				const posted = await sibling.getStateToPostToWebview()
+				expect(posted.currentApiConfigName).toBe("profile-new")
+				expect(posted.apiConfiguration).toEqual(renamedSettings)
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await sibling.dispose()
+				await provider.dispose()
+			}
 		})
 		it("re-points persisted pins of closed views onto the renamed profile", async () => {
 			const provider = new ClineProvider(

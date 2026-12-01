@@ -4187,14 +4187,23 @@ export class ClineProvider
 		// first so a view that launches after an intervening activation still follows the
 		// renamed profile instead of dangling at the deleted name.
 		await this.repointPersistedViewStates(oldName, newName)
-		const affected = ClineProvider.getAllInstances().filter((instance) => instance.pinnedProfileName === oldName)
+		// The re-point half stays pin-based: only a view whose own pin names the old name may have
+		// its buffer moved onto the new one.
+		const pinnedViews = ClineProvider.getAllInstances().filter((instance) => instance.pinnedProfileName === oldName)
+		// The handler half follows each task own sticky profile name, so a conversation still
+		// running under the old name is renamed even when its view pins a different profile. The
+		// two sets are disjoint by construction, so no view is handled twice.
+		const taskBoundViews = ClineProvider.getAllInstances().filter(
+			(instance) =>
+				instance.pinnedProfileName !== oldName && instance.getCurrentTask()?.taskApiConfigName === oldName,
+		)
 
-		if (affected.length === 0) {
+		if (pinnedViews.length === 0 && taskBoundViews.length === 0) {
 			return
 		}
 
-		await Promise.all(
-			affected.map(async (instance) => {
+		await Promise.all([
+			...pinnedViews.map(async (instance) => {
 				// Assigning the settings (even undefined) is what replaces or clears the
 				// overlay: the renamed record's current settings are the only correct
 				// overlay for a pin that now names the new profile.
@@ -4213,7 +4222,16 @@ export class ClineProvider
 				}
 				await instance.postStateToWebview()
 			}),
-		)
+			// The task-only half renames the handler and the sticky profile name and leaves the buffer
+			// alone: that view pins another profile, so its overlay must keep that profile settings.
+			...taskBoundViews.map(async (instance) => {
+				if (renamedSettings) {
+					instance.updateTaskApiHandlerIfNeeded(renamedSettings, { forceRebuild: true })
+				}
+				await instance.persistStickyProviderProfileToCurrentTask(newName)
+				await instance.postStateToWebview()
+			}),
+		])
 	}
 
 	async updateCustomInstructions(instructions?: string) {
