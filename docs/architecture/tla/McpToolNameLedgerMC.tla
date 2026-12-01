@@ -2,11 +2,6 @@
 \* Model-checking settings for McpToolNameLedger.
 EXTENDS McpToolNameLedger
 
-\* State constraint (bound): the scenarios under test use at most three
-\* advertisements, so exploration stops past that depth. Deeper
-\* interleavings add no reachable distinction for the pinned invariants.
-StateBound == Cardinality(built) <= 3
-
 \* Sabotage: parse skips the ledger and splits every name.
 ReadLNoLedger(f) == SplitOnly(f)
 
@@ -33,13 +28,11 @@ RecordLastWins(pr, hd, fp, f, nm, tl, sc) ==
 ReadLRefuseAll(f) == NullPair
 
 \* Sabotage: the first pair wins and a later different pair never refuses.
-\* The name keeps resolving to the first scope's pair while a second live
-\* pair is advertised, as the unfixed code did before the conflict marking.
-RecordNoRefuse(pr, hd, fp, f, nm, tl, sc) ==
-    LET np == pr[f] \cup {<<nm, tl>>}
-    IN << [pr EXCEPT ![f] = np],
-          hd \cup {<<f, <<nm, tl>>, sc>>},
-          IF fp[f] = NullPair THEN [fp EXCEPT ![f] = <<nm, tl>>] ELSE fp >>
+\* The Record operator stays the implemented one (the old RecordNoRefuse
+\* copy was identical to Record, CR thread 4747545607); only the sink
+\* changes: the name keeps resolving to the first scope's pair while a
+\* second live pair is advertised, as the unfixed code did before the
+\* conflict marking.
 ReadLNoRefuse(f) == IF firstPair[f] # NullPair THEN firstPair[f] ELSE SplitOnly(f)
 
 \* Sabotage (CR thread 4727751392): the pre-fix process-wide ledger. The

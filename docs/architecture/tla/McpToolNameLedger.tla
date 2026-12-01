@@ -41,8 +41,9 @@
 \* Expected before the fixes: StaleConflict fails on the call after
 \* the old scope ended; StaleRecord fails on a record no end strips.
 \* Sanitize is an oracle: TLC tries every wire mapping; invariants hold
-\* for all. Bound: ads capped at three; every scenario needs at most
-\* two; uncapped, a draft ran past ten minutes.
+\* for all. No state bound: the reachable space stays small on its own
+\* (17,424 distinct states, about one second), so the old cardinality
+\* cap on built was dead weight and is gone (CR thread 4747545596).
 \* Actions: Advertise (synchronous build: record under a live scope in
 \* one step), ReadScope (a build reads the current token), LateRecord
 \* (the pending build records under the scope it read; the guard
@@ -52,7 +53,7 @@
 \* Call (the model calls one advertised name).
 \* Model-checking controls live in McpToolNameLedgerMC.tla (AGENTS.md rule 6).
 \* | Config                       | Variant                              | Verdict |
-\* | McpToolNameLedger.cfg        | implemented behavior                 | holds (16.6k-17.4k states) |
+\* | McpToolNameLedger.cfg        | implemented behavior                 | holds (17,424 distinct states) |
 \* | ...NoLedger.cfg / ...NoRecord.cfg | parse splits / no records | fails ExactRoundTrip (split run) |
 \* | ...LastWins.cfg              | each build overwrites the holds      | fails FirstPairStable (split run) |
 \* | ...NoRefuse.cfg              | first-wins without conflict refusal  | fails AmbiguousNamesRefuse (split run) |
@@ -94,10 +95,21 @@
 \* ended token: trace is create, end, late record), 1 covered (CR
 \* 4729026198: the hub skips the alias-scope rotation after dispose;
 \* HoldsAreLive and the production guard pin it).
+\* Review (PR 2669 round 6, 2026-12-01, human reviewer edelauna): 3
+\* restructured (CR 4747545596: the cardinality bound on built was dead
+\* weight - the same 17,424 distinct states in about one second without
+\* it - so the bound and every cfg CONSTRAINT line are gone and the cost
+\* comments now carry the measured numbers; CR 4747545607: RecordNoRefuse
+\* was identical to Record, removed with its cfg substitution, the
+\* NoRefuse sabotage now only swaps the sink; CR 4747545601: the header
+\* count and Not-modeled list updated), 0 added.
 \* Not modeled: normalizeMcpToolName separator repair, echo forms, the
-\* 64-char truncation, tool execution. Tests: mcp-name-ledger.spec.ts
+\* 64-char truncation, tool execution, unscoped records (the ledger's
+\* UNSCOPED bucket for hub-less builds and the ToolRouter ranking path;
+\* every modeled record carries a scope). Tests: mcp-name-ledger.spec.ts
 \* (restoration across scope end; late-record refusal) and McpHub.spec.ts
-\* (no rotation after dispose). Cost: base runs minutes; sabotages faster.
+\* (no rotation after dispose). Cost: base and sabotages each finish in
+\* seconds on this rig.
 
 EXTENDS Naturals, Sequences, FiniteSets
 
