@@ -85,6 +85,7 @@ type TaskTestAccess = {
 	) => Array<{ role: string; content: unknown } | { type: "reasoning"; encrypted_content: string }>
 	attemptApiRequestWithActiveApi: () => AsyncGenerator<ApiStreamChunk>
 	condenseContextWithActiveApi: () => Promise<{ condensed: boolean; prevContextTokens: number }>
+	overwriteApiConversationHistoryDurable: (newHistory: ApiMessage[]) => Promise<boolean>
 	retiredApis: Set<unknown>
 }
 
@@ -3618,7 +3619,11 @@ describe("Cline", () => {
 				newContextTokens: 1,
 				condenseId: "condense-id",
 			})
-			const overwriteSpy = vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			// Manual condense persists the replacement through the durable overwrite, so the
+			// test seams the durable method itself and reports success.
+			const overwriteSpy = vi
+				.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable")
+				.mockResolvedValue(true)
 			vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
 
 			await expect(task.condenseContext()).resolves.toBeUndefined()
@@ -3858,7 +3863,7 @@ describe("Cline", () => {
 			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
 				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
 			])
-			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable").mockResolvedValue(true)
 			vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 			vi.mocked(summarizeConversation).mockResolvedValueOnce({
 				messages: task.apiConversationHistory,
@@ -3918,6 +3923,7 @@ describe("Cline", () => {
 					{ sourcePath: "/workspace/.roorules", code: "EACCES" },
 				])
 				vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+				vi.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable").mockResolvedValue(true)
 				vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 				task["pendingInstructionRefresh"] = false
 				task["instructionRefreshWarned"] = true
@@ -3980,6 +3986,7 @@ describe("Cline", () => {
 		it.each(["manual", "recovery"] as const)("arms refresh only for a successful %s summary", async (trigger) => {
 			const { task, saySpy } = await armRefreshRequest([])
 			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable").mockResolvedValue(true)
 			vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 			for (const summary of ["", "fresh summary"]) {
 				task["pendingInstructionRefresh"] = false
@@ -8503,6 +8510,9 @@ describe("Cline", () => {
 			})
 			vi.mocked(SYSTEM_PROMPT).mockReturnValueOnce(promptGate)
 			vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+			// The durable overwrite retries with real sleeps, which would never fire once
+			// the test freezes the clock; seam it to succeed so condense completes.
+			vi.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable").mockResolvedValue(true)
 			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
 			vi.useFakeTimers()
@@ -9734,7 +9744,7 @@ describe("Queued message processing after condense", () => {
 
 		// The failure path must still deliver the queued message: nothing else
 		// will trigger a submit, so skipping the drain strands the user's prompt.
-		expect(submitSpy).toHaveBeenCalledWith("queued after failure", undefined)
+		expect(submitSpy).toHaveBeenCalledWith("queued after failure", undefined, undefined, undefined, undefined)
 		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
