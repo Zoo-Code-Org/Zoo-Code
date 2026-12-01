@@ -4077,6 +4077,131 @@ describe("DiffViewProvider", () => {
 			expect(diffViewProvider.isEditing).toBe(false)
 		})
 
+		describe("refusal rollback preserves edits saved during the approval prompt", () => {
+			// Finding 4746890728: the refusal branches of a move (and the user-rejection path)
+			// all roll the source back through revertChanges(). A whole-buffer restore to
+			// originalContent silently discards edits the user typed and saved while the
+			// approval prompt was still open. These rows pin the narrowed rollback: the
+			// behavior is defined where the rollback lives, at the lowest layer that can
+			// show the lost edits - the tool-level rows only ever see a mocked provider.
+
+			const revertUndoSetup = (current: string) => {
+				// Position double: offset to line/character over the captured buffer text;
+				// cast because the structural double omits the compare methods the real class has.
+				const positionAt = vi.fn((offset: number): vscode.Position => {
+					const before = current.slice(0, offset).split("\n")
+					return { line: before.length - 1, character: before[before.length - 1].length } as vscode.Position
+				})
+				const saveDoc = vi.fn().mockResolvedValue(undefined)
+				const document = makeTextDocument({
+					uri: makeUri(mockTargetPath),
+					getText: vi.fn().mockReturnValue(current),
+					positionAt,
+					isDirty: false,
+					save: saveDoc,
+				})
+				vi.mocked(vscode.workspace.applyEdit).mockResolvedValue(true)
+				diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+				diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+				diffViewProvider["relPath"] = "mock-target-file.ts"
+				diffViewProvider["editType"] = "modify"
+				diffViewProvider["originalContent"] = "alpha\noriginal\nomega\n"
+				diffViewProvider["previewAppliedContent"] = "alpha\npreviewed\nomega\n"
+				diffViewProvider.isEditing = true
+				diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
+				return { document, saveDoc }
+			}
+
+			it("records the exact text the final preview write put in the buffer, and nothing before it", async () => {
+				diffViewProvider.originalContent = "alpha\noriginal\nomega\n"
+
+				await diffViewProvider.update("alpha\npreviewed\nomega\n", false)
+				// A mid-stream write is no preview to undo piecemeal: the whole-buffer
+				// rollback stays defined for a cancellation that lands before the last write.
+				expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+
+				await diffViewProvider.update("alpha\npreviewed\nomega\n", true)
+				expect(diffViewProvider["previewAppliedContent"]).toBe("alpha\npreviewed\nomega\n")
+			})
+
+			it("restores only the previewed line when the user saved a new line during the approval prompt", async () => {
+				const { document, saveDoc } = revertUndoSetup("alpha\npreviewed\nuser saved\nomega\n")
+
+				await diffViewProvider.revertChanges()
+
+				// One replace: the previewed line back to the original line, as a whole-line
+				// range. The line the user typed and saved is outside the range and stays.
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{ start: { line: number; character: number }; end: { line: number; character: number } },
+					string,
+				]
+				expect(uri).toBe(document.uri)
+				expect(text).toBe("original\n")
+				// The mocked Range double folds a two-argument construction into start as
+				// { line: from, character: to } and leaves end empty: assert the folded pair.
+				expect(range.start.line).toEqual({ line: 1, character: 0 })
+				expect(range.start.character).toEqual({ line: 2, character: 0 })
+				expect(range.end).toEqual({ line: undefined, character: undefined })
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+				// The session teardown clears the recorded preview with the rest of the state.
+				expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+			})
+
+			it("adds the original line back at the region start when the user rewrote the previewed line", async () => {
+				const { saveDoc } = revertUndoSetup("alpha\nmy own line\nomega\n")
+
+				await diffViewProvider.revertChanges()
+
+				// The previewed text is gone from the buffer, so the undo cannot swap it out
+				// without erasing the user's rewrite: the original line is re-inserted at the
+				// region start as a zero-width range, and nothing that is in the buffer now
+				// gets removed - a refused edit may discard the edit, never an unrelated save.
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				const [, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{
+						start: {
+							line: { line: number; character: number }
+							character: { line: number; character: number }
+						}
+					},
+					string,
+				]
+				expect(text).toBe("original\n")
+				expect(range.start.line).toEqual({ line: 1, character: 0 })
+				expect(range.start.character).toEqual({ line: 1, character: 0 })
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+			})
+
+			it("keeps the historical whole-buffer rollback while the buffer still equals the recorded preview", async () => {
+				const { saveDoc } = revertUndoSetup("alpha\npreviewed\nomega\n")
+
+				await diffViewProvider.revertChanges()
+
+				// Nobody touched the buffer after the preview landed: one full-range replace,
+				// byte-for-byte the rollback this method performed before the narrowing - the
+				// pair of the region-precise row above, so the two shapes cannot swap silently.
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+				const [, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+					vscode.Uri,
+					{
+						start: {
+							line: { line: number; character: number }
+							character: { line: number; character: number }
+						}
+					},
+					string,
+				]
+				expect(text).toBe("alpha\noriginal\nomega\n")
+				expect(range.start.line).toEqual({ line: 0, character: 0 })
+				expect(range.start.character).toEqual({ line: 3, character: 0 })
+				expect(saveDoc).toHaveBeenCalledTimes(1)
+				expect(diffViewProvider["previewAppliedContent"]).toBeUndefined()
+			})
+		})
+
 		// Row 4507851696 (measured): the create branch's fs.unlink is the delete that can take a
 		// newly published file with it - including whatever another writer built on that path in
 		// the meantime, since the unlink is not version-checked.

@@ -138,6 +138,14 @@ export class DiffViewProvider {
 	 */
 	private committedPublish: { path: string; content: string } | undefined
 	/**
+	 * The exact text the final preview update wrote into the buffer, recorded at
+	 * the write itself. revertChanges() compares the buffer against it to tell an
+	 * untouched preview from a buffer the user typed into and saved while the
+	 * approval prompt was still open; only then does the rollback narrow to the
+	 * previewed regions. Cleared by reset() with the rest of the session.
+	 */
+	private previewAppliedContent: string | undefined
+	/**
 	 * The observation this path had BEFORE open() recorded the preview's own
 	 * version token: null when there was none, undefined when this provider never
 	 * opened a preview. open() observes the current on-disk version, so a file that
@@ -478,15 +486,17 @@ export class DiffViewProvider {
 			}
 
 			// Apply the final content.
+			const finalText = this.stripAllBOMs(accumulatedContent)
 			const finalEdit = new vscode.WorkspaceEdit()
 
-			finalEdit.replace(
-				document.uri,
-				new vscode.Range(0, 0, document.lineCount, 0),
-				this.stripAllBOMs(accumulatedContent),
-			)
+			finalEdit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), finalText)
 
 			await vscode.workspace.applyEdit(finalEdit)
+			// Record the exact bytes this preview wrote. A non-final (mid-stream)
+			// update is deliberately not recorded: a cancellation that lands before
+			// the last write keeps the whole-buffer rollback this file has always
+			// performed, because there is no final preview to undo piecemeal.
+			this.previewAppliedContent = finalText
 
 			// Clear all decorations at the end (after applying final edit).
 			this.fadedOverlayController.clear()
@@ -1102,19 +1112,50 @@ export class DiffViewProvider {
 						await fs.rmdir(this.createdDirs[i])
 					}
 				} else {
-					// Revert document.
+					// Revert document. The undo removes exactly what the preview wrote and
+					// keeps whatever the buffer gained after the preview landed - edits
+					// the user typed and saved while the approval prompt was still open.
+					// Rolling back to originalContent across the whole buffer is only
+					// justified when nobody touched the buffer in between, and the recorded
+					// preview text is what says so: while the buffer still equals it, the
+					// whole-buffer restore below is byte-for-byte the rollback this method
+					// has always performed. Once the buffer differs, each previewed region
+					// is undone on its own and a region the user rewrote out from under the
+					// preview keeps the user's text - a refused edit may discard the edit,
+					// never an unrelated save. Nothing here re-reads the file: after a user
+					// save the disk text already contains the preview, so the buffer is the
+					// only truth to undo within.
 					const edit = new vscode.WorkspaceEdit()
+					const currentText = updatedDocument.getText()
+					const previewed = this.previewAppliedContent
 
-					const fullRange = new vscode.Range(
-						updatedDocument.positionAt(0),
-						updatedDocument.positionAt(updatedDocument.getText().length),
-					)
+					if (previewed === undefined || currentText === previewed) {
+						const fullRange = new vscode.Range(
+							updatedDocument.positionAt(0),
+							updatedDocument.positionAt(currentText.length),
+						)
 
-					edit.replace(updatedDocument.uri, fullRange, this.stripAllBOMs(this.originalContent ?? ""))
+						edit.replace(updatedDocument.uri, fullRange, this.stripAllBOMs(this.originalContent ?? ""))
+					} else {
+						for (const undo of this.previewUndoRegions(
+							this.originalContent ?? "",
+							previewed,
+							currentText,
+						)) {
+							edit.replace(
+								updatedDocument.uri,
+								new vscode.Range(
+									updatedDocument.positionAt(undo.start),
+									updatedDocument.positionAt(undo.end),
+								),
+								undo.text,
+							)
+						}
+					}
 
-					// Apply the edit and save, since contents shouldn't have changed
-					// this won't show in local history unless of course the user made
-					// changes and saved during the edit.
+					// Apply the edit and save. With an untouched buffer this is the
+					// historical full rollback and still shows in local history only when
+					// the user made changes of their own; a dirty buffer keeps those changes.
 					await vscode.workspace.applyEdit(edit)
 					await updatedDocument.save()
 
@@ -1839,6 +1880,98 @@ export class DiffViewProvider {
 		editor.revealRange(new vscode.Range(safeLine, 0, safeLine, lineLength), vscode.TextEditorRevealType.InCenter)
 	}
 
+	/**
+	 * The rollback list for a buffer that moved after the preview landed. changed
+	 * runs come from diffLines of original against previewed; a run whose previewed
+	 * text the buffer still carries verbatim is swapped back to the original text,
+	 * and a run the buffer no longer carries was rewritten by the user and stays
+	 * untouched. Search anchors come from the unchanged runs beside each changed
+	 * run - so a pure insertion or a pure deletion is still a findable region - and
+	 * narrow step by step (both anchors, one anchor, the inserted text alone, and
+	 * for a pure deletion the bare insertion point). Every accepted match must sit
+	 * on line boundaries, so a short line cannot match inside a longer one, and
+	 * matches are consumed left to right without overlapping an earlier accepted
+	 * region: the edits apply to the buffer as it stands now.
+	 */
+	private previewUndoRegions(
+		original: string,
+		previewed: string,
+		current: string,
+	): { start: number; end: number; text: string }[] {
+		const changes = diff.diffLines(this.stripAllBOMs(original), previewed)
+		const regions: { start: number; end: number; text: string }[] = []
+		let lastUnchanged = ""
+		let prevEnd = 0
+		for (let i = 0; i < changes.length; i++) {
+			const run = changes[i]
+			if (!run.added && !run.removed) {
+				lastUnchanged = run.value
+				continue
+			}
+			const removed = run.removed ? run.value : ""
+			let added = run.added ? run.value : ""
+			if (run.removed) {
+				const paired = changes[i + 1]
+				if (paired && paired.added) {
+					added = paired.value
+					i++
+				}
+			}
+			const following = changes[i + 1]
+			const after = following && !following.added && !following.removed ? following.value.slice(0, 40) : ""
+			const before = lastUnchanged.slice(-40)
+			const attempts: { needle: string; lead: number; width: number }[] = [
+				{ needle: before + added + after, lead: before.length, width: added.length },
+			]
+			if (added !== "") {
+				attempts.push(
+					{ needle: added + after, lead: 0, width: added.length },
+					{ needle: before + added, lead: before.length, width: added.length },
+					{ needle: added, lead: 0, width: added.length },
+				)
+			}
+			if (added === "" && before !== "" && after !== "") {
+				attempts.push({ needle: before + after, lead: before.length, width: added.length })
+			}
+			// Text the buffer no longer carries at all is put back at the last accepted
+			// boundary as a zero-width insertion: it was never in the current buffer, so
+			// the region it occupies there has no width.
+			attempts.push({ needle: "", lead: 0, width: 0 })
+			for (const attempt of attempts) {
+				let accepted = false
+				let from = prevEnd
+				while (!accepted) {
+					const found = current.indexOf(attempt.needle, from)
+					// Past the end, indexOf clamps the search index back to the end: a match
+					// at a lower position than the search started from is that clamp, not a
+					// place to try again.
+					if (found === -1 || found < from) {
+						break
+					}
+					const start = found + attempt.lead
+					const end = start + attempt.width
+					// Changed runs are whole lines: a region starts just after a newline
+					// and ends on the newline its last line carries.
+					const aligned =
+						(start === 0 || current.charAt(start - 1) === "\n") &&
+						(end === current.length || current.charAt(end - 1) === "\n")
+					if (aligned) {
+						regions.push({ start, end, text: removed })
+						prevEnd = end
+						accepted = true
+					} else {
+						from = found + 1
+					}
+				}
+				if (accepted) {
+					break
+				}
+			}
+			lastUnchanged = ""
+		}
+		return regions
+	}
+
 	private stripAllBOMs(input: string): string {
 		let result = input
 		let previous
@@ -1911,6 +2044,7 @@ export class DiffViewProvider {
 		this.placeholderVersion = undefined
 		this.preOpenObservation = undefined
 		this.committedPublish = undefined
+		this.previewAppliedContent = undefined
 	}
 
 	/**
