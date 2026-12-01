@@ -1938,7 +1938,17 @@ export class DiffViewProvider {
 			}
 			const following = changes[i + 1]
 			const after = following && !following.added && !following.removed ? following.value.slice(0, 40) : ""
-			const before = lastUnchanged.slice(-40)
+			// A left neighbour is only a neighbour the line-edge tests can use when it begins on a
+			// line edge: a tail cut out of the middle of a line wider than the limit starts
+			// inside that line, and every edge test below then refuses a neighbour that
+			// survived whole. So the tail is grown back to the start of the line it begins
+			// in, and never past it.
+			const neighbourTail = lastUnchanged.slice(-40)
+			const tailCutInsideALine = lastUnchanged.length > 40 && lastUnchanged[lastUnchanged.length - 41] !== "\n"
+			const neighbourStart = tailCutInsideALine
+				? lastUnchanged.lastIndexOf("\n", lastUnchanged.length - 41)
+				: lastUnchanged.length - neighbourTail.length - 1
+			const before = lastUnchanged.slice(neighbourStart + 1)
 			// Which anchors a needle really carries decides which check protects its accept: a needle built
 			// from both neighbours has to be the only such copy, a needle built from one neighbour has to
 			// agree with the far side about the place, a needle with no neighbour at all is accepted where it

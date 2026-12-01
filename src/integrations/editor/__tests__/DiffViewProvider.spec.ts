@@ -5318,6 +5318,47 @@ describe("DiffViewProvider", () => {
 				}
 			})
 
+			it("places the rollback after a left neighbour wider than the search limit", async () => {
+				// The reviewer fixture for the neighbour tail: the line the record names is 45
+				// characters wide, so the 40-character tail the needles and the edge tests were
+				// built from starts 5 characters inside it. The point after that tail is not a line
+				// edge, so the region used to be refused with "no surviving line frames it"
+				// although the whole neighbour line survived and the user only replaced the
+				// previewed line. Same record and the same user edit as the row above, with a
+				// neighbour wider than the limit.
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				const longNeighbour = "abcdefghijabcdefghijabcdefghijabcdefghijabcde\n"
+				const { document, saveDoc } = revertUndoSetup(`${longNeighbour}mine\n`, {
+					original: `${longNeighbour}old\n`,
+					previewed: `${longNeighbour}new\n`,
+				})
+				// Restored in finally: this method reports its refusals on console.warn, and a spy
+				// left installed mutes every later row that does not install its own.
+				try {
+					await diffViewProvider.revertChanges()
+					expect(mockWorkspaceEdit.replace).toHaveBeenCalledTimes(1)
+					// Cast because the structural WorkspaceEdit double omits the real class's types.
+					const [uri, range, text] = mockWorkspaceEdit.replace.mock.calls[0] as unknown as [
+						vscode.Uri,
+						{ start: { line: number; character: number }; end: { line: number; character: number } },
+						string,
+					]
+					expect(uri).toBe(document.uri)
+					expect(text).toBe("old\n")
+					// A zero-width range at offset 46 - line 1 column 0 - the edge the whole
+					// 45-character neighbour line ends on, which the truncated tail could not name.
+					expect(range.start.line).toEqual({ line: 1, character: 0 })
+					expect(range.start.character).toEqual({ line: 1, character: 0 })
+					// Located, so nothing was skipped and nothing was reported.
+					expect(warnSpy.mock.calls.map((call) => String(call[0])).join(" ")).not.toContain(
+						"rollback conflict",
+					)
+					expect(saveDoc).toHaveBeenCalledTimes(1)
+				} finally {
+					warnSpy.mockRestore()
+				}
+			})
+
 			it("reports an absent anchor when the survivor is only a substring of a line", async () => {
 				// The reviewer fixture: the tail neighbour the record names is present in the buffer
 				// only as the tail of the user's own line. The placement rules already refuse it - the
