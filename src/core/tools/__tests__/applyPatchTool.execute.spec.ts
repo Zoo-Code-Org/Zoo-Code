@@ -816,14 +816,21 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			pushToolResult: mockPushToolResult,
 			toolCallId: "refused-same-file-move-reverts-buffer",
 		})
-		await vi.waitFor(() => {
-			expect(revertSpy).toHaveBeenCalledTimes(1)
-		})
-		// The refusal reached cleanup and cleanup has not answered: the discard has not started.
-		// A fire-and-forget revert would already have reset the session by this line.
-		expect(resetSpy).toHaveBeenCalledTimes(0)
-		releaseRevert()
-		await run
+		// The pending window is read inside try so the cleanup contract survives a failed
+		// assertion: whichever line below throws, finally still answers the gate and still
+		// awaits the call. Otherwise a failing waitFor or a wrong count leaves tool.execute
+		// parked on a promise nobody will resolve, and the row reports while cleanup is owed.
+		try {
+			await vi.waitFor(() => {
+				expect(revertSpy).toHaveBeenCalledTimes(1)
+			})
+			// The refusal reached cleanup and cleanup has not answered: the discard has not started.
+			// A fire-and-forget revert would already have reset the session by this line.
+			expect(resetSpy).toHaveBeenCalledTimes(0)
+		} finally {
+			releaseRevert()
+			await run
+		}
 
 		// The precondition the revert exists for: the buffer really received the proposed text
 		// before the refusal answered. Without this line the order below could be vacuously
@@ -891,12 +898,18 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 				pushToolResult: mockPushToolResult,
 				toolCallId,
 			})
-			await vi.waitFor(() => {
-				expect(revertSpy).toHaveBeenCalledTimes(1)
-			})
-			expect(resetSpy).toHaveBeenCalledTimes(0)
-			releaseRevert()
-			await run
+			// Same discipline as the same-file row above: the pending window lives inside try
+			// and the gate answer plus the await live in finally, so a failed assertion in any
+			// phase cannot leave that phase execute waiting on a gate nobody will open.
+			try {
+				await vi.waitFor(() => {
+					expect(revertSpy).toHaveBeenCalledTimes(1)
+				})
+				expect(resetSpy).toHaveBeenCalledTimes(0)
+			} finally {
+				releaseRevert()
+				await run
+			}
 			expect(updateSpy).toHaveBeenCalledWith(expect.stringContaining("modified file content"), true)
 			expect(revertSpy).toHaveBeenCalledTimes(1)
 			expect(resetSpy).toHaveBeenCalledTimes(1)
