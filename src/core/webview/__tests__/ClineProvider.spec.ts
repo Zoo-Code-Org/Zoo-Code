@@ -501,6 +501,42 @@ function expectMixedPayload(call: unknown[], context: string, sources: MentionSe
 	expect(segments.filter((s) => s.source === "user").some((s) => s.text.includes("@/generated"))).toBe(false)
 }
 
+// Order-insensitive content comparison for the memento double. A real Memento serializes what
+// update is handed, so a test may not compare stored state to a caller object by identity; the
+// comparison has to be by content, and by content that does not depend on key insertion order
+// (a JSON.stringify comparison silently does depend on it). Two semantic choices are pinned here
+// rather than discovered later: keys whose value is undefined are ignored, so { a: undefined }
+// equals {}; nesting compares plain objects by entries and arrays by index; primitives compare
+// with Object.is, treating NaN as equal to NaN.
+const mapContentEquals = (a: unknown, b: unknown): boolean => {
+	if (Object.is(a, b)) {
+		return true
+	}
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+		return false
+	}
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+			return false
+		}
+		const rightItems = b as readonly unknown[]
+		return a.every((item, position) => mapContentEquals(item, rightItems[position]))
+	}
+	const sortable = (value: object) =>
+		Object.entries(value)
+			.filter(([, entry]) => entry !== undefined)
+			.sort(([first], [second]) => first.localeCompare(second))
+	const left = sortable(a)
+	const right = sortable(b)
+	if (left.length !== right.length) {
+		return false
+	}
+	return left.every((pair, position) => {
+		const [key, value] = pair
+		const [rightKey, rightValue] = right[position]
+		return key === rightKey && mapContentEquals(value, rightValue)
+	})
+}
 describe("ClineProvider", () => {
 	beforeAll(() => {
 		vi.mocked(Task).mockImplementation(function (options: any) {
@@ -566,8 +602,12 @@ describe("ClineProvider", () => {
 				get: vi.fn().mockImplementation((key: string) => {
 					return globalState[key]
 				}),
-				update: vi.fn().mockImplementation((key: string, value: string | undefined) => {
-					return (globalState[key] = value)
+				update: vi.fn().mockImplementation((key: string, value: unknown) => {
+					// A real Memento serializes what it is handed (review comment 4750247491), so the double
+					// stores a snapshot and a later in-place mutation by the caller cannot reach stored state.
+					const snapshot = value && typeof value === "object" ? structuredClone(value) : value
+					;(globalState as Record<string, unknown>)[key] = snapshot
+					return snapshot
 				}),
 				keys: vi.fn().mockImplementation(() => {
 					return Object.keys(globalState)
@@ -7364,8 +7404,10 @@ describe("ClineProvider", () => {
 					secondWriteStarted = true
 					// The rejection above reached storage, so this is where the cache read-back of the failed
 					// view is observable: its cache must now be the very map durable storage holds.
-					readBackLegRan =
-						first.contextProxy.getValue("viewStates") === mockContext.globalState.get("viewStates")
+					readBackLegRan = mapContentEquals(
+						first.contextProxy.getValue("viewStates"),
+						mockContext.globalState.get("viewStates"),
+					)
 					return pendingSecondWrite.then(() => {
 						secondWriteSettled = true
 						return durableUpdate(key, value)
@@ -8646,6 +8688,28 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("snapshots the value a memento update is given instead of keeping the caller object", async () => {
+			// Test-double contract (review comment 4750247491), not a production claim: a real VS Code
+			// Memento serializes what update is handed, so the caller own object is not the stored
+			// state and a later in-place mutation by the caller cannot reach the stored bytes. Two
+			// rows in this file used to lean on the opposite behaviour - they compared the stored
+			// map to the map production handed over and read the answer as "what storage holds" -
+			// so this cell pins the contract out in the open: an edit that puts reference storage
+			// back into the double has to redden here. A distinct key is used so no other cell own
+			// durable map is disturbed.
+			const submitted = { marker: { profileName: "snapshot-marker-profile" } }
+			await mockContext.globalState.update("snapshotProbeKey", submitted)
+			// The stored value says the same thing the caller handed over...
+			expect(mockContext.globalState.get("snapshotProbeKey")).toEqual(submitted)
+			// ...while being a different object, so mutating what the caller submitted cannot move
+			// what a later get answers.
+			expect(mockContext.globalState.get("snapshotProbeKey")).not.toBe(submitted)
+			submitted.marker.profileName = "mutated-after-write"
+			const stored = mockContext.globalState.get("snapshotProbeKey") as
+				{ marker?: { profileName?: string } } | undefined
+			expect(stored?.marker?.profileName).toBe("snapshot-marker-profile")
+			await mockContext.globalState.update("snapshotProbeKey", undefined)
+		})
 		it("names the rollback divergence in the settled bytes and in the value a get returns", async () => {
 			// Review comment 4749755310 reads the cells around this one as unable to see a difference
 			// between two things a rejected durable write separates: the bytes the backing store holds, and
@@ -8807,7 +8871,10 @@ describe("ClineProvider", () => {
 					let applied = false
 					if (optimisticGet) {
 						// A Memento moves what a get answers as soon as update is called with the new map.
-						void durableUpdate(key, value)
+						// The optimistic move of a get hands the write layer a snapshot of the submitted map,
+						// not the caller own object.
+						const optimisticSnapshot = { ...states }
+						void durableUpdate(key, optimisticSnapshot)
 						applied = true
 					}
 					if (firstPin === "readback-keeper-profile" && secondPin === "readback-keeper-profile") {
@@ -8820,7 +8887,7 @@ describe("ClineProvider", () => {
 						}
 						firstRePinWriteLanded++
 						backingStates = { ...states }
-						return applied ? Promise.resolve() : durableUpdate(key, value)
+						return applied ? Promise.resolve() : durableUpdate(key, { ...states })
 					}
 					if (
 						triggerRejected === 1 &&
@@ -8905,12 +8972,14 @@ describe("ClineProvider", () => {
 				expect(getPin("readback-sibling-view")).toBe("readback-old-profile")
 				expect(getPin("readback-held-view")).toBe("readback-old-profile")
 				// N3: what the write layer reads back on a rejection is the get reading, so the cache agrees
-				// with the value a get answers and not with the bytes - the same object, not merely a similar
-				// one. Every live view therefore serves a pin no reload will reproduce, and the next write
-				// from any of them persists it. Pinned as it stands: closing the gap is production work for a
-				// follow-up cell, not something this cell rewrites.
+				// with the value a get answers and not with the settled bytes. The double snapshots what
+				// it is handed, so the divergence is asserted by content: the settled copy does not hold
+				// the profiles the get still answers. Every live view therefore serves a pin no reload
+				// will reproduce, and the next write from any of them persists it. Pinned as it stands:
+				// closing the gap is production work for a follow-up cell, not something this cell
+				// rewrites.
 				expect(provider.contextProxy.getValue("viewStates")).toBe(mockContext.globalState.get("viewStates"))
-				expect(provider.contextProxy.getValue("viewStates")).not.toBe(backingStates)
+				expect(provider.contextProxy.getValue("viewStates")).not.toEqual(backingStates)
 				// N4: the rollback reports the leg that failed and names the write that rejected it.
 				expect(
 					rollbackLogLines.some((line) =>
