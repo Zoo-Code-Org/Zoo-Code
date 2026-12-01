@@ -6376,6 +6376,102 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("lands the queued shared-selection repair after a timed-out mutation's late rollback", async () => {
+			// Review cid 4746979132, the order the finding names: the rename transaction
+			// committed and deleted the old name, the activation that followed it timed out
+			// for its caller while runToCompletion kept the queue busy with it, and the caller
+			// repaired the shared selection. The activation's own rollback - the write that
+			// restores the selection it overwrote, which is the deleted old name - is still
+			// ahead in that queue, so a repair written directly lands first and is then
+			// undone. Bracket access drives the private queue: the gated body stands where
+			// the profile-list read stood, and its restore line where the rollback restores
+			// the selection.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			const writes: string[] = []
+			const originalSetValue = provider.contextProxy.setValue.bind(provider.contextProxy)
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
+				if (key === "currentApiConfigName") {
+					writes.push(String(value))
+				}
+				return originalSetValue(key, value)
+			})
+			let release!: () => void
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			// What the caller sees is the timeout, not the run's failure: runToCompletion
+			// rejects the caller and leaves the run to settle on its own - the run's observable
+			// is the restore write the assertions below read out.
+			const activationTimedOut = expect(
+				provider["enqueueProviderProfileMutation"](
+					async () => {
+						await gate
+						await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+						throw new Error("profile list read failed")
+					},
+					{ runToCompletion: true },
+				),
+			).rejects.toThrow("Provider profile mutation timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+
+			const repair = provider.enqueueSharedProfileSelectionRepair("new-profile")
+			await vi.advanceTimersByTimeAsync(0)
+			// The repair waits behind the mutation that is still running: nothing it wrote has
+			// landed, so it cannot get ahead of the restore it has to follow.
+			expect(writes).toEqual([])
+
+			release()
+			await activationTimedOut
+			await repair
+			// Both writes in the order the world sees them: the late restore of the deleted
+			// name, then the repair. The repaired name is last, so the shared selection
+			// names the profile that survived the rename.
+			expect(writes).toEqual(["old-profile", "new-profile"])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("new-profile")
+			vi.useRealTimers()
+			await provider.dispose()
+		})
+
+		it("lands the queued shared-selection repair behind a mutation that settled first", async () => {
+			// The other order the reviewer asks the fix to hold: the mutation settled, and its
+			// restore landed, before the caller asked for the repair. The repair is then
+			// simply the later write, and the surviving name still ends up last.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			const writes: string[] = []
+			const originalSetValue = provider.contextProxy.setValue.bind(provider.contextProxy)
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
+				if (key === "currentApiConfigName") {
+					writes.push(String(value))
+				}
+				return originalSetValue(key, value)
+			})
+			await provider["enqueueProviderProfileMutation"](
+				async () => {
+					await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+				},
+				{ runToCompletion: true },
+			)
+			await provider.enqueueSharedProfileSelectionRepair("new-profile")
+			expect(writes).toEqual(["old-profile", "new-profile"])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("new-profile")
+			await provider.dispose()
+		})
+
 		it("does not resurrect a pruned sibling entry that the sibling cleared mid-window", async () => {
 			const provider = new ClineProvider(
 				mockContext,

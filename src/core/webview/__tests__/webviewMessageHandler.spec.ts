@@ -139,6 +139,13 @@ const mockClineProvider = {
 				value as RooCodeSettings[keyof RooCodeSettings],
 			),
 		),
+	// The rename's queued selection repair delegates to the same contextProxy write the
+	// setValue double above uses, because the rename rows read the surviving selection
+	// off that write: the queue hop has to land on the channel those rows already
+	// observe rather than on a storage of its own.
+	enqueueSharedProfileSelectionRepair: vi.fn(async (name: string) => {
+		await mockClineProvider.contextProxy.setValue("currentApiConfigName", name)
+	}),
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
@@ -3269,6 +3276,7 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		}
 		repointViewLocalStateAfterProfileRename: ReturnType<typeof vi.fn>
 		activateProviderProfile: ReturnType<typeof vi.fn>
+		enqueueSharedProfileSelectionRepair: ReturnType<typeof vi.fn>
 	}
 	// The rename runs its name check, save, and compensation inside the manager's
 	// cross-instance critical section; this double runs the callback inline.
@@ -3282,6 +3290,7 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		providerSettingsManager: provider.providerSettingsManager,
 		repointViewLocalStateAfterProfileRename: provider.repointViewLocalStateAfterProfileRename,
 		activateProviderProfile: provider.activateProviderProfile,
+		enqueueSharedProfileSelectionRepair: provider.enqueueSharedProfileSelectionRepair,
 	}
 
 	afterEach(() => {
@@ -3496,6 +3505,47 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 		)
 		expect(stored.slice().sort()).toEqual(["new-profile"])
 		expect(stored).toContain(finalSelection)
+	})
+
+	it("repairs the shared selection through the profile mutation queue when activation fails after the rename commits", async () => {
+		// Review cid 4746979132: the row above pins the state the run leaves behind. This row
+		// pins the mechanism that produces it. The activation runs with runToCompletion, so
+		// its caller sees a timeout while that mutation - and the rollback restoring the
+		// selection it overwrote - is still running. A direct write here lands first and the
+		// late rollback puts the deleted name back, so the repair has to be queued behind the
+		// mutation: the queue advances from the mutation once it settles, which makes the
+		// repaired name the last write. The double above delegates to contextProxy.setValue;
+		// this row replaces it with a recorder so the row sees the request to queue, not the
+		// delegated write.
+		const order: string[] = []
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn(async ({ name }: { name?: string }) => {
+			order.push(`activation:${String(name)}`)
+			throw new Error("activation timed out")
+		})
+		const repair = vi.fn(async (name: string) => {
+			order.push(`repair:${name}`)
+		})
+		provider.enqueueSharedProfileSelectionRepair = repair
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The repair is requested by name, once, and only after the activation rejected: the
+		// handler never writes the shared selection itself.
+		expect(order).toEqual(["activation:new-profile", "repair:new-profile"])
+		expect(repair).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", "new-profile")
 	})
 
 	it("re-points views with the stored record instead of the raw webview payload", async () => {

@@ -2776,7 +2776,14 @@ export const webviewMessageHandler = async (
 					// re-pointed - so this branch takes the second shape: the rename stands and the
 					// shared selection is moved onto the stored name instead of left on the deleted one.
 					if (renameCommitted && committedNewName) {
-						await updateGlobalState("currentApiConfigName", committedNewName)
+						// Review cid 4746979132: the activation above runs with runToCompletion, so a
+						// timeout rejects this caller while that mutation - and its rollback, which
+						// restores the selection it overwrote - is still running. The old name is gone
+						// by then, so restoring it would leave the shared selection naming a deleted
+						// profile. The repair is queued behind that mutation instead: the queue
+						// advances from the mutation once it settles, so the repaired name is the
+						// last write whether the rollback arrives late or activation settled first.
+						await provider.enqueueSharedProfileSelectionRepair(committedNewName)
 					}
 					provider.log(
 						`Error rename api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,

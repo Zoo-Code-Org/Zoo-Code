@@ -492,6 +492,28 @@ export class ClineProvider
 		})
 	}
 
+	/**
+	 * Queue the repair of the shared profile selection behind the profile mutation
+	 * that is still running. A `runToCompletion` timeout only rejects the caller: the
+	 * mutation is not aborted, and its rollback - which restores the selection this
+	 * mutation overwrote - is still ahead of the queue. A direct write lands first, so
+	 * that late rollback restores the pre-mutation name and the repair is lost: review
+	 * cid 4746979132, where a committed rename had deleted the old name and the shared
+	 * selection was put back onto it. The queue advances from the mutation itself once
+	 * it settles (see the tail assignment in enqueueProviderProfileMutation), so this
+	 * write lands after that rollback whether the caller timed out or activation
+	 * settled first. The write is the shared setting only - the view-local pin and
+	 * overlay travel on their own mutation paths.
+	 */
+	public async enqueueSharedProfileSelectionRepair(name: string): Promise<void> {
+		return this.enqueueProviderProfileMutation(
+			async () => {
+				await this.contextProxy.setValue("currentApiConfigName", name)
+			},
+			{ runToCompletion: true },
+		)
+	}
+
 	private readonly pendingEditOperations: PendingEditOperationStore
 
 	private cloudOrganizationsCache: CloudOrganizationMembership[] | null = null
