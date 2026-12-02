@@ -257,6 +257,7 @@ describe("side result validation", () => {
 					Array.from({ length: 3 }, (_, repIndex) => ({
 						fixtureName: fixture.identity.name,
 						repIndex,
+						outcome: { outcome: "correct", reason: "correct" },
 						metrics: metrics(fixture.identity.name, repIndex, "correct", 0.1),
 					})),
 				),
@@ -271,7 +272,12 @@ describe("side result validation", () => {
 	})
 
 	it("accepts a well-formed run with object metrics and keeps it", () => {
-		const run = { fixtureName: "clamp-range", repIndex: 0, metrics: metrics("clamp-range", 0, "correct", 0.1) }
+		const run = {
+			fixtureName: "clamp-range",
+			repIndex: 0,
+			outcome: { outcome: "correct", reason: "correct" },
+			metrics: metrics("clamp-range", 0, "correct", 0.1),
+		}
 		const validated = validateSideResultFile(validatedFile("baseline", "a".repeat(40)), "baseline", "a".repeat(40))
 		assert.equal(validated.runs.length, CODING_FIXTURE_BUNDLES.length * 3)
 		assert.deepEqual(validated.runs[0], run)
@@ -694,6 +700,7 @@ it("checks bounded repetition sets and metrics key agreement", () => {
 			Array.from({ length: repetitions }, (_, repIndex) => ({
 				fixtureName: fixture.identity.name,
 				repIndex,
+				outcome: { outcome: "correct", reason: "correct" },
 				metrics: metrics(fixture.identity.name, repIndex, "correct", 0.1),
 			})),
 		)
@@ -874,3 +881,31 @@ it("retains complete run records in published JSON after source cleanup", async 
 		await fs.rm(root, { recursive: true, force: true })
 	}
 })
+
+// EvalComparisonInputs.OutcomesAgree: each consumer accepts only matching outcomes.
+for (const side of ["baseline", "candidate"] as const) {
+	it(`requires matching record and metric outcomes for ${side}`, () => {
+		const outcomes = ["correct", "incorrect", "timed-out", "grading-failure", "infrastructure-failure"] as const
+		for (const outcome of outcomes) {
+			const file = sideResult(
+				side,
+				"a".repeat(40),
+				CODING_FIXTURE_BUNDLES.map(({ fixture }) => metrics(fixture.identity.name, 0, outcome, 0.1)),
+			)
+			assert.doesNotThrow(() => validateSideResultFile(file, side, "a".repeat(40), 1))
+			for (const value of [
+				undefined,
+				null,
+				"correct",
+				{},
+				...outcomes.filter((other) => other !== outcome).map((other) => ({ outcome: other, reason: other })),
+			]) {
+				const changed = {
+					...file,
+					runs: file.runs.map((run, index) => (index === 0 ? { ...run, outcome: value } : run)),
+				}
+				assert.throws(() => validateSideResultFile(changed, side, "a".repeat(40), 1), /outcomes differ/)
+			}
+		}
+	})
+}
