@@ -51,6 +51,7 @@ import {
 	mergeAbortSignalAndTimeout,
 	throwIfAborted,
 	rejectOnAbort,
+	isTimeoutAbort,
 } from "./utils/abort-signal"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import { getRequestTimeoutMs } from "./utils/request-timeout"
@@ -351,10 +352,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					yield* this.processToolCalls(delta, finishReason, activeToolCallIds, signal)
 				}
 			} catch (error) {
-				// The creation-site catch does not cover errors raised by the async iterator itself
-				// (e.g. a mid-stream abort); record them so the usage record below still reaches the
-				// caller before the normalized error does.
-				streamError = error
+				// Normalize here, not after the usage yield: a caller that stops before the next pull
+				// must still see this failure instead of an AbortError from its own later stop.
+				streamError = handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				streamFailed = true
 			}
 
@@ -366,7 +366,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			if (streamFailed) {
-				throw handleOpenAIRequestError(streamError, this.providerName, metadata?.abortSignal)
+				throw streamError
 			}
 
 			// Post-loop abort defense: a signal that aborted while the loop was running must
@@ -616,23 +616,26 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					extraBody: this.extraBody,
 					reasoningScope: responsesReasoningScope(this.client.baseURL),
 				})
+				// The SDK clears its own fetch timer once the headers arrive and then reads the body, so the
+				// deadline only stays armed if it is forwarded as this request's signal.
+				const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
 				let response
 				try {
 					response = await this.client.responses.create(
 						{ ...body, stream: false },
 						{
-							...(options?.abortSignal ? { signal: options.abortSignal } : {}),
+							...(requestSignal ? { signal: requestSignal } : {}),
 							...(hasUsableTimeout(options?.timeoutMs)
 								? { timeout: toSdkTimeoutMs(options.timeoutMs) }
 								: {}),
 						},
 					)
 				} catch (error) {
-					// Only an abort is normalized here. A native abort raised while the Responses body is
-					// read must reach the caller as the provider's contract error, as the Chat Completions
-					// branch below does; any other failure is wrapped once, by the outer catch.
-					if (isRequestAborted(error, options?.abortSignal)) {
-						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal)
+					// Only an abort or a deadline is normalized here. A native abort raised while the
+					// Responses body is read reaches the caller as the provider's contract error, as the
+					// Chat Completions branch below does; any other failure is wrapped once, by the outer catch.
+					if (isRequestAborted(error, options?.abortSignal) || isTimeoutAbort(requestSignal)) {
+						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
 					}
 					throw error
 				}

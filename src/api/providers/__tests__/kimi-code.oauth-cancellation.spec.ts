@@ -25,6 +25,9 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 		clearAllMocks()
 		mockGetModels.mockRejectedValue(new Error("offline"))
 		mockGetKimiCodeModels.mockResolvedValue({})
+		// The OAuth manager is a singleton: a pair cached by one attempt would let the next one skip the
+		// token POST, so every attempt starts from an empty cache.
+		kimiCodeOAuthManager["credentials"] = null
 	})
 
 	it("rejects with the AbortError contract when the caller cancels before the refresh enrolls", async () => {

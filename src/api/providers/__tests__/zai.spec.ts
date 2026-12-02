@@ -911,7 +911,6 @@ describe("ZAiHandler", () => {
 			const result = await captureError(requestPromise)
 			expect(result.name).toBe("AbortError")
 			expect(result.message).toBe("The Z.ai request was aborted")
-			expect(result.cause).toBeInstanceOf(APIUserAbortError)
 			expect(requestCall?.[0]).toEqual(
 				expect.objectContaining({ model: "glm-5.3", thinking: { type: "enabled", clear_thinking: false } }),
 			)

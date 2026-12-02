@@ -1458,6 +1458,30 @@ describe("KimiCodeOAuthManager", () => {
 		expect(context.secrets.delete).not.toHaveBeenCalled()
 	})
 
+	it("keeps the rotated pair in memory when the store fails after the token POST", async () => {
+		// The server rotated the refresh token, so a store failure must not discard the pair: it stays
+		// in memory, the next request is served from it, and the stored pair is left untouched.
+		const key = "kimi-code-oauth-credentials"
+		const { context, values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		vi.mocked(context.secrets.store).mockRejectedValueOnce(new Error("disk full"))
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
+
+		await expect(manager.getAccessToken()).resolves.toBeNull()
+		expect(manager["credentials"]).toMatchObject({
+			accessToken: "rotated",
+			refreshToken: "rotated-refresh",
+		})
+		expect(await manager.getAccessToken()).toBe("rotated")
+		expect(fetchSpy).toHaveBeenCalledTimes(1)
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+	})
+
 	it("keeps a replacement refresh's commit marker when the replaced refresh answers last", async () => {
 		// A refresh whose waiters all left is replaced. Its answer can still arrive after the
 		// replacement started storing; that late answer must not touch the replacement's marker, or

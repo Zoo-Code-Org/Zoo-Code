@@ -304,7 +304,15 @@ export class KimiCodeOAuthManager {
 		if (!this.context) throw new Error("Kimi Code OAuth manager is not initialized")
 		if (!isCurrent()) return false
 		const serialized = JSON.stringify(credentials)
-		await this.context.secrets.store(KIMI_CODE_CREDENTIALS_KEY, serialized)
+		try {
+			await this.context.secrets.store(KIMI_CODE_CREDENTIALS_KEY, serialized)
+		} catch (error) {
+			// The server already rotated the pair, so a failed store must not discard it: it stays in
+			// memory, the next request keeps working, and the next save retries the store.
+			this.credentials = credentials
+			this.state = { status: "authenticated" }
+			throw error
+		}
 		if (!isCurrent()) {
 			// The rollback is read, compare, delete on a SecretStorage that has no compare-and-delete, so the
 			// value can change after it is read. The read is repeated immediately before the delete: a newer

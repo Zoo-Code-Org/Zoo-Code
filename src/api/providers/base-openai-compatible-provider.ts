@@ -15,7 +15,7 @@ import { BaseProvider } from "./base-provider"
 import { calculateApiCostOpenAI } from "../../shared/cost"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
-import { createAbortError, mergeAbortSignalAndTimeout, throwIfAborted } from "./utils/abort-signal"
+import { createAbortError, mergeAbortSignalAndTimeout, rejectOnAbort, throwIfAborted } from "./utils/abort-signal"
 import { getRequestTimeoutMs } from "./utils/request-timeout"
 
 type BaseOpenAiCompatibleProviderOptions<ModelName extends string> = ApiHandlerOptions & {
@@ -136,7 +136,12 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// creation reaches Task.ts as an AbortError instead of a raw APIUserAbortError.
 		let stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
 		try {
-			stream = await this.createStream(systemPrompt, messages, metadata, requestConfig)
+			// The SDK can sleep through a 429 backoff without observing the signal, so the creation
+			// await is raced against it: a stop settles the request instead of waiting out the sleep.
+			// Some subclasses return a thenable rather than a real promise, so normalise before racing it.
+			const created = Promise.resolve(this.createStream(systemPrompt, messages, metadata, requestConfig))
+			const createdSignal = requestConfig?.signal
+			stream = createdSignal ? await rejectOnAbort(created, createdSignal, this.providerName) : await created
 		} catch (error) {
 			throw handleOpenAIRequestError(error, this.providerName, signal)
 		}
@@ -241,10 +246,9 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 				}
 			}
 		} catch (error) {
-			// The creation-site catch does not cover errors raised by the async
-			// iterator itself (e.g. a mid-stream abort); record them here so the usage
-			// record below still reaches the caller before the normalized error does.
-			streamError = error
+			// Normalize here, not after the usage yield: a caller that stops before the next pull must
+			// still see this failure instead of an AbortError from its own later stop.
+			streamError = handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 			streamFailed = true
 		}
 
@@ -256,7 +260,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		}
 
 		if (streamFailed) {
-			throw handleOpenAIRequestError(streamError, this.providerName, metadata?.abortSignal)
+			throw streamError
 		}
 
 		// Post-loop abort defense: a signal that aborted while the loop was running must

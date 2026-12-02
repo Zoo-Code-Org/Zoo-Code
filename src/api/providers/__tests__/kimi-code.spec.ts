@@ -490,29 +490,39 @@ describe("KimiCodeHandler", () => {
 	it("forwards completePrompt abort options and timeoutMs through the override on both 401 retry attempts", async () => {
 		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "oauth" })
 		const unauthorized = Object.assign(new Error("Unauthorized"), { status: 401 })
+		const pendingAttempt = {
+			id: "cmpl-1",
+			object: "chat.completion",
+			created: 0,
+			model: "kimi-for-coding",
+			choices: [
+				{
+					index: 0,
+					message: { role: "assistant", content: "retried", refusal: null },
+					logprobs: null,
+					finish_reason: "stop",
+				},
+			],
+		}
+		let releaseRetry!: () => void
+		const retryGate = new Promise<typeof pendingAttempt>((resolve) => {
+			releaseRetry = () => resolve(pendingAttempt)
+		})
 		const createCompletion = completionsCreate(handler)
 			.mockRejectedValueOnce(unauthorized)
-			.mockResolvedValueOnce({
-				id: "cmpl-1",
-				object: "chat.completion",
-				created: 0,
-				model: "kimi-for-coding",
-				choices: [
-					{
-						index: 0,
-						message: { role: "assistant", content: "retried", refusal: null },
-						logprobs: null,
-						finish_reason: "stop",
-					},
-				],
-			})
+			// The double keeps the SDK's promise type; the value never reaches the caller because the
+			// request is cancelled while this gate is still closed (AGENTS.md last-resort cast).
+			.mockImplementationOnce(
+				(() => retryGate) as unknown as Parameters<typeof createCompletion.mockImplementationOnce>[0],
+			)
 		const controller = new AbortController()
 
-		await expect(
+		const request = captureError(
 			handler.completePrompt("test", { abortSignal: controller.signal, timeoutMs: 30_000 }),
-		).resolves.toBe("retried")
+		)
+		// The second attempt stays pending, so the assertions below run while it is in flight.
+		await vi.waitFor(() => expect(createCompletion).toHaveBeenCalledTimes(2))
 		expect(mockForceRefreshAccessToken).toHaveBeenCalledOnce()
-		expect(createCompletion).toHaveBeenCalledTimes(2)
 		for (const call of createCompletion.mock.calls) {
 			// A positive timeoutMs must reach the per-request config on both
 			// attempts: the external signal is merged in (never passed raw) and
@@ -525,11 +535,12 @@ describe("KimiCodeHandler", () => {
 			expect(options?.signal).not.toBe(controller.signal)
 			expect(options?.signal?.aborted).toBe(false)
 		}
-		// The merged signals follow the external abort on both attempts.
+		const retryOptions = createCompletion.mock.calls[1][1]
 		controller.abort()
-		for (const call of createCompletion.mock.calls) {
-			expect(call[1]?.signal?.aborted).toBe(true)
-		}
+		expect(retryOptions?.signal?.aborted, "the pending retry follows the caller's stop").toBe(true)
+		// The rejection settles before the SDK's promise is released: the race ends the wait, not the mock.
+		expect((await request).name).toBe("AbortError")
+		releaseRetry()
 	})
 
 	it("rejects before any request when the completePrompt signal is already aborted", async () => {

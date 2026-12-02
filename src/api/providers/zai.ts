@@ -18,7 +18,13 @@ import { BaseOpenAiCompatibleProvider } from "./base-openai-compatible-provider"
 import { NOT_PROVIDED } from "./constants"
 import { handleOpenAIRequestError } from "./utils/error-handler"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
-import { createAbortError, mergeAbortSignalAndTimeout, throwIfAborted } from "./utils/abort-signal"
+import {
+	bridgeExternalAbortSignal,
+	createAbortError,
+	mergeAbortSignalAndTimeout,
+	rejectOnAbort,
+	throwIfAborted,
+} from "./utils/abort-signal"
 import { getRequestTimeoutMs } from "./utils/request-timeout"
 
 // Custom interface for Z.ai params to support thinking mode and reasoning effort tiers.
@@ -177,17 +183,24 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 		// taskId), so the abort/timeout merge and the per-request SDK timeout go
 		// through setOption; a positive timeoutMs overrides the client default and
 		// values <= 0 mean "no explicit timeout".
-		const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
+		// The SDK attaches a listener to whatever signal it is given and keeps it after the request, so
+		// it gets a per-request bridge instead of the caller's long-lived controller.
+		const bridge = bridgeExternalAbortSignal(options?.abortSignal)
+		const requestSignal = mergeAbortSignalAndTimeout(bridge.signal, options?.timeoutMs)
 		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>()
 			.setOption("signal", requestSignal)
 			.setOption("timeout", getRequestTimeoutMs(options?.timeoutMs))
 			.build()
 
 		try {
-			const response = await this.client.chat.completions.create(
+			// The SDK waits out a 429 backoff without checking the signal, so the await is raced with it.
+			const created = this.client.chat.completions.create(
 				params as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
 				requestConfig,
 			)
+			const response = requestSignal
+				? await rejectOnAbort(created, requestSignal, this.providerName)
+				: await created
 
 			// A cancellation that lands while the GLM request is in flight must not be reported as a
 			// completed prompt: the arrived content is discarded and the abort contract is raised
@@ -204,6 +217,8 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
 			throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
+		} finally {
+			bridge.dispose()
 		}
 	}
 }

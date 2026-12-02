@@ -3382,8 +3382,15 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 					store: false,
 					service_tier: "flex",
 				}),
-				{ signal: controller.signal, timeout: 1234 },
+				expect.anything(),
 			)
+			// The request carries the merged caller and deadline signal, so the deadline stays armed
+			// while the SDK reads the JSON body.
+			const responseOptions = mockResponsesCreate.mock.calls[0][1]
+			expect(responseOptions.timeout).toBe(1234)
+			expect(responseOptions.signal?.aborted).toBe(false)
+			controller.abort()
+			expect(responseOptions.signal?.aborted).toBe(true)
 			expectNoLoneSurrogates(mockResponsesCreate.mock.calls[0][0])
 		},
 	)

@@ -142,7 +142,11 @@ describe("Kimi Code model discovery", () => {
 		await vi.advanceTimersByTimeAsync(0)
 		expect(fetchSignal?.aborted).toBe(false)
 
-		await vi.advanceTimersByTimeAsync(10_000)
+		// One millisecond before the ceiling the signal is still live, so a regression to a 1 ms deadline
+		// cannot pass this row.
+		await vi.advanceTimersByTimeAsync(9_999)
+		expect(fetchSignal?.aborted, "the deadline has not fired yet").toBe(false)
+		await vi.advanceTimersByTimeAsync(1)
 		await pending
 		expect(fetchSignal?.aborted, "the deadline reached the discovery request").toBe(true)
 		expect(controller.signal.aborted, "the deadline is not the caller's stop").toBe(false)
