@@ -5,6 +5,46 @@ import type { ClineMessage } from "@roo-code/types"
 import { consolidateCommands, COMMAND_OUTPUT_STRING } from "../consolidateCommands.js"
 
 describe("consolidateCommands", () => {
+	it("invalidates cached text when MCP responses and command output shrink", () => {
+		const command: ClineMessage = { ts: 1, type: "ask", ask: "command", text: "run" }
+		const request: ClineMessage = { ts: 2, type: "ask", ask: "use_mcp_server", text: '{"server":"test"}' }
+		const output: ClineMessage = { ts: 3, type: "say", say: "command_output", text: "A" }
+		const response: ClineMessage = { ts: 4, type: "say", say: "mcp_server_response", text: "A" }
+		const first = consolidateCommands([
+			command,
+			request,
+			output,
+			response,
+			{ ...output, ts: 5, text: "B" },
+			{ ...response, ts: 6, text: "B" },
+		])
+		expect(first[0]?.text).toBe("run\nOutput:A\nB")
+		expect(JSON.parse(first[1]?.text ?? "{}")).toEqual({ server: "test", response: "A\nB" })
+
+		const shortened = consolidateCommands([command, request, output, response])
+		expect(shortened[0]?.text).toBe("run\nOutput:A")
+		expect(JSON.parse(shortened[1]?.text ?? "{}")).toEqual({ server: "test", response: "A" })
+	})
+
+	it.each([
+		[
+			'{"server":"test","arguments":{"url":"example"}}',
+			{ server: "test", arguments: { url: "example" }, response: "data" },
+		],
+		["[]", { response: "data" }],
+		['["extra"]', { response: "data" }],
+		['"value"', { response: "data" }],
+		["null", { response: "data" }],
+		["{", { response: "data" }],
+		[undefined, { response: "data" }],
+	] as const)("normalizes MCP request text %j while keeping the response", (text, expected) => {
+		const result = consolidateCommands([
+			{ ts: 1, type: "ask", ask: "use_mcp_server", text },
+			{ ts: 2, type: "say", say: "mcp_server_response", text: "data" },
+		])
+		expect(JSON.parse(result[0]?.text ?? "{}")).toEqual(expected)
+	})
+
 	it("reuses unchanged MCP text across streaming updates but invalidates changed content and metadata", () => {
 		const request: ClineMessage = { ts: 1, type: "ask", ask: "use_mcp_server", text: '{"server":"test"}' }
 		const response: ClineMessage = {
