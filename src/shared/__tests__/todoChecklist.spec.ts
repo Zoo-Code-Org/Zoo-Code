@@ -37,7 +37,10 @@ describe("TODO input contract", () => {
 	)
 
 	it("accepts JSON arrays of checklist lines and explicit empty replacements", () => {
-		expect(parseTodoListInput(JSON.stringify(["[ ] One", "[x] Two"]))).toHaveLength(2)
+		expect(parseTodoListInput(JSON.stringify(["[ ] One", "[x] Two"]))).toEqual([
+			{ id: expect.any(String), content: "One", status: "pending" },
+			{ id: expect.any(String), content: "Two", status: "completed" },
+		])
 		for (const value of ["", "  ", [], "[]"]) expect(parseTodoListInput(value)).toEqual([])
 	})
 

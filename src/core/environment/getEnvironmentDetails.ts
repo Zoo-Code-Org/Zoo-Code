@@ -254,7 +254,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		}
 	}
 
-	const todoListEnabled = cline.apiConfiguration?.todoListEnabled ?? state?.apiConfiguration?.todoListEnabled ?? true
+	const todoListEnabled = cline.apiConfiguration?.todoListEnabled ?? true
 	// A mode's profile can disable the update tool without clearing the task's list.
 	// Keep an existing list in the next request so superseded environment blocks can be removed safely.
 	const reminderSection = formatReminderSection(cline.todoList, todoListEnabled)

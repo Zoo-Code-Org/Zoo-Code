@@ -2000,6 +2000,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				})
 		const isAutoAnswered = approval.decision === "approve" || approval.decision === "deny"
 		const autoApprovalDecision = isAutoAnswered ? approval.decision : undefined
+		const isAnswered = isAutoAnswered ? true : type === "tool" ? false : undefined
 
 		// Re-check: an abort during the getState/checkAutoApproval awaits must not post an ask row.
 		if (this.abort) {
@@ -2063,8 +2064,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
 					lastMessage.isProtected = isProtected
-					if (isAutoAnswered) {
-						lastMessage.isAnswered = true
+					if (isAnswered !== undefined) {
+						lastMessage.isAnswered = isAnswered
 						lastMessage.autoApprovalDecision = autoApprovalDecision
 					}
 					this.cancelPendingPartialMessageUpdate()
@@ -2086,7 +2087,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						ask: type,
 						text,
 						isProtected,
-						isAnswered: isAutoAnswered || undefined,
+						isAnswered,
 						autoApprovalDecision,
 					})
 				}
@@ -2104,7 +2105,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				ask: type,
 				text,
 				isProtected,
-				isAnswered: isAutoAnswered || undefined,
+				isAnswered,
 				autoApprovalDecision,
 			})
 		}
