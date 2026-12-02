@@ -277,6 +277,11 @@ describe("DiffViewProvider", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
+		// Clearing call history does not undo an implementation a row installs, and the
+		// guarded-write rows leave fs.access rejecting with ENOENT: a suite that never touches
+		// access would then run with every target looking absent and publish an existing file
+		// as a create. Restore the default where every suite in the file passes through.
+		vi.mocked(fs.access).mockResolvedValue(undefined)
 		mockWorkspaceEdit = {
 			replace: vi.fn(),
 			delete: vi.fn(),
@@ -1718,6 +1723,17 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
 		})
 
+		it("inherits a present-file fs.access from the suite boundary, not the previous suite's mock", async () => {
+			// Row 4753503117: the guarded-write rows above leave fs.access rejecting with ENOENT, and
+			// clearing call history does not undo an implementation. A row that restores the default is
+			// safe either way; a sibling suite that never touches access is not, because its
+			// unobserved-existing-file row would then publish through createIfAbsent instead of
+			// refusing. This is the boundary itself: the target exists unless a row says otherwise,
+			// and the leak is only visible if somebody asks at the boundary.
+			await expect(fs.access(`${mockCwd}/test.ts`)).resolves.toBeUndefined()
+			expect(fs.access).toHaveBeenCalledTimes(1)
+		})
+
 		it("open() observes the previewed version of an existing file as a partial read, not a model read", async () => {
 			const mockEditor = mockTextEditor(`${mockCwd}/observed.ts`)
 			vi.mocked(vscode.commands.executeCommand).mockResolvedValue(undefined)
@@ -1879,6 +1895,17 @@ describe("DiffViewProvider", () => {
 			expect(result.newProblemsMessage).toBe("")
 		})
 
+		// The stat fixture openPreview() hands fs/promises, named so a row can record the same
+		// version the preview observes: an unchanged file has to carry one version through
+		// preview and acceptance, and a fixture no row can name is a version no row can compare.
+		const previewDiskStats = {
+			dev: 1n,
+			ino: 2n,
+			size: 5n,
+			mtimeNs: 100n,
+			ctimeNs: 100n,
+		} as unknown as BigIntStats
+
 		const openPreview = async () => {
 			// Enough of the editor double for open() to find the diff editor again.
 			const editor = {
@@ -1905,13 +1932,7 @@ describe("DiffViewProvider", () => {
 			})
 			// fs/promises is mocked; open() only reads these BigIntStats fields when it
 			// stat-matches the preview read.
-			vi.mocked(fs.stat).mockResolvedValue({
-				dev: 1n,
-				ino: 2n,
-				size: 5n,
-				mtimeNs: 100n,
-				ctimeNs: 100n,
-			} as unknown as BigIntStats)
+			vi.mocked(fs.stat).mockResolvedValue(previewDiskStats)
 			;(diffViewProvider as unknown as { editType: string }).editType = "modify"
 			await diffViewProvider.open("test.txt")
 			;(diffViewProvider as unknown as { newContent?: string }).newContent = "new content"
@@ -2003,11 +2024,29 @@ describe("DiffViewProvider", () => {
 		it("still publishes a targeted edit authorized by a pre-preview observation", async () => {
 			// The same preview must not break the legitimate case: the model read the
 			// file (partially) and nothing changed before the preview, so the restored
-			// pre-open observation authorizes the targeted edit.
-			mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, "v1", false)
+			// pre-open observation authorizes the targeted edit. One version, not three: the
+			// token below is the one the stat fixture under openPreview() produces, so the prior
+			// observation, the preview's own observation and the guard's recomputation all name
+			// the same unchanged file. With an unrelated token in the fixture the row would
+			// still publish and would say nothing about the version surviving the preview.
+			const diskVersion = versionTokenOfStat(previewDiskStats)
+			vi.mocked(computeVersionToken).mockResolvedValue(diskVersion)
+			mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, diskVersion, false)
 			await openPreview()
+			// The preview re-verified this exact version, and open() keeps the observation the
+			// model earned instead of replacing it with its own token.
+			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)?.version).toBe(diskVersion)
+			// The preview did not claim the completeness the model's read earned.
+			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)?.complete).toBe(false)
+			// The preview recorded nothing of its own for this path: the entry the save runs on
+			// is the one the model earned, not an object open() installed for the preview.
+			expect(diffViewProvider["previewRecordedObservation"]).toBeUndefined()
 
 			await diffViewProvider.saveChanges(false, 0, "edit")
+			// The acceptance ran against that same entry and left the authorization where the model
+			// put it: one version, still partial, on both sides of the publish.
+			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)?.version).toBe(diskVersion)
+			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)?.complete).toBe(false)
 			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.txt`, Buffer.from("new content"), {
 				isCancelled: expect.any(Function),
 			})
