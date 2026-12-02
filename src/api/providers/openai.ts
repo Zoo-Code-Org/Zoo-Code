@@ -683,6 +683,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the answer is discarded and the abort contract is raised instead.
+			// A cancellation that lands while the response is in flight must not be reported as a
+			// completed prompt: the answer is discarded and the abort contract is raised instead.
 			if (options?.abortSignal?.aborted) {
 				throw handleOpenAIRequestError(
 					createAbortError(this.providerName),

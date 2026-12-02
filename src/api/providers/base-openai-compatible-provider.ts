@@ -139,9 +139,9 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			// The SDK can sleep through a 429 backoff without observing the signal, so the creation
 			// await is raced against it: a stop settles the request instead of waiting out the sleep.
 			// Some subclasses return a thenable rather than a real promise, so normalise before racing it.
-			const created = Promise.resolve(this.createStream(systemPrompt, messages, metadata, requestConfig))
+			const created = () => Promise.resolve(this.createStream(systemPrompt, messages, metadata, requestConfig))
 			const createdSignal = requestConfig?.signal
-			stream = createdSignal ? await rejectOnAbort(created, createdSignal, this.providerName) : await created
+			stream = createdSignal ? await rejectOnAbort(created(), createdSignal, this.providerName) : await created()
 		} catch (error) {
 			throw handleOpenAIRequestError(error, this.providerName, signal)
 		}

@@ -233,11 +233,20 @@ describe("OpenAiHandler cancellation", () => {
 
 		it("does not report a completed prompt when the caller cancelled while the answer was in flight", async () => {
 			const controller = new AbortController()
-			resolveAfterCallerCancels(controller, nonStreamingResponse({ content: "answer" }))
+			// The answer is resolved first and the stop is queued behind it: the answer wins the request
+			// race, so only the post-response signal check can keep it from being reported as completed.
+			mockCreate.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveAnswer = resolve
+					}),
+			)
+			let resolveAnswer: (value: unknown) => void = () => {}
 
 			const handler = standardNonStreamingHandler()
 			const answered = handler.completePrompt("prompt", { abortSignal: controller.signal })
-			controller.abort()
+			resolveAnswer(nonStreamingResponse({ content: "answer" }))
+			queueMicrotask(() => controller.abort())
 			const failure = await answered.then(
 				(): unknown => null,
 				(error: unknown) => error,
