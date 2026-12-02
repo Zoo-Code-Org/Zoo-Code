@@ -1071,6 +1071,188 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockTask.consecutiveMistakeCount).toBe(0)
 	})
 
+	it("refuses the patch when a delete read verifies a version the update read never proved", async () => {
+		// Row 4758418988 (Major - Data Integrity & Integration - Quick win): "Suppose an update reads
+		// src/thing.ts, but its post-read stat fails. The update still queues content without a
+		// queuedPublishVersions entry. If another writer appends a line before the following delete
+		// reads the file, the delete records the newer token. The "edit" guard then accepts that token
+		// for the older update content. If the user approves the update and declines the delete, the
+		// appended line is lost." The content stayed queued because readFile hands its bytes back
+		// whichever way the stats answer; what was missing was any record that no version had been
+		// proven for them. The delete read publishes nothing of its own, yet its observe writes the
+		// entry the update's save compares against (ApplyPatchTool.ts:231, then guardedWrite.ts:604 and
+		// :627), so a newer token sitting there authorizes the older bytes and the appended line is gone.
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		const reg = mockTask.observationRegistry
+		// The model read this path in full at the version the default identity names, so nothing in the
+		// state is stale except what the failed pair leaves unproven.
+		reg.observe(targetKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		// Stat 1 is the update read's pre-read and answers with the version the model read. Stat 2 is its
+		// post-read and cannot answer. Stats 3 and 4 are the delete read's pair and agree on the version
+		// the other writer produced - the sequence the finding spells out, in the order it spells it.
+		const movedIdentity = {
+			dev: 7n,
+			ino: 4242n,
+			size: 1235n,
+			mtimeNs: 1_700_000_000_222_000_000n,
+			ctimeNs: 1_700_000_000_333_000_000n,
+		}
+		const verdicts: string[] = []
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		let targetStats = 0
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) !== targetKey) return sharedIdentity(target)
+			if (++targetStats === 1) {
+				verdicts.push("update pre-read: version the model read")
+				return Promise.resolve(_identityOf(targetKey))
+			}
+			if (targetStats === 2) {
+				verdicts.push("update post-read: refused to answer")
+				return Promise.reject(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }))
+			}
+			verdicts.push("delete read: newer version")
+			return Promise.resolve(movedIdentity)
+		})
+
+		try {
+			await tool.execute({ patch: updateThenDeletePatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "delete-verified-what-the-update-read-could-not",
+			})
+
+			// Refused before anything was offered to the user and before anything was written, so the
+			// half-approval that loses the appended line never happens.
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			expect(mockSaveDirectly).not.toHaveBeenCalled()
+			expect(mockSaveChanges).not.toHaveBeenCalled()
+			expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain("Failed to process patch")
+			expect(reported).toContain("two stats never named one version")
+			expect(reported).toContain("src/thing.ts")
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.consecutiveMistakeCount).toBe(1)
+			// The answers this row armed, read back from the double: a failed pair and a verified pair are
+			// the only two facts the row rests on, so it pins them from the double rather than by claim.
+			expect(verdicts).toEqual([
+				"update pre-read: version the model read",
+				"update post-read: refused to answer",
+				"delete read: newer version",
+				"delete read: newer version",
+			])
+			// What the refused call leaves behind. The refusal runs before this read's observe, so the
+			// model's own entry survives exactly as it was earned - version and full-read flag intact -
+			// rather than being re-based onto a token the model never saw. The next tool to touch this
+			// path is refused or authorised on the model's own read, as if this call had never run.
+			expect(reg.get(targetKey)?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
+			expect(reg.get(targetKey)?.complete).toBe(true)
+		} finally {
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+		}
+	})
+
+	it("refuses the patch when a delete read verifies a version a disagreed update pair left unproven", async () => {
+		// The same queue with the other way for the pair to fail: both stats answered and they named
+		// different versions. Neither shape may leave the queue silent about the bytes it staged,
+		// because the later verified read does the same thing to the one entry per path whichever way
+		// the earlier pair failed.
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		const movedIdentity = {
+			dev: 7n,
+			ino: 4242n,
+			size: 1235n,
+			mtimeNs: 1_700_000_000_222_000_000n,
+			ctimeNs: 1_700_000_000_333_000_000n,
+		}
+		const verdicts: string[] = []
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		let targetStats = 0
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) !== targetKey) return sharedIdentity(target)
+			if (++targetStats === 1) {
+				verdicts.push("update pre-read: version the model read")
+				return Promise.resolve(_identityOf(targetKey))
+			}
+			verdicts.push("newer version")
+			return Promise.resolve(movedIdentity)
+		})
+
+		try {
+			await tool.execute({ patch: updateThenDeletePatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "delete-verified-what-a-disagreed-update-pair-could-not",
+			})
+
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			expect(mockSaveDirectly).not.toHaveBeenCalled()
+			expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain("two stats never named one version")
+			expect(mockHandleError).not.toHaveBeenCalled()
+			// Probes 1 and 2 disagree; probes 3 and 4 are the delete read agreeing on the newer version.
+			expect(verdicts).toEqual([
+				"update pre-read: version the model read",
+				"newer version",
+				"newer version",
+				"newer version",
+			])
+		} finally {
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+		}
+	})
+
+	it("still publishes both updates when the unverified read is the last read of its path", async () => {
+		// The scope of the refusal above, taken from the side the finding does not reach. What the
+		// marker refuses is a LATER read of the same path bringing a fresh token into the one entry per
+		// path. When the unverified publish read is the last read of that path, that state never
+		// arrives, and the shipped contract stands: a read that cannot verify records no observation and
+		// the guard decides what to do about it - the design "update: does not observe when the post-read
+		// stat rejects" pins, and the design the move rows pin when they keep publishing after a later
+		// read of the same source fails verification. Refusing every unverifiable publish read at the
+		// read would turn those rows inside out for a state with no queued content to re-base, so this
+		// row pins both halves of the limit: the unverified path still publishes, and the marker does
+		// not travel to a second file.
+		const firstKey = path.resolve("/workspace/project", "src/first.ts")
+		const secondKey = path.resolve("/workspace/project", "src/second.ts")
+		const reg = mockTask.observationRegistry
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		let firstStats = 0
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === firstKey && ++firstStats === 2) {
+				return Promise.reject(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }))
+			}
+			return sharedIdentity(target)
+		})
+
+		try {
+			await tool.execute({ patch: twoUpdatePatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "unverified-read-was-the-last-read-of-its-path",
+			})
+
+			expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+			expect(mockSaveDirectly.mock.calls.map((call) => String(call[0]))).toEqual([
+				"src/first.ts",
+				"src/second.ts",
+			])
+			expect(mockHandleError).not.toHaveBeenCalled()
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).not.toContain("two stats never named one version")
+			// The unverified read recorded nothing for its own path - that is the guard's business, not
+			// this refusal's - and the verified read of the other file recorded its own version.
+			expect(reg.has(firstKey)).toBe(false)
+			expect(reg.get(secondKey)?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
+			expect(mockTask.consecutiveMistakeCount).toBe(0)
+		} finally {
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+		}
+	})
 	it("delete: unlinks a file whose version moved after the model read it, asking no guard", async () => {
 		// The standalone delete case, in its own row as row 4754923949 asks ("Keep the standalone delete
 		// case in a separate test"). A delete publishes by unlinking (ApplyPatchTool.ts:487): the version its

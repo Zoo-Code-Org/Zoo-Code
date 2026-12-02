@@ -101,8 +101,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		// standing entry (guardedWrite.ts:604 reads it, :627 and :677 hand its version to replaceIfVersion),
 		// so this map is the only place left that still knows which version the queued bytes came from. Any
 		// later read of the path - whatever its intent - is compared against it before its own observe is
-		// allowed to replace the entry.
-		const queuedPublishVersions = new Map<string, string>()
+		// allowed to replace the entry. A publishing read whose own pair never named one version still
+		// queues content - readFile hands the bytes back either way - and null is what records that the
+		// bytes are staged with no version proven for them. Row 4758418988 is what a missing entry cost:
+		// the delete read of the same path verified a newer version, wrote it into the one entry per path,
+		// and the edit guard then authorized the older queued bytes with a token no read earned for them.
+		const queuedPublishVersions = new Map<string, string | null>()
 		const forgetToolObservationsIfCurrent = (): void => {
 			for (const [observedPath, entry] of toolObservations) {
 				if (task.observationRegistry.get(observedPath) === entry) {
@@ -199,6 +203,18 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						// patch cannot recover. A publishing read is refused by the same term as a record read, because its
 						// own content is queued and the earlier queued token is the one its publish would have trusted.
 						const queuedPublishToken = queuedPublishVersions.get(absolutePath)
+						// Row 4758418988: null names a publishing read that queued content without ever verifying
+						// the version it read. A later read that does verify one is about to write it into the one
+						// entry per path, and the guard compares against that entry, so the unverified bytes would
+						// publish under a token they never earned and the change that landed in between would go
+						// missing while the tool reported success. There is no version here to compare, so this
+						// read's own verdict cannot rescue them: refuse before this read observes over the entry
+						// and before either hunk is offered to the user.
+						if (queuedPublishToken === null) {
+							throw new ApplyPatchError(
+								`Cannot apply patch to ${filePath}: the content this call queued for this path came from a read whose two stats never named one version, and this read did verify one, so the queued bytes would publish under a token they never earned. apply_patch refuses rather than letting a later read authorize content no read proved; re-read the file and re-apply the patch.`,
+							)
+						}
 						// Bytes are queued for a publish of this path, and this read disproves the version they were built
 						// from. One entry per path means that publish would run against this read's version instead.
 						if (queuedPublishToken !== undefined && queuedPublishToken !== preReadToken) {
@@ -242,6 +258,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						// withdraw it, so a later branch of this call cannot treat it as proof of
 						// what the model read in full.
 						verifiedReadTokens.delete(absolutePath)
+						// A publishing read still queues the bytes it returns, so its failure has to reach the
+						// queue too: no version was proven for those bytes, and a later verified read must not be
+						// allowed to lend its own token to them.
+						if (intent === "publish") {
+							queuedPublishVersions.set(absolutePath, null)
+						}
 					}
 				} else {
 					// One of the two stats the pair needs could not answer: verification did not
@@ -249,6 +271,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					// about the version this call found. Withdraw it for the same reason the
 					// disagreed pair above does.
 					verifiedReadTokens.delete(absolutePath)
+					// Same reach into the queue as the disagreed pair above: the bytes this read returns are
+					// queued for publish, and nothing has named the version they describe.
+					if (intent === "publish") {
+						queuedPublishVersions.set(absolutePath, null)
+					}
 				}
 				return content
 			}
