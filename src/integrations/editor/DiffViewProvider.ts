@@ -77,6 +77,14 @@ export class DiffViewProvider {
 	// begun the session is being taken down, and a second pass over the same buffers and tabs is
 	// duplicate cleanup.
 	private teardownPasses = 0
+	/**
+	 * Counts the diff sessions this provider has opened. A save that is still running when a
+	 * retry opens another session cannot tell, by reading provider state, whether what it is
+	 * about to read is its own session's: open() overwrites relPath, newContent and
+	 * preDiagnostics in place. The save records the counter before it awaits anything and
+	 * refuses to report or store results once it has moved.
+	 */
+	private sessionEpoch = 0
 	private newContent?: string
 	private activeDiffEditor?: vscode.TextEditor
 	private fadedOverlayController?: DecorationController
@@ -179,6 +187,9 @@ export class DiffViewProvider {
 		// A new diff session may reuse this provider after a cancelled one, so the teardown marker
 		// starts clean: otherwise every later save would report itself cancelled without publishing.
 		this.teardownPasses = 0
+		// A save that is still mid-flight when this happens recognises the new session by the
+		// counter it captured before it started awaiting.
+		this.sessionEpoch++
 		// A new session has to be finalizable: a provider that was reset once would otherwise
 		// report its finalization as already claimed.
 		this.sessionFinalizationClaimed = false
@@ -633,6 +644,15 @@ export class DiffViewProvider {
 		const updatedDocument = this.activeDiffEditor.document
 		const editedContent = updatedDocument.getText()
 
+		// The session this save belongs to, with the state its tail reads. A retry that opens a
+		// new session while this save awaits diagnostics would otherwise have its user-edit
+		// diff computed - and its results stored - against a path and content belonging to
+		// the newer session.
+		const saveEpoch = this.sessionEpoch
+		const saveRelPath = this.relPath
+		const saveNewContent = this.newContent
+		const savePreDiagnostics = this.preDiagnostics
+
 		// S4b follow-up (#44 / epic #1375): the accepted diff is a full-file
 		// replacement, so publish it through the guarded-write API instead of
 		// saving the document raw. open() observed the on-disk version the
@@ -704,6 +724,12 @@ export class DiffViewProvider {
 				!updatedDocument.isDirty &&
 				(await this.adoptAlreadyPublishedContent(saveTask, absolutePath, encodedContent))
 			) {
+				// The publish is already satisfied: autosave put exactly these bytes on disk, so
+				// this session holds a committed write exactly like the guarded publish above.
+				// Marking it here is what keeps a cancellation that arrives during the diagnostics
+				// below out of revertChanges() - without it the create branch unlinks the file this
+				// save published and the modify branch writes originalContent back over it.
+				this.committedPublish = { path: absolutePath, content: editedContent }
 				// The publish is already satisfied; fall through to the normal
 				// post-save flow rather than reporting a rejection.
 			} else {
@@ -919,7 +945,7 @@ export class DiffViewProvider {
 			const maxDiagnosticMessages = state?.maxDiagnosticMessages ?? 50
 
 			const newProblems = await diagnosticsToProblemsString(
-				getNewDiagnostics(this.preDiagnostics, postDiagnostics),
+				getNewDiagnostics(savePreDiagnostics, postDiagnostics),
 				[
 					vscode.DiagnosticSeverity.Error, // only including errors since warnings can be distracting (if user wants to fix warnings they can use the @problems mention)
 				],
@@ -932,20 +958,27 @@ export class DiffViewProvider {
 				newProblems.length > 0 ? `\n\nNew problems detected after saving the file:\n${newProblems}` : ""
 		}
 
+		if (this.sessionEpoch !== saveEpoch) {
+			// A newer session is open on this provider, so everything below would read - and the
+			// two assignments below would write - state the newer session owns. Report no
+			// completed save of this save's own and leave the stored results to that session.
+			return { newProblemsMessage: undefined, userEdits: undefined, finalContent: undefined }
+		}
+
 		// If the edited content has different EOL characters, we don't want to
 		// show a diff with all the EOL differences.
-		const newContentEOL = this.newContent.includes("\r\n") ? "\r\n" : "\n"
+		const newContentEOL = saveNewContent.includes("\r\n") ? "\r\n" : "\n"
 
 		// Normalize EOL characters without trimming content
 		const normalizedEditedContent = editedContent.replace(/\r\n|\n/g, newContentEOL)
 
 		// Just in case the new content has a mix of varying EOL characters.
-		const normalizedNewContent = this.newContent.replace(/\r\n|\n/g, newContentEOL)
+		const normalizedNewContent = saveNewContent.replace(/\r\n|\n/g, newContentEOL)
 
 		if (normalizedEditedContent !== normalizedNewContent) {
 			// User made changes before approving edit.
 			const userEdits = formatResponse.createPrettyPatch(
-				this.relPath.toPosix(),
+				saveRelPath.toPosix(),
 				normalizedNewContent,
 				normalizedEditedContent,
 			)

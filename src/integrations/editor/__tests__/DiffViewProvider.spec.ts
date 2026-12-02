@@ -3123,6 +3123,106 @@ describe("DiffViewProvider", () => {
 			expect(closedTabs).toEqual([diffTab])
 		})
 
+		// Row 4507851696 (measured): the adoption branch fell through without recording the
+		// committed publish, so revertChanges() still treated the session as uncommitted - the
+		// create branch below was free to unlink the file this save had just published through
+		// autosave, and the modify branch was free to write originalContent back over it.
+		it("revertChanges() after an adopted create does not unlink the published file", async () => {
+			// The autosave shape: a clean buffer whose bytes are already exactly what this save
+			// intended, with the version token moved, so the compare-and-swap rejects and the
+			// adoption branch is what satisfies the publish.
+			const cleanEditor = {
+				document: {
+					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+					getText: vi.fn().mockReturnValue("new content"),
+					lineCount: 0,
+					encoding: "utf8",
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				},
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			diffViewProvider["activeDiffEditor"] = cleanEditor
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider.editType = "create"
+			diffViewProvider["originalContent"] = ""
+			// The placeholder token open() recorded for the empty file it wrote; autosave then moved
+			// the file, which is why the guard refuses even though the bytes are right.
+			diffViewProvider["placeholderVersion"] = priorToken
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorToken, false)
+			diffViewProvider["preOpenObservation"] = { version: priorToken, complete: false }
+			vi.mocked(computeVersionToken).mockResolvedValue("moved")
+			vi.mocked(fs.stat).mockResolvedValue(previewStats)
+			vi.mocked(fs.readFile).mockResolvedValue("new content")
+
+			await expect(diffViewProvider.saveChanges(false, 0, "edit")).resolves.toMatchObject({
+				newProblemsMessage: "",
+			})
+			// Nothing was published by the guard: the bytes were already on disk.
+			expect(safeWriteText).not.toHaveBeenCalled()
+			vi.mocked(fs.unlink).mockClear()
+
+			const outcome = await diffViewProvider.revertChanges().catch((error: unknown) => error)
+			expect(outcome).toBeInstanceOf(CommittedWriteBufferConflictError)
+			expect(fs.unlink).not.toHaveBeenCalledWith(`${mockCwd}/test.ts`)
+			expect(diffViewProvider.isEditing).toBe(false)
+		})
+		it("revertChanges() after an adopted modify does not write originalContent back", async () => {
+			const buffer = {
+				uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+				getText: vi.fn().mockReturnValue("new content"),
+				positionAt: vi.fn().mockReturnValue(makePosition()),
+				lineCount: 0,
+				encoding: "utf8",
+				isDirty: false,
+				save: vi.fn().mockResolvedValue(undefined),
+			}
+			const cleanEditor = {
+				document: buffer,
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			diffViewProvider["activeDiffEditor"] = cleanEditor
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["revertDocument"] = vi.fn().mockResolvedValue(true)
+			diffViewProvider.editType = "modify"
+			diffViewProvider["originalContent"] = "original"
+			// The buffer gained the user's text after the preview landed, so the published bytes are
+			// not what newContent holds: the rollback has to use what this save actually committed.
+			diffViewProvider["newContent"] = "preview content"
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorToken, false)
+			diffViewProvider["preOpenObservation"] = { version: priorToken, complete: false }
+			vi.mocked(computeVersionToken).mockResolvedValue("moved")
+			vi.mocked(fs.stat).mockResolvedValue(previewStats)
+			vi.mocked(fs.readFile).mockResolvedValue("new content")
+			const applyEdit = vi.mocked(vscode.workspace.applyEdit)
+			applyEdit.mockResolvedValue(true)
+
+			await expect(diffViewProvider.saveChanges(false, 0, "edit")).resolves.toMatchObject({
+				newProblemsMessage: "",
+			})
+			expect(safeWriteText).not.toHaveBeenCalled()
+			// The published bytes now sit in a dirty buffer, which is the state the committed branch
+			// is entered with.
+			buffer.isDirty = true
+			applyEdit.mockClear()
+
+			const outcome = await diffViewProvider.revertChanges().catch((error: unknown) => error)
+			expect(outcome).toBeInstanceOf(CommittedWriteBufferConflictError)
+			// The rollback never ran: originalContent was not written back, the buffer was not saved
+			// over the published bytes, and the committed branch cleared the dirty flag instead.
+			expect(mockWorkspaceEdit.replace).not.toHaveBeenCalled()
+			expect(applyEdit).not.toHaveBeenCalled()
+			expect(buffer.save).not.toHaveBeenCalled()
+			expect(diffViewProvider["revertDocument"]).toHaveBeenCalledTimes(1)
+			expect(diffViewProvider.isEditing).toBe(false)
+		})
+
 		it("does not adopt an autosaved match for an edit that was never authorized", async () => {
 			// Same autosave shape, different verdict: with no observation from before open()
 			// the guard rejects for AUTHORIZATION. Adopting the byte match would report a
@@ -5921,6 +6021,73 @@ describe("DiffViewProvider", () => {
 			expect(outcome).toBeInstanceOf(CommittedWriteBufferConflictError)
 			expect(fs.unlink).not.toHaveBeenCalledWith(mockTargetPath)
 			expect(diffViewProvider.isEditing).toBe(false)
+		})
+
+		// Row 4507851696 (measured): the tail of saveChanges() reads provider state - preDiagnostics,
+		// newContent, relPath - and then stores newProblemsMessage/userEdits back onto the provider.
+		// open() overwrites that state in place, so a retry that opens another session while this
+		// save is inside the diagnostics delay would have the old save report - and store - the
+		// newer session's content and path.
+		it("saveChanges() does not report or store results for a session a later open() replaced", async () => {
+			const document = makeTextDocument({
+				uri: makeUri(mockTargetPath),
+				getText: vi.fn().mockReturnValue("content"),
+				isDirty: false,
+				save: vi.fn().mockResolvedValue(undefined),
+			})
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["relPath"] = "mock-target-file.ts"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
+			diffViewProvider["newContent"] = "content"
+			diffViewProvider.isEditing = true
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
+			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
+
+			// Hold the save inside the post-publish diagnostics delay: that is the window a retry's
+			// new session opens into.
+			let releaseDelay!: () => void
+			const delayGate = new Promise<void>((resolve) => {
+				releaseDelay = resolve
+			})
+			const mockDelay = vi.mocked(delay)
+			mockDelay.mockImplementationOnce(() => delayGate)
+
+			const firstSave = diffViewProvider.saveChanges(true, 0)
+			for (let i = 0; i < 100 && mockDelay.mock.calls.length === 0; i++) {
+				await new Promise((resolve) => setImmediate(resolve))
+			}
+			expect(mockDelay).toHaveBeenCalledTimes(1)
+
+			// The retry: a second session on the same provider. open() installs its own preview and
+			// resets the session state in place.
+			const secondEditor = makeTextEditor({ document: makeTextDocument({ uri: makeUri(mockTargetPath) }) })
+			vi.mocked(vscode.window).visibleTextEditors = [secondEditor]
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(secondEditor)
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementation((callback) => {
+				setTimeout(() => callback(makeTextDocument({ uri: makeUri(mockTargetPath) })), 0)
+				return { dispose: vi.fn() }
+			})
+			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
+			await diffViewProvider.open("mock-target-file.ts")
+			// What the new session's stream writes into the field the old save's tail still reads
+			// (DiffViewProvider.ts assigns accumulatedContent to exactly this field in update()).
+			diffViewProvider["newContent"] = "second session content"
+
+			releaseDelay()
+			const outcome = await firstSave
+
+			// The old save reports no completed save of its own, rather than the newer session's
+			// content under the newer session's path.
+			expect(outcome).toEqual({ newProblemsMessage: undefined, userEdits: undefined, finalContent: undefined })
+			// It also leaves the stored results alone: formatFileWriteResponse reads them off the
+			// provider, so storing them here would hand the newer session the older save's numbers.
+			expect(diffViewProvider["newProblemsMessage"]).toBeUndefined()
+			expect(diffViewProvider["userEdits"]).toBeUndefined()
+			// The newer session's own state survived the older save.
+			expect(diffViewProvider["relPath"]).toBe("mock-target-file.ts")
+			expect(diffViewProvider["newContent"]).toBe("second session content")
 		})
 
 		// Row 4507764622 (measured): the post-publish cleanup discarded revertDocument's verdict.
