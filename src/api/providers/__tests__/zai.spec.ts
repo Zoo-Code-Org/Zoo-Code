@@ -898,24 +898,25 @@ describe("ZAiHandler", () => {
 				},
 			)
 
-			// The request stays pending while the caller's signal is still live.
 			const requestPromise = h53.completePrompt("prompt", { abortSignal: controller.signal, timeoutMs: 5000 })
+			await vi.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+			const requestCall = mockCreate.mock.calls.at(-1)
+			const requestOptions = requestCall?.[1]
+			// The merged signal follows the caller's own stop, and it does so long before the five-second
+			// deadline, so a provider that forwarded only the timeout signal fails here.
+			expect(requestOptions?.signal?.aborted).toBe(false)
 			controller.abort()
+			expect(requestOptions?.signal?.aborted).toBe(true)
 
 			const result = await captureError(requestPromise)
 			expect(result.name).toBe("AbortError")
 			expect(result.message).toBe("The Z.ai request was aborted")
-
-			const requestCall = mockCreate.mock.calls.at(-1)
+			expect(result.cause).toBeInstanceOf(APIUserAbortError)
 			expect(requestCall?.[0]).toEqual(
 				expect.objectContaining({ model: "glm-5.3", thinking: { type: "enabled", clear_thinking: false } }),
 			)
-			const requestOptions = requestCall?.[1]
-			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
 			// A positive timeoutMs must be forwarded as the per-request SDK timeout.
 			expect(requestOptions?.timeout).toBe(5000)
-			// Aborting the caller's controller propagates to the merged request signal.
-			expect(requestOptions?.signal?.aborted).toBe(true)
 		})
 
 		it("glm-5.3 completePrompt discards an answer that arrives after the caller cancelled", async () => {

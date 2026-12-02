@@ -1,3 +1,4 @@
+import { captureError } from "../../../../test-utils/errors"
 import { getKimiCodeModels, kimiCodeModelSchema, mapKimiCodeModel } from "../kimi-code"
 
 describe("Kimi Code model discovery", () => {
@@ -123,6 +124,28 @@ describe("Kimi Code model discovery", () => {
 		// The fetch must observe a signal that follows the caller, proving the caller signal
 		// was merged with the timeout bound rather than dropped.
 		expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true)
+	})
+
+	it("aborts the models request on the deadline while the caller signal stays live", async () => {
+		// The deadline must be armed alongside the caller's signal: a stalled discovery is bounded by
+		// the 10 s ceiling, and the caller's controller is not the thing that fired.
+		vi.useFakeTimers()
+		let fetchSignal: AbortSignal | undefined
+		vi.spyOn(globalThis, "fetch").mockImplementation(((_input, init) => {
+			fetchSignal = init?.signal as AbortSignal
+			return new Promise((_resolve, reject) => {
+				fetchSignal?.addEventListener("abort", () => reject(fetchSignal?.reason), { once: true })
+			})
+		}) as typeof fetch)
+		const controller = new AbortController()
+		const pending = captureError(getKimiCodeModels("token", { signal: controller.signal }))
+		await vi.advanceTimersByTimeAsync(0)
+		expect(fetchSignal?.aborted).toBe(false)
+
+		await vi.advanceTimersByTimeAsync(10_000)
+		await pending
+		expect(fetchSignal?.aborted, "the deadline reached the discovery request").toBe(true)
+		expect(controller.signal.aborted, "the deadline is not the caller's stop").toBe(false)
 	})
 
 	it("overrides maxTokens from server max_tokens in mapKimiCodeModel", () => {

@@ -183,12 +183,10 @@ describe("KimiCodeOAuthManager", () => {
 		let postSignal: AbortSignal | undefined
 		vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
 			postSignal = init?.signal as AbortSignal | undefined
+			// The body rejects with the signal's own reason, the way Node errors the response stream:
+			// postForm aborts with Error("Kimi Code OAuth request timed out"), not a DOMException.
 			const body = new Promise<unknown>((_resolve, reject) => {
-				postSignal?.addEventListener(
-					"abort",
-					() => reject(new DOMException("This operation was aborted", "AbortError")),
-					{ once: true },
-				)
+				postSignal?.addEventListener("abort", () => reject(postSignal?.reason), { once: true })
 			})
 			return Promise.resolve(Object.assign(new Response("", { status: 200 }), { json: () => body }))
 		})
@@ -206,7 +204,8 @@ describe("KimiCodeOAuthManager", () => {
 		expect(postSignal?.aborted, "the headers arrived and the body is still pending").toBe(false)
 
 		await vi.advanceTimersByTimeAsync(30_000)
-		expect((await pending).name).toBe("AbortError")
+		// The caller receives the deadline's own failure, not a native AbortError wrapper.
+		expect((await pending).message).toBe("Kimi Code OAuth request timed out")
 		expect(postSignal?.aborted, "the deadline reached the pending body").toBe(true)
 		expect(vi.getTimerCount()).toBe(0)
 		vi.useRealTimers()

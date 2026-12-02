@@ -183,7 +183,13 @@ export function handleOpenAIRequestError(
 	abortSignal?: AbortSignal,
 	requestSignal?: AbortSignal,
 ): Error {
-	if (error instanceof APIUserAbortError && !abortSignal?.aborted && isTimeoutAbort(requestSignal)) {
+	// A terminal HTTP failure keeps its own identity even when the caller stops in the same tick:
+	// backoff reads the top-level status, so masking a 401/429 as AbortError hides the provider error.
+	if (hasNumericHttpStatus(error)) return handleOpenAIError(error, providerName)
+
+	// The deadline, not the caller's stop, ended this request. Classified before the abort branch so a
+	// native AbortError raised by the SDK's JSON body read is reported as a timeout as well.
+	if (!abortSignal?.aborted && isTimeoutAbort(requestSignal)) {
 		// The abort came from this merged signal's own deadline, not the caller's stop: a timeout
 		// must stay distinguishable from a user cancellation, so the shared helper's name and
 		// message are used and the SDK abort is attached as the cause. A caller that pressed stop

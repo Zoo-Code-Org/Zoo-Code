@@ -50,6 +50,7 @@ import {
 	toSdkTimeoutMs,
 	mergeAbortSignalAndTimeout,
 	throwIfAborted,
+	rejectOnAbort,
 } from "./utils/abort-signal"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import { getRequestTimeoutMs } from "./utils/request-timeout"
@@ -314,6 +315,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 			try {
 				for await (const chunk of stream) {
+					// A frame the SDK already returned still carries its usage. Record it before the
+					// abort check below, or the tokens buffered behind the last text yield are lost.
+					if (chunk.usage) {
+						lastUsage = chunk.usage
+					}
 					// Streaming-loop abort defense: the for-await above already pulled this
 					// chunk; the top-of-loop break stops *processing* (and yielding) buffered
 					// content that arrived after the caller's signal aborted.
@@ -343,10 +349,6 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					}
 
 					yield* this.processToolCalls(delta, finishReason, activeToolCallIds, signal)
-
-					if (chunk.usage) {
-						lastUsage = chunk.usage
-					}
 				}
 			} catch (error) {
 				// The creation-site catch does not cover errors raised by the async iterator itself
@@ -662,7 +664,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let response
 			const requestConfig = this.buildCompletePromptRequestConfig(isAzureAiInference, options)
 			try {
-				response = await this.client.chat.completions.create(requestOptions, requestConfig)
+				const create = this.client.chat.completions.create(requestOptions, requestConfig)
+				// The SDK sleeps between retries and does not observe the merged signal: race the call so
+				// a deadline still settles the prompt while a 429 backoff is pending.
+				const requestSignal = requestConfig.signal as AbortSignal | undefined
+				response = requestSignal ? await rejectOnAbort(create, requestSignal, this.providerName) : await create
 			} catch (error) {
 				throw handleOpenAIRequestError(
 					error,
@@ -901,6 +907,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		const activeToolCallIds = new Set<string>()
 
 		for await (const chunk of stream) {
+			// A usage-only frame the SDK already returned must reach the caller even when the abort
+			// landed in between: the break below stops content, not the token counts.
+			if (chunk.usage) {
+				yield this.processUsageMetrics(chunk.usage)
+			}
 			// Streaming-loop abort defense: the for-await above already pulled this
 			// chunk; the top-of-loop break stops *processing* (and yielding) buffered
 			// content that arrived after the caller's signal aborted.
@@ -919,10 +930,6 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				}
 
 				yield* this.processToolCalls(delta, finishReason, activeToolCallIds, signal)
-			}
-
-			if (chunk.usage) {
-				yield this.processUsageMetrics(chunk.usage)
 			}
 		}
 	}

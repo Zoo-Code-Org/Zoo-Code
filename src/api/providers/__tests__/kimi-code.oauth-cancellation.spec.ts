@@ -27,10 +27,9 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 		mockGetKimiCodeModels.mockResolvedValue({})
 	})
 
-	it("rejects with the AbortError contract when the caller aborts with an ordinary Error reason during the OAuth refresh", async () => {
-		// Real OAuth manager with an expired credential: prepareRequest must cancel the shared
-		// refresh through the provider's entry point and surface the contract AbortError, not the
-		// caller's custom reason.
+	it("rejects with the AbortError contract when the caller cancels before the refresh enrolls", async () => {
+		// The caller stops before the credential read resumes, so no token POST starts at all: the
+		// provider surfaces the contract AbortError, not the caller's custom reason.
 		const values = new Map<string, string>()
 		values.set(
 			KIMI_CODE_CREDENTIALS_KEY,
@@ -43,7 +42,7 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 		}
 		kimiCodeOAuthManager.initialize({ secrets } as never)
 
-		vi.spyOn(globalThis, "fetch").mockImplementation(((_url, init) => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(((_url, init) => {
 			const signal = (init as RequestInit)?.signal as AbortSignal
 			return new Promise<Response>((_resolve, reject) => {
 				signal.addEventListener("abort", () => reject(signal.reason), { once: true })
@@ -61,6 +60,7 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 		controller.abort(new Error("cancelled by the caller"))
 
 		await expect(next).rejects.toMatchObject({ name: "AbortError" })
+		expect(fetchSpy, "an unenrolled caller starts no token POST").not.toHaveBeenCalled()
 	})
 
 	it("cancels one enrolled waiter without aborting the shared refresh the other waiter needs", async () => {

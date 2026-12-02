@@ -155,7 +155,9 @@ describe("OpenAiHandler cancellation", () => {
 
 			const { preAbort, postAbort, failure } = await cancelAtFirstEvent(standardHandler())
 
-			expect(preAbort.length).toBeGreaterThan(0)
+			// The reasoning event is what the cancellation lands on: with it dropped, the helper would
+			// cancel after the text event instead and this row would stop pinning the transition.
+			expect(preAbort).toEqual([{ type: "reasoning", text: "thinking" }])
 			expect(postAbort).toEqual([])
 			expectAbortContract(failure)
 		})
