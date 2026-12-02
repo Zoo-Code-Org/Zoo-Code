@@ -805,9 +805,16 @@ describe("KimiCodeOAuthManager", () => {
 		manager.initialize(context)
 		const order: string[] = []
 		let releaseDelete: () => void = () => {}
+		let deleteFinished: () => void = () => {}
+		const deleteGate = new Promise<void>((resolve) => {
+			deleteFinished = resolve
+		})
 		const store = vi.mocked(context.secrets.store)
 		const remove = vi.mocked(context.secrets.delete)
 		store.mockImplementation(async (k: string, v: string) => {
+			// The host runs both secret operations through one sequencer, so this store cannot pass the
+			// sign-out's pending delete: it waits for it here, the way it does in the extension host.
+			await deleteGate
 			order.push("store")
 			values.set(k, v)
 		})
@@ -818,6 +825,7 @@ describe("KimiCodeOAuthManager", () => {
 					releaseDelete = () => {
 						order.push("delete:end")
 						values.delete(k)
+						deleteFinished()
 						resolve()
 					}
 				}),
@@ -856,23 +864,21 @@ describe("KimiCodeOAuthManager", () => {
 				),
 			)
 		await manager.startAuthorization()
-		const signedIn = await manager.waitForAuthorization()
-
-		expect(signedIn.accessToken).toBe("fresh")
-		// The exact credentials the sign-in stored, character for character.
-		expect(store).toHaveBeenCalledWith(key, JSON.stringify(signedIn))
-		expect(manager.getState()).toEqual({ status: "authenticated" })
+		const signIn = manager.waitForAuthorization()
+		// The sign-in's write is queued behind the sign-out's pending delete, so it cannot land yet.
+		await new Promise((resolve) => setTimeout(resolve, 0))
+		expect(order, "the token write waits for the pending delete").toEqual(["delete:start"])
 
 		releaseDelete()
+		const signedIn = await signIn
 		await signingOut
 
-		// The delete the sign-out was holding lands after the sign-in's write, so the sign-out
-		// wins the key, the in-memory credentials and the state.
-		expect(order).toEqual(["delete:start", "store", "delete:end"])
+		expect(signedIn.accessToken).toBe("fresh")
+		// The host's order: the delete runs first, then the write the sign-in queued behind it.
+		expect(order).toEqual(["delete:start", "delete:end", "store"])
+		expect(store).toHaveBeenCalledWith(key, JSON.stringify(signedIn))
 		expect(remove).toHaveBeenCalledTimes(1)
-		expect(values.has(key)).toBe(false)
-		expect(manager["credentials"]).toBeNull()
-		expect(manager.getState()).toEqual({ status: "idle" })
+		expect(values.get(key), "the sign-in's pair survives the earlier delete").toContain("fresh-refresh")
 		expect(manager["clearFenceCount"]).toBe(0)
 	})
 
@@ -1435,7 +1441,12 @@ describe("KimiCodeOAuthManager", () => {
 			refreshToken: "fresh-refresh",
 			expiresAt: Date.now() + 3_600_000,
 		})
+		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalled())
 		resolvePost(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }))
+		// The verdict's cleanup queues behind that store: nothing is deleted while it is still pending,
+		// which is what makes this row fail when the generation check sits outside the queued task.
+		await new Promise((resolve) => setTimeout(resolve, 0))
+		expect(context.secrets.delete, "the cleanup waits for the queued write").not.toHaveBeenCalled()
 
 		releaseStore()
 		await expect(signInWrite).resolves.toBe(true)

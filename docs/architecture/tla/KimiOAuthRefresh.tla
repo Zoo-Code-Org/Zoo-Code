@@ -9,7 +9,7 @@ EXTENDS Naturals
 \* Expected before any run: both invariants hold in the model. The sabotage variant fails in 2 states.
 \* Run status: TLC was NOT run for this file. The machine that wrote it has no Java and no TLA+ jar,
 \*   so ./check.sh could not be executed. Run it before merging: TLA_JAR=<jar> ./check.sh KimiOAuthRefresh
-\* Cost: 5 actions, 1 constant, 5 variables. The state space is small; expect under a second.
+\* Cost: 6 actions, 1 constant, 6 variables. The state space is small; expect under a second.
 \* Not modeled: the device-flow polling, the request deadline, and the write chain ordering of two
 \*   concurrent saves. Those are covered by the unit rows in __tests__/oauth.spec.ts.
 \* Review: written after the change. It is not an independent first pass.
@@ -17,7 +17,7 @@ EXTENDS Naturals
 CONSTANT Sabotage   \* TRUE runs the sabotage variant: a detach during the answer drops the pair
 
 VARIABLE phase      \* "idle", "posted", "answered", "done"
-VARIABLE waiters    \* 0 or 1: one shared refresh, one caller
+VARIABLE waiters    \* 0..2 callers enrolled in the one shared refresh
 VARIABLE saved      \* "old" or "new": the persisted pair
 VARIABLE signedOut  \* TRUE after a sign-out
 VARIABLE gen        \* credentials generation, the token a write must still hold
@@ -27,7 +27,7 @@ vars == <<phase, waiters, saved, signedOut, gen, captured>>
 
 TypeOK ==
     /\ phase \in {"idle", "posted", "answered", "done"}
-    /\ waiters \in 0..1
+    /\ waiters \in 0..2
     /\ saved \in {"old", "new"}
     /\ signedOut \in BOOLEAN
     /\ gen \in 0..2
@@ -49,17 +49,26 @@ Start ==
     /\ waiters' = 1
     /\ UNCHANGED <<saved, signedOut, gen>>
 
+\* A second caller joins the same shared POST while another is still enrolled.
+Join ==
+    /\ phase = "posted"
+    /\ waiters >= 1
+    /\ waiters < 2
+    /\ waiters' = waiters + 1
+    /\ UNCHANGED <<phase, saved, signedOut, gen, captured>>
+
 \* The server answers. The rotated pair now exists in the response body.
 Answer ==
     /\ phase = "posted"
     /\ phase' = "answered"
     /\ UNCHANGED <<waiters, saved, signedOut, gen, captured>>
 
-\* The last waiter detaches. Cancelling the wait is allowed. Dropping the answered pair is not.
+\* A caller detaches. Cancelling one wait is allowed, and so is cancelling the last one; dropping
+\* the answered pair is not.
 Detach ==
-    /\ waiters = 1
-    /\ waiters' = 0
-    /\ IF Sabotage /\ phase = "answered"
+    /\ waiters > 0
+    /\ waiters' = waiters - 1
+    /\ IF Sabotage /\ waiters = 1 /\ phase = "answered"
        THEN /\ phase' = "done"
             /\ saved' = "old"
             /\ UNCHANGED <<signedOut, gen, captured>>
@@ -82,7 +91,7 @@ SignOut ==
     /\ saved' = "old"
     /\ UNCHANGED <<phase, waiters, captured>>
 
-Next == Start \/ Answer \/ Detach \/ Store \/ SignOut
+Next == Start \/ Join \/ Answer \/ Detach \/ Store \/ SignOut
 
 Spec == Init /\ [][Next]_vars
 
