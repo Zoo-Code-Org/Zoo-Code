@@ -1,3 +1,5 @@
+import crypto from "crypto"
+
 import type { SubagentSpawnRequest } from "../subagents/types"
 import type { SpawnSubagentParams as ManagerSpawnParams } from "../subagents/SubagentManager"
 
@@ -80,9 +82,12 @@ export class SubagentTool extends BaseTool<"spawn_subagent"> {
 			return
 		}
 
-		// The run id doubles as the child's storage directory name and worktree
-		// path segment, so keep it to the same safe character set as tool ids.
-		const runId = sanitizeToolUseId(toolCallId)
+		// The run id doubles as the child's storage directory name, history row id
+		// and worktree path segment. Provider tool-call ids repeat across
+		// requests (native Ollama restarts its index at zero), so a random suffix
+		// keeps every spawn distinct. The tool-use id stays the provider's value
+		// for result pairing.
+		const runId = sanitizeToolUseId(`${toolCallId}-${crypto.randomUUID()}`)
 		const groupId = task.getSubagentGroupId(runId)
 		const request: SubagentSpawnRequest = { agent, description, prompt, model, isolation }
 

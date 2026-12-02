@@ -1,11 +1,7 @@
 import { act, render, screen } from "@/utils/test-utils"
 import type { SubagentRunSnapshot } from "@roo-code/types"
 
-import { vscode } from "@src/utils/vscode"
-
 import { SubagentLiveViewer } from "../SubagentLiveViewer"
-
-vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 
 vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({ t: (key: string) => key }),
@@ -14,8 +10,6 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 vi.mock("@src/context/ExtensionStateContext", () => ({
 	useExtensionState: () => ({ reasoningBlockCollapsed: false }),
 }))
-
-const postMessage = vi.mocked(vscode.postMessage)
 
 const runningRun = (overrides: Partial<SubagentRunSnapshot> = {}): SubagentRunSnapshot => ({
 	runId: "run-1",
@@ -47,22 +41,6 @@ const sendUpdate = (run: SubagentRunSnapshot) =>
 	})
 
 describe("SubagentLiveViewer", () => {
-	beforeEach(() => {
-		postMessage.mockClear()
-	})
-
-	it("subscribes to live updates when opened, unsubscribes when closed", () => {
-		const { rerender } = render(
-			<SubagentLiveViewer runId="run-1" title="My run" isOpen onClose={() => undefined} />,
-		)
-
-		expect(postMessage).toHaveBeenCalledWith({ type: "setSubagentLiveViewer", runId: "run-1", open: true })
-
-		rerender(<SubagentLiveViewer runId="run-1" title="My run" isOpen={false} onClose={() => undefined} />)
-
-		expect(postMessage).toHaveBeenCalledWith({ type: "setSubagentLiveViewer", runId: "run-1", open: false })
-	})
-
 	it("leads with the instruction the subagent was given", () => {
 		render(<SubagentLiveViewer runId="run-1" title="My run" run={runningRun()} isOpen onClose={() => undefined} />)
 

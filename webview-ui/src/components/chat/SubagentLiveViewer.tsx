@@ -7,7 +7,6 @@ import type { ExtensionMessage, SubagentRunSnapshot, SubagentToolActivity } from
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { Modal } from "@src/components/common/Modal"
 import { Button } from "@src/components/ui"
-import { vscode } from "@src/utils/vscode"
 import { cn } from "@src/lib/utils"
 
 import { Markdown } from "./Markdown"
@@ -74,11 +73,6 @@ export const SubagentLiveViewer = ({ runId, title, isOpen, run, ended = false, o
 			return
 		}
 		setSnapshot(run)
-		vscode.postMessage({ type: "setSubagentLiveViewer", runId, open: true })
-
-		return () => {
-			vscode.postMessage({ type: "setSubagentLiveViewer", runId, open: false })
-		}
 	}, [isOpen, runId, run])
 
 	// Tick once a second while open so the elapsed clock moves for active runs.

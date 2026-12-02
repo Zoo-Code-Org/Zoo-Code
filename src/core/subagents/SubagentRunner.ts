@@ -8,7 +8,6 @@ import {
 	type SubagentDefinition,
 	type SubagentRunSnapshot,
 	type SubagentToolActivity,
-	type SubagentTranscriptMessage,
 } from "@roo-code/types"
 
 import { Task } from "../task/Task"
@@ -55,8 +54,6 @@ export interface RunSubagentOptions {
 	maxTurns: number
 	/** Receives the live snapshot patches for the group card. */
 	onProgress: (patch: Partial<SubagentRunSnapshot>) => void
-	/** Receives the live transcript messages for the dedicated viewer. */
-	onTranscript?: (message: SubagentTranscriptMessage) => void
 	log?: (message: string) => void
 }
 
@@ -98,8 +95,6 @@ export class SubagentRunner {
 	private startedAt = Date.now()
 	private lastAction?: string
 	private readonly activity: SubagentToolActivity[] = []
-	private transcriptSeq = 0
-	private transcriptListener?: (message: SubagentTranscriptMessage) => void
 
 	constructor(private readonly options: RunSubagentOptions) {}
 
@@ -108,11 +103,6 @@ export class SubagentRunner {
 		void this.task?.abortTask(true).catch(() => {
 			// Abort is best-effort; the promise settlement below owns the outcome.
 		})
-	}
-
-	/** The transcript chunk, destined for the live viewer. */
-	forwardTranscript(message: SubagentTranscriptMessage): void {
-		this.transcriptListener?.(message)
 	}
 
 	async run(): Promise<SubagentToolOutcome> {
@@ -143,15 +133,6 @@ export class SubagentRunner {
 				groupId: this.options.groupId,
 				definition,
 				onToolUse: (toolName, params) => this.handleToolUse(toolName, params),
-				onTranscriptMessage: (role, blocks) => {
-					this.options.onTranscript?.({
-						runId,
-						groupId: this.options.groupId,
-						seq: ++this.transcriptSeq,
-						role,
-						blocks,
-					})
-				},
 				onAsk: (type) => this.answerAsk(type),
 			}
 
@@ -193,9 +174,10 @@ export class SubagentRunner {
 
 			const error =
 				status === "failed"
-					? task.subagentPartial
-						? `Reached maxTurns (${this.options.maxTurns}) without attempt_completion`
-						: "The subagent stopped before calling attempt_completion"
+					? (task.subagentTerminalError ??
+						(task.subagentPartial
+							? `Reached maxTurns (${this.options.maxTurns}) without attempt_completion`
+							: "The subagent stopped before calling attempt_completion"))
 					: undefined
 
 			if (worktreePath) {
@@ -251,7 +233,7 @@ export class SubagentRunner {
 				agentName: definition.name,
 				status: this.cancelled ? "cancelled" : "failed",
 				summary: this.task?.subagentSummary ?? "",
-				error: error instanceof Error ? error.message : String(error),
+				error: this.task?.subagentTerminalError ?? (error instanceof Error ? error.message : String(error)),
 				filesRead: [...this.filesRead],
 				filesModified: [...this.filesModified],
 				durationMs: Date.now() - this.startedAt,

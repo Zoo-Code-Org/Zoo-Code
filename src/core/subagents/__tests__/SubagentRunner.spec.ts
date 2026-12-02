@@ -18,6 +18,7 @@ type MockTaskInstance = {
 	getTokenUsage: () => { totalTokensIn: number; totalTokensOut: number }
 	subagentStopRequested: boolean
 	subagentPartial: boolean
+	subagentTerminalError?: string
 	subagentSummary?: string
 	subagent?: SubagentTaskContext
 	context?: SubagentTaskContext
@@ -34,6 +35,7 @@ vi.mock("../../task/Task", () => {
 		subagent?: SubagentTaskContext
 		subagentStopRequested = false
 		subagentPartial = false
+		subagentTerminalError?: string
 		subagentSummary?: string
 		apiConfiguration?: Record<string, unknown>
 		workspacePath?: string
@@ -117,7 +119,6 @@ function makeOptions(overrides: Partial<RunSubagentOptions> = {}): RunSubagentOp
 		toolUseId: "tool-1",
 		maxTurns: 5,
 		onProgress: vi.fn(),
-		onTranscript: vi.fn(),
 		log: vi.fn(),
 		...overrides,
 	}
@@ -188,6 +189,19 @@ describe("SubagentRunner", () => {
 
 		expect(outcome.status).toBe("failed")
 		expect(outcome.error).toContain("stopped before calling attempt_completion")
+	})
+
+	it("reports a terminal ask as the failure reason", async () => {
+		const runner = new SubagentRunner(makeOptions())
+		const promise = runner.run()
+
+		lastTask.subagentTerminalError = "The subagent stopped after reaching its consecutive mistake limit"
+		const outcome = await promise
+
+		expect(outcome).toMatchObject({
+			status: "failed",
+			error: "The subagent stopped after reaching its consecutive mistake limit",
+		})
 	})
 
 	it("reports a partial failed outcome at maxTurns", async () => {
@@ -326,27 +340,6 @@ describe("SubagentRunner", () => {
 		await promise
 	})
 
-	it("emits transcript chunks with an incrementing sequence", async () => {
-		const onTranscript = vi.fn()
-		const runner = new SubagentRunner(makeOptions({ onTranscript }))
-		const promise = runner.run()
-
-		const context = lastTask.subagent
-		const blocks = [{ type: "text" as const, text: "hi" }]
-		context!.onTranscriptMessage?.("assistant", blocks)
-
-		expect(onTranscript).toHaveBeenCalledWith({
-			runId: "run-1",
-			groupId: "group-1",
-			seq: 1,
-			role: "assistant",
-			blocks,
-		})
-
-		lastTask.subagentStopRequested = true
-		await promise
-	})
-
 	it("swallows a task run error and reports a failed outcome", async () => {
 		const log = vi.fn()
 		runRejectsWith = new Error("api down")
@@ -442,19 +435,6 @@ describe("SubagentRunner", () => {
 
 		lastTask.subagentStopRequested = true
 		await promise
-	})
-
-	it("forwards a transcript chunk to the listener without throwing", () => {
-		const runner = new SubagentRunner(makeOptions())
-		const message = {
-			runId: "run-1",
-			groupId: "group-1",
-			seq: 1,
-			role: "assistant" as const,
-			blocks: [{ type: "text" as const, text: "hi" }],
-		}
-
-		expect(() => runner.forwardTranscript(message)).not.toThrow()
 	})
 
 	it("cleans up the worktree when the finalize step throws", async () => {

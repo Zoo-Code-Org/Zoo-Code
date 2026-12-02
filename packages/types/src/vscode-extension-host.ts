@@ -8,7 +8,7 @@ import type { Experiments } from "./experiment.js"
 import type { ClineMessage, MentionSegment, QueuedMessage } from "./message.js"
 import type { MarketplaceItem, MarketplaceInstalledMetadata, InstallMarketplaceItemOptions } from "./marketplace.js"
 import type { TodoItem } from "./todo.js"
-import type { SubagentRunSnapshot, SubagentTranscriptMessage, SubagentUpdatePayload } from "./subagent.js"
+import type { SubagentRunSnapshot, SubagentUpdatePayload } from "./subagent.js"
 import type { CloudUserInfo, CloudOrganizationMembership, OrganizationAllowList, ShareVisibility } from "./cloud.js"
 import type { SerializedCustomToolDefinition } from "./custom-tool.js"
 import type { GitCommit } from "./git.js"
@@ -145,7 +145,6 @@ export interface ExtensionMessage {
 		| "themeFixtureProbeRequest"
 		| "diagnosticsRequest"
 		| "subagentUpdate"
-		| "subagentTranscriptChunk"
 	text?: string
 	/** For fileContent: { path, content, error? } */
 	fileContent?: { path: string; content: string | null; error?: string }
@@ -308,8 +307,6 @@ export interface ExtensionMessage {
 	path?: string
 	/** Throttled subagent group progress (JSON `SubagentUpdatePayload` in `text`). */
 	subagentUpdate?: SubagentUpdatePayload
-	/** One message of a subagent live transcript for the dedicated viewer. */
-	subagentTranscriptChunk?: SubagentTranscriptMessage
 }
 
 export interface OpenAiCodexRateLimitsMessage {
@@ -770,16 +767,10 @@ export interface WebviewMessage {
 		| "diagnosticsResponse"
 		// Native subagents
 		| "cancelSubagent"
-		| "inspectSubagentTranscript"
-		| "requestSubagentTranscript"
-		| "setSubagentLiveViewer"
 	text?: string
 	taskId?: string
-	/** Native subagents: target run and inspector preference. */
+	/** Native subagents: target run. */
 	runId?: string
-	openInTab?: boolean
-	/** Native subagents: open (true) or close (false) the live transcript viewer. */
-	open?: boolean
 	editedMessageContent?: string
 	tab?: "settings" | "history" | "mcp" | "modes" | "chat" | "marketplace" | "cloud"
 	disabled?: boolean

@@ -5,7 +5,7 @@ import type { SubagentDefinition } from "@roo-code/types"
 import type { ToolUse } from "../../../shared/tools"
 import type { Task } from "../../task/Task"
 import { subagentTool } from "../../tools/SubagentTool"
-import type { SubagentManager } from "../SubagentManager"
+import type { SpawnSubagentParams, SubagentManager } from "../SubagentManager"
 import type { SubagentRegistry } from "../SubagentRegistry"
 import type { SubagentToolOutcome } from "../types"
 
@@ -29,7 +29,7 @@ const spawnOutcome: SubagentToolOutcome = {
 }
 
 function makeHarness({ nested = false, enabled = true }: { nested?: boolean; enabled?: boolean } = {}) {
-	const manager = { spawn: vi.fn(() => Promise.resolve(spawnOutcome)) }
+	const manager = { spawn: vi.fn(async (_params: SpawnSubagentParams) => spawnOutcome) }
 	const registry = {
 		get: vi.fn((name: string) => (name === "explore" ? definition : undefined)),
 		getAll: vi.fn(() => [definition]),
@@ -113,8 +113,8 @@ describe("SubagentTool", () => {
 				model: undefined,
 				isolation: undefined,
 			},
-			runId: "tool-1",
-			groupId: "tool-1",
+			runId: expect.stringMatching(/^tool-1-/),
+			groupId: expect.stringMatching(/^tool-1-/),
 			toolUseId: "tool-1",
 		})
 		expect(harness.registerSubagentCall).toHaveBeenCalledWith("tool-1", expect.any(Promise))
@@ -132,7 +132,10 @@ describe("SubagentTool", () => {
 		expect(harness.registerSubagentCall).toHaveBeenCalledTimes(2)
 		expect(harness.say).toHaveBeenCalledTimes(1)
 		expect(harness.manager.spawn).toHaveBeenLastCalledWith(
-			expect.objectContaining({ runId: "tool-2", groupId: "tool-1" }),
+			expect.objectContaining({
+				runId: expect.stringMatching(/^tool-2-/),
+				groupId: expect.stringMatching(/^tool-1-/),
+			}),
 		)
 	})
 
@@ -146,8 +149,39 @@ describe("SubagentTool", () => {
 		)
 
 		expect(harness.manager.spawn).toHaveBeenCalledWith(
-			expect.objectContaining({ runId: "tool_1", groupId: "tool_1", toolUseId: "tool:1" }),
+			expect.objectContaining({
+				runId: expect.stringMatching(/^tool_1-/),
+				groupId: expect.stringMatching(/^tool_1-/),
+				toolUseId: "tool:1",
+			}),
 		)
+	})
+
+	it("mints a distinct run id when a provider reuses a tool call id", async () => {
+		const harness = makeHarness()
+		const args = { agent: "explore", description: "Find auth", prompt: "Locate auth" }
+
+		// Native Ollama restarts its tool-call index on every request, so two
+		// spawns from different turns share one provider id.
+		await subagentTool.handle(
+			harness.task,
+			harness.block(args, "ollama-tool-0"),
+			harness.callbacksFor("ollama-tool-0"),
+		)
+		await subagentTool.handle(
+			harness.task,
+			harness.block(args, "ollama-tool-0"),
+			harness.callbacksFor("ollama-tool-0"),
+		)
+
+		const first = harness.manager.spawn.mock.calls[0]?.[0]
+		const second = harness.manager.spawn.mock.calls[1]?.[0]
+
+		expect(first?.runId).toMatch(/^ollama-tool-0-/)
+		expect(second?.runId).toMatch(/^ollama-tool-0-/)
+		expect(first?.runId).not.toBe(second?.runId)
+		expect(first?.toolUseId).toBe("ollama-tool-0")
+		expect(second?.toolUseId).toBe("ollama-tool-0")
 	})
 
 	it("refuses to spawn when the feature is disabled", async () => {

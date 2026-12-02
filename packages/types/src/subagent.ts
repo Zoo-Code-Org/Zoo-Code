@@ -114,20 +114,6 @@ export const subagentToolActivitySchema = z.object({
 
 export type SubagentToolActivity = z.infer<typeof subagentToolActivitySchema>
 
-/**
- * One block of a subagent's conversation, streamed to the live transcript
- * viewer. `toolResult` content is carried verbatim per the user's choice; the
- * viewer virtualizes so the DOM stays bounded.
- */
-export const subagentTranscriptBlockSchema = z.discriminatedUnion("type", [
-	z.object({ type: z.literal("text"), text: z.string() }),
-	z.object({ type: z.literal("reasoning"), text: z.string() }),
-	z.object({ type: z.literal("tool_use"), id: z.string(), name: z.string(), input: z.string() }),
-	z.object({ type: z.literal("tool_result"), id: z.string(), content: z.string() }),
-])
-
-export type SubagentTranscriptBlock = z.infer<typeof subagentTranscriptBlockSchema>
-
 export const subagentToolActivityListSchema = z.array(subagentToolActivitySchema).max(50)
 
 export const subagentRunSnapshotSchema = z.object({
@@ -189,18 +175,6 @@ export const subagentUpdatePayloadSchema = z.object({
 })
 
 export type SubagentUpdatePayload = z.infer<typeof subagentUpdatePayloadSchema>
-
-/** One message of a subagent's live transcript, streamed to the live viewer. */
-export const subagentTranscriptMessageSchema = z.object({
-	runId: z.string(),
-	groupId: z.string(),
-	/** Monotonic ordering across chunks for "load earlier". */
-	seq: z.number(),
-	role: z.enum(["user", "assistant"]),
-	blocks: z.array(subagentTranscriptBlockSchema),
-})
-
-export type SubagentTranscriptMessage = z.infer<typeof subagentTranscriptMessageSchema>
 
 /** Minimal history-item metadata persisted for each subagent run. */
 export const subagentHistoryMetaSchema = z.object({

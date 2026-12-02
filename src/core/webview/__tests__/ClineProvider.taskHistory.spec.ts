@@ -1418,5 +1418,41 @@ describe("ClineProvider Task History Synchronization", () => {
 			expect(deleteMany.mock.calls[0]?.[0]).toEqual(expect.arrayContaining(["agent-parent", "agent-run"]))
 			expect(provider.taskHistoryStore.get("agent-run")).toBeUndefined()
 		})
+
+		it("deletes the targeted task when subagent row enumeration throws", async () => {
+			await provider.updateTaskHistory(createHistoryItem({ id: "enum-parent", task: "Parent" }), {
+				broadcast: false,
+			})
+
+			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			// The in-memory store cannot throw on its own, so force the failure
+			// path the best-effort enumeration guard exists for. The final state
+			// post reads the store again, so it is stubbed for this test.
+			const getAll = vi.spyOn(provider.taskHistoryStore, "getAll").mockImplementation(() => {
+				throw new Error("cache unavailable")
+			})
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const deleteMany = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+			const cancelAllForParent = vi.fn(async () => undefined)
+			const clearStateForParent = vi.fn()
+			provider["subagentManagerInstance"] = {
+				cancelAllForParent,
+				clearStateForParent,
+			} as unknown as SubagentManager
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await expect(provider.deleteTaskWithId("enum-parent")).resolves.toBeUndefined()
+			} finally {
+				consoleError.mockRestore()
+			}
+
+			expect(getAll).toHaveBeenCalled()
+			// The directly targeted task is still cancelled, cleared and deleted.
+			expect(cancelAllForParent).toHaveBeenCalledWith("enum-parent")
+			expect(clearStateForParent).toHaveBeenCalledWith("enum-parent")
+			expect(deleteMany).toHaveBeenCalledExactlyOnceWith(["enum-parent"])
+			expect(provider.taskHistoryStore.get("enum-parent")).toBeUndefined()
+		})
 	})
 })

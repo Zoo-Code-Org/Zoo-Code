@@ -229,9 +229,8 @@ describe("SubagentGroupCard", () => {
 			screen.getByRole("button", { name: "chat:subagents.viewLive" }).click()
 		})
 
-		// Opening the viewer asks the extension to subscribe, even though the
-		// run is already finished (so a later run still progresses the view).
-		expect(postMessage).toHaveBeenCalledWith({ type: "setSubagentLiveViewer", runId: "review-run", open: true })
+		// The viewer opens on a finished run so it can be reviewed later.
+		expect(screen.getByText("chat:subagents.dashInstruction")).toBeInTheDocument()
 	})
 })
 

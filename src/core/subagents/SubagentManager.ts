@@ -1,27 +1,19 @@
-import * as path from "path"
-import * as fs from "fs/promises"
-
 import {
 	DEFAULT_MAX_CONCURRENT_SUBAGENTS,
 	DEFAULT_SUBAGENT_MAX_TURNS,
 	MAX_CONCURRENT_SUBAGENTS,
 	type SubagentDefinition,
 	type SubagentRunSnapshot,
-	type SubagentTranscriptMessage,
 	type SubagentUpdatePayload,
 } from "@roo-code/types"
 
 import type { Task } from "../task/Task"
 import type { ClineProvider } from "../webview/ClineProvider"
-import { getTaskDirectoryPath } from "../../utils/storage"
 
 import { SubagentRunner, type RunSubagentOptions } from "./SubagentRunner"
 import type { SubagentSpawnRequest, SubagentToolOutcome } from "./types"
 
 const UPDATE_THROTTLE_MS = 200
-
-/** Upper bound on buffered live transcript messages kept per run. */
-const MAX_TRANSCRIPT_BUFFER = 500
 
 /** Minimal counting semaphore with FIFO release order. */
 class Semaphore {
@@ -124,33 +116,14 @@ export class SubagentManager {
 	private readonly runToGroup = new Map<string, string>()
 	private readonly concurrency = new Semaphore(DEFAULT_MAX_CONCURRENT_SUBAGENTS)
 	private readonly writeLock = new Semaphore(1)
-	/** Live transcript messages per run, bounded so buffers cannot grow unbounded. */
-	private readonly transcriptBuffers = new Map<string, SubagentTranscriptMessage[]>()
-	/** Runs whose live viewer is currently open; only these post chunks. */
-	private readonly liveViewers = new Set<string>()
 	private disposed = false
 
 	constructor(private readonly options: SubagentManagerOptions) {}
 
-	/** Opens or closes the live viewer for a run; closed viewers emit nothing. */
-	setLiveViewer(runId: string, open: boolean): void {
-		if (open) {
-			this.liveViewers.add(runId)
-		} else {
-			this.liveViewers.delete(runId)
-		}
-	}
-
-	/** The buffered transcript for a run that just opened its viewer. */
-	requestTranscript(runId: string): SubagentTranscriptMessage[] {
-		return this.transcriptBuffers.get(runId) ?? []
-	}
-
 	/**
-	 * Drops every group, run record, buffer, viewer subscription and timer of a
-	 * parent task. Called after the parent's runs are cancelled (or when the task
-	 * is deleted), so a deleted parent keeps no Task, runner or group reference
-	 * in this manager.
+	 * Drops every group, run record and timer of a parent task. Called after
+	 * the parent's runs are cancelled (or when the task is deleted), so a
+	 * deleted parent keeps no Task, runner or group reference in this manager.
 	 */
 	clearStateForParent(parentTaskId: string): void {
 		for (const [groupId, group] of [...this.groups]) {
@@ -169,36 +142,10 @@ export class SubagentManager {
 		}
 
 		for (const runId of group.runs.keys()) {
-			this.liveViewers.delete(runId)
-			this.transcriptBuffers.delete(runId)
 			this.runToGroup.delete(runId)
 		}
 
 		this.groups.delete(groupId)
-	}
-
-	private handleTranscript(message: SubagentTranscriptMessage): void {
-		// A transcript that arrives after the parent was deleted has no owner.
-		// Buffering it would retain memory for a task that no longer exists.
-		if (!this.runToGroup.has(message.runId)) {
-			return
-		}
-
-		const buffer = (this.transcriptBuffers.get(message.runId) ?? []).concat(message)
-		if (buffer.length > MAX_TRANSCRIPT_BUFFER) {
-			buffer.splice(0, buffer.length - MAX_TRANSCRIPT_BUFFER)
-		}
-		this.transcriptBuffers.set(message.runId, buffer)
-
-		if (!this.liveViewers.has(message.runId)) {
-			return
-		}
-
-		void this.options.provider
-			.postMessageToWebview({ type: "subagentTranscriptChunk", subagentTranscriptChunk: message })
-			.catch(() => {
-				// A closed webview drops live chunks silently.
-			})
 	}
 
 	/**
@@ -208,6 +155,14 @@ export class SubagentManager {
 	 */
 	spawn(params: SpawnSubagentParams): Promise<SubagentToolOutcome> {
 		const { parentTask, definition, request, runId, groupId, toolUseId } = params
+
+		// A run id owns a task directory, a history row and a worktree path. Two
+		// runs that share one would overwrite each other, so reject the reuse
+		// instead of merging the records.
+		if (this.runToGroup.has(runId)) {
+			return Promise.reject(new Error(`Duplicate subagent run id: ${runId}`))
+		}
+
 		const group = this.getOrCreateGroup(groupId, parentTask.taskId)
 		const now = Date.now()
 
@@ -337,28 +292,6 @@ export class SubagentManager {
 		}
 	}
 
-	/** Reads a finished run's transcript for the inspector. */
-	async readTranscript(runId: string): Promise<string> {
-		// The id arrives from the webview and becomes a directory name. Reject any
-		// value that could leave the tasks directory: separators, control
-		// characters, and the relative segments "." and "..".
-		const isSafeRunId =
-			runId.length > 0 &&
-			runId !== "." &&
-			runId !== ".." &&
-			// A separator or control character would change the target path or
-			// corrupt the inspector document.
-			![...runId].some((character) => character === "/" || character === "\\" || character.charCodeAt(0) < 0x20)
-
-		if (!isSafeRunId) {
-			throw new Error(`Invalid subagent run id: ${runId}`)
-		}
-
-		const directory = await getTaskDirectoryPath(this.options.provider.context.globalStorageUri.fsPath, runId)
-		const file = path.join(directory, "api_conversation_history.json")
-		return fs.readFile(file, "utf8")
-	}
-
 	dispose(): void {
 		this.disposed = true
 		for (const [groupId, group] of [...this.groups]) {
@@ -369,8 +302,6 @@ export class SubagentManager {
 			}
 			this.removeGroup(groupId, group)
 		}
-		this.liveViewers.clear()
-		this.transcriptBuffers.clear()
 	}
 
 	private getOrCreateGroup(groupId: string, parentTaskId: string): GroupRecord {
@@ -444,7 +375,6 @@ export class SubagentManager {
 						Object.assign(snapshot, patch)
 						this.scheduleEmit(group)
 					},
-					onTranscript: (message) => this.handleTranscript(message),
 				}
 				const runner = this.options.createRunner
 					? this.options.createRunner(runnerOptions)

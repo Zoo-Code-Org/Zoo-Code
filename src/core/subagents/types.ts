@@ -1,10 +1,4 @@
-import type {
-	ClineAsk,
-	ClineAskResponse,
-	SubagentDefinition,
-	SubagentRunSnapshot,
-	SubagentTranscriptBlock,
-} from "@roo-code/types"
+import type { ClineAsk, ClineAskResponse, SubagentDefinition, SubagentRunSnapshot } from "@roo-code/types"
 
 /**
  * Result of a headless ask. Subagents never block on user input.
@@ -28,11 +22,6 @@ export interface SubagentTaskContext {
 	definition: SubagentDefinition
 	/** Called as the child starts each tool call. Used for the live ticker. */
 	onToolUse?: (toolName: string, params: Record<string, unknown>) => void
-	/**
-	 * Called each time the child appends a message to its own conversation
-	 * history. Wires the live transcript; only the dedicated viewer consumes it.
-	 */
-	onTranscriptMessage?: (role: "user" | "assistant", blocks: SubagentTranscriptBlock[]) => void
 	/** Resolves a headless ask without user interaction. */
 	onAsk?: (type: ClineAsk, text?: string) => SubagentAskResult
 }

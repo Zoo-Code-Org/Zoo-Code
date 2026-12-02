@@ -1,8 +1,5 @@
 // npx vitest run core/subagents/__tests__/SubagentManager.spec.ts
 
-import * as fs from "fs/promises"
-import * as path from "path"
-
 import type { SubagentDefinition } from "@roo-code/types"
 
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
@@ -11,15 +8,6 @@ import type { ClineProvider } from "../../webview/ClineProvider"
 import { SubagentManager } from "../SubagentManager"
 import type { RunSubagentOptions, SubagentRunner } from "../SubagentRunner"
 import type { SubagentSpawnRequest, SubagentToolOutcome } from "../types"
-
-vi.mock("../../../utils/storage", () => ({
-	getTaskDirectoryPath: vi.fn(async (basePath: string, taskId: string) => `${basePath}/tasks/${taskId}`),
-}))
-
-vi.mock("fs/promises", async () => {
-	const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
-	return { ...actual, readFile: vi.fn(async () => "[]") }
-})
 
 interface FakeRun {
 	options: RunSubagentOptions
@@ -164,6 +152,17 @@ describe("SubagentManager", () => {
 			expect.objectContaining({ runId: "run-1", status: "completed" }),
 			expect.objectContaining({ runId: "run-2", status: "completed" }),
 		])
+	})
+
+	it("rejects a second run that reuses a run id", async () => {
+		const first = spawn({ runId: "run-dup" })
+		await flush()
+
+		await expect(spawn({ runId: "run-dup" })).rejects.toThrow("Duplicate subagent run id: run-dup")
+		expect(factory.runs).toHaveLength(1)
+
+		factory.runs[0].resolve(outcome("run-dup"))
+		await expect(first).resolves.toEqual(expect.objectContaining({ runId: "run-dup", status: "completed" }))
 	})
 
 	it("queues runs beyond the configured limit", async () => {
@@ -466,74 +465,6 @@ describe("SubagentManager", () => {
 		await run
 	})
 
-	it("buffers transcript chunks and posts them only while the live viewer is open", async () => {
-		const run = spawn({ runId: "run-live" })
-		await flush()
-
-		const { onTranscript } = factory.runs[0].options
-		expect(onTranscript).toBeDefined()
-
-		const msg = {
-			runId: "run-live",
-			groupId: "group-1",
-			seq: 1,
-			role: "assistant" as const,
-			blocks: [{ type: "text" as const, text: "thinking out loud" }],
-		}
-
-		// Viewer closed: buffered but not posted.
-		manager.setLiveViewer("run-live", false)
-		onTranscript!(msg)
-		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
-		expect(manager.requestTranscript("run-live")).toEqual([msg])
-
-		// Viewer open: live chunks stream to the webview.
-		manager.setLiveViewer("run-live", true)
-		onTranscript!(msg)
-		const liveCalls = provider.postMessageToWebview.mock.calls.filter(
-			(call) => (call[0] as { type?: string })?.type === "subagentTranscriptChunk",
-		)
-		expect(liveCalls.length).toBe(1)
-		expect(liveCalls[0][0]).toMatchObject({ type: "subagentTranscriptChunk", subagentTranscriptChunk: msg })
-
-		factory.runs[0].resolve(outcome("run-live"))
-		await run
-	})
-
-	it("clears buffers and viewers for a parent task on delete", async () => {
-		const run = spawn({ runId: "run-del" })
-		await flush()
-		const { onTranscript } = factory.runs[0].options
-
-		const msg = {
-			runId: "run-del",
-			groupId: "group-1",
-			seq: 1,
-			role: "assistant" as const,
-			blocks: [{ type: "text" as const, text: "hi" }],
-		}
-
-		manager.setLiveViewer("run-del", true)
-		onTranscript!(msg)
-		expect(manager.requestTranscript("run-del")).toHaveLength(1)
-
-		manager.clearStateForParent("parent-1")
-
-		// The buffer and viewer subscription for the deleted parent are removed.
-		expect(manager.requestTranscript("run-del")).toHaveLength(0)
-
-		provider.postMessageToWebview.mockClear()
-		onTranscript!(msg) // dropped: the run no longer has an owner
-		const liveCalls = provider.postMessageToWebview.mock.calls.filter(
-			(call) => (call[0] as { type?: string })?.type === "subagentTranscriptChunk",
-		)
-		expect(liveCalls).toHaveLength(0)
-		expect(manager.requestTranscript("run-del")).toHaveLength(0)
-
-		factory.runs[0].resolve(outcome("run-del"))
-		await run
-	})
-
 	it("drops the group and run records for a deleted parent", async () => {
 		const run = spawn({ runId: "run-gone" })
 		await flush()
@@ -555,23 +486,5 @@ describe("SubagentManager", () => {
 		// promise it already handed to the caller.
 		factory.runs[0].resolve(outcome("run-gone"))
 		await expect(run).resolves.toMatchObject({ runId: "run-gone", status: "completed" })
-	})
-
-	describe("readTranscript", () => {
-		it("reads the transcript for a valid run id", async () => {
-			await expect(manager.readTranscript("run-1")).resolves.toBe("[]")
-
-			expect(vi.mocked(fs.readFile)).toHaveBeenCalledWith(
-				path.join("/mock", "global-storage", "tasks", "run-1", "api_conversation_history.json"),
-				"utf8",
-			)
-		})
-
-		it.each(["../escape", "..", ".", "a/b", "a\\b", "bad\u0000id", ""])(
-			"rejects an unsafe run id %j",
-			async (runId) => {
-				await expect(manager.readTranscript(runId)).rejects.toThrow("Invalid subagent run id")
-			},
-		)
 	})
 })

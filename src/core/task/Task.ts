@@ -154,7 +154,6 @@ import type { SubagentTaskContext, SubagentToolOutcome } from "../subagents/type
 import type { SubagentRunSnapshot } from "@roo-code/types"
 import { formatSubagentOutcome } from "../subagents/formatSubagentResult"
 import { filterToolsForSubagent, filterAllowedFunctionNamesForSubagent } from "../subagents/toolFilter"
-import { toTranscriptBlocks } from "../subagents/transcript"
 import { SUBAGENT_TOOL_PROTOCOL } from "../subagents/prompt"
 import { abort, abortReason, initialRunState, type Ask, type RunEvent, type RunState } from "./run-state/runState"
 import { applyRunEvent, type RunRejection } from "./run-state/runStateShadow"
@@ -253,6 +252,35 @@ function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolutio
 
 const FORCED_CONTEXT_REDUCTION_PERCENT = 75 // Keep 75% of context (remove 25%) on context window errors
 const MAX_CONTEXT_WINDOW_RETRIES = 3 // Maximum retries for context window errors
+// A headless run may set `maxTurns` to 0 (unlimited). Retries are not turns, so
+// cap them to keep a failing provider from spending without a bound.
+const MAX_SUBAGENT_STREAM_RETRIES = 3
+
+/**
+ * Asks that end a headless run instead of returning an automatic answer.
+ *
+ * A child has no user to retry a failed request, raise a mistake limit or
+ * approve more spending. Answering "yes" would retry a failing request or
+ * keep a run alive past its intended end, so the run records the reason and
+ * stops at the next request boundary.
+ */
+function subagentTerminalAskReason(type: ClineAsk, text?: string): string | undefined {
+	switch (type) {
+		case "api_req_failed": {
+			const detail = text?.split("\n")[0]?.slice(0, 200)
+
+			return detail
+				? `The subagent stopped because the API request failed: ${detail}`
+				: "The subagent stopped because the API request failed"
+		}
+		case "mistake_limit_reached":
+			return "The subagent stopped after reaching its consecutive mistake limit"
+		case "auto_approval_max_req_reached":
+			return "The subagent stopped after reaching the auto-approval limit"
+		default:
+			return undefined
+	}
+}
 
 export interface ToolExecutionContext {
 	toolCallId: string
@@ -331,6 +359,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	subagentTurnCount = 0
 	subagentPartial = false
 	subagentStopRequested = false
+	/** Why a headless run ended on a terminal ask; absent when it did not. */
+	subagentTerminalError?: string
 	/** Final `attempt_completion` result of a headless run. */
 	subagentSummary?: string
 	private subagentBatch?: {
@@ -1668,12 +1698,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}),
 		)
 
-		// Stream the appended message to the live transcript viewer (headless
-		// only; the viewer is the sole consumer of this channel).
-		if (message.role !== "system") {
-			this.subagent?.onTranscriptMessage?.(message.role, toTranscriptBlocks(message.content, reasoning))
-		}
-
 		let saved = await this.saveApiConversationHistory()
 		if (!saved && resolvesPendingAction) {
 			saved = await this.retrySaveApiConversationHistory()
@@ -2191,6 +2215,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isProtected === true || type === "command" || type === "tool" || type === "use_mcp_server"
 
 			if (!isGatedAsk) {
+				// A terminal ask fails the run: nobody can answer it, and "yes"
+				// would retry a failed request, clear the mistake limit or raise
+				// the approval limit for a run that must stop.
+				const terminalReason = subagentTerminalAskReason(type, text)
+
+				if (terminalReason) {
+					this.subagentTerminalError ??= terminalReason
+					return { response: "noButtonClicked" }
+				}
+
 				const answer = this.subagent.onAsk?.(type, text) ?? {
 					response: "yesButtonClicked" as ClineAskResponse,
 				}
@@ -4331,6 +4365,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new Error(`[RooCode#recursivelyMakeRooRequests] task ${this.taskId}.${this.instanceId} aborted`)
 			}
 
+			// A terminal ask already failed this headless run. Stop at the next
+			// request boundary so no further request or retry is sent.
+			if (this.subagentTerminalError) {
+				return true
+			}
+
 			// A headless run stops at its turn cap at the request boundary, not
 			// only at the outer loop: one call to this method can send several
 			// requests through the stack. A retry of the current request belongs
@@ -4587,6 +4627,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Yields only if the first chunk is successful, otherwise will
 				// allow the user to retry the request (most likely due to rate
 				// limit error, which gets thrown on the first chunk).
+				// The mistake-limit ask above can end a headless run; do not
+				// send the request it was asked about.
+				if (this.subagentTerminalError) {
+					return true
+				}
+
 				const requestApi = this.api
 				const requestApiConfiguration = { ...this.apiConfiguration }
 				const stream = this.attemptApiRequest(currentItem.retryAttempt ?? 0, {
@@ -5102,6 +5148,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						// Clean up partial state
 						await abortStream(cancelReason, streamingFailedMessage)
 
+						// A terminal ask caused this failure. The reason is already
+						// recorded; end the run instead of retrying or asking again.
+						if (this.subagentTerminalError) {
+							return true
+						}
+
 						if (this.abort) {
 							// A cancel can land during abortStream after cancelReason was computed; setAbortReason keeps the first reason.
 							this.setAbortReason("user_cancelled")
@@ -5193,6 +5245,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							console.error(
 								`[Task#${this.taskId}.${this.instanceId}] Stream failed, will retry: ${streamingFailedMessage}`,
 							)
+
+							// Retries are not turns, so an uncapped child would keep
+							// spending even with an unlimited `maxTurns`. Bound them.
+							if (this.subagent && (currentItem.retryAttempt ?? 0) >= MAX_SUBAGENT_STREAM_RETRIES) {
+								this.subagentTerminalError ??= `The subagent stopped after ${MAX_SUBAGENT_STREAM_RETRIES} failed stream retries: ${rawErrorMessage}`
+								return true
+							}
 
 							// Apply exponential backoff similar to first-chunk errors when auto-resubmit is enabled
 							const stateForBackoff = await this.providerRef.deref()?.getState()
@@ -6520,7 +6579,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
-			if (autoApprovalEnabled) {
+			// A headless child never auto-retries a first-chunk failure: its
+			// `api_req_failed` ask is terminal, so the failure ends the run
+			// instead of recursing through an unbounded retry chain.
+			if (autoApprovalEnabled && !this.subagent) {
 				// Apply shared exponential backoff and countdown UX
 				await this.backoffAndAnnounce(retryAttempt, error)
 
@@ -6545,8 +6607,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				)
 
 				if (response !== "yesButtonClicked") {
-					// This will never happen since if noButtonClicked, we will
-					// clear current task, aborting this instance.
+					// A user denial clears the current task; a child's terminal
+					// ask records its reason and the request loop ends on it.
 					throw new Error("API request failed")
 				}
 

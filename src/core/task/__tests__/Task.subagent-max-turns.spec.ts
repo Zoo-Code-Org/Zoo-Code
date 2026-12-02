@@ -199,4 +199,44 @@ describe("Task subagent maxTurns", () => {
 		expect(task.subagentPartial).toBe(false)
 		expect(task.subagentTurnCount).toBe(1001)
 	})
+
+	it.each([
+		["api_req_failed", "rate limited", "The subagent stopped because the API request failed: rate limited"],
+		["mistake_limit_reached", undefined, "The subagent stopped after reaching its consecutive mistake limit"],
+		[
+			"auto_approval_max_req_reached",
+			'{"count":1,"type":"requests"}',
+			"The subagent stopped after reaching the auto-approval limit",
+		],
+	] as const)("ends the run on a terminal %s ask", async (type, text, reason) => {
+		const { task } = makeTask(0)
+
+		const answer = await task.ask(type, text)
+
+		// Nobody can approve or retry for a child, so the ask denies and records
+		// why the run must stop.
+		expect(answer.response).toBe("noButtonClicked")
+		expect(task.subagentTerminalError).toBe(reason)
+	})
+
+	it("stops before the next request once a terminal ask recorded its reason", async () => {
+		const { task, requests } = makeTask(0)
+		task.subagentTerminalError = "The subagent stopped after reaching the auto-approval limit"
+
+		await expect(task.recursivelyMakeClineRequests([{ type: "text", text: "start" }])).resolves.toBe(true)
+
+		expect(requests).toHaveLength(0)
+	})
+
+	it("stops when the mistake limit ask is terminal for a child", async () => {
+		const { task, requests } = makeTask(0)
+		task.consecutiveMistakeLimit = 1
+		task.consecutiveMistakeCount = 1
+
+		await expect(task.recursivelyMakeClineRequests([{ type: "text", text: "start" }])).resolves.toBe(true)
+
+		// The limit ask ends the run before the request it was guarding.
+		expect(requests).toHaveLength(0)
+		expect(task.subagentTerminalError).toBe("The subagent stopped after reaching its consecutive mistake limit")
+	})
 })
