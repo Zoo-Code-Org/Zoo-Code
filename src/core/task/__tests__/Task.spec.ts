@@ -2619,6 +2619,12 @@ describe("Cline", () => {
 						},
 					)
 					const requests = realRequestsThenStop(task, 2)
+					const ask = task.ask.bind(task)
+					vi.spyOn(task, "ask").mockImplementation((...args) =>
+						args[0] === "completion_result"
+							? Promise.resolve({ response: "yesButtonClicked" })
+							: ask(...args),
+					)
 					vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
 					const say = vi.spyOn(task, "say")
 					vi.spyOn(console, "error").mockImplementation(() => {})

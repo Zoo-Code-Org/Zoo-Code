@@ -294,6 +294,12 @@ describe("empty-response history persistence (issue 2691)", () => {
 			task.userMessageContentReady = true
 		})
 		vi.spyOn(probe(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+		// Retry responses can finish with plain text. Acknowledge completion without
+		// replacing the real retry prompt this suite exercises.
+		const ask = task.ask.bind(task)
+		vi.spyOn(task, "ask").mockImplementation((...args) =>
+			args[0] === "completion_result" ? Promise.resolve({ response: "yesButtonClicked" }) : ask(...args),
+		)
 
 		await probe(task).addToApiConversationHistory({
 			role: "user",
@@ -378,9 +384,8 @@ describe("empty-response history persistence (issue 2691)", () => {
 
 		const beforeRetry = firstAttempt.identity()
 
-		// One empty attempt, one retried attempt, then the no-tool-use continuation
-		// request that the final stub stops with a swallowed error.
-		expect(attemptApiRequestSpy).toHaveBeenCalledTimes(3)
+		// The retried plain-text answer completes the task.
+		expect(attemptApiRequestSpy).toHaveBeenCalledTimes(2)
 		// The retry reaches the request seam with its own incremented retry count.
 		expect(attemptApiRequestSpy).toHaveBeenNthCalledWith(
 			2,
@@ -395,9 +400,9 @@ describe("empty-response history persistence (issue 2691)", () => {
 		expect(afterRetry?.messageId).toBe(beforeRetry.messageId)
 		expect(afterRetry?.ts).toBe(beforeRetry.ts)
 		expect(outgoingToolResultCount(disk, TOOL_USE_ID)).toBe(1)
-		// The saved turn counts once, plus
-		// the separate no-tool-use continuation turn.
-		expect(task.messageCounts.user).toBe(2)
+
+		// The saved tool-result turn counts once.
+		expect(task.messageCounts.user).toBe(1)
 	})
 
 	it.each([1, 2, 3])("keeps one result turn across %i empty responses", async (emptyCount) => {
@@ -423,8 +428,8 @@ describe("empty-response history persistence (issue 2691)", () => {
 
 		const beforeRetry = firstAttempt.identity()
 
-		// Empty attempts, one answered attempt, then the stopped continuation.
-		expect(attemptApiRequestSpy).toHaveBeenCalledTimes(emptyCount + 2)
+		// The successful attempt completes the task.
+		expect(attemptApiRequestSpy).toHaveBeenCalledTimes(emptyCount + 1)
 
 		const disk = await readDiskHistory(task)
 		expect(countSavedResults(disk, TOOL_USE_ID)).toBe(1)
@@ -481,8 +486,8 @@ describe("empty-response history persistence (issue 2691)", () => {
 
 		await runWithRetryResponse(task, "yesButtonClicked")
 
-		// One empty attempt, one retried attempt, then the stopped continuation.
-		expect(attemptApiRequestSpy).toHaveBeenCalledTimes(3)
+		// The retried plain-text answer completes the task.
+		expect(attemptApiRequestSpy).toHaveBeenCalledTimes(2)
 
 		const disk = await readDiskHistory(task)
 		expect(countSavedResults(disk, TOOL_USE_ID)).toBe(1)
@@ -509,7 +514,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 		expect(countSavedResults(disk, TOOL_USE_ID)).toBe(1)
 		expect(findResultMessage(disk, TOOL_USE_ID)).toMatchObject(firstAttempt.identity())
 		expect(outgoingToolResultCount(disk, TOOL_USE_ID)).toBe(1)
-		expect(task.messageCounts.user).toBe(2)
+		expect(task.messageCounts.user).toBe(1)
 	})
 
 	it("keeps the saved history valid when no empty response occurs (control)", async () => {
@@ -527,8 +532,8 @@ describe("empty-response history persistence (issue 2691)", () => {
 
 		const beforeSave = firstAttempt.identity()
 
-		// One answered attempt, then the no-tool-use continuation that the stub stops.
-		expect(attemptApiRequestSpy).toHaveBeenCalledTimes(2)
+		// A single plain-text answer completes the task.
+		expect(attemptApiRequestSpy).toHaveBeenCalledOnce()
 
 		const disk = await readDiskHistory(task)
 		expect(countSavedResults(disk, TOOL_USE_ID)).toBe(1)
@@ -680,9 +685,9 @@ describe("empty-response history persistence (issue 2691)", () => {
 		expect(retained[0].content).toEqual(expect.arrayContaining(toolResultUserContent()))
 		expect(effective).not.toContainEqual(retained[0])
 		expect(effective[summaryIndex + 1]?.role).toBe("assistant")
-		// The summary and the no-tool-use continuation are the only effective user turns.
-		expect(effective.filter((message) => message.role === "user")).toHaveLength(2)
-		expect(task.messageCounts.user).toBe(2)
+		// The summary is the only effective user turn.
+		expect(effective.filter((message) => message.role === "user")).toHaveLength(1)
+		expect(task.messageCounts.user).toBe(1)
 	})
 
 	it("keeps the saved result when cancelled during a pending manual retry ask", async () => {
