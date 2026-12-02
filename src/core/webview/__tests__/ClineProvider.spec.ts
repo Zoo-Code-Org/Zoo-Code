@@ -4451,6 +4451,116 @@ describe("ClineProvider", () => {
 		})
 	})
 
+	describe("profile read atomicity across awaits", () => {
+		it("returns the profile this read started with when a re-pin lands mid-await", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("repin-midawait-view")
+			// Deleting the profile this view points at re-pins the buffer to a surviving
+			// profile: the name and the overlay move together in one assignment.
+			provider["viewLocalState"] = {
+				currentApiConfigName: "profile-a",
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "profile-a-key",
+					apiModelId: "claude-sonnet-4",
+				},
+			}
+
+			let releaseGate: () => void = () => {}
+			const gate = new Promise<void>((resolve) => {
+				releaseGate = resolve
+			})
+			const getCustomModesSpy = vi
+				.spyOn(provider["customModesManager"], "getCustomModes")
+				.mockImplementation(async () => {
+					await gate
+					return []
+				})
+
+			// getState() reads the profile and then awaits custom modes; the read below is
+			// suspended inside that await, which is the window a sibling view uses.
+			const pending = provider.getState({ includeTaskHistory: false })
+			await vi.waitFor(() => {
+				expect(getCustomModesSpy).toHaveBeenCalledTimes(1)
+			})
+			provider["viewLocalState"] = {
+				currentApiConfigName: "profile-b",
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "profile-b-key",
+					apiModelId: "claude-haiku-4",
+				},
+			}
+			releaseGate()
+
+			const state = await pending
+			// The name and the settings must come from the same selection. This read
+			// started on profile-a, so it reports profile-a's settings even though the
+			// buffer has already moved to profile-b: pairing a's name with b's overlay
+			// is what let a callback store b's settings under a.
+			expect(state.currentApiConfigName).toBe("profile-a")
+			expect(state.apiConfiguration.apiKey).toBe("profile-a-key")
+			expect(state.apiConfiguration.apiModelId).toBe("claude-sonnet-4")
+
+			await provider.dispose()
+		})
+
+		it("returns the profile this read started with when shared settings move mid-await", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("fallback-midawait-view")
+			// No view-local apiConfiguration: this is the shape where getState() answers
+			// with the shared provider settings, so the shared read is the one that
+			// must belong to the same selection as the name.
+			provider["viewLocalState"] = { currentApiConfigName: "profile-a" }
+			await provider.contextProxy.setProviderSettings({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "profile-a-key",
+			})
+
+			let releaseGate: () => void = () => {}
+			const gate = new Promise<void>((resolve) => {
+				releaseGate = resolve
+			})
+			const getCustomModesSpy = vi
+				.spyOn(provider["customModesManager"], "getCustomModes")
+				.mockImplementation(async () => {
+					await gate
+					return []
+				})
+
+			const pending = provider.getState({ includeTaskHistory: false })
+			await vi.waitFor(() => {
+				expect(getCustomModesSpy).toHaveBeenCalledTimes(1)
+			})
+			provider["viewLocalState"] = { currentApiConfigName: "profile-b" }
+			await provider.contextProxy.setProviderSettings({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "profile-b-key",
+			})
+			releaseGate()
+
+			const state = await pending
+			// Same rule without an overlay: the fallback settings are the settings this
+			// read started on, not whatever the shared store holds once the await ends.
+			expect(state.currentApiConfigName).toBe("profile-a")
+			expect(state.apiConfiguration.apiKey).toBe("profile-a-key")
+
+			await provider.dispose()
+		})
+	})
+
 	describe("loadViewState", () => {
 		it("should keep viewLocalState empty when no stable per-view values exist", async () => {
 			const provider = new ClineProvider(

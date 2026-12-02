@@ -6295,8 +6295,9 @@ export class ClineProvider
 		// Merge viewLocalState on top of global state so a provider can serve
 		// state values scoped to its own view while preserving ContextProxy defaults.
 		const mergedStateValues = { ...stateValues, ...this.viewLocalState }
-
-		const customModes = await this.customModesManager.getCustomModes()
+		// The profile name, the view overlay and the shared fallback are read in one
+		// synchronous pass, before anything here awaits. A profile change that lands
+		// during an await would otherwise pair this view's old name with its new settings.
 
 		// Determine apiProvider with the same logic as before, while filtering retired providers.
 		// Use mergedStateValues to prioritize viewLocalState for parallel mode support
@@ -6312,6 +6313,10 @@ export class ClineProvider
 		if (!providerSettings.apiProvider) {
 			providerSettings.apiProvider = apiProvider
 		}
+
+		const viewApiConfiguration = this.viewLocalState.apiConfiguration
+
+		const customModes = await this.customModesManager.getCustomModes()
 
 		let organizationAllowList = ORGANIZATION_ALLOW_ALL
 
@@ -6370,7 +6375,6 @@ export class ClineProvider
 		// only apiProvider from the shared state when the profile does not carry one.
 		// The overlay is read from the buffer itself: the raw apiConfiguration state key
 		// is a partial patch from shared-store paths, not a view snapshot.
-		const viewApiConfiguration = this.viewLocalState.apiConfiguration
 		const resolvedApiConfiguration = viewApiConfiguration
 			? {
 					...viewApiConfiguration,
