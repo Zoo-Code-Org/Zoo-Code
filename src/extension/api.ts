@@ -1403,7 +1403,9 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 				// The forward fan-out went through the provider wrapper, which records the id in this
 				// window local mode mapping next to the store write, so the rollback restores both
 				// layers, each from its own snapshot: the store from previousModeConfigs (read off the
-				// manager) and this window entry from previousLocalModeConfigs (read off the local map).
+				// manager) and this window entry from previousLocalModeConfigs. Absence is restored by
+				// dropping the local entry, which is how getModeConfigId returns to the opening
+				// snapshot: an entry kept here would out-rank the shared mapping this leg restores.
 				// The two differ whenever this window chose a profile the shared store did not hold, and
 				// rewinding the local entry to the store value would leave the mode resolving through an
 				// id this window never picked. A defined prior mapping travels through the wrapper for

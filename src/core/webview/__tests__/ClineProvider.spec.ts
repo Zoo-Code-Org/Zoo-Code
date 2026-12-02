@@ -16469,6 +16469,47 @@ describe("ClineProvider", () => {
 			await expect(provider["getModeConfigId"]("architect")).resolves.toBe("chosen-id")
 		})
 
+		it("returns to the profile this window opened with when a mode write is compensated", async () => {
+			// The compensation leg in api.ts setConfiguration rewinds every mode entry it touched: the
+			// store gets back the id the manager held, and this window entry gets back whatever
+			// getLocalModeConfigId reported before the write. The review row argues that a mode this
+			// window had not mapped should come back as an explicit unmapped entry instead of being
+			// dropped. This row pins the consequence the design chose: dropping the entry is what
+			// returns getModeConfigId to the profile this window opened with, and that profile keeps
+			// winning over the shared mapping the same compensation restores on the store side - an
+			// entry held here would out-rank both.
+			const storeModeConfigIds = new Map<string, string | undefined>([["architect", "other-window-id"]])
+			provider["initialModeConfigIds"] = Promise.resolve({ architect: "opened-with-id" })
+			provider["localModeConfigIds"].clear()
+			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockImplementation(async (mode, id) => {
+				storeModeConfigIds.set(mode, id)
+			})
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockImplementation(async (mode) =>
+				storeModeConfigIds.get(mode),
+			)
+
+			// Before the write this window had no entry for the mode, so it resolves against the
+			// snapshot even though the shared store already names another window choice.
+			await expect(provider["getModeConfigId"]("architect")).resolves.toBe("opened-with-id")
+
+			// The forward write lands on both layers, and while the entry sits here it out-ranks
+			// the snapshot and the store.
+			await provider["setModeConfig"]("architect", "chosen-id")
+			expect(provider["getLocalModeConfigId"]("architect")).toBe("chosen-id")
+			await expect(provider["getModeConfigId"]("architect")).resolves.toBe("chosen-id")
+
+			// The compensation hands back the pre-write read, which for this window was no entry.
+			provider["restoreLocalModeConfig"]("architect", undefined)
+			expect(provider["localModeConfigIds"].has("architect")).toBe(false)
+
+			// The store leg of the same compensation puts the other window id back. Resolution
+			// still returns what this window opened with while the store holds the restored
+			// mapping - exactly the split the reviewer prescription would reverse.
+			await provider.providerSettingsManager.setModeConfig("architect", "other-window-id")
+			await expect(provider["getModeConfigId"]("architect")).resolves.toBe("opened-with-id")
+			await expect(provider.providerSettingsManager.getModeConfigId("architect")).resolves.toBe("other-window-id")
+		})
+
 		it("keeps the current profile when the snapshot cannot be read", async () => {
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigIds").mockRejectedValue(new Error("unreadable"))
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("shared-id")
