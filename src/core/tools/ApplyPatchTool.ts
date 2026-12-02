@@ -14,7 +14,7 @@ import { fileExistsAtPath } from "../../utils/fs"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { sanitizeUnifiedDiff, computeDiffStats } from "../diff/stats"
 import { versionTokenOfStat } from "../../utils/versionToken"
-import { canonicalizeForApproval, GuardRejectedError, errorCode } from "./guardedWrite"
+import { canonicalizeForApproval, guardedWrite, GuardRejectedError, errorCode } from "./guardedWrite"
 import { CommittedWriteBufferConflictError } from "../../integrations/editor/committedWriteBufferConflictError"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
@@ -872,10 +872,15 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					throw error
 				}
 			} else {
-				// Write to new path and delete old file
-				const parentDir = path.dirname(moveAbsolutePath)
-				await fs.mkdir(parentDir, { recursive: true })
-				await fs.writeFile(moveAbsolutePath, newContent, "utf8")
+				// Write to new path and delete old file. The publish goes through the same guard the
+				// guarded mode reaches through saveDirectly, so an existing destination that was never
+				// read is refused, an observed one goes through the version compare, and the target is
+				// checked against the workspace canonically instead of only lexically - fs.writeFile
+				// follows a link sitting at the destination. safeWriteText creates missing parent
+				// directories at publish time, so no mkdir is needed and a rejected guard leaves none
+				// behind. Completeness is not carried: the guard reads the destination's own
+				// observation, which is the stricter answer for a mode that never opened a diff view.
+				await guardedWrite(task, change.movePath, newContent, "create")
 			}
 
 			// Delete the original file. A failure here is logged and tolerated: the destination

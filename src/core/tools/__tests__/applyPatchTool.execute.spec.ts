@@ -8,7 +8,7 @@ import path from "path"
 import * as fsPromises from "fs/promises"
 import type { Task } from "../../task/Task"
 import { ObservationRegistry } from "../../task/observationRegistry"
-import { guardedWrite, type GuardedWriteKind, type GuardedWriteOptions } from "../guardedWrite"
+import { guardedWrite, type GuardedWriteKind, type GuardedWriteOptions, type GuardRejectedError } from "../guardedWrite"
 import { ApplyPatchTool } from "../ApplyPatchTool"
 import { CommittedWriteBufferConflictError } from "../../../integrations/editor/committedWriteBufferConflictError"
 import { PostCommitDurabilityError } from "../../../services/file-safety/safeWriteText"
@@ -29,10 +29,12 @@ const mockedFsPromises = vi.mocked(
 			// Typed loosely because fsPromises.writeFile carries an overload set that MockedFunction
 			// would collapse to one arbitrary member; the rows only ever ask whether it was called.
 			writeFile: ReturnType<typeof vi.fn>
-			// Added for the flag-off move rows: the raw branch mkdirs the destination's parent before
-			// writing, and the rows ask whether that mkdir ran. Typed loosely for the same reason as
-			// writeFile above - fsPromises.mkdir is overloaded and the rows only ever ask about calls.
+			// Added for the move rows: the publisher creates the destination's parent directory and
+			// commits the staged file by renaming it onto the destination, and the rows ask whether those
+			// ran. Typed loosely for the same reason as writeFile above - both are overloaded and the rows
+			// only ever ask about calls.
 			mkdir: ReturnType<typeof vi.fn>
+			rename: ReturnType<typeof vi.fn>
 		}
 	},
 )
@@ -59,11 +61,47 @@ vi.mock("fs/promises", () => {
 		realpath: vi.fn(async (p: string) => String(p)),
 		// safeWriteText creates the backup directory before publishing.
 		mkdir: vi.fn().mockResolvedValue(undefined),
-		// The flag-off move branch (ApplyPatchTool.ts:610-:612) publishes with a raw
-		// fs.writeFile, so the double set needs writeFile as well as mkdir.
+		// A publish that got past a guard stages beside the destination and commits with a rename,
+		// so nothing ever aims a write at the destination itself. The rows that expect no write at
+		// all are the refusal rows, and they ask this double.
 		writeFile: vi.fn().mockResolvedValue(undefined),
+		// Added for the guarded publish: the publisher commits by renaming its staged file onto
+		// the destination, then removes the staging directory it made. A row that expects a
+		// publish to have landed needs both.
+		rename: vi.fn().mockResolvedValue(undefined),
+		rmdir: vi.fn().mockResolvedValue(undefined),
 	}
 	return { default: doubles, ...doubles }
+})
+
+// The publisher behind a guarded write stages with the synchronous fs API: it makes its
+// staging directory, opens the staged file, writes it, fsyncs it and closes it through
+// fs/*Sync, and it asks the target it is replacing for its mode. Nothing in this file
+// reaches those calls until a write actually gets past a guard, so each double answers
+// one of the publisher's own questions and reports a file this spec never created.
+vi.mock("fs", () => {
+	const syncDoubles = {
+		constants: {},
+		mkdirSync: vi.fn(),
+		chmodSync: vi.fn(),
+		// Every path this spec names is one its doubles made up, so the target whose mode the
+		// publisher asks for is not there: the fresh-target answer keeps the staged file at the
+		// default mode instead of inheriting a mode this spec never set.
+		statSync: vi.fn((target: unknown) => {
+			throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${String(target)}'`), {
+				code: "ENOENT",
+			})
+		}),
+		openSync: vi.fn(() => 42),
+		fchmodSync: vi.fn(),
+		fstatSync: vi.fn(() => ({ dev: 7n, ino: 4242n, size: 1234n, mtimeNs: 1n, ctimeNs: 2n })),
+		// writeSync reports how many bytes landed and the publisher loops until the buffer is
+		// fully written, so the double has to report the whole remainder or that loop spins.
+		writeSync: vi.fn((_fd: number, _buffer: Buffer, _offset: number, length: number) => length),
+		fsyncSync: vi.fn(),
+		closeSync: vi.fn(),
+	}
+	return { default: syncDoubles, ...syncDoubles }
 })
 
 // Mock the shared advisory lock that the guarded-write path uses; the real
@@ -368,6 +406,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// implementations across rows, so the resolve-by-default is restored here rather than
 		// leaving the next row to know its neighbour probed the same name.
 		mockedFsPromises.default.access.mockImplementation(() => Promise.resolve())
+		// The canonical-containment row resolves one spelling somewhere else; the resolve-by-default
+		// is restored here for the same reason stat and access are above, so the next row does not
+		// have to know what a neighbour armed.
+		mockedFsPromises.default.realpath.mockImplementation(async (p: string) => String(p))
 		mockSaveDirectly = vi.fn().mockResolvedValue({
 			newProblemsMessage: "",
 			userEdits: undefined,
@@ -1791,10 +1833,13 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockedFsPromises.default.stat).toHaveBeenCalledWith(destKey, { bigint: true })
 	})
 
-	it("move: publishes through the raw write path when the flag is off and the two spellings name different files", async () => {
+	it("move: publishes the flag-off move through the guarded publish when the two spellings name different files", async () => {
 		// The other half of the coverage, and the half that says the refusal did not become a ban:
-		// with different inodes this is an ordinary move, and the branch that answers for it is the
-		// mkdir + fs.writeFile one. The saveDirectly double staying unused is what pins the branch.
+		// with different inodes this is an ordinary move. It is now an ordinary guarded move - the
+		// destination is absent, which is the one state a create publish needs no observation for, and
+		// the content lands through the publisher's commit rename onto the destination rather than
+		// through a write this layer aimed at it. The saveDirectly double staying unused is what pins
+		// the branch: this is the mode that never opened a diff view, not the mode that did.
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const destKey = path.resolve("/workspace/project", "src/new.ts")
 		// The harness arms preventFocusDisruption on for every row. The binding holds the function
@@ -1805,6 +1850,10 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			writeDelayMs: 1000,
 			experiments: { preventFocusDisruption: false },
 		})
+		// The destination answers "not there" to both probes that ask - the move's own identity read
+		// and the create guard's freshness test - so this is a create and not a write over unread
+		// content.
+		armDestinationAbsent(destKey)
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -1813,23 +1862,26 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			toolCallId: "flag-off-move-between-different-files",
 		})
 
+		// The commit rename is the publish: a staged file first, then that file named at the
+		// destination. The mkdir below is the publisher making the destination's own parent directory
+		// before staging, which is the only reason that call appears at all now.
 		expect(mockedFsPromises.default.mkdir).toHaveBeenCalledWith(path.dirname(destKey), { recursive: true })
-		expect(mockedFsPromises.default.writeFile).toHaveBeenCalledWith(destKey, "modified file content\n", "utf8")
+		expect(mockedFsPromises.default.rename).toHaveBeenCalledWith(expect.any(String), destKey)
+		expect(mockedFsPromises.default.writeFile).not.toHaveBeenCalled()
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
 		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockHandleError).not.toHaveBeenCalled()
 		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Saved file"))
 		expect(mockTask.didEditFile).toBe(true)
 	})
 
-	it("move: treats a destination that is not there as not-the-source on the raw write path", async () => {
+	it("move: treats a destination that is not there as a create on the flag-off move", async () => {
 		// Absence is answered the same way on both paths: a destination that is not there is not the
-		// source, so the identity read returns "absent" and the move proceeds. The row that arms an
-		// EACCES destination pins the other answer the filesystem can give.
+		// source, so the identity read returns "absent" and the move proceeds - and the guard now gets
+		// the same answer the move did, which is the only answer that lets a create publish. The row
+		// that arms an EACCES destination pins the other answer the filesystem can give.
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const destKey = path.resolve("/workspace/project", "src/new.ts")
-		const enoent = Object.assign(new Error("ENOENT: no such file or directory, stat '" + destKey + "'"), {
-			code: "ENOENT",
-		})
 		// The harness arms preventFocusDisruption on for every row. The binding holds the function
 		// object the provider stub captured, so a row has to change what that function resolves
 		// to rather than re-point the binding.
@@ -1838,10 +1890,7 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			writeDelayMs: 1000,
 			experiments: { preventFocusDisruption: false },
 		})
-
-		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
-			String(target) === destKey ? Promise.reject(enoent) : Promise.resolve(_identityOf(String(target))),
-		)
+		armDestinationAbsent(destKey)
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -1852,7 +1901,8 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 
 		expect(mockTask.recordToolError).not.toHaveBeenCalled()
 		expect(mockHandleError).not.toHaveBeenCalled()
-		expect(mockedFsPromises.default.writeFile).toHaveBeenCalledWith(destKey, "modified file content\n", "utf8")
+		expect(mockedFsPromises.default.rename).toHaveBeenCalledWith(expect.any(String), destKey)
+		expect(mockedFsPromises.default.writeFile).not.toHaveBeenCalled()
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
 	})
 
@@ -2759,22 +2809,22 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
 		expect(mockHandleError).not.toHaveBeenCalled()
 	})
-	// The two rows below pin the flag-off move branch as it ships: a raw fs.mkdir plus
-	// fs.writeFile, with no guard, no completeness carry and no compare-and-swap. They
-	// document current behaviour - main's ApplyPatchTool (blob 2713e08ffe8d) writes the
-	// flag-off move with `await fs.writeFile(moveAbsolutePath, newContent, "utf8")` at
-	// :422 - and they are not a claim that this is the contract the branch should keep.
-	// Routing this branch through the guarded publish is a deliberate improvement and
-	// should turn these rows red; reading them as endorsement of the raw write would
-	// make that improvement look like a regression.
-	it("flag-off move: publishes through fs.mkdir then fs.writeFile, with no guard and no completeness carry", async () => {
+	// The two rows below pin the flag-off move branch as it ships now: the publish is the guard's.
+	// They used to pin a raw fs.mkdir plus fs.writeFile with no guard, no completeness carry and no
+	// compare-and-swap - main's ApplyPatchTool (blob 2713e08ffe8d) writes the flag-off move with a
+	// raw fs.writeFile(moveAbsolutePath, newContent, "utf8") at :422 - and the comment that sat here
+	// said that routing this branch through the guarded publish should turn them red. It did: both
+	// rows were rewritten rather than deleted, because they still ask the same two questions - is the
+	// destination consulted, and what publishes onto it - and now get the guarded answers.
+	it("flag-off move: publishes through the guard with create kind and no completeness carry", async () => {
 		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
-		// The cast above declares access/stat/unlink only because nothing else on the
-		// mocked module was reached before this branch was exercised; writeFile is read
-		// through its own narrow view of the doubles.
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		armDestinationAbsent(destKey)
+		// The cast below declares only the members these rows ask about: rename is the publish, and
+		// writeFile is the shape this layer used to write in.
 		const writeDoubles = vi.mocked(
 			fsPromises as unknown as {
-				default: { writeFile: ReturnType<typeof vi.fn>; mkdir: ReturnType<typeof vi.fn> }
+				default: { writeFile: ReturnType<typeof vi.fn>; rename: ReturnType<typeof vi.fn> }
 			},
 		)
 
@@ -2785,25 +2835,22 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			toolCallId: "flag-off-move-plain-write",
 		})
 
-		expect(writeDoubles.default.mkdir).toHaveBeenCalledWith(
-			path.dirname(path.resolve("/workspace/project", "src/new.ts")),
-			{ recursive: true },
-		)
-		expect(writeDoubles.default.writeFile).toHaveBeenCalledWith(
-			path.resolve("/workspace/project", "src/new.ts"),
-			"modified file content\n",
-			"utf8",
-		)
-		// No guard runs here: the guarded publish lives behind saveDirectly, and this
-		// shape reaches neither the guarded save nor the diff-view save.
+		// The destination got its content through the publisher's commit rename rather than through a
+		// write this layer aimed at it. Create kind is what the refusal row below evidences: the same
+		// call onto a destination that IS there comes back as the create guard's own remediation.
+		expect(writeDoubles.default.rename).toHaveBeenCalledWith(expect.any(String), destKey)
+		expect(writeDoubles.default.writeFile).not.toHaveBeenCalled()
+		// Neither guarded save is reached: this mode never opened a diff view, so the publish goes to
+		// the guard directly rather than through the diff view's own save.
 		expect(mockSaveDirectly).not.toHaveBeenCalled()
 		expect(mockSaveChanges).not.toHaveBeenCalled()
 		expect(mockHandleError).not.toHaveBeenCalled()
 		expect(mockPushToolResult).toHaveBeenCalled()
 	})
 
-	it("flag-off move: an existing destination is never consulted before the write", async () => {
+	it("flag-off move: the destination is consulted before anything is staged", async () => {
 		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -2812,13 +2859,17 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			toolCallId: "flag-off-move-destination-present",
 		})
 
-		// The access double resolves, so the destination reads as present on disk, yet
-		// nothing asks: the branch does not read it, stat it, or guard against publishing
-		// over content the model never saw.
-		expect(mockedFsPromises.default.access).not.toHaveBeenCalled()
+		// The access double resolves, so the destination reads as a present file, and the guard is now
+		// the thing that asks. Asking is what changed: the raw branch wrote without ever looking, and
+		// the guard refuses what it cannot authorize (the next row pins the verdict), so nothing was
+		// made and nothing was staged.
+		expect(mockedFsPromises.default.access).toHaveBeenCalledWith(destKey)
+		expect(mockedFsPromises.default.mkdir).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.rename).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.writeFile).not.toHaveBeenCalled()
 		expect(mockSaveDirectly).not.toHaveBeenCalled()
-		expect(mockHandleError).not.toHaveBeenCalled()
-		expect(mockPushToolResult).toHaveBeenCalled()
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledTimes(1)
 	})
 
 	it("flag-off move: refuses a destination outside every workspace root before mkdir or writeFile", async () => {
@@ -2850,6 +2901,129 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
 		expect(mockTask.recordToolError).toHaveBeenCalledWith("apply_patch")
 		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+	it("flag-off move: the guard refuses an existing destination the model never read", async () => {
+		// The finding's own test. The destination is present - the access double answers "present" for
+		// it, as it does for every path in this spec - and no observation names it, so the content the
+		// move would publish is a full-file replacement of bytes the model never saw. The refusal below
+		// is the create guard's own remediation rather than a message this layer chose to print, which
+		// is why the row asks for the error by the name the guard gives it.
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const reg = mockTask.observationRegistry
+		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
+		expect(reg.has(destKey)).toBe(false)
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "flag-off-move-unobserved-destination",
+		})
+
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({ name: "GuardRejectedError" }),
+		)
+		// The row asked for the guard's verdict by name above, so the error class that carries that verdict
+		// is the type this row reads its fields off.
+		const reported = (mockHandleError.mock.calls[0]?.[1] ?? new Error("")) as GuardRejectedError
+		expect(reported.message).toContain("File already exists at src/new.ts")
+		expect(reported.message).toContain("read the file first, then retry")
+		expect(reported.path).toBe("src/new.ts")
+		// Nothing was made, staged, published or removed, and the destination has no observation at
+		// the end that it did not have at the start: the refusal is the whole outcome.
+		expect(mockedFsPromises.default.mkdir).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.rename).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.writeFile).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(reg.has(destKey)).toBe(false)
+	})
+	it("flag-off move: the guard refuses a destination that resolves to outside the workspace", async () => {
+		// The lexical check this layer runs knows only the spelling the patch named. Here the
+		// destination is spelled inside the workspace and resolves to a file outside every workspace
+		// folder, which is what a link sitting at the destination does. The raw write followed the link;
+		// the guard resolves the same way the publish will and refuses before anything is staged.
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const outsideKey = path.resolve("/outside-the-workspace", "referent.ts")
+		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
+		// Only this spelling resolves elsewhere: the workspace root and every other path keep answering
+		// what they answered before, so the refusal is about the destination and not about the lookup.
+		mockedFsPromises.default.realpath.mockImplementation((p: unknown) =>
+			String(p) === destKey ? Promise.resolve(outsideKey) : Promise.resolve(String(p)),
+		)
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "flag-off-move-destination-resolves-outside",
+		})
+
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({ name: "GuardRejectedError" }),
+		)
+		const reported = (mockHandleError.mock.calls[0]?.[1] ?? new Error("")) as GuardRejectedError
+		expect(reported.message).toContain("resolves through a link to outside the workspace")
+		expect(reported.path).toBe("src/new.ts")
+		expect(mockedFsPromises.default.mkdir).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.rename).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.writeFile).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+	})
+	it("flag-off move: a destination in another workspace folder is refused because core hands the guard no roots", async () => {
+		// The known cost of calling the guard from core rather than from the diff view: guardedWrite
+		// builds its roots from task.cwd plus the additional roots its host caller supplies, and
+		// DiffViewProvider is what passes the other workspace folders. A core tool has no such list to
+		// hand it, so a destination in a second folder - one this layer's own outside-workspace check
+		// accepts, because that check classifies against every folder - is refused instead of published.
+		// The refusal is fail-safe: nothing lands outside the root the task owns. Closing the gap needs
+		// roots to reach the tool, which is plumbing tracked separately.
+		const siblingKey = path.resolve("/workspace/project", "../other-root/new.ts")
+		const siblingPatch = `*** Begin Patch
+*** Update File: src/old.ts
+*** Move to: ../other-root/new.ts
+@@
+-original file content
++modified file content
+*** End Patch`
+		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
+		// The identity double answers the source's inode for every name it has no opinion about, and
+		// this is one of them; left alone, the same-file check would refuse the move for the wrong
+		// reason. The row states the geometry it means: two names, two files.
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
+			String(target) === siblingKey
+				? Promise.resolve(_identityOf(path.resolve("/workspace/project", "src/new.ts")))
+				: Promise.resolve(_identityOf(String(target))),
+		)
+
+		await tool.execute({ patch: siblingPatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "flag-off-move-destination-in-another-root",
+		})
+
+		// A tool-layer refusal would have said "Cannot move file to path outside workspace" and counted
+		// a mistake; this is the guard's verdict, which is why the mistake counter stays where it was.
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({ name: "GuardRejectedError" }),
+		)
+		const reported = (mockHandleError.mock.calls[0]?.[1] ?? new Error("")) as GuardRejectedError
+		expect(reported.message).toContain("Path resolves outside the workspace")
+		expect(reported.path).toBe("../other-root/new.ts")
+		expect(mockTask.recordToolError).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.mkdir).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.rename).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.writeFile).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockPushToolResult).not.toHaveBeenCalled()
 	})
 
 	// The hunk read is the content the guarded publish republishes. An ASCII hunk can match a
