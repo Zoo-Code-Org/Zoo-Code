@@ -283,6 +283,35 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 *** Delete File: src/thing.ts
 *** End Patch`
 
+	// A move that publishes onto a path this same patch also updates, in the two orders the patch
+	// can spell it. The row pair below takes both: the move first is the state where the update's
+	// queued bytes no longer describe the destination, and the update first is the control that
+	// keeps the ordinary shape valid.
+	const moveThenUpdateDestinationPatch = `*** Begin Patch
+*** Update File: src/old.ts
+*** Move to: src/new.ts
+@@
+-original file content
++modified moved content
+*** Update File: src/new.ts
+@@
+-original file content
++modified second content
+*** End Patch`
+	// The same two changes the other way round: the in-place update of the destination is read and
+	// saved before anything publishes at that path, so its queued content still describes the file
+	// its save runs on.
+	const updateDestinationThenMovePatch = `*** Begin Patch
+*** Update File: src/new.ts
+@@
+-original file content
++modified second content
+*** Update File: src/old.ts
+*** Move to: src/new.ts
+@@
+-original file content
++modified moved content
+*** End Patch`
 	// A delete on its own: one read, one unlink, no content the tool built and no compare-and-swap.
 	const deleteOnlyPatch = `*** Begin Patch
 *** Delete File: src/thing.ts
@@ -1963,6 +1992,112 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(reg.get(sourceKey)?.version).toBe("7:4242:1234:1700000000222000000:1700000000333000000")
 	})
 
+	it("refuses an in-place update whose path a move earlier in the same patch already published", async () => {
+		// Row 4758418975 (Major - Data Integrity & Integration - Heavy lift): the patch moves
+		// src/old.ts onto an existing src/new.ts and then updates src/new.ts. Every hunk read runs
+		// before any publish, so the update read records the version the destination held before the
+		// move, while the bytes the update built come from that older reading. The move's guarded
+		// publish then refreshes the standing entry to the token it wrote (guardedWrite.ts:710), and
+		// the entry and the disk move together: the edit guard compares the entry against the disk,
+		// finds them equal, and publishes content built from the pre-move file over the file the move
+		// just published. Only queuedPublishVersions still names the version the queued bytes came
+		// from, so that is the compare this row pins.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const reg = mockTask.observationRegistry
+		// Both names seeded current at the identity their stats answer with, so every read here
+		// carries completeness honestly and the only stale thing in the state is the destination's
+		// version once the move has published.
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		reg.observe(destKey, "7:4343:1234:1700000000123456789:1700000000789999999", true)
+		// The move's create publish, answered as the guard answers a committed publish: the
+		// destination is re-recorded at the token the rename produced. Without that refresh this is
+		// not the state the finding describes, because the refreshed entry is exactly what makes the
+		// edit guard's own compare match. The calls are recorded so the row says which saves ran.
+		const movedToken = "7:4343:1235:1700000000222000000:1700000000333000000"
+		const published: { relPath: string; writeKind: unknown; content: unknown }[] = []
+		mockSaveDirectly.mockImplementation(async (...args: unknown[]) => {
+			const [relPath, content, , , , writeKind] = args
+			if (relPath === "src/new.ts" && writeKind === "create") {
+				reg.observe(destKey, movedToken, true)
+			}
+			published.push({ relPath: String(relPath), writeKind, content })
+			return { newProblemsMessage: "", userEdits: undefined, finalContent: String(content) }
+		})
+
+		await tool.execute({ patch: moveThenUpdateDestinationPatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-published-the-destination-the-update-read-is-built-from-older",
+		})
+
+		// One save ran: the move's. The update that would have written stale bytes over the moved
+		// content never reached the guard, and it never asked the user to approve them either.
+		expect(published.map((call) => [call.relPath, call.writeKind])).toEqual([["src/new.ts", "create"]])
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		// The refusal is the tool's own and names the path whose queued content went stale.
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "ApplyPatchError",
+				message: expect.stringContaining("another change in this patch published src/new.ts"),
+			}),
+		)
+		// What the patch leaves is the moved file, half-applied rather than silently overwritten:
+		// the move completed and its own success was reported, and the entry still names the version
+		// the move published instead of being re-based back onto the version the update read.
+		expect(reg.get(destKey)?.version).toBe(movedToken)
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).not.toContain("modified second content")
+	})
+
+	it("publishes both changes when the update of the destination is read and saved before the move", async () => {
+		// The scope of the refusal above, taken from the other side: what refuses is that an earlier
+		// change published this path after this hunk read it, not that a move in the same patch
+		// happens to name the path. Spell the two changes in the other order and nothing is stale -
+		// the in-place update reads and publishes the version it read, and the move that lands on the
+		// path afterwards publishes its own bytes, which is the order the patch asked for.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const reg = mockTask.observationRegistry
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		reg.observe(destKey, "7:4343:1234:1700000000123456789:1700000000789999999", true)
+		const movedToken = "7:4343:1235:1700000000222000000:1700000000333000000"
+		const published: { relPath: string; writeKind: unknown; content: unknown }[] = []
+		mockSaveDirectly.mockImplementation(async (...args: unknown[]) => {
+			const [relPath, content, , , , writeKind] = args
+			if (relPath === "src/new.ts" && writeKind === "create") {
+				reg.observe(destKey, movedToken, true)
+			}
+			published.push({ relPath: String(relPath), writeKind, content })
+			return { newProblemsMessage: "", userEdits: undefined, finalContent: String(content) }
+		})
+
+		await tool.execute({ patch: updateDestinationThenMovePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "update-of-the-destination-read-and-saved-before-the-move",
+		})
+
+		// Both saves ran, in the order the patch spells them, and each published the content its own
+		// read built.
+		expect(published.map((call) => [call.relPath, call.writeKind])).toEqual([
+			["src/new.ts", "edit"],
+			["src/new.ts", "create"],
+		])
+		expect(published.map((call) => String(call.content))).toEqual([
+			"modified second content\n",
+			"modified moved content\n",
+		])
+		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(mockPushToolResult).toHaveBeenLastCalledWith("Saved file")
+		expect(reg.get(destKey)?.version).toBe(movedToken)
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+	})
 	it("move: drops the verified token when a later read of the same file fails verification", async () => {
 		// Finding 4746890721 (ApplyPatchTool.ts:701): the token map the move consults is
 		// filled by any earlier verified read during this execute, and a read whose stat pair

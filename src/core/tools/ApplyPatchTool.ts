@@ -302,6 +302,29 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						toolObservations,
 					)
 				} else if (change.type === "update") {
+					// Row 4758418975: a change earlier in this patch can publish this very path - a move
+					// of another file onto it is the shape that does it - and the guarded save refreshes
+					// the standing entry to the token it wrote (guardedWrite.ts:710). Entry and disk move
+					// together, so the guard's own compare sees two values that both name the published
+					// file and cannot notice that the bytes this hunk built came from the version the
+					// publish replaced: it matches, and the save writes older content over what the earlier
+					// change just committed. This map is the only place left that still names the version
+					// the queued content was built from, so the mismatch is asked here - before the
+					// approval is offered and before anything is saved. A change that moves this path
+					// publishes at a different path, so it is not this hazard, and a queued version nobody
+					// verified has no token to compare: the guard's own fail-closed rule still covers it.
+					const queuedContentVersion = queuedPublishVersions.get(absolutePath)
+					const standingObservation = task.observationRegistry.get(absolutePath)
+					if (
+						change.movePath === undefined &&
+						typeof queuedContentVersion === "string" &&
+						standingObservation !== undefined &&
+						standingObservation.version !== queuedContentVersion
+					) {
+						throw new ApplyPatchError(
+							`Cannot apply patch to ${relPath}: another change in this patch published ${relPath} after the hunk read the content this change saves, so the queued content describes a version this path no longer holds. apply_patch refuses rather than overwriting what the earlier change published; re-read the file and re-apply the patch.`,
+						)
+					}
 					// Update file
 					await this.handleUpdateFile(
 						change,
