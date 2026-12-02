@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest"
 import type * as vscode from "vscode"
 
-import { providerIdentifiers, type ProviderSettings, type RooCodeSettings } from "@roo-code/types"
+import {
+	providerIdentifiers,
+	type ProviderSettings,
+	type ProviderSettingsWithId,
+	type RooCodeSettings,
+} from "@roo-code/types"
 
 import { API } from "../api"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
@@ -148,6 +153,114 @@ describe("API - configuration", () => {
 		expect(getValues).toHaveBeenCalledOnce()
 	})
 
+	it("projects the pinned profile provider fields onto the settings it hands out", () => {
+		const pinnedProfile: ProviderSettingsWithId = {
+			id: "pinned-profile-id",
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterModelId: "pinned-model",
+			openRouterApiKey: "pinned-secret",
+		}
+		const getValues = vi.fn().mockReturnValue({
+			currentApiConfigName: "pinned-profile",
+			apiConfiguration: pinnedProfile,
+			// The pair the last committing view activated. The shared store carries it, and a pin must
+			// not leave it in front of the profile this view pinned.
+			apiProvider: providerIdentifiers.anthropic,
+			openRouterModelId: "other-view-model",
+			openAiBaseUrl: "https://other-view.test/v1",
+			alwaysAllowReadOnly: true,
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			getValues,
+			contextProxy: { setValues: vi.fn().mockResolvedValue(undefined) },
+			providerSettingsManager: { saveConfig: vi.fn(), setModeConfig: vi.fn() },
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration: RooCodeSettings & { apiConfiguration?: ProviderSettings } = api.getConfiguration()
+
+		// The bag is typed as RooCodeSettings, whose provider fields are the only ones a reader can
+		// reach, so they have to describe the profile in force for this view: the pin layers over
+		// the shared settings, not the other way round.
+		expect(configuration.apiProvider).toBe(providerIdentifiers.openrouter)
+		expect(configuration.openRouterModelId).toBe("pinned-model")
+		// A shared field the pin does not carry stays: layering is not replacement.
+		expect(configuration.openAiBaseUrl).toBe("https://other-view.test/v1")
+		expect(configuration.alwaysAllowReadOnly).toBe(true)
+		expect(configuration.currentApiConfigName).toBe("pinned-profile")
+		// The pinned profile's own secret stays out of the projection.
+		expect(configuration["openRouterApiKey"]).toBeUndefined()
+	})
+
+	it("keeps the shared provider fields when this view pins no profile", () => {
+		const getValues = vi.fn().mockReturnValue({
+			currentApiConfigName: "shared-profile",
+			apiProvider: providerIdentifiers.anthropic,
+			openRouterModelId: "shared-model",
+			alwaysAllowReadOnly: true,
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			getValues,
+			contextProxy: { setValues: vi.fn().mockResolvedValue(undefined) },
+			providerSettingsManager: { saveConfig: vi.fn(), setModeConfig: vi.fn() },
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration = api.getConfiguration()
+
+		// With no pin there is nothing to layer, so the shared pair stands as the fallback instead of
+		// being blanked out.
+		expect(configuration.apiProvider).toBe(providerIdentifiers.anthropic)
+		expect(configuration.openRouterModelId).toBe("shared-model")
+		expect(configuration.currentApiConfigName).toBe("shared-profile")
+		expect(configuration).not.toHaveProperty("apiConfiguration")
+	})
+
+	it("keeps the pinned profile id out of the settings fields", () => {
+		const pinnedProfile: ProviderSettingsWithId = {
+			id: "pinned-profile-id",
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterModelId: "pinned-model",
+		}
+		const getValues = vi.fn().mockReturnValue({
+			currentApiConfigName: "pinned-profile",
+			apiConfiguration: pinnedProfile,
+			apiProvider: providerIdentifiers.anthropic,
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			getValues,
+			contextProxy: { setValues: vi.fn().mockResolvedValue(undefined) },
+			providerSettingsManager: { saveConfig: vi.fn(), setModeConfig: vi.fn() },
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const configuration: RooCodeSettings & { apiConfiguration?: ProviderSettingsWithId } = api.getConfiguration()
+
+		// A stored profile carries its own id, which is not a setting, and setConfiguration writes the
+		// fields it is handed back into shared storage: a profile id at the top level would be
+		// persisted as if it were a setting. It stays inside the profile object.
+		expect(configuration).not.toHaveProperty("id")
+		expect(configuration.apiConfiguration).toEqual({
+			id: "pinned-profile-id",
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterModelId: "pinned-model",
+		})
+	})
 	it("does not persist mode mappings when none are supplied", async () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		const saveConfig = vi.fn().mockResolvedValue("default-id")

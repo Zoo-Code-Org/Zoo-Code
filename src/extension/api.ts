@@ -20,6 +20,7 @@ import {
 	RooCodeEventName,
 	TaskCommandName,
 	isSecretStateKey,
+	PROVIDER_SETTINGS_KEYS,
 	IpcOrigin,
 	IpcMessageType,
 	TASK_START_FAILURE_ERROR_CODE,
@@ -667,16 +668,26 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		const visibleApiConfiguration = Object.fromEntries(
 			Object.entries(apiConfiguration).filter(([key]) => !isSecretStateKey(key)),
 		)
-		// Nothing was stripped when the key counts agree, so hand back the merged object untouched;
-		// otherwise put the filtered profile back in place of the original one.
-		if (Object.keys(visibleApiConfiguration).length === Object.keys(apiConfiguration).length) {
-			return values
-		}
-		return Object.fromEntries(
-			Object.entries(values).map(([key, value]) =>
-				key === "apiConfiguration" ? [key, visibleApiConfiguration] : [key, value],
+		// apiConfiguration is this view's own buffer, so the profile in the bag is the one the view
+		// pinned, and it is the provider the extension is actually using. Its non-secret fields are
+		// layered over the shared settings - the rule getStateToPostToWebview follows - and the
+		// shared fields stand as the fallback when the view holds no pin. Only declared provider
+		// settings keys are layered: a stored profile also carries its own id, which is not a
+		// setting and must not reach the top level.
+		const pinnedFields = Object.fromEntries(
+			Object.entries(visibleApiConfiguration).filter(([key]) =>
+				PROVIDER_SETTINGS_KEYS.includes(key as keyof ProviderSettings),
 			),
 		)
+		const configuration = { ...values, ...pinnedFields }
+		// Nothing was stripped when the key counts agree, so the merged profile object is handed back
+		// as it is; otherwise the filtered one replaces it, and the profile value is not rebuilt
+		// when there was nothing to strip, so readers that compare identity are undisturbed.
+		if (Object.keys(visibleApiConfiguration).length === Object.keys(apiConfiguration).length) {
+			return configuration
+		}
+		configuration.apiConfiguration = visibleApiConfiguration
+		return configuration
 	}
 
 	/**
