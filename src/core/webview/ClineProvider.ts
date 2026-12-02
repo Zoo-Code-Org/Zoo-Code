@@ -4172,7 +4172,41 @@ export class ClineProvider
 				// behind in both.
 				// The activation writes this view own pin through this view view-local save, exactly as a
 				// selection would: hand that write the deletion token so the claim lands on the deletion.
+				// The replay leg in the catch below unwinds the live views the sibling re-pin recorded,
+				// and that re-pin filters this view out on purpose. The activation two lines down moves
+				// this view own buffer and the task it runs, so this view is recorded into the same list.
+				const ownPinRestorable =
+					previousViewStates[this.viewStateId]?.currentApiConfigName === profileToDelete.name
+				const ownPin = this.pinnedProfileName
+				const ownSettings = this.viewLocalState.apiConfiguration
+				const ownTask = this.getCurrentTask()
+				const ownTaskSettings = ownTask?.apiConfiguration // read before the activation rebuilds that handler
+				const ownTaskPin =
+					ownTask?.taskApiConfigName === profileToDelete.name ? ownTask.taskApiConfigName : undefined
+				const ownLiveChange: SiblingProfileRePinLiveChange = {
+					instance: this,
+					previousPin: ownPin,
+					previousSettings: ownSettings,
+					appliedPin: profileToActivate,
+					task: undefined,
+				}
+				if (ownPinRestorable) {
+					rePinLiveChanges.push(ownLiveChange)
+				}
 				await this.activateProviderProfile({ name: profileToActivate }, { pinWriteOwner })
+
+				// The record is taken before the queue runs, unlike a sibling record taken inside it:
+				// activation is a shared path, and the replay leg owns the precision - it applies only
+				// while this view still sits on the applied name and this deletion still holds the claim.
+				const ownTaskAfter = this.getCurrentTask()
+				if (ownTaskPin && ownTaskAfter && ownTaskAfter.taskId === ownTask?.taskId) {
+					ownLiveChange.task = {
+						taskId: ownTaskAfter.taskId,
+						previousName: ownTaskPin,
+						appliedName: profileToActivate,
+						previousSettings: ownTaskSettings,
+					}
+				}
 
 				// The return below would otherwise skip the sibling re-pin further down:
 				// the activation's pinned-name refresh only selects siblings pinned to
@@ -4591,7 +4625,10 @@ export class ClineProvider
 			// buffer alone would break the agreement the rollback exists to restore. Asking the
 			// live-pin question first skipped exactly the views whose two layers disagree, and the
 			// report stayed silent about them.
-			if (!rolledBackViewIds.has(instance.viewStateId)) {
+			// The view that ran the deletion is not a reportable divergence here: if its own pin came
+			// back the replay below returns it, and if it did not, either a newer writer owns that
+			// entry or both of its layers still name the replacement, which agrees with itself.
+			if (instance !== this && !rolledBackViewIds.has(instance.viewStateId)) {
 				unreconciled.push(instance.viewStateId)
 				continue
 			}

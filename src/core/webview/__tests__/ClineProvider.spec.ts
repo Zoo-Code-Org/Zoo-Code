@@ -12219,6 +12219,365 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("returns the deleting view, its task and its stored profile name when the read-back fails", async () => {
+			// Review comment 4503736848: the activation of the deleting view moves its own buffer, its task
+			// handler and the profile name stored with that conversation onto the replacement, and the live
+			// replay in the compensation rewound only the views the sibling re-pin recorded - which never
+			// includes this view. The read-back of the replacement settings is what makes the gap observable:
+			// it fails, so the re-pin refuses to re-point the sibling without settings and rejects, and the
+			// rollback restored storage while this view and its conversation stayed on the replacement.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			const rollbackLogLines: string[] = []
+			let deletion: Promise<void> | undefined
+			let deletionObserved: Promise<void> | undefined
+			let instancesSpy: ReturnType<typeof vi.spyOn> | undefined
+			try {
+				vi.useFakeTimers()
+				// Defensive: the doubles in this suite can leave console writes pending at worker teardown.
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const newView = (view: "sidebar" | "editor") =>
+					new ClineProvider(
+						mockContext,
+						mockOutputChannel,
+						view,
+						new ContextProxy(mockContext),
+						new WebviewFocusTracker(),
+					)
+				const provider = newView("sidebar")
+				built.push(provider)
+				const sibling = newView("editor")
+				built.push(sibling)
+				const oldProfile = { name: "old-profile", id: "old-id", apiProvider: providerIdentifiers.openrouter }
+				const keeper = { name: "keeper-profile", id: "keeper-id", apiProvider: providerIdentifiers.anthropic }
+				const deletedSettings = { apiProvider: providerIdentifiers.openrouter, apiKey: "old-profile-key" }
+				// Seeded through the real write paths, so a double below can only ever touch the writes this
+				// deletion and its compensation make. Both views pin the profile that is about to go.
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeper])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				await provider.contextProxy.setProviderSettings(deletedSettings)
+				await provider.setViewStateId("deleting-sidebar-view")
+				await provider.saveViewState("currentApiConfigName", "old-profile")
+				await provider.saveViewState("apiConfiguration", deletedSettings)
+				await sibling.setViewStateId("rival-sibling-view")
+				await sibling.saveViewState("currentApiConfigName", "old-profile")
+				await sibling.saveViewState("apiConfiguration", deletedSettings)
+				type PinMap = Record<string, { currentApiConfigName?: string } | undefined>
+				const viewStates = () => mockContext.globalState.get("viewStates") as PinMap
+				const durablePin = (viewStateId: string) => viewStates()[viewStateId]?.currentApiConfigName
+				instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+				instancesSpy.mockReturnValue([provider, sibling])
+				for (const instance of [provider, sibling]) {
+					const postSpy = vi.spyOn(instance, "postStateToWebview").mockResolvedValue(undefined)
+					cleanups.push(() => postSpy.mockRestore())
+				}
+				const logSpy = vi.spyOn(provider, "log").mockImplementation((logLine: string) => {
+					rollbackLogLines.push(String(logLine))
+				})
+				cleanups.push(() => logSpy.mockRestore())
+				const saveConfigSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig")
+				cleanups.push(() => saveConfigSpy.mockRestore())
+				saveConfigSpy.mockResolvedValue("restored")
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([keeper])
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(false)
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				})
+				vi.spyOn(provider.providerSettingsManager, "getSelectionAndModeConfigs").mockResolvedValue({
+					currentApiConfigName: "keeper-profile",
+					modeApiConfigs: {},
+				})
+				// The read-back seam: the deleted record reads fine and every read of the replacement fails.
+				const getProfileSpy = vi.spyOn(provider.providerSettingsManager, "getProfile")
+				getProfileSpy.mockImplementation(async (params) =>
+					"name" in params && params.name === "old-profile"
+						? { name: "old-profile", ...deletedSettings }
+						: Promise.reject(new Error("replacement read-back down")),
+				)
+				cleanups.push(() => getProfileSpy.mockRestore())
+				// The task this view runs, built from the deleted profile and kept in step with the calls the way
+				// a real task is: the repair re-checks the task own sticky name before replaying it. Double
+				// assertion: the cast is the one the task fixtures in this suite already use.
+				const deletingTask = {
+					apiConfiguration: deletedSettings as ProviderSettings, // the field holds the full settings union
+					taskApiConfigName: "old-profile",
+					taskId: "deleting-task",
+					setTaskApiConfigName: vi.fn((name: string) => {
+						deletingTask.taskApiConfigName = name
+					}),
+					updateApiConfiguration: vi.fn((settings: ProviderSettings) => {
+						deletingTask.apiConfiguration = settings
+					}),
+				}
+				const taskSpy = vi
+					.spyOn(provider, "getCurrentTask")
+					.mockReturnValue(deletingTask as unknown as ReturnType<typeof provider.getCurrentTask>)
+				cleanups.push(() => taskSpy.mockRestore())
+				const storedTask = {
+					id: "deleting-task",
+					task: "deleting conversation",
+					ts: 1,
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					apiConfigName: "old-profile",
+				}
+				await provider.taskHistoryStore.initialized // seeding before that reconcile drops it again
+				provider.taskHistoryStore["cache"].set(storedTask.id, storedTask)
+				provider["taskHistoryStoreInitialized"] = true
+				// Read the stored name back through the store own accessor: the claims below are about storage.
+				const storedPin = (): string | undefined => provider.taskHistoryStore.get(storedTask.id)?.apiConfigName
+				// The store seam: the real write is captured before the spy replaces it and called through.
+				const upsertThrough = provider.taskHistoryStore.upsert.bind(provider.taskHistoryStore)
+				const taskWriteSpy = vi.spyOn(provider.taskHistoryStore, "upsert")
+				taskWriteSpy.mockImplementation((item) => upsertThrough(item))
+				cleanups.push(() => taskWriteSpy.mockRestore())
+				deletion = provider.deleteProviderProfile(oldProfile)
+				deletionObserved = deletion.catch(() => {})
+				for (let pumped = 0; pumped < 200; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				await deletionObserved
+				await vi.advanceTimersByTimeAsync(0)
+				await ClineProvider["persistedViewStateWriteQueue"]
+				// P1: the premise the review comment describes really happened: the replacement read-back failed,
+				// and the re-pin refused to re-point the sibling without the replacement settings.
+				expect(rollbackLogLines.some((logLine) => logLine.includes("Unable to resolve API profile"))).toBe(true)
+				await expect(deletion).rejects.toThrow("to re-point 1 live view(s) after deleting")
+				// P2: the deletion did reach its compensation: the record restore ran with the deleted profile own
+				// settings, so what follows is a rollback and not a path that never touched this view.
+				expect(saveConfigSpy).toHaveBeenCalledWith("old-profile", deletedSettings)
+				// A1: the deleting view own buffer agrees with its own storage again instead of staying on the
+				// replacement, with its own overlay back rather than the replacement settings.
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				expect(provider["viewLocalState"].apiConfiguration).toEqual(deletedSettings)
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual(deletedSettings)
+				// A2: storage came back for both views, which is the half that already worked and the half that
+				// made the divergence visible: this view stored pin names the profile this deletion removed again.
+				expect(durablePin("deleting-sidebar-view")).toBe("old-profile")
+				expect(durablePin("rival-sibling-view")).toBe("old-profile")
+				// A3: the conversation that ran under the deleted profile comes back with the view - its sticky name
+				// and its API handler are the deleted profile own again.
+				expect(deletingTask.taskApiConfigName).toBe("old-profile")
+				expect(deletingTask.updateApiConfiguration).toHaveBeenLastCalledWith(deletedSettings)
+				// A4: and so is the name stored with it, read back through the store own accessor. The only two
+				// stored writes are the activation own and the rollback own, in that order.
+				expect(storedPin()).toBe("old-profile")
+				expect(taskWriteSpy.mock.calls.map((call) => call[0]?.apiConfigName)).toEqual([
+					"keeper-profile",
+					"old-profile",
+				])
+				// A5: coming back is not an incomplete recovery, so nothing reports this view as stranded.
+				expect(rollbackLogLines.some((logLine) => logLine.includes("incomplete view-pin rollback"))).toBe(false)
+			} finally {
+				instancesSpy?.mockRestore()
+				for (const cleanup of cleanups.reverse()) {
+					cleanup()
+				}
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await deletionObserved
+				vi.useRealTimers()
+				await ClineProvider["persistedViewStateWriteQueue"]
+				for (const instance of built) {
+					await instance.dispose()
+				}
+			}
+		})
+
+		it("leaves the deleting view on the replacement when it selected it during the rollback", async () => {
+			// Review comment 4503736848 asks for the restoration without overwriting what came after it. This
+			// view selects the replacement itself while the deletion is inside its own compensation, and that
+			// write is owned by the view, not by the deletion token: the rollback leaves the buffer, the
+			// conversation and the stored profile name on the choice the user made, and still brings back the
+			// views it does own.
+			const built: ClineProvider[] = []
+			const cleanups: Array<() => void> = []
+			const rollbackLogLines: string[] = []
+			let deletion: Promise<void> | undefined
+			let deletionObserved: Promise<void> | undefined
+			let instancesSpy: ReturnType<typeof vi.spyOn> | undefined
+			let selectionStarted = 0
+			let selectionLanded = 0
+			let ownSelectionObserved: Promise<void> | undefined
+			try {
+				vi.useFakeTimers()
+				// Defensive: the doubles in this suite can leave console writes pending at worker teardown.
+				for (const level of ["log", "warn", "error"] as const) {
+					const consoleSpy = vi.spyOn(console, level).mockImplementation(() => {})
+					cleanups.push(() => consoleSpy.mockRestore())
+				}
+				const newView = (view: "sidebar" | "editor") =>
+					new ClineProvider(
+						mockContext,
+						mockOutputChannel,
+						view,
+						new ContextProxy(mockContext),
+						new WebviewFocusTracker(),
+					)
+				const provider = newView("sidebar")
+				built.push(provider)
+				const sibling = newView("editor")
+				built.push(sibling)
+				const oldProfile = { name: "old-profile", id: "old-id", apiProvider: providerIdentifiers.openrouter }
+				const keeper = { name: "keeper-profile", id: "keeper-id", apiProvider: providerIdentifiers.anthropic }
+				const deletedSettings = { apiProvider: providerIdentifiers.openrouter, apiKey: "old-profile-key" }
+				const keeperSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "keeper-key" }
+				// Seeded through the real write paths, so a double below can only ever touch the writes this
+				// deletion and its compensation make. Both views pin the profile that is about to go.
+				await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeper])
+				await provider.contextProxy.setValue("currentApiConfigName", "keeper-profile")
+				await provider.contextProxy.setProviderSettings(deletedSettings)
+				await provider.setViewStateId("deleting-sidebar-view")
+				await provider.saveViewState("currentApiConfigName", "old-profile")
+				await provider.saveViewState("apiConfiguration", deletedSettings)
+				await sibling.setViewStateId("rival-sibling-view")
+				await sibling.saveViewState("currentApiConfigName", "old-profile")
+				await sibling.saveViewState("apiConfiguration", deletedSettings)
+				type PinMap = Record<string, { currentApiConfigName?: string } | undefined>
+				const viewStates = () => mockContext.globalState.get("viewStates") as PinMap
+				const durablePin = (viewStateId: string) => viewStates()[viewStateId]?.currentApiConfigName
+				instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+				instancesSpy.mockReturnValue([provider, sibling])
+				for (const instance of [provider, sibling]) {
+					const postSpy = vi.spyOn(instance, "postStateToWebview").mockResolvedValue(undefined)
+					cleanups.push(() => postSpy.mockRestore())
+				}
+				const logSpy = vi.spyOn(provider, "log").mockImplementation((logLine: string) => {
+					rollbackLogLines.push(String(logLine))
+				})
+				cleanups.push(() => logSpy.mockRestore())
+				const saveConfigSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig")
+				cleanups.push(() => saveConfigSpy.mockRestore())
+				// The deleting view commits a selection of the replacement itself, through its own mutation queue,
+				// while this deletion is parked restoring the manager record inside the shared section. That write
+				// is tokenless: it is this view choosing a profile, not the deletion writing one.
+				saveConfigSpy.mockImplementation(async () => {
+					selectionStarted++
+					const pending = provider["enqueueProviderProfileMutation"](async () => {
+						await provider["_saveViewLocalStateFromMutation"]({
+							currentApiConfigName: "keeper-profile",
+							apiConfiguration: keeperSettings,
+						})
+						selectionLanded++
+					})
+					ownSelectionObserved = pending.catch(() => {})
+					for (let pumped = 0; pumped < 300 && selectionLanded === 0; pumped++) {
+						await vi.advanceTimersByTimeAsync(0)
+					}
+					return "restored"
+				})
+				vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([keeper])
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(false)
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "keeper-profile",
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				})
+				vi.spyOn(provider.providerSettingsManager, "getSelectionAndModeConfigs").mockResolvedValue({
+					currentApiConfigName: "keeper-profile",
+					modeApiConfigs: {},
+				})
+				// The read-back seam: the deleted record reads fine and every read of the replacement fails.
+				const getProfileSpy = vi.spyOn(provider.providerSettingsManager, "getProfile")
+				getProfileSpy.mockImplementation(async (params) =>
+					"name" in params && params.name === "old-profile"
+						? { name: "old-profile", ...deletedSettings }
+						: Promise.reject(new Error("replacement read-back down")),
+				)
+				cleanups.push(() => getProfileSpy.mockRestore())
+				// The task this view runs, built from the deleted profile and kept in step with the calls the way
+				// a real task is: the repair re-checks the task own sticky name before replaying it. Double
+				// assertion: the cast is the one the task fixtures in this suite already use.
+				const deletingTask = {
+					apiConfiguration: deletedSettings as ProviderSettings, // the field holds the full settings union
+					taskApiConfigName: "old-profile",
+					taskId: "deleting-task",
+					setTaskApiConfigName: vi.fn((name: string) => {
+						deletingTask.taskApiConfigName = name
+					}),
+					updateApiConfiguration: vi.fn((settings: ProviderSettings) => {
+						deletingTask.apiConfiguration = settings
+					}),
+				}
+				const taskSpy = vi
+					.spyOn(provider, "getCurrentTask")
+					.mockReturnValue(deletingTask as unknown as ReturnType<typeof provider.getCurrentTask>)
+				cleanups.push(() => taskSpy.mockRestore())
+				const storedTask = {
+					id: "deleting-task",
+					task: "deleting conversation",
+					ts: 1,
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					apiConfigName: "old-profile",
+				}
+				await provider.taskHistoryStore.initialized // seeding before that reconcile drops it again
+				provider.taskHistoryStore["cache"].set(storedTask.id, storedTask)
+				provider["taskHistoryStoreInitialized"] = true
+				// Read the stored name back through the store own accessor: the claims below are about storage.
+				const storedPin = (): string | undefined => provider.taskHistoryStore.get(storedTask.id)?.apiConfigName
+				deletion = provider.deleteProviderProfile(oldProfile)
+				deletionObserved = deletion.catch(() => {})
+				for (let pumped = 0; pumped < 200; pumped++) {
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				await deletionObserved
+				await vi.advanceTimersByTimeAsync(0)
+				await ClineProvider["persistedViewStateWriteQueue"]
+				await ownSelectionObserved
+				// P1: the premise the review comment describes really happened: the replacement read-back failed,
+				// and the re-pin refused to re-point the sibling without the replacement settings.
+				expect(rollbackLogLines.some((logLine) => logLine.includes("Unable to resolve API profile"))).toBe(true)
+				await expect(deletion).rejects.toThrow("to re-point 1 live view(s) after deleting")
+				// P2: the newer selection really landed, durably, while the deletion was still restoring the record.
+				expect(selectionStarted).toBe(1)
+				expect(selectionLanded).toBe(1)
+				// A1: the rollback does not stomp it. This view own write owns the pin, so the live replay leaves
+				// the buffer, its overlay and the conversation on the profile the user chose.
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("keeper-profile")
+				expect(provider["viewLocalState"].apiConfiguration).toEqual(keeperSettings)
+				expect(deletingTask.taskApiConfigName).toBe("keeper-profile")
+				expect(storedPin()).toBe("keeper-profile")
+				// A2: storage holds that same choice, so the newer selection survives a reload as well.
+				expect(durablePin("deleting-sidebar-view")).toBe("keeper-profile")
+				// A3: the views this deletion still owns come back in both layers: leaving this view alone is not
+				// the whole rollback standing down.
+				expect(durablePin("rival-sibling-view")).toBe("old-profile")
+				expect(sibling["viewLocalState"].currentApiConfigName).toBe("old-profile")
+				// A4: a view whose own write owns its pin is not a stranded view, so the compensation has no
+				// incomplete recovery to report for it.
+				expect(rollbackLogLines.some((logLine) => logLine.includes("incomplete view-pin rollback"))).toBe(false)
+			} finally {
+				instancesSpy?.mockRestore()
+				for (const cleanup of cleanups.reverse()) {
+					cleanup()
+				}
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await deletionObserved
+				await ownSelectionObserved
+				vi.useRealTimers()
+				await ClineProvider["persistedViewStateWriteQueue"]
+				for (const instance of built) {
+					await instance.dispose()
+				}
+			}
+		})
+
 		it("leaves a sibling that chose another profile while the deletion waited to re-pin views", async () => {
 			// Defensive: the doubles in this suite can leave console writes pending
 			// at worker teardown.
