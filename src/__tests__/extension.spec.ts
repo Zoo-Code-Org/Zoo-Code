@@ -274,6 +274,12 @@ vi.mock("../api/providers/fetchers/modelCache", () => ({
 }))
 
 describe("extension.ts", () => {
+	// These tests re-evaluate the extension module graph after vi.resetModules.
+	// Under parallel local test runs (see issue #2720) that evaluation can
+	// approach the 20 second default before activate() even starts. The extra
+	// budget covers module evaluation, not product latency.
+	const activationTestTimeout = 90_000
+
 	let mockContext: vscode.ExtensionContext
 	let globalStateValues: Map<string, unknown>
 	// Keys whose write must reject, so the real seed helper's failure path runs
@@ -281,12 +287,9 @@ describe("extension.ts", () => {
 	let rejectingCommandListKeys: Set<string>
 	let settingsUpdatedHandler: ((data: Record<string, never>) => void | Promise<void>) | undefined
 
-	beforeEach(() => {
-		vi.clearAllMocks()
-
-		globalStateValues = new Map<string, unknown>()
-		rejectingCommandListKeys = new Set<string>()
-		mockContext = {
+	// Partial double: activate() reads only extensionPath, globalState and subscriptions.
+	const createMockContext = () =>
+		({
 			extensionPath: "/test/path",
 			globalState: {
 				get: vi.fn((key: string) => globalStateValues.get(key)),
@@ -300,78 +303,101 @@ describe("extension.ts", () => {
 				}),
 			},
 			subscriptions: [],
-		} as unknown as vscode.ExtensionContext
+		}) as unknown as vscode.ExtensionContext
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+
+		globalStateValues = new Map<string, unknown>()
+		rejectingCommandListKeys = new Set<string>()
+		mockContext = createMockContext()
 
 		settingsUpdatedHandler = undefined
 	})
 
-	test("shares the extension-owned focus tracker with the sidebar and code actions and disposes its listeners", async () => {
-		vi.resetModules()
-		const { WebviewFocusTracker } = await import("../core/webview/WebviewFocusTracker")
-		const { ClineProvider } = await import("../core/webview/ClineProvider")
-		const { ContextProxy } = await import("../core/config/ContextProxy")
-		const { registerCodeActions } = await import("../activate")
-		const vscode = await import("vscode")
-		const { activate } = await import("../extension")
+	test(
+		"shares the extension-owned focus tracker with the sidebar and code actions and disposes its listeners",
+		{ timeout: activationTestTimeout },
+		async () => {
+			// Local context: if this test times out, its late activate() must not reach a later test's context.
+			const context = createMockContext()
+			vi.resetModules()
+			const { WebviewFocusTracker } = await import("../core/webview/WebviewFocusTracker")
+			const { ClineProvider } = await import("../core/webview/ClineProvider")
+			const { ContextProxy } = await import("../core/config/ContextProxy")
+			const { registerCodeActions } = await import("../activate")
+			const vscode = await import("vscode")
+			const { activate } = await import("../extension")
 
-		await activate(mockContext)
+			await activate(context)
 
-		const trackers = mockContext.subscriptions.filter((entry) => entry instanceof WebviewFocusTracker)
-		expect(trackers).toHaveLength(1)
-		const tracker = trackers[0]
-		const outputChannel = vi.mocked(vscode.window.createOutputChannel).mock.results[0].value
-		expect(ClineProvider).toHaveBeenCalledExactlyOnceWith(
-			mockContext,
-			outputChannel,
-			"sidebar",
-			await ContextProxy.getInstance(mockContext),
-			tracker,
-			null,
-		)
-		expect(registerCodeActions).toHaveBeenCalledExactlyOnceWith(mockContext, tracker)
+			const trackers = context.subscriptions.filter((entry) => entry instanceof WebviewFocusTracker)
+			expect(trackers).toHaveLength(1)
+			const tracker = trackers[0]
+			const outputChannel = vi.mocked(vscode.window.createOutputChannel).mock.results[0].value
+			expect(ClineProvider).toHaveBeenCalledExactlyOnceWith(
+				context,
+				outputChannel,
+				"sidebar",
+				await ContextProxy.getInstance(context),
+				tracker,
+				null,
+			)
+			expect(registerCodeActions).toHaveBeenCalledExactlyOnceWith(context, tracker)
 
-		const messages = makeEventEmitter<WebviewMessage>()
-		const disposed = makeEventEmitter<void>()
-		const provider = ClineProvider.getVisibleInstance()!
-		tracker.init(provider, { webview: { onDidReceiveMessage: messages.event }, onDidDispose: disposed.event })
-		messages.fire({ type: "webviewDidFocus" })
-		expect(tracker.getLastActiveProvider()).toBe(provider)
+			const messages = makeEventEmitter<WebviewMessage>()
+			const disposed = makeEventEmitter<void>()
+			const provider = ClineProvider.getVisibleInstance()!
+			tracker.init(provider, { webview: { onDidReceiveMessage: messages.event }, onDidDispose: disposed.event })
+			messages.fire({ type: "webviewDidFocus" })
+			expect(tracker.getLastActiveProvider()).toBe(provider)
 
-		// Dispose the exact instance owned by the extension, rather than a separate test tracker.
-		tracker.dispose()
-		messages.fire({ type: "webviewDidFocus" })
-		expect(tracker.getLastActiveProvider()).toBeUndefined()
-	})
+			// Dispose the exact instance owned by the extension, rather than a separate test tracker.
+			tracker.dispose()
+			messages.fire({ type: "webviewDidFocus" })
+			expect(tracker.getLastActiveProvider()).toBeUndefined()
+		},
+	)
 
-	test("keeps focus trackers independent across extension activations", async () => {
-		vi.resetModules()
-		const { WebviewFocusTracker } = await import("../core/webview/WebviewFocusTracker")
-		const { registerCodeActions } = await import("../activate")
-		const { activate } = await import("../extension")
-		const secretChanges = makeEventEmitter<vscode.SecretStorageChangeEvent>()
-		const secondContext = makeExtensionContext({
-			secrets: {
-				get: vi.fn().mockResolvedValue(undefined),
-				store: vi.fn().mockResolvedValue(undefined),
-				delete: vi.fn().mockResolvedValue(undefined),
-				onDidChange: secretChanges.event,
-			},
-		})
+	test(
+		"keeps focus trackers independent across extension activations",
+		{ timeout: activationTestTimeout },
+		async () => {
+			const firstContext = createMockContext()
+			vi.resetModules()
+			const { WebviewFocusTracker } = await import("../core/webview/WebviewFocusTracker")
+			const { registerCodeActions } = await import("../activate")
+			const { activate } = await import("../extension")
+			const secretChanges = makeEventEmitter<vscode.SecretStorageChangeEvent>()
+			const secondContext = makeExtensionContext({
+				secrets: {
+					get: vi.fn().mockResolvedValue(undefined),
+					store: vi.fn().mockResolvedValue(undefined),
+					delete: vi.fn().mockResolvedValue(undefined),
+					onDidChange: secretChanges.event,
+				},
+			})
 
-		await activate(mockContext)
-		await activate(secondContext)
+			await activate(firstContext)
+			await activate(secondContext)
 
-		const firstTracker = mockContext.subscriptions.find((entry) => entry instanceof WebviewFocusTracker)
-		const secondTracker = secondContext.subscriptions.find((entry) => entry instanceof WebviewFocusTracker)
-		expect(firstTracker).toBeInstanceOf(WebviewFocusTracker)
-		expect(secondTracker).toBeInstanceOf(WebviewFocusTracker)
-		expect(secondTracker).not.toBe(firstTracker)
-		expect(registerCodeActions).toHaveBeenNthCalledWith(1, mockContext, firstTracker)
-		expect(registerCodeActions).toHaveBeenNthCalledWith(2, secondContext, secondTracker)
-		firstTracker?.dispose()
-		secondTracker?.dispose()
-		secretChanges.dispose()
-	})
+			const firstTracker = firstContext.subscriptions.find((entry) => entry instanceof WebviewFocusTracker)
+			const secondTracker = secondContext.subscriptions.find((entry) => entry instanceof WebviewFocusTracker)
+			expect(firstTracker).toBeInstanceOf(WebviewFocusTracker)
+			expect(secondTracker).toBeInstanceOf(WebviewFocusTracker)
+			expect(secondTracker).not.toBe(firstTracker)
+			// Match calls by context, not position: a leaked activation from a timed-out test may add calls.
+			const calls = vi.mocked(registerCodeActions).mock.calls
+			const firstCalls = calls.filter(([context]) => context === firstContext)
+			const secondCalls = calls.filter(([context]) => context === secondContext)
+			expect(firstCalls).toEqual([[firstContext, firstTracker]])
+			expect(secondCalls).toEqual([[secondContext, secondTracker]])
+			expect(calls.indexOf(firstCalls[0])).toBeLessThan(calls.indexOf(secondCalls[0]))
+			firstTracker?.dispose()
+			secondTracker?.dispose()
+			secretChanges.dispose()
+		},
+	)
 
 	test("injects a factory instance with this activation's dependencies without reading the sidebar tracker", async () => {
 		vi.resetModules()

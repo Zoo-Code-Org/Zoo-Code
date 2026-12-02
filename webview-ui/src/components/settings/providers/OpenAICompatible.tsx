@@ -12,6 +12,7 @@ import {
 	azureOpenAiDefaultApiVersion,
 	isAzureOpenAiBaseUrl,
 	openAiModelInfoSaneDefaults,
+	DEFAULT_OPEN_AI_INCLUDE_MAX_TOKENS,
 	DEFAULT_OPEN_AI_STRICT_TOOL_SCHEMAS,
 	OpenAiModelsMessageType,
 	parseOpenAiExtraBody,
@@ -57,6 +58,15 @@ export const OpenAICompatible = ({
 		const headers = apiConfiguration.openAiHeaders || {}
 		return Object.entries(headers)
 	})
+	const savedContextWindow =
+		apiConfiguration.openAiCustomModelInfo?.contextWindow ?? openAiModelInfoSaneDefaults.contextWindow
+	// The field may be empty while typing, only a number is saved
+	const [contextWindowText, setContextWindowText] = useState(savedContextWindow.toString())
+
+	useEffect(() => {
+		setContextWindowText((text) => (parseInt(text) === savedContextWindow ? text : savedContextWindow.toString()))
+	}, [savedContextWindow])
+
 	const extraBodyResult = parseOpenAiExtraBody(apiConfiguration.openAiExtraBody)
 	const extraBodyError = formatOpenAiExtraBodyValidationError(extraBodyResult, t)
 
@@ -182,7 +192,7 @@ export const OpenAICompatible = ({
 			</Checkbox>
 			<div>
 				<Checkbox
-					checked={apiConfiguration.includeMaxTokens ?? true}
+					checked={apiConfiguration.includeMaxTokens ?? DEFAULT_OPEN_AI_INCLUDE_MAX_TOKENS}
 					onChange={handleInputChange("includeMaxTokens", noTransform)}>
 					{t("settings:includeMaxOutputTokens")}
 				</Checkbox>
@@ -390,11 +400,7 @@ export const OpenAICompatible = ({
 
 				<div>
 					<VSCodeTextField
-						value={
-							apiConfiguration.openAiCustomModelInfo?.contextWindow?.toString() ||
-							openAiModelInfoSaneDefaults.contextWindow?.toString() ||
-							""
-						}
+						value={contextWindowText}
 						type="text"
 						style={{
 							borderColor: (() => {
@@ -407,15 +413,21 @@ export const OpenAICompatible = ({
 								return value > 0 ? "var(--vscode-charts-green)" : "var(--vscode-errorForeground)"
 							})(),
 						}}
-						onInput={handleInputChange("openAiCustomModelInfo", (e) => {
+						onInput={(e) => {
 							const value = (e.target as HTMLInputElement).value
+							setContextWindowText(value)
 							const parsed = parseInt(value)
 
-							return {
-								...(apiConfiguration.openAiCustomModelInfo || openAiModelInfoSaneDefaults),
-								contextWindow: isNaN(parsed) ? openAiModelInfoSaneDefaults.contextWindow : parsed,
+							if (isNaN(parsed)) {
+								return
 							}
-						})}
+
+							setApiConfigurationField("openAiCustomModelInfo", {
+								...(apiConfiguration.openAiCustomModelInfo || openAiModelInfoSaneDefaults),
+								contextWindow: parsed,
+							})
+						}}
+						onBlur={() => setContextWindowText(savedContextWindow.toString())}
 						placeholder={t("settings:placeholders.numbers.contextWindow")}
 						className="w-full">
 						<label className="block font-medium mb-1">

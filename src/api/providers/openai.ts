@@ -24,6 +24,7 @@ import { sanitizeSurrogates } from "../transform/sanitize-surrogates"
 import { convertToR1Format } from "../transform/r1-format"
 import { isOSeriesModelId } from "./utils/is-o-series-model"
 import { buildResponsesRequest } from "./utils/openai-compatible-responses"
+import { resolveOpenAiCompatibleMaxTokens } from "./utils/openai-compatible-max-tokens"
 import { processResponsesApiStream, createUsageNormalizer } from "../transform/responses-api-stream"
 import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { assertResponsesApiSuccess } from "../transform/responses-api-error"
@@ -39,6 +40,7 @@ import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { handleOpenAIError } from "./utils/error-handler"
+import { applyThoughtSignatures, thoughtSignatureOrigin, ThoughtSignatureReader } from "./utils/thought-signature"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import {
 	bridgeExternalAbortSignal,
@@ -73,7 +75,10 @@ type OpenAiUsage =
 export class OpenAiHandler extends BaseProvider implements SingleCompletionHandler {
 	protected options: ApiHandlerOptions
 	protected client: OpenAI
+	readonly requiresThoughtSignatureDrain = true
 	private readonly providerName = "OpenAI"
+	private thoughtSignatureReader: ThoughtSignatureReader | undefined
+	private signatureOrigin: string | undefined
 	private readonly extraBody: Record<string, unknown>
 	private responsesReasoning: OpenAI.Responses.ResponseReasoningItem[] = []
 
@@ -144,6 +149,13 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
+		// Each generator owns its reader. An older usage drain cannot change the current signature.
+		const signatureReader = new ThoughtSignatureReader()
+		this.thoughtSignatureReader = signatureReader
+		this.signatureOrigin = thoughtSignatureOrigin(
+			this.options.openAiBaseUrl || "https://api.openai.com/v1",
+			this.options.openAiModelId ?? "",
+		)
 		const modelId = this.options.openAiModelId ?? ""
 		// Opt-in Responses API path: some OpenAI-compatible endpoints (e.g. Azure
 		// OpenAI deployments of reasoning models behind corporate gateways) reject
@@ -237,7 +249,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					(this.options.modelTemperature != null || deepseekReasoner) && {
 						temperature: this.options.modelTemperature ?? DEEP_SEEK_DEFAULT_TEMPERATURE,
 					}),
-				messages: convertedMessages,
+				messages: applyThoughtSignatures(messages, convertedMessages, { origin: this.signatureOrigin }),
 				stream: true as const,
 				...(isGrokXAI ? {} : { stream_options: { include_usage: true } }),
 				...(reasoning && reasoning),
@@ -275,6 +287,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			for await (const chunk of stream) {
 				const delta = chunk.choices?.[0]?.delta ?? {}
 				const finishReason = chunk.choices?.[0]?.finish_reason
+				signatureReader.update(delta.tool_calls)
 
 				const reasoningText = extractReasoningFromDelta(delta)
 				if (reasoningText) {
@@ -314,6 +327,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				parallel_tool_calls: metadata?.parallelToolCalls ?? true,
 			}
 
+			requestOptions.messages = applyThoughtSignatures(messages, requestOptions.messages, {
+				origin: this.signatureOrigin,
+			})
 			// Add max_tokens if needed
 			this.addMaxTokensIfNeeded(requestOptions, modelInfo)
 			requestOptions = this.withExtraBody(requestOptions)
@@ -329,6 +345,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			const message = response.choices?.[0]?.message
+			signatureReader.update(message?.tool_calls)
 
 			if (message?.tool_calls) {
 				for (const toolCall of message.tool_calls) {
@@ -442,6 +459,14 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			provider: providerIdentifiers.openai,
 			endpoint,
 		}))
+	}
+
+	getThoughtSignature(): string | undefined {
+		return this.thoughtSignatureReader?.signature
+	}
+
+	getThoughtSignatureOrigin(): string | undefined {
+		return this.signatureOrigin
 	}
 
 	protected processUsageMetrics(usage: OpenAiUsage, _modelInfo?: ModelInfo): ApiStreamUsageChunk {
@@ -773,11 +798,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			| OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
 		modelInfo: ModelInfo,
 	): void {
-		// Only add max_completion_tokens if includeMaxTokens is true
-		if (this.options.includeMaxTokens === true) {
-			// Use user-configured modelMaxTokens if available, otherwise fall back to model's default maxTokens
-			// Using max_completion_tokens as max_tokens is deprecated
-			requestOptions.max_completion_tokens = this.options.modelMaxTokens || modelInfo.maxTokens
+		// Only an explicit includeMaxTokens: false opts out; unset follows the checkbox default.
+		// Using max_completion_tokens as max_tokens is deprecated
+		const maxTokens = resolveOpenAiCompatibleMaxTokens(this.options, modelInfo)
+		if (maxTokens !== undefined) {
+			requestOptions.max_completion_tokens = maxTokens
 		}
 	}
 
