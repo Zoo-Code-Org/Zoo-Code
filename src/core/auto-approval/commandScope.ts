@@ -297,6 +297,42 @@ export function readCommandListScopes(
 	return { global, workspace, merged }
 }
 
+/**
+ * Reads the user-level command list as it stands at decision time.
+ *
+ * Enforcement asks here on every decision, because the state copy it also holds
+ * is baked from extension global state that is seeded once at activation. A
+ * user who edits the list in their own settings.json afterwards would otherwise
+ * be judged by the value from startup. The settings save path keeps its
+ * snapshot instead: it hands {@link readCommandListScopes} a pre-write
+ * inspection so one save compares against one configuration state, and a live
+ * read there would judge the save against a layer edited mid-save.
+ *
+ * The state copy is the fallback. A lookup that throws, reports no value, or
+ * reports a non-array cannot be read, and falling back keeps enforcement
+ * working from the value it already has rather than from an empty layer.
+ *
+ * @param configKey - The extension configuration key to read.
+ * @param stateCopy - The seeded copy to use when the live read is unavailable.
+ * @param folderResource - Workspace folder to scope to. `undefined` keeps the
+ * first-folder default.
+ * @returns The live user-level list, or the state copy when it cannot be read.
+ */
+export function readLiveGlobalCommandList(
+	configKey: CommandListConfigKey,
+	stateCopy: string[] | undefined,
+	folderResource?: vscode.Uri,
+): string[] {
+	try {
+		const inspected = commandListConfiguration(folderResource).inspect<string[]>(configKey)
+		return Array.isArray(inspected?.globalValue)
+			? sanitizeCommandList(inspected.globalValue)
+			: sanitizeCommandList(stateCopy)
+	} catch {
+		return sanitizeCommandList(stateCopy)
+	}
+}
+
 export interface CommandListWriteScopes {
 	globalWrite: string[]
 	workspaceWrite: string[]

@@ -30,6 +30,7 @@ import {
 	commandListFolderForResource,
 	getEffectiveCommandDecision,
 	readCommandListScopes,
+	readLiveGlobalCommandList,
 	resolveEffectiveCommandLists,
 	workspaceCommandListsEnabled,
 } from "./commandScope"
@@ -453,13 +454,17 @@ export async function checkAutoApproval({
 					? resolveEffectiveCommandLists(
 							readCommandListScopes(
 								"allowedCommands",
-								state.globalAllowedCommands,
+								readLiveGlobalCommandList(
+									"allowedCommands",
+									state.globalAllowedCommands,
+									commandFolder,
+								),
 								undefined,
 								commandFolder,
 							),
 							readCommandListScopes(
 								"deniedCommands",
-								state.globalDeniedCommands,
+								readLiveGlobalCommandList("deniedCommands", state.globalDeniedCommands, commandFolder),
 								undefined,
 								commandFolder,
 							),

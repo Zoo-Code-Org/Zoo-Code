@@ -751,6 +751,46 @@ function mockFolderConfigurations(scripts: Record<string, { gate?: boolean; deny
 	)
 }
 
+// Scripts each folder's user-level layers and workspace layer independently.
+// The gate and the folder layers keep the `mockFolderConfigurations` shape, and
+// the user-level layers are the values the composition must read live. A
+// throwing entry stands for a configuration that cannot be read at all.
+function mockFolderConfigurationsWithUserLayers(
+	scripts: Record<
+		string,
+		{
+			gate?: boolean
+			deny?: string[]
+			allow?: string[]
+			userDeny?: string[]
+			userAllow?: string[]
+			throws?: boolean
+		}
+	>,
+) {
+	vi.mocked(vscode.workspace.getConfiguration).mockImplementation(
+		(_section?: string, scope?: vscode.ConfigurationScope | null) => {
+			const entry = scripts[scope && "fsPath" in scope ? scope.fsPath : ""]
+			if (entry?.throws) {
+				throw new Error("configuration unavailable")
+			}
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: entry?.gate ?? false })
+			vi.mocked(config.inspect).mockImplementation((key: string) => {
+				const layer =
+					key === "deniedCommands" ? entry?.deny : key === "allowedCommands" ? entry?.allow : undefined
+				const userLayer =
+					key === "deniedCommands"
+						? entry?.userDeny
+						: key === "allowedCommands"
+							? entry?.userAllow
+							: undefined
+				return { key, globalValue: userLayer, workspaceFolderValue: layer }
+			})
+			return config
+		},
+	)
+}
+
 // Raw global layers are empty, so every decision comes from the folder layer
 // and can only be right for one folder. The baked pair on the state holds
 // values no folder composes, so a check that consumes it decides differently.
@@ -1089,6 +1129,79 @@ it("checkAutoApproval command: decides a command in a filesystem-root workspace 
 		autoDeny: { kind: "denylist", command: "docker ps", pattern: "*" },
 	})
 	expect(vscode.workspace.getConfiguration).toHaveBeenCalledWith(Package.name, rootUri)
+})
+
+// Enforcement reads the user-level layer live. The state copy is what activation
+// seeded, so it is stale the moment the user edits their own settings.json.
+// These cases pin both halves: the live value decides when it can be read, and
+// the state copy decides when it cannot.
+
+it("checkAutoApproval command: enforces a user-level deny the state copy does not hold, over a workspace allow", async () => {
+	vi.clearAllMocks()
+	const { folderA } = openMultiRootWindow()
+	workspaceState.workspaceFolders = [{ uri: folderA }]
+	// The state copy was seeded before the user added "docker" to their own
+	// deniedCommands, so it holds no deny. The repository's committed allow holds
+	// "docker". Reading the live layer is what lets the user's deny decide.
+	mockFolderConfigurationsWithUserLayers({
+		[folderA.fsPath]: { gate: true, userDeny: ["docker"], allow: ["docker"] },
+	})
+
+	const result = await checkAutoApproval({
+		state: { ...taskFolderState(["docker"]), globalAllowedCommands: [], globalDeniedCommands: [] },
+		cwd: folderA.fsPath,
+		ask: "command",
+		text: "docker ps",
+	})
+
+	expect(result).toEqual({
+		decision: "deny",
+		autoDeny: { kind: "denylist", command: "docker ps", pattern: "docker" },
+	})
+})
+
+it("checkAutoApproval command: takes the live user-level allow over a stale state copy", async () => {
+	vi.clearAllMocks()
+	const { folderA } = openMultiRootWindow()
+	workspaceState.workspaceFolders = [{ uri: folderA }]
+	// The state copy still holds an allow the user has since removed, and no deny
+	// matches. Only the live layer decides, so a check that consumed the copy
+	// would approve a command the user's current settings leave to the prompt.
+	mockFolderConfigurationsWithUserLayers({
+		[folderA.fsPath]: { gate: true, userAllow: [], deny: [] },
+	})
+
+	const result = await checkAutoApproval({
+		state: { ...taskFolderState([]), globalAllowedCommands: ["echo"], globalDeniedCommands: [] },
+		cwd: folderA.fsPath,
+		ask: "command",
+		text: "echo hi",
+	})
+
+	expect(result).toEqual({ decision: "ask" })
+})
+
+it("checkAutoApproval command: falls back to the state copy when the user-level lookup throws", async () => {
+	vi.clearAllMocks()
+	const { folderA } = openMultiRootWindow()
+	workspaceState.workspaceFolders = [{ uri: folderA }]
+	// An unreadable configuration must not widen approvals. The state copy's deny
+	// is the only rule left, and it decides, exactly as it did before the live read.
+	mockFolderConfigurationsWithUserLayers({
+		[folderA.fsPath]: { gate: true, throws: true },
+	})
+
+	const result = await checkAutoApproval({
+		state: { ...taskFolderState([]), globalAllowedCommands: [], globalDeniedCommands: ["docker"] },
+		cwd: folderA.fsPath,
+		ask: "command",
+		text: "docker ps",
+	})
+
+	expect(result).toEqual({
+		decision: "deny",
+		autoDeny: { kind: "denylist", command: "docker ps", pattern: "docker" },
+	})
 })
 
 it("checkAutoApproval command: decides each sub-command of a chain by its own matching layer", async () => {
