@@ -1044,11 +1044,93 @@ describe("importExport", () => {
 			// the next save resurrects it from the configuration.
 			expect(layers.allowedCommands).toEqual(["git"])
 			expect(layers.deniedCommands).toEqual(["prior-deny"])
-			// The state half never ran, so the snapshot is what both keys hold again.
+			// The state half never ran, so nothing is restored: a restore here would
+			// rewrite lists this import never wrote, overwriting a concurrent writer's
+			// value with the snapshot taken before the configuration half began.
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("allowedCommands", expect.anything())
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("deniedCommands", expect.anything())
+			expect(state.allowedCommands).toEqual(["git"])
+			expect(state.deniedCommands).toEqual(["prior-deny"])
+		})
+
+		it("restores exactly the keys the configuration half wrote when the state write rejects", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(
+				validProfileFile({ allowedCommands: ["git", "imported"], deniedCommands: ["rm -rf"] }),
+			)
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// Both keys land in the configuration, so the state write runs and rejects
+			// with both keys already written.
+			mockLayeredCommandListConfig({ allowedCommands: ["git"], deniedCommands: ["prior-deny"] })
+			mockContextProxy.setValues.mockRejectedValue(new Error("state write failed"))
+
+			const state: { allowedCommands?: string[]; deniedCommands?: string[] } = {
+				allowedCommands: ["git"],
+				deniedCommands: ["prior-deny"],
+			}
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands"
+					? state.allowedCommands
+					: key === "deniedCommands"
+						? state.deniedCommands
+						: undefined,
+			)
+			mockContextProxy.setValue.mockImplementation(async (key, value) => {
+				if (key === "allowedCommands") state.allowedCommands = value as string[]
+				if (key === "deniedCommands") state.deniedCommands = value as string[]
+			})
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			// The restore set is the configuration half's observed keys, so both are
+			// put back. A derivation that came back empty would leave the imported
+			// lists in the state copy after a reported failure.
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("allowedCommands", ["git"])
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("deniedCommands", ["prior-deny"])
 			expect(state.allowedCommands).toEqual(["git"])
 			expect(state.deniedCommands).toEqual(["prior-deny"])
+		})
+
+		it("lands a normalized list in both stores and in the returned settings", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(
+				validProfileFile({ allowedCommands: ["echo", " "], deniedCommands: ["rm -rf", "  "] }),
+			)
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			const { layers } = mockLayeredCommandListConfig({})
+			const state: { allowedCommands?: string[]; deniedCommands?: string[] } = {}
+			mockContextProxy.setValues.mockImplementation(async (values) => {
+				if (Array.isArray(values.allowedCommands)) state.allowedCommands = values.allowedCommands
+				if (Array.isArray(values.deniedCommands)) state.deniedCommands = values.deniedCommands
+			})
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			if (!result.success) {
+				throw new Error(`import failed: ${result.error}`)
+			}
+
+			// The blank entry is dropped by `sanitizeCommandList`, and both stores
+			// receive that one normalized list. A second sanitize pass would leave the
+			// state copy holding the verbatim `["echo", " "]`.
+			expect(layers.allowedCommands).toEqual(["echo"])
+			expect(state.allowedCommands).toEqual(["echo"])
+			expect(result.globalSettings?.allowedCommands).toEqual(["echo"])
+			expect(layers.deniedCommands).toEqual(["rm -rf"])
+			expect(state.deniedCommands).toEqual(["rm -rf"])
 		})
 
 		it("keeps the imported list when the prior global layer could not be read", async () => {
@@ -1245,37 +1327,60 @@ describe("importExport", () => {
 		})
 
 		it("frees the lock for a later writer when an assertion fails while the holder is parked", async () => {
-			// The holder parks inside the lock, and the assertion inside the guarded
-			// region is forced to fail. The release is in a `finally`, so the holder
-			// still settles and the next writer gets the lock. Without it the lock stays
-			// held by a test that already failed, and every later writer in this file
-			// waits on a gate nothing will resolve.
+			// The holder parks inside the lock, and a second writer is queued before the
+			// release, so the lock's held state is observed from the queue.
 			const gate = createDeferred<void>()
-			void withCommandListLock(async () => {
+			let holderInside = false
+			const holder = withCommandListLock(async () => {
+				holderInside = true
 				await gate.promise
 			})
-			await flushMacrotasks()
 
-			let assertionFailure: unknown
+			let laterWriterRan = false
+			let laterWriterSawHolderInside: boolean | undefined
+			const laterWriter = withCommandListLock(async () => {
+				laterWriterSawHolderInside = holderInside
+				laterWriterRan = true
+			})
+
+			let assertionFailure: Error | undefined
+			// An assertion inside the guarded region, forced to fail. The release below
+			// must run anyway, and this is the failure the case reports.
+			const deliberateFailureMessage = "the queued writer ran while the holder was parked"
 			try {
-				expect("the lock is held here").toBe("the lock was not held here")
+				await flushMacrotasks()
+				expect(holderInside).toBe(true)
+				// The probe states the observed fact: the queued writer has not run, so
+				// the lock is held. Asserting the opposite is the deliberate failure this
+				// case is built around.
+				expect(laterWriterRan, deliberateFailureMessage).toBe(true)
 			} catch (error) {
-				assertionFailure = error
+				assertionFailure = error instanceof Error ? error : undefined
 			} finally {
+				// The release is unconditional. A failed assertion above must not leave
+				// the holder parked, because the lock is shared by every later writer in
+				// this file and they would all queue behind a gate nothing resolves.
 				gate.resolve()
 			}
-			expect(assertionFailure).toBeDefined()
+			// The deliberate failure is reported by its own token, so a different error
+			// raised inside the held window cannot satisfy this case.
+			expect(assertionFailure).toBeInstanceOf(Error)
+			expect(assertionFailure?.message).toContain(deliberateFailureMessage)
 
-			// Bounded, so a stranded lock reports a named failure instead of hanging the
-			// case. A free lock lets the queued writer run inside the microtask flush.
-			const laterWriterRan = await Promise.race([
-				withCommandListLock(async () => true),
+			await holder
+			// Bounded, so a stranded lock reports a named failure instead of hanging
+			// the case. A released lock lets the queued writer run.
+			const ranAfterRelease = await Promise.race([
+				laterWriter.then(() => true),
 				(async () => {
 					await flushMacrotasks()
 					return false
 				})(),
 			])
-			expect(laterWriterRan).toBe(true)
+			expect(ranAfterRelease).toBe(true)
+			// The later writer saw the holder inside, so it was serialised behind this
+			// holder instead of running on a fresh lock beside it.
+			expect(laterWriterSawHolderInside).toBe(true)
 		})
 
 		it("holds a second import back until the first released the lock", async () => {

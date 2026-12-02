@@ -3185,6 +3185,8 @@ export class ClineProvider
 			alwaysDenyUnapprovedCommands,
 			allowedCommands,
 			deniedCommands,
+			globalAllowedCommands,
+			globalDeniedCommands,
 			workspaceCommandListsEnabled: gateEnabled,
 			alwaysAllowMcp,
 			alwaysAllowModeSwitch,
@@ -3377,6 +3379,11 @@ export class ClineProvider
 			// These lists are never undefined; getState() resolves them.
 			allowedCommands,
 			deniedCommands,
+			// Raw global layers, before the workspace composition above. The settings
+			// dialog stamps its save baseline from these, so a save can tell a global
+			// entry the dialog never showed apart from one it did.
+			globalAllowedCommands,
+			globalDeniedCommands,
 			workspaceCommandListsEnabled: gateEnabled ?? DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
 			soundVolume: soundVolume ?? 0.5,
 			writeDelayMs: writeDelayMs ?? DEFAULT_WRITE_DELAY_MS,

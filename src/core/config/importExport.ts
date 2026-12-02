@@ -177,8 +177,9 @@ async function applySettingsImport(
 	// written after a successful import, so it needs no restore; the two command-list
 	// stores are written below, and these hold the copies the failure path puts back.
 	let priorStateCopy: Pick<GlobalSettings, "allowedCommands" | "deniedCommands"> | undefined
-	// The command-list keys this import writes into extension state. Empty until the
-	// snapshot is taken, because the settings are not parsed before then.
+	// The command-list keys this import wrote into extension state. Empty until the
+	// configuration half records a key, so a failure before that write restores
+	// nothing rather than a snapshot of keys this import never touched.
 	let stateCommandListKeys: readonly (keyof Pick<GlobalSettings, "allowedCommands" | "deniedCommands">)[] = []
 	let importedCommandLists: ImportedCommandListWrite[] = []
 
@@ -271,23 +272,28 @@ async function applySettingsImport(
 			allowedCommands: contextProxy.getValue("allowedCommands"),
 			deniedCommands: contextProxy.getValue("deniedCommands"),
 		}
-		// The state write is one `setValues` call, so the command-list keys it can
-		// touch are exactly the ones the settings carry as arrays. The same predicate
-		// gates `writeImportedCommandLists`, so the restore below names the keys the
-		// import wrote rather than both keys of the snapshot. A provider-only import
-		// therefore rewrites no list and reports no restore error for one.
-		stateCommandListKeys = (["allowedCommands", "deniedCommands"] as const).filter((key) =>
-			Array.isArray(sanitizedGlobalSettings[key]),
-		)
-
 		// The configuration half comes first, matching the save's order. With one
 		// order, the two writers cannot interleave into stores that disagree, and a
 		// failure below can undo this half against a fresh read. The helper appends
 		// to this array as each key lands, so the catch below sees a partial write.
 		importedCommandLists = []
-		await writeImportedCommandLists(sanitizedGlobalSettings, importedCommandLists)
+		const normalizedCommandLists = await writeImportedCommandLists(sanitizedGlobalSettings, importedCommandLists)
 
-		await contextProxy.setValues(sanitizedGlobalSettings)
+		// The restore set names the keys the configuration half landed, not a pair
+		// predicted from the settings. A failure before that write leaves this empty,
+		// so it restores nothing and cannot overwrite a concurrent writer's value with
+		// a snapshot of keys this import never touched.
+		stateCommandListKeys = Object.keys(normalizedCommandLists) as (keyof Pick<
+			GlobalSettings,
+			"allowedCommands" | "deniedCommands"
+		>)[]
+
+		// Both stores receive the same normalized list. The helper sanitizes each key
+		// once and returns the result, so an entry such as `["echo", " "]` lands as
+		// `["echo"]` in the settings file and in the state copy, instead of the two
+		// stores holding lists that differ only by the normalization.
+		const globalSettingsToPersist: GlobalSettings = { ...sanitizedGlobalSettings, ...normalizedCommandLists }
+		await contextProxy.setValues(globalSettingsToPersist)
 
 		// Set the current provider.
 		const currentProviderName = providerProfiles.currentApiConfigName
@@ -305,7 +311,7 @@ async function applySettingsImport(
 
 		return {
 			providerProfiles,
-			globalSettings: sanitizedGlobalSettings,
+			globalSettings: globalSettingsToPersist,
 			success: true,
 			warnings: warnings.length > 0 ? warnings : undefined,
 		}
@@ -508,18 +514,26 @@ interface ImportedCommandListWrite {
  *
  * @param globalSettings - The sanitized settings the import file carried.
  * @param written - The caller's accumulator. A key is appended after its write resolves.
+ * @returns The normalized list for each key this function wrote, so the caller
+ * writes the state copy from the same list the settings file received.
  */
 async function writeImportedCommandLists(
 	globalSettings: GlobalSettings | undefined,
 	written: ImportedCommandListWrite[],
-): Promise<void> {
+): Promise<Partial<Record<CommandListConfigKey, string[]>>> {
 	const config = commandListConfiguration()
+	const normalizedLists: Partial<Record<CommandListConfigKey, string[]>> = {}
 
 	for (const key of ["allowedCommands", "deniedCommands"] as const) {
 		const imported = globalSettings?.[key]
 		if (!Array.isArray(imported)) {
 			continue
 		}
+
+		// One sanitize pass feeds both the settings-file write and the state write.
+		// Sanitizing twice lets the two stores disagree on a value such as
+		// `["echo", " "]`, which the state copy would keep verbatim.
+		const importedList = sanitizeCommandList(imported)
 
 		let priorLayer: string[] | undefined
 		let priorLayerUnknown = false
@@ -534,11 +548,14 @@ async function writeImportedCommandLists(
 			priorLayerUnknown = true
 		}
 
-		await config.update(key, sanitizeCommandList(imported), vscode.ConfigurationTarget.Global)
+		await config.update(key, importedList, vscode.ConfigurationTarget.Global)
 		// Appended after the write resolves, so the rollback's baseline and its
 		// `globalWriteApplied: true` describe a write that landed.
-		written.push({ key, imported: sanitizeCommandList(imported), priorLayer, priorLayerUnknown })
+		written.push({ key, imported: importedList, priorLayer, priorLayerUnknown })
+		normalizedLists[key] = importedList
 	}
+
+	return normalizedLists
 }
 
 /**

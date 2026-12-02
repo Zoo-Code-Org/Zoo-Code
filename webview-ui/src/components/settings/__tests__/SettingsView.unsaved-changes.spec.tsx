@@ -2165,12 +2165,92 @@ describe("SettingsView - Unsaved Changes Detection", () => {
 			showRelativeTimes: false,
 		})
 		view.rerender(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />)
+
+		// Before the answer, the buffered deletion still owns the list: the post's added
+		// entry stays off screen and the pending save keeps Save disabled.
+		expect(screen.getByTestId("current-allow-list")).toHaveTextContent(JSON.stringify([]))
+		expect(screen.getByTestId("save-button")).toBeDisabled()
+
 		answerSave(saveId, { success: true })
 
 		// The hold clears on the global layer's own evidence, so the settle releases the
-		// lists and leaves the form clean. Judging on the merged list alone keeps the hold,
-		// which leaves Save enabled until the timeout settles the save as failed.
+		// lists and adopts the post's list. A failed or timed-out settle keeps the buffered
+		// deletion on screen instead, which is the pair this assertion separates.
+		await waitFor(() =>
+			expect(screen.getByTestId("current-allow-list")).toHaveTextContent(JSON.stringify(["echo", "ls"])),
+		)
 		await waitFor(() => expect(screen.getByTestId("save-button")).toBeDisabled())
+		expect(updateSettingsPosts()).toHaveLength(1)
+
+		// A later host post still reaches the dialog, so the list hold is gone rather than
+		// merely masked by a clean form. A hold left up would keep the new entry off screen.
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			...defaultExtensionState,
+			allowedCommands: ["echo", "ls", "pwd"],
+			globalAllowedCommands: [],
+			workspaceCommandListsEnabled: true,
+			showRelativeTimes: false,
+		})
+		view.rerender(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />)
+		await waitFor(() =>
+			expect(screen.getByTestId("current-allow-list")).toHaveTextContent(JSON.stringify(["echo", "ls", "pwd"])),
+		)
+		expect(screen.getByTestId("save-button")).toBeDisabled()
+	})
+
+	it("keeps the held deletion on screen when the save times out instead of releasing the post's list", async () => {
+		// The witness for the settle above: a timed-out settle leaves Save disabled and the
+		// post count at one, so those two observations alone cannot tell a released hold
+		// from a timeout. The released hold adopts the post's list; a timeout keeps the
+		// buffered deletion, so the adopted contents are what separate the two paths.
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			...defaultExtensionState,
+			allowedCommands: ["echo"],
+			globalAllowedCommands: ["echo"],
+			workspaceCommandListsEnabled: true,
+		})
+		vi.mocked(AutoApproveSettings).mockImplementation(
+			({ setCachedStateField, allowedCommands }: React.ComponentProps<typeof AutoApproveSettings>) => (
+				<div>
+					<span data-testid="current-allow-list">{JSON.stringify(allowedCommands)}</span>
+					<button data-testid="clear-allow-list" onClick={() => setCachedStateField("allowedCommands", [])}>
+						Clear allow list
+					</button>
+				</div>
+			),
+		)
+		const view = renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			queryClient,
+		})
+
+		fireEvent.click(await screen.findByTestId("clear-allow-list"))
+		await waitFor(() => expect(screen.getByTestId("save-button")).toBeEnabled())
+
+		// Fake timers start before Save, because the timeout is armed by the save's own effect.
+		vi.useFakeTimers()
+		fireEvent.click(screen.getByTestId("save-button"))
+		const saveId = lastSaveRequestId(postMessage)
+		expect(saveId).toBeDefined()
+
+		// The post carrying this save's lists lands, but the answer never arrives.
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			...defaultExtensionState,
+			allowedCommands: ["echo", "ls"],
+			globalAllowedCommands: [],
+			workspaceCommandListsEnabled: true,
+			showRelativeTimes: false,
+		})
+		view.rerender(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />)
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(SAVE_ANSWER_TIMEOUT_MS)
+		})
+		vi.useRealTimers()
+
+		// The timeout settles the save as failed, so the hold stays and the buffered
+		// deletion remains on screen rather than adopting the post's ["echo", "ls"].
+		await waitFor(() => expect(screen.getByTestId("save-button")).toBeEnabled())
+		expect(screen.getByTestId("current-allow-list")).toHaveTextContent(JSON.stringify([]))
 		expect(updateSettingsPosts()).toHaveLength(1)
 	})
 })

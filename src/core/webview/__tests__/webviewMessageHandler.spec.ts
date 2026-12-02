@@ -2228,6 +2228,22 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		return { update, inspect }
 	}
 
+	// A promise the case needs to settle stays pending forever when the lock that would
+	// resolve it is never released, and a pending await is reported as a suite timeout
+	// instead of the assertion that failed. Racing a microtask budget turns that hang
+	// into a value the case can assert on by name.
+	async function settlesWithin(work: Promise<unknown>, turns: number): Promise<"settled" | "still-held"> {
+		const settled = work.then(() => "settled" as const)
+		const budget = (async () => {
+			for (let turn = 0; turn < turns; turn++) {
+				await Promise.resolve()
+			}
+			return "still-held" as const
+		})()
+
+		return Promise.race([settled, budget])
+	}
+
 	it("takes the command-list lock only for a payload that writes a command list", async () => {
 		// A payload with no command-list key writes neither store the lock orders, so it
 		// must not take the lock and stall an import behind an unrelated save.
@@ -2350,22 +2366,153 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 			contextProxy: mockClineProvider.contextProxy,
 			customModesManager: customModes as unknown as ImportOptions["customModesManager"],
 		})
+		// The import can reject once a release lets it run, so a case that fails before
+		// awaiting this promise must not also report an unhandled rejection.
+		void imported.catch(() => undefined)
 
-		// The save still holds the lock, so the import has not written either store.
-		for (let turn = 0; turn < 20; turn++) {
-			await Promise.resolve()
+		// The save still holds the lock, so the import has not written either store. The
+		// release runs in `finally` because a failing assertion would otherwise leave the
+		// save parked on its state write, and the case would hang until the suite timed
+		// out instead of reporting the assertion that failed.
+		try {
+			for (let turn = 0; turn < 20; turn++) {
+				await Promise.resolve()
+			}
+			expect(layers["allowedCommands"]).toEqual(["git"])
+			expect(stateCopy["allowedCommands"]).toBeUndefined()
+		} finally {
+			releaseStateWrite()
 		}
-		expect(layers["allowedCommands"]).toEqual(["git"])
-		expect(stateCopy["allowedCommands"]).toBeUndefined()
-
-		releaseStateWrite()
 		await save
+
+		// The release above is what lets the queued import run, so an import that never
+		// settles means the release did not reach the real lock.
+		expect(await settlesWithin(imported, 500)).toBe("settled")
 		const result = await imported
 		expect(result.success).toBe(true)
 
 		// Both stores hold the imported list, because the import ran last.
 		expect(sanitizeCommandList(stateCopy["allowedCommands"])).toEqual(["imported"])
 		expect(layers["allowedCommands"]).toEqual(["imported"])
+	})
+
+	it("releases the real lock when an assertion fails inside the held window", async () => {
+		// A failing assertion inside the held window must not strand the module's lock.
+		// The save is parked on its state write and the import queues behind it, so a
+		// lock left held hangs the queued writer instead of reporting the failure. This
+		// case throws on purpose and then proves the failure it surfaces is the thrown
+		// assertion, and that the queued import still drains.
+		const { importSettingsFromPath, withCommandListLock: realCommandListLock } =
+			await vi.importActual<typeof import("../../config/importExport")>("../../config/importExport")
+
+		vi.mocked(withCommandListLock).mockImplementation(realCommandListLock)
+
+		const layers: Record<string, string[] | undefined> = {}
+		const { update } = mockCommandConfiguration({ globalValue: ["git"] }, undefined, undefined, true)
+		update.mockImplementation(async (key: string, value: unknown) => {
+			layers[key] = value as string[]
+		})
+
+		const stateCopy: Record<string, string[] | undefined> = {}
+		let stateWriteStarted!: () => void
+		const stateWriteStart = new Promise<void>((resolve) => {
+			stateWriteStarted = resolve
+		})
+		let releaseStateWrite!: () => void
+		const stateWriteGate = new Promise<void>((resolve) => {
+			releaseStateWrite = resolve
+		})
+		let stateWrites = 0
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockImplementation(async (key, value) => {
+			stateWrites += 1
+			if (stateWrites === 1) {
+				stateWriteStarted()
+				await stateWriteGate
+			}
+			stateCopy[key] = value as string[]
+		})
+		vi.mocked(mockClineProvider.contextProxy.setValues).mockImplementation(async (values) => {
+			Object.assign(stateCopy, values)
+		})
+		vi.mocked(mockClineProvider.contextProxy.setProviderSettings).mockResolvedValue(undefined)
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) => stateCopy[key])
+
+		// `fs` is a module mock whose static type is the real `fs`, so the mock members do
+		// not survive `vi.mocked`; the cast is the only way to reach `mockResolvedValue`.
+		;(fs.readFile as unknown as Mock).mockResolvedValue(
+			JSON.stringify({
+				providerProfiles: {
+					currentApiConfigName: "imported-profile",
+					apiConfigs: {
+						"imported-profile": {
+							apiProvider: providerIdentifiers.openai,
+							apiKey: "test-key",
+							id: "imported-id",
+						},
+					},
+				},
+				globalSettings: { allowedCommands: ["imported"] },
+			}),
+		)
+
+		type ImportOptions = Parameters<typeof importSettingsFromPath>[1]
+		const providerSettings = {
+			export: vi.fn(async () => ({ currentApiConfigName: "prior-profile", apiConfigs: {}, modeApiConfigs: {} })),
+			import: vi.fn(async () => undefined),
+			listConfig: vi.fn(async () => []),
+		}
+		const customModes = { updateCustomMode: vi.fn(async () => undefined) }
+
+		const save = webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { allowedCommands: ["git"] },
+		})
+		// A failure below leaves this promise unawaited, so its rejection is handled here
+		// and surfaces only through the assertions this case makes.
+		void save.catch(() => undefined)
+
+		await Promise.race([
+			stateWriteStart,
+			(async () => {
+				for (let turn = 0; turn < 20; turn++) {
+					await Promise.resolve()
+				}
+			})(),
+		])
+
+		// The two doubles stand in for collaborators whose real classes this harness does
+		// not construct: `providerSettingsManager` supplies only `export`/`import`/`listConfig`
+		// and `customModesManager` only `updateCustomMode`, which is every member the import
+		// path reaches.
+		const imported = importSettingsFromPath("/mock/path/settings.json", {
+			providerSettingsManager: providerSettings as unknown as ImportOptions["providerSettingsManager"],
+			contextProxy: mockClineProvider.contextProxy,
+			customModesManager: customModes as unknown as ImportOptions["customModesManager"],
+		})
+		void imported.catch(() => undefined)
+
+		let failedAssertion: Error | undefined
+		try {
+			expect(layers["allowedCommands"]).toEqual(["git"])
+			expect(stateCopy["allowedCommands"]).toBeUndefined()
+			// The deliberate failure. Its token is what the assertion below looks for, so
+			// a different failure inside the window cannot satisfy this case by accident.
+			expect(layers["allowedCommands"]).toEqual(["deliberate assertion failure"])
+		} catch (error) {
+			failedAssertion = error instanceof Error ? error : undefined
+		} finally {
+			releaseStateWrite()
+		}
+
+		expect(failedAssertion).toBeInstanceOf(Error)
+		expect(failedAssertion?.message).toContain("deliberate assertion failure")
+
+		// The release ran even though the block threw. A lock left held leaves the save
+		// parked on its state write and the import queued behind it, so both are raced
+		// against a microtask budget and report "still-held" instead of hanging.
+		expect(await settlesWithin(save, 500)).toBe("settled")
+		expect(await settlesWithin(imported, 500)).toBe("settled")
+		await save
 	})
 
 	it("holds the lock until the state write has landed", async () => {

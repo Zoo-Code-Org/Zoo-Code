@@ -4437,6 +4437,43 @@ describe("ClineProvider", () => {
 			expect(state.deniedCommands).toEqual(["curl", "pnpm"])
 		})
 
+		test("getStateToPostToWebview posts the raw global command lists, not the composed pair", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockImplementation((key: string) => ({
+				key,
+				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
+			}))
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// The dialog stamps its save baseline from these two fields, so they must carry
+			// the global layer alone. The "not" half stops the composed pair passing as raw:
+			// a save fed the composed lists reports a workspace entry as one it displayed.
+			expect(state.globalAllowedCommands).toEqual(["git"])
+			expect(state.globalDeniedCommands).toEqual(["curl"])
+			expect(state.globalAllowedCommands).not.toEqual(state.allowedCommands)
+			expect(state.globalDeniedCommands).not.toEqual(state.deniedCommands)
+		})
+
+		test("getStateToPostToWebview posts empty raw global lists when only the workspace layer is set", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(true)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// An empty list is an observation, not an absent one: the save path falls back to
+			// the merged baseline when the field is undefined, so an unset global layer that
+			// posted undefined would report the workspace entry as shown at display.
+			expect(state.globalAllowedCommands).toEqual([])
+			expect(state.globalDeniedCommands).toEqual([])
+			expect(state.allowedCommands).toEqual(["docker"])
+			expect(state.allowedCommands).not.toEqual(state.globalAllowedCommands)
+		})
+
 		test("getState reads the raw global command lists after its awaits, so a save during them is kept", async () => {
 			await provider.contextProxy.setValue("allowedCommands", ["git"])
 			await provider.contextProxy.setValue("deniedCommands", ["curl"])
