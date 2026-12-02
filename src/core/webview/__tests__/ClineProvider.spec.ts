@@ -10056,6 +10056,15 @@ describe("ClineProvider", () => {
 				new ContextProxy(mockContext),
 				new WebviewFocusTracker(),
 			)
+			// Review comment 4753606237: the control view named above, built here so its pin, its claim and its
+			// disposal follow the same bookkeeping as the two views the row already had.
+			const silentOpen = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
 			const claims = ClineProvider["durableViewPinWriteOwnersByViewId"]
 			const pinOf = (viewId: string): string | undefined =>
 				(
@@ -10102,8 +10111,14 @@ describe("ClineProvider", () => {
 			await seedSurfaces(first)
 			await seedSurfaces(closed)
 			await seedSurfaces(live)
+			await seedSurfaces(silentOpen)
 			await live.setViewStateId("overlap-live-view")
 			await live.saveViewState("currentApiConfigName", originalProfile.name)
+			await silentOpen.setViewStateId("overlap-silent-open-view")
+			await silentOpen.saveViewState("currentApiConfigName", originalProfile.name)
+			// Review comment 4753606237 control view: an open editor that pins the deleted profile and never
+			// selects anything after that, so the only writer its pin ever had is its own selection and then
+			// whatever the deletions stamped on it.
 			await closed.setViewStateId("overlap-closed-view")
 			await closed.saveViewState("currentApiConfigName", originalProfile.name)
 			const priorClaim = claims.get("overlap-closed-view")
@@ -10113,7 +10128,7 @@ describe("ClineProvider", () => {
 			// tracked as it is created, and the finally below does all of it, so an assertion failing in
 			// the middle cannot leave the first deletion waiting on an activation gate that nobody is
 			// left to open while the spies stay mocked and the providers stay alive.
-			const built: ClineProvider[] = [first, closed, live]
+			const built: ClineProvider[] = [first, closed, live, silentOpen]
 			const cleanups: Array<() => void> = []
 			const startedDeletions: Array<Promise<unknown>> = []
 			const firstPost = vi.spyOn(first, "postStateToWebview").mockResolvedValue(undefined)
@@ -10166,13 +10181,18 @@ describe("ClineProvider", () => {
 				await ClineProvider["persistedViewStateWriteQueue"]
 				expect(pinOf("overlap-closed-view")).toBe(replacementProfile.name)
 				expect(claims.get("overlap-closed-view")).not.toBe(priorClaim)
-				// The live view chooses for itself after the second rollback: the ownership guard is
-				// what keeps that newer selection out of the first rollback reach.
-				await live.saveViewState("currentApiConfigName", keeperProfile.name)
+				// Review comment 4753606237: the live view selects for itself after the second rollback, and it
+				// selects the very name the first deletion had just written into this pin. The name therefore
+				// cannot say whose write it is - only the writer token can - so this is the selection the
+				// ownership guard has to stop, not one a name comparison would have skipped on its own.
+				await live.saveViewState("currentApiConfigName", replacementProfile.name)
 				releaseFirstActivation()
 				await expect(firstDeletion).rejects.toThrow("overlap first activation down")
 				await ClineProvider["persistedViewStateWriteQueue"]
-				expect(pinOf("overlap-live-view")).toBe(keeperProfile.name)
+				expect(pinOf("overlap-live-view")).toBe(replacementProfile.name)
+				// Direct private access: the same view own buffer behind that pin, so a rollback that skipped only
+				// the durable entry cannot hide behind the stored name.
+				expect(live["viewLocalState"].currentApiConfigName).toBe(replacementProfile.name)
 				// The first rollback puts the pin it wrote back together with the claim its own re-point
 				// replaced on the id-keyed record - not the token the second deletion left behind - so
 				// the closed view ends where it stood before either deletion, and the record describes
@@ -10180,6 +10200,14 @@ describe("ClineProvider", () => {
 				expect(pinOf("overlap-closed-view")).toBe(originalProfile.name)
 				expect(claims.has("overlap-closed-view")).toBe(priorClaimWasRecorded)
 				expect(claims.get("overlap-closed-view")).toBe(priorClaim)
+
+				// Review comment 4753606237 control: the open editor that never selected for itself comes back too,
+				// stored entry and buffer both. A rollback that skipped every open editor - the shape the row
+				// describes - fails here even though it passes the live check above.
+				expect(pinOf("overlap-silent-open-view")).toBe(originalProfile.name)
+				// Direct private access: the buffer behind that pin, so the live replay leg is measured and not
+				// only the stored name.
+				expect(silentOpen["viewLocalState"].currentApiConfigName).toBe(originalProfile.name)
 			} finally {
 				releaseFirstActivation()
 				// Drain every deletion this row started first: a deletion whose gate is opened only here
