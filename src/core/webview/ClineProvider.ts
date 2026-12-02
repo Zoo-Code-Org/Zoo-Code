@@ -4123,7 +4123,14 @@ export class ClineProvider
 		// instead would let a profile whose name contains "not found" swallow an
 		// unrelated failure.
 		try {
-			await this.providerSettingsManager.deleteConfig(profileToDelete.name)
+			// The delete below is a whole-profiles-file write built from a map this call loads.
+			// Join the critical section every other view already joins for its own save, rename and
+			// webview delete: without it a save through another manager instance - the sidebar and
+			// each editor tab construct their own over the same secrets - lands between this load
+			// and this store, and the map written here simply lacks that profile.
+			await this.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+				await this.providerSettingsManager.deleteConfig(profileToDelete.name)
+			})
 		} catch (error) {
 			if (!(error instanceof ProviderSettingsNotFoundError)) {
 				throw error
@@ -4308,7 +4315,22 @@ export class ClineProvider
 					// delete committed), so saveConfig would otherwise mint a new one while the
 					// mode mappings and task pins still name the original. Only the name is dropped.
 					const { name: _previousName, ...previousSettings } = previousRecord
-					await this.providerSettingsManager.saveConfig(profileToDelete.name, previousSettings)
+					// Restore only what this deletion still owns: inside the very section this undoes the
+					// delete, ask the store whether the name came back since the snapshot. A newer writer
+					// that re-created it owns that record, and replaying this pre-delete copy over it
+					// would put back a record nobody wrote.
+					const recordRestored = await this.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						if (await this.providerSettingsManager.hasConfig(profileToDelete.name)) {
+							return false
+						}
+						await this.providerSettingsManager.saveConfig(profileToDelete.name, previousSettings)
+						return true
+					})
+					if (!recordRestored) {
+						this.log(
+							`[deleteProviderProfile] left the manager record of ${profileToDelete.name} to a newer writer`,
+						)
+					}
 				} catch (restoreError) {
 					this.log(
 						`[deleteProviderProfile] failed to restore the manager record '${profileToDelete.name}': ${

@@ -6520,6 +6520,186 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("waits for another view's critical section before deleting the profile record", async () => {
+			const events: string[] = []
+			let releaseOtherView!: () => void
+			const otherViewHold = new Promise<void>((resolve) => {
+				releaseOtherView = resolve
+			})
+			// A promise-chain double, matching the real shared lock: a caller queues behind
+			// whoever holds the section instead of running inline.
+			let section: Promise<unknown> = Promise.resolve()
+			const runExclusiveAcrossInstances = <T>(cb: () => Promise<T>): Promise<T> => {
+				const run = section.then(cb)
+				section = run.then(
+					() => {},
+					() => {},
+				)
+				return run
+			}
+			const oldProfile: ProviderSettingsEntry = {
+				name: "old-profile",
+				id: "old-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "keeper-profile",
+				id: "keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+			await provider.setValue("currentApiConfigName", keeperProfile.name)
+			// This view pins a profile the deletion does not touch, so the flow reaches the store
+			// write without running the activation write group that follows it.
+			await provider.saveViewState("currentApiConfigName", keeperProfile.name)
+			// @ts-ignore - Replace providerSettingsManager with a test double.
+			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances,
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: name === oldProfile.name ? "old-id" : "keeper-id",
+					apiProvider:
+						name === oldProfile.name ? providerIdentifiers.openrouter : providerIdentifiers.anthropic,
+				})),
+				hasConfig: vi.fn().mockResolvedValue(true),
+				getSelectionAndModeConfigs: vi.fn().mockResolvedValue({
+					currentApiConfigName: keeperProfile.name,
+					modeApiConfigs: {},
+				}),
+				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
+				deleteConfig: vi.fn(async () => {
+					events.push("deleteConfig")
+				}),
+				saveConfig: vi.fn().mockResolvedValue("keeper-id"),
+				activateProfile: vi.fn(),
+				setModeConfig: vi.fn(),
+			}
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			// Another view's save holds the section across its own read-modify-write of the same
+			// secrets-backed file.
+			const heldSection = runExclusiveAcrossInstances(async () => {
+				events.push("otherViewEnter")
+				await otherViewHold
+				events.push("otherViewExit")
+			})
+			const deletion = provider.deleteProviderProfile(oldProfile)
+			await new Promise((resolve) => setImmediate(resolve))
+
+			// The delete rewrites the whole profiles file from the map it just loaded, so it may
+			// not start while that other view is still inside the section: it queues behind it the
+			// way the save, rename and webview delete paths already do.
+			expect(events).toEqual(["otherViewEnter"])
+
+			releaseOtherView()
+			await deletion
+			await heldSection
+
+			expect(events).toEqual(["otherViewEnter", "otherViewExit", "deleteConfig"])
+			await provider.dispose()
+		})
+
+		it("leaves a record a newer writer re-created during the deletion to that writer", async () => {
+			const events: string[] = []
+			const profiles: Record<string, Record<string, unknown>> = {
+				"old-profile": {
+					id: "old-id",
+					apiProvider: providerIdentifiers.openrouter,
+					apiKey: "old-key",
+				},
+				"keeper-profile": {
+					id: "keeper-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "keeper-key",
+				},
+			}
+			const oldProfile: ProviderSettingsEntry = {
+				name: "old-profile",
+				id: "old-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			const keeperProfile: ProviderSettingsEntry = {
+				name: "keeper-profile",
+				id: "keeper-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("listApiConfigMeta", [oldProfile, keeperProfile])
+			await provider.setValue("currentApiConfigName", "old-profile")
+			// This view pins a profile the deletion does not touch: the first write this deletion
+			// makes after the committed store delete is the shared profile list, and that is the
+			// write that fails below, so the deletion is compensated.
+			await provider.saveViewState("currentApiConfigName", keeperProfile.name)
+			const logSpy = vi.spyOn(provider, "log")
+			// @ts-ignore - Replace providerSettingsManager with a test double.
+			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({ name, ...profiles[name] })),
+				hasConfig: vi.fn(async (name: string) => name in profiles),
+				getSelectionAndModeConfigs: vi.fn().mockResolvedValue({
+					currentApiConfigName: "old-profile",
+					modeApiConfigs: {},
+				}),
+				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
+				deleteConfig: vi.fn(async () => {
+					events.push("deleteConfig")
+					delete profiles["old-profile"]
+					// Another view saves this same name again before this deletion own rollback runs,
+					// so the record the store holds from here on is newer than the snapshot this
+					// deletion captured before it deleted anything.
+					profiles["old-profile"] = {
+						id: "recreated-id",
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "rival-key",
+					}
+					events.push("otherViewRecreate")
+				}),
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					events.push("saveConfig")
+					profiles[name] = { ...settings }
+					return "restored-id"
+				}),
+				activateProfile: vi.fn(),
+				setModeConfig: vi.fn(),
+			}
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			// The first write after the committed store delete fails: the deletion must be
+			// compensated rather than left half-applied.
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key) => {
+				if (key === "listApiConfigMeta") {
+					throw new Error("state write down")
+				}
+			})
+
+			await expect(provider.deleteProviderProfile(oldProfile)).rejects.toThrow("state write down")
+
+			// The compensation ran, but the name came back holding a record this deletion never
+			// wrote: replaying the pre-delete copy here would put that newer writer's record away
+			// again, so the restore stands down and the store keeps the newer record.
+			expect(events).toEqual(["deleteConfig", "otherViewRecreate"])
+			expect(profiles["old-profile"]).toEqual({
+				id: "recreated-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "rival-key",
+			})
+			expect(logSpy).toHaveBeenCalledWith(
+				expect.stringContaining("left the manager record of old-profile to a newer writer"),
+			)
+			await provider.dispose()
+		})
+
 		it("keeps the mutation queue owned by a mode switch past its timeout", async () => {
 			// The fake timers, the provider, the gate and the prototype spy are declared
 			// before the try below so its finally block can name them: a failed assertion
@@ -12256,6 +12436,7 @@ describe("ClineProvider", () => {
 			// reports the secret as already gone: an idempotent no-op that must still prune
 			// the stale list entry and re-point the pin.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				deleteConfig: vi.fn().mockRejectedValue(new ProviderSettingsNotFoundError("missing")),
 				activateProfile: vi.fn().mockResolvedValue(keeperProfile),
 				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
@@ -12317,6 +12498,7 @@ describe("ClineProvider", () => {
 			})
 			// @ts-ignore - Replace providerSettingsManager with a double whose deletion fails.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				deleteConfig: vi.fn().mockRejectedValue(new Error("storage down")),
 				activateProfile: vi.fn().mockResolvedValue(keeperProfile),
 				listConfig: vi.fn().mockResolvedValue([keeperProfile]),
@@ -12387,6 +12569,7 @@ describe("ClineProvider", () => {
 			})
 			// @ts-ignore - Replace providerSettingsManager with a test double.
 			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
 				deleteConfig: vi.fn().mockResolvedValue(undefined),
 				activateProfile: vi.fn().mockResolvedValue(replacementProfile),
 				listConfig: vi.fn().mockResolvedValue([replacementProfile, pinnedProfile]),
