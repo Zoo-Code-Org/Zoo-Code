@@ -69,6 +69,46 @@ describe("mergeClineMessageSnapshots", () => {
 		expect(reads).toBeLessThan(30_000)
 	})
 
+	const message = (text: string, messageId?: string | number) => ({
+		ts: 1,
+		type: "say",
+		say: "text",
+		text,
+		...(messageId === undefined ? {} : { messageId }),
+	})
+
+	it.each([
+		{
+			name: "uses a legacy record when no ID matches",
+			existing: [message("unrelated", "disk"), { ...message("legacy"), isAnswered: true }],
+			incoming: [message("update", "new")],
+			expected: [{ ...message("update", "new"), isAnswered: true }, message("unrelated", "disk")],
+		},
+		{
+			name: "matches a missing incoming ID to a legacy record",
+			existing: [message("unrelated", "disk"), { ...message("legacy"), isAnswered: true }],
+			incoming: [message("update")],
+			expected: [{ ...message("update"), isAnswered: true }, message("unrelated", "disk")],
+		},
+		{
+			name: "consumes duplicate IDs in disk order",
+			existing: [message("first", "duplicate"), message("second", "duplicate"), message("third", "duplicate")],
+			incoming: [
+				{ ...message("stale first", "duplicate"), partial: true },
+				{ ...message("stale second", "duplicate"), partial: true },
+			],
+			expected: [message("first", "duplicate"), message("second", "duplicate"), message("third", "duplicate")],
+		},
+		{
+			name: "keeps a non-string disk ID separate from the legacy queue",
+			existing: [message("numeric ID", 7), { ...message("legacy"), isAnswered: true }],
+			incoming: [message("numeric incoming ID", 7)],
+			expected: [{ ...message("numeric incoming ID", 7), isAnswered: true }, message("numeric ID", 7)],
+		},
+	])("$name in a same-timestamp group", ({ existing, incoming, expected }) => {
+		expect(mergeClineMessageSnapshots(existing, incoming)).toEqual(expected)
+	})
+
 	it.each([true, false])(
 		"preserves a large disk-only tail without a spread-argument overflow (timestamped=%s)",
 		(timestamped) => {
