@@ -298,4 +298,70 @@ describe("Amazon Bedrock Inference Profiles", () => {
 			expect(model.id).toBe("us.anthropic.claude-3-sonnet-20240229-v1:0")
 		})
 	})
+
+	describe("Amazon Ergo 1.0 (model id without a -v1:0 suffix)", () => {
+		// amazon.ergo-1.0 is cross-region inference only: US Geo (us.) and Global (global.)
+		// profiles, and its id carries no -v1:0 suffix unlike nova/titan ids.
+		it("should apply us. prefix with cross-region inference enabled", () => {
+			const handler = createHandler({
+				awsUseCrossRegionInference: true,
+				awsRegion: "us-east-1",
+				apiModelId: "amazon.ergo-1.0",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("us.amazon.ergo-1.0")
+		})
+
+		it("should apply global. prefix when global inference is enabled", () => {
+			const handler = createHandler({
+				awsUseGlobalInference: true,
+				awsRegion: "us-east-1",
+				apiModelId: "amazon.ergo-1.0",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("global.amazon.ergo-1.0")
+		})
+
+		it("should prioritize global. over us. when both are enabled", () => {
+			const handler = createHandler({
+				awsUseCrossRegionInference: true,
+				awsUseGlobalInference: true,
+				awsRegion: "us-east-1",
+				apiModelId: "amazon.ergo-1.0",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("global.amazon.ergo-1.0")
+		})
+
+		it("should keep the registry model info through prefixing so the profile stays invokable", () => {
+			const handler = createHandler({
+				awsUseCrossRegionInference: true,
+				awsRegion: "us-east-1",
+				apiModelId: "amazon.ergo-1.0",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("us.amazon.ergo-1.0")
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.maxTokens).toBe(131_072)
+			expect(model.info.supportsImages).toBe(false)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.inputPrice).toBe(1.0)
+			expect(model.info.outputPrice).toBe(3.0)
+			expect(model.info.cacheWritesPrice).toBe(1.25)
+			expect(model.info.cacheReadsPrice).toBe(0.03)
+		})
+
+		it("should resolve registry info from a prefixed profile id via getModelById", () => {
+			const handler = createHandler()
+
+			const model = handler.getModelById("global.amazon.ergo-1.0")
+			expect(model.id).toBe("amazon.ergo-1.0")
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.inputPrice).toBe(1.0)
+		})
+	})
 })

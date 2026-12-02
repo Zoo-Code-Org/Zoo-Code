@@ -167,6 +167,24 @@ export const bedrockModels = {
 		maxCachePoints: 1,
 		cachableFields: ["system"],
 	},
+	// Amazon Ergo 1.0 - cross-region inference only (no in-region availability).
+	// Prices are Global CRIS list prices; US CRIS bills 1.10/3.30/0.033/1.375 per million tokens.
+	// Pricing: $1.00/$3.00 input/output per million tokens, 30-minute TTL cache write $1.25,
+	// cache read $0.03 (https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)
+	"amazon.ergo-1.0": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: false,
+		supportsPromptCache: true,
+		inputPrice: 1.0,
+		outputPrice: 3.0,
+		cacheWritesPrice: 1.25, // per million tokens (30-minute TTL cache write)
+		cacheReadsPrice: 0.03, // per million tokens
+		minTokensPerCachePoint: 1024,
+		maxCachePoints: 1,
+		cachableFields: ["system"],
+		description: "Amazon Ergo 1.0 - 1M context, effort-based reasoning, cross-region inference only",
+	},
 	"anthropic.claude-sonnet-4-20250514-v1:0": {
 		maxTokens: 8192,
 		contextWindow: 200_000,
@@ -804,6 +822,7 @@ export const BEDROCK_GLOBAL_INFERENCE_MODEL_IDS = [
 	"anthropic.claude-haiku-5-5",
 	"anthropic.claude-fable-5-1",
 	"anthropic.claude-fable-5",
+	"amazon.ergo-1.0", // cross-region inference only — US Geo and Global profiles
 ] as const
 
 // Amazon Bedrock Service Tier types
