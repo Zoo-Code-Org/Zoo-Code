@@ -87,10 +87,8 @@ export function handleProviderError(
 		const cause = error.cause
 		const causeCode = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined
 		const causeDetail =
-			msg === "terminated"
-				? cause instanceof Error
-					? ` (response stream ended unexpectedly; cause: ${cause.message}${typeof causeCode === "string" ? `; code: ${causeCode}` : ""})`
-					: " (response stream ended unexpectedly; check provider/server logs)"
+			msg === "terminated" && cause instanceof Error
+				? ` (response stream ended unexpectedly; cause: ${cause.message}${typeof causeCode === "string" ? `; code: ${causeCode}` : ""})`
 				: ""
 
 		// Log the original error details for debugging

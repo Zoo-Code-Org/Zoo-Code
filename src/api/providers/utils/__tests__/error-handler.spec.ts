@@ -272,11 +272,9 @@ describe("handleProviderError", () => {
 			expect(result.cause).toBe(original)
 		})
 
-		it("explains a terminated stream even when no cause is attached", () => {
+		it("preserves the existing message when no cause is attached", () => {
 			const result = handleProviderError(new TypeError("terminated"), providerName)
-			expect(result.message).toBe(
-				"TestProvider completion error: terminated (response stream ended unexpectedly; check provider/server logs)",
-			)
+			expect(result.message).toBe("TestProvider completion error: terminated")
 		})
 	})
 
