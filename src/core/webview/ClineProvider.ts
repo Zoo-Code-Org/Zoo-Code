@@ -3274,11 +3274,14 @@ export class ClineProvider
 							// re-point, so the store is re-pointed here rather than above.
 							await this.contextProxy.setValue("currentApiConfigName", profileToActivate)
 						}
-						// This view's nested overlay (viewLocalState.apiConfiguration, seeded
-						// by loadViewState) still serves the deleted profile's configuration:
-						// replace it with the survivor's so the re-pointed pin serves matching
-						// settings. A view pinned to another profile keeps its own overlay.
-						await this._saveViewLocalStateFromMutation({ apiConfiguration: survivingSettings })
+						// This view's pin and its nested overlay (viewLocalState.apiConfiguration, seeded by
+						// loadViewState) both still describe the deleted profile: move the pair onto the survivor
+						// together, so the re-pointed pin never serves settings of a profile it no longer names.
+						// A view pinned to another profile keeps its own pair.
+						await this._saveViewLocalStateFromMutation({
+							currentApiConfigName: profileToActivate,
+							apiConfiguration: survivingSettings,
+						})
 					}
 					// A live task of this view that runs under the deleted profile keeps the handler
 					// built from its settings and the deleted sticky name until it is rebuilt - the same

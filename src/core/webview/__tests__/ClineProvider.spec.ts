@@ -7200,10 +7200,126 @@ describe("ClineProvider", () => {
 		expect(durable["listApiConfigMeta"]).toEqual(storeTruth)
 		expect(durable["currentApiConfigName"]).toBe("survivor")
 		expect(deleter.getValue("currentApiConfigName")).toBe("survivor")
-		// The view-local buffer is a pin, not a byproduct of the shared write: it keeps naming
-		// the profile the view pinned (the shipped rule), while the durable selection moved.
-		expect(deleter["viewLocalState"].currentApiConfigName).toBe("deleted")
+		// The pin is a pair, not a byproduct of the shared write: the survivor's settings land in this
+		// view's buffer beside the survivor's name, so the name follows instead of staying on the
+		// profile the deletion removed.
+		expect(deleter["viewLocalState"].currentApiConfigName).toBe("survivor")
 		await deleter.dispose()
+	})
+
+	it("moves the initiating view's pin onto the survivor when its settings land", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		const viewStateId = "pair-repin-view"
+		const deletedSettings = { apiProvider: providerIdentifiers.openrouter, openRouterModelId: "deleted-model" }
+		const survivorSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "survivor-key" }
+		const storeTruth: ProviderSettingsEntry[] = [
+			{ name: "survivor", id: "survivor-id", apiProvider: providerIdentifiers.anthropic },
+		]
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		// Both the shared selection and this view's pin name the profile being deleted, and the
+		// survivor's settings resolve: the pair half of the repair is what this row is about.
+		await deleter["setViewStateId"](viewStateId)
+		await deleter.saveViewState("currentApiConfigName", "deleted")
+		await deleter["_saveViewLocalStateFromMutation"]({ apiConfiguration: deletedSettings })
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: vi.fn().mockResolvedValue({ name: "survivor" }),
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				...survivorSettings,
+			}),
+			listConfig: vi.fn().mockResolvedValue(storeTruth),
+		}
+		const memento = mockContext.globalState as unknown as Record<string, unknown>
+		const durable: Record<string, unknown> = {}
+		memento["update"] = vi.fn((key: unknown, value: unknown) => {
+			durable[key as string] = value
+			return Promise.resolve(undefined)
+		})
+		await expect(deleter.deleteProviderProfile(profileToDelete)).resolves.toBeUndefined()
+
+		// The pin is a pair: the name and the overlay move together, or getValues() hands out the
+		// survivor's settings under the name of a profile the store no longer has.
+		expect(deleter["viewLocalState"].currentApiConfigName).toBe("survivor")
+		expect(deleter.getValues().currentApiConfigName).toBe("survivor")
+		// The durable per-view record is written from the same mutation, so a restart resolves the
+		// survivor instead of looking up the deleted profile and dropping the pin altogether.
+		const viewStatesAfter = (durable["viewStates"] ?? {}) as Record<string, { currentApiConfigName?: string }>
+		expect(viewStatesAfter[viewStateId]?.currentApiConfigName).toBe("survivor")
+		// The overlay already moved before this fix; the row keeps asserting it so the mutation is
+		// not credited with a half that was already there.
+		expect(deleter.getValues().apiConfiguration).toMatchObject(survivorSettings)
+		expect(deleter.getValues().apiConfiguration).not.toHaveProperty("openRouterModelId")
+		// The shared selection is still a separate write, not a side effect of the pin.
+		expect(deleter.getValue("currentApiConfigName")).toBe("survivor")
+
+		await deleter.dispose()
+	})
+
+	it("leaves a view pinned to another profile with the pair it pinned", async () => {
+		const contextProxy = new ContextProxy(mockContext)
+		const deleter = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			contextProxy,
+			new WebviewFocusTracker(),
+		)
+		const other = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"editor",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		const profileToDelete: ProviderSettingsEntry = { name: "deleted", id: "deleted-id" }
+		const ownSettings = { apiProvider: providerIdentifiers.openrouter, openRouterModelId: "own-model" }
+		const survivorSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "survivor-key" }
+		vi.spyOn(deleter, "log").mockImplementation(() => {})
+		vi.spyOn(deleter, "postStateToWebview").mockResolvedValue(undefined)
+		await contextProxy.setValue("listApiConfigMeta", [
+			{ name: "deleted", id: "deleted-id" },
+			{ name: "survivor", id: "survivor-id" },
+		])
+		await contextProxy.setValue("currentApiConfigName", "deleted")
+		await other.saveViewState("currentApiConfigName", "other")
+		await other["_saveViewLocalStateFromMutation"]({ apiConfiguration: ownSettings })
+		;(deleter as MemberSwapTarget).providerSettingsManager = {
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+			activateProfile: vi.fn().mockResolvedValue({ name: "survivor" }),
+			getProfile: vi.fn().mockResolvedValue({
+				name: "survivor",
+				id: "survivor-id",
+				...survivorSettings,
+			}),
+			listConfig: vi.fn().mockResolvedValue([{ name: "survivor", id: "survivor-id" }]),
+		}
+		await expect(deleter.deleteProviderProfile(profileToDelete)).resolves.toBeUndefined()
+
+		// Only views that pinned the deleted profile are re-pointed. A view pinned elsewhere keeps
+		// both halves of its pair even though the survivor's settings went into the shared store:
+		// re-pointing every view would overwrite a selection this view never abandoned.
+		expect(other["viewLocalState"].currentApiConfigName).toBe("other")
+		expect(other["viewLocalState"].apiConfiguration).toEqual(ownSettings)
+		expect(other.getValues().currentApiConfigName).toBe("other")
+
+		await deleter.dispose()
+		await other.dispose()
 	})
 	it("continues the selection repair and the state post when the shared selection write fails after the deletion", async () => {
 		const contextProxy = new ContextProxy(mockContext)
