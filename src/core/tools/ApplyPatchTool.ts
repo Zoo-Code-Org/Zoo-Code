@@ -107,6 +107,14 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		// the delete read of the same path verified a newer version, wrote it into the one entry per path,
 		// and the edit guard then authorized the older queued bytes with a token no read earned for them.
 		const queuedPublishVersions = new Map<string, string | null>()
+		// Paths this patch already committed a publish to. Every hunk read runs before any publish
+		// (processAllHunks builds all the change content up front), so a later in-place update of a
+		// path another change already published holds content built from a reading that predates that
+		// publish: publishing it writes the whole file again and drops the earlier change, while the
+		// tool has already reported that change as saved. Row 4509006990. The map above cannot see
+		// this when the earlier publish left the registry naming the same version - the flag-off save
+		// does not re-record - so this set is what makes the refusal hold for both save modes.
+		const publishedByThisPatch = new Set<string>()
 		const forgetToolObservationsIfCurrent = (): void => {
 			for (const [observedPath, entry] of toolObservations) {
 				if (task.observationRegistry.get(observedPath) === entry) {
@@ -362,6 +370,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						isWriteProtected,
 						toolObservations,
 						verifiedReadTokens,
+						publishedByThisPatch,
 					)
 				}
 			}
@@ -574,6 +583,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		isWriteProtected: boolean,
 		toolObservations: Map<string, FileObservation>,
 		verifiedReadTokens: Map<string, string>,
+		publishedByThisPatch: Set<string>,
 	): Promise<void> {
 		const { askApproval, pushToolResult } = callbacks
 
@@ -603,6 +613,14 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		task.diffViewProvider.originalContent = originalContent
 
 		// Generate and validate diff
+		// Row 4509006990: refuse a second in-place publish of one path before its approval is asked.
+		// A change that moves this path publishes at a different path, so it is not this hazard - the
+		// version compare in the publish loop already covers what lands on the path it moved away from.
+		if (change.movePath === undefined && publishedByThisPatch.has(absolutePath)) {
+			throw new ApplyPatchError(
+				`Cannot apply patch to ${relPath}: an earlier change in this patch already published ${relPath}, and this change's content was built from the reading that ran before that publish, so publishing it would write the whole file over the earlier change and drop it. apply_patch refuses rather than dropping a change the model asked for; fold both edits into one section, or re-read the file and re-apply the patch.`,
+			)
+		}
 		const diff = formatResponse.createPrettyPatch(relPath, originalContent, newContent)
 		if (!diff) {
 			pushToolResult(`No changes needed for '${relPath}'`)
@@ -934,6 +952,9 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					approvedCanonicalTarget,
 				)
 			}
+			// This path now holds what this change committed. A later in-place update of it in the same
+			// patch would publish content that predates this write.
+			publishedByThisPatch.add(absolutePath)
 
 			await task.fileContextTracker.trackFileContext(relPath, "roo_edited" as RecordSource)
 			// The publish owns this path now, so the sweep in the finally block leaves its

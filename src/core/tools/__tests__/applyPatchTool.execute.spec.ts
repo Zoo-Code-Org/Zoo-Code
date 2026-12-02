@@ -308,6 +308,21 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 -written by another writer
 +modified second content
 *** End Patch`
+	// Row 4509006990: two Update sections for one path with nothing written between the two reads. Both
+	// hunks match the content the first read found, so the second section's content describes the very
+	// version the first section read, and publishing it writes the whole file over what the first
+	// section saved - the tool had already reported that section as saved. The rows below run the
+	// patch in each of the three save modes, then pin the two shapes this refusal does not claim.
+	const twoInPlaceUpdatesPatch = `*** Begin Patch
+*** Update File: src/thing.ts
+@@
+-original file content
++modified first content
+*** Update File: src/thing.ts
+@@
+-original file content
++modified second content
+*** End Patch`
 	// The same divergence reached through a read that publishes nothing. A delete records the content it
 	// removes and publishes by unlinking, so its own read is not a publish - but the registry keeps one
 	// entry per path, and the guarded publish runs on that standing entry, so a delete read that sees a
@@ -3117,5 +3132,146 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(path.resolve("/workspace/project", "src/thing.ts"))
 		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Successfully deleted"))
 		expect(mockTask.consecutiveMistakeCount).toBe(0)
+	})
+
+	it("update: refuses a second in-place update of a path this patch already published", async () => {
+		// Row 4509006990 (Major - Data Integrity & Integration - Quick win): the hunk reads all run
+		// before any publish (processAllHunks builds every change up front), so both sections of
+		// this patch built their content from the same reading. Publishing the second writes the
+		// whole file over the change the first one committed and drops it, while the tool has
+		// already answered "Saved file" for it. The refusal belongs to the publish stage: the
+		// version compare at ApplyPatchTool.ts:343-354 cannot see this shape, because both sections
+		// verified the SAME version - it refuses only a publish that moved the version the registry
+		// names, and the flag-off save below re-records nothing at all.
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		// The default experiment arm is preventFocusDisruption on, so the guarded-shaped save double
+		// is what runs here; the row below takes the flag-off arm and the one after it the real guard.
+		// The readFile double keeps its implementation across rows - vi.clearAllMocks() clears calls,
+		// not implementations - so this row states the content both of its hunks match rather than
+		// inheriting whatever a neighbouring row armed.
+		mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+		await runPatch(twoInPlaceUpdatesPatch)
+		// One publish, and it is the first section's content.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/thing.ts")
+		expect(mockSaveDirectly.mock.calls[0]?.[1]).toBe("modified first content\n")
+		expect(mockSaveChanges).not.toHaveBeenCalled()
+		// The second section never got its approval: the refusal is offered before the prompt,
+		// so the user is not asked to approve a publish the tool already knows it will refuse.
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "ApplyPatchError",
+				message: expect.stringContaining("an earlier change in this patch already published src/thing.ts"),
+			}),
+		)
+		// What the patch leaves is the first change, half-applied rather than silently overwritten:
+		// the same contract row 4758418975 pinned at spec 2290-2309 for the moved-onto case.
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).toContain("Saved file")
+		expect(reported).not.toContain("modified second content")
+		// The refusal is the tool's own judgement about this patch, not a model mistake, so it does
+		// not inflate the mistake counter, and the path that published keeps its observation.
+		expect(mockTask.consecutiveMistakeCount).toBe(0)
+		expect(mockTask.observationRegistry.get(targetKey)?.version).toBe(
+			"7:4242:1234:1700000000123456789:1700000000789999999",
+		)
+	})
+
+	it("update: refuses the second in-place update after the guarded publish committed the first", async () => {
+		// The same refusal with the save double handed to the real guard, so the first section
+		// commits through the staging rename the guard uses rather than through a plain double.
+		// The guard refreshes the standing entry to the version it wrote (guardedWrite.ts:710),
+		// which is the state row 4758418975 named; what refuses the second section here is that
+		// this patch already published the path, not a version compare.
+		delegateSaveDoubleToGuard()
+		const writeDoubles = vi.mocked(fsPromises as unknown as { default: { rename: ReturnType<typeof vi.fn> } })
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		// The readFile double keeps its implementation across rows - vi.clearAllMocks() clears calls,
+		// not implementations - so this row states the content both of its hunks match rather than
+		// inheriting whatever a neighbouring row armed.
+		mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+		await runPatch(twoInPlaceUpdatesPatch)
+		// One committed publish: one staging rename onto the path, and one save call.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+		expect(writeDoubles.default.rename).toHaveBeenCalledTimes(1)
+		expect(writeDoubles.default.rename).toHaveBeenCalledWith(expect.any(String), targetKey)
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "ApplyPatchError",
+				message: expect.stringContaining("an earlier change in this patch already published src/thing.ts"),
+			}),
+		)
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).toContain("Saved file")
+		expect(reported).not.toContain("modified second content")
+	})
+
+	it("update: refuses the second in-place update on the flag-off save too, not only the guarded one", async () => {
+		// The other save mode: with the flag off the update publishes through the diff view's own
+		// save (ApplyPatchTool.ts:929-935), which re-records nothing, so no version compare
+		// could ever notice the second section's stale content. The refusal is therefore asked
+		// independently of which save runs - the finding's own condition named only the guarded
+		// mode, and losing the change is worse here.
+		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
+		// The readFile double keeps its implementation across rows - vi.clearAllMocks() clears calls,
+		// not implementations - so this row states the content both of its hunks match rather than
+		// inheriting whatever a neighbouring row armed.
+		mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+		await runPatch(twoInPlaceUpdatesPatch)
+		expect(mockSaveChanges).toHaveBeenCalledTimes(1)
+		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "ApplyPatchError",
+				message: expect.stringContaining("an earlier change in this patch already published src/thing.ts"),
+			}),
+		)
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).toContain("Saved file")
+		expect(reported).not.toContain("modified second content")
+	})
+
+	it("update: publishes both sections when the two updates target two different paths", async () => {
+		// The scope of the refusal above, taken from the other side: what is refused is a second
+		// write onto a path this patch already committed, not a patch that happens to hold two
+		// Update sections. Two paths stay the ordinary shape - both publishes run, both are
+		// reported, and nothing is refused.
+		// The readFile double keeps its implementation across rows - vi.clearAllMocks() clears calls,
+		// not implementations - so this row states the content both of its hunks match rather than
+		// inheriting whatever a neighbouring row armed.
+		mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+		await runPatch(twoUpdatePatch)
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+		expect(mockSaveDirectly.mock.calls.map((call) => String(call[0]))).toEqual(["src/first.ts", "src/second.ts"])
+		expect(mockAskApproval).toHaveBeenCalledTimes(2)
+		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(mockTask.consecutiveMistakeCount).toBe(0)
+	})
+
+	it("update: leaves an update followed by a move of the same path alone", async () => {
+		// The other boundary: a change that moves this path publishes at a different path, so it
+		// is not the hazard this refusal is about - the same carve-out row 4758418975 wrote into
+		// the version compare at ApplyPatchTool.ts:340-342. The in-place update records its path
+		// as published, and the move that follows is untouched: both saves still run, and the
+		// row 2207 pins what the move publish is then authorized to claim.
+		// The readFile double keeps its implementation across rows - vi.clearAllMocks() clears calls,
+		// not implementations - so this row states the content both of its hunks match rather than
+		// inheriting whatever a neighbouring row armed.
+		mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+		await runPatch(updateThenMovePatch)
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
+		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
+		expect(mockAskApproval).toHaveBeenCalledTimes(2)
+		expect(mockHandleError).not.toHaveBeenCalled()
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported.split("Saved file").length - 1).toBe(2)
 	})
 })
