@@ -41,11 +41,14 @@ describe("snapshotHistory", () => {
 		)
 	})
 
-	it("preserves null prototypes and safely copies an own __proto__ property", () => {
+	it.each([
+		["normal", Object.prototype],
+		["null", null],
+	] as const)("safely copies an own __proto__ property with a %s prototype", (_label, prototype) => {
 		const original = JSON.parse('{"__proto__":{"polluted":true},"text":"legacy"}') as Record<string, unknown>
-		Object.setPrototypeOf(original, null)
+		if (prototype === null) Object.setPrototypeOf(original, null)
 		const snapshot = snapshotHistory(original)
-		expect(Object.getPrototypeOf(snapshot)).toBe(null)
+		expect(Object.getPrototypeOf(snapshot)).toBe(prototype)
 		expect(Object.hasOwn(snapshot, "__proto__")).toBe(true)
 		expect(snapshot["__proto__"]).toEqual({ polluted: true })
 		expect(snapshot["__proto__"]).not.toBe(original["__proto__"])
@@ -94,11 +97,11 @@ describe("snapshotHistory", () => {
 		expect(getter).toHaveBeenCalledTimes(1)
 	})
 
-	it.each([() => {}, Symbol("uncloneable")])("preserves native clone errors for unsupported values", (value) => {
-		expect(() => snapshotHistory({ value })).toThrow()
-	})
-
-	it("does not treat a proxy as a plain serializable record", () => {
-		expect(() => snapshotHistory({ value: new Proxy({ text: "value" }, {}) })).toThrow()
+	it.each([
+		["function", () => {}],
+		["symbol", Symbol("uncloneable")],
+		["proxy", new Proxy({ text: "value" }, {})],
+	] as const)("preserves DataCloneError for an unsupported %s", (_label, value) => {
+		expect(() => snapshotHistory({ value })).toThrow(expect.objectContaining({ name: "DataCloneError" }))
 	})
 })
