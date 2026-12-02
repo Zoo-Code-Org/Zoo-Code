@@ -230,7 +230,11 @@ type InstallBehavior = "succeed" | "fail" | "hang" | "ignore-term"
 // environment, so a test can prove the side prepared and built a fresh tree
 // without the credential. The build step writes the benign entry the real
 // toolchain would produce, relative to the tree it actually ran in.
-const writePnpmShim = async (dir: string, install: InstallBehavior): Promise<string> => {
+const writePnpmShim = async (
+	dir: string,
+	install: InstallBehavior,
+	build: "complete" | "missing-extension" | "missing-webview" = "complete",
+): Promise<string> => {
 	const shimDir = path.join(dir, "bin")
 	await fs.mkdir(shimDir)
 	const log = (name: string): string => shellQuote(path.join(dir, name))
@@ -260,11 +264,15 @@ const writePnpmShim = async (dir: string, install: InstallBehavior): Promise<str
 	lines.push(
 		"    exit 0",
 		"    ;;",
-		"  build)",
+		"  -w)",
+		'    test "$2" = bundle || exit 1',
 		`    pwd > ${log("pnpm-build-cwd.log")}`,
 		`    git rev-parse HEAD > ${log("pnpm-build-head.log")}`,
 		"    mkdir -p src/dist",
-		"    printf 'benign extension entry\\n' > src/dist/extension.js",
+		build === "missing-extension" ? "    :" : "    printf 'benign extension entry\\n' > src/dist/extension.js",
+		"    mkdir -p src/webview-ui/build/assets",
+		build === "missing-webview" ? "    :" : "    printf 'webview script\\n' > src/webview-ui/build/assets/index.js",
+		"    printf 'webview styles\\n' > src/webview-ui/build/assets/index.css",
 		"    exit 0",
 		"    ;;",
 		"esac",
@@ -323,7 +331,7 @@ const assertSingleWorktree = async (repo: string): Promise<void> => {
 // the caller can prove its removal.
 const assertPreparationRanInFreshTree = async (dir: string, repo: string, commit: string): Promise<string> => {
 	const args = (await fs.readFile(path.join(dir, "pnpm-args.log"), "utf8")).trim().split("\n")
-	assert.deepEqual(args, ["install --frozen-lockfile", "build"])
+	assert.deepEqual(args, ["install --frozen-lockfile", "-w bundle"])
 	const installCwd = (await fs.readFile(path.join(dir, "pnpm-install-cwd.log"), "utf8")).trim()
 	const buildCwd = (await fs.readFile(path.join(dir, "pnpm-build-cwd.log"), "utf8")).trim()
 	const buildHead = (await fs.readFile(path.join(dir, "pnpm-build-head.log"), "utf8")).trim()
@@ -331,6 +339,10 @@ const assertPreparationRanInFreshTree = async (dir: string, repo: string, commit
 	assert.notEqual(installCwd, repo)
 	assert.ok(path.basename(path.dirname(installCwd)).startsWith("coding-evals-side-"))
 	assert.equal(buildHead, commit)
+	assert.equal(
+		await fs.readFile(path.join(dir, "out/artifacts/preparation-diagnostics.txt"), "utf8"),
+		"extensionEntry: ready\nwebviewScript: ready\nwebviewStyles: ready\n",
+	)
 	return installCwd
 }
 
@@ -339,8 +351,8 @@ interface SideResultsFile {
 	runs: { fixtureName: string; repIndex: number; outcome: { outcome: string } }[]
 }
 
-// The launch fails deterministically because the fixture has no host entry,
-// so every repetition is a non-correct record and the side still publishes.
+// The fixture has no VS Code package metadata, so launch fails before a
+// download. Every repetition is a non-correct record and the side publishes.
 const assertPublishedFailedRuns = async (dir: string, commit: string, reps = 1): Promise<void> => {
 	const results = JSON.parse(await fs.readFile(path.join(dir, "out", "side-results.json"), "utf8")) as SideResultsFile
 	assert.equal(results.pins.commit, commit)
@@ -354,6 +366,53 @@ const assertPublishedFailedRuns = async (dir: string, commit: string, reps = 1):
 }
 
 describe("coding side evaluated tree preparation", () => {
+	it(
+		"uses three repetitions per fixture when the operator does not override the shared default",
+		{ timeout: 240_000 },
+		async () => {
+			const dir = await fs.mkdtemp(path.join(os.tmpdir(), "coding-side-default-"))
+			try {
+				const { repo, commit } = await makeFixtureCommit(dir)
+				const trustFile = await writePolicy(dir, [commit])
+				const shimDir = await writePnpmShim(dir, "succeed")
+				const outcome = await runSideScript(
+					preparedArgs(dir, repo, trustFile).slice(2),
+					preparedEnv(dir, shimDir),
+				)
+				assert.equal(outcome.code, 0, outcome.stderr)
+				await assertPublishedFailedRuns(dir, commit, 3)
+			} finally {
+				await fs.rm(dir, { recursive: true, force: true })
+			}
+		},
+	)
+
+	for (const build of ["missing-extension", "missing-webview"] as const) {
+		it(`rejects a successful build with ${build} before any host launch`, { timeout: 240_000 }, async () => {
+			const dir = await fs.mkdtemp(path.join(os.tmpdir(), "coding-side-build-"))
+			try {
+				const { repo, commit } = await makeFixtureCommit(dir)
+				const trustFile = await writePolicy(dir, [commit])
+				const shimDir = await writePnpmShim(dir, "succeed", build)
+				const outcome = await runSideScript(preparedArgs(dir, repo, trustFile), preparedEnv(dir, shimDir))
+				assert.notEqual(outcome.code, 0)
+				assert.match(outcome.stderr, /prepared host build outputs are missing or invalid/)
+				assert.ok(!outcome.stdout.includes("coding-evals: running"))
+				const report = await fs.readFile(path.join(dir, "out/artifacts/preparation-diagnostics.txt"), "utf8")
+				assert.match(
+					report,
+					new RegExp(
+						`${build === "missing-extension" ? "extensionEntry" : "webviewScript"}: missing-or-invalid`,
+					),
+				)
+				await assert.rejects(fs.access(path.join(dir, "out/side-results.json")))
+				const preparedTree = (await fs.readFile(path.join(dir, "pnpm-build-cwd.log"), "utf8")).trim()
+				await assert.rejects(fs.access(preparedTree))
+			} finally {
+				await fs.rm(dir, { recursive: true, force: true })
+			}
+		})
+	}
 	it(
 		"builds a fresh detached worktree of the approved commit and never loads the caller tree",
 		{ timeout: 240_000 },

@@ -122,6 +122,8 @@ release process: a maintainer runs it locally or on demand.
 | `coding-report.ts`     | The self-contained JSON report and the Markdown renderer.                                                                                                |
 | `coding-compare.ts`    | The comparison orchestration and the side result shape.                                                                                                  |
 | `coding-side.mts`      | One comparison side: rebuilds the evaluated tree, then all fixtures times N repetitions on it, graded, with pinned inputs.                               |
+| `coding-summary.mts`   | Validates candidate results through the shared side-result validator and writes the Actions summary.                                                     |
+| `host-build.ts`        | Verifies the extension entry and webview assets before launch. Writes fixed preparation diagnostics.                                                     |
 | `coding-compare.mts`   | Two-commit comparison driver. Writes `comparison-report.json` and `comparison-report.md`.                                                                |
 | `coding-trust.ts`      | The comparison trust policy: approved full commit SHAs, resolution, the approval gate, and the side environment allowlist.                               |
 | `fs-atomic.ts`         | Atomic file publication through same-directory temp files and renames.                                                                                   |
@@ -195,6 +197,64 @@ pnpm coding-evals:side --reps 3 --out /tmp/side-out --trust-file trust-policy.js
 # Full paired comparison of two approved commits.
 pnpm coding-evals:compare --baseline <sha> --candidate <sha> --trust-file trust-policy.json --reps 3 --out /tmp/compare-out
 ```
+
+### Manual GitHub Actions run
+
+The `Coding task evaluations` workflow is the first stage of issue #2085.
+It runs the candidate only. It does not compare or promote approved baselines.
+The report is advisory. It does not block or publish releases.
+
+Before the first run, check the `final-vscode-review-smoke` environment in repository settings.
+Require reviewer approval and restrict deployment branches to `main` only.
+Set its `FINAL_SMOKE_OPENAI_API_KEY` secret to the provider key used by the coding fixtures.
+These settings are required. Workflow YAML cannot enforce environment reviewer settings.
+
+The pre-merge CI validation passed all 15 attempts in run `46338736128`.
+The temporary branch trigger and guard exception have been removed.
+
+A new manual workflow must first exist on the default branch.
+See [GitHub manual workflow requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+
+After this workflow is merged, open Actions, select `Coding task evaluations`, and select `Run workflow` on `main`.
+Review the exact commit SHA before you approve access to the environment.
+The workflow runs five fixtures three times. Each run uses the real provider and can incur charges.
+The side runner builds an isolated worktree and grades in Docker.
+It runs `pnpm -w bundle` in that worktree. Turbo builds the webview as a bundle dependency.
+The generic workspace `pnpm build` command does not create the extension entry.
+Before launch, the runner requires a nonempty extension entry, webview script, and webview stylesheet.
+It writes their readiness to `artifacts/preparation-diagnostics.txt`, then stops if an output is missing or invalid.
+This report contains fixed readiness labels. It contains no host logs, settings, or credentials.
+
+Read the candidate summary and download the artifact for detailed metrics and traces.
+Artifacts expire after 90 days. They are not durable approved baselines.
+An incomplete side fails the summary step. Its available traces remain available for diagnosis.
+Incorrect solutions appear in the advisory report. They do not fail a complete workflow run.
+Infrastructure and grading failures fail the workflow after the summary is written.
+The report and available traces are still uploaded for diagnosis.
+The TypeScript summary command uses `validateSideResultFile` and the shared repetition default.
+The side CLI uses that default too. The workflow does not repeat the value in its command.
+It also checks the current suite and agreement between run outcomes and metric outcomes.
+Cost estimates remain unavailable until maintainers add real rates to the price table.
+
+The live broken-candidate acceptance check from #2084 still requires a separate local comparison.
+This workflow has no arbitrary commit input. It accepts manual runs on `main` only.
+
+Remaining #2085 work includes durable baseline storage, integrity checks, comparison, explicit promotion, and release documentation.
+Resolve the release order before connecting this workflow to publishing.
+The issue assumes a merge before publication. The current kickoff instructions publish before the release branch merges.
+
+The [workflow model](../../docs/architecture/tla/EvalWorkflow.tla) specifies provider execution and summary acceptance.
+It treats GitHub environment approval and side output validation as external inputs.
+It does not verify the environment settings on GitHub.
+Run the model gate and the code properties after changes to these boundaries:
+
+```sh
+TLA_JAR=/path/to/tla2tools.jar docs/architecture/tla/check.sh EvalWorkflow EvalHostPreparation
+node --test scripts/agent-evals-workflow.test.mjs
+```
+
+The base model must pass. Each guard-removal variant must fail its invariant.
+The code tests cover allowed inputs and rejected inputs at the same boundaries.
 
 ### Follow-up milestones
 
