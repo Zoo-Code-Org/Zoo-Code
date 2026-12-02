@@ -3749,6 +3749,18 @@ export class ClineProvider
 					// Best-effort snapshot: when the prior mapping cannot be read the
 					// compensation restores the mapping as absent.
 				}
+				// setProviderSettings below writes the shared store directly, bypassing the view-local
+				// mutation path, so the buffer write that closes this group is what keeps this view's own
+				// settings in step with the shared store. It used to clear them - the note that sat inside
+				// the group said a stale loaded profile must not keep shadowing the new settings in
+				// getState() - and that half of the contract still holds: the write below carries the
+				// record this activation just stored, so nothing stale can shadow it. Review row
+				// 4506513941 (Major, created 2026-11-08T14:14:30Z, printed at line 4989 of the anchor
+				// blob 446a89921fd7, whose text is the ": providerSettings" fallback now at line 5721)
+				// reports the other half: with an emptied overlay the acting view kept its pin but lost
+				// its settings, so every later read took whatever the shared store held - and a sibling
+				// view's activation writes its own profile there, which left this view displaying and
+				// starting tasks on another profile's settings under its own name.
 				// `allSettled` so the compensation below never races a write still in flight.
 				const activationResults = await Promise.allSettled([
 					this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
@@ -3766,11 +3778,7 @@ export class ClineProvider
 					// this head.
 					this.setModeConfig(mode, id),
 					this.contextProxy.setProviderSettings(normalizedSettings),
-					// setProviderSettings writes the shared store directly, bypassing the
-					// view-local mutation path: clear this view's buffered apiConfiguration
-					// overlay (if any) so a stale loaded profile cannot keep shadowing the
-					// new settings in getState().
-					this._saveViewLocalStateFromMutation({ apiConfiguration: undefined }),
+					this._saveViewLocalStateFromMutation({ apiConfiguration: normalizedSettings }),
 				])
 				const failedActivation = activationResults.find(
 					(result): result is PromiseRejectedResult => result.status === "rejected",
@@ -4331,6 +4339,15 @@ export class ClineProvider
 			// See `upsertProviderProfile` for a description of what this is doing.
 			const activationSnapshot = this._snapshotProfileActivationState()
 			try {
+				// The buffer write that closes this group carries the activated record instead of clearing
+				// this view's apiConfiguration overlay. Clearing it kept the promise the removed in-array
+				// note made - no previously loaded profile shadows the newly activated settings in
+				// getState() - but review row 4506513941 (Major, created 2026-11-08T14:14:30Z, printed at
+				// line 4989 of the anchor blob 446a89921fd7, the ": providerSettings" fallback now at
+				// line 5721) names the other half: the empty overlay left this view holding a pin with no
+				// settings of its own, so every later read took the shared store, and a sibling view's
+				// activation replaces that with its own profile. The rollback restores the overlay this
+				// activation replaced, so a rejected group still leaves the view on its own settings.
 				// `allSettled` so the compensation below never races a write still in flight.
 				const activationResults = await Promise.allSettled([
 					this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
@@ -4345,11 +4362,7 @@ export class ClineProvider
 					// cached mapping commits with the activation, as in upsertProviderProfile.
 					...(writesModeConfig ? [this.setModeConfig(mode, id)] : []),
 					this.contextProxy.setProviderSettings(providerSettings),
-					// setProviderSettings writes the shared store directly, bypassing the
-					// view-local mutation path: clear this view's buffered apiConfiguration
-					// overlay (if any) so a stale loaded profile cannot keep shadowing the
-					// new settings in getState().
-					this._saveViewLocalStateFromMutation({ apiConfiguration: undefined }),
+					this._saveViewLocalStateFromMutation({ apiConfiguration: providerSettings }),
 				])
 				const failedActivation = activationResults.find(
 					(result): result is PromiseRejectedResult => result.status === `rejected`,

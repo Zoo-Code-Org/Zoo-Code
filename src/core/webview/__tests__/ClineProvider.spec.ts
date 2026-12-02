@@ -5219,6 +5219,167 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("carries the activated record into the acting view instead of clearing its overlay", async () => {
+			// Review row 4506513941 (Major, created 2026-11-08T14:14:30Z, printed at
+			// ClineProvider.ts line 4989 with original_line 4989): the activation group cleared
+			// this view's apiConfiguration overlay, so the view kept its pin but lost its own
+			// settings, and every later read answered from the shared store. The overlay must
+			// carry the profile this save activated.
+			// Defensive: the doubles in this suite can leave console writes pending at
+			// worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(console, "info").mockImplementation(() => {})
+			const profile: ProviderSettingsEntry = {
+				name: "activated-profile",
+				id: "activated-id",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("activated-id")
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([profile])
+			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "activated-profile",
+				id: "activated-id",
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "sk-activated",
+			})
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+			// The caller payload carries a padded key: the profile record is normalized
+			// by the manager and read back before any activation write (ClineProvider.ts
+			// 3703-3718), so the buffer must carry the stored record, not this payload.
+			await provider.upsertProviderProfile("activated-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "  sk-activated  ",
+			})
+
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("activated-profile")
+			expect(provider["viewLocalState"].apiConfiguration).toEqual({
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "sk-activated",
+			})
+			expect((await provider.getState()).apiConfiguration).toEqual({
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "sk-activated",
+			})
+			await ClineProvider["persistedViewStateWriteQueue"]
+		})
+
+		it("carries the activated record into the acting view when a profile is switched", async () => {
+			// The switch path is the second activation site: activateProviderProfile writes the
+			// shared store from the manager's record and must write the same record into this
+			// view's buffer, or the view keeps a pin with no settings and the shared fallback in
+			// getState() decides which profile it serves next. Review row 4506513941.
+			// Defensive: the doubles in this suite can leave console writes pending at
+			// worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(console, "info").mockImplementation(() => {})
+			const profile: ProviderSettingsEntry = {
+				name: "switched-profile",
+				id: "switched-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				...profile,
+				apiKey: "sk-switched",
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([profile])
+			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+			await provider.activateProviderProfile({ name: "switched-profile" })
+
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("switched-profile")
+			expect(provider["viewLocalState"].apiConfiguration).toEqual({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-switched",
+			})
+			expect((await provider.getState()).apiConfiguration).toEqual({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-switched",
+			})
+			await ClineProvider["persistedViewStateWriteQueue"]
+		})
+
+		it("keeps a view on its own profile settings when a sibling view activates another profile", async () => {
+			// Review row 4506513941: view A activates profile A, view B then activates profile B.
+			// Both views read the one ContextProxy the extension host hands every view, so the
+			// second activation overwrites the shared provider settings. View A must keep serving
+			// profile A - its pin and the settings of the profile it activated - instead of
+			// inheriting the sibling's later activation when it next reads state or starts a task.
+			// Defensive: the doubles in this suite can leave console writes pending at
+			// worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(console, "info").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				provider.contextProxy,
+				new WebviewFocusTracker(),
+			)
+			// The sibling reads custom modes through its own manager, exactly as a second
+			// view does: this row does not replace it, so no read-only property is assigned.
+			try {
+				const profileA: ProviderSettingsEntry = {
+					name: "profile-a",
+					id: "id-a",
+					apiProvider: providerIdentifiers.anthropic,
+				}
+				const profileB: ProviderSettingsEntry = {
+					name: "profile-b",
+					id: "id-b",
+					apiProvider: providerIdentifiers.openrouter,
+				}
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					...profileA,
+					apiKey: "sk-a",
+				})
+				vi.spyOn(sibling.providerSettingsManager, "activateProfile").mockResolvedValue({
+					...profileB,
+					apiKey: "sk-b",
+				})
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([profileA, profileB])
+				vi.spyOn(sibling.providerSettingsManager, "listConfig").mockResolvedValue([profileA, profileB])
+				vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(sibling.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+				vi.spyOn(sibling.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+				await provider.activateProviderProfile({ name: "profile-a" })
+				await sibling.activateProviderProfile({ name: "profile-b" })
+
+				// The pin half was never shared, so this assertion is green at the parent by
+				// construction; it is here to show which half of the pair the fix changes.
+				expect(provider["viewLocalState"].currentApiConfigName).toBe("profile-a")
+				expect((await provider.getState()).apiConfiguration).toEqual({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "sk-a",
+				})
+				expect(provider["viewLocalState"].apiConfiguration).toEqual({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "sk-a",
+				})
+			} finally {
+				await sibling.dispose()
+				// Wait on the serialized view-state write queue that every
+				// viewStates mutation goes through, so queued persistence finishes
+				// while the console spies are still installed and teardown has no
+				// pending writes.
+				await ClineProvider["persistedViewStateWriteQueue"]
+			}
+		})
+
 		it("should sync the view-local buffer when creating and activating a profile", async () => {
 			const provider = new ClineProvider(
 				mockContext,
