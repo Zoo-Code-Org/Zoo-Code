@@ -2578,12 +2578,17 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		])
 
 		// While the state write is pending, the configuration half has already landed —
-		// the save's fixed order — and the lock is still held.
-		expect(configuration["allowedCommands"]).toEqual(["git"])
-		expect(stateCopy).toBeUndefined()
-		expect(releases).toBe(0)
-
-		settleStateWrite()
+		// the save's fixed order — and the lock is still held. The release runs in
+		// `finally` because a failing assertion here would otherwise leave the save
+		// parked on its state write, and the case would hang until the suite timed out
+		// instead of reporting the assertion that failed.
+		try {
+			expect(configuration["allowedCommands"]).toEqual(["git"])
+			expect(stateCopy).toBeUndefined()
+			expect(releases).toBe(0)
+		} finally {
+			settleStateWrite()
+		}
 		await save
 
 		// Both stores hold the submitted list, and the lock's single release happened only

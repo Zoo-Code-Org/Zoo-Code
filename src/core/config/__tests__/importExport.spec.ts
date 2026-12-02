@@ -1206,10 +1206,16 @@ describe("importExport", () => {
 				saveObserved = fileHolds
 			})
 
-			await flushMacrotasks()
-			expect(saveObserved).toBe("not-yet")
+			try {
+				await flushMacrotasks()
+				expect(saveObserved).toBe("not-yet")
+			} finally {
+				// The release is unconditional. A failed assertion above must not leave the
+				// import parked inside the command-list lock, because that lock is shared by
+				// every later writer in this file and they would all queue behind it.
+				importWrite.resolve()
+			}
 
-			importWrite.resolve()
 			await imported
 			await save
 
@@ -1234,13 +1240,18 @@ describe("importExport", () => {
 
 			// The save runs to completion while the dialog is still unanswered.
 			let saveCompleted = false
-			await withCommandListLock(async () => {
-				saveCompleted = true
-			})
-			expect(saveCompleted).toBe(true)
+			try {
+				await withCommandListLock(async () => {
+					saveCompleted = true
+				})
+				expect(saveCompleted).toBe(true)
+			} finally {
+				// The release is unconditional. An unanswered dialog would otherwise leave
+				// the import pending with nothing left to settle it.
+				dialog.resolve(undefined)
+			}
 
-			// Answering the dialog now lets the import take the lock and proceed.
-			dialog.resolve(undefined)
+			// Answering the dialog lets the import take the lock and proceed.
 			await imported
 		})
 
@@ -1395,9 +1406,15 @@ describe("importExport", () => {
 			})
 
 			await flushMacrotasks()
-			expect(secondRan).toBe(false)
+			try {
+				expect(secondRan).toBe(false)
+			} finally {
+				// The release is unconditional. A failed assertion above must not leave the
+				// first import parked inside the command-list lock, because that lock is
+				// shared by every later writer in this file and they would all queue behind it.
+				first.resolve()
+			}
 
-			first.resolve()
 			await Promise.all([firstImport, secondImport])
 			expect(secondRan).toBe(true)
 		})

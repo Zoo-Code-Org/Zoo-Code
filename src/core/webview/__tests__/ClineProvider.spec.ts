@@ -4490,9 +4490,14 @@ describe("ClineProvider", () => {
 			})
 
 			const pendingState = provider.getState()
-			await provider.contextProxy.setValue("allowedCommands", ["docker"])
-			await provider.contextProxy.setValue("deniedCommands", ["pnpm"])
-			releaseCustomModes()
+			// The release runs in `finally`: a write that throws above it would otherwise
+			// leave getState parked on its held await, with nothing left to settle it.
+			try {
+				await provider.contextProxy.setValue("allowedCommands", ["docker"])
+				await provider.contextProxy.setValue("deniedCommands", ["pnpm"])
+			} finally {
+				releaseCustomModes()
+			}
 
 			const state = await pendingState
 

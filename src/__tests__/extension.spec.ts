@@ -712,17 +712,21 @@ describe("extension.ts", () => {
 			const teardownOrder: string[] = []
 			const { TelemetryService } = await import("@roo-code/telemetry")
 			const shutdown = vi.mocked(TelemetryService.instance.shutdown)
-			// Activation may reject only after the awaited teardown settles.
-			let settleShutdown: () => void = () => {}
+			// Activation may reject only after the awaited teardown settles. One deferred
+			// serves every shutdown call, so the test body and the cleanup path settle the
+			// same gate; a throw above the explicit release must not leave it pending.
+			let releaseShutdown: () => void = () => {}
+			const shutdownGate = new Promise<void>((resolve) => {
+				releaseShutdown = resolve
+			})
 			shutdown.mockImplementation(() => {
 				teardownOrder.push("telemetry-shutdown")
-				return new Promise<void>((resolve) => {
-					settleShutdown = resolve
-				})
+				return shutdownGate
 			})
+			let activation: Promise<unknown> | undefined
 			try {
 				const { activate } = await import("../extension")
-				const activation = activate(mockContext)
+				activation = activate(mockContext)
 				let rejected = false
 				void activation.catch(() => {
 					rejected = true
@@ -734,9 +738,13 @@ describe("extension.ts", () => {
 				// The catch must not propagate before teardown completes.
 				expect(rejected).toBe(false)
 
-				settleShutdown()
+				releaseShutdown()
 				await expect(activation).rejects.toThrow("seed state write failed")
 			} finally {
+				// Settle the gate before the reset, so activation always finishes and the
+				// next test never inherits a teardown suspended by a failed assertion.
+				releaseShutdown()
+				await activation?.catch(() => {})
 				shutdown.mockReset()
 			}
 		})
