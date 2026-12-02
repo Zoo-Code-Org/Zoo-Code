@@ -5937,6 +5937,11 @@ describe("DiffViewProvider", () => {
 			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
 			documents.length = 0
 			documents.push(document)
+			// Row 4753503196 (measured): this is the mocked workspace's own textDocuments array,
+			// shared with every later row in the file. The entries that were here before this row
+			// are put back in the finally below, so an assertion that fails mid-row cannot hand
+			// the next row a buffer it never installed.
+			const documentsBefore = documents.slice()
 			diffViewProvider["revertDocument"] = vi.fn().mockResolvedValue(false)
 			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
@@ -5947,14 +5952,18 @@ describe("DiffViewProvider", () => {
 			diffViewProvider.isEditing = true
 			diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
 
-			const failure = await diffViewProvider.saveChanges(false).catch((error: unknown) => error)
-			expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
-			// The detail names this window; the guidance is the shared one, not a new vocabulary.
-			expect((failure as Error).message).toContain("saveChanges: the diff-view save committed its content")
-			expect((failure as Error).message).toContain("do not retry")
-			expect(diffViewProvider["committedPublish"]?.content).toBe("content")
-			expect(diffViewProvider["closeFileTab"]).toHaveBeenCalledTimes(1)
-			documents.length = 0
+			try {
+				const failure = await diffViewProvider.saveChanges(false).catch((error: unknown) => error)
+				expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
+				// The detail names this window; the guidance is the shared one, not a new vocabulary.
+				expect((failure as Error).message).toContain("saveChanges: the diff-view save committed its content")
+				expect((failure as Error).message).toContain("do not retry")
+				expect(diffViewProvider["committedPublish"]?.content).toBe("content")
+				expect(diffViewProvider["closeFileTab"]).toHaveBeenCalledTimes(1)
+			} finally {
+				documents.length = 0
+				documents.push(...documentsBefore)
+			}
 		})
 
 		// The same verdict on the other teardown owner. This branch called revertDocument and threw the
@@ -5978,6 +5987,11 @@ describe("DiffViewProvider", () => {
 			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
 			documents.length = 0
 			documents.push(document)
+			// Row 4753503196 (measured): this is the mocked workspace's own textDocuments array,
+			// shared with every later row in the file. The entries that were here before this row
+			// are put back in the finally below, so an assertion that fails mid-row cannot hand
+			// the next row a buffer it never installed.
+			const documentsBefore = documents.slice()
 			// The revert command ran and the buffer came back dirty: the double answers with the verdict
 			// revertDocument reads off isDirty, and the fixture keeps isDirty true so the two agree.
 			diffViewProvider["revertDocument"] = vi.fn().mockResolvedValue(false)
@@ -5993,26 +6007,30 @@ describe("DiffViewProvider", () => {
 			diffViewProvider.isEditing = true
 			diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
 
-			await diffViewProvider.saveChanges(false)
-			expect(diffViewProvider["committedPublish"]?.content).toBe("content")
-			// The save met a clean buffer; the cancellation meets the published bytes in a dirty one, which
-			// is the state this branch is entered with.
-			buffer.isDirty = true
-			vi.mocked(fs.unlink).mockClear()
+			try {
+				await diffViewProvider.saveChanges(false)
+				expect(diffViewProvider["committedPublish"]?.content).toBe("content")
+				// The save met a clean buffer; the cancellation meets the published bytes in a dirty one, which
+				// is the state this branch is entered with.
+				buffer.isDirty = true
+				vi.mocked(fs.unlink).mockClear()
 
-			const failure = await diffViewProvider.revertChanges().catch((error: unknown) => error)
-			expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
-			// The detail names the state this teardown ended in; the guidance stays the shared one.
-			expect((failure as Error).message).toContain("could not be cleared")
-			expect((failure as Error).message).toContain("do not retry")
-			// The reconciliation ran: the buffer was closed and reopened from the published bytes
-			// before the teardown decided what to report.
-			expect(reopen).toHaveBeenCalledTimes(1)
-			expect(diffViewProvider["closeFileTab"]).toHaveBeenCalled()
-			// The published file survives the cancellation, and the session still finalizes.
-			expect(fs.unlink).not.toHaveBeenCalledWith(mockTargetPath)
-			expect(diffViewProvider.isEditing).toBe(false)
-			documents.length = 0
+				const failure = await diffViewProvider.revertChanges().catch((error: unknown) => error)
+				expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
+				// The detail names the state this teardown ended in; the guidance stays the shared one.
+				expect((failure as Error).message).toContain("could not be cleared")
+				expect((failure as Error).message).toContain("do not retry")
+				// The reconciliation ran: the buffer was closed and reopened from the published bytes
+				// before the teardown decided what to report.
+				expect(reopen).toHaveBeenCalledTimes(1)
+				expect(diffViewProvider["closeFileTab"]).toHaveBeenCalled()
+				// The published file survives the cancellation, and the session still finalizes.
+				expect(fs.unlink).not.toHaveBeenCalledWith(mockTargetPath)
+				expect(diffViewProvider.isEditing).toBe(false)
+			} finally {
+				documents.length = 0
+				documents.push(...documentsBefore)
+			}
 		})
 
 		// The other answer the verdict can produce. The reopen came back clean, so the buffer is no
@@ -6033,6 +6051,11 @@ describe("DiffViewProvider", () => {
 			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
 			documents.length = 0
 			documents.push(document)
+			// Row 4753503196 (measured): this is the mocked workspace's own textDocuments array,
+			// shared with every later row in the file. The entries that were here before this row
+			// are put back in the finally below, so an assertion that fails mid-row cannot hand
+			// the next row a buffer it never installed.
+			const documentsBefore = documents.slice()
 			diffViewProvider["revertDocument"] = vi.fn().mockResolvedValue(false)
 			// Closing the tab discards the buffer, so the reopened document is the file's own clean
 			// buffer. This is the case the reconciliation exists to produce.
@@ -6051,19 +6074,23 @@ describe("DiffViewProvider", () => {
 			diffViewProvider.isEditing = true
 			diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
 
-			await diffViewProvider.saveChanges(false)
-			expect(diffViewProvider["committedPublish"]?.content).toBe("content")
-			// The save met a clean buffer; the cancellation meets the published bytes in a dirty one.
-			buffer.isDirty = true
+			try {
+				await diffViewProvider.saveChanges(false)
+				expect(diffViewProvider["committedPublish"]?.content).toBe("content")
+				// The save met a clean buffer; the cancellation meets the published bytes in a dirty one.
+				buffer.isDirty = true
 
-			const failure = await diffViewProvider.revertChanges().catch((error: unknown) => error)
-			expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
-			expect((failure as Error).message).toContain(
-				"a cancellation arrived after the guarded publish had committed",
-			)
-			expect((failure as Error).message).not.toContain("could not be cleared")
-			expect(reopen).toHaveBeenCalledTimes(1)
-			documents.length = 0
+				const failure = await diffViewProvider.revertChanges().catch((error: unknown) => error)
+				expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
+				expect((failure as Error).message).toContain(
+					"a cancellation arrived after the guarded publish had committed",
+				)
+				expect((failure as Error).message).not.toContain("could not be cleared")
+				expect(reopen).toHaveBeenCalledTimes(1)
+			} finally {
+				documents.length = 0
+				documents.push(...documentsBefore)
+			}
 		})
 
 		// And the case where the verdict says the buffer is already clear. The second chance is a
@@ -6084,6 +6111,11 @@ describe("DiffViewProvider", () => {
 			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
 			documents.length = 0
 			documents.push(document)
+			// Row 4753503196 (measured): this is the mocked workspace's own textDocuments array,
+			// shared with every later row in the file. The entries that were here before this row
+			// are put back in the finally below, so an assertion that fails mid-row cannot hand
+			// the next row a buffer it never installed.
+			const documentsBefore = documents.slice()
 			// The revert succeeded, which in revertDocument's terms means the buffer is no longer dirty.
 			diffViewProvider["revertDocument"] = vi.fn().mockImplementation(async () => {
 				buffer.isDirty = false
@@ -6101,19 +6133,23 @@ describe("DiffViewProvider", () => {
 			diffViewProvider.isEditing = true
 			diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
 
-			await diffViewProvider.saveChanges(false)
-			expect(diffViewProvider["committedPublish"]?.content).toBe("content")
-			// The save met a clean buffer; the cancellation meets the published bytes in a dirty one.
-			buffer.isDirty = true
+			try {
+				await diffViewProvider.saveChanges(false)
+				expect(diffViewProvider["committedPublish"]?.content).toBe("content")
+				// The save met a clean buffer; the cancellation meets the published bytes in a dirty one.
+				buffer.isDirty = true
 
-			const failure = await diffViewProvider.revertChanges().catch((error: unknown) => error)
-			expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
-			expect(reopen).not.toHaveBeenCalled()
-			expect((failure as Error).message).toContain(
-				"a cancellation arrived after the guarded publish had committed",
-			)
-			expect((failure as Error).message).not.toContain("could not be cleared")
-			documents.length = 0
+				const failure = await diffViewProvider.revertChanges().catch((error: unknown) => error)
+				expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
+				expect(reopen).not.toHaveBeenCalled()
+				expect((failure as Error).message).toContain(
+					"a cancellation arrived after the guarded publish had committed",
+				)
+				expect((failure as Error).message).not.toContain("could not be cleared")
+			} finally {
+				documents.length = 0
+				documents.push(...documentsBefore)
+			}
 		})
 
 		// The second chance failing on its own. This is a VS Code call inside a teardown whose whole
@@ -6131,6 +6167,11 @@ describe("DiffViewProvider", () => {
 			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
 			documents.length = 0
 			documents.push(document)
+			// Row 4753503196 (measured): this is the mocked workspace's own textDocuments array,
+			// shared with every later row in the file. The entries that were here before this row
+			// are put back in the finally below, so an assertion that fails mid-row cannot hand
+			// the next row a buffer it never installed.
+			const documentsBefore = documents.slice()
 			diffViewProvider["revertDocument"] = vi.fn().mockResolvedValue(false)
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
@@ -6149,28 +6190,32 @@ describe("DiffViewProvider", () => {
 			diffViewProvider.isEditing = true
 			diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
 
-			await diffViewProvider.saveChanges(false)
-			expect(diffViewProvider["committedPublish"]?.content).toBe("content")
-			// The save met a clean buffer; the cancellation meets the published bytes in a dirty one.
-			buffer.isDirty = true
-			// saveChanges ran its own teardown on the way in, so the counts below are taken from the
-			// point the cancellation pass starts at.
-			closeFileTab.mockClear()
-			restorePreviewTabs.mockClear()
-			reopen.mockClear()
+			try {
+				await diffViewProvider.saveChanges(false)
+				expect(diffViewProvider["committedPublish"]?.content).toBe("content")
+				// The save met a clean buffer; the cancellation meets the published bytes in a dirty one.
+				buffer.isDirty = true
+				// saveChanges ran its own teardown on the way in, so the counts below are taken from the
+				// point the cancellation pass starts at.
+				closeFileTab.mockClear()
+				restorePreviewTabs.mockClear()
+				reopen.mockClear()
 
-			const failure = await diffViewProvider.revertChanges().catch((error: unknown) => error)
-			// The report is the committed-write conflict, not the reopen's refusal: the pass survived its
-			// own reconciliation and still told the caller what it knows.
-			expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
-			expect((failure as Error).message).toContain("could not be cleared")
-			expect((failure as Error).message).not.toContain("EACCES")
-			expect(reopen).toHaveBeenCalledTimes(1)
-			expect(closeFileTab).toHaveBeenCalled()
-			// The tab work and the finalization still ran rather than being abandoned mid-pass.
-			expect(restorePreviewTabs).toHaveBeenCalledTimes(1)
-			expect(diffViewProvider.isEditing).toBe(false)
-			documents.length = 0
+				const failure = await diffViewProvider.revertChanges().catch((error: unknown) => error)
+				// The report is the committed-write conflict, not the reopen's refusal: the pass survived its
+				// own reconciliation and still told the caller what it knows.
+				expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
+				expect((failure as Error).message).toContain("could not be cleared")
+				expect((failure as Error).message).not.toContain("EACCES")
+				expect(reopen).toHaveBeenCalledTimes(1)
+				expect(closeFileTab).toHaveBeenCalled()
+				// The tab work and the finalization still ran rather than being abandoned mid-pass.
+				expect(restorePreviewTabs).toHaveBeenCalledTimes(1)
+				expect(diffViewProvider.isEditing).toBe(false)
+			} finally {
+				documents.length = 0
+				documents.push(...documentsBefore)
+			}
 		})
 
 		// The same gap on the other teardown owner: a rejected publish's discard cleanup never resets
@@ -6673,8 +6718,23 @@ describe("DiffViewProvider", () => {
 			})
 
 			diffViewProvider["relPath"] = "mock-target-file.ts"
+			// The finding's interval, in its earlier half. reset() sets
+			// sessionFinalizationClaimed in its synchronous prefix (DiffViewProvider.ts:2438-2441)
+			// while finalizeSession calls the callback before it stores the promise
+			// (:1410-1411), so a caller that arrives synchronously from inside the tab close
+			// below is between the claim and the stored promise - a different moment from the
+			// joiner further down, which starts only after finalizeSession returned with the
+			// promise stored, and is kept as the later-caller control.
+			let syncJoiner: Promise<void> = Promise.resolve()
+			let syncRanOwnTeardown = false
 			diffViewProvider["closeOwnDiffView"] = vi.fn(async () => {
 				events.push("tab-close-start")
+				syncJoiner = diffViewProvider["finalizeSession"](() => {
+					syncRanOwnTeardown = true
+					return diffViewProvider.reset()
+				}).then(() => {
+					events.push("sync-joiner-resolved")
+				})
 				await tabCloseHeld
 				events.push("tab-close-end")
 			})
@@ -6688,9 +6748,15 @@ describe("DiffViewProvider", () => {
 			})
 
 			releaseTabClose()
-			await Promise.all([owner, joiner])
+			await Promise.all([owner, joiner, syncJoiner])
 
-			expect(events).toEqual(["tab-close-start", "tab-close-end", "joiner-resolved"])
+			// Measured, not assumed. The caller that arrives in the earlier half of the window
+			// neither runs a teardown of its own - the claim branch (:1407-1409) returns before
+			// the callback is ever called - nor waits for the pass that owns the claim: it is
+			// already resolved while this row still holds the tab close open. The later-caller
+			// control below still shows the in-flight branch (:1403-1406) doing the waiting.
+			expect(syncRanOwnTeardown).toBe(false)
+			expect(events).toEqual(["tab-close-start", "sync-joiner-resolved", "tab-close-end", "joiner-resolved"])
 			expect(diffViewProvider["closeOwnDiffView"]).toHaveBeenCalledTimes(1)
 			expect(diffViewProvider["sessionFinalizationClaimed"]).toBe(true)
 		})
