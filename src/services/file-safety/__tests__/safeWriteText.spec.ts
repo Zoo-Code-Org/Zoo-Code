@@ -127,6 +127,25 @@ function _fileStatsWithIdentity(ino: bigint, dev: bigint): fsSync.BigIntStats {
 	return s
 }
 
+// A BigIntStats stand-in carrying the five fields a version token renders, plus the mode the
+// staging open reads. Rows that argue about identity hand both sides one of these, so the
+// compare is a real identity compare and not an undefined-vs-number artifact.
+function _bigintId(dev: bigint, ino: bigint, size: bigint, mtimeNs: bigint, ctimeNs: bigint): fsSync.BigIntStats {
+	const s = _fileStats(false)
+	// The mode stays a number on the double: the staging writer masks it with a plain-number
+	// 0o777, and JavaScript refuses to mix a bigint with a number in that expression.
+	s.mode = 0o644
+	// Double assertion: the runtime value is the Stats stand-in carrying a number mode, the
+	// type is the bigint variant the version derivation reads.
+	const big = s as unknown as fsSync.BigIntStats
+	big.dev = dev
+	big.ino = ino
+	big.size = size
+	big.mtimeNs = mtimeNs
+	big.ctimeNs = ctimeNs
+	return big
+}
+
 function mockDefaults(): void {
 	vi.resetAllMocks()
 	// After resetAllMocks, vi.fn() returns undefined — restore promise defaults.
@@ -1482,6 +1501,9 @@ describe("safeWriteText", () => {
 			committed.mtimeNs = 9n
 			committed.ctimeNs = 10n
 			vi.mocked(fs.stat).mockResolvedValue(committed)
+			// The version is named only when the path answers to the file this write staged, so the staging
+			// look has to carry the same bigint identity the commit landed.
+			vi.mocked(fsSync.statSync).mockReturnValue(committed)
 
 			let thrown: unknown
 			try {
@@ -1524,6 +1546,145 @@ describe("safeWriteText", () => {
 			expect(failure.message).toContain("committed, not durable: do not re-issue it")
 			expect(failure.message).not.toContain("undefined")
 			// The commit is not undone by the failed read: the content is still at the target.
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+		})
+
+		it("withholds the version when another writer takes the path before the version look", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync)
+				.mockReturnValueOnce(1)
+				.mockImplementationOnce(() => {
+					throw new Error("EBADF")
+				})
+			// The staged file this write renamed, as the look before the commit saw it.
+			vi.mocked(fsSync.statSync).mockReturnValue(_bigintId(6n, 5n, 4n, 9n, 10n))
+			// The commit landed, then a foreign file took the pathname: a different identity, which is
+			// exactly the token the ask says must not be handed out.
+			vi.mocked(fs.stat).mockResolvedValue(_bigintId(11n, 12n, 9n, 13n, 14n))
+
+			let thrown: unknown
+			try {
+				await safeWriteText(targetPath, "data", { platform: "linux" })
+			} catch (error: unknown) {
+				thrown = error
+			}
+
+			expect(thrown).toBeInstanceOf(PostCommitDurabilityError)
+			const failure = thrown as PostCommitDurabilityError
+			// The commit stands and the caller still gets the target path; what it does not get is a
+			// version this write cannot show is its own, which is what makes the guard ask for a fresh read.
+			expect(failure.committedVersion).toBeUndefined()
+			expect(failure.message).toContain("committed, not durable: do not re-issue it")
+			expect(failure.message).not.toContain("version")
+			expect(failure.message).not.toContain("11:12:9:13:14")
+			// The failed look does not roll the commit back: the content is at the target.
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+		})
+
+		it("win32: takes the staged file's identity before the commit renames it", async () => {
+			const targetPath = "/tmp/test-dir/win32-look.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			// The parent-directory fsync that raises PostCommitDurabilityError is a POSIX step, so on
+			// win32 the identity look is the half of this fix the platform carries, and it has to run
+			// here too - before the commit, not after it.
+			await safeWriteText(targetPath, "data", { platform: "win32" })
+			expect(fsSync.statSync).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), { bigint: true })
+			expect(fs.rename).toHaveBeenCalledTimes(1)
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+		})
+
+		it("withholds the version when the committed file was changed in place after the commit", async () => {
+			const targetPath = "/tmp/test-dir/inplace.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync)
+				.mockReturnValueOnce(1)
+				.mockImplementationOnce(() => {
+					throw new Error("EBADF")
+				})
+			vi.mocked(fsSync.statSync).mockReturnValue(_bigintId(6n, 5n, 4n, 9n, 10n))
+			// Same identity, different bytes and times: somebody wrote through the path after the rename.
+			// The version this write would name no longer describes what is on disk.
+			vi.mocked(fs.stat).mockResolvedValue(_bigintId(6n, 5n, 9n, 20n, 10n))
+
+			let thrown: unknown
+			try {
+				await safeWriteText(targetPath, "data", { platform: "linux" })
+			} catch (error: unknown) {
+				thrown = error
+			}
+
+			expect(thrown).toBeInstanceOf(PostCommitDurabilityError)
+			const failure = thrown as PostCommitDurabilityError
+			expect(failure.committedVersion).toBeUndefined()
+			expect(failure.message).not.toContain("6:5:9:20:10")
+			expect(failure.message).not.toContain("6:5:4:9:10")
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+		})
+
+		it("names the version for content handed in as bytes", async () => {
+			const targetPath = "/tmp/test-dir/bytes.txt"
+			const staged = Buffer.from("doc content")
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync)
+				.mockReturnValueOnce(1)
+				.mockImplementationOnce(() => {
+					throw new Error("EBADF")
+				})
+			// The bytes the extension host handed in are published unchanged and the path still answers
+			// to that file, so the version is named: dev:ino:size:mtimeNs:ctimeNs, the derivation every
+			// guard compares against.
+			vi.mocked(fsSync.statSync).mockReturnValue(_bigintId(7n, 8n, BigInt(staged.length), 9n, 10n))
+			vi.mocked(fs.stat).mockResolvedValue(_bigintId(7n, 8n, BigInt(staged.length), 9n, 10n))
+
+			let thrown: unknown
+			try {
+				await safeWriteText(targetPath, staged, { platform: "linux" })
+			} catch (error: unknown) {
+				thrown = error
+			}
+
+			expect(thrown).toBeInstanceOf(PostCommitDurabilityError)
+			const failure = thrown as PostCommitDurabilityError
+			expect(failure.committedVersion).toBe("7:8:11:9:10")
+			expect(failure.message).toContain("version 7:8:11:9:10")
+			expect(failure.message).toContain("committed, not durable")
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+		})
+
+		it("withholds the version when the staged file's identity could not be taken", async () => {
+			const targetPath = "/tmp/test-dir/nostaged.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync)
+				.mockReturnValueOnce(1)
+				.mockImplementationOnce(() => {
+					throw new Error("EBADF")
+				})
+			// Nothing shows which file this write staged: the look before the commit failed. A look we
+			// cannot take is not evidence, so no version is named even though the target answers now.
+			const noLook = Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
+			// Only the look on the staged file is refused: the target-mode look the writer also makes
+			// still answers, so the failure under test is the identity look and nothing else.
+			vi.mocked(fsSync.statSync).mockImplementation((path: unknown) => {
+				if (typeof path === "string" && path.includes("safeWriteText_")) {
+					throw noLook
+				}
+				return _stats(0o644)
+			})
+			vi.mocked(fs.stat).mockResolvedValue(_bigintId(7n, 8n, 4n, 9n, 10n))
+
+			let thrown: unknown
+			try {
+				await safeWriteText(targetPath, "data", { platform: "linux" })
+			} catch (error: unknown) {
+				thrown = error
+			}
+
+			expect(thrown).toBeInstanceOf(PostCommitDurabilityError)
+			const failure = thrown as PostCommitDurabilityError
+			expect(failure.committedVersion).toBeUndefined()
+			expect(failure.message).not.toContain("version")
 			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
 		})
 

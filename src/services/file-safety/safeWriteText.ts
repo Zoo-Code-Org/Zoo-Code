@@ -3,7 +3,7 @@ import * as fsSync from "fs"
 import * as os from "os"
 import * as path from "path"
 
-import { computeVersionToken } from "../../utils/versionToken"
+import { versionTokenOfStat } from "../../utils/versionToken"
 import { execFile } from "child_process"
 
 export interface SafeWriteTextOptions {
@@ -688,6 +688,10 @@ export async function safeWriteText(
 	// with the published file, not a pre-commit failure, and the backup is then
 	// the only known-good copy of the previous content.
 	let committed = false
+	// Identity of the file this write staged, taken before the commit rename moved it to the
+	// target. It is the only thing that can tell our renamed content from a file somebody
+	// else renames onto the target afterwards.
+	let stagedIdentity: fsSync.BigIntStats | undefined
 	// Non-null only when the win32 step-2 block saved a successful DACL dump:
 	// it gates the step-5 restore and is tracked for the cleanup unlinks.
 	let daclDumpPath: string | null = null
@@ -792,6 +796,15 @@ export async function safeWriteText(
 			} finally {
 				fsSync.closeSync(fd)
 			}
+		}
+
+		// Remember which file this write staged, so a post-commit look at the target can tell it
+		// from a file that was renamed onto the path afterwards. The commit rename carries this
+		// identity to the target; a look we cannot take leaves it unknown, which is not evidence.
+		try {
+			stagedIdentity = fsSync.statSync(tempPath, { bigint: true })
+		} catch {
+			stagedIdentity = undefined
 		}
 
 		// -- Step 2 (win32): save DACL BEFORE the backup copy -----------
@@ -934,10 +947,22 @@ export async function safeWriteText(
 					// The catch block keeps the backup on this path, so hand the caller the
 					// path of the copy it is keeping - it is a hidden random name and is
 					// otherwise unrecoverable.
-					// Read the version the commit landed, the same derivation every guard compares
-					// against, so a caller can record which content is on disk and a later write can
-					// be authorized against it. Best-effort: a failed stat does not undo the commit.
-					const committedVersion = await computeVersionToken(targetPath).catch(() => undefined)
+					// The version handed to a caller has to name the content this write committed. The rename
+					// published the bytes staged here, but between that rename and this look another writer
+					// can rename its own file onto the same pathname, and a token read then names a file this
+					// write never committed: the guard would refresh its record to somebody else's version and
+					// authorize a later write - built from the content published here - to publish over it. A
+					// rename carries the staged file's identity with it, so the version is named only when the
+					// path answers to exactly the file this write staged; a path that answers to anything
+					// else, or that cannot be looked at, leaves the version unreported, which is what makes
+					// the guard require a fresh read before authorizing the next write of this path.
+					const occupant = await fs.stat(targetPath, { bigint: true }).catch(() => undefined)
+					const committedVersion =
+						occupant !== undefined &&
+						stagedIdentity !== undefined &&
+						versionTokenOfStat(occupant) === versionTokenOfStat(stagedIdentity)
+							? versionTokenOfStat(occupant)
+							: undefined
 					throw new PostCommitDurabilityError(
 						targetPath,
 						error,

@@ -1518,6 +1518,39 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(task.observationRegistry.get(target)?.version).toBe("v1")
 		})
 
+		// The producer half of row 4508420851 withholds the token; this half pins what the guard does
+		// with its absence: the read's version stays the only authority, so the file that took the
+		// pathname has to be read again before anything may be published over it.
+		it("refuses a later write when the committed version was not verified", async () => {
+			const target = abs("unverified-commit.txt")
+			const task = createMockTask()
+			task.observationRegistry.observe(target, "v1", true)
+			mockedComputeVersionToken.mockResolvedValue("v1") // the version the write is authorized against
+			// The commit landed, but the path answered to a file safeWriteText could not show was its
+			// own, so it reports no version at all.
+			mockedSafeWriteText.mockRejectedValueOnce(durabilityError(target))
+
+			const first = await guardedWrite(task, "unverified-commit.txt", "first", "update").catch(
+				(error: unknown) => error,
+			)
+			expect(first).toBeInstanceOf(PostCommitDurabilityError)
+			expect(task.observationRegistry.get(target)?.version).toBe("v1")
+
+			// A later write built on that read runs against the replacement's version and is refused.
+			mockedComputeVersionToken.mockResolvedValue("v2")
+			mockedSafeWriteText.mockResolvedValue(undefined)
+			let second: unknown
+			try {
+				await guardedWrite(task, "unverified-commit.txt", "second", "update")
+			} catch (error: unknown) {
+				second = error
+			}
+			expect(second).toBeInstanceOf(GuardRejectedError)
+			expect(String((second as GuardRejectedError).message)).toContain("Stale version")
+			// The refusal happens before the writer runs: only a fresh read authorizes the path again.
+			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
+		})
+
 		it("keeps a partial observation partial when the publish is remembered", async () => {
 			const target = abs("partial-durability.txt")
 			const task = createMockTask()
