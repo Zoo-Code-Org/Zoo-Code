@@ -1671,6 +1671,11 @@ describe("DiffViewProvider", () => {
 			ctimeNs: BigInt(5_000_000_000n),
 		} as unknown as BigIntStats
 
+		// A second disk identity, one size away: distinct tokens on the two sides of an adoption
+		// are what turn "the entry names this token" into "the entry moved".
+		const priorStats = { ...previewStats, size: BigInt(299) } as unknown as BigIntStats
+		const priorToken = versionTokenOfStat(priorStats)
+
 		// Structural TextEditor double for the open()/saveChanges flow: only the
 		// members they touch. One documented unknown cast stands in for the full
 		// vscode.TextEditor type (avoids any casts; see AGENTS.md).
@@ -2492,6 +2497,63 @@ describe("DiffViewProvider", () => {
 			expect(vi.mocked(fs.unlink)).not.toHaveBeenCalled()
 		})
 
+		it("saveChanges() checks the placeholder token and unlinks inside the same acquisition", async () => {
+			// The matching-token half of the row above. There the token moved inside the lock
+			// window, so the cleanup left the file in place and fs.unlink never ran - which is
+			// to say that row never exercised the claim in its own name. Here the placeholder
+			// is still exactly what open() wrote, so the cleanup does unlink, and the token
+			// check and the unlink have to sit in one acquisition: a peer that commits between
+			// a check that already passed and the unlink loses its write behind that check.
+			const mockEditor = mockTextEditor(`${mockCwd}/test.ts`, "new content")
+			vi.mocked(vscode.commands.executeCommand).mockResolvedValue(undefined)
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementation((callback) => {
+				setTimeout(() => callback(mockTextDocument(`${mockCwd}/test.ts`)), 0)
+				return { dispose: vi.fn() }
+			})
+			vi.mocked(vscode.window).visibleTextEditors = [mockEditor]
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(mockEditor)
+			vi.mocked(fs.stat).mockResolvedValue(previewStats)
+			vi.mocked(fs.readFile).mockResolvedValue("")
+			diffViewProvider.editType = "create"
+
+			await diffViewProvider.open("test.ts")
+
+			// Counted from inside each acquisition: a token check taken before the lock, or an
+			// unlink after it was dropped, moves those calls outside the window and shows up here
+			// as counts that do not line up.
+			const acquisitions: { lockKey: string; statsInside: number; unlinksInside: number }[] = []
+			vi.mocked(withFileLock).mockImplementation(async (lockKey, operation) => {
+				const statsBefore = vi.mocked(fs.stat).mock.calls.length
+				const unlinksBefore = vi.mocked(fs.unlink).mock.calls.length
+				const entry = { lockKey, statsInside: 0, unlinksInside: 0 }
+				// Registered before the operation runs and filled in when it leaves - by returning or
+				// by throwing, which is how the rejected publish still shows up as an acquisition.
+				acquisitions.push(entry)
+				try {
+					return await operation(lockKey)
+				} finally {
+					entry.statsInside = vi.mocked(fs.stat).mock.calls.length - statsBefore
+					entry.unlinksInside = vi.mocked(fs.unlink).mock.calls.length - unlinksBefore
+				}
+			})
+
+			// The publish is rejected against a peer's token, so the discard cleanup runs; the
+			// placeholder on disk is still the file open() wrote.
+			vi.mocked(computeVersionToken).mockResolvedValue("peer-token")
+			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow(/^Stale version -- the file changed/)
+
+			expect(acquisitions.map((entry) => entry.lockKey)).toEqual([`${mockCwd}/test.ts`, `${mockCwd}/test.ts`])
+			// Both halves of the cleanup are inside the second acquisition: the stat is what
+			// proved the file was still the placeholder, and the unlink is the action that claim
+			// authorized.
+			expect(acquisitions[1].statsInside).toBeGreaterThanOrEqual(1)
+			expect(acquisitions[1].unlinksInside).toBe(1)
+			// Nothing outside that window removed the file, and the publish's own acquisition
+			// unlinked nothing.
+			expect(fs.unlink).toHaveBeenCalledTimes(1)
+			expect(acquisitions[0].unlinksInside).toBe(0)
+		})
+
 		it("clears the dirty buffer via a disk revert after a successful guarded publish", async () => {
 			// The user edited the buffer before accepting, so the document is
 			// dirty: the publish wrote the exact buffer content, and the dirty
@@ -2758,8 +2820,21 @@ describe("DiffViewProvider", () => {
 			// The publish captured the buffer text before awaiting the write; a keystroke
 			// typed during that wait is newer than the published bytes, so the buffer must
 			// stay dirty instead of being reverted to disk.
-			const getText = vi.fn()
-			getText.mockReturnValueOnce("new content").mockReturnValueOnce("new content typed during the publish")
+			// The text the guard publishes is captured before the write is awaited, so the
+			// window this row names only exists while safeWriteText is still running: the keystroke
+			// has to land inside the publish, not merely between two reads of one double. Hold
+			// the publisher on a gate.
+			const getText = vi.fn().mockReturnValue("new content")
+			let textDuringPublish = ""
+			let releasePublish: () => void = () => {}
+			const publishGate = new Promise<void>((resolve) => {
+				releasePublish = resolve
+			})
+			const publisher = vi.mocked(safeWriteText)
+			publisher.mockImplementationOnce(async () => {
+				textDuringPublish = getText()
+				await publishGate
+			})
 			const dirtyEditor = {
 				document: {
 					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
@@ -2776,11 +2851,24 @@ describe("DiffViewProvider", () => {
 			diffViewProvider["activeDiffEditor"] = dirtyEditor
 			revertClearsDirty(dirtyEditor.document)
 
-			await diffViewProvider.saveChanges(false)
+			const saving = diffViewProvider.saveChanges(false)
+			// Only now is the publish in flight: the buffer still holds the bytes being written,
+			// and the post-publish decision has not read the document again yet.
+			while (publisher.mock.calls.length === 0) {
+				await new Promise((resolve) => setImmediate(resolve))
+			}
+			expect(textDuringPublish).toBe("new content")
+			// The user types while the write is in flight.
+			getText.mockReturnValue("new content typed during the publish")
+			releasePublish()
+			await saving
 
+			// What reached disk is the text captured before the publish, not the keystroke.
 			expect(safeWriteText).toHaveBeenCalledWith(`${mockCwd}/test.ts`, Buffer.from("new content"), {
 				isCancelled: expect.any(Function),
 			})
+			// And the buffer kept the newer text: the decision after the publish re-read the
+			// document, saw the keystroke, and left the tab dirty instead of reverting over it.
 			expect(vi.mocked(vscode.commands.executeCommand)).not.toHaveBeenCalledWith("workbench.action.files.revert")
 			expect(vi.mocked(vscode.window.showTextDocument)).not.toHaveBeenCalled()
 		})
@@ -2998,21 +3086,35 @@ describe("DiffViewProvider", () => {
 			const { tab: diffTab, closedTabs } = installDiffTabSpy(`${mockCwd}/test.ts`)
 			diffViewProvider.editType = "modify"
 			// A partial observation must stay partial: adopting content that is already on
-			// disk cannot upgrade it into authority for a full-file replacement.
-			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, versionTokenOfStat(previewStats), false)
+			// disk cannot upgrade it into authority for a full-file replacement. The entry is
+			// seeded with a DIFFERENT token from the one the bigint stat beside the adoption
+			// read produces, so the version assertion below says the entry moved rather than
+			// merely still naming what this row wrote into it.
+			//
+			// Kind "edit" is what makes the moved token the rejection reason at all: on the
+			// default "update" kind the guard stops on the partial read (guardedWrite.ts:646,
+			// "File was only partially read") before it ever compares versions, so an
+			// update-kind row never reaches the compare-and-swap this adoption exists for.
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorToken, false)
+			diffViewProvider["preOpenObservation"] = { version: priorToken, complete: false }
 			vi.mocked(computeVersionToken).mockResolvedValue("moved")
 			vi.mocked(fs.stat).mockResolvedValue(previewStats)
 			vi.mocked(fs.readFile).mockResolvedValue("new content")
 
-			await expect(diffViewProvider.saveChanges(false)).resolves.toMatchObject({ newProblemsMessage: "" })
+			await expect(diffViewProvider.saveChanges(false, 0, "edit")).resolves.toMatchObject({
+				newProblemsMessage: "",
+			})
 
-			// The observation now points at the state that already matches, keeping the
-			// completeness of the original read.
+			// The observation now points at the state that already matches - a token this row
+			// never seeded - while keeping the completeness of the original read.
 			const observation = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
 			expect(observation?.version).toBe(versionTokenOfStat(previewStats))
+			expect(observation?.version).not.toBe(priorToken)
 			expect(observation?.complete).toBe(false)
-			// Nothing was clobbered, so the buffer is not reloaded and no placeholder is
+			// Nothing was published: the bytes were already on disk, so the publisher never
+			// ran, nothing was clobbered, the buffer is not reloaded and no placeholder is
 			// unlinked; the normal post-save close flow still ran.
+			expect(safeWriteText).not.toHaveBeenCalled()
 			expect(fs.unlink).not.toHaveBeenCalled()
 			expect(vi.mocked(vscode.window.showTextDocument)).not.toHaveBeenCalled()
 			// Proven on the tab itself: the diff tab this save had is gone. Asserting on the
@@ -3175,7 +3277,10 @@ describe("DiffViewProvider", () => {
 			} as unknown as vscode.TextEditor
 			diffViewProvider["activeDiffEditor"] = editor
 			diffViewProvider.editType = "modify"
-			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, versionTokenOfStat(previewStats), true)
+			// Same shape as the partial row, one step up: the entry starts on a token the disk
+			// no longer names, so an adoption that left the entry where it was would be
+			// visible here too, and only the completeness claim would be left untested.
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, priorToken, true)
 			vi.mocked(computeVersionToken).mockResolvedValue("moved")
 			vi.mocked(fs.stat).mockResolvedValue(previewStats)
 			vi.mocked(fs.readFile).mockResolvedValue("new content")
@@ -3183,7 +3288,10 @@ describe("DiffViewProvider", () => {
 			await expect(diffViewProvider.saveChanges(false)).resolves.toMatchObject({ newProblemsMessage: "" })
 			const observation = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
 			expect(observation?.version).toBe(versionTokenOfStat(previewStats))
+			expect(observation?.version).not.toBe(priorToken)
 			expect(observation?.complete).toBe(true)
+			// Adopted, not published: the bytes were already there, so the publisher never ran.
+			expect(safeWriteText).not.toHaveBeenCalled()
 			// The stat that pairs with the read must be the bigint form, otherwise the
 			// token is built from truncated fields.
 			expect(fs.stat).toHaveBeenCalledWith(`${mockCwd}/test.ts`, { bigint: true })
