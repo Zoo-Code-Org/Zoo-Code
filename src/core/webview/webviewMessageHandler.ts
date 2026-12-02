@@ -297,6 +297,10 @@ export const webviewMessageHandler = async (
 		}
 
 		const { messageIndex } = findMessageIndices(messageTs, currentCline, messageId)
+		if (messageId && messageIndex === -1) {
+			await vscode.window.showErrorMessage(t("common:errors.message.message_not_found", { messageTs }))
+			return
+		}
 
 		if (messageIndex !== -1) {
 			// Find the last checkpoint before this message
@@ -384,7 +388,10 @@ export const webviewMessageHandler = async (
 
 				// Delete this message and all subsequent messages using MessageManager
 				if (targetMessage.messageId) {
-					await currentCline.messageManager.rewindToIndex(messageIndex, { apiCutoffTs: targetMessage.ts })
+					await currentCline.messageManager.rewindToIndex(messageIndex, {
+						apiCutoffTs: targetMessage.ts,
+						apiCutoffMessageId: targetMessage.messageId,
+					})
 				} else {
 					await currentCline.messageManager.rewindToTimestamp(targetMessage.ts!, {
 						includeTargetMessage: false,

@@ -11,6 +11,8 @@ export interface RewindOptions {
 	skipCleanup?: boolean
 	/** API history boundary when the UI target is resolved by ID/index. */
 	apiCutoffTs?: number
+	/** Stable identity of the UI turn at the API cutoff, if available. */
+	apiCutoffMessageId?: string
 }
 
 interface ContextEventIds {
@@ -76,7 +78,9 @@ export class MessageManager {
 	 * Internal method that performs the actual rewind operation.
 	 */
 	private async performRewind(toIndex: number, cutoffTs: number, options: RewindOptions): Promise<void> {
-		const { skipCleanup = false } = options
+		const { skipCleanup = false, apiCutoffMessageId } = options
+		const apiCutoffIndex =
+			apiCutoffMessageId === undefined ? undefined : this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
 
 		// Step 1: Collect context event IDs from messages being removed
 		const removedIds = this.collectRemovedContextEventIds(toIndex)
@@ -85,7 +89,30 @@ export class MessageManager {
 		await this.truncateClineMessages(toIndex)
 
 		// Step 3: Truncate and clean API history (combined with cleanup for efficiency)
-		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup)
+		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
+	}
+
+	private resolveApiCutoffIndex(messageId: string, cutoffTs: number): number | undefined {
+		const history = this.task.apiConversationHistory
+		const exact = history.findIndex((message) => message.messageId === messageId && !message.isSummary)
+		if (exact !== -1) return exact
+
+		// Older transcripts give the UI and API rows different IDs. Only align by
+		// ordinal when both sides have the same number of matching user turns.
+		const matchingUi = this.task.clineMessages.filter(
+			(message, index) =>
+				message.ts === cutoffTs &&
+				message.type === "say" &&
+				(message.say === "user_feedback" || (index === 0 && message.say === "text")),
+		)
+		const ordinal = matchingUi.findIndex((message) => message.messageId === messageId)
+		if (ordinal <= 0) return undefined
+		const matchingApi: number[] = []
+		for (const [index, message] of history.entries()) {
+			if (message.ts === cutoffTs && message.role === "user" && !message.isSummary && !message.isTruncationMarker)
+				matchingApi.push(index)
+		}
+		return matchingApi.length === matchingUi.length ? matchingApi[ordinal] : undefined
 	}
 
 	/**
@@ -149,9 +176,10 @@ export class MessageManager {
 		cutoffTs: number,
 		removedIds: ContextEventIds,
 		skipCleanup: boolean,
+		apiCutoffIndex?: number,
 	): Promise<void> {
 		const originalHistory = this.task.apiConversationHistory
-		let apiHistory = [...originalHistory]
+		let apiHistory = apiCutoffIndex === undefined ? [...originalHistory] : originalHistory.slice(0, apiCutoffIndex)
 
 		// Step 1: Determine the actual cutoff timestamp
 		// Check if there's an API message with an exact timestamp match
@@ -179,7 +207,9 @@ export class MessageManager {
 		}
 
 		// Step 2: Filter by the actual cutoff timestamp
-		apiHistory = apiHistory.filter((m) => !m.ts || m.ts < actualCutoff)
+		if (apiCutoffIndex === undefined) {
+			apiHistory = apiHistory.filter((m) => !m.ts || m.ts < actualCutoff)
+		}
 
 		// Step 3: Remove Summaries whose condense_context was removed
 		if (removedIds.condenseIds.size > 0) {

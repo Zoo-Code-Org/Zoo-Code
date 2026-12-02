@@ -275,6 +275,7 @@ export async function checkpointRestore(
 			if (messageId) {
 				await task.messageManager.rewindToIndex(index + (operation === "edit" ? 1 : 0), {
 					apiCutoffTs: ts,
+					apiCutoffMessageId: messageId,
 				})
 			} else {
 				await task.messageManager.rewindToTimestamp(ts, { includeTargetMessage: operation === "edit" })

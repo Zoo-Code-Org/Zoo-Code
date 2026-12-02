@@ -269,6 +269,18 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		expect(fixture.taskDouble.checkpointRestore).not.toHaveBeenCalled()
 	})
 
+	it("rejects an unknown delete ID even if another row has the same timestamp", async () => {
+		await webviewMessageHandler(fixture.provider, {
+			type: "deleteMessage",
+			value: 3,
+			messageId: "removed-message",
+		})
+		expect(fixture.providerDouble.postMessageToWebview).not.toHaveBeenCalledWith(
+			expect.objectContaining({ type: "showDeleteMessageDialog" }),
+		)
+		expect(fixture.taskDouble.checkpointRestore).not.toHaveBeenCalled()
+	})
+
 	it("uses the steering message ID through delete confirmation and checkpoint restore", async () => {
 		fixture.task.clineMessages[1].ts = 3
 		fixture.task.clineMessages[1].messageId = "other"

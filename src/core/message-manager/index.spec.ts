@@ -27,6 +27,31 @@ describe("MessageManager", () => {
 	})
 
 	describe("Basic rewind operations", () => {
+		it.each([false, true])(
+			"keeps the earlier API turn on a timestamp collision (shared ID=%s)",
+			async (sharedId) => {
+				const earlierUi = { ts: 300, type: "say", say: "user_feedback", messageId: "earlier-ui" }
+				const targetUi = { ts: 300, type: "say", say: "user_feedback", messageId: "target-ui" }
+				const earlierApi = { ts: 300, role: "user", content: "earlier prompt", messageId: "earlier-api" }
+				const targetApi = {
+					ts: 300,
+					role: "user",
+					content: "target prompt",
+					messageId: sharedId ? "target-ui" : "target-api",
+				}
+				mockTask.clineMessages = [earlierUi, targetUi]
+				mockTask.apiConversationHistory = [
+					earlierApi,
+					targetApi,
+					{ ts: 301, role: "assistant", content: "response" },
+				]
+
+				await manager.rewindToIndex(1, { apiCutoffTs: 300, apiCutoffMessageId: "target-ui", skipCleanup: true })
+
+				expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([earlierUi])
+				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi])
+			},
+		)
 		it("should remove messages at and after the target timestamp", async () => {
 			mockTask.clineMessages = [
 				{ ts: 100, say: "user", text: "First" },
