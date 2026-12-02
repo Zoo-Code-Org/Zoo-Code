@@ -3555,6 +3555,20 @@ describe("DiffViewProvider", () => {
 			// Mock vscode functions
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
 			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
+
+			// The guarded publish these rows run through needs the fixture it asks the target about:
+			// an entry for test.ts, and the token the guard recomputes at publish time. Left unset,
+			// a full-file update with no observation goes to createIfAbsent (guardedWrite.ts:654-662),
+			// the mocked fs/promises access default (line 36) says the file exists, and the autosave
+			// fallback cannot rescue it because the hook never arms fs.stat, so
+			// adoptAlreadyPublishedContent returns false on the missing stat
+			// (DiffViewProvider.ts:582-585). Each row then dies in the guard - "File already exists
+			// at test.ts and was not read before this write" - before reaching the delay or the
+			// diagnostics it names, and it only ever looked green because an earlier row's leftover
+			// mocks happened to satisfy the guard. A token of its own, not the "v1" other suites
+			// use, so a leak cannot be what makes these rows pass.
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, "diag-v1", true)
+			vi.mocked(computeVersionToken).mockResolvedValue("diag-v1")
 		})
 
 		it("should apply diagnostic delay when diagnosticsEnabled is true", async () => {
@@ -3722,7 +3736,11 @@ describe("DiffViewProvider", () => {
 				const deferredReveal = vi.fn()
 				const liveEditor = makeTextEditor({
 					document: makeTextDocument({
-						uri: makeUri(`${mockCwd}/race.ts`),
+						// One target: the bytes this save publishes come from this document and go to the
+						// path the provider is saving (relPath test.ts, observed in the hook above). A
+						// second file here would let the save take bytes from one document and publish
+						// them to another path while the timer assertions still passed.
+						uri: makeUri(`${mockCwd}/test.txt`),
 						getText: vi.fn().mockReturnValue("a\nCHANGED\nc\nd\n"),
 						lineCount: 5,
 					}),
@@ -3737,7 +3755,13 @@ describe("DiffViewProvider", () => {
 				diffViewProvider.scrollToFirstDiff()
 				expect(deferredReveal).toHaveBeenCalledTimes(1)
 
-				vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
+				// The scroll restore reveals on the editor showTextDocument hands back
+				// (DiffViewProvider.ts:1523-1542), so that is the editor the restore has to be seen
+				// on. An anonymous double cannot show whether the restore ran for this file at all.
+				const restoreReveal = vi.fn()
+				vi.mocked(vscode.window.showTextDocument).mockResolvedValue(
+					makeTextEditor({ revealRange: restoreReveal }),
+				)
 				diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
 				diffViewProvider["documentWasOpen"] = true
 				diffViewProvider["preEditScrollLine"] = 0
@@ -3745,6 +3769,12 @@ describe("DiffViewProvider", () => {
 
 				await diffViewProvider.saveChanges(false)
 
+				// The restore for the intended file already ran, before any timer was advanced:
+				// line 0 is the position the fixture says the file had before the edit.
+				expect(restoreReveal).toHaveBeenCalledWith(
+					expect.objectContaining({ start: { line: 0, character: 0 } }),
+					vscode.TextEditorRevealType.AtTop,
+				)
 				// The timer was cancelled; advancing past it produces no extra reveal.
 				vi.advanceTimersByTime(100)
 				expect(deferredReveal).toHaveBeenCalledTimes(1)
