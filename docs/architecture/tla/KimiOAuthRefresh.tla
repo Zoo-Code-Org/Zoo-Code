@@ -1,4 +1,5 @@
 ---- MODULE KimiOAuthRefresh ----
+EXTENDS Naturals
 \* Models the shared refresh state in src/integrations/kimi-code/oauth.ts.
 \* Source: the caller detach in awaitRefresh. Sink: the credential write in writeCredentials.
 \* Failure 1: a waiter that detaches while the server is answering drops the pair the server issued.

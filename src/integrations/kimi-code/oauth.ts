@@ -72,10 +72,11 @@ class KimiCodeOAuthError extends Error {
 	}
 }
 
-/** The cancellation contract shared with the provider layer: name AbortError. */
-function createOAuthAbortError(): Error {
+/** The cancellation contract shared with the provider layer: name AbortError, cause kept. */
+function createOAuthAbortError(cause?: unknown): Error {
 	const error = new Error("The Kimi Code OAuth request was aborted")
 	error.name = "AbortError"
+	if (cause !== undefined) error.cause = cause
 	return error
 }
 
@@ -131,7 +132,7 @@ async function postForm(
 		const isCallerAbortRejection =
 			callerAborted && (error === signal?.reason || (error instanceof Error && error.name === "AbortError"))
 		if (isCallerAbortRejection) {
-			throw createOAuthAbortError()
+			throw createOAuthAbortError(error)
 		}
 		throw error
 	}
@@ -285,14 +286,18 @@ export class KimiCodeOAuthManager {
 	}
 
 	/**
-	 * Queue a write on the one credential chain. A store carries no ordering of its own, so two saves
-	 * can land out of order and the earlier-issued one can overwrite the newer pair. The ownership
-	 * check, the store and any rollback therefore run inside the chain, one write at a time.
+	 * Queue one task on the credential chain. SecretStorage keeps no ordering of its own, so two
+	 * writes can land out of order and the earlier-issued one can overwrite the newer value. Every
+	 * store, and every delete that a save decides on, runs here one at a time.
 	 */
-	private saveCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean = () => true): Promise<boolean> {
-		const queued = this.credentialWrites.then(() => this.writeCredentials(credentials, isCurrent))
+	private queueCredentialWrite<T>(task: () => Promise<T>): Promise<T> {
+		const queued = this.credentialWrites.then(task)
 		this.credentialWrites = queued.catch(() => false)
 		return queued
+	}
+
+	private saveCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean = () => true): Promise<boolean> {
+		return this.queueCredentialWrite(() => this.writeCredentials(credentials, isCurrent))
 	}
 
 	private async writeCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean): Promise<boolean> {
@@ -307,7 +312,9 @@ export class KimiCodeOAuthManager {
 			// of being removed by it. A generation re-check cannot stand in for that - this branch is only
 			// reached because the caller already lost ownership - and without a CAS primitive the window
 			// narrows but never closes: a write that lands after the second read, or from another extension
-			// host sharing the same secret, can still be removed by the delete already in flight.
+			// host sharing the same secret, can still be removed by the delete already in flight. The
+			// credential chain orders every write this host makes; a second host sharing the secret is
+			// outside it, which is the residual window this comment records.
 			const stored = await this.context.secrets.get(KIMI_CODE_CREDENTIALS_KEY)
 			if (stored === serialized && (await this.context.secrets.get(KIMI_CODE_CREDENTIALS_KEY)) === serialized) {
 				await this.context.secrets.delete(KIMI_CODE_CREDENTIALS_KEY)
@@ -338,6 +345,9 @@ export class KimiCodeOAuthManager {
 			if (refreshPromise) {
 				await refreshPromise.catch(() => null)
 			}
+			// The delete stays outside the write chain: the fence already keeps a refresh from starting,
+			// and the host's own secret sequencer orders this delete against a sign-in write (the two
+			// callers cannot interleave). Putting it on the chain would invert the sign-out-wins rows.
 			await this.context?.secrets.delete(KIMI_CODE_CREDENTIALS_KEY)
 			this.credentials = null
 			this.state = { status: "idle" }
@@ -359,11 +369,13 @@ export class KimiCodeOAuthManager {
 		// mid-sign-out has no token to be served either: starting a refresh would duplicate the one the
 		// sign-out is draining and could re-install what its delete removes.
 		if (signal?.aborted) throw createOAuthAbortError()
+		// The fence is read before the cached answer: during sign-out the cached pair is still in
+		// memory while its delete is queued, so serving it would hand out a token being removed.
+		if (this.clearFenceCount > 0) return null
 		if (!credentials) return null
 		if (!forceRefresh && Date.now() < credentials.expiresAt - TOKEN_EXPIRY_BUFFER_MS) {
 			return credentials.accessToken
 		}
-		if (this.clearFenceCount > 0) return null
 		// A pending refresh whose controller was already aborted can never settle successfully:
 		// start a replacement even if the old promise has not run its finally yet. A refresh that
 		// is committing its own write is the exception - it still settles with that write's token.
@@ -405,15 +417,17 @@ export class KimiCodeOAuthManager {
 				// A stale refresh must not clear credentials a newer sign-in installed: the
 				// generation only changes when a save lands or credentials are cleared, so a
 				// mismatch here means this POST's verdict belongs to superseded credentials.
-				if (
-					error instanceof KimiCodeOAuthError &&
-					error.code === "invalid_grant" &&
-					generation === this.credentialsGeneration
-				) {
-					this.credentialsGeneration++
-					await this.context?.secrets.delete(KIMI_CODE_CREDENTIALS_KEY)
-					this.credentials = null
-					this.state = { status: "idle" }
+				// The clear runs on the credential chain, and the generation is re-checked inside the
+				// queued task: a save that queued before this verdict must not be deleted by it.
+				if (error instanceof KimiCodeOAuthError && error.code === "invalid_grant") {
+					await this.queueCredentialWrite(async () => {
+						if (generation !== this.credentialsGeneration) return false
+						this.credentialsGeneration++
+						await this.context?.secrets.delete(KIMI_CODE_CREDENTIALS_KEY)
+						this.credentials = null
+						this.state = { status: "idle" }
+						return true
+					})
 				}
 				// The shared POST aborts only after every waiter detached, which is a cancellation:
 				// reach each caller as one instead of the "not authenticated" null path.
@@ -460,7 +474,7 @@ export class KimiCodeOAuthManager {
 			// A waiter that stops only drops its own wait: the shared POST is not cancelled, because a
 			// token the server already rotated cannot be produced again.
 			waiters.delete(waiter)
-			return Promise.reject(createOAuthAbortError())
+			return Promise.reject(createOAuthAbortError(signal.reason))
 		}
 		return new Promise<string | null>((resolve, reject) => {
 			let settled = false
@@ -472,7 +486,9 @@ export class KimiCodeOAuthManager {
 			const onAbort = () => {
 				if (settled) return
 				cleanup()
-				reject(createOAuthAbortError())
+				// The caller's own reason is kept as the cause, so the provider layer can report what
+				// stopped the request instead of a bare abort.
+				reject(createOAuthAbortError(signal.reason))
 			}
 			signal.addEventListener("abort", onAbort, { once: true })
 			void promise.then(

@@ -1400,6 +1400,54 @@ describe("KimiCodeOAuthManager", () => {
 		expect(context.secrets.delete).not.toHaveBeenCalled()
 	})
 
+	it("a stale invalid_grant does not clear a sign-in that queued its write first", async () => {
+		// The verdict's clear runs on the credential chain with the generation re-checked inside it: the
+		// sign-in's write queued first, so its generation advance must make the queued clear a no-op.
+		const key = "kimi-code-oauth-credentials"
+		const { context, values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		let releaseStore: () => void = () => {}
+		const storeGate = new Promise<void>((resolve) => {
+			releaseStore = resolve
+		})
+		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
+			await storeGate
+			values.set(storedKey, value)
+		})
+		let resolvePost!: (response: Response) => void
+		vi.spyOn(globalThis, "fetch").mockImplementation(
+			() =>
+				new Promise<Response>((resolve) => {
+					resolvePost = resolve
+				}),
+		)
+
+		const staleRefresh = manager.getAccessToken().catch((error: Error) => error)
+		await vi.waitFor(() => expect(resolvePost).toBeDefined())
+		// The sign-in's write queues behind the parked store before the verdict arrives.
+		const signInWrite = manager["saveCredentials"]({
+			type: "kimi-code",
+			accessToken: "fresh",
+			refreshToken: "fresh-refresh",
+			expiresAt: Date.now() + 3_600_000,
+		})
+		resolvePost(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }))
+
+		releaseStore()
+		await expect(signInWrite).resolves.toBe(true)
+		await staleRefresh
+		await vi.waitFor(() => expect(manager.getState().status).toBe("authenticated"))
+
+		// The sign-in's pair survives: the queued clear re-read the generation and skipped.
+		expect(values.get(key)).toContain("fresh-refresh")
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+	})
+
 	it("keeps a replacement refresh's commit marker when the replaced refresh answers last", async () => {
 		// A refresh whose waiters all left is replaced. Its answer can still arrive after the
 		// replacement started storing; that late answer must not touch the replacement's marker, or
