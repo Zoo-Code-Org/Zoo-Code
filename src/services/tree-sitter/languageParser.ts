@@ -45,10 +45,11 @@ async function loadLanguage(langName: string, sourceDirectory?: string) {
 	if (!load) {
 		const { Language } = require("web-tree-sitter")
 		load = (Language.load(wasmPath) as Promise<LanguageT>).catch((error: unknown) => {
-			// A failed WASM load is not recoverable without replacing the installed
-			// grammar or restarting the host. Retain the rejection so a workspace
-			// with hundreds of files does not load and log the same failure per file.
-			console.error(`Error loading language: ${wasmPath}: ${error instanceof Error ? error.message : error}`)
+			languageLoads.delete(wasmPath)
+			if (!loggedFailures.has(wasmPath)) {
+				loggedFailures.add(wasmPath)
+				console.error(`Error loading language: ${wasmPath}: ${error instanceof Error ? error.message : error}`)
+			}
 			throw error
 		})
 		languageLoads.set(wasmPath, load)
@@ -59,6 +60,7 @@ async function loadLanguage(langName: string, sourceDirectory?: string) {
 // WASM grammars remain allocated for the process lifetime. Share each load so
 // repeated definition requests do not continually grow the Tree-sitter heap.
 const languageLoads = new Map<string, Promise<LanguageT>>()
+const loggedFailures = new Set<string>()
 let parserInitialization: Promise<void> | undefined
 
 /*

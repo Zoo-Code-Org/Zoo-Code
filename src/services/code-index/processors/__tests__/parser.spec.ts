@@ -166,22 +166,34 @@ describe("CodeParser", () => {
 	describe("parseContent", () => {
 		it.each([false, true])("shares a pending grammar load when failure=%s", async (fails) => {
 			const load = vi.mocked(loadRequiredLanguageParsers)
-			// Reuse the configured parser fixture while delaying its resolution until both parses start.
-			const pending = load(["fixture.js"])
+			const fixture = await load(["fixture.js"])
 			load.mockClear()
-			load.mockImplementationOnce(async () => {
-				await Promise.resolve()
-				if (fails) throw new Error("WASM load failed")
-				return pending
+			let resolve!: (parsers: typeof fixture) => void
+			let reject!: (error: Error) => void
+			const deferred = new Promise<typeof fixture>((accept, decline) => {
+				resolve = accept
+				reject = decline
 			})
+			load.mockReturnValueOnce(deferred)
 			const content = "const value = 123;\n".repeat(30)
-
-			const results = await Promise.all([
-				parser.parseFile("first.js", { content }),
-				parser.parseFile("second.js", { content }),
+			const completed = vi.fn()
+			const resultsPromise = Promise.all([
+				parser.parseFile("first.js", { content }).then((result) => {
+					completed()
+					return result
+				}),
+				parser.parseFile("second.js", { content }).then((result) => {
+					completed()
+					return result
+				}),
 			])
-
 			expect(load).toHaveBeenCalledExactlyOnceWith(["first.js"])
+			expect(mockLanguageParser.js.parser.parse).not.toHaveBeenCalled()
+			expect(completed).not.toHaveBeenCalled()
+			if (fails) reject(new Error("WASM load failed"))
+			else resolve(fixture)
+			const results = await resultsPromise
+			expect(completed).toHaveBeenCalledTimes(2)
 			expect(results[0][0]?.type).toBe("fallback_chunk")
 			expect(results[1][0]?.type).toBe("fallback_chunk")
 			expect(mockLanguageParser.js.parser.parse).toHaveBeenCalledTimes(fails ? 0 : 2)
@@ -203,12 +215,14 @@ describe("CodeParser", () => {
 			expect(result).toEqual([])
 		})
 
-		it("does not retry a failed grammar for every file and uses fallback chunks", async () => {
-			vi.mocked(loadRequiredLanguageParsers).mockRejectedValue(new Error("WASM load failed"))
+		it("uses fallback for a failed load and retries on the next file", async () => {
+			vi.mocked(loadRequiredLanguageParsers).mockRejectedValueOnce(new Error("WASM load failed"))
 			const content = "const value = 123;\n".repeat(30)
 			const first = await parser.parseFile("first.js", { content })
 			const second = await parser.parseFile("second.js", { content })
-			expect(loadRequiredLanguageParsers).toHaveBeenCalledOnce()
+			expect(loadRequiredLanguageParsers).toHaveBeenCalledTimes(2)
+			expect(mockLanguageParser.js.parser.parse).toHaveBeenCalledExactlyOnceWith(content)
+			expect(first[0]?.type).toBe("fallback_chunk")
 			expect(first.length).toBeGreaterThan(0)
 			expect(second.length).toBeGreaterThan(0)
 		})

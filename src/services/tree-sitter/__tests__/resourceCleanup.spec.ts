@@ -8,7 +8,7 @@ vi.mock("../languageParser", () => ({ loadRequiredLanguageParsers: vi.fn() }))
 
 const WASM_DIR = path.join(__dirname, "../../../node_modules/tree-sitter-wasms/out")
 
-it("releases per-file parser, query, and syntax tree resources", async () => {
+it.each([false, true])("releases per-file resources when capture fails=%s", async (fails) => {
 	const directory = await mkdtemp(path.join(tmpdir(), "zoo-python-source-"))
 	const filePath = path.join(directory, "example.py")
 	const actual = await vi.importActual<typeof import("../languageParser")>("../languageParser")
@@ -23,6 +23,10 @@ it("releases per-file parser, query, and syntax tree resources", async () => {
 			parserDeleted()
 			deleteParser()
 		}
+		if (fails)
+			query.captures = () => {
+				throw new Error("Capture failed")
+			}
 		const deleteQuery = query.delete.bind(query)
 		query.delete = () => {
 			queryDeleted()
@@ -43,8 +47,9 @@ it("releases per-file parser, query, and syntax tree resources", async () => {
 		return parsers
 	})
 	try {
-		await writeFile(filePath, "def example():\n    return 1\n")
-		await parseSourceCodeDefinitionsForFile(filePath)
+		await writeFile(filePath, "def example():\n    first = 1\n    second = 2\n    return first + second\n")
+		const result = await parseSourceCodeDefinitionsForFile(filePath)
+		expect(result).toBe(fails ? undefined : "# example.py\n1--4 | def example():\n")
 		expect(parserDeleted).toHaveBeenCalledOnce()
 		expect(queryDeleted).toHaveBeenCalledOnce()
 		expect(treeDeleted).toHaveBeenCalledOnce()

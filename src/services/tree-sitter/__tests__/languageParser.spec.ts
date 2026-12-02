@@ -3,10 +3,13 @@
 import * as path from "path"
 import { mkdtemp, copyFile, rm } from "fs/promises"
 import { tmpdir } from "os"
+import { createRequire } from "node:module"
 import { loadRequiredLanguageParsers } from "../languageParser"
 
 // Path to the directory containing the WASM files.
 const WASM_DIR = path.join(__dirname, "../../../node_modules/tree-sitter-wasms/out")
+
+const { Language } = createRequire(import.meta.url)("web-tree-sitter") as typeof import("web-tree-sitter")
 
 describe("loadRequiredLanguageParsers", () => {
 	it("shares concurrent Python grammar loads", async () => {
@@ -16,27 +19,60 @@ describe("loadRequiredLanguageParsers", () => {
 				path.join(WASM_DIR, "tree-sitter-python.wasm"),
 				path.join(directory, "tree-sitter-python.wasm"),
 			)
-			const parsers = await Promise.all([
-				loadRequiredLanguageParsers(["first.py"], directory),
-				loadRequiredLanguageParsers(["second.py"], directory),
-			])
-			expect(parsers[0].py.parser.language).toBe(parsers[1].py.parser.language)
-			for (const result of parsers) {
-				result.py.query.delete()
-				result.py.parser.delete()
+			const actualLoad = Language.load.bind(Language)
+			let release!: () => void
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const load = vi.spyOn(Language, "load").mockImplementationOnce(async (source) => {
+				await gate
+				return actualLoad(source)
+			})
+			try {
+				const completed = vi.fn()
+				const parsersPromise = Promise.all([
+					loadRequiredLanguageParsers(["first.py"], directory).then((result) => {
+						completed()
+						return result
+					}),
+					loadRequiredLanguageParsers(["second.py"], directory).then((result) => {
+						completed()
+						return result
+					}),
+				])
+				await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1))
+				expect(completed).not.toHaveBeenCalled()
+				release()
+				const parsers = await parsersPromise
+				expect(load).toHaveBeenCalledTimes(1)
+				expect(parsers[0].py.parser.language).toBe(parsers[1].py.parser.language)
+				for (const result of parsers) {
+					result.py.query.delete()
+					result.py.parser.delete()
+				}
+			} finally {
+				release()
+				load.mockRestore()
 			}
 		} finally {
 			await rm(directory, { recursive: true, force: true })
 		}
 	})
 
-	it("does not reload or relog a failed grammar for each file", async () => {
+	it("retries a missing grammar without repeating its log", async () => {
 		const directory = await mkdtemp(path.join(tmpdir(), "zoo-missing-grammar-"))
 		const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
 		try {
 			await expect(loadRequiredLanguageParsers(["first.py"], directory)).rejects.toThrow()
 			await expect(loadRequiredLanguageParsers(["second.py"], directory)).rejects.toThrow()
 			expect(errorLog).toHaveBeenCalledOnce()
+			await copyFile(
+				path.join(WASM_DIR, "tree-sitter-python.wasm"),
+				path.join(directory, "tree-sitter-python.wasm"),
+			)
+			const { py } = await loadRequiredLanguageParsers(["third.py"], directory)
+			py.query.delete()
+			py.parser.delete()
 		} finally {
 			errorLog.mockRestore()
 			await rm(directory, { recursive: true, force: true })

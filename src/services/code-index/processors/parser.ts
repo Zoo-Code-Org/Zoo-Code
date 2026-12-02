@@ -17,7 +17,7 @@ import { sanitizeErrorMessage } from "../shared/validation-helpers"
 export class CodeParser implements ICodeParser {
 	private loadedParsers: LanguageParser = {}
 	private pendingLoads: Map<string, Promise<LanguageParser>> = new Map()
-	private failedParserExtensions = new Set<string>()
+	private loggedParserFailures = new Set<string>()
 	// Markdown files are now supported using the custom markdown parser
 	// which extracts headers and sections for semantic indexing
 
@@ -108,9 +108,6 @@ export class CodeParser implements ICodeParser {
 		}
 
 		// Check if we already have the parser loaded
-		if (this.failedParserExtensions.has(ext)) {
-			return this._performFallbackChunking(filePath, content, fileHash, seenSegmentHashes)
-		}
 		if (!this.loadedParsers[ext]) {
 			const pendingLoad = this.pendingLoads.get(ext)
 			if (pendingLoad) {
@@ -227,8 +224,8 @@ export class CodeParser implements ICodeParser {
 	}
 
 	private recordParserLoadFailure(ext: string, filePath: string, error: unknown): void {
-		if (this.failedParserExtensions.has(ext)) return
-		this.failedParserExtensions.add(ext)
+		if (this.loggedParserFailures.has(ext)) return
+		this.loggedParserFailures.add(ext)
 		console.error(`Error loading language parser for ${filePath}:`, error)
 		TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
 			error: sanitizeErrorMessage(error instanceof Error ? error.message : String(error)),
