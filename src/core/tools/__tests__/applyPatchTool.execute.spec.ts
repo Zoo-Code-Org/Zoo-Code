@@ -1033,6 +1033,21 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// does not check the published content or its baseline, so it cannot detect the stale write."
 		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
 		const reg = mockTask.observationRegistry
+		// The baseline has to be read where the publish happens. A save double that ignores the registry
+		// lets any token pass at save time, provided the registry ends up holding the expected one - the
+		// objection in row 4758418963. This capture runs inside mockSaveDirectly, before the guard would
+		// have compared, so it records the entry the publish actually ran against.
+		const baselineAtSave: { version?: string; complete?: boolean } = {}
+		mockSaveDirectly.mockImplementationOnce(async () => {
+			const standing = mockTask.observationRegistry.get(targetKey)
+			baselineAtSave.version = standing?.version
+			baselineAtSave.complete = standing?.complete
+			return {
+				newProblemsMessage: "",
+				userEdits: undefined,
+				finalContent: "modified file content\n",
+			}
+		})
 
 		await tool.execute({ patch: updateThenDeletePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -1057,9 +1072,17 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			false,
 			undefined,
 		)
-		// The baseline is the standing registry entry the guard reads at publish time
-		// (guardedWrite.ts:604, :627). This row pins the version that entry holds while the publish runs: the
-		// version both reads verified. Read two cannot have re-based it, because it read the same file.
+		// The baseline the guard would compare against, taken inside the save double instead of after
+		// execute() returns (guardedWrite.ts:604, :627 read the entry at publish time). It is the version
+		// both reads verified: read two cannot have re-based it, because it read the same file. Row
+		// 4758418963 is this change - the same fact, measured where the publish uses it.
+		expect(baselineAtSave.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
+		// And partial stays partial at save time: this entry came from the tool's own hunk read, which
+		// earned no completeness the model had not already had, so the guarded edit publishes under a
+		// partial view rather than authorising a later full-file replacement.
+		expect(baselineAtSave.complete).toBe(false)
+		// The entry still names that version once execute() returns, so the capture above is not merely
+		// the last thing anybody wrote to the registry.
 		expect(reg.get(targetKey)?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(targetKey)
 		// Both operations were offered to the user: nothing was refused on the way.
