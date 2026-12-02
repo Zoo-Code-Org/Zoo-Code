@@ -3764,10 +3764,7 @@ export class ClineProvider
 				// `allSettled` so the compensation below never races a write still in flight.
 				const activationResults = await Promise.allSettled([
 					this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-					// Route through setValue so the in-memory viewLocalState buffer tracks the
-					// activated profile: a plain global write would leave a stale loaded
-					// currentApiConfigName shadowing the new value in getValues().
-					this.setValue("currentApiConfigName", name),
+					this.updateGlobalState("currentApiConfigName", name),
 					// Route through this.setModeConfig rather than the manager call so
 					// this provider's own mode mapping commits with the activation: an
 					// activation that updates only the manager leaves a stale cached id
@@ -3778,7 +3775,6 @@ export class ClineProvider
 					// this head.
 					this.setModeConfig(mode, id),
 					this.contextProxy.setProviderSettings(normalizedSettings),
-					this._saveViewLocalStateFromMutation({ apiConfiguration: normalizedSettings }),
 				])
 				const failedActivation = activationResults.find(
 					(result): result is PromiseRejectedResult => result.status === "rejected",
@@ -3786,6 +3782,19 @@ export class ClineProvider
 
 				if (failedActivation) throw failedActivation.reason
 
+				// The pin and the settings enter this view buffer as one update, once every durable
+				// write of the group has settled. While the group was in flight a read of this view
+				// saw the prior pair: the pin used to reach the buffer only after its own
+				// viewStates write had landed, while a settings buffer write landed at once, so a
+				// state post or a new task started inside that window ran on the old pin with the
+				// new settings (review row 4774950127, the Minor half of this thread). Routing the
+				// pin through setValue was what kept this view buffer tracking the activated
+				// profile, and the update below covers that too, so the durable write above can go
+				// through the plain global path.
+				this._updateViewLocalStateFromMutation({
+					apiConfiguration: normalizedSettings,
+					currentApiConfigName: name,
+				})
 				// Change the provider for the current task.
 				// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
 				// Captured at the point this branch starts changing the task: the rebuild and the
@@ -6056,6 +6065,22 @@ export class ClineProvider
 	): Promise<void> {
 		await this._persistViewLocalStateFromMutation(values)
 		this._updateViewLocalStateFromMutation(values)
+	}
+
+	/**
+	 * Drop this view profile pair after provider settings changed without a profile
+	 * activation. The pair is the buffer getState() prefers over the shared store, so
+	 * a shared-only write leaves this view serving what it served before the change;
+	 * dropping both halves makes the view follow the change instead of holding a pin
+	 * whose settings snapshot came from somewhere else. Only a payload that names
+	 * provider settings or a profile selection counts: a display-only write must not
+	 * silently un-pin the view.
+	 */
+	async invalidateViewLocalProfileForSettingsChange(values: RooCodeSettings): Promise<void> {
+		if (!("currentApiConfigName" in values) && !PROVIDER_SETTINGS_KEYS.some((key) => key in values)) {
+			return
+		}
+		await this._saveViewLocalStateFromMutation({ apiConfiguration: undefined, currentApiConfigName: undefined })
 	}
 
 	/**

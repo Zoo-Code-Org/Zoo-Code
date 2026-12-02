@@ -663,6 +663,14 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			this.sidebarProvider.log(`[setConfiguration] Ignored an invalid value for ${key}`),
 		)
 		await this.sidebarProvider.contextProxy.setValues(values)
+		// The write above lands in the shared store only, so this view keeps the profile
+		// pair it was serving: the pin plus the settings snapshot that getState() prefers
+		// over the shared store. An API-driven provider change would then keep starting
+		// every task this view launches with an empty configuration on the previous
+		// provider. Review row 4774950127 (Major, Data Integrity & Integration, created
+		// 2026-12-02T19:39:52Z) reports it. A payload that names no provider setting
+		// leaves the pair alone, which the callee checks.
+		await this.sidebarProvider.invalidateViewLocalProfileForSettingsChange(values)
 		await this.sidebarProvider.providerSettingsManager.saveConfig(values.currentApiConfigName || "default", values)
 		if (values.modeApiConfigs) {
 			await Promise.all(

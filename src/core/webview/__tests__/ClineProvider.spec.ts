@@ -7949,21 +7949,49 @@ describe("ClineProvider", () => {
 				new WebviewFocusTracker(),
 			)
 			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("activated-id")
+
+			// The read-back that the activation performs is part of this scenario: with no
+			// stored record to read, activation fails inside upsertProviderProfile, which
+			// swallows the error and returns undefined, so this row used to pass over a view
+			// whose overlay was never filled at all. Review row 4774950127 names that hole,
+			// and stubbing the read is what makes the assertion below mean anything.
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "activated-profile",
+				id: "activated-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ name: "activated-profile", id: "activated-id", apiProvider: providerIdentifiers.anthropic },
 			])
 			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 
-			await provider.upsertProviderProfile(
+			// Activation must have succeeded before anything is written on top of it.
+			const activatedId = await provider.upsertProviderProfile(
 				"activated-profile",
 				{ apiProvider: providerIdentifiers.anthropic },
 				true,
 			)
+			expect(activatedId).toBe("activated-id")
 
-			// Simulate api.setConfiguration (src/extension/api.ts): a global-only
-			// write that does not refresh the view-local buffer.
+			// The two calls api.setConfiguration makes for this payload: the shared store
+			// first, then the instruction that this view stop serving the profile pair it
+			// had been serving (src/extension/api.ts).
 			await provider.contextProxy.setValues({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+			})
+
+			// The two calls api.setConfiguration (src/extension/api.ts) makes for this
+			// payload: the shared store first, then the instruction that this view stop
+			// serving the profile pair it had been serving. The API surface itself is
+			// covered in extension/__tests__/api-configuration.spec.ts, which is where
+			// an API instance belongs - this file is the core layer.
+			await provider.contextProxy.setValues({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+			})
+			await provider.invalidateViewLocalProfileForSettingsChange({
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "mock-key",
 			})
@@ -7974,6 +8002,163 @@ describe("ClineProvider", () => {
 			// not mask the later shared update (regression guard for the e2e
 			// provider-probe suites, which start tasks after a profile activation).
 			expect(state.apiConfiguration.apiProvider).toBe(providerIdentifiers.openrouter)
+			await provider.dispose()
+		})
+
+		it("drops the view profile pair when the API names provider settings", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("activated-id")
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "activated-profile",
+				id: "activated-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "activated-profile", id: "activated-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+			const activatedId = await provider.upsertProviderProfile(
+				"activated-profile",
+				{ apiProvider: providerIdentifiers.anthropic },
+				true,
+			)
+			expect(activatedId).toBe("activated-id")
+			expect(provider["viewLocalState"].apiConfiguration).toEqual({ apiProvider: providerIdentifiers.anthropic })
+
+			// The two calls api.setConfiguration (src/extension/api.ts) makes; the API
+			// surface itself is asserted in extension/__tests__/api-configuration.spec.ts.
+			await provider.contextProxy.setValues({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+			})
+			await provider.invalidateViewLocalProfileForSettingsChange({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+			})
+
+			// The pair is what getState() prefers over the shared store, so it has to go: a
+			// view that kept it would keep starting tasks on the provider it had before the
+			// API call.
+			expect(provider["viewLocalState"].apiConfiguration).toBeUndefined()
+			expect(provider["viewLocalState"].currentApiConfigName).toBeUndefined()
+			const state = await provider.getState({ includeTaskHistory: false })
+			expect(state.apiConfiguration.apiProvider).toBe(providerIdentifiers.openrouter)
+			await provider.dispose()
+		})
+		it("keeps the view profile pair for a payload that names no provider setting", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("activated-id")
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "activated-profile",
+				id: "activated-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "activated-profile", id: "activated-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+			const activatedId = await provider.upsertProviderProfile(
+				"activated-profile",
+				{ apiProvider: providerIdentifiers.anthropic },
+				true,
+			)
+			expect(activatedId).toBe("activated-id")
+
+			// The display-only payload api.setConfiguration would forward for a settings
+			// write that names no provider setting.
+			await provider.invalidateViewLocalProfileForSettingsChange({ timeFormat: "24h" })
+
+			// The API call named no provider setting and no profile, so this view keeps the
+			// pair it was given by the activation: un-pinning it here would switch the view
+			// onto the shared selection without anyone asking.
+			expect(provider["viewLocalState"].apiConfiguration).toEqual({ apiProvider: providerIdentifiers.anthropic })
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("activated-profile")
+			const state = await provider.getState({ includeTaskHistory: false })
+			expect(state.apiConfiguration.apiProvider).toBe(providerIdentifiers.anthropic)
+			await provider.dispose()
+		})
+		it("keeps the prior profile pair visible while the durable pin write is pending", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const priorSettings = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "pinned-key" }
+			// The view runs a pinned profile and buffers a copy of its settings.
+			await provider.saveViewState("currentApiConfigName", "pinned-profile")
+			await provider.saveViewState("apiConfiguration", priorSettings)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("late-id")
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "late-profile",
+				id: "late-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "pinned-profile", id: "pinned-id", apiProvider: providerIdentifiers.openrouter },
+				{ name: "late-profile", id: "late-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			// Two gates hold the activation open at the two points this row is about: the
+			// mode mapping is one of the writes inside the activation group, and the pin
+			// write is the one that goes through the durable viewStates queue.
+			let releaseModeConfig = () => {}
+			const modeConfigGate = new Promise<void>((resolve) => {
+				releaseModeConfig = resolve
+			})
+			const heldModeConfig = vi.spyOn(provider.providerSettingsManager, "setModeConfig")
+			heldModeConfig.mockImplementation(() => modeConfigGate)
+			let releaseWriteQueue = () => {}
+			const writeQueueGate = new Promise<void>((resolve) => {
+				releaseWriteQueue = resolve
+			})
+			ClineProvider["persistedViewStateWriteQueue"] = writeQueueGate
+
+			try {
+				const activation = provider.upsertProviderProfile(
+					"late-profile",
+					{ apiProvider: providerIdentifiers.anthropic },
+					true,
+				)
+				// The group has reached its mode mapping, which this row holds open: the pin
+				// cannot land because the durable queue is held, and the group cannot settle
+				// because the mapping is pending.
+				await vi.waitFor(() => expect(heldModeConfig).toHaveBeenCalled(), { timeout: 5000, interval: 25 })
+				const pendingState = await provider.getState({ includeTaskHistory: false })
+				// Nothing has reached this view buffer yet, so a read taken now still pairs the
+				// pinned name with the pinned settings.
+				expect(pendingState.currentApiConfigName).toBe("pinned-profile")
+				expect(pendingState.apiConfiguration).toEqual(priorSettings)
+				releaseModeConfig()
+				releaseWriteQueue()
+				expect(await activation).toBe("late-id")
+			} finally {
+				releaseModeConfig()
+				releaseWriteQueue()
+				ClineProvider["persistedViewStateWriteQueue"] = Promise.resolve()
+			}
+
+			// Once every write of the group has landed, name and settings arrive together.
+			const settledState = await provider.getState({ includeTaskHistory: false })
+			expect(settledState.currentApiConfigName).toBe("late-profile")
+			expect(settledState.apiConfiguration).toEqual({ apiProvider: providerIdentifiers.anthropic })
 			await provider.dispose()
 		})
 

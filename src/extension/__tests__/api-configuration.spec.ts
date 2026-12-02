@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type * as vscode from "vscode"
 
-import type { RooCodeSettings } from "@roo-code/types"
+import { providerIdentifiers, type RooCodeSettings } from "@roo-code/types"
 
 import { API } from "../api"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
@@ -12,6 +12,36 @@ vi.mock("@roo-code/ipc", () => ({
 }))
 
 describe("API - configuration", () => {
+	it("hands an explicit provider-settings change to the view that serves it", async () => {
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const invalidateViewLocalProfile = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			invalidateViewLocalProfileForSettingsChange: invalidateViewLocalProfile,
+			providerSettingsManager: { saveConfig: vi.fn().mockResolvedValue("default-id") },
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "mock-key" })
+
+		// The shared write alone leaves the sidebar view serving the profile pair it
+		// already held, which is what getState() prefers over the shared store. The API
+		// has to hand the payload to that view; whether the payload names a provider
+		// setting is decided there.
+		expect(setValues).toHaveBeenCalledWith(
+			expect.objectContaining({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "mock-key" }),
+		)
+		expect(invalidateViewLocalProfile).toHaveBeenCalledWith(
+			expect.objectContaining({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "mock-key" }),
+		)
+	})
+
 	it("persists every supplied mode API config mapping", async () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		const saveConfig = vi.fn().mockResolvedValue("default-id")
@@ -22,6 +52,7 @@ describe("API - configuration", () => {
 			on: vi.fn(),
 			log: vi.fn(),
 			contextProxy: { setValues },
+			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
 			providerSettingsManager: { saveConfig },
 			setModeConfig,
 			postStateToWebview,
@@ -57,6 +88,7 @@ describe("API - configuration", () => {
 			on: vi.fn(),
 			log: vi.fn(),
 			contextProxy: { setValues },
+			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
 			providerSettingsManager: { saveConfig },
 			setModeConfig,
 			postStateToWebview,
@@ -79,6 +111,7 @@ describe("API - configuration", () => {
 				on: vi.fn(),
 				log,
 				contextProxy: { setValues },
+				invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
 				providerSettingsManager: {
 					saveConfig: vi.fn().mockResolvedValue("default-id"),
 					setModeConfig: vi.fn(),
