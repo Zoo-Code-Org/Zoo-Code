@@ -9019,8 +9019,9 @@ describe("ClineProvider", () => {
 			// tombstone restore above is the whole repair such a throw needs; compensating an
 			// attempt that never reached the store is a round trip nobody asked for. The call
 			// list is reached through the vitest shape because the mock context erases types.
-			const updateCalls = (mockContext.globalState.update as unknown as { mock: { calls: unknown[][] } })
-				.mock.calls
+			const updateCalls = (
+				mockContext.globalState.update as unknown as { mock: { calls: unknown[][] } }
+			).mock.calls
 				.map((call) => call[0])
 				.filter((key) => key === "viewStates")
 			expect(updateCalls).toEqual(["viewStates"])
@@ -9056,7 +9057,7 @@ describe("ClineProvider", () => {
 			// persists normally - exactly the order a compensation write needs to succeed in.
 			const originalUpdate = (
 				mockContext.globalState.update as unknown as {
-				getMockImplementation: () => ((key: string, value: unknown) => unknown) | undefined
+					getMockImplementation: () => ((key: string, value: unknown) => unknown) | undefined
 				}
 			).getMockImplementation()
 			if (typeof originalUpdate !== "function") {
@@ -9130,8 +9131,9 @@ describe("ClineProvider", () => {
 			// The viewStates writes still standing are this row's own decisions - the seed and
 			// the clear. The re-key's prune threw before dispatching its write, so the store is
 			// owed no compensation rewrite for it either.
-			const updateCalls = (mockContext.globalState.update as unknown as { mock: { calls: unknown[][] } })
-				.mock.calls
+			const updateCalls = (
+				mockContext.globalState.update as unknown as { mock: { calls: unknown[][] } }
+			).mock.calls
 				.map((call) => call[0])
 				.filter((key) => key === "viewStates")
 			expect(updateCalls).toEqual(["viewStates", "viewStates"])
@@ -9186,7 +9188,7 @@ describe("ClineProvider", () => {
 			// below, so storage writes stay enabled for the success control.
 			const originalUpdate = (
 				mockContext.globalState.update as unknown as {
-				getMockImplementation: () => ((key: string, value: unknown) => unknown) | undefined
+					getMockImplementation: () => ((key: string, value: unknown) => unknown) | undefined
 				}
 			).getMockImplementation()
 			if (typeof originalUpdate !== "function") {
@@ -9261,7 +9263,10 @@ describe("ClineProvider", () => {
 			// The whole map storage took, not a sample of it: both pins back under the replacement
 			// name with their mode kept and stamped at the fixed clock, the oldest fillers gone,
 			// every other entry exactly as seeded.
-			const expectedAfterLand: Record<string, { mode?: string; currentApiConfigName?: string; updatedAt: number }> = {}
+			const expectedAfterLand: Record<
+				string,
+				{ mode?: string; currentApiConfigName?: string; updatedAt: number }
+			> = {}
 			for (const [viewId, entry] of Object.entries(seeded)) {
 				if (evictedByThisWrite.includes(viewId)) {
 					continue
@@ -9477,7 +9482,9 @@ describe("ClineProvider", () => {
 			// (a rollback's overlay restore lands on the view id this instance carries, by
 			// then the second group's).
 			expect(afterFirst["g-fill-1"]).toEqual(seeded["g-fill-1"])
-			expect((afterFirst["g1-stable"] as Record<string, unknown> | undefined)?.currentApiConfigName).toBe("g1-new-profile")
+			expect((afterFirst["g1-stable"] as Record<string, unknown> | undefined)?.currentApiConfigName).toBe(
+				"g1-new-profile",
+			)
 			await provider.dispose()
 		})
 
