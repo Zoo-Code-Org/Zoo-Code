@@ -693,18 +693,33 @@ export const webviewMessageHandler = async (
 								// pin write fails leaves the view holding the settings of the profile it is about to be
 								// pinned to rather than the missing profile's stale buffer.
 								let seedSettings: ProviderSettings | undefined
-								try {
-									const { name: _seedProfileName, ...seedProfile } =
-										await provider.providerSettingsManager.getProfile({
-											name: globalConfigName,
-										})
-									seedSettings = seedProfile as ProviderSettings
-								} catch (error) {
-									// The record can vanish between the hasConfig check above and this read. Fall back to
-									// an empty overlay - what a re-pin left before the seed existed - so the pin write
-									// still lands instead of the whole repair being lost to this error.
+								// Review cid 4506513995 asks for this read to be retried before the re-pin completes. The
+								// prompt-to-fix is literally "retry until the profile is available"; what is implemented is
+								// a bounded re-read - two attempts - because the failure handled here is a record deleted
+								// during the launch, and an unbounded retry would hold the launch open on a delete nobody
+								// is going to undo. Each attempt re-checks hasConfig first rather than trusting the lookup
+								// above, since a create or a delete can land between two awaits: a record that came back is
+								// read, a record that is gone is stopped at instead of read again. The empty overlay below
+								// stays the fallback for every path that ends without a record.
+								let seedReadFailure: string | undefined
+								for (let seedAttempt = 1; seedAttempt <= 2; seedAttempt++) {
+									if (!(await provider.providerSettingsManager.hasConfig(globalConfigName))) {
+										break
+									}
+									try {
+										const { name: _seedProfileName, ...seedProfile } =
+											await provider.providerSettingsManager.getProfile({
+												name: globalConfigName,
+											})
+										seedSettings = seedProfile as ProviderSettings
+										break
+									} catch (error) {
+										seedReadFailure = String(error)
+									}
+								}
+								if (!seedSettings && seedReadFailure) {
 									provider.log(
-										`[webviewDidLaunch] Seed read failed for "${globalConfigName}"; re-pinning without a settings snapshot: ${String(error)}`,
+										`[webviewDidLaunch] Seed read failed for "${globalConfigName}"; re-pinning without a settings snapshot: ${seedReadFailure}`,
 									)
 								}
 								// The durable view entry carries only mode and currentApiConfigName (see

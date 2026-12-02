@@ -1150,6 +1150,153 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 		)
 	})
 
+	it("re-reads the replacement profile when the first seed read fails and the record is still listed", async () => {
+		// Review cid 4506513995: a seed read that fails on a transient miss used to end the repair with an
+		// empty overlay, even though the record was readable a moment later. The re-read is bounded, and
+		// it only runs while the record is still listed.
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(double.providerSettingsManager.getProfile)
+			.mockRejectedValueOnce(new Error("profile not readable yet"))
+			.mockResolvedValue({
+				id: "shared-profile-id",
+				name: "shared-profile",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// Both attempts target the profile this view is being pinned to.
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(2)
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledWith({ name: "shared-profile" })
+		// The settings the re-pin carries are the record the second attempt read, not an empty
+		// overlay: the retry is what kept the snapshot.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		// A read that succeeded on the second attempt is not reported as a failed seed read.
+		expect(mockClineProvider.log).not.toHaveBeenCalledWith(
+			expect.stringContaining('Seed read failed for "shared-profile"'),
+		)
+	})
+
+	it("stops the re-read when the record is gone at the re-check before the second attempt", async () => {
+		// Review cid 4506513995 negative control: the re-read is for a record that is still there.
+		// Once the re-check says it is gone, a second read only produces the same error again, and
+		// the empty overlay is already the answer for that case.
+		// The counter is keyed on the profile this view is pinned to: the lookup above and the first
+		// attempt see the record, the re-check before the second attempt does not.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			return sharedLookups <= 2
+		})
+		vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(new Error("profile vanished mid-flight"))
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// One read, not two: the re-check stopped the retry, which is what keeps the launch from
+		// chasing a delete that already happened.
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(1)
+		// The repair still lands, with the empty overlay a re-pin had before the seed existed.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining('Seed read failed for "shared-profile"'),
+		)
+	})
+
+	it("does not read or report a failure when the record is gone at the re-check before the first attempt", async () => {
+		// Review cid 4506513995: the re-check is also the guard against chasing a delete that already
+		// happened before any read ran. A record that is gone is not a read that failed, so the repair
+		// lands with the empty overlay and nothing is reported as a failed seed read.
+		// Keyed on the profile this view is pinned to: the lookup above sees the record, the re-check
+		// before the first attempt does not.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			return sharedLookups <= 1
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(0)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.log).not.toHaveBeenCalledWith(
+			expect.stringContaining('Seed read failed for "shared-profile"'),
+		)
+	})
+	it("gives up after the second attempt instead of retrying while the record stays unreadable", async () => {
+		// Review cid 4506513995: the bound is the design. The prompt-to-fix says retry until the
+		// profile is available, and a record that stays listed but unreadable is exactly the case
+		// where that never stops. The launch gives up after the second attempt and lands the repair
+		// with an empty overlay rather than holding the launch open.
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(double.providerSettingsManager.getProfile).mockImplementation(async () => {
+			throw new Error("profile listed but not readable")
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// The call count is the assertion: two attempts, then the launch moves on.
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(2)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledTimes(1)
+		// One report of the failed seed read, not one per attempt: the retry is internal to the repair.
+		const seedReadFailures = vi
+			.mocked(mockClineProvider.log)
+			.mock.calls.filter((call) => String(call[0]).includes('Seed read failed for "shared-profile"'))
+		expect(seedReadFailures).toHaveLength(1)
+	})
+
+	it("does not re-read the replacement profile when the first seed read succeeds", async () => {
+		// Review cid 4506513995 control on the success path: the re-read recovers from a failed
+		// attempt, it does not confirm a good one, so a working profile is not read twice on every
+		// webview open.
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+	})
 	it("re-points the retained task onto the replacement settings before posting the repaired state", async () => {
 		// Review cid 4506514002: this repair re-points the view, and the task the view retained is the
 		// other half. A task started under the missing profile carries its own API handler and its own
