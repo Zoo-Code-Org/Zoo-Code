@@ -3593,6 +3593,112 @@ describe("webviewMessageHandler - zooCodeSignOut persisted-only write", () => {
 		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion"])
 		expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
 	})
+	// A separate fixture from wire(): that one models one name read before and after the
+	// exclusion is taken. This one models the other half of the same race - a rename on
+	// another view that commits after the handler listed the profiles, so the token ends
+	// up under a name the scan never iterated. listConfig is called twice by the handler:
+	// the first call is the scan taken outside the exclusion, the second is the re-list
+	// the sweep takes while the exclusion is held. The re-list carries one profile the
+	// scan never saw but which now carries the token (Renamed Zoo), one that never used
+	// this provider (Other Model), and one whose token is already gone (Cleaned Zoo).
+	const wireLateRename = () => {
+		const order: string[] = []
+		const scannedProfile = {
+			apiProvider: providerIdentifiers.zooGateway,
+			zooSessionToken: "token-backup",
+			zooGatewayModelId: "model-before",
+		}
+		const renamedProfile = {
+			apiProvider: providerIdentifiers.zooGateway,
+			zooSessionToken: "token-renamed",
+			zooGatewayModelId: "model-renamed",
+		}
+		const cleanedProfile = { apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "model-cleaned" }
+		let scanCalls = 0
+		let backupReads = 0
+		provider.upsertProviderProfile = vi.fn().mockResolvedValue(undefined)
+		provider.contextProxy = {
+			getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.anthropic }),
+			getValues: vi.fn().mockReturnValue({ currentApiConfigName: "some-other-profile" }),
+		}
+		provider.providerSettingsManager = {
+			listConfig: vi.fn(async () => {
+				scanCalls += 1
+				order.push(scanCalls === 1 ? "scanList" : "sweepList")
+				return scanCalls === 1
+					? [{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway }]
+					: [
+							{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway },
+							{ name: "Other Model", apiProvider: providerIdentifiers.anthropic },
+							{ name: "Renamed Zoo", apiProvider: providerIdentifiers.zooGateway },
+							{ name: "Cleaned Zoo", apiProvider: providerIdentifiers.zooGateway },
+						]
+			}),
+			getProfile: vi.fn(async ({ name }: { name: string }) => {
+				if (name === "Backup Zoo") {
+					backupReads += 1
+					if (backupReads === 1) {
+						order.push("read:Backup Zoo:outside")
+						return scannedProfile
+					}
+					if (backupReads === 2) {
+						order.push("read:Backup Zoo:inside")
+						return { ...scannedProfile, zooGatewayModelId: "model-after" }
+					}
+					order.push("read:Backup Zoo:resweep")
+					return scannedProfile
+				}
+				if (name === "Cleaned Zoo") {
+					order.push("read:Cleaned Zoo")
+					return cleanedProfile
+				}
+				order.push(`read:${name}`)
+				return renamedProfile
+			}),
+			hasConfig: vi.fn(async (name: string) => {
+				order.push(`hasConfig:${name}`)
+				return true
+			}),
+			runExclusiveAcrossInstances: vi.fn(async (callback: () => Promise<unknown>) => {
+				order.push("exclusionEntered")
+				return callback()
+			}),
+			saveConfig: vi.fn(async (name: string, value: Record<string, unknown>) => {
+				order.push(`write:${name}:${String(value.zooGatewayModelId)}`)
+			}),
+		}
+		return order
+	}
+
+	it("clears a zoo-gateway profile renamed after the handler listed the profiles", async () => {
+		const order = wireLateRename()
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		// The symptom first: the late name is a zoo-gateway profile that still carries a
+		// token, and clearing it is the whole point of this pass.
+		expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledWith(
+			"Renamed Zoo",
+			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
+		)
+		// The re-list is taken after the first write and while the exclusion is held, so no
+		// rename can slip between reading the list and writing to it; names the scan already
+		// iterated keep their own iteration, a profile that never used this provider is left
+		// alone, and a record whose token is already gone is not rewritten.
+		expect(order).toEqual([
+			"scanList",
+			"read:Backup Zoo:outside",
+			"exclusionEntered",
+			"hasConfig:Backup Zoo",
+			"read:Backup Zoo:inside",
+			"write:Backup Zoo:model-after",
+			"sweepList",
+			"read:Renamed Zoo",
+			"write:Renamed Zoo:model-renamed",
+			"read:Cleaned Zoo",
+		])
+		expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledTimes(2)
+	})
 })
 
 describe("webviewMessageHandler - renameApiConfiguration", () => {

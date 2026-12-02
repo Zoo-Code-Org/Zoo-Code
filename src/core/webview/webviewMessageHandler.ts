@@ -3566,6 +3566,25 @@ export const webviewMessageHandler = async (
 									}
 									const { zooSessionToken: _supersededToken, ...currentCleaned } = currentProfile
 									await provider.providerSettingsManager.saveConfig(entry.name, currentCleaned)
+									// A rename on another view can commit after the scan above was taken, which lands the
+									// token under a name this pass never iterated. While the exclusion is held no rename
+									// can slip in, so re-list here and clear the zoo-gateway profiles the scan missed;
+									// names the scan already covers keep their own iteration, and the token check keeps
+									// this pass from rewriting a record that was already cleared.
+									for (const late of await provider.providerSettingsManager.listConfig()) {
+										if (late.apiProvider !== providerIdentifiers.zooGateway) {
+											continue
+										}
+										if (allProfiles.some((seen) => seen.name === late.name)) {
+											continue
+										}
+										const { zooSessionToken: lateToken, ...lateCurrent } =
+											await provider.providerSettingsManager.getProfile({ name: late.name })
+										if (!lateToken) {
+											continue
+										}
+										await provider.providerSettingsManager.saveConfig(late.name, lateCurrent)
+									}
 								})
 								provider.log(`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile`)
 							}
