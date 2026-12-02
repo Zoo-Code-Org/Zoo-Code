@@ -1482,6 +1482,129 @@ describe("KimiCodeOAuthManager", () => {
 		expect(context.secrets.delete).not.toHaveBeenCalled()
 	})
 
+	it("a cancellation that lands while the credential store is failing installs nothing", async () => {
+		// Cancellation is the caller's verdict on its own sign-in: a pair that arrives after it lost
+		// ownership may not be installed by a store that then fails, because the next request would
+		// serve credentials the user just threw away.
+		const { context, values } = createContext()
+		const key = "kimi-code-oauth-credentials"
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		let rejectStore: (error: Error) => void = () => {}
+		const store = vi.mocked(context.secrets.store)
+		store.mockImplementation(
+			() =>
+				new Promise<void>((_resolve, reject) => {
+					rejectStore = reject
+				}),
+		)
+		vi.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						device_code: "device",
+						user_code: "ABCD-EFGH",
+						verification_uri: "https://auth.kimi.com/device",
+						expires_in: 600,
+						// The schema requires a positive interval; one second is the shortest the endpoint accepts.
+						interval: 1,
+					}),
+					{ status: 200 },
+				),
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						access_token: "canceled",
+						refresh_token: "canceled-refresh",
+						expires_in: 3_600_000,
+						token_type: "Bearer",
+					}),
+					{ status: 200 },
+				),
+			)
+		// The token poll sleeps for the endpoint's interval, so the clock is taken over before the poll
+		// starts and then advanced: the credential write is reached deterministically instead of by
+		// wall-clock luck.
+		vi.useFakeTimers()
+		await manager.startAuthorization()
+		const signingIn = manager.waitForAuthorization()
+		await vi.advanceTimersByTimeAsync(1_000)
+		await vi.advanceTimersByTimeAsync(1)
+		expect(store.mock.calls.length, "the sign-in reached the credential write").toBe(1)
+
+		// The user cancels the device sign-in while that write is still in flight, and only then does
+		// the store fail.
+		manager.cancelAuthorization()
+		rejectStore(new Error("secret store failed"))
+
+		// The store's own failure still reaches the caller: a cancellation does not swallow it.
+		await expect(signingIn).rejects.toThrow("secret store failed")
+		// The canceled pair never becomes the manager's: neither in memory nor as an authenticated
+		// state a later request could serve.
+		expect(manager["credentials"]).toBeNull()
+		expect(manager.getState()).toEqual({ status: "idle" })
+		expect(values.has(key)).toBe(false)
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+	})
+
+	it("a store failure while the sign-in still owns its result keeps the pair in memory", async () => {
+		// A failed store is not a cancellation: the sign-in that still owns its result keeps the pair
+		// the server rotated once, so the next request is served from memory instead of sending the
+		// user back to sign-in.
+		const { context, values } = createContext()
+		const key = "kimi-code-oauth-credentials"
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		vi.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						device_code: "device",
+						user_code: "ABCD-EFGH",
+						verification_uri: "https://auth.kimi.com/device",
+						expires_in: 600,
+						// The schema requires a positive interval; one second is the shortest the endpoint accepts.
+						interval: 1,
+					}),
+					{ status: 200 },
+				),
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						access_token: "signed-in",
+						refresh_token: "signed-in-refresh",
+						expires_in: 3_600_000,
+						token_type: "Bearer",
+					}),
+					{ status: 200 },
+				),
+			)
+		let rejectStore: (error: Error) => void = () => {}
+		vi.mocked(context.secrets.store).mockImplementation(
+			() =>
+				new Promise<void>((_resolve, reject) => {
+					rejectStore = reject
+				}),
+		)
+		vi.useFakeTimers()
+		await manager.startAuthorization()
+		const signingIn = manager.waitForAuthorization()
+		await vi.advanceTimersByTimeAsync(1_000)
+		await vi.advanceTimersByTimeAsync(1)
+		rejectStore(new Error("secret store failed"))
+
+		await expect(signingIn).rejects.toThrow("secret store failed")
+		expect(manager["credentials"]).toMatchObject({
+			accessToken: "signed-in",
+			refreshToken: "signed-in-refresh",
+		})
+		expect(await manager.getAccessToken()).toBe("signed-in")
+		expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(2)
+		expect(values.has(key)).toBe(false)
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+	})
 	it("keeps a replacement refresh's commit marker when the replaced refresh answers last", async () => {
 		// A refresh whose waiters all left is replaced. Its answer can still arrive after the
 		// replacement started storing; that late answer must not touch the replacement's marker, or

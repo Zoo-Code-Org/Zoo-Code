@@ -307,6 +307,11 @@ export class KimiCodeOAuthManager {
 		try {
 			await this.context.secrets.store(KIMI_CODE_CREDENTIALS_KEY, serialized)
 		} catch (error) {
+			// Ownership is re-read here: a sign-in cancelled while this store was in flight lost its
+			// pair, so the fallback below must not install it or claim the manager is authenticated.
+			// A refresh that still owns its result keeps the pair: the server rotated it once, and
+			// dropping it would strand the next launch at the sign-in screen.
+			if (!isCurrent()) throw error
 			// The server already rotated the pair, so a failed store must not discard it: it stays in
 			// memory, the next request keeps working, and the next save retries the store.
 			this.credentials = credentials
