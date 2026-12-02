@@ -2667,47 +2667,53 @@ export class ClineProvider
 		signal?: AbortSignal,
 	): Promise<void> {
 		const task = targetTask
+		const taskHistoryItem = task ? this.getTaskHistoryItem(task.taskId) : undefined
 
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
 
-			try {
-				// Update the task history with the new mode first.
-				const taskHistoryItem = this.getTaskHistoryItem(task.taskId)
-
-				if (taskHistoryItem) {
+			if (taskHistoryItem) {
+				try {
+					// Update the task history with the new mode first.
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
+				} catch (error) {
+					// If persistence fails, log the error but don't update the in-memory state.
+					this.log(
+						`Failed to persist mode switch for task ${task.taskId}: ${error instanceof Error ? error.message : String(error)}`,
+					)
+
+					throw error
 				}
-
-				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
-
-				// Only update the task's mode after successful persistence.
-				;(task as any)._taskMode = newMode
-			} catch (error) {
-				// If persistence fails, log the error but don't update the in-memory state.
-				this.log(
-					`Failed to persist mode switch for task ${task.taskId}: ${error instanceof Error ? error.message : String(error)}`,
-				)
-
-				// Optionally, we could emit an event to notify about the failure.
-				// This ensures the in-memory state remains consistent with persisted state.
-				throw error
 			}
 		}
 
-		// setValue (not the deprecated updateGlobalState) so the in-memory viewLocalState
-		// buffer stays in sync with the durable global write: getValues() merges
-		// viewLocalState on top of the ContextProxy values, so an unsynced stale
-		// restored mode would otherwise shadow the fresh switch for consumers.
-		// setValue already restores the shared value when the per-view write fails, and that
-		// restore is value-guarded: an unconditional rollback here would overwrite a newer mode.
+		// Both durable writes have to land before anything is announced. The per-view (viewStates)
+		// write inside setValue can reject after the shared write landed - setValue restores the
+		// shared value for that case, so the history entry that already landed is put back (which
+		// re-broadcasts it), and no event has left this method yet.
 		try {
 			await this.setValue("mode", newMode)
 		} catch (error) {
 			this.log(
 				`[handleModeSwitch] Failed to persist mode "${newMode}": ${error instanceof Error ? error.message : String(error)}`,
 			)
+
+			if (taskHistoryItem) {
+				await this.updateTaskHistory(taskHistoryItem).catch((restoreError) =>
+					this.log(
+						`[handleModeSwitch] Failed to restore the task history after a mode-switch write failed: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+					),
+				)
+			}
+
 			throw error
+		}
+
+		if (task) {
+			task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
+
+			// Only update the task's mode after successful persistence.
+			;(task as any)._taskMode = newMode
 		}
 
 		this.emit(RooCodeEventName.ModeChanged, newMode)

@@ -7,7 +7,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { Task } from "../../task/Task"
-import type { HistoryItem } from "@roo-code/types"
+import { RooCodeEventName, type HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
@@ -473,6 +473,107 @@ describe("ClineProvider - Sticky Mode", () => {
 					mode: "architect",
 				}),
 			)
+		})
+		it("does not announce a mode switch whose view-state write failed, and puts the history entry back", async () => {
+			const mockTask = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } })
+			const taskId = mockTask.taskId
+
+			// Seed the authoritative file-backed task history.
+			await seedTaskHistory([
+				{
+					id: taskId,
+					ts: Date.now(),
+					task: "Test task",
+					number: 1,
+					mode: "code",
+					tokensIn: 0,
+					tokensOut: 0,
+					cacheWrites: 0,
+					cacheReads: 0,
+					totalCost: 0,
+				},
+			])
+
+			await provider.addClineToStack(mockTask)
+			mockTask["_taskMode"] = "code"
+
+			// Only the per-view (viewStates) record fails; the shared write lands and setValue
+			// restores it - the task changes are what this row is about.
+			const originalViewWrite = provider["_saveViewLocalStateFromMutation"]
+			const viewWrite = vi.fn<typeof originalViewWrite>(() =>
+				Promise.reject(new Error("view-state record failed")),
+			)
+			provider["_saveViewLocalStateFromMutation"] = viewWrite
+			const updateHistorySpy = vi.spyOn(provider, "updateTaskHistory")
+			const emitSpy = vi.spyOn(mockTask, "emit")
+
+			try {
+				await expect(provider.handleModeSwitch("architect", mockTask)).rejects.toThrow(
+					"view-state record failed",
+				)
+
+				expect(emitSpy).not.toHaveBeenCalledWith(RooCodeEventName.TaskModeSwitched, taskId, "architect")
+				expect(mockTask["_taskMode"]).toBe("code")
+				expect(updateHistorySpy).toHaveBeenCalledTimes(2)
+				expect(provider.taskHistoryStore.get(taskId)?.mode).toBe("code")
+			} finally {
+				provider["_saveViewLocalStateFromMutation"] = originalViewWrite
+				updateHistorySpy.mockRestore()
+				emitSpy.mockRestore()
+			}
+		})
+
+		it("announces the switch only after the view's own mode record has been written", async () => {
+			const mockTask = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } })
+			const taskId = mockTask.taskId
+
+			// Seed the authoritative file-backed task history.
+			await seedTaskHistory([
+				{
+					id: taskId,
+					ts: Date.now(),
+					task: "Test task",
+					number: 1,
+					mode: "code",
+					tokensIn: 0,
+					tokensOut: 0,
+					cacheWrites: 0,
+					cacheReads: 0,
+					totalCost: 0,
+				},
+			])
+
+			await provider.addClineToStack(mockTask)
+			mockTask["_taskMode"] = "code"
+
+			// Pass-through spy on the durable per-view (viewStates) write, so the ordering of the
+			// announcement relative to that write is what is measured.
+			const originalViewWrite = provider["_saveViewLocalStateFromMutation"]
+			const viewWrite = vi.fn<typeof originalViewWrite>(async (values) =>
+				originalViewWrite.call(provider, values),
+			)
+			provider["_saveViewLocalStateFromMutation"] = viewWrite
+			const emitSpy = vi.spyOn(mockTask, "emit")
+
+			try {
+				await provider.handleModeSwitch("architect", mockTask)
+
+				expect(emitSpy).toHaveBeenCalledWith(RooCodeEventName.TaskModeSwitched, taskId, "architect")
+				expect(provider.taskHistoryStore.get(taskId)?.mode).toBe("architect")
+				expect(mockTask["_taskMode"]).toBe("architect")
+
+				// The switch is announced after the durable writes land, not before them.
+				const announcedAt = emitSpy.mock.calls.findIndex(
+					(call: unknown[]) => call[0] === RooCodeEventName.TaskModeSwitched,
+				)
+				expect(announcedAt).toBeGreaterThanOrEqual(0)
+				expect(viewWrite.mock.invocationCallOrder[0]).toBeLessThan(
+					emitSpy.mock.invocationCallOrder[announcedAt],
+				)
+			} finally {
+				provider["_saveViewLocalStateFromMutation"] = originalViewWrite
+				emitSpy.mockRestore()
+			}
 		})
 	})
 
@@ -1155,10 +1256,11 @@ describe("ClineProvider - Sticky Mode", () => {
 			// The error is thrown before the task's mode is updated
 			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("Emit failed")
 
-			// Since the error is thrown before updating the task's _taskMode,
-			// neither the task mode nor global state are updated
+			// The announcement now follows the durable writes, so a listener that rejects the switch
+			// leaves the mode write landed - the task's own mode is untouched, asserted below - while
+			// the promise still surfaces the failure.
 			const modeCalls = vi.mocked(mockContext.globalState.update).mock.calls.filter((call) => call[0] === "mode")
-			expect(modeCalls.length).toBe(0)
+			expect(modeCalls).toEqual([["mode", "architect"]])
 
 			// The task's mode should NOT have been updated since the error occurred first
 			expect(mockTask._taskMode).toBe("code")
