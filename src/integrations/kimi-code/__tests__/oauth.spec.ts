@@ -1312,6 +1312,38 @@ describe("KimiCodeOAuthManager", () => {
 		expect(manager.getState().status).toBe("authenticated")
 	})
 
+	it("reaches remaining waiters as an abort when the shared POST dies after its controller was aborted", async () => {
+		const key = "kimi-code-oauth-credentials"
+		const { context, values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		let rejectPost!: (error: Error) => void
+		vi.spyOn(globalThis, "fetch").mockImplementationOnce(() => {
+			return new Promise<Response>((_resolve, reject) => {
+				rejectPost = reject
+			})
+		})
+		const firstWaiter = manager.getAccessToken()
+		await vi.waitFor(() => expect(manager["refreshWaiters"]?.size).toBe(1))
+		const secondWaiter = manager.getAccessToken()
+		await vi.waitFor(() => expect(manager["refreshWaiters"]?.size).toBe(2))
+		// The abort comes from outside the waiter set while the POST is still in flight: neither
+		// waiter has detached, so detaching cannot be what killed this POST.
+		manager["refreshController"]?.abort()
+		rejectPost(new Error("the token endpoint dropped the connection"))
+		// Both enrolled callers observe one cancellation instead of the "not authenticated" null
+		// path that a dead shared POST would otherwise answer with.
+		await expect(firstWaiter).rejects.toMatchObject({ name: "AbortError" })
+		await expect(secondWaiter).rejects.toMatchObject({ name: "AbortError" })
+		expect(context.secrets.store).not.toHaveBeenCalled()
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+		expect(values.get(key)).toContain("old")
+	})
+
 	it("keeps the credentials a cancelled waiter was storing when it detached", async () => {
 		const key = "kimi-code-oauth-credentials"
 		const { context, values } = createContext()

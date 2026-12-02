@@ -442,8 +442,8 @@ export class KimiCodeOAuthManager {
 						return true
 					})
 				}
-				// The shared POST aborts only after every waiter detached, which is a cancellation:
-				// reach each caller as one instead of the "not authenticated" null path.
+				// Waiter detachment does not abort the shared POST. This guard covers an abort from
+				// another source, and reaches each caller as one instead of the "not authenticated" null path.
 				if (controller.signal.aborted) throw createOAuthAbortError()
 				return null
 			})
