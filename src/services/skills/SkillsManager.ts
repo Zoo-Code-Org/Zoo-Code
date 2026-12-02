@@ -186,6 +186,15 @@ export class SkillsManager {
 
 		this.skills = pass.skills
 		this.containerSkillPaths = pass.containerSkillPaths
+		for (const diagnostic of this.diagnostics) {
+			// A root this pass could not read may still hold the SKILL.md whose parse failure
+			// produced this diagnostic, exactly like the skills and containers kept above. A
+			// fresh diagnostic for the same path cannot exist here: loadSkillMetadata
+			// records the failure and returns without recording one. The next pass that
+			// reads the path clears it (see row 4774950127).
+			if (!isUnderAny(diagnostic.path, pass.failedPaths)) continue
+			pass.diagnostics.push(diagnostic)
+		}
 		this.diagnostics = pass.diagnostics
 		this.containers = pass.containers
 	}

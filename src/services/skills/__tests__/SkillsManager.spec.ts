@@ -2834,6 +2834,158 @@ Body.`)
 				},
 			])
 		})
+
+		it("keeps a parse diagnostic when a later scan cannot read its skill's root", async () => {
+			const skillDir = p(globalSkillsDir, "hidden-after-outage")
+			const skillPath = p(skillDir, "SKILL.md")
+			const malformed = `---
+name: hidden-after-outage
+description: Triggers on: "TDD"
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (value: string) => value)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["hidden-after-outage"] : [],
+			)
+			mockReadFile.mockResolvedValue(malformed)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+
+			// The next pass cannot read the root at all. The skill was never published,
+			// so the parse diagnostic the earlier pass earned is the only thing the user
+			// still knows about that folder; clearing it loses the warning while the
+			// cause is still there (see row 4774087427).
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				return []
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				expect.objectContaining({ path: skillPath, source: "global", line: 3 }),
+			])
+		})
+
+		it("keeps only the diagnostic under the root that failed to read", async () => {
+			const brokenDir = p(globalSkillsDir, "still-broken")
+			const brokenPath = p(brokenDir, "SKILL.md")
+			const repairedDir = p(globalAgentsSkillsDir, "repaired-skill")
+			const repairedPath = p(repairedDir, "SKILL.md")
+			const malformedFor = (name: string) => `---
+name: ${name}
+description: Triggers on: "TDD"
+---
+
+Body.`
+			const repaired = `---
+name: repaired-skill
+description: Healthy after repair
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(
+				async (dir: string) => dir === globalSkillsDir || dir === globalAgentsSkillsDir,
+			)
+			mockRealpath.mockImplementation(async (value: string) => value)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === brokenPath || file === repairedPath)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) return ["still-broken"]
+				if (dir === globalAgentsSkillsDir) return ["repaired-skill"]
+				return []
+			})
+			mockReadFile.mockImplementation(async (file: string) =>
+				file === repairedPath ? malformedFor("repaired-skill") : malformedFor("still-broken"),
+			)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(2)
+
+			// The second pass reads the .agents root and finds its skill repaired, so that
+			// diagnostic has earned its release, while the .roo root cannot be read at all,
+			// so its diagnostic must survive. A blanket keep and a blanket clear both fail
+			// here, which is what makes this row the per-path half of the contract.
+			mockReadFile.mockImplementation(async (file: string) =>
+				file === repairedPath ? repaired : malformedFor("still-broken"),
+			)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				if (dir === globalAgentsSkillsDir) return ["repaired-skill"]
+				return []
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([
+				expect.objectContaining({ name: "repaired-skill", description: "Healthy after repair" }),
+			])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				expect.objectContaining({ path: brokenPath, source: "global" }),
+			])
+		})
+
+		it("clears the retained diagnostic once a later scan reads the repaired skill", async () => {
+			const skillDir = p(globalSkillsDir, "repaired-after-outage")
+			const skillPath = p(skillDir, "SKILL.md")
+			const malformed = `---
+name: repaired-after-outage
+description: Triggers on: "TDD"
+---
+
+Body.`
+			const repaired = `---
+name: repaired-after-outage
+description: Healthy after repair
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (value: string) => value)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["repaired-after-outage"] : [],
+			)
+			mockReadFile.mockResolvedValue(malformed)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+
+			// An unreadable root keeps the diagnostic (the row above proves which roots
+			// qualify); this is the other half: the retention is not permanent.
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				return []
+			})
+			await skillsManager.discoverSkills()
+
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["repaired-after-outage"] : [],
+			)
+			mockReadFile.mockResolvedValue(repaired)
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([
+				expect.objectContaining({ name: "repaired-after-outage", description: "Healthy after repair" }),
+			])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([])
+		})
 	})
 
 	describe("deleteSkill", () => {
