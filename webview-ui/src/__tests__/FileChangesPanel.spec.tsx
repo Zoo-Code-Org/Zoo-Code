@@ -308,6 +308,35 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+new line")
 		})
 
+		it.each([false, true])("refreshes an expanded file when another edit arrives (pending=%s)", (pending) => {
+			const first = createEditWithOriginal({ originalContent: "old line\n" })
+			const next = { ...createFileEditMessage("src/foo.ts", "second edit"), messageId: "next-edit" }
+			const { rerender } = renderPanel([first], "task-1")
+			expandRow()
+			const reply = (content: string) =>
+				respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content } })
+			if (!pending) reply("stale line\n")
+
+			const update = () =>
+				rerender(
+					<TranslationProvider>
+						<FileChangesPanel clineMessages={[first, next]} taskId="task-1" />
+					</TranslationProvider>,
+				)
+			update()
+			expect(screen.getByTestId("accordian-toggle")).toHaveTextContent("expanded")
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("stale line")
+			if (pending) {
+				expect(requestsOfType("readFileContent")).toHaveLength(1)
+				reply("stale line\n")
+			}
+			update()
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			reply("current line\n")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+current line")
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+		})
+
 		it("keeps the recorded diff when the original cannot be loaded", () => {
 			renderPanel([createEditWithOriginal({ originalContentLength: 5000 })])
 			expandRow()

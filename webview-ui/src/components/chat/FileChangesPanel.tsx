@@ -21,12 +21,23 @@ interface FileChangesPanelProps {
 // `ts` is not unique, so the message's own id identifies it; `ts` only covers messages persisted without one.
 const originalKey = (entry: { messageId?: string; ts: number }) => entry.messageId ?? `ts:${entry.ts}`
 
+// The number of edits distinguishes legacy siblings that share a timestamp.
+const fileRevision = (entries: FileChangeEntry[]) => {
+	const last = entries.at(-1)!
+	return { key: entries.length + ":" + originalKey(last), diff: last.diff }
+}
+type FileRevision = ReturnType<typeof fileRevision>
+const isCurrentRevision = (cached: FileRevision | undefined, revision: FileRevision) =>
+	cached?.key === revision.key && cached.diff === revision.diff
+
 const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChangesPanelProps) => {
 	const { t } = useAppTranslation()
 	const [panelExpanded, setPanelExpanded] = useState(false)
 	const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
-	const [finalContentByPath, setFinalContentByPath] = useState<Record<string, string | null>>({})
-	const pendingPathsRef = useRef<Set<string>>(new Set())
+	const [finalContentByPath, setFinalContentByPath] = useState<
+		Record<string, FileRevision & { content: string | null }>
+	>({})
+	const pendingPathsRef = useRef(new Map<string, FileRevision & { taskId?: string }>())
 	// The extension omits `originalContent` from the messages it posts; it is requested when a row is expanded.
 	const [originalContentByKey, setOriginalContentByKey] = useState<Record<string, string | null>>({})
 	// In-flight requests, keyed by task and message. Deliberately not reset with the caches below: a request cannot
@@ -42,7 +53,6 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	useEffect(() => {
 		setExpandedPaths(new Set())
 		setFinalContentByPath({})
-		pendingPathsRef.current = new Set()
 	}, [taskId])
 
 	// Originals are keyed by message id, which is stable across message updates, so they only reset per task
@@ -95,13 +105,14 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			const entries = byPath.get(path)
 			if (!entries?.length) continue
 			const first = entries[0]
+			const revision = fileRevision(entries)
 			const lookupPath = path.startsWith("./") ? path.slice(2) : path
 			if (
 				first.hasOriginalContent &&
-				!(lookupPath in finalContentByPath) &&
+				!isCurrentRevision(finalContentByPath[lookupPath], revision) &&
 				!pendingPathsRef.current.has(lookupPath)
 			) {
-				pendingPathsRef.current.add(lookupPath)
+				pendingPathsRef.current.set(lookupPath, { ...revision, taskId })
 				vscode.postMessage({ type: "readFileContent", text: lookupPath })
 			}
 			const requestKey = `${taskId ?? ""}|${originalKey(first)}`
@@ -128,8 +139,14 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			const message: ExtensionMessage = event.data
 			if (message.type === "fileContent" && message.fileContent?.path != null) {
 				const fc = message.fileContent
+				const request = pendingPathsRef.current.get(fc.path)
+				if (!request) return
 				pendingPathsRef.current.delete(fc.path)
-				setFinalContentByPath((prev) => ({ ...prev, [fc.path]: fc.content ?? null }))
+				setFinalContentByPath((prev) =>
+					request.taskId === taskId
+						? { ...prev, [fc.path]: { ...request, content: fc.content ?? null } }
+						: { ...prev },
+				)
 			} else if (message.type === "originalContent" && message.originalContentInfo) {
 				const { taskId: responseTaskId, content, ...id } = message.originalContentInfo
 				const key = originalKey(id)
@@ -189,7 +206,10 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 						const originalContent =
 							entries[0].originalContent ?? originalContentByKey[originalKey(entries[0])] ?? undefined
 						const lookupPath = path.startsWith("./") ? path.slice(2) : path
-						const finalContent = finalContentByPath[lookupPath]
+						const cached = finalContentByPath[lookupPath]
+						const finalContent = isCurrentRevision(cached, fileRevision(entries))
+							? cached?.content
+							: undefined
 						const hasMergedDiff =
 							originalContent !== undefined && finalContent != null && finalContent !== ""
 						const displayDiff = hasMergedDiff
