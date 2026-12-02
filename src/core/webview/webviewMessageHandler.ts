@@ -720,6 +720,20 @@ export const webviewMessageHandler = async (
 									apiConfiguration: seedSettings,
 									currentApiConfigName: globalConfigName,
 								})
+								// Review cid 4506514002: the view is not the only thing this repair re-points. The task this
+								// view retained carries its own API handler and its own sticky profile name, both built from
+								// the profile that no longer resolves, and the state posted below prefers the task's own
+								// apiConfiguration - so a repaired pin with an untouched task posts the missing profile's
+								// configuration and every later request uses it. Same guard as the sibling re-pin in
+								// ClineProvider (rePinViewLocalStateForDeletedProfile): only a task that really follows the
+								// missing name is re-pointed, and only once the replacement settings were read. Direct
+								// private access: both halves mutate this provider's own task and the class keeps them
+								// private from callers outside it.
+								const rePinnedTask = provider.getCurrentTask()
+								if (seedSettings && rePinnedTask?.taskApiConfigName === currentConfigName) {
+									provider["updateTaskApiHandlerIfNeeded"](seedSettings, { forceRebuild: true })
+									await provider["persistStickyProviderProfileToCurrentTask"](globalConfigName)
+								}
 								// The repair changes what this view resolves to, so the state has to be posted: the
 								// two writes above update provider state without posting it, and the listApiConfig
 								// message below carries the profile list only, so without this the webview keeps

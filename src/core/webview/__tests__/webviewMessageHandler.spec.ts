@@ -1150,6 +1150,190 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 		)
 	})
 
+	it("re-points the retained task onto the replacement settings before posting the repaired state", async () => {
+		// Review cid 4506514002: this repair re-points the view, and the task the view retained is the
+		// other half. A task started under the missing profile carries its own API handler and its own
+		// sticky profile name, and the state posted below prefers the task's own apiConfiguration - so a
+		// repaired pin with an untouched task posts the missing profile's configuration and every later
+		// request uses it.
+		// Double assertion: the spec-wide provider double only declares the members most tests drive;
+		// this structural widening keeps these rows free of any, and a real Task cannot be constructed
+		// here, so only the fields this repair reads are modeled.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		// The task follows the profile this view was pinned to - the one that no longer resolves.
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "view-local-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		const order: string[] = []
+		// Asserted through the locals: the finally below puts the provider properties back to undefined,
+		// so the doubles are named before they are installed.
+		const rebuild = vi.fn(() => {
+			order.push("handler")
+		})
+		const sticky = vi.fn(async () => {
+			order.push("sticky")
+		})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {
+			order.push("save")
+		})
+		vi.mocked(mockClineProvider.postStateToWebview).mockImplementation(async () => {
+			order.push("post")
+		})
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			// The launch suite clears mock calls between rows but not implementations, so the task double
+			// installed above is put back at the module-level default (no task) here.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+
+		// The handler is rebuilt with the same record the pin write carried, forced because the profile
+		// behind the conversation changed rather than its settings alone.
+		expect(rebuild).toHaveBeenCalledWith(
+			{
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			{ forceRebuild: true },
+		)
+		// The sticky name follows the replacement too, so the conversation persists under it.
+		expect(sticky).toHaveBeenCalledWith("shared-profile")
+		// Launch posts an initial state before this repair runs, so the sequence is named in full: the
+		// task repair sits between the pin write and the state post that carries it.
+		expect(order).toEqual(["post", "save", "handler", "sticky", "post"])
+	})
+
+	it("leaves a retained task that follows a different profile alone", async () => {
+		// Review cid 4506514002 negative control: the conversation this view retained may follow another
+		// profile than the pin being repaired. Forcing the replacement onto that task switches a
+		// conversation the user never touched and rewrites its persisted profile name, so only the view
+		// is repaired.
+		// Double assertion: the spec-wide provider double only declares the members most tests drive;
+		// this structural widening keeps these rows free of any, and a real Task cannot be constructed
+		// here, so only the fields this repair reads are modeled.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "other-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		// Asserted through the locals: the finally below puts the provider properties back to undefined,
+		// so the doubles are named before they are installed.
+		const rebuild = vi.fn()
+		const sticky = vi.fn(async () => {})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			// The launch suite clears mock calls between rows but not implementations, so the task double
+			// installed above is put back at the module-level default (no task) here.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+
+		expect(rebuild).not.toHaveBeenCalled()
+		expect(sticky).not.toHaveBeenCalled()
+		// The view repair itself is unchanged: pin and settings land together, and the state is posted
+		// twice - the launch initial post and this repair's post.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(2)
+	})
+
+	it("leaves the retained task alone when the re-pin lands without a settings snapshot", async () => {
+		// Review cid 4506514002: the rebuild needs settings to hand over. Without them the task keeps
+		// the handler it has instead of picking up whatever profile the shared store names next under the
+		// replacement's name.
+		// Double assertion: the spec-wide provider double only declares the members most tests drive;
+		// this structural widening keeps these rows free of any, and a real Task cannot be constructed
+		// here, so only the fields this repair reads are modeled.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		let sharedChecks = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			// The record is there for the lookup before the seed read and gone for the re-check after it:
+			// the deleted-separately case, where the re-pin completes.
+			return ++sharedChecks === 1
+		})
+		vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(new Error("profile vanished mid-flight"))
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "view-local-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		// Asserted through the locals: the finally below puts the provider properties back to undefined,
+		// so the doubles are named before they are installed.
+		const rebuild = vi.fn()
+		const sticky = vi.fn(async () => {})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			// The launch suite clears mock calls between rows but not implementations, so the task double
+			// installed above is put back at the module-level default (no task) here.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+
+		expect(rebuild).not.toHaveBeenCalled()
+		expect(sticky).not.toHaveBeenCalled()
+		// The fallback repair still lands, exactly as it did before this change.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(2)
+	})
+
 	it("records the legacy repair without activating a profile when no name is listed", async () => {
 		double.providerSettingsManager.listConfig = vi
 			.fn()
