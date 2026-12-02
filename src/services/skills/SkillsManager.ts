@@ -94,6 +94,10 @@ function isHiddenEntry(name: string): boolean {
 	return name.startsWith(".")
 }
 
+// Stale-sidecar sweep: a matching temp file younger than this may belong to a live write in
+// another process, so only older sidecars are treated as abandoned by a previous host.
+const SKILL_TEMP_SIDECAR_STALE_MS = 10 * 60 * 1000
+
 export class SkillsManager {
 	private skills: Map<string, SkillMetadata> = new Map()
 	private diagnostics: SkillDiagnostic[] = []
@@ -111,14 +115,89 @@ export class SkillsManager {
 	// Runs discovery passes one at a time, so an older pass can't finish after a newer one
 	private discoveryQueue: Promise<void> = Promise.resolve()
 	private isDisposed = false
+	// Atomic SKILL.md writes in flight, tracked so dispose() can remove temp sidecars if the
+	// extension host stops between the staged write and the rename.
+	private activeTempFiles: Set<string> = new Set()
+	// Per-directory serialization for SKILL.md sidecar cleanup and writes. The queue is static so
+	// every SkillsManager instance in this process shares it: a sweep cannot unlink a sidecar that
+	// another instance is still writing, and writes cannot interleave their validate/rename steps.
+	private static directoryQueues: Map<string, Promise<void>> = new Map()
 
 	constructor(provider: ClineProvider) {
 		this.providerRef = new WeakRef(provider)
 	}
 
-	async initialize(): Promise<void> {
-		await this.discoverSkills()
-		await this.setupFileWatchers()
+	private initialization: Promise<void> | null = null
+
+	initialize(): Promise<void> {
+		if (this.initialization) return this.initialization
+		this.initialization = (async () => {
+			// A previous extension-host stop can leave a staged SKILL.md temp sidecar behind; the
+			// in-memory tracking cannot survive that, so sweep the known skills directories once.
+			try {
+				await this.sweepStaleSkillTempFiles()
+			} catch {
+				// Stale-cleanup is best effort; discovery and watcher setup still run.
+			}
+			// Disposal can land during the sweep: stop before touching discovery or watchers.
+			if (this.isDisposed) return
+			// One bounded retry, taken after the freshness window closes. The sweep skips sidecars that
+			// are still fresh because they may belong to a live write in another process, and nothing
+			// else ever revisits them: a host that died mid-write leaves the sidecar until the next
+			// launch. unref() so a pending retry cannot hold the extension host open, and dispose()
+			// cancels it so a host that stops inside the window does not sweep again.
+			const staleRetry = setTimeout(() => {
+				void this.sweepStaleSkillTempFiles().catch(() => {})
+			}, SKILL_TEMP_SIDECAR_STALE_MS)
+			staleRetry.unref()
+			this.disposables.push({ dispose: () => clearTimeout(staleRetry) })
+			await this.discoverSkills()
+			if (this.isDisposed) return
+			await this.setupFileWatchers()
+		})()
+		return this.initialization
+	}
+
+	/**
+	 * Remove SKILL.md temp sidecars left by a previous host: the name pattern is the one
+	 * writeSkillFileAtomically generates, and only the skill directories under the known skills
+	 * roots are scanned.
+	 */
+	private async sweepStaleSkillTempFiles(): Promise<void> {
+		const tempPattern = /^\.SKILL\.md\.\d+\.[a-z0-9]+\.tmp$/
+		const roots = (await this.getSkillsDirectories()).map((entry) => entry.dir)
+		for (const root of roots) {
+			let entries: unknown[]
+			try {
+				entries = await fs.readdir(root, { withFileTypes: true })
+			} catch {
+				continue
+			}
+			const directories = [root]
+			for (const entry of entries) {
+				const dirent = entry as { name?: string; isDirectory?: () => boolean }
+				if (!dirent?.isDirectory?.()) continue
+				directories.push(path.join(root, String(dirent.name)))
+			}
+			for (const directory of directories) {
+				await this.withDirectoryLock(directory, async () => {
+					let files: string[]
+					try {
+						files = await fs.readdir(directory)
+					} catch {
+						return
+					}
+					for (const file of files) {
+						if (!tempPattern.test(file)) continue
+						const stalePath = path.join(directory, file)
+						const stats = await fs.stat(stalePath).catch(() => undefined)
+						// Leave fresh sidecars alone: they may belong to a write in another process.
+						if (!stats || Date.now() - stats.mtimeMs < SKILL_TEMP_SIDECAR_STALE_MS) continue
+						await fs.unlink(stalePath).catch(() => {})
+					}
+				})
+			}
+		}
 	}
 
 	/**
@@ -186,8 +265,8 @@ export class SkillsManager {
 
 		this.skills = pass.skills
 		this.containerSkillPaths = pass.containerSkillPaths
-		this.diagnostics = pass.diagnostics
 		this.containers = pass.containers
+		this.diagnostics = pass.diagnostics
 	}
 
 	/**
@@ -599,16 +678,13 @@ export class SkillsManager {
 	}
 
 	/**
-	 * Get the SKILL.md load problems found by the last discovery pass (see issue #859).
+	 * Get all skills metadata (for UI display)
+	 * Returns skills from all sources without content
 	 */
 	getSkillDiagnostics(): SkillDiagnostic[] {
 		return [...this.diagnostics]
 	}
 
-	/**
-	 * Get all skills metadata (for UI display)
-	 * Returns skills from all sources without content
-	 */
 	getSkillsMetadata(): SkillMetadata[] {
 		return this.getAllSkills()
 	}
@@ -660,6 +736,115 @@ export class SkillsManager {
 		}
 	}
 
+	private async withDirectoryLock<T>(directory: string, operation: () => Promise<T>): Promise<T> {
+		// Normalize through realpath first so a symlinked alias shares the same queue key; fall
+		// back to the resolved path when the directory cannot be resolved (e.g. not created yet).
+		const key = await fs.realpath(directory).catch(() => path.resolve(directory))
+		const previous = SkillsManager.directoryQueues.get(key) ?? Promise.resolve()
+		const run = previous.then(async () => {
+			// A manager disposed while this operation waited must not run at all.
+			if (this.isDisposed) throw new Error("SkillsManager is disposed")
+			return operation()
+		})
+		const tracked = run.then(
+			() => undefined,
+			() => undefined,
+		)
+		SkillsManager.directoryQueues.set(key, tracked)
+		try {
+			return await run
+		} finally {
+			if (SkillsManager.directoryQueues.get(key) === tracked) {
+				SkillsManager.directoryQueues.delete(key)
+			}
+		}
+	}
+
+	/**
+	 * Write one SKILL.md atomically: stage the content in a same-directory temp file,
+	 * await the complete write, then rename it over the target. A crash or failed write
+	 * must not leave a truncated SKILL.md that the loader would silently misparse.
+	 * The temp file is removed when the write or rename fails.
+	 * Content may be passed as a producer; a producer runs inside the directory lock, so a
+	 * caller that must read the current file first keeps read and publish in one queued unit.
+	 */
+	private async writeSkillFileAtomically(
+		filePath: string,
+		content: string | (() => Promise<string>),
+		validateTarget?: (targetPath: string) => Promise<void>,
+	): Promise<void> {
+		const directory = path.dirname(filePath)
+		await this.withDirectoryLock(directory, async () => {
+			// Materialise the payload here, inside the queue: a caller that has to read the current
+			// SKILL.md before composing its replacement passes a producer, and reading outside this
+			// lock would let another writer land between that read and the rename below.
+			const payload = typeof content === "function" ? await content() : content
+			const temporaryPath = path.join(
+				directory,
+				`.${path.basename(filePath)}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`,
+			)
+			this.activeTempFiles.add(temporaryPath)
+			// Only a write that actually created the sidecar through exclusive creation may remove
+			// it: when wx fails because the path already exists, that file belongs to someone else.
+			let ownsTemporaryPath = false
+			try {
+				if (this.isDisposed) throw new Error("SkillsManager is disposed")
+				// Exclusive creation: a pre-created symlink at the generated name cannot be followed.
+				// The payload is staged 0600 because no mode has been decided at this point: left to the
+				// process default the half-written SKILL.md is world-readable until the rename below.
+				await fs.writeFile(temporaryPath, payload, { encoding: "utf-8", flag: "wx", mode: 0o600 })
+				ownsTemporaryPath = true
+				if (this.isDisposed) throw new Error("SkillsManager is disposed")
+				// Re-validate the final target immediately before the rename: the target (or an
+				// ancestor) can change between the caller's resolution and this publish.
+				await validateTarget?.(filePath)
+				if (this.isDisposed) throw new Error("SkillsManager is disposed")
+				// rename replaces the target's inode, so the replacement must carry the target's
+				// permission bits: a user-restricted SKILL.md (e.g. 0600) would otherwise come back
+				// with the process default mode and become readable by other local users. A target
+				// that does not exist yet (createSkill) gets the publish mode named below, chosen here
+				// rather than inherited from the umask.
+				// A missing target and a stat rejection that carries no filesystem code at all are the
+				// same case for the mode: neither has permission bits to preserve, so the publish takes
+				// the named mode below. A coded failure rethrows in the catch and fails closed there.
+				const existingTarget = await fs.stat(filePath).catch((error: unknown) => {
+					const code =
+						typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined
+					// A missing target (or an error that carries no filesystem code at all) has no mode to
+					// preserve. Any coded failure - EACCES, EIO, EPERM - means the target's mode could not
+					// be read, and renaming anyway would replace a restricted SKILL.md with a file that
+					// carries the staging mode, so it fails closed.
+					if (code === "ENOENT" || typeof code !== "string") {
+						return undefined
+					}
+					throw error
+				})
+				if (existingTarget && typeof existingTarget.mode === "number") {
+					await fs.chmod(temporaryPath, existingTarget.mode & 0o777)
+				} else if (!existingTarget) {
+					// Naming the mode here is what makes the published file independent of the process umask:
+					// left to the sidecar it keeps 0600 & ~umask, so the same skill lands 0600, 0400 or 0000
+					// depending on who created it. What this constant does not promise is group readability:
+					// a deployment that wants a group-readable default changes this one value, and the row
+					// asserting it is the new-target publish row in SkillsManager.spec.ts.
+					await fs.chmod(temporaryPath, 0o600)
+				}
+				await fs.rename(temporaryPath, filePath)
+			} catch (error) {
+				// Best effort: a partial temp file must not be left behind, but an EEXIST failure
+				// means exclusive creation never acquired the path and the existing file belongs to
+				// someone else. Any other failure may have created a partial sidecar and is cleaned
+				// up; the original failure is the one the caller needs to see.
+				if (ownsTemporaryPath || (error as { code?: string })?.code !== "EEXIST") {
+					await fs.unlink(temporaryPath).catch(() => {})
+				}
+				throw error
+			} finally {
+				this.activeTempFiles.delete(temporaryPath)
+			}
+		})
+	}
+
 	/**
 	 * Create a new skill
 	 * @param name - Skill name (must be valid per agentskills.io spec)
@@ -708,8 +893,9 @@ export class SkillsManager {
 			throw new Error(t("skills:errors.already_exists", { name, path: skillMdPath }))
 		}
 
-		// Create the skill directory
-		await fs.mkdir(skillDir, { recursive: true })
+		// Create the skill directory. mkdir reports the path it created (when any), so a
+		// failed persistence can remove exactly the directory this call introduced.
+		const createdDir = await fs.mkdir(skillDir, { recursive: true })
 
 		// Generate SKILL.md content with frontmatter
 		const titleName = name
@@ -736,9 +922,19 @@ export class SkillsManager {
 Add your skill instructions here.
 `
 		const skillContent = matter.stringify(body, frontmatter, SKILL_YAML_DUMP_OPTIONS)
-
-		// Write the SKILL.md file
-		await fs.writeFile(skillMdPath, skillContent, "utf-8")
+		// Publish the SKILL.md atomically, and leave no half-created skill directory behind
+		// when persistence fails. mkdir(recursive) can report the first ancestor it created
+		// (.roo or skills), so a recursive removal of that value could delete unrelated
+		// skills: only this call's own skill directory is removed, and only while it is
+		// empty. Any created ancestor stays behind like the empty directory it is.
+		try {
+			await this.writeSkillFileAtomically(skillMdPath, skillContent)
+		} catch (error) {
+			if (createdDir) {
+				await fs.rmdir(skillDir).catch(() => {})
+			}
+			throw error
+		}
 
 		// Refresh skills list
 		await this.discoverSkills()
@@ -1029,6 +1225,26 @@ Add your skill instructions here.
 	}
 
 	/**
+	 * The resolved SKILL.md target must stay inside one of the configured skills roots for the
+	 * source: a direct skill-directory symlink can point anywhere, and publishing through it
+	 * would write outside the user selected skills folder.
+	 */
+	private async assertTargetWithinSkillsRoots(targetPath: string, source: "global" | "project"): Promise<void> {
+		const roots = (await this.getSkillsDirectories())
+			.filter((entry) => entry.source === source)
+			.map((entry) => entry.dir)
+		const inside = async (root: string): Promise<boolean> => {
+			const resolvedRoot = await fs.realpath(root).catch(() => root)
+			const relative = path.relative(resolvedRoot, targetPath)
+			return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative)
+		}
+		for (const root of roots) {
+			if (await inside(root)) return
+		}
+		throw new Error(t("skills:errors.outside_skills_root", { source, path: targetPath }))
+	}
+
+	/**
 	 * Update the mode associations for a skill by modifying its SKILL.md frontmatter.
 	 * @param name - Skill name
 	 * @param source - Where the skill is located ("global" or "project")
@@ -1050,26 +1266,61 @@ Add your skill instructions here.
 
 		this.assertNotContainerSkill(skill)
 
-		// Read the current SKILL.md file
-		const fileContent = await fs.readFile(skill.path, "utf-8")
-		const { data: frontmatter, content: body } = parseFrontmatter(fileContent)
+		// Resolve the link target first: publishing through the temp+rename must update the file
+		// the skill was discovered through, not replace a symlinked SKILL.md with a regular file.
+		// A resolution failure propagates: publishing through the unresolved path could replace a
+		// symlink with a regular file (or write somewhere other than the target the caller saw).
+		const targetPath = await fs.realpath(skill.path)
+		await this.assertTargetWithinSkillsRoots(targetPath, source)
+		// Read, serialise and publish as one queued operation. writeSkillFileAtomically takes the
+		// directory lock before it runs this producer, so another writer in the same directory -
+		// another update, or a stale-sidecar sweep - cannot land between reading SKILL.md and
+		// renaming the staged file over it, and an edit that landed while this call waited in the
+		// queue is read here instead of being silently discarded.
+		// Every step of that queued unit is bound to targetPath, the file this call resolved, and
+		// not to skill.path: a container symlink can be retargeted while the update waits in the
+		// directory queue, and reading through skill.path then composes the new target's contents
+		// and renames them over the file the update was asked for.
+		await this.writeSkillFileAtomically(
+			targetPath,
+			async () => {
+				const fileContent = await fs.readFile(targetPath, "utf-8")
+				const { data: frontmatter, content: body } = parseFrontmatter(fileContent)
 
-		// Update the frontmatter with new modeSlugs
-		if (newModeSlugs && newModeSlugs.length > 0) {
-			frontmatter.modeSlugs = newModeSlugs
-			// Remove legacy mode field if present
-			delete frontmatter.mode
-		} else {
-			// Empty/undefined = any mode, remove mode restrictions
-			delete frontmatter.modeSlugs
-			delete frontmatter.mode
-		}
+				// Update the frontmatter with new modeSlugs
+				if (newModeSlugs && newModeSlugs.length > 0) {
+					frontmatter.modeSlugs = newModeSlugs
+					// Remove legacy mode field if present
+					delete frontmatter.mode
+				} else {
+					// Empty/undefined = any mode, remove mode restrictions
+					delete frontmatter.modeSlugs
+					delete frontmatter.mode
+				}
 
-		// Serialize back to SKILL.md format. lineWidth: -1 prevents long
-		// values from being reflowed into folded block scalars, keeping the
-		// file stable (see issue #859).
-		const newContent = matter.stringify({ content: body }, frontmatter, SKILL_YAML_DUMP_OPTIONS)
-		await fs.writeFile(skill.path, newContent, "utf-8")
+				// Serialize back to SKILL.md format. lineWidth: -1 prevents long
+				// values from being reflowed into folded block scalars, keeping the
+				// file stable (see issue #859).
+				return matter.stringify({ content: body }, frontmatter, SKILL_YAML_DUMP_OPTIONS)
+			},
+			async (target) => {
+				// Fail closed: a resolution failure must propagate so the staged temp write is removed
+				// and the rename is skipped, rather than publishing through a stale path.
+				const freshTarget = await fs.realpath(target)
+				await this.assertTargetWithinSkillsRoots(freshTarget, source)
+				// Fail closed on a retarget that landed after this call resolved skill.path: the path
+				// the caller named now resolves to a different file, so publishing would report
+				// success for a skill the user is no longer looking at. A resolution failure counts
+				// as a change. The literal message follows the disposal guard inside
+				// writeSkillFileAtomically, which is also a race guard rather than a translated error.
+				const stillResolved = await fs.realpath(skill.path).catch(() => undefined)
+				if (stillResolved !== targetPath) {
+					throw new Error(
+						`Refusing to update skill "${name}": ${skill.path} no longer resolves to ${targetPath}`,
+					)
+				}
+			},
+		)
 
 		// Refresh skills list
 		await this.discoverSkills()
@@ -1160,6 +1411,7 @@ Add your skill instructions here.
 	}
 
 	private async setupFileWatchers(): Promise<void> {
+		if (this.isDisposed) return
 		// Skip if test environment is detected or VSCode APIs are not available
 		if (process.env.NODE_ENV === "test" || !vscode.workspace.createFileSystemWatcher) {
 			return
@@ -1199,6 +1451,7 @@ Add your skill instructions here.
 	}
 
 	private watchDirectory(dirPath: string): void {
+		if (this.isDisposed) return
 		const watcher = this.createSkillsWatcher(dirPath)
 		if (watcher) {
 			this.disposables.push(watcher)
@@ -1250,6 +1503,11 @@ Add your skill instructions here.
 
 	async dispose(): Promise<void> {
 		this.isDisposed = true
+		// Any sidecar still tracked is a write that never reached its rename.
+		for (const temporaryPath of this.activeTempFiles) {
+			await fs.unlink(temporaryPath).catch(() => {})
+		}
+		this.activeTempFiles.clear()
 		this.disposables.forEach((d) => d.dispose())
 		this.disposables = []
 		this.containerWatchers.forEach((w) => w.dispose())
