@@ -602,6 +602,11 @@ export const webviewMessageHandler = async (
 			}
 			break
 		case "webviewDidLaunch":
+			// The webview echoes the (viewStateId, viewStateClaim) pair the host delivered for this
+			// view; registering it before the state is posted is what makes the saved selection load
+			// after a reload instead of falling back to the default one.
+			await provider.setViewStateId(message.viewStateId, message.viewStateClaim)
+
 			// Load custom modes first
 			const customModes = await provider.customModesManager.getCustomModes()
 			await updateGlobalState("customModes", customModes)

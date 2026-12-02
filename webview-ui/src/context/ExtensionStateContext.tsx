@@ -12,6 +12,7 @@ import {
 	type OrganizationAllowList,
 	type CloudOrganizationMembership,
 	type ExtensionMessage,
+	type WebviewMessage,
 	type ClineMessage,
 	type ExtensionState,
 	type MarketplaceInstalledMetadata,
@@ -192,6 +193,68 @@ function internMessages(messages: ClineMessage[], previousMessages: ClineMessage
 	}
 }
 
+/**
+ * The (viewStateId, viewStateClaim) pair the host delivered to this webview. It is kept in the
+ * VS Code webview state so it outlives a reload: `setViewStateId` only adopts a persisted view
+ * selection when the launching webview presents the claim that was minted with it, so a pair held
+ * only in memory would leave a reloaded view on the default selection. The id is minted here
+ * because a webview reload recreates the host provider too, which restarts its own view ids.
+ */
+interface ViewStateEcho {
+	viewStateId: string
+	viewStateClaim?: string
+}
+
+/** The webview-state key that holds the pair. */
+const VIEW_STATE_KEY = "viewStateEcho"
+
+/**
+ * The rest of the persisted webview state, or an empty object when it cannot be read: webview
+ * doubles substitute only `postMessage`, and outside VS Code the wrapper falls back to
+ * localStorage, which is not available in every context that loads this module. Unreadable state
+ * means "nothing stored yet", the same as a first launch.
+ */
+const readWebviewState = (): Record<string, unknown> => {
+	try {
+		return (vscode.getState() as Record<string, unknown> | undefined) ?? {}
+	} catch {
+		return {}
+	}
+}
+
+const writeViewStateEcho = (echo: ViewStateEcho): void => {
+	try {
+		vscode.setState({ ...readWebviewState(), [VIEW_STATE_KEY]: echo })
+	} catch {
+		// Nothing to persist into; this document still launches with its own id.
+	}
+}
+
+/** Remember the pair the host just delivered so the next launch can present it back. */
+export function rememberViewStateClaim(viewStateId: string, viewStateClaim: string): void {
+	writeViewStateEcho({ viewStateId, viewStateClaim })
+}
+
+/** The stored pair, once this webview has been delivered one. */
+const readViewStateEcho = (): ViewStateEcho | undefined => {
+	const stored = readWebviewState()[VIEW_STATE_KEY] as ViewStateEcho | undefined
+
+	return stored?.viewStateId ? stored : undefined
+}
+
+/** The launch message: the stored pair, or a fresh id for the host to bind on this launch. */
+export function viewStateLaunchMessage(): WebviewMessage {
+	const echo = readViewStateEcho()
+
+	if (echo) {
+		return { type: "webviewDidLaunch", viewStateId: echo.viewStateId, viewStateClaim: echo.viewStateClaim }
+	}
+
+	const viewStateId = crypto.randomUUID()
+	writeViewStateEcho({ viewStateId })
+
+	return { type: "webviewDidLaunch", viewStateId }
+}
 export const mergeExtensionState = (prevState: ExtensionState, newState: Partial<ExtensionState>) => {
 	const { customModePrompts: prevCustomModePrompts, experiments: prevExperiments, ...prevRest } = prevState
 
@@ -409,6 +472,13 @@ export const ExtensionStateContextProvider: React.FC<{
 		(event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
 			switch (message.type) {
+				// The host delivers this view's (viewStateId, viewStateClaim) pair here; storing it before
+				// anything else on this launch reads it is what lets a later reload present it back.
+				case "viewStateClaim":
+					if (message.viewStateId && message.viewStateClaim) {
+						rememberViewStateClaim(message.viewStateId, message.viewStateClaim)
+					}
+					break
 				case "state": {
 					const newState = message.state ?? {}
 
@@ -635,7 +705,7 @@ export const ExtensionStateContextProvider: React.FC<{
 	}, [handleMessage])
 
 	useEffect(() => {
-		vscode.postMessage({ type: "webviewDidLaunch" })
+		vscode.postMessage(viewStateLaunchMessage())
 	}, [])
 
 	// Apply the configurable chat font size as a CSS variable. When unset, the
