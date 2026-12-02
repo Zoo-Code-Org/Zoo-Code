@@ -86,6 +86,7 @@ type TaskTestAccess = {
 	attemptApiRequestWithActiveApi: () => AsyncGenerator<ApiStreamChunk>
 	condenseContextWithActiveApi: () => Promise<{ condensed: boolean; prevContextTokens: number }>
 	overwriteApiConversationHistoryDurable: (newHistory: ApiMessage[]) => Promise<boolean>
+	saveApiConversationHistory: (merge?: boolean) => Promise<boolean>
 	retiredApis: Set<unknown>
 }
 
@@ -6300,6 +6301,48 @@ describe("Cline", () => {
 			expect(task.cancellationGeneration).toBe(2)
 		})
 
+		it("stops durable-overwrite retries once disposal lands during the backoff sleep", async () => {
+			// The condense path's history replacement must not keep writing (nor
+			// schedule further attempts) after the task is disposed: disposal cuts
+			// the backoff short, the aborted attempt reports as not durable, and the
+			// in-memory history rolls back instead of lingering unsaved.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const previousHistory = task["apiConversationHistory"]
+			const replacement: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "condensed summary" }], ts: 1 },
+			]
+
+			vi.useFakeTimers()
+			try {
+				// Every save attempt fails, so the loop would keep backing off.
+				const saveSpy = vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(false)
+				const overwriting = getTaskTestAccess(task).overwriteApiConversationHistoryDurable(replacement)
+
+				// Let the failed initial write settle so the loop parks in its first
+				// backoff sleep; with fake timers no retry can slip in behind us.
+				await vi.advanceTimersByTimeAsync(0)
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				expect(task["durableOverwriteSleepResolve"]).toBeDefined()
+
+				await task.dispose()
+
+				await expect(overwriting).resolves.toBe(false)
+				// Disposal cut the backoff short and the cancelled re-check stopped
+				// the loop: no further save attempt.
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				// The aborted attempt is not a durable save: the in-memory history
+				// rolls back to the pre-overwrite state.
+				expect(task["apiConversationHistory"]).toBe(previousHistory)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
 		it("flushes pending state before TaskAborted and disposal while queue state is intact", async () => {
 			const task = new Task({
 				provider: mockProvider,
@@ -9724,20 +9767,34 @@ describe("Queued message processing after condense", () => {
 
 		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
 		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+		// Hold the summarization request pending so the ordering is observable:
+		// the drain must not submit while the (about-to-fail) condense still runs.
+		let settleSummarize!: (result: Awaited<ReturnType<typeof summarizeConversation>>) => void
+		const summarizePending = new Promise<Awaited<ReturnType<typeof summarizeConversation>>>((resolve) => {
+			settleSummarize = resolve
+		})
+		vi.mocked(summarizeConversation).mockReturnValueOnce(summarizePending)
+
+		vi.useFakeTimers()
+		const condensing = task.condenseContext()
+		// Flush the promise chain so the condense reaches its summarize await,
+		// then queue a message mid-condense.
+		await vi.advanceTimersByTimeAsync(0)
+		task.messageQueueService.addMessage("queued after failure")
+
+		// The condense has not settled (summarize is still pending), so the drain
+		// has not fired.
+		expect(submitSpy).not.toHaveBeenCalled()
+
 		// The summarize request fails, so the condense reports the error and
 		// returns without replacing the history.
-		vi.mocked(summarizeConversation).mockResolvedValueOnce({
+		settleSummarize({
 			messages: [{ role: "user", content: [{ type: "text", text: "unchanged" }], ts: Date.now() }],
 			summary: "",
 			cost: 0,
 			error: "Condensing failed: rate limited",
 		})
-
-		// Queue a message while the (failing) condense runs.
-		task.messageQueueService.addMessage("queued after failure")
-
-		vi.useFakeTimers()
-		await task.condenseContext()
+		await condensing
 
 		vi.runAllTimers()
 		vi.useRealTimers()

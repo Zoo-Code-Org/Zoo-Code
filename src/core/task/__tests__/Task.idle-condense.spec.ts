@@ -1634,15 +1634,28 @@ describe("Task idle condensing — re-evaluation after settings save", () => {
 		task.reevaluateIdleCondenseAfterSettingsSave()
 		await vi.advanceTimersByTimeAsync(0)
 		expect(task["idleCondenseSettingsRetryRef"]).toBeDefined()
+		expect(getState).toHaveBeenCalledTimes(1)
 
-		// 1s + 5s + 15s of backoff; the fourth attempt is out of retries and
-		// the chain stops instead of spinning forever.
-		await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+		// Each backoff step fires exactly one retry pass: the first after 1s, the
+		// second 5s later (6s total), the third 15s later (21s total).
+		await vi.advanceTimersByTimeAsync(1_000)
+		expect(getState).toHaveBeenCalledTimes(2)
+		expect(task["idleCondenseSettingsRetryRef"]).toBeDefined()
+
+		await vi.advanceTimersByTimeAsync(5_000)
+		expect(getState).toHaveBeenCalledTimes(3)
+		expect(task["idleCondenseSettingsRetryRef"]).toBeDefined()
+
+		// The third retry is out of backoff steps: the chain stops instead of
+		// spinning forever, leaving no countdown and no pending retry timer.
+		await vi.advanceTimersByTimeAsync(15_000)
+		expect(getState).toHaveBeenCalledTimes(4)
 		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
 		expect(task["idleCondenseSettingsRetryRef"]).toBeUndefined()
 		expect(vi.getTimerCount()).toBe(0)
 
 		await vi.advanceTimersByTimeAsync(600_000)
+		expect(getState).toHaveBeenCalledTimes(4)
 		expect(condense).not.toHaveBeenCalled()
 	})
 

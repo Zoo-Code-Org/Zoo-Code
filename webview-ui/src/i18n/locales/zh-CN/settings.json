@@ -774,7 +774,7 @@
 		},
 		"idleCondensing": {
 			"name": "空闲时压缩",
-			"description": "在空闲时段以更低的阈值压缩上下文，让你回到键盘前时始终拥有干净的上下文。",
+			"description": "在空闲时段以更低的阈值压缩上下文。当模型空闲且上下文达到该百分比时，压缩上下文。",
 			"thresholdDescription": "仅在模型空闲时适用的、用于压缩上下文的更低阈值。",
 			"thresholdProfileDescription": "仅此配置文件的自定义空闲阈值（覆盖全局默认值，上限为该配置文件的压缩阈值）",
 			"idleTime": {

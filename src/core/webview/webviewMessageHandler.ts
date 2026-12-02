@@ -956,12 +956,17 @@ export const webviewMessageHandler = async (
 						}
 					} else if (key === "autoCondenseContextPercent") {
 						// Idle thresholds clamp against this value (from the message or
-						// from storage), and the runtime does the same. Persisting a
-						// non-numeric one would poison every clamp computed against the
-						// stored value, so reject it instead of storing it unchanged.
+						// from storage), and the runtime uses it directly as the main
+						// threshold. Persisting a non-numeric one would poison every clamp
+						// computed against it, so reject it; a finite-but-out-of-range one
+						// is clamped into the shared condense-threshold bounds so the stored
+						// main (and any idle threshold clamped against it) stays valid.
 						if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) {
 							provider.log(`[updateSettings] Rejected an invalid value for ${key}`)
 							continue
+						}
+						if (typeof value === "number") {
+							newValue = Math.min(Math.max(value, MIN_CONDENSE_THRESHOLD), MAX_CONDENSE_THRESHOLD)
 						}
 					} else if (key === "idleCondenseContextPercent") {
 						// A hand-crafted message can carry payloads the webview controls

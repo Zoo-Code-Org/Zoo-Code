@@ -1900,8 +1900,9 @@ describe("ChatTextArea", () => {
 				contextMenuHarness.onSelect!(ContextMenuOptionType.Problems)
 			})
 
-			// The generic insertMention path rewrites the input programmatically.
-			expect(defaultProps.setInputValue).toHaveBeenCalled()
+			// The generic insertMention path rewrites the input programmatically
+			// with the complete mention (and its trailing space), not just any value.
+			expect(defaultProps.setInputValue).toHaveBeenCalledWith("@problems ")
 			expect(idleSignals()).toHaveLength(2)
 		})
 

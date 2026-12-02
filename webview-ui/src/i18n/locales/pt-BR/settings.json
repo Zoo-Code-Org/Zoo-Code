@@ -776,7 +776,7 @@
 		},
 		"idleCondensing": {
 			"name": "Condensação em ociosidade",
-			"description": "Um limite mais baixo para condensar o contexto durante momentos de ociosidade, para que você sempre tenha um contexto limpo ao voltar ao teclado.",
+			"description": "Um limite mais baixo para condensar o contexto durante momentos de ociosidade. O contexto é condensado quando atinge esse percentual enquanto o modelo está ocioso.",
 			"thresholdDescription": "Um limite mais baixo para condensar o contexto, aplicado apenas quando o modelo está ocioso.",
 			"thresholdProfileDescription": "Limite de ociosidade personalizado apenas para este perfil (substitui o padrão global, limitado ao limite de condensação do perfil)",
 			"idleTime": {

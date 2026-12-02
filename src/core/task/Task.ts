@@ -561,6 +561,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * follow-up presented during a response stream still gets an idle condense.
 	 */
 	private idleCondenseRearmAfterApiWork = false
+	/** Requests an idle re-arm deferred past an in-flight condense that a typing
+	 * signal aborted; applied when that run releases its lease. */
+	private idleCondenseRestartAfterLease = false
+	/** Cuts the durable-overwrite backoff sleep short so disposal stops retrying. */
+	private durableOverwriteSleepResolve?: () => void
 	/**
 	 * Bumped by user activity (currently every webview ask response) so a fired
 	 * idle-condense evaluation that is still awaiting its gate can detect that
@@ -1694,24 +1699,56 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		this.hydrateApiConversationHistory(newHistory)
 
-		if (await this.saveApiConversationHistory(false)) {
-			return true
-		}
-
-		const delays = [100, 500, 1500]
-		for (const delayMs of delays) {
-			await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
-			if (await this.saveApiConversationHistory(false)) {
-				return true
+		// A cancelled or disposed task must not attempt the replacement write at
+		// all, and must not keep retrying after cancellation. The aborted result is
+		// `false`, which the caller treats as "not durable" (never a save success).
+		let durable = false
+		if (!this.abort && !this.abandoned) {
+			durable = await this.saveApiConversationHistory(false)
+			if (!durable) {
+				const delays = [100, 500, 1500]
+				for (const delayMs of delays) {
+					await this.waitCancellableForDurableOverwrite(delayMs)
+					// Re-check after each backoff and before the retry write.
+					if (this.abort || this.abandoned) {
+						break
+					}
+					durable = await this.saveApiConversationHistory(false)
+					if (durable) {
+						break
+					}
+				}
 			}
 		}
 
-		// The replacement never became durable: roll the in-memory history back to
-		// the pre-condense state so the task does not keep an unsaved summary that a
-		// later (merging) write could partially persist or a restart could lose.
-		this.apiConversationHistory = previousHistory
-		this.lastActionWasCondense = previousCondenseFlag
-		return false
+		if (!durable) {
+			// The replacement never became durable (or the attempt was aborted):
+			// roll the in-memory history back so the task does not keep an unsaved
+			// summary that a later (merging) write could partially persist or a
+			// restart could lose.
+			this.apiConversationHistory = previousHistory
+			this.lastActionWasCondense = previousCondenseFlag
+		}
+		return durable
+	}
+
+	/**
+	 * Backoff sleep for the durable overwrite that disposal can cut short: the
+	 * timer handle is tracked and `disposeOnce` resolves it, so a cancelled task
+	 * stops retrying immediately instead of parking on the remaining delay.
+	 */
+	private waitCancellableForDurableOverwrite(delayMs: number): Promise<void> {
+		return new Promise<void>((resolve) => {
+			const timer = setTimeout(() => {
+				this.durableOverwriteSleepResolve = undefined
+				resolve()
+			}, delayMs)
+			this.durableOverwriteSleepResolve = () => {
+				clearTimeout(timer)
+				this.durableOverwriteSleepResolve = undefined
+				resolve()
+			}
+		})
 	}
 
 	/**
@@ -2765,6 +2802,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// condense over the conversation the user is currently editing.
 		this.idleCondenseActivitySeq++
 		this.cancelIdleCondenseTimer()
+		if (this.idleCondenseInFlight) {
+			// A condense is running and the sequence bump above makes it abort: the
+			// cancelled run releases its lease shortly, where the restart is applied
+			// (guarded by a still-pending eligible ask). Re-arming now would arm a
+			// second countdown behind the in-flight one.
+			this.idleCondenseRestartAfterLease = true
+			return
+		}
 		void this.maybeStartIdleCondenseTimer()
 	}
 
@@ -2785,15 +2830,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * wait from this point on.
 	 */
 	public reevaluateIdleCondenseAfterSettingsSave(): void {
-		if (this.activeApiWork > 0) {
-			return
-		}
-		// Any arming or expiry evaluation already in flight measured against
-		// the pre-save settings: invalidate it so it cannot condense under
-		// thresholds the user just replaced. The re-armed evaluation below
-		// captures the bumped sequence and proceeds normally.
+		// Any arming or expiry evaluation already in flight measured against the
+		// pre-save settings: invalidate it first (and the armed countdown) so it
+		// cannot condense under thresholds the user just replaced. This is done
+		// before the busy check so a save that lands mid-work never leaves a stale
+		// countdown running.
 		this.idleCondenseActivitySeq++
 		this.cancelIdleCondenseTimer()
+		if (this.activeApiWork > 0) {
+			// Busy: record a deferred recheck instead of dropping the save. The last
+			// API-work release re-arms the countdown, but only while an idle-eligible
+			// ask is still pending (see `beginApiWork`).
+			this.idleCondenseRearmAfterApiWork = true
+			return
+		}
 		void this.reevaluateIdleCondenseGate(0)
 	}
 
@@ -3108,6 +3158,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// idle condense must not trigger until the task does something else.
 			} finally {
 				this.idleCondenseExpiryEvaluating = false
+				// A typing restart arrived while this run held the lease and was
+				// aborted by it: apply the deferred re-arm now that the lease is
+				// released, but only if the task still waits on an eligible ask (a
+				// prompt already sent must not re-arm the countdown).
+				if (this.idleCondenseRestartAfterLease) {
+					this.idleCondenseRestartAfterLease = false
+					if (!this.abort && !this.abandoned && this.hasPendingIdleEligibleAsk()) {
+						void this.maybeStartIdleCondenseTimer()
+					}
+				}
 			}
 		} catch (error) {
 			console.error("[Task#onIdleCondenseTimerFired] error:", error)
@@ -3128,6 +3188,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 		const lastAsk = findLast(this.clineMessages, (message) => message.type === "ask")
 		if (!lastAsk || lastAsk.ts !== this.lastMessageTs || lastAsk.partial === true) {
+			return false
+		}
+		// A protected ask (e.g. a protected history-resume) must not be condensed
+		// around; reject it before considering the ask type. Ordinary, unprotected
+		// history-resume asks stay eligible.
+		if (lastAsk.isProtected) {
 			return false
 		}
 		const ask = lastAsk.ask
@@ -4467,6 +4533,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.cancelAssistantMessagePersistence()
 		this.cancelPendingPartialMessageUpdate()
 		this.cancelIdleCondenseTimer()
+		// Cut short any durable-overwrite backoff so a disposed task stops retrying
+		// its history write instead of parking on the remaining sleep.
+		this.durableOverwriteSleepResolve?.()
 
 		// Release handler-owned host resources (e.g. VS Code configuration listeners).
 		// This is the fallback for leases that never settle; later lease releases
