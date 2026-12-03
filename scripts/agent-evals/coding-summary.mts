@@ -1,10 +1,17 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { validateSideResultFile } from "./coding-compare.ts"
-import { CODING_SUITE_ID } from "./coding-suite.ts"
+import { CODING_SUITE_ID, codingRepetitionPlan } from "./coding-suite.ts"
 import { DEFAULT_REPETITIONS } from "./coding-stats.ts"
 import { resolveCommit } from "./coding-trust.ts"
 import { writeFileAtomic } from "./fs-atomic.ts"
+import {
+	BASELINE_ROOT,
+	compactEvidence,
+	loadBaseline,
+	renderReleaseComparison,
+	validateIndex,
+} from "./release-baselines.ts"
 import type { CodingRunOutcome } from "./coding-outcomes.ts"
 
 const columns: readonly CodingRunOutcome[] = [
@@ -44,7 +51,9 @@ async function main(): Promise<number> {
 		"",
 		`Candidate commit: \`${sha}\``,
 		"",
-		"Candidate results only. No approved baseline comparison is available.",
+		process.env.GITHUB_REPOSITORY
+			? "Candidate results and approved stored baselines follow."
+			: "Candidate results only. No approved baseline comparison is available.",
 		"",
 		"Results are advisory. This workflow does not publish a release or promote a baseline.",
 		"",
@@ -64,6 +73,41 @@ async function main(): Promise<number> {
 			`**Evaluation failed:** infrastructure or grading failed in ${faults} of ${result.runs.length} attempts.`,
 			"",
 		)
+	// Git binds baseline selection to the exact evaluated checkout. No baseline executes.
+	if (process.env.GITHUB_REPOSITORY) {
+		const pkg: unknown = JSON.parse(await fs.readFile("src/package.json", "utf8"))
+		if (typeof pkg !== "object" || pkg === null || !("version" in pkg) || typeof pkg.version !== "string")
+			throw new Error("Missing extension version")
+		const evidence = compactEvidence({
+			version: 1,
+			ref: process.env.GITHUB_REF ?? "",
+			repetitions: DEFAULT_REPETITIONS,
+			fixtureNames: codingRepetitionPlan(1).map(({ fixtureName }) => fixtureName),
+			extensionVersion: pkg.version,
+			repository: process.env.GITHUB_REPOSITORY,
+			runId: process.env.GITHUB_RUN_ID ?? "",
+			runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? "",
+			result,
+		})
+		const root = path.resolve(process.env.BASELINE_DIRECTORY ?? BASELINE_ROOT)
+		const index = validateIndex(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")))
+		const baselines: Record<string, unknown> = {}
+		for (const kind of ["product", "measurement"] as const) {
+			const id = index[kind]
+			const baseline = id ? await loadBaseline(root, id) : undefined
+			if (baseline) baselines[kind] = baseline
+			lines.push(
+				`### ${kind === "product" ? "Product" : "Measurement"} baseline`,
+				"",
+				renderReleaseComparison(evidence, baseline),
+			)
+		}
+		await writeFileAtomic(path.join(out, "release-evidence.json"), JSON.stringify(evidence, null, 2))
+		await writeFileAtomic(
+			path.join(out, "release-report.json"),
+			JSON.stringify({ version: 1, candidate: evidence, baselines }, null, 2),
+		)
+	}
 	const markdown = lines.join("\n")
 	await writeFileAtomic(path.join(out, "candidate-report.md"), markdown)
 	await fs.appendFile(workflowSummary, markdown)

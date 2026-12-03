@@ -4,7 +4,10 @@
 \* Sink: provider execution, candidate-report.md, and workflow exit status.
 \* Failures: unauthorized execution, changed checkout, invalid reports, or hidden infrastructure faults.
 \* Invariants: SecretsAuthorized, ExecutionTrusted, SummaryBound, and WorkflowHealthy.
-\* Policy: only manual main runs can receive approved environment credentials.
+\* Policy: protected main dispatches and protected stable-tag runs require environment approval.
+\* The tag lane also requires a fresh approved same-repository release PR at the exact SHA.
+\* Expect: unprotected refs and unreviewed tag candidates cannot execute.
+\* Extension: EvalReleaseOrder models publication independence from evaluation and stable tag identity.
 \* Scope: approval and validation are oracles. Hosted scheduling and retention are outside the model.
 \* Limit: the model cannot inspect GitHub reviewer settings or prove implementation correctness.
 \* Assumption: no local actor changes the checkout between its guard and execution.
@@ -28,13 +31,21 @@
 \* Summary tests preserve accepted inputs, rejected inputs, and report-before-failure behavior.
 \* Gate: 426 evaluation tests, 33 workflow tests, both type checks, and applicable lint pass.
 \* Cost: about 9 additional agent minutes shared across this simplification.
+\* Tag extension result: base passes in 26888 states; all seven guard-removal configs fail.
+\* Code replay: removing protected-ref or fresh-review guards fails the matching properties.
+\* Properties also reject fork PRs, moved tags, changed heads, drafts, and stale approvals.
+\* Cost: one bounded input-domain extension and eight TLC configurations; elapsed time was not measured.
+\* No unexpected TLC defect was found. Environment rules and real secret forwarding need live validation.
 EXTENDS Naturals
 
-CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure
+CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure, CheckReview
 VARIABLES input, stage
 vars == <<input, stage>>
 
-AllowedTrigger == input.event = "workflow_dispatch" /\ input.ref = "main"
+AllowedTrigger == input.protected /\
+                  ((input.event = "workflow_dispatch" /\ input.ref = "main") \/
+                   (input.event \in {"workflow_dispatch", "push"} /\ input.ref = "tag"))
+ReviewMatches == input.ref # "tag" \/ input.reviewed
 CandidateMatches == input.startMatches /\ input.clean
 PayloadComplete == input.payload = "complete"
 
@@ -50,8 +61,13 @@ Authorize == /\ stage = "waiting"
              /\ stage' = IF ~CheckApproval \/ input.approved THEN "ready" ELSE "denied"
              /\ UNCHANGED input
 
+\* The tag must resolve to a fresh approved release PR before the credential step.
+VerifyReview == /\ stage = "ready"
+                /\ stage' = IF ~CheckReview \/ ReviewMatches THEN "reviewed" ELSE "reviewRejected"
+                /\ UNCHANGED input
+
 \* The shell gets the credential before it checks HEAD and the working tree.
-Execute == /\ stage = "ready"
+Execute == /\ stage = "reviewed"
            /\ stage' = IF ~CheckCandidate \/ CandidateMatches THEN "running" ELSE "guardRejected"
            /\ UNCHANGED input
 
@@ -70,14 +86,15 @@ CheckHealth == /\ stage = "reported"
                /\ stage' = IF ~CheckInfrastructure \/ input.healthy THEN "accepted" ELSE "infrastructureFailed"
                /\ UNCHANGED input
 
-Next == Dispatch \/ Authorize \/ Execute \/ Finish \/ Summarize \/ CheckHealth
+Next == Dispatch \/ Authorize \/ VerifyReview \/ Execute \/ Finish \/ Summarize \/ CheckHealth
 Spec == Init /\ [][Next]_vars
 
 \* An invalid candidate can receive the step environment, but cannot execute.
-SecretsAvailable == stage \in {"ready", "guardRejected", "running", "result", "reported", "accepted", "summaryRejected", "infrastructureFailed"}
+SecretsAvailable == stage \in {"ready", "reviewed", "reviewRejected", "guardRejected", "running", "result", "reported", "accepted", "summaryRejected", "infrastructureFailed"}
 ExecutionStarted == stage \in {"running", "result", "reported", "accepted", "summaryRejected", "infrastructureFailed"}
 SecretsAuthorized == SecretsAvailable => (AllowedTrigger /\ input.approved)
 ExecutionTrusted == ExecutionStarted => CandidateMatches
 SummaryBound == stage \in {"reported", "accepted", "infrastructureFailed"} => (PayloadComplete /\ input.endMatches)
 WorkflowHealthy == stage = "accepted" => input.healthy
+ReleaseReviewed == ExecutionStarted => ReviewMatches
 ====

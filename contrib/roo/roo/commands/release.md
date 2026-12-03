@@ -93,14 +93,24 @@ mode: code
     git push origin v[version]
     ```
 
+    - The tag must match the exact approved head of this repository's `release/v[version]` PR to `main`.
     - Tag the branch tip as-is. Do not rebase or merge additional commits into the release branch before tagging — doing so changes the commit SHA and may pull in unreviewed changes that weren't part of the approval.
     - The publish workflow validates that the tag version matches `src/package.json`.
 
-13. The tag push triggers the stable publish workflow.
+13. The tag push starts independent evaluation and stable publish workflows.
 
-    - The workflow first checks that the tagged commit belongs to an approved PR. If the PR is not yet approved this step fails — approve the PR first, then retrigger by recreating and pushing the tag: `git tag -d v[version] && git push origin :refs/tags/v[version] && git tag v[version] && git push origin v[version]`.
-    - Once the approval check passes, the `marketplace-production` environment gate fires and notifies the configured approvers.
-    - A human approver must then approve the deployment before the extension is published to VS Code Marketplace and Open VSX.
+    - The publish workflow requires approval of the exact tagged release PR head. PR membership alone is insufficient.
+    - Approve `marketplace-production` when the release is ready. It does not wait for evaluation approval, completion, or success.
+    - Separately approve `final-vscode-review-smoke` for that exact tag SHA.
+      The evaluation runs five fixtures three times and can incur provider charges.
+    - Review the product and measurement baseline comparisons when available.
+      Check correctness, tokens, tool calls, cost availability, and incompatible inputs.
+    - Record an acknowledgement in the release PR:
+      `Evaluation reviewed: <run URL>, tag <tag>, candidate <SHA>, baseline <identity or unavailable>, decision <proceed or investigate>, reviewer <name>.`
+    - If the report is pending or unavailable at publication, record that fact. Review it when it becomes available.
+      Evaluation failures, missing baselines, and incompatible comparisons do not block publication.
+    - If a check fails, fix the cause and rerun the affected workflow on the same SHA when appropriate.
+      Never move or recreate an evaluated release tag at a different commit. Use a new version when the candidate changes.
 
 14. After a successful deployment, add the release PR to the merge queue.
 
@@ -110,6 +120,16 @@ mode: code
 
     - Do not merge before the deployment succeeds — merging first and then discovering a publish failure leaves `main` ahead of what was actually shipped.
     - The merge queue runs all required checks against the release branch before merging to `main`.
+    - After publication, explicitly promote the reviewed evaluation evidence. Open `Promote evaluation baseline` on `main`.
+      Enter the successful workflow run ID, its attempt, and the published stable tag.
+    - Select `product` for a normal release. Select `both` to establish the first baseline or change measurement inputs.
+      Select `measurement` to change only that baseline.
+    - Approve the `agent-evals-baseline-promotion` environment. Wait for Zoomote to open the PR, then review and merge through normal checks.
+      Wait for the release PR to merge before merging its baseline PR.
+    - Promotion verifies the exact tag commit, extension version, workflow provenance, and record integrity.
+      No evaluation or publication automatically promotes a baseline.
+    - Reports and manifests stay in Git. Transient traces expire after 90 days.
+      See `scripts/agent-evals/README.md` for the repository settings and SDD checks.
 
 15. As the final stable extension release step, open a separate documentation PR in `Zoo-Code-Org/Zoo-Code-Docs`.
 
