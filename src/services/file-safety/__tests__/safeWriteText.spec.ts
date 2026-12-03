@@ -10,6 +10,7 @@ import {
 	PostCommitDurabilityError,
 	resolveLockKey,
 	safeWriteText,
+	StagingWriteNoProgressError,
 	StagingPathError,
 } from "../safeWriteText"
 
@@ -1436,6 +1437,42 @@ describe("safeWriteText", () => {
 			expect(fsSync.writeSync).toHaveBeenNthCalledWith(2, 1, buffer, 4, 6)
 			expect(fsSync.fsyncSync).toHaveBeenCalledWith(1)
 			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+		})
+
+		it("fails the staging write instead of publishing when the path stops taking bytes", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			const content = "0123456789" // 10 bytes
+			const buffer = Buffer.from(content, "utf8")
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			// Bounded double, as the review follow-up asks: the next two answers report zero
+			// bytes written, then the beforeEach implementation takes over and reports the
+			// requested length. Code that advances the offset regardless therefore resumes
+			// instead of spinning an unbounded synchronous loop inside the test process.
+			vi.mocked(fsSync.writeSync)
+				.mockImplementationOnce(() => 0)
+				.mockImplementationOnce(() => 0)
+
+			await expect(safeWriteText(targetPath, content, { platform: "linux" })).rejects.toThrow(
+				StagingWriteNoProgressError,
+			)
+
+			// The loop stopped at the first no-progress answer and it stopped before
+			// advancing: one call, still asking for the whole buffer from offset zero.
+			expect(fsSync.writeSync).toHaveBeenCalledTimes(1)
+			expect(fsSync.writeSync).toHaveBeenNthCalledWith(1, 1, buffer, 0, 10)
+			// The descriptor is closed, and its fsync never runs: the throw precedes it.
+			expect(fsSync.closeSync).toHaveBeenCalledWith(1)
+			expect(vi.mocked(fsSync.fsyncSync).mock.calls.length).toBe(0)
+			// The cleanup path that already handles a failed staging write ran: the staged
+			// file is unlinked, and the only directory removed is the private staging
+			// directory the staged file was actually inside.
+			expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"))
+			expect(fs.rmdir).toHaveBeenCalledTimes(1)
+			const stagedDir = String(vi.mocked(fs.rmdir).mock.calls[0][0])
+			expect(String(vi.mocked(fs.unlink).mock.calls[0][0]).startsWith(stagedDir)).toBe(true)
+			// Nothing was published, so nothing happened to the target.
+			expect(fs.rename).not.toHaveBeenCalled()
 		})
 
 		it("fsyncs the parent directory after the commit rename on POSIX", async () => {

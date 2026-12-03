@@ -133,6 +133,21 @@ export class PostCommitDurabilityError extends Error {
 }
 
 /**
+ * The staging write stopped making progress: writeSync answered a positive request with
+ * zero bytes, so nothing was published and the staged file goes through the cleanup
+ * every other failed stage already uses. Named error, as every other failure this file
+ * reports is named, so a caller can tell a stalled path from any other staging failure.
+ */
+export class StagingWriteNoProgressError extends Error {
+	constructor(stagingPath: string) {
+		super(
+			`The staging write at ${stagingPath} answered a request for a positive byte count with zero written: the path stopped taking bytes and nothing was published.`,
+		)
+		this.name = "StagingWriteNoProgressError"
+	}
+}
+
+/**
  * The lock-key walk followed links as far as it was allowed to and never received an answer:
  * every step reported another link, so the chain was either longer than the bound or circular.
  * Reported as its own error because the operation has not been refused by a guard - it never got
@@ -752,7 +767,15 @@ export async function safeWriteText(
 				// commit corrupt content.
 				let offset = 0
 				while (offset < buffer.length) {
-					offset += fsSync.writeSync(fd, buffer, offset, buffer.length - offset)
+					const written = fsSync.writeSync(fd, buffer, offset, buffer.length - offset)
+					// A filesystem filter or a FUSE-backed mount can answer a positive request with
+					// zero bytes. Advancing nothing would keep this synchronous loop spinning while
+					// it holds the extension host; the named error lets the cleanup path that
+					// already handles a failed stage close the descriptor and unlink the staged file.
+					if (written === 0) {
+						throw new StagingWriteNoProgressError(tempPath)
+					}
+					offset += written
 				}
 				_fsyncFile(fd)
 			} finally {
