@@ -831,6 +831,33 @@ describe("extension.ts", () => {
 			// the assertion below cannot pass on an entry an earlier test pushed.
 			// ExtensionMode.Development is 2 in the module double above.
 			const context = createMockContext(2)
+			// Record every registration and count its `dispose` calls, so the assertion
+			// below can tell a real disposal from a splice that only empties the list.
+			// Non-enumerable, because a visible `push` would make the list compare
+			// unequal to a plain array in the assertion below.
+			const pushedEntries: vscode.Disposable[] = []
+			const disposeCounts = new Map<vscode.Disposable, number>()
+			const push = context.subscriptions.push.bind(context.subscriptions)
+			Object.defineProperty(context.subscriptions, "push", {
+				configurable: true,
+				writable: true,
+				value: (...entries: vscode.Disposable[]) => {
+					for (const entry of entries) {
+						pushedEntries.push(entry)
+						// The output-channel double carries no `dispose` of its own, and the
+						// teardown skips it anyway, so only real disposables are wrapped.
+						if (typeof entry.dispose !== "function") {
+							continue
+						}
+						const dispose = entry.dispose.bind(entry)
+						entry.dispose = () => {
+							disposeCounts.set(entry, (disposeCounts.get(entry) ?? 0) + 1)
+							dispose()
+						}
+					}
+					return push(...entries)
+				},
+			})
 			try {
 				const { activate } = await import("../extension")
 				await expect(activate(context)).rejects.toThrow("seed state write failed")
@@ -839,6 +866,11 @@ describe("extension.ts", () => {
 				// own entry stays for the host, which disposes it on deactivation.
 				const channel = vi.mocked(vscode.window.createOutputChannel)("Test Output")
 				expect(context.subscriptions).toEqual([channel])
+				// The two proxy entries were disposed, not just removed from the list: a
+				// teardown that only splices would leave every count at zero. The literal
+				// pair keeps the assertion from passing on an empty released set.
+				const released = pushedEntries.filter((entry) => !context.subscriptions.includes(entry))
+				expect(released.map((entry) => disposeCounts.get(entry) ?? 0)).toEqual([1, 1])
 			} finally {
 				shutdown.mockReset()
 			}
