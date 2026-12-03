@@ -167,6 +167,17 @@ export const bedrockModels = {
 		maxCachePoints: 1,
 		cachableFields: ["system"],
 	},
+	"amazon.ergo-1.0": {
+		// No published Bedrock model card or pricing page yet, so the values below
+		// are conservative placeholders — verify against the AWS Bedrock console.
+		maxTokens: 4096,
+		contextWindow: 128_000,
+		supportsImages: false,
+		supportsPromptCache: false,
+		inputPrice: 0.035, // placeholder estimate, $ per million input tokens — verify against Bedrock console
+		outputPrice: 0.14, // placeholder estimate, $ per million output tokens — verify against Bedrock console
+		description: "Amazon Ergo 1.0",
+	},
 	"anthropic.claude-sonnet-4-20250514-v1:0": {
 		maxTokens: 8192,
 		contextWindow: 200_000,

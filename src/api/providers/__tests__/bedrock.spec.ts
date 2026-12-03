@@ -57,6 +57,7 @@ import { ConverseStreamCommand, BedrockRuntimeClient, ConverseCommand } from "@a
 import {
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
+	bedrockDefaultModelId,
 	bedrockModels,
 	SERVICE_TIER_KEY,
 	ApiProviderError,
@@ -271,6 +272,42 @@ describe("AwsBedrockHandler", () => {
 			)
 			expect(modelInfo.info).toBeDefined()
 			expect(modelInfo.info.maxTokens).toBe(4096)
+		})
+
+		it("should resolve amazon.ergo-1.0 to its own registry entry, not the default model", () => {
+			const ergoHandler = new AwsBedrockHandler({
+				apiModelId: "amazon.ergo-1.0",
+				awsAccessKey: "test-access-key",
+				awsSecretKey: "test-secret-key",
+				awsRegion: "us-east-1",
+			})
+
+			const modelInfo = ergoHandler.getModel()
+			expect(modelInfo.id).toBe("amazon.ergo-1.0")
+			expect(modelInfo.id).not.toBe(bedrockDefaultModelId)
+			expect(modelInfo.info).toMatchObject(bedrockModels["amazon.ergo-1.0"])
+		})
+
+		it("should resolve a custom foundation-model ARN for amazon.ergo-1.0 to its registry entry", () => {
+			const ergoArnHandler = new AwsBedrockHandler({
+				awsCustomArn: "arn:aws:bedrock:us-east-1:123456789012:foundation-model/amazon.ergo-1.0",
+				awsAccessKey: "test-access-key",
+				awsSecretKey: "test-secret-key",
+				awsRegion: "us-east-1",
+			})
+
+			const modelInfo = ergoArnHandler.getModel()
+			// A foundation-model ARN invokes the model it names, so the payload keeps the registry model ID.
+			expect(modelInfo.id).toBe("amazon.ergo-1.0")
+			expect(modelInfo.id).not.toBe(bedrockDefaultModelId)
+			expect(modelInfo.info).toMatchObject(bedrockModels["amazon.ergo-1.0"])
+		})
+
+		it("should resolve amazon.ergo-1.0 by ID through getModelById", () => {
+			const model = handler.getModelById("amazon.ergo-1.0")
+			expect(model.id).toBe("amazon.ergo-1.0")
+			expect(model.id).not.toBe(bedrockDefaultModelId)
+			expect(model.info).toMatchObject(bedrockModels["amazon.ergo-1.0"])
 		})
 	})
 
