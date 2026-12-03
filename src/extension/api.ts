@@ -43,6 +43,26 @@ import { Terminal } from "../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../integrations/terminal/TerminalRegistry"
 import { getCommands } from "../services/command/commands"
 
+/**
+ * The sidebar pin clear failed after the shared settings had already been written. The report
+ * names the writes that committed and the one that did not, so the caller can retry the clear
+ * without guessing what the store already holds.
+ */
+export class ProfilePinClearError extends Error {
+	constructor(
+		readonly committed: string[],
+		readonly failed: string[],
+		override readonly cause: unknown,
+	) {
+		super(
+			`Could not clear this view's profile pair${
+				committed.length > 0 ? ` (committed: ${committed.join(", ")})` : ""
+			}: ${cause instanceof Error ? cause.message : String(cause)}`,
+		)
+		this.name = "ProfilePinClearError"
+	}
+}
+
 export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	private readonly outputChannel: vscode.OutputChannel
 	private readonly sidebarProvider: ClineProvider
@@ -665,6 +685,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	 * another profile's settings. A payload that names provider settings keeps the path it had: the shared write,
 	 * the view-local invalidation, and the profile record write. A selected name with no record rejects before
 	 * anything is written, with the message `setActiveProfile` uses.
+	 *
+	 * A per-view profile-pair clear is recovery for one view, not part of the shared save. When it
+	 * fails after the shared write landed, the record write, the mode mappings and the refresh still
+	 * run, and the call rejects with a `ProfilePinClearError` that lists the writes that committed
+	 * and the one that did not; the clear itself stays not-done, so a later call attempts it again.
 	 */
 	public async setConfiguration(allValues: RooCodeSettings) {
 		const values = withoutInvalidDisplaySettings(allValues, (key) =>
@@ -681,7 +706,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		if (selectedProfileName !== undefined) {
 			delete sharedValues.currentApiConfigName
 		}
+		// Which writes this call finished, so that a later failure can report what committed.
+		const committed: string[] = []
+		let pinClearFailure: unknown
 		await this.sidebarProvider.contextProxy.setValues(sharedValues)
+		committed.push("shared settings")
 		if (selectedProfileName !== undefined) {
 			// The activation applies the selected profile's provider settings together with its name, and it
 			// carries the activated record into this view's profile pair instead of leaving the pair cleared -
@@ -702,11 +731,22 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			// provider. Review row 4774950127 (Major, Data Integrity & Integration, created
 			// 2026-12-02T19:39:52Z) reports it. Every payload reaching this branch names a
 			// provider setting, so the callee drops the pair.
-			await this.sidebarProvider.invalidateViewLocalProfileForSettingsChange(values)
+			try {
+				await this.sidebarProvider.invalidateViewLocalProfileForSettingsChange(values)
+			} catch (error) {
+				// Only this view's pair is left unpinned - the view keeps serving its old pair and a
+				// later call clears it again - while the shared settings above are committed. The
+				// record write, the mode mappings and the refresh below must still run, and the
+				// failure is reported with them at the end of this method. Review row 4784331782
+				// (Major, Data Integrity & Integration, created 2026-12-03T12:00:25Z) reports the
+				// block this catch removes.
+				pinClearFailure = error
+			}
 			await this.sidebarProvider.providerSettingsManager.saveConfig(
 				values.currentApiConfigName || "default",
 				values,
 			)
+			committed.push("profile record")
 		}
 		if (values.modeApiConfigs) {
 			await Promise.all(
@@ -714,8 +754,13 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 					this.sidebarProvider.setModeConfig(mode as Mode, configId),
 				),
 			)
+			committed.push("mode mappings")
 		}
 		await this.sidebarProvider.postStateToWebview()
+		committed.push("webview state")
+		if (pinClearFailure !== undefined) {
+			throw new ProfilePinClearError(committed, ["sidebar profile pair"], pinClearFailure)
+		}
 	}
 
 	public setTerminalProfile(name: string | undefined): void {

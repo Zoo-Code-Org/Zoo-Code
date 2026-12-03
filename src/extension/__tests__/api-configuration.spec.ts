@@ -3,13 +3,29 @@ import type * as vscode from "vscode"
 
 import { providerIdentifiers, type RooCodeSettings } from "@roo-code/types"
 
-import { API } from "../api"
+import { API, ProfilePinClearError } from "../api"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 import { makeClineProviderFactory } from "../../test-utils/provider"
 
 vi.mock("@roo-code/ipc", () => ({
 	IpcServer: class {},
 }))
+
+/** The shape a write report carries: which writes committed, which did not, and the first failure. */
+type WriteReport = {
+	name: string
+	committed: string[]
+	failed: string[]
+	cause: unknown
+}
+
+const isWriteReport = (error: unknown): error is WriteReport =>
+	typeof error === "object" &&
+	error !== null &&
+	"name" in error &&
+	"committed" in error &&
+	"failed" in error &&
+	"cause" in error
 
 describe("API - configuration", () => {
 	it("hands an explicit provider-settings change to the view that serves it", async () => {
@@ -400,6 +416,254 @@ describe("API - configuration", () => {
 		expect(provider.postStateToWebview).not.toHaveBeenCalled()
 	})
 
+	// Review row 4784331782 (Major, Data Integrity & Integration, created 2026-12-03T12:00:25Z):
+	// a rejected view-state write stopped everything after it, so the caller learned about a
+	// failed per-view clear while the profile record, the mode mappings and the refresh never
+	// ran. The row below pins the contract the review asks for: the per-view clear is recovery
+	// for one view, not part of the shared save, so the shared save still finishes and the
+	// report says which writes committed.
+	it("keeps the profile save, the mode mappings and the refresh when the pin clear fails", async () => {
+		const pinClearFailure = new Error("the view state record did not land")
+		const calls: string[] = []
+		const record = (step: string) => async () => {
+			calls.push(step)
+		}
+		const setValues = vi.fn().mockImplementation(async () => {
+			await record("setValues")()
+		})
+		const invalidate = vi.fn().mockImplementation(async () => {
+			await record("invalidate")()
+			throw pinClearFailure
+		})
+		const saveConfig = vi.fn().mockImplementation(async () => {
+			await record("saveConfig")()
+			return "beta-id"
+		})
+		const setModeConfig = vi.fn().mockImplementation(async () => {
+			await record("setModeConfig")()
+		})
+		const postStateToWebview = vi.fn().mockImplementation(async () => {
+			await record("post")()
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			invalidateViewLocalProfileForSettingsChange: invalidate,
+			providerSettingsManager: { saveConfig },
+			setModeConfig,
+			postStateToWebview,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const payload: RooCodeSettings = {
+			currentApiConfigName: "beta",
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "model-b",
+			modeApiConfigs: { code: "b-code" },
+		}
+		const failure = await api.setConfiguration(payload).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+
+		// Every write the payload asks for still happens: only the per-view clear failed.
+		expect(calls).toEqual(["setValues", "invalidate", "saveConfig", "setModeConfig", "post"])
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith(payload)
+		expect(saveConfig).toHaveBeenCalledExactlyOnceWith("beta", payload)
+		expect(setModeConfig).toHaveBeenCalledExactlyOnceWith("code", "b-code")
+		expect(postStateToWebview).toHaveBeenCalledOnce()
+		// The caller gets the write report: committed, failed, and the first failure.
+		const report = isWriteReport(failure)
+			? failure
+			: expect.unreachable(
+					`the pin clear failure must reach the caller as a write report, got ${String(failure)}`,
+				)
+		// The same shape ContextProxy.spec.ts:310-311 uses for SettingsWriteError: instance first,
+		// then the name, so the export has a reader outside this file.
+		expect(report).toBeInstanceOf(ProfilePinClearError)
+		expect(report.name).toBe("ProfilePinClearError")
+		expect(report.committed).toEqual(["shared settings", "profile record", "mode mappings", "webview state"])
+		expect(report.failed).toEqual(["sidebar profile pair"])
+		expect(report.cause).toBe(pinClearFailure)
+	})
+
+	it("retries the pin clear on the next call and reports the writes without mode mappings", async () => {
+		const pinClearFailure = new Error("the view state record did not land")
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const invalidate = vi.fn().mockRejectedValueOnce(pinClearFailure).mockResolvedValue(undefined)
+		const saveConfig = vi.fn().mockResolvedValue("beta-id")
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			invalidateViewLocalProfileForSettingsChange: invalidate,
+			providerSettingsManager: { saveConfig },
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+		const payload: RooCodeSettings = {
+			currentApiConfigName: "beta",
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "model-b",
+		}
+
+		const first = await api.setConfiguration(payload).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		const report = isWriteReport(first)
+			? first
+			: expect.unreachable(`the pin clear failure must reach the caller as a write report, got ${String(first)}`)
+		// No mode mappings were asked for, so the report lists only the writes that ran.
+		expect(report.committed).toEqual(["shared settings", "profile record", "webview state"])
+		expect(report.failed).toEqual(["sidebar profile pair"])
+		// The failed clear was not remembered as done: the next call attempts it again.
+		await api.setConfiguration(payload)
+		expect(invalidate).toHaveBeenCalledTimes(2)
+		expect(invalidate).toHaveBeenNthCalledWith(2, payload)
+		expect(saveConfig).toHaveBeenCalledTimes(2)
+		expect(postStateToWebview).toHaveBeenCalledTimes(2)
+	})
+
+	// The other branch, measured after the profile-selection change: a name-only payload
+	// never asks for the per-view clear, because the activation carries the new pair itself.
+	// A pin clear that is broken cannot block it, and no profile record is written on it.
+	it("cannot be blocked by the pin clear on the name-only path", async () => {
+		const calls: string[] = []
+		const invalidate = vi.fn().mockImplementation(async () => {
+			calls.push("invalidate")
+			throw new Error("the view state record did not land")
+		})
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const saveConfig = vi.fn().mockResolvedValue("b-id")
+		const postStateToWebview = vi.fn().mockImplementation(async () => {
+			calls.push("post")
+		})
+		const activate = vi.fn().mockImplementation(async () => {
+			calls.push("activate")
+			// The activation posts the state once itself (ClineProvider.ts).
+			await postStateToWebview()
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			getProviderProfileEntry: vi.fn().mockReturnValue({ name: "B", id: "b-id" }),
+			activateProviderProfile: activate,
+			invalidateViewLocalProfileForSettingsChange: invalidate,
+			providerSettingsManager: { saveConfig },
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({ currentApiConfigName: "B" })
+
+		// The name is stripped from the shared write, the activation carries it, and no
+		// record write and no per-view clear happen on this path.
+		expect(setValues).toHaveBeenCalledExactlyOnceWith({})
+		expect(activate).toHaveBeenCalledExactlyOnceWith({ name: "B" })
+		expect(invalidate).not.toHaveBeenCalled()
+		expect(saveConfig).not.toHaveBeenCalled()
+		// The activation posts once inside itself and setConfiguration posts once at the end.
+		expect(postStateToWebview).toHaveBeenCalledTimes(2)
+		expect(calls).toEqual(["activate", "post", "post"])
+	})
+	// The same invariant sentence as the TLA+ invariant FailedClearIsReported:
+	// a pin clear that failed is never silent, and a pin clear that did not fail never
+	// raises a report. docs/architecture/tla/AGENTS.md step 10: "Write a property test from
+	// the same invariant sentence. Run it on the real code." The domain is enumerated, so
+	// this row checks every case rather than a sample of it.
+	it("reports a failed pin clear and only a failed pin clear", async () => {
+		const outcomes = ["failed", "ok"] as const
+		const payloads: { title: string; value: RooCodeSettings }[] = [
+			{
+				title: "explicit with mode mappings",
+				value: {
+					currentApiConfigName: "beta",
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "model-b",
+					modeApiConfigs: { code: "b-code" },
+				},
+			},
+			{
+				title: "explicit without mode mappings",
+				value: { currentApiConfigName: "beta", apiProvider: providerIdentifiers.anthropic },
+			},
+			{
+				title: "name only",
+				value: { currentApiConfigName: "B" },
+			},
+		]
+		for (const payload of payloads) {
+			for (const outcome of outcomes) {
+				const label = `${payload.title} with a pin clear that came out ${outcome}`
+				const ran: string[] = []
+				const setValues = vi.fn().mockImplementation(async () => {
+					ran.push("shared settings")
+				})
+				const invalidate = vi.fn().mockImplementation(async () => {
+					if (outcome === "failed" && payload.title !== "name only") {
+						throw new Error("the view state record did not land")
+					}
+				})
+				const saveConfig = vi.fn().mockImplementation(async () => {
+					ran.push("profile record")
+					return "b-id"
+				})
+				const setModeConfig = vi.fn().mockImplementation(async () => {
+					ran.push("mode mappings")
+				})
+				const postStateToWebview = vi.fn().mockImplementation(async () => {
+					ran.push("webview state")
+				})
+				const provider = {
+					context: {},
+					on: vi.fn(),
+					log: vi.fn(),
+					contextProxy: { setValues },
+					getProviderProfileEntry: vi.fn().mockReturnValue({ name: "B", id: "b-id" }),
+					activateProviderProfile: vi.fn().mockResolvedValue(undefined),
+					invalidateViewLocalProfileForSettingsChange: invalidate,
+					providerSettingsManager: { saveConfig },
+					setModeConfig,
+					postStateToWebview,
+				} as unknown as ClineProvider
+				const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+				const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+				const failure = await api.setConfiguration(payload.value).then(
+					() => undefined,
+					(error: unknown) => error,
+				)
+
+				const expectReport = outcome === "failed" && payload.title !== "name only"
+				if (!expectReport) {
+					expect(failure, label).toBeUndefined()
+					continue
+				}
+				const report = isWriteReport(failure)
+					? failure
+					: expect.unreachable(`a failed pin clear must reach the caller as a report: ${label}`)
+				// The report names exactly the writes that ran, and nothing else.
+				expect(report.committed, label).toEqual(ran)
+				expect(report.failed, label).toEqual(["sidebar profile pair"])
+				// Every write the payload asked for ran, so the list is the asked-for set.
+				expect(ran.includes("profile record"), label).toBe(true)
+				expect(ran.includes("webview state"), label).toBe(true)
+				expect(ran.includes("mode mappings"), label).toBe(payload.value.modeApiConfigs !== undefined)
+			}
+		}
+	})
 	describe("the display settings", () => {
 		const setup = () => {
 			const setValues = vi.fn().mockResolvedValue(undefined)
