@@ -58,12 +58,14 @@ vi.mock("fs/promises", () => ({
 vi.mock("../../../services/file-safety/safeWriteText", async (importOriginal) => {
 	// guardedWrite matches the durability branch by name, so the class has to come from
 	// the real module: a stand-in would let rows pass against a shape production does not
-	// build. The publish primitive stays a stub.
+	// build. The publish primitive stays a stub. resolveLockKey is NOT stubbed here any
+	// more: the stub returned the caller's spelling, while the helper keys a lock on the
+	// resolved target and canonicalizes it through the nearest existing ancestor, so
+	// every row below was running against a key production never builds.
 	const actual = await importOriginal<typeof import("../../../services/file-safety/safeWriteText")>()
 	return {
 		...actual,
 		safeWriteText: vi.fn(),
-		resolveLockKey: vi.fn(async (p: string) => p),
 	}
 })
 
@@ -1721,8 +1723,9 @@ describe("DiffViewProvider", () => {
 			// canonicalized - a symlink loop included. This lookup runs after the publish committed:
 			// inheriting that refusal would report a committed save as a failure and still leave the
 			// stale buffer open, so a resolution error here falls back to the lexical match. The guard
-			// resolves the target twice, before the chain (guardedWrite.ts:592) and again under the
-			// lock (:263), so the third attempt is this lookup and only it fails.
+			// resolves the target five times - before the chain, twice while naming the lock (the
+			// authorization and the key that authorization returns), and twice again under the
+			// lock - so the sixth attempt is this lookup and only it fails.
 			const aliasDoc = {
 				uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
 				isDirty: false,
@@ -1737,7 +1740,7 @@ describe("DiffViewProvider", () => {
 				const key = String(target)
 				if (key === `${mockCwd}/test.ts`) {
 					targetLookups += 1
-					if (targetLookups > 2) {
+					if (targetLookups > 5) {
 						throw Object.assign(new Error("too many symbolic links encountered"), { code: "ELOOP" })
 					}
 				}
@@ -1747,7 +1750,7 @@ describe("DiffViewProvider", () => {
 				await diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0)
 				expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
 				expect(aliasDoc.save).not.toHaveBeenCalled()
-				expect(targetLookups, "the guard resolves the target twice; this lookup is the third").toBe(3)
+				expect(targetLookups, "the guard resolves the target five times; this lookup is the sixth").toBe(6)
 			} finally {
 				documents.splice(documents.indexOf(docDouble), 1)
 				// The module-level double resolves a path to itself; put that back for later rows.

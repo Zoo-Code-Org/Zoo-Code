@@ -37,8 +37,15 @@
 \* performs before publishing, between the key it named and the file it is about to write. The
 \* referent of the caller's spelling is free to move in every config (MoveAlias takes file A to
 \* file B once), because without it the model cannot express "the file moved while we waited".
-\* Files = {"a", "b"} is the set of referents. lockKey is the key an acquisition holds: named
-\* from the caller's spelling at the moment that link reached the head of the chain.
+\* Files = {"a", "b"} is the set of referents. link is the referent the caller's spelling resolves
+\* to NOW. authorized is the target the authorization returned, and lockKey is the key an
+\* acquisition holds. LockKeySource names the model after the code, not after the model: the
+\* fixed primitive authorizes in the same step that names the key, and names the key from what
+\* the authorization returned (LockKeySource = "authorized"); the parent named it from the
+\* referent the spelling resolves to at that moment and ran no authorization there
+\* (LockKeySource = "spelling", the probe config .SpellingKey). Both inputs are model values,
+\* so the probe asks what the code change turns on: does any guard decision notice WHICH input
+\* the key was named from?
 \*
 \* Expected before the run (written before running TLC, and before the fix was written into the
 \* model): in VerifyThenReserve an execution with commitOrder = <<w2, w1>> while
@@ -61,8 +68,23 @@
 \* touched. Counts are expected to grow in every config, since two state components and two
 \* actions were added; growth by itself is not a finding.
 \*
-\* Actual after the run (./check.sh WriteChainReservation, exit 0, all six configs behaving as
-\* assigned, run again after the Expected paragraphs above were written). The null results held:
+\* Expected before the run for the naming-input probe (written after extending the model and
+\* before running TLC on it, and about the five failure-class invariants the probe inherits):
+\* .SpellingKey PASSES, which would make it the first variant in this directory that fails no
+\* invariant, and a pass would be a null result, not a green light. Reason stated in advance:
+\* every guard decision here compares the held key with the referent the publish reads at commit,
+\* and TakeLock reads its input from the same state one step earlier, so no reachable pair of
+\* states differs in what a commit or a refusal requires; only the value authorized carries
+\* differs, and no invariant reads it. That is the model-level counterpart of what the lane
+\* measured in code: naming the key from the caller's spelling again, with authorize-then-name
+\* kept, leaves both new rows green (2 passed, 0 failed) and all 240 consumer rows green (240,
+\* 0). If .SpellingKey instead violated an invariant the reading would run the other way: the
+\* model would show a difference the code hid, and the equivalence claim would have to be
+\* re-argued against it. It did not.
+\*
+\* Actual after the run of that extension (./check.sh WriteChainReservation, six configs then,
+\* exit 0, all of them behaving as assigned, run again after the Expected paragraphs above were
+\* written). The null results held:
 \* the primary config is clean, and no line of the directory sweep changed for any other spec.
 \* Every expected counterexample appeared, each violating exactly the invariant the Configs
 \* paragraph names for its config. The new one, .LockIdentityOff, is: issue w1, check w1, recheck
@@ -104,7 +126,12 @@
 \* configs before this spec existed, 266 after it (previous cell), 267 now; every line
 \* outside WriteChainReservation is byte-identical between the two sweeps of this cell.
 \*
-\* Review ratchet (PR #1918): 3 threads covered, 1 added invariant, 0 gap. Thread 4509011480
+\* Review ratchet (PR #1918), unchanged by the naming-input cell in coverage: 3 threads
+\* covered, 1 added invariant, 0 gap. That cell added no thread and no invariant; it added a
+\* state component, a mode constant and one probe config for thread 4508417303, read from the
+\* side the fix changes - which input the key is named from - and its verdict is in the Actual
+\* paragraph above. What that cell showed this model cannot state is recorded under Not
+\* modeled rather than counted as a gap in what these threads ask for. Thread 4509011480
 \* covers three invariants: it asks to "reserve each write's FIFO position before awaiting
 \* asynchronous verification, so same-task writes execute in submission order" -
 \* PublishFollowsIssueOrder - and in the same comment to "preserve the authorization checks and
@@ -129,15 +156,23 @@
 \* writer that names the key differently); version tokens and the compare, so a stale write and a
 \* fresh one are the same step here; a check that fails for a writer that then commits anyway
 \* (refusal is the only way a check ends in refusal here); scheduling and any probability that the
-\* drift actually occurs - TLC enumerates the interleaving, it does not weigh it; a commit that
-\* fails after its guards hold, which is the same reachable shape as one that has not run yet.
+\* drift actually occurs - TLC enumerates the interleaving, it does not weigh it; a key derivation
+\* that answers differently from the authorization about one stable path - every lookup here
+\* answers with a referent, so the shape that turned the consumer lane red (a naming lookup that
+\* returned the caller's literal spelling while the authorization returned the referent) has no
+\* state to live in, and .SpellingKey is the nearest question this model can be asked about it; a
+\* commit that fails after its guards hold, which is the same reachable shape as one that has not
+\* run yet.
 \*
-\* Configs (six): WriteChainReservation.cfg (ReserveThenVerify, all four mechanisms on) must
-\* pass. Must fail, one invariant each: .VerifyThenReserve - the parent ordering -
+\* Configs (seven): WriteChainReservation.cfg (ReserveThenVerify, all four mechanisms on, key
+\* named from the authorization) must pass. Must fail, one invariant each: .VerifyThenReserve -
 \* PublishFollowsIssueOrder (QueuedOrSettled is written mode-guarded and stays silent there, so
 \* this cfg reports the ordering defect alone); .CheckOff - CheckBeforeCommit; .RecheckOff -
 \* RecheckUnderLockBeforeCommit; .PropagateRefusal - QueuedOrSettled; .LockIdentityOff -
-\* NoDriftedPublish.
+\* NoDriftedPublish. .SpellingKey is the naming-input probe: it changes which input TakeLock
+\* names the key from and nothing else, and it is assigned KeyFromAuthorization - naming
+\* provenance, not one of the five failure classes, because the probe runs with all five
+\* mechanisms on and its five-invariant run passed, as the two paragraphs about it record.
 \*
 \* Cost, measured on this machine through ./check.sh (WSL, java cold start included):
 \* ./check.sh WriteChainReservation over the primary config and the five variants took 6 s of wall
@@ -147,22 +182,64 @@
 \* nothing else. One per-config log prints a "Finished in 59s" stamp while the six configs together
 \* ran inside the 6 s above, so that stamp is clock skew inside the JVM and the outer measurement
 \* is the one reported here.
+\* Actual after the run for the naming-input probe. The prediction held where it was made:
+\* run against the five failure-class invariants alone, .SpellingKey violates none of them and
+\* enumerates 290 distinct states (650 states generated, search depth 12) - exactly the counts
+\* the primary config had before this cell extended the model, because in that mode no action
+\* ever writes authorized - while the primary reaches 338 (704, depth 12) and stays clean. On
+\* behaviour, then, the two naming inputs are equivalent, which is the null result the lane
+\* measured in code: name the key from the caller's spelling again, keep authorize-then-name,
+\* and both new rows (2 passed, 0 failed) and all 240 consumer rows (240, 0) stay green. The
+\* difference is visible only to a property that reads the two inputs against each other, and
+\* no guard decision is such a property - which is the finding, not an oversight. Naming
+\* provenance was then run explicitly: the primary with KeyFromAuthorization is clean at 338
+\* distinct states, while .SpellingKey with it fails in 8 distinct states (depth 3) at issue
+\* w1, take the lock - lockKey = "a" named from the referent while authorized = "none", the
+\* authorization having never answered. That property is now listed by both configs, by the
+\* primary because it holds there and by .SpellingKey as the invariant that config is assigned,
+\* so the directory rule that every variant fails an invariant still holds. Final run:
+\* ./check.sh WriteChainReservation over the seven configs took 7 s end to end and exits 0;
+\* the seven per-config runs took 7 s together. Primary clean, 338 (704, depth 12).
+\* .SpellingKey fails KeyFromAuthorization, 8 distinct (8, depth 3) - it stops at the first
+\* violation, so the 290 above is the count its full enumeration reached in the five-invariant
+\* run, not in this one. The five older variants go on violating exactly the invariant each is
+\* assigned - CheckBeforeCommit, RecheckUnderLockBeforeCommit, QueuedOrSettled,
+\* NoDriftedPublish, PublishFollowsIssueOrder - so the new mechanism masked nothing, and their
+\* counts against this cell's starting point: .VerifyThenReserve 357 (732, depth 13) becomes
+\* 417 (792, depth 13), .LockIdentityOff 127 (286, depth 7) becomes 130 (286, depth 7), and
+\* .CheckOff 56 (92, depth 5), .RecheckOff 37 (55, depth 5) and .PropagateRefusal 81 (152,
+\* depth 6) are unchanged. The directory now holds 270 config files for ./check.sh all to list:
+\* 267 at the previous cell's sweep, the one added here, and two the paused cell left untracked
+\* in the directory. That is a file count - the full sweep was not re-run in this cell, and its
+\* line diff against the previous sweep is unmeasured here. One per-config log again prints a
+\* "Finished in 59s" stamp inside a run the outer clock timed at under a second.
 
 EXTENDS Naturals, Sequences
 
-CONSTANTS Writers, Files, Mode, CheckOn, RecheckOn, PropagateRefusal, LockIdentityCheck
+CONSTANTS Writers, Files, Mode, CheckOn, RecheckOn, PropagateRefusal, LockIdentityCheck, LockKeySource
 
-VARIABLES issueOrder, chain, checked, rechecked, commitOrder, refused, link, lockKey, drifted
+VARIABLES issueOrder, chain, checked, rechecked, commitOrder, refused, link, lockKey, drifted, authorized
 
-vars == <<issueOrder, chain, checked, rechecked, commitOrder, refused, link, lockKey, drifted>>
+vars == <<issueOrder, chain, checked, rechecked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The set of values a sequence carries. Sequences.tla does not name it, and a sequence is a
 \* function, not a set, so spell it out.
 Elements(s) == { s[i] : i \in 1..Len(s) }
 
-\* The key a publish must be covered by is the one named from the caller's spelling BEFORE
-\* the lock was awaited; NoLock means no acquisition is held.
+\* The key a publish must be covered by is the one named from the input the naming lookup read;
+\* NoLock means no acquisition is held. NoAuth is the value authorized carries before any
+\* authorization has answered for the link.
 NoLock == "none"
+
+NoAuth == NoLock
+
+\* Naming provenance: the key an acquisition holds is the answer the authorization returned.
+\* This is the one property in the module that reads the two naming inputs against each other,
+\* so it is what tells the fixed rule from the probe. The primary config lists it (it holds,
+\* because TakeLock authorizes and names in the same step) and .SpellingKey lists it as the
+\* invariant that config is assigned. It is not one of the five failure classes above: no
+\* guard decision consults it, which is exactly what the probe was for.
+KeyFromAuthorization == lockKey = NoLock \/ lockKey = authorized
 
 \* Issued and neither committed nor refused yet.
 Outstanding(w) == w \in Elements(issueOrder) /\ w \notin Elements(commitOrder) /\ w \notin refused
@@ -186,6 +263,7 @@ TypeOK ==
   /\ refused \subseteq Writers
   /\ link \in Files
   /\ lockKey \in Files \cup {NoLock}
+  /\ authorized \in Files \cup {NoAuth}
   /\ drifted \subseteq Writers
 
 Init ==
@@ -198,6 +276,7 @@ Init ==
   /\ link = "a"
   /\ lockKey = NoLock
   /\ drifted = {}
+  /\ authorized = NoAuth
 
 \* The model calls the tool. In the fixed code the same synchronous call reserves the link,
 \* so issuing and reserving are one step; in the parent they were two, with the asynchronous
@@ -208,7 +287,7 @@ Issue(w) ==
   /\ IF Mode = "ReserveThenVerify"
        THEN chain' = Append(chain, w)
        ELSE UNCHANGED chain
-  /\ UNCHANGED <<checked, rechecked, commitOrder, refused, link, lockKey, drifted>>
+  /\ UNCHANGED <<checked, rechecked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The parent's second half: the slot was taken only once the asynchronous check had been
 \* awaited, so a write that was issued first can still be queued second.
@@ -219,7 +298,7 @@ Reserve(w) ==
   /\ w \in Elements(issueOrder)
   /\ w \notin Elements(chain)
   /\ chain' = Append(chain, w)
-  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, refused, link, lockKey, drifted>>
+  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The asynchronous target check. Reserved first is what the fixed rule means by a
 \* reservation: a write cannot be checked before it holds its place on the chain.
@@ -229,7 +308,7 @@ TargetCheck(w) ==
   /\ w \notin checked
   /\ (Mode = "VerifyThenReserve") \/ w \in Elements(chain)
   /\ checked' = checked \cup {w}
-  /\ UNCHANGED <<issueOrder, chain, rechecked, commitOrder, refused, link, lockKey, drifted>>
+  /\ UNCHANGED <<issueOrder, chain, rechecked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The recheck the primitives run while the file lock is held: modeled as the head of the
 \* chain, because that is the link the lock covers. It is a fresh resolution of the target,
@@ -242,7 +321,7 @@ RecheckUnderLock(w) ==
   /\ w = Head(chain)
   /\ w \notin rechecked
   /\ rechecked' = rechecked \cup {w}
-  /\ UNCHANGED <<issueOrder, chain, checked, commitOrder, refused, link, lockKey, drifted>>
+  /\ UNCHANGED <<issueOrder, chain, checked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The referent of the caller's spelling moves while a write is queued or is waiting for its lock:
 \* file A becomes file B. One move only - a second move returns to the same two states and buys
@@ -250,18 +329,25 @@ RecheckUnderLock(w) ==
 MoveAlias ==
   /\ link = "a"
   /\ link' = "b"
-  /\ UNCHANGED <<issueOrder, chain, checked, rechecked, commitOrder, refused, lockKey, drifted>>
+  /\ UNCHANGED <<issueOrder, chain, checked, rechecked, commitOrder, refused, lockKey, drifted, authorized>>
 
-\* The primitive names the key from the caller's spelling before it awaits the acquisition
-\* (guardedWrite.ts:195 for the create, :280 for the update), so the key is whatever that spelling
-\* resolves to AT THAT MOMENT. The head of the chain is the link that acquires, because the lock is
-\* taken inside the dequeued link.
+\* The primitive names the key before it awaits the acquisition. In the fixed code it first runs
+\* the authorization in that same step and names the key from what the authorization returned
+\* (authorized' = link, then lockKey' = authorized'); in the parent, and under .SpellingKey, it
+\* names the key from the referent the caller's spelling resolves to at that moment and runs no
+\* authorization there, so authorized keeps the value an earlier check left in it. The two
+\* inputs are separate variables so the probe can ask which one the key came from. The head of
+\* the chain is the link that acquires, because the lock is taken inside the dequeued link.
 TakeLock(w) ==
   /\ Outstanding(w)
   /\ Len(chain) > 0
   /\ w = Head(chain)
   /\ lockKey = NoLock
-  /\ lockKey' = link
+  /\ IF LockKeySource = "authorized"
+       THEN /\ authorized' = link
+       /\ lockKey' = authorized'
+       ELSE /\ UNCHANGED authorized
+       /\ lockKey' = link
   /\ UNCHANGED <<issueOrder, chain, checked, rechecked, commitOrder, refused, link, drifted>>
 
 Commit(w) ==
@@ -276,7 +362,7 @@ Commit(w) ==
   /\ chain' = Tail(chain)
   /\ lockKey' = NoLock
   /\ drifted' = drifted \cup IF lockKey # link THEN {w} ELSE {}
-  /\ UNCHANGED <<issueOrder, checked, rechecked, refused, link>>
+  /\ UNCHANGED <<issueOrder, checked, rechecked, refused, link, authorized>>
 
 \* The write's own check refused it: the link leaves the chain. enqueue skips a rejected
 \* predecessor rather than propagating it, so the link behind it still runs.
@@ -293,7 +379,7 @@ Refusal(w) ==
                       THEN <<>>
                       ELSE Tail(Tail(chain))
   /\ lockKey' = NoLock
-  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, link, drifted>>
+  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, link, drifted, authorized>>
 
 Next ==
   \/ \E w \in Writers : Issue(w)
