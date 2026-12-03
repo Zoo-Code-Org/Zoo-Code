@@ -21,6 +21,8 @@ import { clearAllMocks } from "../../../test-utils/reset"
 vitest.mock("openai", () => {
 	const createMock = vitest.fn()
 	return {
+		// Named export consumed by the provider for abort-error normalization
+		APIUserAbortError: class extends Error {},
 		default: vitest.fn(function () {
 			return { chat: { completions: { create: createMock } } }
 		}),
