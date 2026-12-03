@@ -317,21 +317,19 @@ describe("FileChangesPanel", () => {
 				respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content } })
 			if (!pending) reply("stale line\n")
 
-			const update = () =>
-				rerender(
-					<TranslationProvider>
-						<FileChangesPanel clineMessages={[first, next]} taskId="task-1" />
-					</TranslationProvider>,
-				)
-			update()
+			rerender(
+				<TranslationProvider>
+					<FileChangesPanel clineMessages={[first, next]} taskId="task-1" />
+				</TranslationProvider>,
+			)
 			expect(screen.getByTestId("accordian-toggle")).toHaveTextContent("expanded")
 			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("stale line")
 			if (pending) {
 				expect(requestsOfType("readFileContent")).toHaveLength(1)
 				reply("stale line\n")
 			}
-			update()
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("stale line")
 			reply("current line\n")
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+current line")
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
