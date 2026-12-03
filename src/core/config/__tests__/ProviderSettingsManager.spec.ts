@@ -997,6 +997,163 @@ describe("ProviderSettingsManager", () => {
 			expect(storedConfig.apiConfigs.retired.groqApiKey).toBe("legacy-groq-specific-key")
 			expect(storedConfig.apiConfigs.retired.id).toBeTruthy()
 		})
+
+		it("keeps a stored profile secret when a later save never mentions it", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.openrouter,
+							id: "default-id",
+							openRouterApiKey: "stored-key",
+							openRouterModelId: "openai/gpt-4.1",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			await providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterBaseUrl: "https://openrouter.ai/api/v1",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+
+			// Read the store the save actually wrote: the get mock is fixed, so re-seed it with what was
+			// stored before asking the manager for the profile back.
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+
+			// A caller that never names the secret key - a read-modify-write round trip that filters secrets
+			// out of the settings before sending them back - must not delete the credential the record already
+			// holds. Presence, not truthiness, is the test for a mention: the two rows below cover a key that
+			// is present with "" or with undefined, which are explicit clears.
+			const storedProfiles = JSON.parse(serializedProfiles)
+			expect(storedProfiles.apiConfigs.default.openRouterApiKey).toBe("stored-key")
+
+			await expect(providerSettingsManager.getProfile({ name: "default" })).resolves.toMatchObject({
+				openRouterApiKey: "stored-key",
+			})
+		})
+
+		it("keeps an explicitly empty secret as empty so the user can clear it", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.openrouter,
+							id: "default-id",
+							openRouterApiKey: "stored-key",
+							openRouterModelId: "openai/gpt-4.1",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			await providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterBaseUrl: "https://openrouter.ai/api/v1",
+				openRouterModelId: "openai/gpt-4.1",
+				openRouterApiKey: "",
+			})
+
+			// Read the store the save actually wrote: the get mock is fixed, so re-seed it with what was
+			// stored before asking the manager for the profile back.
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+
+			// Clearing the field in SettingsView sends an empty string - inputEventTransform hands the input
+			// value through unchanged - so an empty string must clear rather than be refilled.
+			const storedProfiles = JSON.parse(serializedProfiles)
+			expect(storedProfiles.apiConfigs.default.openRouterApiKey).toBe("")
+
+			await expect(providerSettingsManager.getProfile({ name: "default" })).resolves.toMatchObject({
+				openRouterApiKey: "",
+			})
+		})
+
+		it("treats an explicitly undefined secret as a clear", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.openrouter,
+							id: "default-id",
+							openRouterApiKey: "stored-key",
+							openRouterModelId: "openai/gpt-4.1",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			await providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterBaseUrl: "https://openrouter.ai/api/v1",
+				openRouterModelId: "openai/gpt-4.1",
+				openRouterApiKey: undefined,
+			})
+
+			// Read the store the save actually wrote: the get mock is fixed, so re-seed it with what was
+			// stored before asking the manager for the profile back.
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+
+			// A key present with an explicit undefined is a mention too, so it clears; only a key the caller
+			// never named is left as stored.
+			const storedProfiles = JSON.parse(serializedProfiles)
+			expect(storedProfiles.apiConfigs.default.openRouterApiKey).toBeUndefined()
+
+			const profile = await providerSettingsManager.getProfile({ name: "default" })
+			expect(profile.openRouterApiKey).toBeUndefined()
+		})
+
+		it("re-attaches only the secrets a save never named, not other stored fields", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.openrouter,
+							id: "default-id",
+							openRouterApiKey: "stored-key",
+							openRouterBaseUrl: "https://stored.example/v1",
+							openRouterModelId: "openai/gpt-4.1",
+							openRouterSpecificProvider: providerIdentifiers.anthropic,
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			await providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterBaseUrl: "https://openrouter.ai/api/v1",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+
+			// Read the store the save actually wrote: the get mock is fixed, so re-seed it with what was
+			// stored before asking the manager for the profile back.
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+
+			// The rescue is scoped twice: only secret keys, and only ones the incoming record does not name.
+			// A stored non-secret field that the save never mentions is still dropped, and a field the save
+			// does mention keeps the incoming value instead of the stored one.
+			const storedProfiles = JSON.parse(serializedProfiles)
+			expect(storedProfiles.apiConfigs.default.openRouterApiKey).toBe("stored-key")
+			expect(storedProfiles.apiConfigs.default.openRouterBaseUrl).toBe("https://openrouter.ai/api/v1")
+			expect(storedProfiles.apiConfigs.default.openRouterSpecificProvider).toBeUndefined()
+
+			await expect(providerSettingsManager.getProfile({ name: "default" })).resolves.toMatchObject({
+				openRouterApiKey: "stored-key",
+				openRouterBaseUrl: "https://openrouter.ai/api/v1",
+			})
+		})
 	})
 
 	describe("DeleteConfig", () => {

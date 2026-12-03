@@ -480,7 +480,18 @@ export class ProviderSettingsManager {
 					typeof normalizedConfig.apiProvider === "string" && isRetiredProvider(normalizedConfig.apiProvider)
 						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
 						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
-				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
+				// A secret key the incoming record never names must not delete the credential the record already
+				// holds: getConfiguration() filters every secret out of the settings it returns, so a
+				// read-modify-write round trip that sends that result straight back through setConfiguration
+				// rewrites the profile without its key. Presence is the test, not truthiness - a key that is
+				// present with "" or with undefined is the user clearing the field, because SettingsView hands
+				// the input value through unchanged, and that path must keep clearing.
+				const storedConfig = {
+					...filteredConfig,
+					...this.unmentionedSecretFields(providerProfiles.apiConfigs[name], normalizedConfig),
+					id,
+				}
+				providerProfiles.apiConfigs[name] = storedConfig
 				await this.store(providerProfiles)
 				return id
 			})
@@ -805,6 +816,30 @@ export class ProviderSettingsManager {
 	 * This handles cases where a user had a provider selected that was later removed
 	 * from the extension (e.g., "glama").
 	 */
+	/**
+	 * The profile fields a save never mentioned, restricted to secrets that are already stored.
+	 *
+	 * Only a key the incoming record does not name counts as unmentioned: a key that arrives with an empty
+	 * string or with undefined is an explicit clear and is left to the incoming value, so clearing a key in
+	 * SettingsView keeps working. Keys the caller named but the schema filtered away are left filtered too,
+	 * so the parse above stays the authority over everything the caller mentioned.
+	 */
+	private unmentionedSecretFields(
+		stored: ProviderSettingsWithId | undefined,
+		incoming: Record<string, unknown>,
+	): Record<string, string> {
+		if (!stored) {
+			return {}
+		}
+		const preserved: Record<string, string> = {}
+		for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
+			if (typeof value === "string" && isSecretStateKey(key) && !(key in incoming)) {
+				preserved[key] = value
+			}
+		}
+		return preserved
+	}
+
 	private sanitizeProviderConfig(apiConfig: unknown): unknown {
 		if (typeof apiConfig !== "object" || apiConfig === null) {
 			return apiConfig
