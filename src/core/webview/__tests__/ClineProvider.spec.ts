@@ -460,17 +460,20 @@ type StalledProfile = {
 function stallProviderSettingsProfile(provider: ClineProvider, options?: { lookups?: number }) {
 	const capacity = options?.lookups ?? 1
 	const pending: Array<(value: StalledProfile) => void> = []
+	let lookups = 0
 	const getProfileSpy = vi.fn((_params: { name: string }) => {
-		// A lookup beyond the declared capacity would strand its promise. The default
-		// capacity of one keeps the original single-lookup failure wording untouched.
-		if (capacity === 1 && getProfileSpy.mock.calls.length > 1) {
+		// A lookup beyond the declared capacity would strand its promise. Settled lookups
+		// count toward capacity as well: a flow that already resolved one lookup cannot get
+		// a second past a capacity of one just because the pending queue drained first. The
+		// default capacity of one keeps the original single-lookup failure wording untouched.
+		if (++lookups > capacity) {
+			if (capacity === 1) {
+				throw new Error(
+					"stallProviderSettingsProfile: getProfile called more than once; only one lookup is resolvable",
+				)
+			}
 			throw new Error(
-				"stallProviderSettingsProfile: getProfile called more than once; only one lookup is resolvable",
-			)
-		}
-		if (pending.length >= capacity) {
-			throw new Error(
-				"stallProviderSettingsProfile: ${capacity} lookup(s) already pending; only ${capacity} can be resolved",
+				`stallProviderSettingsProfile: ${capacity} lookup(s) already pending; only ${capacity} can be resolved`,
 			)
 		}
 		return new Promise<StalledProfile>((resolve) => pending.push(resolve))
@@ -4300,6 +4303,25 @@ describe("ClineProvider", () => {
 				new WebviewFocusTracker(),
 			)
 
+			// Both durable seams are wrapped so every write this flow makes is recorded
+			// before it is stored: the assertions below check that the settings secret never
+			// reaches either store, and an assertion on the current value alone cannot show
+			// that nothing was written.
+			const durableWrites: Array<{ key: string; value: unknown }> = []
+			const secretWrites: Array<{ key: string; value: string | undefined }> = []
+			const durableUpdateBefore = mockContext.globalState.update
+			const secretsStoreBefore = mockContext.secrets.store
+			mockContext.globalState.update = vi.fn().mockImplementation((key: string, value: unknown) => {
+				durableWrites.push({ key, value })
+				return durableUpdateBefore(key, value)
+			})
+			// Secrets.store is typed with a required string value, so the witness records
+			// exactly what the seam is handed without widening the parameter type.
+			mockContext.secrets.store = vi.fn().mockImplementation((key: string, value: string) => {
+				secretWrites.push({ key, value })
+				return secretsStoreBefore(key, value)
+			})
+
 			const testApiConfig = {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterModelId: "claude-3.5-sonnet",
@@ -4309,8 +4331,16 @@ describe("ClineProvider", () => {
 			await provider["setViewStateId"]("stable-sidebar-view")
 			await provider.saveViewState("apiConfiguration", testApiConfig)
 
-			expect(provider["viewLocalState"].apiConfiguration).toEqual(testApiConfig)
+			expect(provider["viewLocalState"]).toEqual({ apiConfiguration: testApiConfig })
 			expect(provider.contextProxy.getValue("viewStates")).toBeUndefined()
+			// Exact overlay: nothing else lives in the per-view buffer, and the durable
+			// record never saw this write. The payload secret must stay out of both durable
+			// stores - a per-view settings write may not smuggle provider credentials into
+			// globalState or secrets.store.
+			expect(mockContext.globalState.get("viewStates")).toBeUndefined()
+			const leakedSecret = String(testApiConfig.openRouterApiKey)
+			expect(durableWrites.some((write) => JSON.stringify(write.value)?.includes(leakedSecret))).toBe(false)
+			expect(secretWrites.some((write) => String(write.value ?? "").includes(leakedSecret))).toBe(false)
 
 			await provider.dispose()
 		})
@@ -4781,6 +4811,9 @@ describe("ClineProvider", () => {
 
 			const loading = provider["loadViewState"]()
 			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+			// The first lookup is for the name the persisted record pins: the argument, not just
+			// the call count, is what shows which profile this load read.
+			expect(getProfileSpy).toHaveBeenNthCalledWith(1, { name: "persisted-profile" })
 
 			// The view switches its pin while the first lookup is stalled: a switch is a field
 			// mutation, so the re-resolve path must re-resolve settings for the new name.
@@ -4792,6 +4825,10 @@ describe("ClineProvider", () => {
 				openRouterModelId: "model-x",
 			})
 			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(2))
+			// Asserted before the second response is released: the pin moved while the first
+			// lookup was stalled, so the re-resolve must ask for the new name - counting
+			// calls alone would pass a lookup that re-read the old one.
+			expect(getProfileSpy).toHaveBeenNthCalledWith(2, { name: "switched-profile" })
 
 			// The clear lands while the second lookup is pending: generation moves, id does not.
 			provider["_clearViewLocalState"]()
@@ -5159,12 +5196,33 @@ describe("ClineProvider", () => {
 			// early return must still settle readiness so API-driven task creation does
 			// not fall through to its timeout waiting for a state that never registers.
 			await provider["setViewStateId"](undefined)
-			await provider["setViewStateId"]("   ")
 
 			expect(await settled).toBe(true)
 			expect(provider["viewStateId"]).toBe(provider.viewId)
 
 			await provider.dispose()
+
+			// The blank id gets its own provider. On this instance readiness has already
+			// settled, so reusing it would let a guard that only rejects undefined pass:
+			// the second case could never be told apart from the first.
+			const blankLaunch = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const blankSettled = blankLaunch.viewStateReadiness.then(
+				() => true,
+				() => false,
+			)
+
+			await blankLaunch["setViewStateId"]("   ")
+
+			expect(await blankSettled).toBe(true)
+			expect(blankLaunch["viewStateId"]).toBe(blankLaunch.viewId)
+
+			await blankLaunch.dispose()
 		})
 
 		it("resolves viewStateReadiness when the provider disposes before the id is registered", async () => {
@@ -6167,16 +6225,25 @@ describe("ClineProvider", () => {
 			)
 			await provider.contextProxy.setValue("mode", "architect")
 			const originalUpdate = mockContext.globalState.update
-			mockContext.globalState.update = vi.fn().mockImplementation((key: string) => {
+			let durableModeAtFailure: unknown
+			mockContext.globalState.update = vi.fn().mockImplementation((key: string, value: unknown) => {
 				if (key === "viewStates") {
+					// Witness while the failing write is in flight: what the durable shared
+					// store held at the moment the per-view write rejected.
+					durableModeAtFailure = mockContext.globalState.get("mode")
 					return Promise.reject(new Error("storage unavailable"))
 				}
-				return Promise.resolve()
+				// Forward the shared write instead of reporting success without storing it:
+				// the assertions below read the durable store, and a double that swallows
+				// the value would prove nothing about what the rollback restored there.
+				return originalUpdate(key, value)
 			})
 
 			await expect(provider.setValue("mode", "code")).rejects.toThrow("storage unavailable")
 			// The shared store must not move ahead of the per-view record that failed.
 			expect(provider.getValue("mode")).toBe("architect")
+			expect(durableModeAtFailure).toBe("code")
+			expect(mockContext.globalState.get("mode")).toBe("architect")
 
 			mockContext.globalState.update = originalUpdate
 			await provider.dispose()
@@ -6192,11 +6259,18 @@ describe("ClineProvider", () => {
 			await provider.contextProxy.setValue("mode", "architect")
 			await provider.contextProxy.setValue("currentApiConfigName", "current-config")
 			const originalUpdate = mockContext.globalState.update
-			mockContext.globalState.update = vi.fn().mockImplementation((key: string) => {
+			let durableAtFailure: Record<string, unknown> = {}
+			mockContext.globalState.update = vi.fn().mockImplementation((key: string, value: unknown) => {
 				if (key === "viewStates") {
+					// Same witness as the single-key test: both shared keys are already stored
+					// by the time the per-view write fails.
+					durableAtFailure = {
+						mode: mockContext.globalState.get("mode"),
+						currentApiConfigName: mockContext.globalState.get("currentApiConfigName"),
+					}
 					return Promise.reject(new Error("storage unavailable"))
 				}
-				return Promise.resolve()
+				return originalUpdate(key, value)
 			})
 
 			await expect(provider.setValues({ mode: "code", currentApiConfigName: "other-config" })).rejects.toThrow(
@@ -6205,6 +6279,11 @@ describe("ClineProvider", () => {
 			expect(provider.getValue("mode")).toBe("architect")
 			expect(provider.getValue("currentApiConfigName")).toBe("current-config")
 			expect(provider["viewLocalState"].mode).toBeUndefined()
+			// Durable side of the same rollback: the failed write group left both shared keys
+			// on the values this test seeded, in storage as well as in the cache.
+			expect(durableAtFailure).toEqual({ mode: "code", currentApiConfigName: "other-config" })
+			expect(mockContext.globalState.get("mode")).toBe("architect")
+			expect(mockContext.globalState.get("currentApiConfigName")).toBe("current-config")
 
 			mockContext.globalState.update = originalUpdate
 			await provider.dispose()
@@ -13562,6 +13641,7 @@ describe("ClineProvider", () => {
 			// restore that dropped the whole entry would pass a name-only assertion.
 			expect(durableEntry("stable-sidebar-view")?.currentApiConfigName).toBeUndefined()
 			expect(durableEntry("stable-sidebar-view")?.mode).toBe("architect")
+			let sidebarAtSiblingFailure: { live: string | undefined; durable: string | undefined } | undefined
 			const storageSeam = mockContext.globalState as unknown as {
 				update: (key: string, value: unknown) => unknown
 			}
@@ -13577,6 +13657,16 @@ describe("ClineProvider", () => {
 				}
 				if (sibling.contextProxy.getValue("viewStates") === value && siblingWriteFailed === 0) {
 					siblingWriteFailed++
+					// Witness before the rejection is handed back: the deletion had already given
+					// this view its own pin in both layers, and the rollback is what removes it again.
+					const liveStates = provider.contextProxy.getValue("viewStates") as Record<
+						string,
+						{ currentApiConfigName?: string } | undefined
+					>
+					sidebarAtSiblingFailure = {
+						live: liveStates?.["stable-sidebar-view"]?.currentApiConfigName,
+						durable: durableEntry("stable-sidebar-view")?.currentApiConfigName,
+					}
 					return Promise.reject(new Error("sibling re-pin write down"))
 				}
 				return durableUpdate(key, value)
@@ -13619,6 +13709,9 @@ describe("ClineProvider", () => {
 				saveRecordSpy.mockResolvedValue("restored")
 				deletion = provider.deleteProviderProfile(oldProfile)
 				await expect(deletion).rejects.toThrow("sibling re-pin write down")
+				// What the rollback had to undo: the replacement pin was visible to this view in
+				// its own cache and in the durable record when its sibling write failed.
+				expect(sidebarAtSiblingFailure).toEqual({ live: "keeper-profile", durable: "keeper-profile" })
 				await ClineProvider["persistedViewStateWriteQueue"]
 				// The pin this deletion wrote into a view that had none is gone, and the mode that view
 				// really stored stays in the same entry: the rollback restores the absence, not the entry.
@@ -15318,7 +15411,11 @@ describe("ClineProvider", () => {
 			provider["viewLocalState"] = {}
 			provider["unresolvedPinnedProfileRead"] = undefined
 
-			await expect(provider.createTask(undefined, undefined, undefined, {})).resolves.toBeDefined()
+			// startTask:false keeps the task under this test's control, and the identity check is
+			// what shows the task that started is the one this view reports as current:
+			// resolves.toBeDefined() passes any task, including one that never became current.
+			const task = await provider.createTask(undefined, undefined, undefined, { startTask: false })
+			expect(provider.getCurrentTask()).toBe(task)
 		})
 
 		it("keeps the prior read the save and the read-back inside one cross-instance section", async () => {
@@ -15871,8 +15968,10 @@ describe("ClineProvider", () => {
 				throw new Error("registration down")
 			})
 			provider["customModesManager"].updateCustomMode = updateCustomModeStub
+			// Durable bytes, not the cache: a per-view record that only lives in the ContextProxy
+			// cache is invisible to a reload, so it is the stored entry the assertions below name.
 			const persistedMode = (viewStateId: string): string | undefined =>
-				(provider.contextProxy.getValue("viewStates") as Record<string, { mode?: string } | undefined>)[
+				(mockContext.globalState.get("viewStates") as Record<string, { mode?: string } | undefined>)[
 					viewStateId
 				]?.mode
 			// Declared before the try so the finally can name and settle this creation, the
@@ -15920,6 +16019,7 @@ describe("ClineProvider", () => {
 				expect(updateCustomModeStub.mock.calls.length).toBeGreaterThan(0)
 				expect(provider.contextProxy.getValue("mode")).toBe("reviewer")
 				expect(persistedMode("stable-write-time-view")).toBe("reviewer")
+				expect(mockContext.globalState.get("mode")).toBe("reviewer")
 				releaseRegistration()
 				await creationResult
 
@@ -15930,6 +16030,7 @@ describe("ClineProvider", () => {
 				expect(provider.contextProxy.getValue("mode")).toBe("debug")
 				expect(provider.getValues().mode).toBe("debug")
 				expect(persistedMode("stable-write-time-view")).toBe("debug")
+				expect(mockContext.globalState.get("mode")).toBe("debug")
 			} finally {
 				// The finally releases both gates and settles the creation before restoring the
 				// stubs: with only the restores below, a failed check leaves the stub chain
