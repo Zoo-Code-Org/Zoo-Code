@@ -3553,6 +3553,51 @@ describe("Cline", () => {
 		const warningCalls = (saySpy: { mock: { calls: unknown[][] } }) =>
 			saySpy.mock.calls.filter(([type]) => type === "instruction_refresh_warning")
 
+		it("settles an aborted first read even while the provider is still pending", async () => {
+			const { task, createSpy } = await armRefreshRequest([])
+			const { default: realWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
+			const state = await mockProvider.getState()
+			vi.spyOn(mockProvider, "getState").mockResolvedValue({ ...state, autoApprovalEnabled: false })
+			const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+			let release!: () => void
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			let notifyPending!: () => void
+			const pending = new Promise<void>((resolve) => {
+				notifyPending = resolve
+			})
+			createSpy.mockImplementationOnce(async function* () {
+				notifyPending()
+				await gate
+				yield { type: "text", text: "late first chunk" }
+			})
+
+			const request = task.attemptApiRequest(0)
+			const outcome = vi.fn()
+			const firstRead = request.next().then(
+				(result) => outcome(result),
+				(error: unknown) => outcome(error),
+			)
+			try {
+				await pending
+				const controller = requireDefined(task.currentRequestAbortController)
+				expect(getEventListeners(controller.signal, "abort")).toHaveLength(2)
+				expect(outcome).not.toHaveBeenCalled()
+				const reason = new Error("cancelled while waiting for the first chunk")
+				controller.abort(reason)
+
+				await realWaitFor(() => outcome.mock.calls.length > 0, { timeout: 1_000 })
+				expect(outcome).toHaveBeenCalledExactlyOnceWith(new Error("API request failed"))
+				expect(ask).toHaveBeenCalledExactlyOnceWith("api_req_failed", reason.message)
+				expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+			} finally {
+				release()
+				await firstRead
+				await request.return(undefined)
+			}
+		})
+
 		it("releases the first-chunk abort listener once the provider returns text", async () => {
 			const { task, createSpy } = await armRefreshRequest([])
 			let signal: AbortSignal | undefined
