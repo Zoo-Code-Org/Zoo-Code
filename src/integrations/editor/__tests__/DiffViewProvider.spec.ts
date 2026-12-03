@@ -2133,6 +2133,71 @@ describe("DiffViewProvider", () => {
 			})
 		})
 
+		it("keeps the observation at the version the durability error carries", async () => {
+			// Thread 4507764645: a rename that committed with a parent-directory fsync that
+			// failed leaves this write's bytes on disk, so the guard's refresh at the token
+			// the error carries has to survive saveChanges' discard cleanup, and the
+			// durability failure still has to reach the caller.
+			const cleanEditor = {
+				document: {
+					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+					getText: vi.fn().mockReturnValue("new content"),
+					lineCount: 0,
+					encoding: "utf8",
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				},
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			diffViewProvider["activeDiffEditor"] = cleanEditor
+			diffViewProvider.editType = "modify"
+			const { PostCommitDurabilityError, safeWriteText } =
+				await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(
+				new PostCommitDurabilityError(`${mockCwd}/test.ts`, new Error("directory fsync failed"), null, "v2"),
+			)
+			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow(PostCommitDurabilityError)
+
+			const entry = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
+			expect(entry?.version, "the version this write committed, not the read's v1").toBe("v2")
+			expect(entry?.complete).toBe(true)
+			expect(diffViewProvider["closeOwnDiffView"]).toHaveBeenCalled()
+		})
+
+		it("keeps a targeted edit partial when it commits without durability", async () => {
+			// The same committed-but-not-durable outcome reached through the targeted-edit
+			// kind: the refresh moves the entry to the committed token but must not upgrade
+			// a partial read into authority for a full-file replacement.
+			const cleanEditor = {
+				document: {
+					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+					getText: vi.fn().mockReturnValue("new content"),
+					lineCount: 0,
+					encoding: "utf8",
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				},
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			diffViewProvider["activeDiffEditor"] = cleanEditor
+			diffViewProvider.editType = "modify"
+			mockTask.observationRegistry.observe(`${mockCwd}/test.ts`, "v1", false)
+			const { PostCommitDurabilityError, safeWriteText } =
+				await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(
+				new PostCommitDurabilityError(`${mockCwd}/test.ts`, new Error("directory fsync failed"), null, "v2"),
+			)
+			await expect(diffViewProvider.saveChanges(false, 0, "edit")).rejects.toThrow(PostCommitDurabilityError)
+
+			const entry = mockTask.observationRegistry.get(`${mockCwd}/test.ts`)
+			expect(entry?.version).toBe("v2")
+			expect(entry?.complete, "a slice read must not become full-file authority").toBe(false)
+		})
+
 		it("fails closed when the owning task has been collected", async () => {
 			// A real WeakRef cannot be forced to deref to undefined deterministically
 			// (GC timing), so a structural stub stands in for the collected reference.
