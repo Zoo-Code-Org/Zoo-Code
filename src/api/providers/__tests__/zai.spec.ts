@@ -1,5 +1,7 @@
 // npx vitest run src/api/providers/__tests__/zai.spec.ts
 
+import { getEventListeners } from "node:events"
+
 import OpenAI, { APIUserAbortError } from "openai"
 import { Anthropic } from "@anthropic-ai/sdk"
 
@@ -602,59 +604,73 @@ describe("ZAiHandler", () => {
 			handler = new ZAiHandler({ zaiApiKey: "test-zai-api-key", zaiApiLine: "international_coding" })
 		})
 
-		it("createMessage should pass the abort signal on the GLM thinking path", async () => {
+		it("createMessage should pass a per-request abort signal on the GLM thinking path", async () => {
 			const thinkingHandler = new ZAiHandler({
 				apiModelId: "glm-4.7",
 				zaiApiKey: "test-zai-api-key",
 				zaiApiLine: "international_coding",
 			})
 			const controller = new AbortController()
-			// The double records the request options it received, so the signal can be compared by
-			// identity below: a live signal has no own properties, so a structural match would accept a
-			// replacement signal that is not the caller's cancellation.
+			// The double records the request options it received. The provider hands the SDK a
+			// disposable bridge signal rather than the caller's own, so the assertions below go by
+			// non-identity plus forwarding while the request is live: comparing a live signal by
+			// identity would pin the leak the bridge exists to remove, and a structural match alone
+			// would accept a signal that ignores the caller. A chunk is yielded so the generator is
+			// still suspended - the request still live - when the caller aborts.
 			let sentOptions: { signal?: AbortSignal } | undefined
 			mockCreate.mockImplementationOnce((_params: unknown, options: { signal?: AbortSignal }) => {
 				sentOptions = options
-				return asyncStreamFrom([])
+				return asyncStreamFrom([{ choices: [{ delta: { content: "a" } }] }])
 			})
 
 			const gen = thinkingHandler.createMessage("system prompt", [], {
 				taskId: "test-task",
 				abortSignal: controller.signal,
 			})
-			await gen.next()
+			const first = await gen.next()
+			controller.abort()
 
 			expect(mockCreate).toHaveBeenCalledWith(
 				expect.objectContaining({ model: "glm-4.7", thinking: { type: "enabled" } }),
 				expect.anything(),
 			)
-			expect(sentOptions?.signal).toBe(controller.signal)
+			expect(first.value).toMatchObject({ type: "text", text: "a" })
+			expect(sentOptions?.signal).toBeDefined()
+			expect(sentOptions?.signal).not.toBe(controller.signal)
+			expect(sentOptions?.signal?.aborted).toBe(true)
 		})
 
-		it("createMessage should pass the abort signal for non-thinking models via the base path", async () => {
+		it("createMessage should pass a per-request abort signal for non-thinking models via the base path", async () => {
 			const plainHandler = new ZAiHandler({
 				apiModelId: "glm-4.6",
 				zaiApiKey: "test-zai-api-key",
 				zaiApiLine: "international_coding",
 			})
 			const controller = new AbortController()
-			// The double records the request options it received, so the signal can be compared by
-			// identity below: a live signal has no own properties, so a structural match would accept a
-			// replacement signal that is not the caller's cancellation.
+			// The double records the request options it received. The provider hands the SDK a
+			// disposable bridge signal rather than the caller's own, so the assertions below go by
+			// non-identity plus forwarding while the request is live: comparing a live signal by
+			// identity would pin the leak the bridge exists to remove, and a structural match alone
+			// would accept a signal that ignores the caller. A chunk is yielded so the generator is
+			// still suspended - the request still live - when the caller aborts.
 			let sentOptions: { signal?: AbortSignal } | undefined
 			mockCreate.mockImplementationOnce((_params: unknown, options: { signal?: AbortSignal }) => {
 				sentOptions = options
-				return asyncStreamFrom([])
+				return asyncStreamFrom([{ choices: [{ delta: { content: "a" } }] }])
 			})
 
 			const gen = plainHandler.createMessage("system prompt", [], {
 				taskId: "test-task",
 				abortSignal: controller.signal,
 			})
-			await gen.next()
+			const first = await gen.next()
+			controller.abort()
 
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "glm-4.6" }), expect.anything())
-			expect(sentOptions?.signal).toBe(controller.signal)
+			expect(first.value).toMatchObject({ type: "text", text: "a" })
+			expect(sentOptions?.signal).toBeDefined()
+			expect(sentOptions?.signal).not.toBe(controller.signal)
+			expect(sentOptions?.signal?.aborted).toBe(true)
 		})
 
 		it("createMessage should reject before any request when the abort signal is already aborted", async () => {
@@ -803,11 +819,14 @@ describe("ZAiHandler", () => {
 			expect(result.message.endsWith("aborted")).toBe(true)
 		})
 
-		it("completePrompt should pass the abort signal through to the client", async () => {
+		it("completePrompt should pass a per-request abort signal and release it on completion", async () => {
 			const controller = new AbortController()
-			// The double records the request options it received, so the signal can be compared by
-			// identity below: a live signal has no own properties, so a structural match would accept a
-			// replacement signal that is not the caller's cancellation.
+			// The double records the request options it received. The provider hands the SDK a
+			// disposable bridge signal rather than the caller's own, and the assertions below go by
+			// non-identity plus release: comparing a live signal by identity would pin the leak the
+			// bridge exists to remove, and by the time completePrompt returns the request is over, so
+			// the caller's signal must already carry no listener - that count is what a long task
+			// pays for on every completed request.
 			let sentOptions: { signal?: AbortSignal } | undefined
 			mockCreate.mockImplementationOnce((_params: unknown, options: { signal?: AbortSignal }) => {
 				sentOptions = options
@@ -817,7 +836,9 @@ describe("ZAiHandler", () => {
 			const result = await handler.completePrompt("test prompt", { abortSignal: controller.signal })
 
 			expect(result).toBe("response")
-			expect(sentOptions?.signal).toBe(controller.signal)
+			expect(sentOptions?.signal).toBeDefined()
+			expect(sentOptions?.signal).not.toBe(controller.signal)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 		})
 
 		it("completePrompt should reject before any request when the signal is already aborted", async () => {
