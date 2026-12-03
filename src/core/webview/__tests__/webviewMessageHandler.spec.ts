@@ -1386,6 +1386,167 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 			currentApiConfigName: "shared-profile",
 		})
 	})
+	it("lands the re-pin when the seed re-check itself cannot answer", async () => {
+		// Review cid 4774698276: the re-check sits inside the attempt, and its rejection used to leave
+		// the loop and reach the list catch, which skipped the re-pin, this view's state post and
+		// the profile-list refresh. A check that cannot answer is not a confirmed absence, so it
+		// must not cost the view the repair that the empty overlay was always the fallback for.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			if (sharedLookups === 3) {
+				throw new Error("provider profiles store could not be read")
+			}
+			return true
+		})
+		vi.mocked(double.providerSettingsManager.getProfile)
+			.mockRejectedValueOnce(new Error("profile not readable yet"))
+			.mockResolvedValue({
+				id: "shared-profile-id",
+				name: "shared-profile",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			})
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The repair lands with the empty overlay, the same fallback a vanished record gets.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		// The rejection never becomes the list failure that would have swallowed the rest of launch.
+		const listCatchLogs = vi
+			.mocked(mockClineProvider.log)
+			.mock.calls.filter((call) => String(call[0]).includes("Error list api configuration"))
+		expect(listCatchLogs).toHaveLength(0)
+	})
+	it("refreshes the profile list when the seed re-check cannot answer", async () => {
+		// Review cid 4774698276: the other half of the same escape. The profile-list publish sits
+		// below the repair, so a rejection on the way to it used to skip the fresh read, the durable
+		// list write and the posted list, leaving this webview on the list it launched with.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			if (sharedLookups === 3) {
+				throw new Error("provider profiles store could not be read")
+			}
+			return true
+		})
+		vi.mocked(double.providerSettingsManager.getProfile)
+			.mockRejectedValueOnce(new Error("profile not readable yet"))
+			.mockResolvedValue({
+				id: "shared-profile-id",
+				name: "shared-profile",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			})
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		expect(double.providerSettingsManager.runExclusiveAcrossInstances).toHaveBeenCalledTimes(1)
+		const metaWrites = vi
+			.mocked(mockClineProvider.contextProxy.setValue)
+			.mock.calls.filter((call: unknown[]) => (call as unknown[])[0] === "listApiConfigMeta")
+		expect(metaWrites).toHaveLength(1)
+		const postedLists = vi
+			.mocked(mockClineProvider.postMessageToWebview)
+			.mock.calls.filter((call) => (call[0] as { type?: string }).type === "listApiConfig")
+			.map((call) =>
+				((call[0] as { listApiConfig?: { name: string }[] }).listApiConfig ?? []).map((entry) => entry.name),
+			)
+		expect(postedLists).toEqual([["shared-profile"]])
+	})
+	it("reports an unreadable re-check once and keeps a confirmed absence unreported", async () => {
+		// Review cid 4774698276: "keep confirmed absence separate from a read error". The re-check
+		// has three possible answers - there, not there, cannot tell - and only two of them belong
+		// in the log: an unreadable check is a seed read that failed, a confirmed absence is not a
+		// read that failed at all.
+		const seedReadFailureLogs = async (mode: "unreadable" | "gone") => {
+			vi.clearAllMocks()
+			let sharedLookups = 0
+			vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+				if (name !== "shared-profile") {
+					return false
+				}
+				sharedLookups += 1
+				if (mode === "gone" && sharedLookups >= 2) {
+					return false
+				}
+				// The rejection lands on the first re-check, before any read is attempted, so a logged
+				// failure can only come from the check itself.
+				if (mode === "unreadable" && sharedLookups === 2) {
+					throw new Error("provider profiles store could not be read")
+				}
+				return true
+			})
+			vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(
+				new Error("profile not readable yet"),
+			)
+			vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+			const logs = vi
+				.mocked(mockClineProvider.log)
+				.mock.calls.filter((call) => String(call[0]).includes('Seed read failed for "shared-profile"')).length
+			return { logs, reads: vi.mocked(double.providerSettingsManager.getProfile).mock.calls.length }
+		}
+		expect(await seedReadFailureLogs("unreadable")).toEqual({ logs: 1, reads: 0 })
+		expect(await seedReadFailureLogs("gone")).toEqual({ logs: 0, reads: 0 })
+	})
+	it("reads once, seeds the re-pin from the record, and refreshes the list when nothing rejects", async () => {
+		// Control for the two rows above: the shape they demand is the shape a working launch already
+		// had, so one read, a snapshot taken from that record, and one list publish must survive the
+		// guarded re-check unchanged.
+		const observations = armRepairFlow(false)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		expect(observations.durableNames()).toEqual(["shared-profile", "sibling-profile"])
+		expect(observations.postedNames()).toEqual([["shared-profile", "sibling-profile"]])
+		const logLines = vi
+			.mocked(mockClineProvider.log)
+			.mock.calls.map((call: unknown[]) => String((call as unknown[])[0]))
+		expect(logLines.some((line: string) => line.includes("failed"))).toBe(false)
+	})
+	it("stops at the second attempt when a re-check cannot answer", async () => {
+		// Review cid 4774698276 alongside cid 4506513995: the bound is the design, and a check that
+		// cannot answer must not become a third attempt or a second read. It rejects after one failed
+		// read, so the record is read once and no third lookup happens.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			if (sharedLookups === 3) {
+				throw new Error("provider profiles store could not be read")
+			}
+			return true
+		})
+		vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(new Error("profile not readable yet"))
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// One lookup before the repair, one re-check per attempt, and no third lookup after it.
+		expect(sharedLookups).toBe(3)
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(1)
+	})
 	it("logs the task that could not follow the profile, rolls the re-pin back, and still finishes launch", async () => {
 		// Review cid 4774698290: the re-pin is written before the conversation is re-pointed, so a rebuild
 		// that threw used to abort the rest of this handler: no repaired state posted, no profile list

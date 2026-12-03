@@ -703,7 +703,18 @@ export const webviewMessageHandler = async (
 								// stays the fallback for every path that ends without a record.
 								let seedReadFailure: string | undefined
 								for (let seedAttempt = 1; seedAttempt <= 2; seedAttempt++) {
-									if (!(await provider.providerSettingsManager.hasConfig(globalConfigName))) {
+									let stillListed = false
+									try {
+										stillListed = await provider.providerSettingsManager.hasConfig(globalConfigName)
+									} catch (checkError) {
+										// A re-check that cannot answer is not a confirmed absence. Record it as a failed
+										// seed read and land the fallback repair below: letting the rejection escape the
+										// two-attempt loop reaches the list catch, which skips the re-pin, this view's
+										// state post, and the profile-list refresh.
+										seedReadFailure = String(checkError)
+										break
+									}
+									if (!stillListed) {
 										break
 									}
 									try {
