@@ -287,10 +287,12 @@ describe("extension.ts", () => {
 	let rejectingCommandListKeys: Set<string>
 	let settingsUpdatedHandler: ((data: Record<string, never>) => void | Promise<void>) | undefined
 
-	// Partial double: activate() reads only extensionPath, globalState and subscriptions.
-	const createMockContext = () =>
+	// Partial double: activate() reads only extensionPath, globalState, subscriptions and
+	// extensionMode. The mode defaults to Production, where the proxy registers nothing.
+	const createMockContext = (extensionMode: number = 1) =>
 		({
 			extensionPath: "/test/path",
+			extensionMode,
 			globalState: {
 				get: vi.fn((key: string) => globalStateValues.get(key)),
 				// Stateful, so a later read sees what an earlier write stored, and
@@ -808,6 +810,34 @@ describe("extension.ts", () => {
 				expect(channel.dispose).toHaveBeenCalledExactlyOnceWith()
 				// The failure-path dispose must not drop the subscriptions entry.
 				expect(mockContext.subscriptions).toContain(channel)
+			} finally {
+				shutdown.mockReset()
+			}
+		})
+
+		test("releases the subscriptions registered before the seed when seeding rejects activation", async () => {
+			// `deactivate()` is the only other disposer, and the host may skip it after a
+			// failed activation. Development mode makes the proxy register its
+			// configuration listener and its TLS/fetch restore disposable before the
+			// seed runs, so both are dangling unless this path releases them.
+			const vscode = await import("vscode")
+			setConfigScope(vscode, { globalValue: ["git"], deniedGlobalValue: ["docker"] })
+			rejectingCommandListKeys.add("deniedCommands")
+			const { TelemetryService } = await import("@roo-code/telemetry")
+			const shutdown = vi.mocked(TelemetryService.instance.shutdown)
+			shutdown.mockImplementation(() => Promise.resolve())
+			// Local context, so the list holds only this activation's registrations and
+			// the assertion below cannot pass on an entry an earlier test pushed.
+			// ExtensionMode.Development is 2 in the module double above.
+			const context = createMockContext(2)
+			try {
+				const { activate } = await import("../extension")
+				await expect(activate(context)).rejects.toThrow("seed state write failed")
+
+				// Both proxy entries were registered and then released, and the channel's
+				// own entry stays for the host, which is what `deactivate()` disposes.
+				const channel = vi.mocked(vscode.window.createOutputChannel)("Test Output")
+				expect(context.subscriptions).toEqual([channel])
 			} finally {
 				shutdown.mockReset()
 			}

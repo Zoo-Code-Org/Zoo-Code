@@ -2493,6 +2493,10 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 
 		let failedAssertion: Error | undefined
 		try {
+			// A queued import does not reach its first await while the lock is held, so
+			// `export` cannot have run yet. A bypassed lock calls it immediately, which
+			// is the only way this assertion can fail.
+			expect(providerSettings.export).not.toHaveBeenCalled()
 			expect(layers["allowedCommands"]).toEqual(["git"])
 			expect(stateCopy["allowedCommands"]).toBeUndefined()
 			// The deliberate failure. Its token is what the assertion below looks for, so

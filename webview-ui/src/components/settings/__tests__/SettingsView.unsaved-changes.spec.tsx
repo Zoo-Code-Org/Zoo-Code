@@ -2242,6 +2242,13 @@ describe("SettingsView - Unsaved Changes Detection", () => {
 		})
 		view.rerender(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />)
 
+		// The pending state, observed before the timeout can run: the save is in flight
+		// and the buffered deletion is still what the dialog shows. A save that fails on
+		// its own would already be settled here, so this reading separates a timeout
+		// settle from an immediate failure that only happens to end in the same state.
+		expect(screen.getByTestId("save-button")).toBeDisabled()
+		expect(screen.getByTestId("current-allow-list")).toHaveTextContent(JSON.stringify([]))
+
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(SAVE_ANSWER_TIMEOUT_MS)
 		})

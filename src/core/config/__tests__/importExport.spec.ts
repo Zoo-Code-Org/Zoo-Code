@@ -1064,12 +1064,21 @@ describe("importExport", () => {
 			// Both keys land in the configuration, so the state write runs and rejects
 			// with both keys already written.
 			mockLayeredCommandListConfig({ allowedCommands: ["git"], deniedCommands: ["prior-deny"] })
-			mockContextProxy.setValues.mockRejectedValue(new Error("state write failed"))
 
 			const state: { allowedCommands?: string[]; deniedCommands?: string[] } = {
 				allowedCommands: ["git"],
 				deniedCommands: ["prior-deny"],
 			}
+			// The state write lands one list before it fails, as a partial write can:
+			// `setValues` settles each key on its own. The restore below then has a
+			// landed key to undo, so a restore that does nothing leaves the imported
+			// list in the state copy and fails this case.
+			mockContextProxy.setValues.mockImplementation(async (values) => {
+				if (Array.isArray(values.allowedCommands)) {
+					state.allowedCommands = values.allowedCommands
+				}
+				throw new Error("state write failed")
+			})
 			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
 				key === "allowedCommands"
 					? state.allowedCommands

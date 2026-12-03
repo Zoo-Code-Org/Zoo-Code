@@ -194,6 +194,25 @@ export async function activate(context: vscode.ExtensionContext) {
 		// The trace sink logs through the output channel, so clear it first:
 		// undefined restores the default console sink.
 		setPersistenceTraceSink(undefined)
+		// Everything the activation registered before the seed — the network-proxy
+		// configuration listener and its TLS/fetch restore disposable — is released
+		// here, because `deactivate()` is the only other disposer and the host may
+		// skip it after a failed activation. Each entry leaves the list once released,
+		// so a host-driven dispose that does run is a no-op. Reverse acquisition
+		// order, so the earliest registration goes last; the output channel's own
+		// entry stays, because this catch disposes it next.
+		for (let index = context.subscriptions.length - 1; index >= 0; index -= 1) {
+			const subscription = context.subscriptions[index]
+			if (subscription === outputChannel) {
+				continue
+			}
+			try {
+				subscription.dispose()
+			} catch {
+				// A failed teardown step is dropped: activation is already failing.
+			}
+			context.subscriptions.splice(index, 1)
+		}
 		// Dispose the channel last: earlier teardown steps log through it.
 		// A failed dispose has no sink left to report to, so it is dropped.
 		try {
