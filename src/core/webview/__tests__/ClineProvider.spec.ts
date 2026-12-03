@@ -11991,10 +11991,10 @@ describe("ClineProvider", () => {
 		})
 
 		it("should fill the apiConfiguration apiProvider from the raw state value when provider settings sanitize it away", async () => {
-			// "bogus-provider" is neither an active nor a retired provider, so
-			// ContextProxy.sanitizeProviderValues drops it from the provider
-			// settings; the raw state value still reaches apiConfiguration via
-			// the getState fill-in, which is what this assertion pins.
+			// "bogus-provider" is neither an active nor a retired provider. The first
+			// assertion pins ContextProxy dropping it from the provider settings, which
+			// no other row in the core suite checks; the second pins that the raw state
+			// value still reaches apiConfiguration through the getState fill-in.
 			const contextProxy = new ContextProxy(mockContext)
 			// A single structural cast: the raw-state write must carry an
 			// un-sanitizable apiProvider value, which the typed setValues(RooCodeSettings)
@@ -12014,6 +12014,7 @@ describe("ClineProvider", () => {
 			const state = await provider.getState()
 
 			expect(state.apiConfiguration.apiProvider).toBe("bogus-provider")
+			expect(provider.contextProxy.getProviderSettings().apiProvider).toBeUndefined()
 
 			await provider.dispose()
 		})
