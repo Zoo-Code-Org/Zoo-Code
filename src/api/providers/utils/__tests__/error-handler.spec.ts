@@ -557,6 +557,22 @@ describe("handleOpenAIRequestError (abort awareness)", () => {
 		expect(result.message).toBe("OpenAI completion error: rate limited")
 	})
 
+	it("keeps a non-abort failure out of the timeout class once the deadline had fired", () => {
+		// Thread PRRC_kwDOSK-bwM8AAAABHVoGiw: a malformed response body is a SyntaxError, and the request
+		// deadline expiring later in the same call says which signal fired, not what the failure was.
+		// Relabelling it TimeoutError put a parse failure behind the shared timeout message, so the
+		// timeout branch now requires an abort-shaped error. The cause assertion separates the two
+		// paths: the timeout branch attaches the original error as its cause, the wrap does not.
+		const original = new SyntaxError("Unexpected token < in JSON at position 0")
+		const requestSignal = AbortSignal.abort(new DOMException("The operation was aborted", "TimeoutError"))
+
+		const result = handleOpenAIRequestError(original, "OpenAI", undefined, requestSignal)
+
+		expect(result.name).toBe("Error")
+		expect(result.message).toBe("OpenAI completion error: Unexpected token < in JSON at position 0")
+		expect((result as Error & { cause?: unknown }).cause).toBeUndefined()
+	})
+
 	it("falls back to the provider-prefix wrap when no signal is available", () => {
 		const result = handleOpenAIRequestError(new Error("boom"), "Kimi Code")
 
