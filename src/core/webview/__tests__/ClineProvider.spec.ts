@@ -6792,7 +6792,18 @@ describe("ClineProvider", () => {
 				true,
 				new AbortController().signal,
 			)
-			await parkedWrite.entered
+			// A save that settles before it reaches storage must fail this row with the flow's own
+			// outcome instead of with a checkpoint that never settles: racing the hold against the flow
+			// settles also attaches handlers, so an early rejection is observed here rather than left
+			// to Node as an unhandled rejection.
+			const checkpoint = await Promise.race([
+				parkedWrite.entered.then(() => "parked"),
+				flow.then(
+					(id: unknown) => "resolved:" + String(id),
+					(error: unknown) => "rejected:" + String(error),
+				),
+			])
+			expect(checkpoint).toBe("parked")
 			seam.failNextRead("read-back down")
 			parkedWrite.release()
 
@@ -15537,15 +15548,20 @@ describe("ClineProvider", () => {
 			// startTask:false keeps the task under this test's control, and the identity check is
 			// what shows the task that started is the one this view reports as current:
 			// resolves.toBeDefined() passes any task, including one that never became current.
+			// Identity alone still passes when both sides are undefined - a createTask that returned
+			// undefined without installing a task looked identical to this row - so the id the fixture
+			// installs is pinned alongside the identity check.
 			const task = await provider.createTask(undefined, undefined, undefined, { startTask: false })
+			expect(task.taskId).toBe("test-task-id")
 			expect(provider.getCurrentTask()).toBe(task)
 		})
 
 		it("keeps the prior read the save and the read-back inside one cross-instance section", async () => {
 			// Real machinery instead of a mirrored queue: two ProviderSettingsManager instances over one
-			// secret store. The save's storage write is parked inside the flow's critical section, and a
-			// rival manager bound to the same secrets key has to queue behind it. The double this row used
-			// before could not show that, because its queue was the test's own.
+			// secret store. The save's storage write is parked inside the flow's critical section, and the
+			// read-back is parked as well, so the rival's place in the queue is tested while the section
+			// is held for a *read* too - the stretch of the section this row used to infer from call
+			// counts taken only after the write had already been released.
 			const seam = makeStorageSeam(mockContext)
 			const p = new ClineProvider(
 				seam.context,
@@ -15563,7 +15579,30 @@ describe("ClineProvider", () => {
 			const sectionSpy = vi.spyOn(manager, "runExclusiveAcrossInstances")
 			const getProfileSpy = vi.spyOn(manager, "getProfile")
 			const saveSpy = vi.spyOn(manager, "saveConfig")
-
+			const rivalEntered: string[] = []
+			const parkedObservations: string[] = []
+			let rivalSection: Promise<unknown> = Promise.resolve()
+			// The fourth read served after the holds are armed is the read-back (prior read, the
+			// absence check, and the save's own load come first). Holding it parks the flow inside the
+			// section on a read; the rival is started here, so it queues behind a section that is still
+			// open, and what was true at that moment is recorded rather than asserted in here - an
+			// assertion raised inside the seam's read would surface wrapped in the flow's own error.
+			seam.armRead(4, async () => {
+				rivalSection = rival.runExclusiveAcrossInstances(async () => {
+					rivalEntered.push("rival")
+				})
+				await new Promise((resolve) => setImmediate(resolve))
+				parkedObservations.push(
+					"reads=" +
+						String(getProfileSpy.mock.calls.length) +
+						" writes=" +
+						String(saveSpy.mock.calls.length) +
+						" sections=" +
+						String(sectionSpy.mock.calls.length) +
+						" rival=" +
+						String(rivalEntered.length),
+				)
+			})
 			const parkedWrite = seam.holdNextStore()
 			const flow = p["persistProviderProfile"](
 				"saved-profile",
@@ -15571,29 +15610,42 @@ describe("ClineProvider", () => {
 				false,
 				new AbortController().signal,
 			)
-			await parkedWrite.entered
-			// Parked inside the section on the storage write: the prior read has run, the save has
-			// entered storage, and no second section has been opened.
-			expect(getProfileSpy).toHaveBeenCalledTimes(1)
-			expect(saveSpy).toHaveBeenCalledTimes(1)
-			expect(sectionSpy).toHaveBeenCalledTimes(1)
-			const rivalEntered: string[] = []
-			const rivalSection = rival.runExclusiveAcrossInstances(async () => {
-				rivalEntered.push("rival")
-			})
-			await new Promise((resolve) => setImmediate(resolve))
-			expect(rivalEntered).toEqual([])
-			expect(sectionSpy).toHaveBeenCalledTimes(1)
-			parkedWrite.release()
-			// The released write lets the save return, so the read-back is the call that follows it.
-			await new Promise((resolve) => setImmediate(resolve))
-			expect(getProfileSpy).toHaveBeenCalledTimes(2)
-			await flow
-			await rivalSection
-			// The rival shares the secrets key, so it could only enter once this flow's section -
-			// prior read, save and read-back - had released it.
-			expect(rivalEntered).toEqual(["rival"])
-			expect(sectionSpy).toHaveBeenCalledTimes(1)
+			let checkpoint = "unsettled"
+			try {
+				checkpoint = await Promise.race([
+					parkedWrite.entered.then(() => "parked"),
+					flow.then(
+						(id: unknown) => "resolved:" + String(id),
+						(error: unknown) => "rejected:" + String(error),
+					),
+				])
+				expect(checkpoint).toBe("parked")
+				// Parked inside the section on the storage write: the prior read has run, the save has
+				// entered storage, and no second section has been opened.
+				expect(getProfileSpy).toHaveBeenCalledTimes(1)
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				expect(sectionSpy).toHaveBeenCalledTimes(1)
+				parkedWrite.release()
+				await flow
+				await rivalSection
+				// While the read-back was parked, the section was still open: the rival queued behind it
+				// had not entered, and no second section had been opened. Only after the read-back
+				// returns does the section release, and that is when the rival gets in.
+				expect(parkedObservations).toEqual(["reads=2 writes=1 sections=1 rival=0"])
+				expect(rivalEntered).toEqual(["rival"])
+				expect(sectionSpy).toHaveBeenCalledTimes(1)
+			} finally {
+				// A failed check must not leave the cross-instance queue held: the lock is a static map
+				// keyed by the secrets key, so the next row that binds a manager to that key would queue
+				// behind a section nobody owns. Release the parked write and settle everything this row
+				// started before disposing the provider.
+				parkedWrite.release()
+				await flow.then(
+					() => undefined,
+					() => undefined,
+				)
+				await rivalSection
+			}
 			await p.dispose()
 		})
 
@@ -15947,7 +15999,18 @@ describe("ClineProvider", () => {
 				false,
 				new AbortController().signal,
 			)
-			await parkedWrite.entered
+			// A save that settles before it reaches storage must fail this row with the flow's own
+			// outcome instead of with a checkpoint that never settles: racing the hold against the flow
+			// settles also attaches handlers, so an early rejection is observed here rather than left
+			// to Node as an unhandled rejection.
+			const checkpoint = await Promise.race([
+				parkedWrite.entered.then(() => "parked"),
+				flow.then(
+					(id: unknown) => "resolved:" + String(id),
+					(error: unknown) => "rejected:" + String(error),
+				),
+			])
+			expect(checkpoint).toBe("parked")
 			seam.failNextRead("read back down")
 			parkedWrite.release()
 
