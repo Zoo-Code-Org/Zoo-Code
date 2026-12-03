@@ -389,6 +389,119 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(mockTask._taskMode).toBe("code")
 		})
 
+		// Three fixtures that separate the two facts the rollback currently conflates:
+		// the mode stored on the history item, and the mode held by the live task.
+		it("rolls the history mode back from the history item when only the task has a mode", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const mockTask = {
+				taskId: "conflate-history-only-id",
+				_taskMode: "code",
+				emit: vi.fn(),
+				saveClineMessages: vi.fn(),
+				clineMessages: [],
+				apiConversationHistory: [],
+				updateApiConfiguration: vi.fn(),
+			}
+
+			await provider.addClineToStack(mockTask as unknown as Task)
+			await seedTaskHistory([
+				{
+					id: "conflate-history-only-id",
+					ts: Date.now(),
+					task: "Test task",
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					cacheWrites: 0,
+					cacheReads: 0,
+					totalCost: 0,
+					// A legacy item that never recorded a mode.
+				},
+			])
+
+			vi.spyOn(provider, "setValue").mockRejectedValue(new Error("durable mode write failed"))
+
+			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("durable mode write failed")
+
+			expect(provider["getTaskHistoryItem"]("conflate-history-only-id")?.mode).toBeUndefined()
+			expect(mockTask._taskMode).toBe("code")
+		})
+
+		it("rolls the live task mode back from the task when the item records another mode", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const mockTask = {
+				taskId: "conflate-task-only-id",
+				_taskMode: "code",
+				emit: vi.fn(),
+				saveClineMessages: vi.fn(),
+				clineMessages: [],
+				apiConversationHistory: [],
+				updateApiConfiguration: vi.fn(),
+			}
+
+			await provider.addClineToStack(mockTask as unknown as Task)
+			await seedTaskHistory([
+				{
+					id: "conflate-task-only-id",
+					ts: Date.now(),
+					task: "Test task",
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					cacheWrites: 0,
+					cacheReads: 0,
+					totalCost: 0,
+					mode: "ask",
+				},
+			])
+
+			vi.spyOn(provider, "setValue").mockRejectedValue(new Error("durable mode write failed"))
+
+			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("durable mode write failed")
+
+			expect(provider["getTaskHistoryItem"]("conflate-task-only-id")?.mode).toBe("ask")
+			expect(mockTask._taskMode).toBe("code")
+		})
+
+		it("rolls the history mode back when neither the item nor the task recorded one", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const mockTask = {
+				taskId: "conflate-neither-id",
+				_taskMode: undefined as string | undefined,
+				emit: vi.fn(),
+				saveClineMessages: vi.fn(),
+				clineMessages: [],
+				apiConversationHistory: [],
+				updateApiConfiguration: vi.fn(),
+			}
+
+			await provider.addClineToStack(mockTask as unknown as Task)
+			await seedTaskHistory([
+				{
+					id: "conflate-neither-id",
+					ts: Date.now(),
+					task: "Test task",
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					cacheWrites: 0,
+					cacheReads: 0,
+					totalCost: 0,
+					// No mode on the item either.
+				},
+			])
+
+			vi.spyOn(provider, "setValue").mockRejectedValue(new Error("durable mode write failed"))
+
+			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("durable mode write failed")
+
+			expect(provider["getTaskHistoryItem"]("conflate-neither-id")?.mode).toBeUndefined()
+			expect(mockTask._taskMode).toBeUndefined()
+		})
+
 		it("should save mode to task metadata when switching modes", async () => {
 			// Create a mock task
 			const mockTask = new Task({

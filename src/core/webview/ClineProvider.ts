@@ -3049,6 +3049,10 @@ export class ClineProvider
 
 		// The task-level writes below land before the durable shared-mode write, so a
 		// rejected shared write has to undo them: capture the pre-switch mode here.
+		// Two independent facts: the mode recorded on the history item (possibly none) and
+		// the mode the live task holds. Each is rolled back from its own source.
+		let taskHistoryItem: HistoryItem | undefined
+		let previousHistoryMode: Mode | undefined
 		let previousTaskMode: Mode | undefined
 
 		if (task) {
@@ -3056,9 +3060,9 @@ export class ClineProvider
 
 			try {
 				// Update the task history with the new mode first.
-				const taskHistoryItem = this.getTaskHistoryItem(task.taskId)
-				// The history item holds the mode this switch is about to overwrite.
-				previousTaskMode = taskHistoryItem?.mode ?? task["_taskMode"]
+				taskHistoryItem = this.getTaskHistoryItem(task.taskId)
+				previousHistoryMode = taskHistoryItem?.mode
+				previousTaskMode = task["_taskMode"]
 
 				if (taskHistoryItem) {
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
@@ -3126,16 +3130,16 @@ export class ClineProvider
 					}`,
 				)
 			}
-			// The history write and `_taskMode` landed before this durable write:
-			// restore the pre-switch mode so a rejected switch cannot leave the task
-			// and its history entry on a mode that was never persisted.
-			if (task && previousTaskMode !== undefined) {
+			// The history write and `_taskMode` landed before this durable write: restore each fact
+			// from its own pre-switch source, so a rejected switch cannot leave the task or its
+			// history entry on a mode that was never persisted.
+			if (task && taskHistoryItem !== undefined) {
 				try {
-					// Re-read the item so fields the running task persisted while the
-					// switch was in flight survive; only the mode is restored.
+					// Same rule as the in-flight-abort rollback above (lines 3078-3082): re-read
+					// the item and restore only the field this switch changed.
 					const latest = this.getTaskHistoryItem(task.taskId)
 					if (latest) {
-						await this.updateTaskHistory({ ...latest, mode: previousTaskMode })
+						await this.updateTaskHistory({ ...latest, mode: previousHistoryMode })
 					}
 				} catch (rollbackError) {
 					this.log(
@@ -3144,6 +3148,10 @@ export class ClineProvider
 						}`,
 					)
 				}
+			}
+			if (task) {
+				// An absent pre-switch mode is itself the pre-switch state: the task getter falls back
+				// to the default mode, so restore the field even when nothing was recorded.
 				task["_taskMode"] = previousTaskMode
 			}
 			this.log(
