@@ -253,6 +253,34 @@ describe("Checkpoint functionality", () => {
 			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith(mockTask.clineMessages.slice(0, 2))
 		})
 
+		it("does not restore files when a legacy API cutoff cannot be identified", async () => {
+			mockTask.clineMessages[1] = {
+				ts: 3,
+				type: "say",
+				say: "user_feedback",
+				text: "earlier prompt",
+			}
+			mockTask.clineMessages[2] = {
+				ts: 3,
+				type: "say",
+				say: "user_feedback",
+				text: "selected",
+				messageId: "selected",
+			}
+
+			await expect(
+				checkpointRestore(mockTask, {
+					ts: 3,
+					messageId: "selected",
+					commitHash: RESTORE_HASH,
+					mode: "restore",
+				}),
+			).rejects.toThrow("Cannot identify the selected prompt")
+			expect(mockCheckpointService.restoreCheckpoint).not.toHaveBeenCalled()
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		})
+
 		it("retains the edited UI row but removes its API turn when selected by ID", async () => {
 			mockTask.clineMessages[1].ts = 3
 			mockTask.clineMessages[1].messageId = "earlier"

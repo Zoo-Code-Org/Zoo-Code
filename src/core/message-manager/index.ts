@@ -1,4 +1,5 @@
 import * as path from "path"
+import type { ApiMessage } from "../task-persistence"
 import { Task } from "../task/Task"
 import { cleanupAfterTruncation } from "../condense"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
@@ -82,37 +83,94 @@ export class MessageManager {
 		const apiCutoffIndex =
 			apiCutoffMessageId === undefined ? undefined : this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
 
-		// Step 1: Collect context event IDs from messages being removed
 		const removedIds = this.collectRemovedContextEventIds(toIndex)
-
-		// Step 2: Truncate clineMessages
 		await this.truncateClineMessages(toIndex)
-
-		// Step 3: Truncate and clean API history (combined with cleanup for efficiency)
 		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
 	}
 
-	private resolveApiCutoffIndex(messageId: string, cutoffTs: number): number | undefined {
+	/** Resolve before applying the workspace checkpoint or deleting either history. */
+	resolveApiCutoffIndex(messageId: string, cutoffTs: number): number | undefined {
 		const history = this.task.apiConversationHistory
-		const exact = history.findIndex((message) => message.messageId === messageId && !message.isSummary)
+		const exact = history.findIndex(
+			(message) => message.messageId === messageId && !message.isSummary && !message.isTruncationMarker,
+		)
 		if (exact !== -1) return exact
 
-		// Older transcripts give the UI and API rows different IDs. Only align by
-		// ordinal when both sides have the same number of matching user turns.
-		const matchingUi = this.task.clineMessages.filter(
-			(message, index) =>
-				message.ts === cutoffTs &&
-				message.type === "say" &&
-				(message.say === "user_feedback" || (index === 0 && message.say === "text")),
+		const ui = this.task.clineMessages
+		const targetIndex = ui.findIndex((message) => message.messageId === messageId)
+		const target = ui[targetIndex]
+		if (target?.type !== "say" || (target.say !== "user_feedback" && !(targetIndex === 0 && target.say === "text")))
+			return undefined
+
+		// UI and API turns are written separately, so the API timestamp may be later.
+		// Legacy history also has user-role tool results that have no matching UI prompt.
+		const nextPrompt = ui.find(
+			(message, index) => index > targetIndex && message.say === "user_feedback" && message.ts > cutoffTs,
 		)
-		const ordinal = matchingUi.findIndex((message) => message.messageId === messageId)
-		if (ordinal <= 0) return undefined
-		const matchingApi: number[] = []
+		let precedingIndex = targetIndex - 1
+		while (precedingIndex > 0 && ui[precedingIndex].say !== "user_feedback") precedingIndex--
+		const preceding = ui[precedingIndex]
+		const precedingPrompt =
+			preceding?.say === "user_feedback" || (precedingIndex === 0 && preceding?.say === "text")
+				? preceding
+				: undefined
+		const text = target.text?.trim()
+		const precedingText = precedingPrompt?.text?.trim()
+		let candidatesAtCutoff = 0
+		let hasCandidates = false
+		let overlapsPrecedingPrompt = false
+		let targetSharesApiTurn = false
+		const matchingText: number[] = []
 		for (const [index, message] of history.entries()) {
-			if (message.ts === cutoffTs && message.role === "user" && !message.isSummary && !message.isTruncationMarker)
-				matchingApi.push(index)
+			if (
+				message.role !== "user" ||
+				message.isSummary ||
+				message.isTruncationMarker ||
+				message.ts === undefined ||
+				message.ts < cutoffTs ||
+				(nextPrompt && message.ts > nextPrompt.ts)
+			)
+				continue
+			hasCandidates = true
+			if (message.ts === cutoffTs) candidatesAtCutoff++
+			const containsPrecedingPrompt = !!precedingText && this.containsUserPrompt(message, precedingText)
+			if (containsPrecedingPrompt) overlapsPrecedingPrompt = true
+			if (text && this.containsUserPrompt(message, text)) {
+				matchingText.push(index)
+				if (containsPrecedingPrompt) targetSharesApiTurn = true
+			}
 		}
-		return matchingApi.length === matchingUi.length ? matchingApi[ordinal] : undefined
+		if (matchingText.length === 1 && !targetSharesApiTurn) return matchingText[0]
+
+		// Ambiguous legacy data cannot safely decide which turn the user selected.
+		// Abort before restoring files or changing the two persisted histories.
+
+		if (
+			matchingText.length > 1 ||
+			(hasCandidates && precedingPrompt?.ts === cutoffTs) ||
+			candidatesAtCutoff > 1 ||
+			overlapsPrecedingPrompt
+		) {
+			throw new Error(
+				"Cannot identify the selected prompt in the saved API history. No files or messages were changed.",
+			)
+		}
+		return undefined
+	}
+
+	private containsUserPrompt(message: ApiMessage, text: string): boolean {
+		const wrapped = `<user_message>\n${text}\n</user_message>`
+		const matches = (value: string) => value.trim() === text || value.trim() === wrapped
+		if (typeof message.content === "string") return matches(message.content)
+		return message.content.some((block) => {
+			if (block.type === "text") return matches(block.text)
+			if (block.type !== "tool_result") return false
+			const matchesFeedback = (value: string) =>
+				value.trim() === wrapped || value.trimEnd().endsWith(`\n${wrapped}`)
+			return typeof block.content === "string"
+				? matchesFeedback(block.content)
+				: (block.content?.some((item) => item.type === "text" && matchesFeedback(item.text)) ?? false)
+		})
 	}
 
 	/**
