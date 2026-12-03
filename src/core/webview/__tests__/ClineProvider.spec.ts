@@ -9226,14 +9226,18 @@ describe("ClineProvider", () => {
 			await originalResetAllState.call(provider.contextProxy)
 			releaseQueue()
 		})
-		const siblingWrite = sibling.saveViewState("mode", "architect")
-		const reset = provider.resetState()
-		await reset
-		await siblingWrite
-		expect(mockContext.globalState.get("viewStates")).toEqual({})
-		ClineProvider["persistedViewStateWriteQueue"] = Promise.resolve()
-		await provider.dispose()
-		await sibling.dispose()
+		try {
+			const siblingWrite = sibling.saveViewState("mode", "architect")
+			const reset = provider.resetState()
+			await reset
+			await siblingWrite
+			expect(mockContext.globalState.get("viewStates")).toEqual({})
+		} finally {
+			releaseQueue()
+			ClineProvider["persistedViewStateWriteQueue"] = Promise.resolve()
+			await provider.dispose()
+			await sibling.dispose()
+		}
 	})
 
 	it("drops a sibling view entry that a completed pre-reset write had already persisted", async () => {
