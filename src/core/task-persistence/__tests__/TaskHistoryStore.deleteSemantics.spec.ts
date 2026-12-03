@@ -37,7 +37,7 @@ const actualFs = await vi.importActual<typeof import("fs/promises")>("fs/promise
 const actualFileLock = await vi.importActual<typeof import("../../../utils/fileLock")>("../../../utils/fileLock")
 
 // The delete path hands fs.unlink and the per-file lock a canonical spelling - it comes out of
-// resolveLockKey (services/file-safety/safeWriteText.ts:367), which follows links - while this file's
+// resolveLockKey (services/file-safety/safeWriteText.ts), which follows links - while this file's
 // own expected paths come from the spelling os.tmpdir() answered. On a hosted Windows runner those
 // two spellings name the same file while differing as strings (the 8.3 form of the profile directory
 // against its long name), so comparing paths with === pins a spelling rather than a file: the

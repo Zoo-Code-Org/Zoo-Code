@@ -24,9 +24,11 @@ function isReplacementLeftover(absoluteFilePath: string, entry: string): boolean
  * write. A live writer retains its lock; a crashed writer's lock must age out.
  * The unlocked scan is only a hint: recovery rechecks everything under the lock.
  *
- * The lock is taken on the caller's spelling, not on resolveLockKey: recovery through an
- * alias therefore does not serialize with a writer holding the referent's lock, and the
- * leftover scan names leftovers after that spelling too.
+ * The lock is taken on the key resolveLockKey produces, the way deleteJsonFile below
+ * takes it: recovery through an alias serializes with a writer holding the referent's
+ * lock, and the leftover scan is named after the referent spelling too. Leftovers named
+ * for another spelling - the alias the caller passed - are outside this pass's view, the
+ * same trade the delete comment records.
  */
 export async function recoverMissingJsonFile(
 	filePath: string,
