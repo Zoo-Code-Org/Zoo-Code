@@ -11846,13 +11846,15 @@ describe("ClineProvider", () => {
 				new WebviewFocusTracker(),
 			)
 
-			// Seed persisted entries under both ids through the proxy so the loads
-			// observe them via the cached read path: the temporary entry holds a
-			// pre-registration selection, the stable entry the post-registration one.
+			// Seed the stable entry through the proxy, then author this view's temporary
+			// entry through the provider: an entry that only appears under the temporary
+			// name is skipped by loadViewState, which returns before the profile lookup
+			// this row needs in flight.
 			await provider.contextProxy.setValue("viewStates", {
-				[provider.viewId]: { mode: "architect", currentApiConfigName: "ghost-profile", updatedAt: 1 },
 				"stable-sidebar-view": { mode: "debug", updatedAt: 2 },
 			})
+			await provider.saveViewState("mode", "architect")
+			await provider.saveViewState("currentApiConfigName", "ghost-profile")
 
 			// Hang the temporary entry's profile lookup so that load is still in flight
 			// when the stable id is registered.
@@ -11860,7 +11862,8 @@ describe("ClineProvider", () => {
 			const ghostLoad = new Promise<void>((resolve) => {
 				releaseGhost = resolve
 			})
-			vi.spyOn(provider.providerSettingsManager, "getProfile").mockReturnValue(
+			const logSpy = vi.spyOn(provider, "log")
+			const getProfileSpy = vi.spyOn(provider.providerSettingsManager, "getProfile").mockReturnValue(
 				ghostLoad.then(() =>
 					Object.assign({} as Awaited<ReturnType<typeof provider.providerSettingsManager.getProfile>>, {
 						name: "ghost-profile",
@@ -11872,6 +11875,10 @@ describe("ClineProvider", () => {
 
 			const staleLoad = provider["loadViewState"]()
 
+			// The stale load has to reach the profile lookup before the stable id is
+			// registered, otherwise the discard below proves nothing about a superseded load.
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+
 			// Register the stable id without awaiting its load: the re-key drops the
 			// temporary entry (the stable one already exists) and the registration's own
 			// load settles on the stable entry immediately.
@@ -11880,6 +11887,10 @@ describe("ClineProvider", () => {
 
 			releaseGhost()
 			await staleLoad
+
+			// The registration superseded this load, so its result must have been discarded.
+			const staleMsg = expect.stringContaining("Discarding stale state for superseded view id")
+			expect(logSpy).toHaveBeenCalledWith(staleMsg)
 
 			// The stale (temporary-id) load must not overwrite the stable id's load.
 			expect(provider["viewLocalState"]).toEqual({ mode: "debug" })
