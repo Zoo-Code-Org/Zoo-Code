@@ -96,10 +96,6 @@ export default defineConfig(({ mode }) => {
 			// Use a single combined CSS bundle so all webviews share styles
 			cssCodeSplit: false,
 			rolldownOptions: {
-				// Externalize vscode module - it's imported by file-search.ts which is
-				// dynamically imported by roo-config/index.ts, but should never be bundled
-				// in the webview since it's not available in the browser context
-				external: ["vscode"],
 				input: resolve(__dirname, "index.html"),
 				output: {
 					entryFileNames: "assets/[name].js",
