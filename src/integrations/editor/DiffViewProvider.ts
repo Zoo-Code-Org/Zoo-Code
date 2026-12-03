@@ -1101,7 +1101,7 @@ export class DiffViewProvider {
 						const reconciled = await this.revertDocument(updatedDocument)
 						if (!reconciled) {
 							// The verdict is load-bearing here for the same reason it is in the save teardown above
-							// (:811-:826): a buffer that stays dirty holds the bytes the guard published, and an
+							// (:861-:867): a buffer that stays dirty holds the bytes the guard published, and an
 							// ordinary save - VS Code's own file service, or a later write - can put them back over a
 							// newer file. Close and reopen from the published bytes, which is the same second chance
 							// that path gives, and remember whether it left the buffer dirty.
