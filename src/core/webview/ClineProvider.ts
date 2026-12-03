@@ -4238,7 +4238,13 @@ export class ClineProvider
 				// and that re-pin filters this view out on purpose. The activation two lines down moves
 				// this view own buffer and the task it runs, so this view is recorded into the same list.
 				const ownPinRestorable =
-					previousViewStates[this.viewStateId]?.currentApiConfigName === profileToDelete.name
+					previousViewStates[this.viewStateId]?.currentApiConfigName === profileToDelete.name ||
+					// A view with no pin of its own follows the shared selection, and the activation below
+					// gives it one. Its prior state is a name that was absent, and that is what this deletion
+					// owes it: the replay leg writes an absent pin as an unpin (_updateViewLocalStateFrom-
+					// Mutation drops the field when the value is undefined), so leaving this view out of the
+					// list would keep the pin a failed deletion wrote.
+					previousViewStates[this.viewStateId]?.currentApiConfigName === undefined
 				const ownPin = this.pinnedProfileName
 				const ownSettings = this.viewLocalState.apiConfiguration
 				const ownTask = this.getCurrentTask()
@@ -4510,8 +4516,25 @@ export class ClineProvider
 					const current = this.getPersistedViewStates({ fresh: true })
 					const merged = { ...current }
 					const restoredViewIds: string[] = []
-					for (const [viewId, entry] of Object.entries(previousViewStates)) {
-						if (entry?.currentApiConfigName !== profileToDelete.name) {
+					// The activation writes a pin into the view that ran this deletion even when that view
+					// had no entry of its own, and a key absent from the snapshot is never iterated, so the
+					// undo record for it has to be iterated explicitly. The merge below turns it back into a
+					// removed key.
+					const previousEntriesForRestore = Object.entries(previousViewStates)
+					if (previousViewStates[this.viewStateId] === undefined) {
+						previousEntriesForRestore.push([this.viewStateId, {}])
+					}
+					for (const [viewId, entry] of previousEntriesForRestore) {
+						if (
+							entry?.currentApiConfigName !== profileToDelete.name &&
+							// The name rule cannot admit the view that ran this deletion when it had no pin:
+							// it followed the deleted profile through the shared selection, and what it is owed
+							// is the absence of a name rather than a name.
+							// A pin another window moved inside this process is visible through the claim records
+							// above; a write from another host process is not, and comparing before writing across
+							// hosts is what #2488 is for. This row does not close that.
+							!(viewId === this.viewStateId && entry?.currentApiConfigName === undefined)
+						) {
 							continue
 						}
 						// Only an entry that still holds the name this deletion re-pointed it to is
@@ -4556,7 +4579,15 @@ export class ClineProvider
 						if (claimedByAnotherWriter) {
 							continue
 						}
-						merged[viewId] = entry
+						if (previousViewStates[viewId] === undefined) {
+							// An entry left with neither a mode nor a name loses its key, the same rule the
+							// write path applies when its own merge leaves nothing in an entry. This deletion
+							// wrote the only field this entry held, so an empty object here would record a pin
+							// the view never had.
+							delete merged[viewId]
+						} else {
+							merged[viewId] = entry
+						}
 						restoredViewIds.push(viewId)
 					}
 					// A pin an earlier rollback owed and this deletion now hands back unwinds in this same write:
@@ -4901,9 +4932,24 @@ export class ClineProvider
 			pinWriteOwner?: symbol
 		},
 	) {
-		return this.enqueueProviderProfileMutation((signal) =>
+		const activation = this.enqueueProviderProfileMutationTracked((signal) =>
 			this.activateProviderProfileUnlocked(args, options, signal),
 		)
+		if (options?.pinWriteOwner === undefined) {
+			return activation.result
+		}
+		// An activation that carries the deletion own writer token holds its rejection until its
+		// writes have stopped: the shared setter it awaits can outlive the queue own timeout, and
+		// the per-view pin write that follows that setter would otherwise land after the deletion
+		// had already restored the pin it owned - the same discipline the sibling re-pin path
+		// follows with its own handle. The token exists only on that path, so every other caller
+		// keeps the timing it has always had and sees the rejection as soon as the timeout fires.
+		try {
+			return await activation.result
+		} catch (error) {
+			await activation.settled
+			throw error
+		}
 	}
 
 	private async activateProviderProfileUnlocked(
