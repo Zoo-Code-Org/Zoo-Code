@@ -6,6 +6,7 @@ import {
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
 	retiredProviderIdentifiers,
+	DEFAULT_PROFILE_RECORD_REVISION,
 	type ProviderSettings,
 } from "@roo-code/types"
 
@@ -610,7 +611,7 @@ describe("ProviderSettingsManager", () => {
 
 			const calls = mockSecrets.store.mock.calls
 			const storedConfig = JSON.parse(calls[calls.length - 1][1])
-			expect(storedConfig.apiConfigs["router-profile"]).toEqual({ id: "router-id" })
+			expect(storedConfig.apiConfigs["router-profile"]).toEqual({ id: "router-id", recordRevision: 1 })
 		})
 
 		it("should throw error if secrets storage fails", async () => {
@@ -718,6 +719,7 @@ describe("ProviderSettingsManager", () => {
 					test: {
 						...newConfig,
 						id: testConfigId,
+						recordRevision: 1,
 					},
 				},
 				modeApiConfigs: {
@@ -866,6 +868,7 @@ describe("ProviderSettingsManager", () => {
 					test: {
 						...newConfig,
 						id: testConfigId,
+						recordRevision: 1,
 					},
 				},
 				modeApiConfigs: {
@@ -910,6 +913,7 @@ describe("ProviderSettingsManager", () => {
 						apiProvider: providerIdentifiers.anthropic,
 						apiKey: "new-key",
 						id: "test-id",
+						recordRevision: 1,
 					},
 				},
 				migrations: {
@@ -922,6 +926,70 @@ describe("ProviderSettingsManager", () => {
 				"roo_cline_config_api_config",
 			)
 			expect(storedConfig).toEqual(expectedConfig)
+		})
+
+		it("raises the stored record's write revision on every save and never takes one from the payload", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: { default: {} },
+					modeApiConfigs: {},
+				}),
+			)
+
+			// The store double does not persist what it is handed, so reads are re-seeded from the
+			// last write for the next call to see the record the previous call stored.
+			const seedReadsFromWrites = () => {
+				mockSecrets.get.mockResolvedValue(mockSecrets.store.mock.calls.at(-1)![1])
+			}
+
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "first-key",
+			}
+			await providerSettingsManager.saveConfig("rev", config)
+			seedReadsFromWrites()
+			expect((await providerSettingsManager.readProfileRecordState("rev")).recordRevision).toBe(1)
+
+			await providerSettingsManager.saveConfig("rev", { ...config, apiKey: "second-key" })
+			seedReadsFromWrites()
+			expect((await providerSettingsManager.readProfileRecordState("rev")).recordRevision).toBe(2)
+
+			// A caller that quotes its own revision cannot skip ahead, nor hold a record still.
+			await providerSettingsManager.saveConfig("rev", { ...config, recordRevision: 99 })
+			seedReadsFromWrites()
+			const afterClaim = await providerSettingsManager.readProfileRecordState("rev")
+			expect(afterClaim.recordRevision).toBe(3)
+			expect(afterClaim.apiKey).toBe("first-key")
+		})
+
+		it("keeps a record written before the write revision existed usable at the shared default", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						legacy: {
+							apiProvider: providerIdentifiers.anthropic,
+							apiKey: "legacy-key",
+							id: "legacy-id",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			// The blob above predates the field: no key to strip, and no tracked write to claim.
+			const legacy = await providerSettingsManager.readProfileRecordState("legacy")
+			expect(legacy.recordRevision).toBe(DEFAULT_PROFILE_RECORD_REVISION)
+			expect(legacy.id).toBe("legacy-id")
+			expect(legacy.apiKey).toBe("legacy-key")
+			await expect(providerSettingsManager.getProfile({ name: "legacy" })).resolves.toMatchObject({
+				apiKey: "legacy-key",
+			})
+
+			await providerSettingsManager.saveConfig("legacy", { ...legacy, apiKey: "rotated-key" })
+			const stored = JSON.parse(mockSecrets.store.mock.calls.at(-1)![1])
+			expect(stored.apiConfigs.legacy.recordRevision).toBe(DEFAULT_PROFILE_RECORD_REVISION + 1)
 		})
 
 		it("should throw error if secrets storage fails", async () => {
@@ -1091,6 +1159,134 @@ describe("ProviderSettingsManager", () => {
 			await expect(providerSettingsManager.getProfile({ id: "dead-beef-0000" })).rejects.toBeInstanceOf(
 				ProviderSettingsNotFoundError,
 			)
+		})
+
+		it("keeps the write revision out of the settings a profile reader returns", async () => {
+			await providerSettingsManager.saveConfig("pinned", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "pinned-key",
+			})
+			mockSecrets.get.mockResolvedValue(mockSecrets.store.mock.calls.at(-1)![1])
+
+			// The revision is the manager's bookkeeping for compare-and-set. Read back through the
+			// profile APIs it must not ride into the settings a view or the shared surface stores.
+			const profile = await providerSettingsManager.getProfile({ name: "pinned" })
+			expect(Object.hasOwn(profile, "recordRevision")).toBe(false)
+			expect(profile).toMatchObject({ name: "pinned", apiKey: "pinned-key" })
+
+			const activated = await providerSettingsManager.activateProfile({ name: "pinned" })
+			expect(Object.hasOwn(activated, "recordRevision")).toBe(false)
+		})
+	})
+	describe("ProfileRecordState", () => {
+		it("reports the stored id and write revision together with the settings", async () => {
+			await providerSettingsManager.saveConfig("pair", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "pair-key",
+			})
+			mockSecrets.get.mockResolvedValue(mockSecrets.store.mock.calls.at(-1)![1])
+			const first = await providerSettingsManager.readProfileRecordState("pair")
+			expect(first.recordRevision).toBe(1)
+			expect(first.apiKey).toBe("pair-key")
+
+			await providerSettingsManager.saveConfig("pair", { ...first, apiKey: "pair-key-2" })
+			mockSecrets.get.mockResolvedValue(mockSecrets.store.mock.calls.at(-1)![1])
+			const second = await providerSettingsManager.readProfileRecordState("pair")
+			expect(second.id).toBe(first.id)
+			expect(second.recordRevision).toBe(2)
+
+			await expect(providerSettingsManager.readProfileRecordState("no-such-profile")).rejects.toBeInstanceOf(
+				ProviderSettingsNotFoundError,
+			)
+		})
+
+		it("restores a record only while storage still holds it, and keeps the revision it verified", async () => {
+			const blobC = {
+				currentApiConfigName: "default",
+				apiConfigs: {
+					back: {
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "c-key",
+						id: "c-id",
+						recordRevision: 4,
+					},
+				},
+				modeApiConfigs: {},
+			}
+			const blobD = {
+				currentApiConfigName: "default",
+				apiConfigs: {
+					back: {
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "d-key",
+						id: "c-id",
+						recordRevision: 5,
+					},
+				},
+				modeApiConfigs: {},
+			}
+			mockSecrets.get.mockResolvedValue(JSON.stringify(blobC))
+			const cRecord = await providerSettingsManager.readProfileRecordState("back")
+			expect(cRecord.recordRevision).toBe(4)
+
+			// A newer save of the same record moved its revision while the caller was away, so
+			// the claim no longer matches storage and nothing is written over the newer record.
+			mockSecrets.get.mockResolvedValue(JSON.stringify(blobD))
+			await expect(
+				providerSettingsManager.restoreProfileRecord("back", cRecord, { id: "c-id", revision: 4 }),
+			).resolves.toBe(false)
+			expect(mockSecrets.store).not.toHaveBeenCalled()
+			const stillNew = await providerSettingsManager.readProfileRecordState("back")
+			expect(stillNew.id).toBe("c-id")
+			expect(stillNew.apiKey).toBe("d-key")
+			expect(stillNew.recordRevision).toBe(5)
+
+			// Back on the pair the caller saw: the restore lands and keeps that record's revision,
+			// so a reader that captured it goes on treating the restored record as current.
+			mockSecrets.get.mockResolvedValue(JSON.stringify(blobC))
+			await expect(
+				providerSettingsManager.restoreProfileRecord("back", cRecord, { id: "c-id", revision: 4 }),
+			).resolves.toBe(true)
+			const stored = JSON.parse(mockSecrets.store.mock.calls.at(-1)![1])
+			expect(stored.apiConfigs.back).toEqual({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "c-key",
+				id: "c-id",
+				recordRevision: 4,
+			})
+
+			// Same name, different record: the id the caller captured is gone, so the restore
+			// refuses rather than renaming a record another view just created.
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						back: {
+							apiProvider: providerIdentifiers.anthropic,
+							apiKey: "e-key",
+							id: "e-id",
+							recordRevision: 4,
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+			await expect(
+				providerSettingsManager.restoreProfileRecord("back", cRecord, { id: "c-id", revision: 4 }),
+			).resolves.toBe(false)
+			expect(mockSecrets.store.mock.calls).toHaveLength(1)
+
+			// The record must name the id the caller verified: a different record handed back
+			// under a verified pair is refused before anything reaches storage.
+			mockSecrets.get.mockResolvedValue(JSON.stringify(blobC))
+			await expect(
+				providerSettingsManager.restoreProfileRecord(
+					"back",
+					{ ...cRecord, id: "stale-id" },
+					{ id: "c-id", revision: 4 },
+				),
+			).resolves.toBe(false)
+			expect(mockSecrets.store.mock.calls).toHaveLength(1)
 		})
 	})
 	describe("LoadConfig", () => {
@@ -1436,6 +1632,48 @@ describe("ProviderSettingsManager", () => {
 
 			expect(exported.apiConfigs.anthropic.modelMaxTokens).toBeUndefined()
 			expect(exported.apiConfigs.anthropic.modelMaxThinkingTokens).toBeUndefined()
+		})
+
+		it("carries each record's id and write revision through export and back through import", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						legacy: {
+							apiProvider: providerIdentifiers.anthropic,
+							apiKey: "legacy-key",
+							id: "legacy-id",
+						},
+						fresh: {
+							apiProvider: providerIdentifiers.anthropic,
+							apiKey: "fresh-key",
+							id: "fresh-id",
+							recordRevision: 7,
+						},
+					},
+					modeApiConfigs: {},
+				} satisfies ProviderProfiles),
+			)
+
+			// The export a user gets carries the manager's own per-record bookkeeping: a tracked
+			// record exports its revision, and one that predates the field exports without one.
+			const exported = await providerSettingsManager.export()
+			expect(exported.apiConfigs.fresh.recordRevision).toBe(7)
+			expect(Object.hasOwn(exported.apiConfigs.legacy, "recordRevision")).toBe(false)
+
+			// Importing that export back keeps each pair, and the next save continues from it:
+			// an imported blob is not a silent claim that nothing was written after it.
+			await providerSettingsManager.import(exported)
+			mockSecrets.get.mockResolvedValue(mockSecrets.store.mock.calls.at(-1)![1])
+			const fresh = await providerSettingsManager.readProfileRecordState("fresh")
+			expect(fresh.id).toBe("fresh-id")
+			expect(fresh.recordRevision).toBe(7)
+			expect((await providerSettingsManager.readProfileRecordState("legacy")).recordRevision).toBe(
+				DEFAULT_PROFILE_RECORD_REVISION,
+			)
+			await providerSettingsManager.saveConfig("fresh", { ...fresh, apiKey: "next-key" })
+			const stored = JSON.parse(mockSecrets.store.mock.calls.at(-1)![1])
+			expect(stored.apiConfigs.fresh.recordRevision).toBe(8)
 		})
 	})
 

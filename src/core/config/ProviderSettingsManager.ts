@@ -9,6 +9,7 @@ import {
 	isSecretStateKey,
 	ProviderSettingsEntry,
 	DEFAULT_CONSECUTIVE_MISTAKE_LIMIT,
+	DEFAULT_PROFILE_RECORD_REVISION,
 	DEFAULT_TOOL_REPETITION_SOFT_LIMIT,
 	getModelId,
 	type ProviderName,
@@ -480,12 +481,112 @@ export class ProviderSettingsManager {
 					typeof normalizedConfig.apiProvider === "string" && isRetiredProvider(normalizedConfig.apiProvider)
 						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
 						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
-				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
+				// The revision is the manager own: it comes from the record just loaded, never from
+				// the payload - a caller allowed to supply one could keep claiming an unchanged record
+				// forever. Writing it after the spread overwrites any revision the caller carried, and a
+				// record written before this field existed starts from the shared default.
+				const recordRevision =
+					(providerProfiles.apiConfigs[name]?.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION) + 1
+				providerProfiles.apiConfigs[name] = { ...filteredConfig, id, recordRevision }
 				await this.store(providerProfiles)
 				return id
 			})
 		} catch (error) {
 			throw new Error(`Failed to save config: ${error}`)
+		}
+	}
+
+	/**
+	 * The stored record without its write revision: what a reader of a profile gets today. The
+	 * revision is the manager's own bookkeeping for compare-and-set, not a provider setting,
+	 * so it stays out of the settings object that flows into view-local state and into the
+	 * flattened shared provider settings.
+	 */
+	private static withoutWriteRevision(record: ProviderSettingsWithId): ProviderSettingsWithId {
+		const { recordRevision: _recordRevision, ...settings } = record
+		return settings
+	}
+
+	/**
+	 * Read a profile record together with the identity that tells a caller whether it is still
+	 * the record it last saw: its id and its write revision. Both come from storage rather than
+	 * from anything the caller brings. The revision of a record written before this field existed
+	 * is reported as `DEFAULT_PROFILE_RECORD_REVISION`, which keeps such a blob usable without
+	 * claiming a tracked write that never happened. A caller that needs the pair and the settings
+	 * takes both from this one read, under the lock, so no save can land between a read and the
+	 * check that follows it.
+	 */
+	public async readProfileRecordState(name: string): Promise<ProviderSettingsWithId> {
+		try {
+			return await this.lock(async () => {
+				const providerProfiles = await this.load()
+				const record = providerProfiles.apiConfigs[name]
+
+				if (!record) {
+					throw new ProviderSettingsNotFoundError(`Config with name '${name}' not found`)
+				}
+
+				return {
+					...record,
+					recordRevision: record.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION,
+				}
+			})
+		} catch (error) {
+			// Same contract as getProfile: a missing profile is caller-meaningful, not a failure.
+			if (error instanceof ProviderSettingsNotFoundError) {
+				throw error
+			}
+			throw new Error(
+				`Failed to read the profile record state: ${error instanceof Error ? error.message : error}`,
+			)
+		}
+	}
+
+	/**
+	 * Write back a record a caller read from storage, and only while storage still holds that
+	 * record. The caller names the pair it saw; this method re-reads storage under its own lock
+	 * and writes only when the stored id and revision still match, so a revision a caller quotes
+	 * that storage does not agree with cannot keep ownership of a record another view already
+	 * moved. On success the stored revision is written back unchanged: restoring a profile
+	 * restores the revision that record carried, which is what lets a reader that captured the
+	 * restored record go on treating it as current. Returns false when the record moved or is
+	 * gone, leaving what storage holds alone.
+	 */
+	public async restoreProfileRecord(
+		name: string,
+		record: ProviderSettingsWithId,
+		expected: { id?: string; revision: number },
+	): Promise<boolean> {
+		try {
+			return await this.lock(async () => {
+				const providerProfiles = await this.load()
+				const current = providerProfiles.apiConfigs[name]
+				const currentRevision = current?.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION
+
+				if (!current || current.id !== expected.id || currentRevision !== expected.revision) {
+					return false
+				}
+
+				const { id: recordId, recordRevision: _recordRevision, ...settings } = record
+
+				if (recordId !== expected.id) {
+					return false
+				}
+
+				// The record being restored is one the caller read out of this store, so it is already
+				// provider-filtered. Passthrough rather than the active-provider filter: filtering a
+				// retired profile here would drop the legacy fields the store kept.
+				const restored = providerSettingsWithIdSchema.passthrough().parse(settings)
+				providerProfiles.apiConfigs[name] = {
+					...restored,
+					id: recordId,
+					recordRevision: currentRevision,
+				}
+				await this.store(providerProfiles)
+				return true
+			})
+		} catch (error) {
+			throw new Error(`Failed to restore the profile record: ${error instanceof Error ? error.message : error}`)
 		}
 	}
 
@@ -521,7 +622,7 @@ export class ProviderSettingsManager {
 					providerSettings = entry[1]
 				}
 
-				return { name, ...providerSettings }
+				return { name, ...ProviderSettingsManager.withoutWriteRevision(providerSettings) }
 			})
 		} catch (error) {
 			// A missing profile is a caller-meaningful signal, not a failure: rethrow it

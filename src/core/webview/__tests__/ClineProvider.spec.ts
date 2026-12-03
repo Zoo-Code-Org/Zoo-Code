@@ -22948,6 +22948,48 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				await sibling.dispose()
 			}
 		})
+
+		it("keeps the record write revision out of a pinned view's profile settings", async () => {
+			// Defensive: the doubles in this suite can leave console writes pending
+			// at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				sibling["viewLocalState"].currentApiConfigName = "saved-profile"
+				sibling["viewLocalState"].apiConfiguration = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "old-key",
+				}
+				vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+				// The pinned view follows the saved profile: its overlay is the stored record's settings.
+				// The record's write revision is the manager's own bookkeeping - it decides ownership -
+				// and not a provider setting, so it must not travel into a view's profile settings.
+				await provider.upsertProviderProfile(
+					"saved-profile",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "new-key" },
+					false,
+				)
+				const overlay = sibling["viewLocalState"].apiConfiguration ?? {}
+				expect(Object.hasOwn(overlay, "recordRevision")).toBe(false)
+				expect(overlay).toEqual({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "new-key",
+				})
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await sibling.dispose()
+			}
+		})
 		it("refreshes the task of a view that follows the saved profile though its pin follows another", async () => {
 			// Defensive: the doubles in this suite can leave console writes pending
 			// at worker teardown.
