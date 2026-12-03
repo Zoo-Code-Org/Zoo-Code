@@ -370,10 +370,18 @@ describe("KimiCodeHandler", () => {
 
 		expect(first.value).toEqual({ type: "text", text: "hi" })
 		expect(createCompletion).toHaveBeenCalledWith(expect.anything(), { signal: expect.any(AbortSignal) })
-		// toHaveBeenCalledWith compares an AbortSignal structurally, so any fresh signal
-		// would satisfy the shape above. setAbortSignal forwards the caller's signal, so
-		// pin the identity of the one this controller owns.
-		expect(createCompletion.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+		// toHaveBeenCalledWith compares an AbortSignal structurally, so any fresh signal would
+		// satisfy the shape above, which is why the signal is also read by identity. The inherited
+		// route bridges onto a controller of its own, so the identity that matters here is the
+		// opposite one: the SDK must not be handed this controller, and the caller's stop still has
+		// to reach the signal it got in its place - the stream above is still open at this point.
+		const requestSignal = createCompletion.mock.calls[0]?.[1]?.signal as AbortSignal
+		expect(requestSignal, "the inherited route does not hand the SDK the caller's own signal").not.toBe(
+			controller.signal,
+		)
+		expect(requestSignal.aborted, "the caller had not stopped yet").toBe(false)
+		controller.abort()
+		expect(requestSignal.aborted, "the caller's stop reaches the request-local signal").toBe(true)
 	})
 
 	it("rejects before any request when the createMessage abort signal is already aborted", async () => {
