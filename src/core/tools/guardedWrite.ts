@@ -189,13 +189,32 @@ export async function createIfAbsent(
 	verifyTarget?: () => Promise<string | undefined>,
 ): Promise<string | undefined> {
 	// Lock the key every other writer to this file uses: the resolved publish
-	// target, so a symlink alias and its referent share one lock.
-	return withFileLock(await resolveLockKey(absolutePath), async () => {
+	// target, so a symlink alias and its referent share one lock. The key is named here,
+	// outside the acquisition, because the primitive compares it against the key of the
+	// target it publishes from inside the lock (see the lock-identity check below).
+	const lockKey = await resolveLockKey(absolutePath)
+	return withFileLock(lockKey, async () => {
 		cancelledBeforePublish(absolutePath, displayPath, isCancelled)
 		// Bind the publish to the target the authorization check covers: the
 		// re-check runs first and returns the canonical path it authorized, and
 		// every step below acts on that fixed target.
 		const boundTarget = (await verifyTarget?.()) ?? absolutePath
+		// The lock held here was named from the caller's spelling before it was acquired, from
+		// the key every other writer to this file uses. If that name is a link whose referent
+		// moved while this operation waited for the lock, the target the re-check just
+		// authorized now lives behind a DIFFERENT lock: publishing it here would let a writer
+		// that holds the new key overwrite what is written, and the absence/version check above
+		// says nothing about it because it was run against a target this lock does not cover.
+		// Compare the key of the target about to be published with the key actually held - an
+		// alias and its referent resolve to the same key, so only a referent that really moved
+		// is refused. Row 4508417303. (The lookup is fail-closed like the one above it: a
+		// resolveLockKey that refuses after the wait is also a drift signal, so it propagates.)
+		if ((await resolveLockKey(boundTarget)) !== lockKey) {
+			throw new GuardRejectedError(
+				"Lock identity changed while this write waited -- the file it would publish is no longer the file this lock covers; retry the write now that the path has moved.",
+				displayPath,
+			)
+		}
 		try {
 			await fs.access(boundTarget)
 		} catch (error: unknown) {
@@ -255,12 +274,31 @@ export async function replaceIfVersion(
 	verifyTarget?: () => Promise<string | undefined>,
 ): Promise<string | undefined> {
 	// Lock the key every other writer to this file uses: the resolved publish
-	// target, so a symlink alias and its referent share one lock.
-	return withFileLock(await resolveLockKey(absolutePath), async () => {
+	// target, so a symlink alias and its referent share one lock. The key is named here,
+	// outside the acquisition, because the primitive compares it against the key of the
+	// target it publishes from inside the lock (see the lock-identity check below).
+	const lockKey = await resolveLockKey(absolutePath)
+	return withFileLock(lockKey, async () => {
 		cancelledBeforePublish(absolutePath, displayPath, isCancelled)
 		// Bind first: the version comparison and the publish must act on the same
 		// target the authorization check covered.
 		const boundTarget = (await verifyTarget?.()) ?? absolutePath
+		// The lock held here was named from the caller's spelling before it was acquired, from
+		// the key every other writer to this file uses. If that name is a link whose referent
+		// moved while this operation waited for the lock, the target the re-check just
+		// authorized now lives behind a DIFFERENT lock: publishing it here would let a writer
+		// that holds the new key overwrite what is written, and the absence/version check above
+		// says nothing about it because it was run against a target this lock does not cover.
+		// Compare the key of the target about to be published with the key actually held - an
+		// alias and its referent resolve to the same key, so only a referent that really moved
+		// is refused. Row 4508417303. (The lookup is fail-closed like the one above it: a
+		// resolveLockKey that refuses after the wait is also a drift signal, so it propagates.)
+		if ((await resolveLockKey(boundTarget)) !== lockKey) {
+			throw new GuardRejectedError(
+				"Lock identity changed while this write waited -- the file it would publish is no longer the file this lock covers; retry the write now that the path has moved.",
+				displayPath,
+			)
+		}
 		let currentVersion: string
 		try {
 			currentVersion = await computeVersionToken(boundTarget)

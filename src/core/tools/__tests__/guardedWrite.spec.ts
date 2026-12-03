@@ -42,7 +42,15 @@ vi.mock("../../../services/file-safety/safeWriteText", async (importOriginal) =>
 	const actual = await importOriginal<typeof import("../../../services/file-safety/safeWriteText")>()
 	return {
 		safeWriteText: vi.fn(),
-		resolveLockKey: vi.fn(async (p: string) => p),
+		// The real resolveLockKey names the file a lock covers: the referent when the path is a
+		// link, the path itself otherwise (safeWriteText.ts:536). The double has to follow the
+		// same realpath mapping a row installs, or an aliased write looks exactly like an alias
+		// that moved, and it must not throw when the lookup refuses - the real function keeps
+		// its own fallback for that, and rows that make realpath reject are testing reject.
+		resolveLockKey: vi.fn(async (p: string) => {
+			const fsDouble = await import("fs/promises")
+			return String(await fsDouble.realpath(String(p)).catch(() => p))
+		}),
 		PostCommitDurabilityError: actual.PostCommitDurabilityError,
 	}
 })
@@ -1283,6 +1291,82 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, canonical, "second", {
 				isCancelled: expect.any(Function),
 			})
+		})
+	})
+
+	describe("lock identity of the publish target", () => {
+		it("refuses to publish a target whose lock identity moved while the create waited", async () => {
+			// Row 4508417303. The key is named from the caller's spelling before the lock is
+			// acquired. A workspace alias moves from A to B while this write waits for A's
+			// lock, so the target the re-check authorizes is now behind B's lock: the
+			// absence check passes for a file this lock does not cover, and a writer holding
+			// B's key can overwrite what is published here. Refuse rather than publish under
+			// the wrong lock.
+			let referent = "a"
+			mockedResolveLockKey.mockImplementation(async (target) =>
+				referent === "a" ? "/lock/" + String(target) : "/lock/moved",
+			)
+			mockedWithFileLock.mockImplementation(async (filePath, operation) => {
+				// The alias moves while this acquisition is being waited for.
+				referent = "b"
+				return operation(path.resolve(filePath))
+			})
+			mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
+			mockedComputeVersionToken.mockResolvedValue("v2")
+			// The re-check under the lock resolves through the moved alias, so the target it
+			// authorizes - and the one published - is now B.
+			const authorized = async (): Promise<string> => "/real/b.txt"
+
+			await expect(
+				createIfAbsent(abs("alias.txt"), "content", "alias.txt", undefined, authorized),
+			).rejects.toThrow("Lock identity changed while this write waited")
+
+			expect(mockedSafeWriteText).not.toHaveBeenCalled()
+		})
+
+		it("refuses to publish a target whose lock identity moved while the update waited", async () => {
+			// The same drift, the compare-and-swap shape: the version was read from A, the
+			// alias moved to B while this write waited for A's lock, and the re-check now
+			// authorizes B. The version check would pass against a file this lock does not
+			// cover, so the publish would land on B with the holder of B's key unopposed.
+			let referent = "a"
+			mockedResolveLockKey.mockImplementation(async (target) =>
+				referent === "a" ? "/lock/" + String(target) : "/lock/moved",
+			)
+			mockedWithFileLock.mockImplementation(async (filePath, operation) => {
+				referent = "b"
+				return operation(path.resolve(filePath))
+			})
+			mockedComputeVersionToken.mockResolvedValue("v1")
+			const authorized = async (): Promise<string> => "/real/b.txt"
+
+			await expect(
+				replaceIfVersion(abs("alias.txt"), "v1", "content", "alias.txt", undefined, authorized),
+			).rejects.toThrow("Lock identity changed while this write waited")
+
+			expect(mockedSafeWriteText).not.toHaveBeenCalled()
+		})
+
+		it("publishes when the alias and its referent resolve to the same lock key", async () => {
+			// The comparison is about lock identity, not about spelling: an alias and the
+			// file it points at are one lock - that is what the key function is for - so a
+			// target that differs from the caller's spelling must still publish. Without this
+			// row, a check written against the spelling instead of the held key would pass
+			// every test above while rejecting every aliased write.
+			const sharedKey = "/lock/shared"
+			mockedResolveLockKey.mockImplementation(async (target) => {
+				const key = String(target)
+				return key === "/real/b.txt" || key === abs("alias.txt") ? sharedKey : "/lock/other"
+			})
+			mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
+			mockedComputeVersionToken.mockResolvedValue("v2")
+			const authorized = async (): Promise<string> => "/real/b.txt"
+
+			await createIfAbsent(abs("alias.txt"), "content", "alias.txt", undefined, authorized)
+
+			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
+			// isCancelled was not passed to the primitive, so the publish call has two arguments.
+			expect(mockedSafeWriteText).toHaveBeenCalledWith("/real/b.txt", "content")
 		})
 	})
 

@@ -17,8 +17,13 @@
 \*  F3  A commit happens without the recheck of that check under the lock.
 \*  F4  A link whose own check refused takes the write queued behind it out of the chain too,
 \*      so a waiting write is dropped instead of running after the refusal.
+\*  F5  The file the caller's spelling resolves to moves while the write is queued or is
+\*      waiting for the lock its key named, so the guard publishes a file that no longer sits
+\*      behind the lock it holds, and a writer holding the other key overwrites it.
 \* Invariants, each the opposite of one failure: PublishFollowsIssueOrder (F1),
-\* CheckBeforeCommit (F2), RecheckUnderLockBeforeCommit (F3), QueuedOrSettled (F4).
+\* CheckBeforeCommit (F2), RecheckUnderLockBeforeCommit (F3), QueuedOrSettled (F4), and
+\* NoDriftedPublish (F5): no writer is ever recorded as published under a lock that does not
+\* cover the file it published.
 \*
 \* Modes name the code, not the model: ReserveThenVerify is the fixed rule - guardedWrite
 \* reserves the link synchronously and the target check runs inside the link. VerifyThenReserve
@@ -27,6 +32,13 @@
 \* PropagateRefusal sabotages the chain's rule that a rejected predecessor is skipped rather
 \* than propagated. Each config changes one mechanism and nothing else, and each one below
 \* violates exactly one invariant, named in the Configs paragraph.
+\*
+\* LockIdentityOff turns off one comparison and nothing else: the check the fixed primitive
+\* performs before publishing, between the key it named and the file it is about to write. The
+\* referent of the caller's spelling is free to move in every config (MoveAlias takes file A to
+\* file B once), because without it the model cannot express "the file moved while we waited".
+\* Files = {"a", "b"} is the set of referents. lockKey is the key an acquisition holds: named
+\* from the caller's spelling at the moment that link reached the head of the chain.
 \*
 \* Expected before the run (written before running TLC, and before the fix was written into the
 \* model): in VerifyThenReserve an execution with commitOrder = <<w2, w1>> while
@@ -37,10 +49,26 @@
 \* primary config, and no violation of QueuedOrSettled there either, because the slot is taken
 \* at issue time so a write is never outside the chain while it is outstanding.
 \*
-\* Actual after the run (./check.sh WriteChainReservation, exit 0, all five configs behaving as
-\* assigned). Null results held: the primary config is clean. All four expected counterexamples
-\* appeared. Two things had to be corrected before they could appear, and both are worth
-\* recording because each was a modeling error, not a code finding:
+\* Expected before the run for the lock-identity extension (written before running TLC on the
+\* extended model, and before the identity check was written into it): with the key named before
+\* the acquisition and the referent free to move, the model should reach a commit whose held key
+\* names a different file than the one it published, so .LockIdentityOff violates NoDriftedPublish
+\* and nothing else; with the check on, no writer should ever enter drifted and the primary config
+\* should stay clean. The older configs must go on violating exactly the invariants named in the
+\* Configs paragraph - if one of them goes quiet, the new mechanism masked an older defect rather
+\* than leaving it visible. Expected null results: no violation in the primary config, and no line
+\* of the directory sweep changes for any other spec, because nothing outside this module was
+\* touched. Counts are expected to grow in every config, since two state components and two
+\* actions were added; growth by itself is not a finding.
+\*
+\* Actual after the run (./check.sh WriteChainReservation, exit 0, all six configs behaving as
+\* assigned, run again after the Expected paragraphs above were written). The null results held:
+\* the primary config is clean, and no line of the directory sweep changed for any other spec.
+\* Every expected counterexample appeared, each violating exactly the invariant the Configs
+\* paragraph names for its config. The new one, .LockIdentityOff, is: issue w1, check w1, recheck
+\* w1, take the lock - its key names file a; the alias moves, so the same spelling now resolves to
+\* file b; commit. drifted = {w1}. With the identity check on that commit is not enabled, so no
+\* writer ever enters drifted. Five corrections were needed; all five were modeling, not code:
 \*  C1  CheckOff first PASSED. The recheck step required the earlier check (w \in checked), so a
 \*      commit that skipped the check still had to pass through a recheck that implied it, and
 \*      the missing gate was masked. The recheck is a fresh resolution of the target in the code
@@ -55,63 +83,86 @@
 \*      check it was awaited on: the counterexample TLC returns for the parent is issue w1, issue
 \*      w2, check w1, check w2, reserve w2, reserve w1 - the shape the code actually produces
 \*      when the second write's resolution finishes first.
-\* Reachable-state counts, which are also the before/after of this code change: the fixed
-\* ordering (primary config) reaches 73 distinct states (109 generated, depth 9) and no
-\* violation; the parent ordering reaches 110 distinct states (170 generated, depth 11) and
-\* violates PublishFollowsIssueOrder. The three mechanism sabotages stop at their first
-\* violation: CheckOff 15 distinct states (depth 4), RecheckOff 10 (depth 4), PropagateRefusal
-\* 22 (depth 5). Before this spec existed the directory's full sweep listed 261 configs; after
-\* adding it the sweep lists 266 and every other line is unchanged.
+\*  C3  Adding link, lockKey and drifted left the four older actions' UNCHANGED lists short, and
+\*      TLC refused every config ("Successor state is not completely specified by action Issue ...
+\*      not assigned: drifted, lockKey, link") until all three were listed there too.
+\*  C4  A first attempt appended UNCHANGED <<checked, rechecked, refused, link>> to the end of the
+\*      Next disjunction. /\ binds tighter than \/, so it conjoined only the last action and every
+\*      config reported "unknown" instead of a verdict; [][Next]_vars already supplies stuttering.
+\*  C5  The file also carried the F1 comment twice in a row. It is removed; it changed no
+\*      behaviour and is recorded only so the line counts are not read as model changes.
+\* Reachable-state counts, this cell before (the model as first committed) and after (now),
+\* in distinct states with generated states and search depth: the primary config 73 (109,
+\* depth 9) becomes 290 (650, depth 12) and stays clean; .VerifyThenReserve 110 (170, depth
+\* 11) becomes 357 (732, depth 13) and still violates PublishFollowsIssueOrder; .CheckOff
+\* 15 (depth 4) becomes 56 (92, depth 5), .RecheckOff 10 (depth 4) becomes 37 (55, depth
+\* 5), .PropagateRefusal 22 (depth 5) becomes 81 (152, depth 6), each still violating only
+\* the invariant its own config is assigned. The new .LockIdentityOff reaches 127 distinct
+\* states (286, depth 7) and violates NoDriftedPublish: that is the guard-off behaviour, so
+\* the pair to read is 127 states whose traces include a publish recorded in drifted,
+\* against 290 clean states in which that commit is never enabled. Directory sweep: 261
+\* configs before this spec existed, 266 after it (previous cell), 267 now; every line
+\* outside WriteChainReservation is byte-identical between the two sweeps of this cell.
 \*
-\* Review ratchet (PR #1918): 2 covered, 1 added, 0 gap. Thread 4509011480 covers three
-\* invariants: it asks to "reserve each write's FIFO position before awaiting asynchronous
-\* verification, so same-task writes execute in submission order" - PublishFollowsIssueOrder -
-\* and in the same comment to "preserve the authorization checks and the under-lock recheck",
-\* which is CheckBeforeCommit and RecheckUnderLockBeforeCommit made into invariants so that
-\* "preserve" is a fact about the model rather than a promise about the diff. Thread 4508420830
-\* is the co-located finding at the same site (its text is not in the review store this lane
-\* fetched, so nothing is claimed about its wording beyond the citation); the two invariants it
-\* shares a location with are the pair above. QueuedOrSettled is the single added invariant: it
-\* comes from the rule already documented on enqueue - a rejected link is skipped, not
-\* propagated - and is here so that the reservation cannot be made safe by quietly cancelling
-\* whatever is queued behind it. No open thread at this site asks for anything this model
-\* cannot express, so the gap count is 0.
+\* Review ratchet (PR #1918): 3 threads covered, 1 added invariant, 0 gap. Thread 4509011480
+\* covers three invariants: it asks to "reserve each write's FIFO position before awaiting
+\* asynchronous verification, so same-task writes execute in submission order" -
+\* PublishFollowsIssueOrder - and in the same comment to "preserve the authorization checks and
+\* the under-lock recheck", which is CheckBeforeCommit and RecheckUnderLockBeforeCommit made into
+\* invariants so that "preserve" is a fact about the model rather than a promise about the diff.
+\* Thread 4508417303 asks to "check the authorized target's lock identity in both guarded
+\* primitives" so that an alias moving from A to B while a write waits for A's lock cannot publish
+\* B under A's lock - NoDriftedPublish. Thread 4508420830 is the co-located finding at the
+\* reservation site (its text is not in the review store this lane fetched, so nothing is claimed
+\* about its wording beyond the citation); the two invariants it shares a location with are the
+\* pair above. QueuedOrSettled remains the single added invariant: it comes from the rule already
+\* documented on enqueue - a rejected link is skipped, not propagated - and is here so that the
+\* reservation cannot be made safe by quietly cancelling whatever is queued behind it. No open
+\* thread at either site asks for anything this model cannot express, so the gap count is 0.
 \*
 \* Not modeled: two writers only (a third multiplies interleavings without adding a failure
-\* class); realpath and what it returns, including a link swapped between the check and the
-\* recheck - the model records whether a check finished, not what it saw; the file lock, so
-\* "under the lock" is modeled as "at the head of the chain", which is the link the lock covers;
-\* version tokens and the compare, so a stale write and a fresh one are the same step here;
-\* a check that fails for a writer that then commits anyway (refusal is the only way a check
-\* ends in refusal in this model); scheduling and any probability that the inversion actually
-\* occurs - TLC enumerates the interleaving, it does not weigh it; a commit that fails after its
-\* guards hold, which is the same reachable shape as one that has not run yet.
+\* class); what a check returns - the model records that a check finished and, separately, which
+\* file the spelling resolves to, so a link that moves is modeled but a check that read the wrong
+\* side of a swap is not; proper-lockfile's own retry, steal and stale semantics - the lock is
+\* modeled as the key an acquisition holds plus head-of-chain eligibility, and "under the lock"
+\* is still "at the head of the chain"; two chains reaching one file (different cwds, or another
+\* writer that names the key differently); version tokens and the compare, so a stale write and a
+\* fresh one are the same step here; a check that fails for a writer that then commits anyway
+\* (refusal is the only way a check ends in refusal here); scheduling and any probability that the
+\* drift actually occurs - TLC enumerates the interleaving, it does not weigh it; a commit that
+\* fails after its guards hold, which is the same reachable shape as one that has not run yet.
 \*
-\* Configs: WriteChainReservation.cfg (ReserveThenVerify, all three mechanisms on) must pass.
-\* Must fail, one invariant each: .VerifyThenReserve - the parent ordering - PublishFollows
-\* IssueOrder (QueuedOrSettled is written mode-guarded and stays silent there, so this cfg
-\* reports the ordering defect alone); .CheckOff - CheckBeforeCommit; .RecheckOff -
-\* RecheckUnderLockBeforeCommit; .PropagateRefusal - QueuedOrSettled.
+\* Configs (six): WriteChainReservation.cfg (ReserveThenVerify, all four mechanisms on) must
+\* pass. Must fail, one invariant each: .VerifyThenReserve - the parent ordering -
+\* PublishFollowsIssueOrder (QueuedOrSettled is written mode-guarded and stays silent there, so
+\* this cfg reports the ordering defect alone); .CheckOff - CheckBeforeCommit; .RecheckOff -
+\* RecheckUnderLockBeforeCommit; .PropagateRefusal - QueuedOrSettled; .LockIdentityOff -
+\* NoDriftedPublish.
 \*
-\* Cost, measured on this machine: ./check.sh WriteChainReservation over the primary config and
-\* the four variants took 4 s of wall time end to end, java cold start included, exit 0.
-\* ./check.sh all over this directory lists 261 configs without these five and 266 with them, all ok,
-\* exit 0, in 280 s of wall time; the line diff between the two runs is these five cfg lines and
-\* nothing else. (The run without them was launched in the background and its wall time was not
-\* captured; the 280 s is the run with them.)
-\* through ./check.sh, not from an estimate.
+\* Cost, measured on this machine through ./check.sh (WSL, java cold start included):
+\* ./check.sh WriteChainReservation over the primary config and the five variants took 6 s of wall
+\* time end to end, exit 0. ./check.sh all over this directory took 292 s before this cell's
+\* changes, listing 266 configs, and 290 s after them, listing 267; both exit 0, and the line diff
+\* between the two runs is the six WriteChainReservation lines - five rewritten, one added - and
+\* nothing else. One per-config log prints a "Finished in 59s" stamp while the six configs together
+\* ran inside the 6 s above, so that stamp is clock skew inside the JVM and the outer measurement
+\* is the one reported here.
 
 EXTENDS Naturals, Sequences
 
-CONSTANTS Writers, Mode, CheckOn, RecheckOn, PropagateRefusal
+CONSTANTS Writers, Files, Mode, CheckOn, RecheckOn, PropagateRefusal, LockIdentityCheck
 
-VARIABLES issueOrder, chain, checked, rechecked, commitOrder, refused
+VARIABLES issueOrder, chain, checked, rechecked, commitOrder, refused, link, lockKey, drifted
 
-vars == <<issueOrder, chain, checked, rechecked, commitOrder, refused>>
+vars == <<issueOrder, chain, checked, rechecked, commitOrder, refused, link, lockKey, drifted>>
 
 \* The set of values a sequence carries. Sequences.tla does not name it, and a sequence is a
 \* function, not a set, so spell it out.
 Elements(s) == { s[i] : i \in 1..Len(s) }
+
+\* The key a publish must be covered by is the one named from the caller's spelling BEFORE
+\* the lock was awaited; NoLock means no acquisition is held.
+NoLock == "none"
 
 \* Issued and neither committed nor refused yet.
 Outstanding(w) == w \in Elements(issueOrder) /\ w \notin Elements(commitOrder) /\ w \notin refused
@@ -133,6 +184,9 @@ TypeOK ==
   /\ checked \subseteq Writers
   /\ rechecked \subseteq Writers
   /\ refused \subseteq Writers
+  /\ link \in Files
+  /\ lockKey \in Files \cup {NoLock}
+  /\ drifted \subseteq Writers
 
 Init ==
   /\ issueOrder = <<>>
@@ -141,6 +195,9 @@ Init ==
   /\ rechecked = {}
   /\ commitOrder = <<>>
   /\ refused = {}
+  /\ link = "a"
+  /\ lockKey = NoLock
+  /\ drifted = {}
 
 \* The model calls the tool. In the fixed code the same synchronous call reserves the link,
 \* so issuing and reserving are one step; in the parent they were two, with the asynchronous
@@ -151,7 +208,7 @@ Issue(w) ==
   /\ IF Mode = "ReserveThenVerify"
        THEN chain' = Append(chain, w)
        ELSE UNCHANGED chain
-  /\ UNCHANGED <<checked, rechecked, commitOrder, refused>>
+  /\ UNCHANGED <<checked, rechecked, commitOrder, refused, link, lockKey, drifted>>
 
 \* The parent's second half: the slot was taken only once the asynchronous check had been
 \* awaited, so a write that was issued first can still be queued second.
@@ -162,7 +219,7 @@ Reserve(w) ==
   /\ w \in Elements(issueOrder)
   /\ w \notin Elements(chain)
   /\ chain' = Append(chain, w)
-  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, refused>>
+  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, refused, link, lockKey, drifted>>
 
 \* The asynchronous target check. Reserved first is what the fixed rule means by a
 \* reservation: a write cannot be checked before it holds its place on the chain.
@@ -172,7 +229,7 @@ TargetCheck(w) ==
   /\ w \notin checked
   /\ (Mode = "VerifyThenReserve") \/ w \in Elements(chain)
   /\ checked' = checked \cup {w}
-  /\ UNCHANGED <<issueOrder, chain, rechecked, commitOrder, refused>>
+  /\ UNCHANGED <<issueOrder, chain, rechecked, commitOrder, refused, link, lockKey, drifted>>
 
 \* The recheck the primitives run while the file lock is held: modeled as the head of the
 \* chain, because that is the link the lock covers. It is a fresh resolution of the target,
@@ -185,7 +242,27 @@ RecheckUnderLock(w) ==
   /\ w = Head(chain)
   /\ w \notin rechecked
   /\ rechecked' = rechecked \cup {w}
-  /\ UNCHANGED <<issueOrder, chain, checked, commitOrder, refused>>
+  /\ UNCHANGED <<issueOrder, chain, checked, commitOrder, refused, link, lockKey, drifted>>
+
+\* The referent of the caller's spelling moves while a write is queued or is waiting for its lock:
+\* file A becomes file B. One move only - a second move returns to the same two states and buys
+\* interleavings, not failure classes.
+MoveAlias ==
+  /\ link = "a"
+  /\ link' = "b"
+  /\ UNCHANGED <<issueOrder, chain, checked, rechecked, commitOrder, refused, lockKey, drifted>>
+
+\* The primitive names the key from the caller's spelling before it awaits the acquisition
+\* (guardedWrite.ts:195 for the create, :280 for the update), so the key is whatever that spelling
+\* resolves to AT THAT MOMENT. The head of the chain is the link that acquires, because the lock is
+\* taken inside the dequeued link.
+TakeLock(w) ==
+  /\ Outstanding(w)
+  /\ Len(chain) > 0
+  /\ w = Head(chain)
+  /\ lockKey = NoLock
+  /\ lockKey' = link
+  /\ UNCHANGED <<issueOrder, chain, checked, rechecked, commitOrder, refused, link, drifted>>
 
 Commit(w) ==
   /\ Outstanding(w)
@@ -193,9 +270,13 @@ Commit(w) ==
   /\ w = Head(chain)
   /\ (~CheckOn \/ w \in checked)
   /\ (~RecheckOn \/ w \in rechecked)
+  /\ lockKey # NoLock
+  /\ (~LockIdentityCheck \/ lockKey = link)
   /\ commitOrder' = Append(commitOrder, w)
   /\ chain' = Tail(chain)
-  /\ UNCHANGED <<issueOrder, checked, rechecked, refused>>
+  /\ lockKey' = NoLock
+  /\ drifted' = drifted \cup IF lockKey # link THEN {w} ELSE {}
+  /\ UNCHANGED <<issueOrder, checked, rechecked, refused, link>>
 
 \* The write's own check refused it: the link leaves the chain. enqueue skips a rejected
 \* predecessor rather than propagating it, so the link behind it still runs.
@@ -204,25 +285,27 @@ Refusal(w) ==
   /\ Len(chain) > 0
   /\ w = Head(chain)
   /\ w \in checked
-  /\ w \notin refused
+  /\ lockKey # NoLock
   /\ refused' = refused \cup {w}
   /\ chain' = IF ~PropagateRefusal
                  THEN Tail(chain)
                  ELSE IF Len(chain) <= 1
                       THEN <<>>
                       ELSE Tail(Tail(chain))
-  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder>>
+  /\ lockKey' = NoLock
+  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, link, drifted>>
 
 Next ==
   \/ \E w \in Writers : Issue(w)
   \/ \E w \in Writers : Reserve(w)
   \/ \E w \in Writers : TargetCheck(w)
   \/ \E w \in Writers : RecheckUnderLock(w)
+  \/ \E w \in Writers : TakeLock(w)
+  \/ MoveAlias
   \/ \E w \in Writers : Commit(w)
   \/ \E w \in Writers : Refusal(w)
 
 Spec == Init /\ [][Next]_vars
-\* F1. Nothing commits out of the order the model issued the writes in.
 \* F1. Nothing commits out of the order the model issued the writes in.
 PublishFollowsIssueOrder == IsSubseq(commitOrder, issueOrder, 1, 1)
 
@@ -231,6 +314,11 @@ CheckBeforeCommit == \A w \in Elements(commitOrder) : w \in checked
 
 \* F3. Every commit re-ran that check under the lock.
 RecheckUnderLockBeforeCommit == \A w \in Elements(commitOrder) : w \in rechecked
+
+\* F5. No write is published under a lock that does not cover it: drifted collects exactly the
+\* commits whose held key and the key of the file actually published disagree, so no writer ever
+\* entering drifted states that every publish was covered by the lock it believed in.
+NoDriftedPublish == drifted = {}
 
 \* F4. A write is never simply lost: while it is outstanding it still holds its place on the
 \* chain. Mode-guarded, because in VerifyThenReserve being outside the chain while the check is
