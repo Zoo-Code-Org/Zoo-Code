@@ -78,6 +78,7 @@ import {
 	modelIdKeys,
 	providerIdentifiers,
 	PROVIDER_SETTINGS_KEYS,
+	DEFAULT_PROFILE_RECORD_REVISION,
 	viewStateSchema,
 } from "@roo-code/types"
 import { RateLimitClock, createRateLimitClock } from "../task/RateLimitClock"
@@ -4819,6 +4820,13 @@ export class ClineProvider
 	 * handle their own overlays. A caller that opts in must not be holding this view's mutation
 	 * queue - the self commit below writes through the same view-local save the queue commit
 	 * uses, without re-entering it.
+	 *
+	 * Each commit re-reads the pinned profile's record and installs only while that record still
+	 * carries the id and write revision the snapshot captured. The sibling's mutation queue
+	 * orders the commit against that view's own saves; the pair check covers the writer the
+	 * queue cannot see - another host saving the same profile. A newer save wins, and the
+	 * view keeps the settings it already reported. A record that cannot be read is not
+	 * certified unchanged, so it installs nothing either.
 	 */
 	private async snapshotSiblingOverlaysBeforeSharedSettingsWrite(
 		activatedProfileName: string | undefined,
@@ -4846,36 +4854,57 @@ export class ClineProvider
 				}
 
 				try {
-					const { name: _siblingPinName, ...settings } = await this.providerSettingsManager.getProfile({
-						name: pinName,
-					})
-					// Commit through the sibling's own mutation queue with a pin re-check at
-					// commit time: the sibling may have activated a different profile (or
-					// gained a newer overlay) while this snapshot was in flight, and the
-					// captured settings must never land on top of a newer pin. Direct
-					// private access: compile-time safe across sibling instances.
+					// Strip exactly what the profile read used to strip - the name - so the settings object that
+					// lands in a pinned view is the same payload it was before this read existed. The id and
+					// the write revision come off the record, not out of that payload.
+					const {
+						name: _siblingPinName,
+						recordRevision: capturedRecordRevision,
+						...settings
+					} = await this.providerSettingsManager.readProfileRecordState(pinName)
+					const capturedId = settings.id
+					const capturedRevision = capturedRecordRevision ?? DEFAULT_PROFILE_RECORD_REVISION
+					// Commit through the sibling's own mutation queue. Three checks run at commit time, not
+					// at snapshot time: the pin may have moved, the view may have gained its own overlay,
+					// and the record may have been saved again since the snapshot - by this host's own queue
+					// or by another host the queue cannot see. The pair check is what stops a newer save
+					// from being paved with settings captured before it.
 					// This view's own pin (includeSelf) commits through the same view-local save the queue
 					// commit below uses, without re-entering this view's mutation queue - a caller that
 					// already holds it would deadlock - and its caller posts state when it is done.
+					// The re-check reads through this view's manager - the one the snapshot read used: the two
+					// windows share one datastore, and the pair has to be compared in the same write group
+					// the capture was taken in.
+					const recordStillMatchesSnapshot = async (): Promise<boolean> => {
+						try {
+							const current = await this.providerSettingsManager.readProfileRecordState(pinName)
+							return (
+								current.id === capturedId &&
+								(current.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION) === capturedRevision
+							)
+						} catch {
+							return false
+						}
+					}
 					if (instance === this) {
-						if (this.pinnedProfileName === pinName && this.viewLocalState.apiConfiguration === undefined) {
-							await this._saveViewLocalStateFromMutation({
-								apiConfiguration: settings as ProviderSettings,
-							})
+						if (
+							this.pinnedProfileName === pinName &&
+							this.viewLocalState.apiConfiguration === undefined &&
+							(await recordStillMatchesSnapshot())
+						) {
+							await this._saveViewLocalStateFromMutation({ apiConfiguration: settings })
 						}
 						return
 					}
-
 					await instance["enqueueProviderProfileMutation"](async () => {
 						if (
 							instance.pinnedProfileName !== pinName ||
-							instance.viewLocalState.apiConfiguration !== undefined
+							instance.viewLocalState.apiConfiguration !== undefined ||
+							!(await recordStillMatchesSnapshot())
 						) {
 							return
 						}
-						await instance._saveViewLocalStateFromMutation({
-							apiConfiguration: settings as ProviderSettings,
-						})
+						await instance._saveViewLocalStateFromMutation({ apiConfiguration: settings })
 						await instance.postStateToWebview()
 					})
 				} catch (error) {

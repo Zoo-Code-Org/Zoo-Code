@@ -5,7 +5,7 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import { getModelId, RooCodeEventName, type ProviderSettings } from "@roo-code/types"
+import { DEFAULT_PROFILE_RECORD_REVISION, getModelId, RooCodeEventName, type ProviderSettings } from "@roo-code/types"
 
 import { ContextProxy } from "../../config/ContextProxy"
 import type { Mode } from "../../../shared/modes"
@@ -279,6 +279,13 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterModelId: "openai/gpt-4",
 			}),
+			// The record read follows the current getProfile mock, exactly as saveConfig above
+			// repoints it: rows reassign getProfile for their own scenario, and the record the
+			// snapshot hands back has to be that record.
+			readProfileRecordState: vi.fn(async (name: string) => ({
+				...(await currentGetProfile()({ name })),
+				recordRevision: DEFAULT_PROFILE_RECORD_REVISION,
+			})),
 		}
 
 		// Get the buildApiHandler mock

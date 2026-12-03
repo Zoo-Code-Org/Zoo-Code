@@ -43,14 +43,19 @@
 \* Agent time is not measured.
 \* Review: PR 1565 thread 4648093359. Findings: 3 covered (F1, F2, F4 are the three asks in
 \* that thread), 1 added (F3, the restored revision, from the same thread's first sentence),
-\* 1 gap (the view-local mutation queue that orders the install against a sibling's own save
-\* is not modeled here; the ClineProvider rows are the pins for it).
+\* 1 gap (the view-local mutation queue that orders the install against a sibling's own
+\* save is not modeled in this file). SiblingOverlayOwnership.tla, added in the same cell
+\* of the same thread, models that queue with its commit-time pair check, so the gap this
+\* cell declared is closed outside this file; the ClineProvider rows named here as its
+\* pins are covered directly there. This file keeps the gap in its own count: its model
+\* still has no queue.
 \* Property test: the vitest rows named in the commit body are the tests for F1 to F4. No
 \* fuzz harness exists for the profile store, so the spec records that as a gap.
 \* Configs: ProfileRecordRevision.cfg must pass. Must fail: .ReadsQuotingStaleRevision,
 \* .IdenticalValueResave, .RestorePreservesRevision, .PublishAfterNewerSave.
-\* Not modeled: a second profile name, secret storage, the mutation queue, the webview, and
-\* a write that lands after the install (the next refresh sees that value).
+\* Not modeled: a second profile name, secret storage, the webview, and a write that lands
+\* after the install (the next refresh sees that value). The mutation queue lives in
+\* SiblingOverlayOwnership.tla.
 
 EXTENDS Naturals
 

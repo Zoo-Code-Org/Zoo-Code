@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type * as vscode from "vscode"
 
-import { providerIdentifiers } from "@roo-code/types"
+import { DEFAULT_PROFILE_RECORD_REVISION, providerIdentifiers } from "@roo-code/types"
 import type { RooCodeSettings } from "@roo-code/types"
 
 import { API } from "../api"
@@ -26,12 +26,61 @@ vi.mock("@roo-code/ipc", () => ({
 // below, which installs its own.
 const runManagerSectionInline = <T>(cb: () => Promise<T>): Promise<T> => cb()
 
-// The manager double for the profile store: hasConfig, getProfile, saveConfig and deleteConfig all
-// read and write one map, so the existence re-read that the compensation runs inside the critical
-// section sees the record this call saved - which is what the section orders in production. A
-// static hasConfig mock cannot model that: it answers "absent" both before the save and after it.
+// One entry of the profile store double: the record, its id, and the write revision the manager
+// owns. The revision is what tells a reader whether the record it last saw is still the stored
+// one - the id alone cannot, because saveConfig keeps an existing record id on an overwrite.
+type ProfileStoreEntry = { id: string; settings: Record<string, unknown>; revision: number }
+
+const seedProfileStoreEntries = (
+	seed: Record<string, { id: string; settings: Record<string, unknown> }>,
+): Map<string, ProfileStoreEntry> =>
+	new Map(
+		Object.entries(seed).map(([name, entry]) => [
+			name,
+			{ id: entry.id, settings: entry.settings, revision: DEFAULT_PROFILE_RECORD_REVISION },
+		]),
+	)
+
+// The record methods over one entry map: the read that hands back the pair a caller may certify
+// itself against, and the compare-and-set write that lands only while that pair is still stored.
+// A successful restore writes the stored revision back unchanged, as the production manager does.
+const makeProfileRecordMethods = (entries: Map<string, ProfileStoreEntry>) => ({
+	readProfileRecordState: vi.fn((name: string) => {
+		const entry = entries.get(name)
+		if (!entry) {
+			return Promise.reject(new Error(`Profile "${name}" does not exist`))
+		}
+		return Promise.resolve({ id: entry.id, recordRevision: entry.revision, ...entry.settings })
+	}),
+	restoreProfileRecord: vi.fn(
+		(
+			name: string,
+			record: { id?: string; recordRevision?: number } & Record<string, unknown>,
+			expected: { id?: string; revision: number },
+		) => {
+			const current = entries.get(name)
+			const currentRevision = current?.revision ?? DEFAULT_PROFILE_RECORD_REVISION
+			if (!current || current.id !== expected.id || currentRevision !== expected.revision) {
+				return Promise.resolve(false)
+			}
+			const { id: recordId, recordRevision: _recordRevision, ...settings } = record
+			if (recordId !== expected.id) {
+				return Promise.resolve(false)
+			}
+			entries.set(name, { id: recordId, settings, revision: currentRevision })
+			return Promise.resolve(true)
+		},
+	),
+})
+
+// The manager double for the profile store: hasConfig, getProfile, saveConfig, deleteConfig and
+// the two record methods all read and write one map, so the re-reads that the compensation runs
+// inside the critical section see the record this call saved - which is what the section orders
+// in production. A static hasConfig mock cannot model that: it answers "absent" both before the
+// save and after it. saveConfig bumps the revision on every write, identical-value or not.
 const makeProfileStoreDouble = (seed: Record<string, { id: string; settings: Record<string, unknown> }> = {}) => {
-	const entries = new Map(Object.entries(seed))
+	const entries = seedProfileStoreEntries(seed)
+	const recordMethods = makeProfileRecordMethods(entries)
 	const hasConfig = vi.fn((name: string) => Promise.resolve(entries.has(name)))
 	const getProfile = vi.fn(({ name }: { name: string }) => {
 		const entry = entries.get(name)
@@ -41,23 +90,29 @@ const makeProfileStoreDouble = (seed: Record<string, { id: string; settings: Rec
 		return Promise.resolve({ name, id: entry.id, ...entry.settings })
 	})
 	const saveConfig = vi.fn((name: string, settings: Record<string, unknown>) => {
-		const id = entries.get(name)?.id ?? "created-id"
-		entries.set(name, { id, settings })
+		const existing = entries.get(name)
+		const id = existing?.id ?? "created-id"
+		entries.set(name, {
+			id,
+			settings,
+			revision: (existing?.revision ?? DEFAULT_PROFILE_RECORD_REVISION) + 1,
+		})
 		return Promise.resolve(id)
 	})
 	const deleteConfig = vi.fn((name: string) => {
 		entries.delete(name)
 		return Promise.resolve()
 	})
-	return { entries, hasConfig, getProfile, saveConfig, deleteConfig }
+	return { entries, hasConfig, getProfile, saveConfig, deleteConfig, ...recordMethods }
 }
 
 // A second extension-host window reaches the same profile store through its own manager instance:
 // the datastore is shared, the instance is not. These are the record methods pointed at an entry
 // map another double already owns, which is how a competing writer changes a record after this call
 // saved it and before this call compensates. The id is preserved on an overwrite exactly as the
-// production manager does, which is what makes the id alone useless as an ownership test.
-const makeSharedStoreManagerView = (entries: Map<string, { id: string; settings: Record<string, unknown> }>) => ({
+// production manager does, and the revision moves - which is what tells this call's own write
+// apart from a second view that re-saved the same values.
+const makeSharedStoreManagerView = (entries: Map<string, ProfileStoreEntry>) => ({
 	hasConfig: (name: string) => Promise.resolve(entries.has(name)),
 	getProfile: ({ name }: { name: string }) => {
 		const entry = entries.get(name)
@@ -67,14 +122,20 @@ const makeSharedStoreManagerView = (entries: Map<string, { id: string; settings:
 		return Promise.resolve({ name, id: entry.id, ...entry.settings })
 	},
 	saveConfig: (name: string, settings: Record<string, unknown>) => {
-		const id = entries.get(name)?.id ?? "other-window-id"
-		entries.set(name, { id, settings })
+		const existing = entries.get(name)
+		const id = existing?.id ?? "other-window-id"
+		entries.set(name, {
+			id,
+			settings,
+			revision: (existing?.revision ?? DEFAULT_PROFILE_RECORD_REVISION) + 1,
+		})
 		return Promise.resolve(id)
 	},
 	deleteConfig: (name: string) => {
 		entries.delete(name)
 		return Promise.resolve()
 	},
+	...makeProfileRecordMethods(entries),
 })
 describe("API - configuration", () => {
 	it("persists every supplied mode API config mapping", async () => {
@@ -198,6 +259,7 @@ describe("API - configuration", () => {
 		expect(store.entries.get("default")).toEqual({
 			id: "prior-id",
 			settings: { apiProvider: providerIdentifiers.openrouter },
+			revision: DEFAULT_PROFILE_RECORD_REVISION,
 		})
 	})
 
@@ -301,7 +363,8 @@ describe("API - configuration", () => {
 	it("restores the stored profile and shared settings when the refresh fails after the save", async () => {
 		const setValues = vi.fn().mockRejectedValue(new Error("refresh down"))
 		// The store double keeps the compensation re-read honest: this call creates the record, so the
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const store = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } = store
 		const setModeConfig = vi.fn().mockResolvedValue(undefined)
 		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
@@ -325,6 +388,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				setModeConfig,
 				runExclusiveAcrossInstances: runManagerSectionInline,
 			},
@@ -370,7 +435,8 @@ describe("API - configuration", () => {
 			return Promise.resolve(undefined)
 		})
 		// The store double keeps the compensation re-read honest: this call creates the record, so the
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const store = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } = store
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
 		// The shared store carries one mode and pin; this view's overlay carries another, and
 		// getConfiguration() - which the rollback replays - merges the overlay over shared state.
@@ -393,6 +459,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				setModeConfig: vi.fn().mockResolvedValue(undefined),
 				runExclusiveAcrossInstances: runManagerSectionInline,
 			},
@@ -441,6 +509,12 @@ describe("API - configuration", () => {
 			apiProvider: providerIdentifiers.anthropic,
 			apiKey: "old-key",
 		}
+		// The record methods stand in for the manager pair: the read answers with the record and the
+		// revision it carries, and the restore always lands while the pair is offered.
+		const readProfileRecordState = vi
+			.fn()
+			.mockResolvedValue({ ...previousRecord, id: "pinned-id", recordRevision: DEFAULT_PROFILE_RECORD_REVISION })
+		const restoreProfileRecord = vi.fn().mockResolvedValue(true)
 		const provider = {
 			context: {},
 			on: vi.fn(),
@@ -462,6 +536,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig: vi.fn().mockResolvedValue(true),
 				getProfile: vi.fn().mockResolvedValue(previousRecord),
+				readProfileRecordState,
+				restoreProfileRecord,
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			},
@@ -487,7 +563,14 @@ describe("API - configuration", () => {
 		// Rollback restores the prior record (minus name/id bookkeeping) instead of
 		// deleting the profile that existed before the call, and replays it to the
 		// sibling overlays pinned to the saved profile.
-		expect(saveConfig).toHaveBeenLastCalledWith("pinned", expect.objectContaining({ apiKey: "old-key" }))
+		// The prior record goes back through the store compare-and-set, which verifies the pair this
+		// call stored: the id the save returned and the revision the record carries now.
+		expect(saveConfig).toHaveBeenCalledTimes(1)
+		expect(restoreProfileRecord).toHaveBeenCalledWith(
+			"pinned",
+			expect.objectContaining({ id: "pinned-id", apiKey: "old-key" }),
+			{ id: "pinned-id", revision: DEFAULT_PROFILE_RECORD_REVISION },
+		)
 		expect(deleteConfig).not.toHaveBeenCalled()
 		expect(refreshSpy).toHaveBeenCalledWith("pinned", expect.objectContaining({ apiKey: "old-key" }))
 		expect(postStateToWebview).not.toHaveBeenCalled()
@@ -497,7 +580,8 @@ describe("API - configuration", () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		// The store double keeps the compensation re-read honest: this call creates the record, so
 		// the re-read inside the critical section must find it rather than repeat the pre-call answer.
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const store = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } = store
 		const setModeConfig = vi.fn().mockRejectedValue(new Error("mode write failed"))
 		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
 		// The shared-pair restore below writes the shared store directly, so it gets its own
@@ -523,6 +607,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				setModeConfig,
 				// The code mode had no mapping before: rollback must clear the
 				// mapping this call created rather than leave it pointing at the
@@ -569,7 +655,8 @@ describe("API - configuration", () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const store = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } = store
 		const setModeConfig = vi.fn().mockRejectedValue(new Error("mode write down"))
 		const sharedBefore = { apiProvider: providerIdentifiers.anthropic, apiKey: "sk-shared-old" }
 		// apiKey is secret-shaped, so getConfiguration() drops it from the snapshot the rollback replays;
@@ -590,6 +677,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				setModeConfig,
 				runExclusiveAcrossInstances: runManagerSectionInline,
@@ -631,7 +720,8 @@ describe("API - configuration", () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const store = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } = store
 		const setModeConfig = vi.fn().mockRejectedValue(new Error("mode write down"))
 		const sharedBefore = { apiProvider: providerIdentifiers.anthropic }
 		// vertexKeyFile is a sensitive provider key: the getter surface drops it, and the
@@ -655,6 +745,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				setModeConfig,
 				runExclusiveAcrossInstances: runManagerSectionInline,
@@ -697,7 +789,8 @@ describe("API - configuration", () => {
 		const setValues = vi.fn(async (values: RooCodeSettings, options?: { savedProfileName?: string }) => {
 			written.push({ values, options })
 		})
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const store = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } = store
 		const setModeConfig = vi.fn().mockRejectedValue(new Error("mode write failed"))
 		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
 		const sharedSetValues = vi.fn().mockResolvedValue(undefined)
@@ -725,6 +818,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				runExclusiveAcrossInstances: runManagerSectionInline,
@@ -765,7 +860,8 @@ describe("API - configuration", () => {
 
 	it("restores this window mode mapping when a mode mapping write is rolled back", async () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const store = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } = store
 		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
 		const sharedSetValues = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
@@ -801,6 +897,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				setModeConfig: managerSetModeConfig,
 				// architect was mapped before the call, code was not.
 				getModeConfigId: vi.fn(async (mode: string) =>
@@ -853,7 +951,8 @@ describe("API - configuration", () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		// The store double keeps the compensation re-read honest: this call creates the record, so
 		// the re-read inside the critical section must find it rather than repeat the pre-call answer.
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const store = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } = store
 		const setModeConfig = vi.fn().mockRejectedValue(new Error("mode write failed"))
 		const setProviderSettings = vi.fn().mockResolvedValue(undefined)
 		const sharedSetValues = vi.fn().mockResolvedValue(undefined)
@@ -879,6 +978,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				runExclusiveAcrossInstances: runManagerSectionInline,
@@ -931,14 +1032,12 @@ describe("API - configuration", () => {
 			const run = queue.then(cb)
 			// A settled-clean owner keeps one failed section from poisoning the queue for the next
 			// caller, which is why the production queue stores one.
-			queue = run.then(
-				() => {},
-				() => {},
-			)
+			queue = run.then(() => {})
 			return run
 		}
 		const callOrder: string[] = []
-		const records = new Map<string, { id: string; settings: Record<string, unknown> }>()
+		const records = new Map<string, ProfileStoreEntry>()
+		const recordMethods = makeProfileRecordMethods(records)
 		let releaseOtherView: (() => void) | undefined
 		const otherViewCreate = new Promise<void>((resolve) => {
 			releaseOtherView = resolve
@@ -946,7 +1045,11 @@ describe("API - configuration", () => {
 		const otherView = runExclusiveAcrossInstances(async () => {
 			callOrder.push("other view entered the section")
 			await otherViewCreate
-			records.set("pinned", { id: "other-view-id", settings: { apiKey: "other-view-secret" } })
+			records.set("pinned", {
+				id: "other-view-id",
+				settings: { apiKey: "other-view-secret" },
+				revision: (records.get("pinned")?.revision ?? DEFAULT_PROFILE_RECORD_REVISION) + 1,
+			})
 			callOrder.push("other view created the record")
 		})
 		const hasConfig = vi.fn((name: string) => {
@@ -963,7 +1066,11 @@ describe("API - configuration", () => {
 			// A store that keeps an existing record id on an overwrite is what the production
 			// manager does, and it is the reason the compensation has to compare ids.
 			const id = records.get(name)?.id ?? "this-call-id"
-			records.set(name, { id, settings })
+			records.set(name, {
+				id,
+				settings,
+				revision: (records.get(name)?.revision ?? DEFAULT_PROFILE_RECORD_REVISION) + 1,
+			})
 			callOrder.push("this call saved the record")
 			return Promise.resolve(id)
 		})
@@ -1000,6 +1107,7 @@ describe("API - configuration", () => {
 				runExclusiveAcrossInstances,
 				hasConfig,
 				getProfile,
+				...recordMethods,
 				saveConfig,
 				deleteConfig,
 				setModeConfig,
@@ -1036,9 +1144,16 @@ describe("API - configuration", () => {
 		expect(records.get("pinned")).toEqual({
 			id: "other-view-id",
 			settings: expect.objectContaining({ apiKey: "other-view-secret" }),
+			revision: DEFAULT_PROFILE_RECORD_REVISION + 2,
 		})
-		expect(saveConfig).toHaveBeenCalledTimes(2)
-		expect(saveConfig).toHaveBeenLastCalledWith("pinned", expect.objectContaining({ apiKey: "other-view-secret" }))
+		// The forward save is the only saveConfig; the prior record goes back through the store
+		// compare-and-set, which verifies the pair this call stored under the other view id.
+		expect(saveConfig).toHaveBeenCalledTimes(1)
+		expect(recordMethods.restoreProfileRecord).toHaveBeenCalledWith(
+			"pinned",
+			expect.objectContaining({ id: "other-view-id", apiKey: "other-view-secret" }),
+			{ id: "other-view-id", revision: DEFAULT_PROFILE_RECORD_REVISION + 2 },
+		)
 		expect(postStateToWebview).not.toHaveBeenCalled()
 	})
 
@@ -1048,7 +1163,7 @@ describe("API - configuration", () => {
 		// and deleting it here would remove that other view record together with its secret. The
 		// store is live-backed so the re-read inside the section sees the rewrite, which a static
 		// hasConfig mock cannot model.
-		const records = new Map<string, { id: string; settings: Record<string, unknown> }>()
+		const records = new Map<string, ProfileStoreEntry>()
 		const hasConfig = vi.fn((name: string) => Promise.resolve(records.has(name)))
 		const getProfile = vi.fn(({ name }: { name: string }) => {
 			const entry = records.get(name)
@@ -1057,7 +1172,11 @@ describe("API - configuration", () => {
 				: Promise.reject(new Error(`Profile "${name}" does not exist`))
 		})
 		const saveConfig = vi.fn((name: string, settings: Record<string, unknown>) => {
-			records.set(name, { id: "this-call-id", settings })
+			records.set(name, {
+				id: "this-call-id",
+				settings,
+				revision: (records.get(name)?.revision ?? DEFAULT_PROFILE_RECORD_REVISION) + 1,
+			})
 			return Promise.resolve("this-call-id")
 		})
 		const deleteConfig = vi.fn((name: string) => {
@@ -1067,7 +1186,11 @@ describe("API - configuration", () => {
 		const setModeConfig = vi.fn(async () => {
 			// The interleaving the guard is for: another locked writer replaces the record this
 			// call had created, under its own id.
-			records.set("pinned", { id: "other-view-id", settings: { apiKey: "other-view-secret" } })
+			records.set("pinned", {
+				id: "other-view-id",
+				settings: { apiKey: "other-view-secret" },
+				revision: (records.get("pinned")?.revision ?? DEFAULT_PROFILE_RECORD_REVISION) + 1,
+			})
 			throw new Error("mode write failed")
 		})
 		const setValues = vi.fn().mockResolvedValue(undefined)
@@ -1090,6 +1213,7 @@ describe("API - configuration", () => {
 				runExclusiveAcrossInstances: runManagerSectionInline,
 				hasConfig,
 				getProfile,
+				...makeProfileRecordMethods(records),
 				saveConfig,
 				deleteConfig,
 				setModeConfig,
@@ -1120,6 +1244,7 @@ describe("API - configuration", () => {
 		expect(records.get("pinned")).toEqual({
 			id: "other-view-id",
 			settings: expect.objectContaining({ apiKey: "other-view-secret" }),
+			revision: expect.any(Number),
 		})
 		expect(saveConfig).toHaveBeenCalledTimes(1)
 		expect(postStateToWebview).not.toHaveBeenCalled()
@@ -1148,7 +1273,9 @@ describe("API - configuration", () => {
 			store.taskHistory = "other-view-tasks"
 			throw new Error("mode write failed")
 		})
-		const { saveConfig, deleteConfig, hasConfig, getProfile } = makeProfileStoreDouble()
+		const profileStore = makeProfileStoreDouble()
+		const { saveConfig, deleteConfig, hasConfig, getProfile, readProfileRecordState, restoreProfileRecord } =
+			profileStore
 		const sharedSetValues = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
 		const provider = {
@@ -1171,6 +1298,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig,
 				getProfile,
+				readProfileRecordState,
+				restoreProfileRecord,
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 				runExclusiveAcrossInstances: runManagerSectionInline,
@@ -1246,6 +1375,8 @@ describe("API - configuration", () => {
 				deleteConfig,
 				hasConfig: vi.fn().mockResolvedValue(true),
 				getProfile: vi.fn().mockResolvedValue(previousRecord),
+				readProfileRecordState: vi.fn().mockResolvedValue({ ...previousRecord, id: "pinned-id" }),
+				restoreProfileRecord: vi.fn().mockResolvedValue(true),
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			},
@@ -1290,7 +1421,9 @@ describe("API - configuration", () => {
 		snapshot,
 		beforeFailingModeWrite,
 		profileReader,
+		recordReader,
 		compensationWrite,
+		recreateAfterDelete,
 		productionSetValues,
 	}: {
 		records: Record<string, { id: string; settings: Record<string, unknown> }>
@@ -1304,10 +1437,20 @@ describe("API - configuration", () => {
 			store: ReturnType<typeof makeProfileStoreDouble>
 			otherWindowManager: ReturnType<typeof makeSharedStoreManagerView>
 		}) => (params: { name: string }) => Promise<unknown>
-		// Makes the compensation write itself fail: "save" rejects the restore save (the second save this
-		// call makes - the first is the forward write and must land), "delete" rejects the only delete.
-		// Neither mutates the entry it rejects, which is what a storage failure leaves behind.
+		// Replaces the record reads (readProfileRecordState) only, so a test can make the read the
+		// compensation runs fail while the earlier reads that set up the scenario still succeed.
+		recordReader?: (deps: {
+			store: ReturnType<typeof makeProfileStoreDouble>
+			otherWindowManager: ReturnType<typeof makeSharedStoreManagerView>
+		}) => (name: string) => Promise<unknown>
+		// Makes the compensation write itself fail: "save" rejects the record restore (the
+		// compare-and-set write the rollback makes when the profile existed), "delete" rejects the
+		// only delete. Neither mutates the entry it rejects, which is what a storage failure leaves
+		// behind.
 		compensationWrite?: "save" | "delete"
+		// Re-creates the profile through the second window immediately after the compensation delete,
+		// so the replay finds a record this call never wrote where it expected an absent name.
+		recreateAfterDelete?: boolean
 		// Routes the settings write through the production ClineProvider#setValues instead of a no-op, with
 		// only its persistence boundaries mocked, so the sibling refresh that setter drives for a saved
 		// profile is real in the test rather than hidden by the double.
@@ -1315,23 +1458,27 @@ describe("API - configuration", () => {
 	}) => {
 		const store = makeProfileStoreDouble(records)
 		const deps = { store, otherWindowManager: makeSharedStoreManagerView(store.entries) }
-		// The compensation-write seam: the store double stays the source of truth, only the write that the
+		// The compensation-write seam: the store double stays the source of truth, only the write the
 		// compensation performs is made to reject, and it rejects before touching the entry.
-		let saveCalls = 0
-		const saveConfig =
+		// The forward write goes through the store double, which stays the source of truth for the
+		// re-reads the compensation performs inside the critical section.
+		const saveConfig = vi.fn(store.saveConfig)
+		const restoreProfileRecord =
 			compensationWrite === "save"
-				? vi.fn((name: string, settings: Record<string, unknown>) => {
-						saveCalls += 1
-						if (saveCalls === 2) {
-							return Promise.reject(new Error("compensation save failed"))
-						}
-						return store.saveConfig(name, settings)
-					})
-				: store.saveConfig
+				? vi.fn().mockRejectedValue(new Error("compensation restore failed"))
+				: vi.fn(store.restoreProfileRecord)
 		const deleteConfig =
 			compensationWrite === "delete"
 				? vi.fn((_name: string) => Promise.reject(new Error("compensation delete failed")))
-				: store.deleteConfig
+				: recreateAfterDelete
+					? vi.fn(async (name: string) => {
+							await store.deleteConfig(name)
+							await deps.otherWindowManager.saveConfig(name, {
+								apiProvider: providerIdentifiers.anthropic,
+								apiKey: "recreated-key",
+							})
+						})
+					: vi.fn(store.deleteConfig)
 		// The persistence boundaries of the production setter: the shared write, the per-view record and the
 		// sibling-overlay snapshot are mocked; the validation, ordering and the refresh it drives are not.
 		const saveViewLocalStateSpy = vi.fn().mockResolvedValue(undefined)
@@ -1377,6 +1524,8 @@ describe("API - configuration", () => {
 				runExclusiveAcrossInstances: runManagerSectionInline,
 				hasConfig: store.hasConfig,
 				getProfile: profileReader ? profileReader(deps) : store.getProfile,
+				readProfileRecordState: recordReader ? recordReader(deps) : store.readProfileRecordState,
+				restoreProfileRecord,
 				saveConfig,
 				deleteConfig,
 				setModeConfig: managerSetModeConfig,
@@ -1403,6 +1552,7 @@ describe("API - configuration", () => {
 			store,
 			setValues,
 			managerSetModeConfig,
+			restoreProfileRecord,
 			refreshSpy,
 			overlaySnapshotSpy,
 			saveViewLocalStateSpy,
@@ -1416,7 +1566,8 @@ describe("API - configuration", () => {
 		// call, so the compensation used to write the prior record back whatever the store held. A second
 		// window saves the same profile after this call releases the manager section, and this call own
 		// save - not that write - is what moved the value away from the prior record, so the ownership
-		// base is the value this call wrote. The newer record stays and the rest of the rollback runs.
+		// base is the pair this call wrote - id and write revision. The newer record stays and the
+		// rest of the rollback runs.
 		const priorSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "prior-key" }
 		const { api, store, managerSetModeConfig, setValues, outputChannel } = makeRollbackHarness({
 			records: { pinned: { id: "pinned-id", settings: priorSettings } },
@@ -1437,10 +1588,11 @@ describe("API - configuration", () => {
 			}),
 		).rejects.toThrow("mode write failed")
 
-		// The second window record survives: this call saved the profile once, wrote nothing back over it,
-		// and deleted nothing.
+		// The second window record survives: this call saved the profile once, ran no restore
+		// compare-and-set against its own pair, and deleted nothing.
 		expect(store.entries.get("pinned")?.settings).toEqual(expect.objectContaining({ apiKey: "other-window-key" }))
 		expect(store.saveConfig).toHaveBeenCalledTimes(1)
+		expect(store.restoreProfileRecord).not.toHaveBeenCalled()
 		expect(store.deleteConfig).not.toHaveBeenCalled()
 		expect(outputChannel.appendLine).toHaveBeenCalledWith(
 			expect.stringContaining("skipped restoring the profile record 'pinned'"),
@@ -1470,9 +1622,18 @@ describe("API - configuration", () => {
 			}),
 		).rejects.toThrow("mode write failed")
 
-		expect(store.saveConfig).toHaveBeenCalledTimes(2)
-		expect(store.saveConfig).toHaveBeenLastCalledWith("pinned", expect.objectContaining({ apiKey: "prior-key" }))
+		// The forward save is the only saveConfig; the prior record goes back through the store own
+		// compare-and-set, which verifies the pair this call stored before it writes anything.
+		expect(store.saveConfig).toHaveBeenCalledTimes(1)
+		expect(store.restoreProfileRecord).toHaveBeenCalledWith(
+			"pinned",
+			expect.objectContaining({ id: "pinned-id", apiKey: "prior-key" }),
+			{ id: "pinned-id", revision: DEFAULT_PROFILE_RECORD_REVISION + 1 },
+		)
 		expect(store.entries.get("pinned")?.settings).toEqual(expect.objectContaining({ apiKey: "prior-key" }))
+		// A restore leaves the revision the verified record carried, so a reader that captured the
+		// restored record goes on treating it as current.
+		expect(store.entries.get("pinned")?.revision).toBe(DEFAULT_PROFILE_RECORD_REVISION + 1)
 		expect(store.deleteConfig).not.toHaveBeenCalled()
 		expect(outputChannel.appendLine).not.toHaveBeenCalledWith(
 			expect.stringContaining("skipped restoring the profile record"),
@@ -1480,20 +1641,20 @@ describe("API - configuration", () => {
 		expect(managerSetModeConfig).toHaveBeenCalledWith("code", undefined)
 	})
 
-	it("restores the prior record over an identical-value re-save by another window", async () => {
+	it("refuses to restore over an identical-value re-save by another window", async () => {
 		// Finding 4604351737, the case the reviewer called not harmless. After this call released the
 		// manager section a second window saves the same profile with exactly the settings this call
-		// wrote - read back from the store, so the two payloads really are equal. The value comparison
-		// in the compensation then reads the same whether that write happened or not, so it cannot tell
-		// an identical-value re-save from silence. Telling them apart needs a write revision, which
-		// #2488 tracks as step 2 and has not decided in code yet.
+		// wrote - read back from the store, so the two payloads really are equal. Values cannot tell
+		// that re-save from silence, but the record pair can: the re-save keeps the id and moves the
+		// write revision, so the pair this call stored is no longer the stored one and the restore is
+		// refused. This is rule R5, settled by the write revision (#2488 step 2).
 		const priorSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "prior-key" }
 		const { api, store, managerSetModeConfig, outputChannel } = makeRollbackHarness({
 			records: { pinned: { id: "pinned-id", settings: priorSettings } },
 			profileEntries: [{ name: "pinned", id: "pinned-id" }],
 			snapshot: { currentApiConfigName: "pinned", apiProvider: providerIdentifiers.anthropic },
-			// The re-save copies what the store holds after this call saved, so the writes carry the same
-			// settings rather than two payloads that only look alike in the fixture.
+			// The re-save copies what the store holds after this call saved, so the writes carry the
+			// same settings rather than two payloads that only look alike in the fixture.
 			beforeFailingModeWrite: async ({ store, otherWindowManager }) => {
 				const written = store.entries.get("pinned")?.settings ?? {}
 				await otherWindowManager.saveConfig("pinned", { ...written })
@@ -1508,21 +1669,26 @@ describe("API - configuration", () => {
 			}),
 		).rejects.toThrow("mode write failed")
 
-		// Today the prior record wins: the compensation restores over the second window re-save.
-		expect(store.entries.get("pinned")?.settings).toEqual(expect.objectContaining({ apiKey: "prior-key" }))
-		expect(store.saveConfig).toHaveBeenCalledTimes(2)
+		// The second window record survives: equal values did not license a write over it, and the
+		// revision is what says so - the id alone would have looked untouched.
+		expect(store.entries.get("pinned")?.settings).toEqual(expect.objectContaining({ apiKey: "this-call-key" }))
+		expect(store.entries.get("pinned")?.revision).toBe(DEFAULT_PROFILE_RECORD_REVISION + 2)
+		expect(store.saveConfig).toHaveBeenCalledTimes(1)
+		expect(store.restoreProfileRecord).not.toHaveBeenCalled()
 		expect(store.deleteConfig).not.toHaveBeenCalled()
-		expect(outputChannel.appendLine).not.toHaveBeenCalledWith(
-			expect.stringContaining("skipped restoring the profile record"),
+		expect(outputChannel.appendLine).toHaveBeenCalledWith(
+			expect.stringContaining("skipped restoring the profile record 'pinned'"),
 		)
+		// The other compensations still run: the mode mapping this call created.
 		expect(managerSetModeConfig).toHaveBeenCalledWith("code", undefined)
 	})
 
-	it("deletes a created profile another window re-saved with identical settings", async () => {
-		// Finding 4604351737, delete branch. This call created the profile; a second window re-saved the
-		// same name with the same settings while this call was away. saveConfig preserves the id, so the
-		// id check passes, and the settings match, so the value check passes too. Same deferral as the
-		// restore case above: the ownership decision belongs to #2488.
+	it("keeps a created profile another window re-saved with identical settings", async () => {
+		// Finding 4604351737, delete branch. This call created the profile; a second window re-saved
+		// the same name with the same settings while this call was away. saveConfig preserves the id,
+		// so the id check still passes, and the settings match too. The revision moves, and the delete
+		// below is refused by it rather than by the values: removing the record here would remove the
+		// other view write together with the credentials it carries.
 		const { api, store, refreshSpy, outputChannel } = makeRollbackHarness({
 			records: {
 				default: {
@@ -1546,11 +1712,15 @@ describe("API - configuration", () => {
 			}),
 		).rejects.toThrow("mode write failed")
 
-		// Today the delete runs, together with the empty overlay replay to the pinned siblings.
-		expect(store.deleteConfig).toHaveBeenCalledWith("new-profile")
-		expect(refreshSpy).toHaveBeenCalled()
-		expect(outputChannel.appendLine).not.toHaveBeenCalledWith(
-			expect.stringContaining("skipped deleting the profile record"),
+		// The record survives the skipped delete, and the pinned siblings are replayed from what the
+		// store holds now rather than from this call empty view of a profile it created.
+		expect(store.deleteConfig).not.toHaveBeenCalled()
+		expect(store.entries.has("new-profile")).toBe(true)
+		expect(refreshSpy).toHaveBeenCalledTimes(1)
+		expect(refreshSpy).toHaveBeenCalledWith("new-profile", expect.objectContaining({ apiKey: "this-call-key" }))
+		expect(refreshSpy).not.toHaveBeenCalledWith("new-profile", {})
+		expect(outputChannel.appendLine).toHaveBeenCalledWith(
+			expect.stringContaining("skipped deleting the profile record 'new-profile'"),
 		)
 	})
 
@@ -1623,6 +1793,81 @@ describe("API - configuration", () => {
 		expect(managerSetModeConfig).toHaveBeenCalledWith("code", undefined)
 	})
 
+	it("leaves the sibling overlays alone when the record moves again before the replay installs", async () => {
+		// The ownership decision and the overlay write are two steps, and another host can save the
+		// pinned profile between them. Installing the settings this call planned for would pave over
+		// that save, so the install re-reads the record and skips when the pair has moved: the
+		// overlays keep what they hold, and the skip names the record it refused to overwrite.
+		const priorSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "prior-key" }
+		const { api, store, refreshSpy, outputChannel } = makeRollbackHarness({
+			records: { pinned: { id: "pinned-id", settings: priorSettings } },
+			profileEntries: [{ name: "pinned", id: "pinned-id" }],
+			snapshot: { currentApiConfigName: "pinned", apiProvider: providerIdentifiers.anthropic },
+			recordReader: ({ store: profileStore, otherWindowManager: otherWindow }) => {
+				let reads = 0
+				return async (name: string) => {
+					reads += 1
+					if (reads === 4) {
+						const written = profileStore.entries.get(name)?.settings ?? {}
+						await otherWindow.saveConfig(name, { ...written, apiKey: "later-key" })
+					}
+					return profileStore.readProfileRecordState(name)
+				}
+			},
+		})
+
+		await expect(
+			api.setConfiguration({
+				currentApiConfigName: "pinned",
+				apiKey: "this-call-key",
+				modeApiConfigs: { code: "code-config" },
+			}),
+		).rejects.toThrow("mode write failed")
+
+		// The restore itself landed: the refusal is only the overlay install.
+		expect(store.restoreProfileRecord).toHaveBeenCalledTimes(1)
+		expect(store.entries.get("pinned")?.settings).toEqual(expect.objectContaining({ apiKey: "later-key" }))
+		// Nothing was installed over the newer save: this call refreshed no overlay at all.
+		expect(refreshSpy).not.toHaveBeenCalled()
+		expect(outputChannel.appendLine).toHaveBeenCalledWith(
+			expect.stringContaining("skipped refreshing the overlays pinned to 'pinned'"),
+		)
+		expect(outputChannel.appendLine).toHaveBeenCalledWith(
+			expect.stringContaining("the record moved again after the compensation"),
+		)
+	})
+
+	it("keeps the overlays as they are when another view recreates the profile before the replay", async () => {
+		// The delete is the last write this call owns, so the empty overlay it planned to install is
+		// only safe while the name is still absent. A second view that recreates the profile in the
+		// meantime owns a record this call has no claim on: the replay is skipped rather than
+		// clearing the overlays pinned to the newer record.
+		const { api, store, refreshSpy, outputChannel } = makeRollbackHarness({
+			records: { default: { id: "default-id", settings: { apiProvider: providerIdentifiers.anthropic } } },
+			profileEntries: [{ name: "default", id: "default-id" }],
+			snapshot: { currentApiConfigName: "new-profile", apiProvider: providerIdentifiers.anthropic },
+			recreateAfterDelete: true,
+		})
+
+		await expect(
+			api.setConfiguration({
+				currentApiConfigName: "new-profile",
+				apiKey: "this-call-key",
+				modeApiConfigs: { code: "code-config" },
+			}),
+		).rejects.toThrow("mode write failed")
+
+		expect(store.deleteConfig).toHaveBeenCalledWith("new-profile")
+		expect(store.entries.has("new-profile")).toBe(true)
+		expect(refreshSpy).not.toHaveBeenCalled()
+		expect(outputChannel.appendLine).toHaveBeenCalledWith(
+			expect.stringContaining("skipped refreshing the overlays pinned to 'new-profile'"),
+		)
+		expect(outputChannel.appendLine).toHaveBeenCalledWith(
+			expect.stringContaining("another view recreated the profile after this call deleted it"),
+		)
+	})
+
 	it("leaves the record and its overlays alone when the compensation re-read fails", async () => {
 		// Rule R3.4: a failed re-read means unconfirmed, not restore anyway. The write section reads the
 		// record twice - the prior record, then the value this call wrote - and every read from the
@@ -1639,14 +1884,14 @@ describe("API - configuration", () => {
 			profileEntries: [{ name: "pinned", id: "pinned-id" }],
 			snapshot: { currentApiConfigName: "pinned", apiProvider: providerIdentifiers.anthropic },
 			productionSetValues: true,
-			profileReader: ({ store: profileStore }) => {
+			recordReader: ({ store: profileStore }) => {
 				let reads = 0
-				return async ({ name }: { name: string }) => {
+				return async (name: string) => {
 					reads += 1
 					if (reads >= 3) {
 						throw new Error("store read failed")
 					}
-					return profileStore.getProfile({ name })
+					return profileStore.readProfileRecordState(name)
 				}
 			},
 		})
@@ -1748,14 +1993,14 @@ describe("API - configuration", () => {
 			snapshot: { currentApiConfigName: "pinned", apiProvider: providerIdentifiers.anthropic },
 			compensationWrite: "save",
 			productionSetValues: true,
-			profileReader: ({ store: profileStore }) => {
+			recordReader: ({ store: profileStore }) => {
 				let reads = 0
-				return async ({ name }: { name: string }) => {
+				return async (name: string) => {
 					reads += 1
 					if (reads >= 4) {
 						throw new Error("confirmation read failed")
 					}
-					return profileStore.getProfile({ name })
+					return profileStore.readProfileRecordState(name)
 				}
 			},
 		})
@@ -1829,6 +2074,14 @@ describe("API - configuration", () => {
 								? Promise.resolve(oldProfileRecord)
 								: Promise.reject(new Error("profile absent")),
 					),
+				readProfileRecordState: vi
+					.fn()
+					.mockImplementation((name: string) =>
+						name === "pinned"
+							? Promise.resolve({ ...pinnedRecord, id: "pinned-id" })
+							: Promise.resolve({ ...oldProfileRecord, id: "old-id" }),
+					),
+				restoreProfileRecord: vi.fn().mockResolvedValue(true),
 				setModeConfig,
 				getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			},
@@ -1898,6 +2151,8 @@ describe("API - configuration", () => {
 				runExclusiveAcrossInstances: runManagerSectionInline,
 				hasConfig: profileStore.hasConfig,
 				getProfile: profileStore.getProfile,
+				readProfileRecordState: profileStore.readProfileRecordState,
+				restoreProfileRecord: profileStore.restoreProfileRecord,
 				saveConfig: profileStore.saveConfig,
 				deleteConfig: profileStore.deleteConfig,
 				setModeConfig,
@@ -1956,6 +2211,8 @@ describe("API - configuration", () => {
 					deleteConfig: profileStore.deleteConfig,
 					hasConfig: profileStore.hasConfig,
 					getProfile: profileStore.getProfile,
+					readProfileRecordState: profileStore.readProfileRecordState,
+					restoreProfileRecord: profileStore.restoreProfileRecord,
 					setModeConfig: vi.fn().mockResolvedValue(undefined),
 					getModeConfigId: vi.fn().mockResolvedValue(undefined),
 					runExclusiveAcrossInstances: runManagerSectionInline,

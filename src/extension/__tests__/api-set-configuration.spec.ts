@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { makeClineProviderFactory } from "../../test-utils/provider"
 
-import { providerIdentifiers } from "@roo-code/types"
+import { DEFAULT_PROFILE_RECORD_REVISION, providerIdentifiers } from "@roo-code/types"
 
 import { API } from "../api"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
@@ -52,6 +52,14 @@ describe("API.setConfiguration", () => {
 				getProfile: vi.fn().mockResolvedValue({
 					name: "default",
 					id: "default-id",
+					apiProvider: providerIdentifiers.bedrock,
+				}),
+				// The record read mirrors the profile read above: it hands back the pair a caller may
+				// certify itself against, and this fixture has no competing writer.
+				readProfileRecordState: vi.fn().mockResolvedValue({
+					name: "default",
+					id: "default-id",
+					recordRevision: DEFAULT_PROFILE_RECORD_REVISION,
 					apiProvider: providerIdentifiers.bedrock,
 				}),
 			},

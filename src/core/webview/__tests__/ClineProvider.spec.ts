@@ -22,6 +22,7 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WRITE_DELAY_MS,
+	DEFAULT_PROFILE_RECORD_REVISION,
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
 } from "@roo-code/types"
@@ -5402,6 +5403,22 @@ describe("ClineProvider", () => {
 				}
 				throw new Error("sibling profile read failed")
 			})
+			// The snapshot reads the pinned record through the record API, so the sibling pin failure has
+			// to be made to happen there too.
+			vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockImplementation(
+				async (name: string) => {
+					if (name === "activated-profile") {
+						return {
+							name: "activated-profile",
+							id: "activated-id",
+							recordRevision: DEFAULT_PROFILE_RECORD_REVISION,
+							apiProvider: providerIdentifiers.anthropic,
+							apiKey: "activated-key",
+						}
+					}
+					throw new Error("sibling profile read failed")
+				},
+			)
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("mode-id")
 			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
 			// The snapshot must abort before the manager is asked to switch: the store's
@@ -5531,6 +5548,11 @@ describe("ClineProvider", () => {
 			const profilesKey = "roo_cline_config_api_config"
 			const storeBlobBefore = mockContext.secrets.get(profilesKey)
 			vi.spyOn(provider.providerSettingsManager, "getProfile").mockRejectedValue(
+				new Error("Failed to get profile: secret store read down"),
+			)
+			// The snapshot reads the pinned record through the record API: the same outage has to reach
+			// that read, or the snapshot would sail past a pin nobody can resolve.
+			vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockRejectedValue(
 				new Error("Failed to get profile: secret store read down"),
 			)
 
@@ -7041,6 +7063,11 @@ describe("ClineProvider", () => {
 				}
 				return { name: "p", id: "new-id", apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" }
 			})
+			// The snapshot helper reads a pinned record through the record API, so the sibling pin has to
+			// fail there as well: same name, same rejection.
+			vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockRejectedValue(
+				new Error("sibling profile read failed"),
+			)
 			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(false)
 			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("new-id")
 			const deleteSpy = vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
@@ -7066,12 +7093,12 @@ describe("ClineProvider", () => {
 			await sibling.dispose()
 		})
 
-		it("compensates over an identical-value re-save by another window (deferred to #2488)", async () => {
-			// The residual gap the ownership check cannot close: saveConfig always stores and getProfile
-			// exposes no write revision, so a re-save of identical settings reads as nobody having
-			// written and is rolled over. Telling the two apart is the profile-record write revision
-			// issue #2488 has not decided in code, so this row pins today's behaviour instead of
-			// asserting a rule the store cannot express yet. The check is host-local as well: as the
+		it("compensates over an identical-value re-save by another window", async () => {
+			// The residual gap the ownership check cannot close at this layer: the compensation compares
+			// the record by value, and a re-save of identical settings reads as nobody having written, so
+			// it is rolled over. The store now carries a write revision and the record API exposes it
+			// (#2488 step 2), and the configuration rollback uses it; this view-local mutation still
+			// compares values, which is what this row pins. The check is host-local as well: as the
 			// reviewer corrected itself, runExclusiveAcrossInstances is a static in-memory map that
 			// coordinates cooperating managers in one extension host, so a cross-host
 			// compare-and-write still needs a shared lock or an atomic store operation.
@@ -7115,6 +7142,21 @@ describe("ClineProvider", () => {
 				// Absence cannot be probed here: every later read sees the identical settings.
 				return { name: "p", id: "p-id", apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" }
 			})
+			// The snapshot helper reads a pinned record through the record API, so the re-save the sibling
+			// window makes has to be driven from that read too, with the same rejection for the same pin.
+			vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockImplementation(
+				async (name: string) => {
+					if (name === "other-profile") {
+						await sibling.providerSettingsManager.saveConfig("p", {
+							apiProvider: providerIdentifiers.anthropic,
+							apiKey: "this-call-key",
+						})
+						throw new Error("sibling profile read failed")
+					}
+					// Nobody else reads a record on this path: the mutation below compares values.
+					throw new Error(`unexpected record read for ${name}`)
+				},
+			)
 			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(true)
 			const saveSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("p-id")
 			const deleteSpy = vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
@@ -14971,11 +15013,123 @@ describe("ClineProvider", () => {
 				apiProvider: providerIdentifiers.openrouter,
 				apiKey: "pinned-key",
 			})
+			// The snapshot reads the pinned record through the record API, and the commit re-check reads
+			// it again through the pinned view own manager: both windows see the same store.
+			const pinnedRecord = {
+				name: "pinned-profile",
+				id: "pinned-id",
+				recordRevision: DEFAULT_PROFILE_RECORD_REVISION,
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "pinned-key",
+			}
+			vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockResolvedValue(pinnedRecord)
+			vi.spyOn(sibling.providerSettingsManager, "readProfileRecordState").mockResolvedValue(pinnedRecord)
 
 			await provider.setValues({ apiProvider: providerIdentifiers.anthropic, apiKey: "caller-key" })
 
 			// The sibling keeps serving its own profile's credentials instead of
 			// reading the caller's flat write back from the shared store.
+			expect(sibling["viewLocalState"].apiConfiguration).toMatchObject({
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "pinned-key",
+			})
+			expect(siblingPostSpy).toHaveBeenCalled()
+
+			await sibling.dispose()
+			await provider.dispose()
+		})
+
+		it("skips the sibling install when the pinned record moves to a newer save after the snapshot", async () => {
+			// The snapshot and the commit are two steps, and another window can save the pinned profile
+			// between them. The re-save keeps the record id and moves the write revision, so the overlay
+			// this view captured no longer matches the record, and installing it would pave over that
+			// save. The commit re-reads the pair through the record API and leaves the sibling alone.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling["setViewStateId"]("supersede-view")
+			await sibling.saveViewState("currentApiConfigName", "pinned-profile")
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// Both windows read the same store: the snapshot read is the first answer and the commit read
+			// is the second, which carries the revision the other window save moved.
+			const pinnedRecord = {
+				name: "pinned-profile",
+				id: "pinned-id",
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "pinned-key",
+			}
+			let reads = 0
+			const readPinnedRecord = async () => {
+				reads += 1
+				return {
+					...pinnedRecord,
+					recordRevision: DEFAULT_PROFILE_RECORD_REVISION + (reads >= 2 ? 1 : 0),
+				}
+			}
+			vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockImplementation(readPinnedRecord)
+			vi.spyOn(sibling.providerSettingsManager, "readProfileRecordState").mockImplementation(readPinnedRecord)
+
+			await provider.setValues({ apiProvider: providerIdentifiers.anthropic, apiKey: "caller-key" })
+
+			// The captured overlay never landed: the sibling still has no overlay of its own, and it stays
+			// pinned to the profile the caller wrote past.
+			expect(sibling["viewLocalState"].apiConfiguration).toBeUndefined()
+			expect(sibling["pinnedProfileName"]).toBe("pinned-profile")
+
+			await sibling.dispose()
+			await provider.dispose()
+		})
+
+		it("installs the sibling overlay when the pinned record does not move between snapshot and commit", async () => {
+			// Control for the row above: the commit re-check is conditional, so an unmoved pair still
+			// installs what the snapshot captured and the sibling keeps serving its own profile.
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await sibling["setViewStateId"]("unmoved-view")
+			await sibling.saveViewState("currentApiConfigName", "pinned-profile")
+			const siblingPostSpy = vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const pinnedRecord = {
+				name: "pinned-profile",
+				id: "pinned-id",
+				apiProvider: providerIdentifiers.openrouter,
+				apiKey: "pinned-key",
+			}
+			const readPinnedRecord = async () => ({
+				...pinnedRecord,
+				recordRevision: DEFAULT_PROFILE_RECORD_REVISION,
+			})
+			vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockImplementation(readPinnedRecord)
+			vi.spyOn(sibling.providerSettingsManager, "readProfileRecordState").mockImplementation(readPinnedRecord)
+
+			await provider.setValues({ apiProvider: providerIdentifiers.anthropic, apiKey: "caller-key" })
+
+			// The pair this view captured is still the stored one, so the overlay it read installs and the
+			// sibling serves its own profile credentials rather than the caller flat write.
 			expect(sibling["viewLocalState"].apiConfiguration).toMatchObject({
 				apiProvider: providerIdentifiers.openrouter,
 				apiKey: "pinned-key",
@@ -15057,10 +15211,13 @@ describe("ClineProvider", () => {
 		// The sibling activates a different profile while the snapshot's profile
 		// read is in flight: the captured overlay must not land on the new pin.
 		let flipped = false
-		vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async () => {
+		// The snapshot reads the pinned record through the record API: the flip below is driven by
+		// that read.
+		vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockImplementation(async () => {
 			const settings = {
 				name: "pinned-profile",
 				id: "pinned-id",
+				recordRevision: DEFAULT_PROFILE_RECORD_REVISION,
 				apiProvider: providerIdentifiers.openrouter,
 				apiKey: "pinned-key",
 			}
@@ -15234,13 +15391,21 @@ describe("ClineProvider", () => {
 			// Direct route to the record point: the snapshot is private, bracket access is how
 			// AGENTS.md says to reach a private member, and includeSelf opts this view into its
 			// own snapshot - the only shape that reaches the own-pin branch.
-			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
-				const readName = "name" in params && params.name ? params.name : ""
-				if (readName === "unreadable-pin") {
-					throw new Error("pinned profile read failed")
-				}
-				return { name: readName, id: "fresh-id", apiProvider: providerIdentifiers.anthropic }
-			})
+			// The snapshot reads the pinned record through the record API, which is where a failed pin
+			// read has to be made to happen.
+			vi.spyOn(provider.providerSettingsManager, "readProfileRecordState").mockImplementation(
+				async (readName: string) => {
+					if (readName === "unreadable-pin") {
+						throw new Error("pinned profile read failed")
+					}
+					return {
+						name: readName,
+						id: "fresh-id",
+						recordRevision: DEFAULT_PROFILE_RECORD_REVISION,
+						apiProvider: providerIdentifiers.anthropic,
+					}
+				},
+			)
 			provider["viewLocalState"] = { currentApiConfigName: "unreadable-pin" }
 
 			const snapshotError = await provider["snapshotSiblingOverlaysBeforeSharedSettingsWrite"](

@@ -10,6 +10,7 @@ import {
 	RooCodeEventName,
 	type RooCodeSettings,
 	providerIdentifiers,
+	DEFAULT_PROFILE_RECORD_REVISION,
 } from "@roo-code/types"
 
 import { ContextProxy } from "../../config/ContextProxy"
@@ -559,6 +560,18 @@ vi.mock("../../config/ProviderSettingsManager", async (importOriginal) => {
 				saveConfig: vi.fn().mockResolvedValue("test-id"),
 				listConfig: vi.fn().mockResolvedValue([]),
 				getProfile: vi.fn().mockResolvedValue({}),
+				// The record read mirrors whatever the profile read answers at call time: rows repoint
+				// getProfile for their scenario, and the pair the snapshot certifies itself against has
+				// to be the record that read returns.
+				readProfileRecordState: vi.fn(async function (
+					this: { getProfile: (args: { name?: string }) => Promise<Record<string, unknown>> },
+					name: string,
+				) {
+					return {
+						...(await this.getProfile({ name })),
+						recordRevision: DEFAULT_PROFILE_RECORD_REVISION,
+					}
+				}),
 				activateProfile: vi.fn().mockImplementation(async (args: { name?: string; id?: string }) => {
 					const name = args.name ?? "default"
 					gate.currentApiConfigName = name
@@ -2532,14 +2545,15 @@ describe("ClineProvider - Parallel Mode Support", () => {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "y-key",
 			})
-			// Exactly one snapshot pass per activation: the sibling profile read belongs
-			// before the shared write. A second pass after activateProfile could abort an
-			// activation whose manager write already landed, and it repeats every sibling
-			// profile read on every activation.
-			const siblingProfileReads = vi
-				.mocked(providerA.providerSettingsManager.getProfile)
-				.mock.calls.filter((call) => "name" in call[0] && call[0].name === "profile-y")
-			expect(siblingProfileReads).toHaveLength(1)
+			// Exactly one snapshot pass per activation: the sibling record read belongs before the
+			// shared write, and the commit-time pair re-check inside the sibling's queue is the only
+			// later read. Two reads of one pin therefore mean one snapshot pass plus one verify.
+			// The record double resolves through the same profile read, so the profile-read counter
+			// cannot tell the two paths apart and is not asserted here.
+			const siblingRecordReads = vi
+				.mocked(providerA.providerSettingsManager.readProfileRecordState)
+				.mock.calls.filter((call) => call[0] === "profile-y")
+			expect(siblingRecordReads).toHaveLength(2)
 
 			await providerA.dispose()
 			await providerB.dispose()

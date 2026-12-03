@@ -4,7 +4,6 @@ import * as path from "path"
 import * as os from "os"
 
 import * as vscode from "vscode"
-import deepEqual from "fast-deep-equal"
 import pWaitFor from "p-wait-for"
 
 import {
@@ -14,6 +13,7 @@ import {
 	type RooCodeSettings,
 	type RooCodeEvents,
 	type ProviderSettings,
+	type ProviderSettingsWithId,
 	type ProviderSettingsEntry,
 	type TaskEvent,
 	type TaskLike,
@@ -26,6 +26,7 @@ import {
 	isGlobalStateKey,
 	isSecretStateKey,
 	isSensitiveProviderConfigKey,
+	DEFAULT_PROFILE_RECORD_REVISION,
 	globalSettingsSchema,
 	PROVIDER_SETTINGS_KEYS,
 	IpcOrigin,
@@ -51,6 +52,36 @@ import { Terminal } from "../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../integrations/terminal/TerminalRegistry"
 import { createClineTabPanel } from "../activate/registerCommands"
 import { getCommands } from "../services/command/commands"
+
+/**
+ * The identity this call stored: the id and write revision read back from the record it
+ * wrote. Values cannot carry ownership - two writes of the same values look identical -
+ * so the pair does, and the store bumps the revision on every write.
+ */
+type StoredRecordState = {
+	id: string | undefined
+	revision: number
+	settings: ProviderSettings
+}
+
+/** A record read back from the store, without the bookkeeping the manager owns. */
+const settingsOfRecord = (record: ProviderSettingsWithId): ProviderSettings => {
+	const { id: _recordId, recordRevision: _recordRevision, ...settings } = record
+	return settings
+}
+
+/**
+ * What the rollback may replay into the overlays pinned to the saved profile, decided
+ * by the record compensation that runs above it: the settings of a record this call
+ * still owns or learned to belong to another view, an empty overlay once the record is
+ * confirmed gone, or nothing at all when the record cannot be read or has moved again.
+ * A settings plan names the pair its settings were read under, so the write can verify
+ * it before installing them.
+ */
+type OverlayReplayPlan =
+	| { kind: "settings"; id: string | undefined; revision: number; settings: ProviderSettings }
+	| { kind: "absent" }
+	| { kind: "skip" }
 
 type TaskAskController = {
 	approveAsk(): void
@@ -1022,7 +1053,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 		// existing record and let rollback delete it. A failed existence read is treated as "may exist"
 		// so rollback never deletes blindly, and the prior-record read still fails closed before
 		// anything is mutated.
-		const { recordExisted, previousRecord, savedId, writtenSettings } = await manager.runExclusiveAcrossInstances(
+		const { recordExisted, previousRecord, savedId, writtenState } = await manager.runExclusiveAcrossInstances(
 			async () => {
 				let existed: boolean
 				try {
@@ -1030,32 +1061,32 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 				} catch {
 					existed = true
 				}
-				const priorRecord = existed ? await manager.getProfile({ name: savedProfileName }) : undefined
+				const priorRecord = existed ? await manager.readProfileRecordState(savedProfileName) : undefined
 				// saveConfig validates before storing, so a rejected save leaves every domain
 				// untouched and the call fails with nothing to roll back. The record takes the same
 				// filtered payload as the shared write: a caller may hand this call a stale viewStates
 				// snapshot (a map of every other view's selection), and storing it in a profile record
 				// would pin those views to the snapshot the moment the record is re-applied.
 				const id = await manager.saveConfig(savedProfileName, forwardValues)
-				// Ownership base for both compensation branches: the value this call wrote, read back from
-				// the layer it wrote while this section still holds it. The prior record is the value a restore
-				// writes, not the value that says whether this call still owns the name - our own save is what
-				// moved it - and saveConfig normalises the payload (a legacy downgrade plus a schema parse),
-				// so comparing the compensation re-read against the caller object would compare two different
-				// shapes and report a competing write that never happened. A failed read-back leaves ownership
-				// unconfirmed, and an unconfirmed key is neither restored nor deleted.
-				let writtenSettings: ProviderSettings | undefined
+				// Ownership base for both compensation branches, and for the overlay replay below them:
+				// the id and write revision this call stored, read back from the record while this section
+				// still holds it. The prior record is the value a restore writes, not the value that says
+				// whether this call still owns the name - our own save is what moved it - and saveConfig
+				// normalises the payload, so comparing values would compare two different shapes. A
+				// failed read-back leaves ownership unconfirmed, and an unconfirmed record is neither
+				// restored nor deleted nor replayed to the overlays pinned to it.
+				let writtenState: StoredRecordState | undefined
 				try {
-					const {
-						name: _writtenName,
-						id: _writtenId,
-						...writtenRecord
-					} = await manager.getProfile({ name: savedProfileName })
-					writtenSettings = writtenRecord
+					const written = await manager.readProfileRecordState(savedProfileName)
+					writtenState = {
+						id: written.id,
+						revision: written.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION,
+						settings: settingsOfRecord(written),
+					}
 				} catch {
-					writtenSettings = undefined
+					writtenState = undefined
 				}
-				return { recordExisted: existed, previousRecord: priorRecord, savedId: id, writtenSettings }
+				return { recordExisted: existed, previousRecord: priorRecord, savedId: id, writtenState }
 			},
 		)
 		try {
@@ -1080,29 +1111,28 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			// what the caller sees.
 			let previousSettings: ProviderSettings | undefined
 			if (previousRecord) {
-				const { name: _previousName, id: _previousId, ...rest } = previousRecord
-				previousSettings = rest
+				previousSettings = settingsOfRecord(previousRecord)
 			}
-			// Compare-and-set restore (rule R3 of issue 2488, step 1). Both branches re-read the layer they
-			// are about to write and act only while the stored value still equals the value this call wrote,
-			// read back from that same layer in the section above. The comparison is the one the manager
-			// itself uses to decide whether a profile changed - deepEqual from fast-deep-equal over records,
-			// plain equality over ids - rather than a hand-rolled one. When the value moved under us the key is skipped, every other compensation
-			// still runs, and the skip is logged with the profile name. A re-read that fails is
-			// unconfirmed: the key keeps whatever it holds and nothing is written over it, neither the
-			// prior record nor a delete. Value equality cannot separate two writes of the same value (rule
-			// R5): a second view that rewrote this profile with an identical value has its write cleared
-			// here, which is harmless because the surviving value is the value this call would have
-			// restored anyway; record-level write revision - step 2 of the same issue - is what tells the
-			// two writes apart.
-			let survivingRecordSettings: ProviderSettings | undefined
+			// Compare-and-set restore (rule R3 of issue 2488, steps 1 and 2). Both branches re-read the
+			// record they are about to write and act only while it still carries the id and write
+			// revision this call stored, read back from that same layer in the section above. The store
+			// bumps the revision on every saveConfig, so a second view that rewrote the profile - with
+			// identical values or different ones - moves the pair, and its write is no longer ours to
+			// clear. That is what closes rule R5, which value equality could not settle: two writes of
+			// the same values look identical. When the pair has moved the key is skipped, the surviving
+			// value is what the replay below carries, the replay still runs, and the skip is logged
+			// with the profile name. A re-read that fails is unconfirmed: the record keeps whatever it
+			// holds and nothing is written over it, neither the prior record nor a delete, and its
+			// overlays get no replay either.
+			// What the overlays pinned to this profile may be replayed with. Each branch below decides
+			// it, and the write at the end re-reads the record before installing anything.
+			let replayPlan: OverlayReplayPlan = { kind: "skip" }
 			let recordStateConfirmed = true
 			// Both branches read through this helper so a failed read is reported once, with the key it
 			// concerns, instead of throwing out of the section and losing the compare.
 			const readSurvivingRecord = async (onFailure: (error: unknown) => void) => {
 				try {
-					const { name: _readName, ...surviving } = await manager.getProfile({ name: savedProfileName })
-					return surviving
+					return await manager.readProfileRecordState(savedProfileName)
 				} catch (readError) {
 					onFailure(readError)
 					return undefined
@@ -1134,7 +1164,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 					return
 				}
 				if (!exists) {
-					survivingRecordSettings = {}
+					replayPlan = { kind: "absent" }
 					this.log(
 						"[setConfiguration] confirmed the profile record '" +
 							savedProfileName +
@@ -1157,8 +1187,13 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 				if (!reread) {
 					return
 				}
-				const { id: _confirmedId, ...confirmedSettings } = reread
-				survivingRecordSettings = confirmedSettings
+				const confirmedSettings = settingsOfRecord(reread)
+				replayPlan = {
+					kind: "settings",
+					id: reread.id,
+					revision: reread.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION,
+					settings: confirmedSettings,
+				}
 				this.log(
 					"[setConfiguration] confirmed the profile record '" +
 						savedProfileName +
@@ -1169,7 +1204,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			}
 			try {
 				await manager.runExclusiveAcrossInstances(async () => {
-					if (recordExisted && previousSettings) {
+					if (recordExisted && previousRecord && previousSettings) {
 						const surviving = await readSurvivingRecord((readError) => {
 							recordStateConfirmed = false
 							this.log(
@@ -1184,36 +1219,79 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 						if (!surviving) {
 							return
 						}
-						const { id: _survivingId, ...survivingSettings } = surviving
-						// The base is the record this call saved, not the record it found: our own save is what moved
-						// the value, so any other value in the store belongs to a writer this call does not own.
-						// It cannot tell "nothing wrote while I was away" from "another view wrote exactly the same values":
-						// both leave the store equal to what this call wrote, so an identical-value re-save is restored over.
-						// Telling the two readings apart needs a write revision, which #2488 tracks as step 2 and has not
-						// decided in code; until it is decided the identical-value case is pinned in
-						// api-configuration.spec.ts rather than assumed harmless.
-						if (writtenSettings === undefined || !deepEqual(survivingSettings, writtenSettings)) {
-							if (writtenSettings === undefined) {
-								recordStateConfirmed = false
-							} else {
-								survivingRecordSettings = survivingSettings
-							}
+						const survivingRevision = surviving.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION
+						const survivingSettings = settingsOfRecord(surviving)
+						// The base is the pair this call stored, not the pair it found: our own save is what moved
+						// the record, so any other pair in the store belongs to a writer this call does not own.
+						// An identical-value re-save moves the revision exactly as a different-value one does, which
+						// is what tells "nothing wrote while I was away" apart from "another view rewrote this with
+						// the same values" - rule R5, settled by the write revision (#2488 step 2).
+						// The base is the pair this call stored, not the pair it found: our own save is what moved
+						// the record, so any other pair in the store belongs to a writer this call does not own.
+						// An identical-value re-save moves the revision exactly as a different-value one does, which
+						// is what tells "nothing wrote while I was away" apart from "another view rewrote this with
+						// the same values" - rule R5, settled by the write revision (#2488 step 2).
+						if (writtenState === undefined) {
+							recordStateConfirmed = false
 							this.log(
 								"[setConfiguration] skipped restoring the profile record '" +
 									savedProfileName +
-									"': " +
-									(writtenSettings === undefined
-										? "the value this call wrote could not be read back, so the restore is unconfirmed"
-										: "another view rewrote it under this call (id '" +
-											surviving.id +
-											"', this call wrote '" +
-											savedId +
-											"')") +
-									", so the surviving value is kept.",
+									"': the pair this call stored could not be read back, so the restore is" +
+									" unconfirmed; the surviving value is kept.",
 							)
 							return
 						}
-						await manager.saveConfig(savedProfileName, previousSettings)
+						const storedPairMatches =
+							surviving.id === writtenState.id && survivingRevision === writtenState.revision
+						if (!storedPairMatches) {
+							replayPlan = {
+								kind: "settings",
+								id: surviving.id,
+								revision: survivingRevision,
+								settings: survivingSettings,
+							}
+							const movedHalf = surviving.id !== writtenState.id ? "id" : "write revision"
+							this.log(
+								"[setConfiguration] skipped restoring the profile record '" +
+									savedProfileName +
+									"': another view rewrote it under this call - its " +
+									movedHalf +
+									" is '" +
+									String(surviving.id) +
+									"' / '" +
+									String(survivingRevision) +
+									"', this call wrote '" +
+									savedId +
+									"' / '" +
+									String(writtenState.revision) +
+									"', so the surviving value is kept.",
+							)
+							return
+						}
+						// Both halves still match, so the store holds what this call wrote and the prior record
+						// is ours to put back. The write is the store own compare-and-set: a save that lands
+						// between the read above and this line is refused there rather than paved over, and the
+						// replay below then installs nothing. A restore leaves the record carrying the pair this
+						// call verified, so the replay names that pair when it re-reads before installing.
+						const restored = await manager.restoreProfileRecord(savedProfileName, previousRecord, {
+							id: writtenState.id,
+							revision: writtenState.revision,
+						})
+						if (restored) {
+							replayPlan = {
+								kind: "settings",
+								id: writtenState.id,
+								revision: writtenState.revision,
+								settings: previousSettings,
+							}
+						} else {
+							this.log(
+								"[setConfiguration] left the overlays pinned to '" +
+									savedProfileName +
+									"' alone: a newer save landed while this call was compensating, so neither the" +
+									" prior record nor a refreshed overlay is installed",
+							)
+						}
 						return
 					}
 					// This call created the name. A locked writer may have replaced the record between the
@@ -1237,8 +1315,13 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 						return
 					}
 					if (surviving.id !== savedId) {
-						const { id: _keptId, ...keptSettings } = surviving
-						survivingRecordSettings = keptSettings
+						const keptSettings = settingsOfRecord(surviving)
+						replayPlan = {
+							kind: "settings",
+							id: surviving.id,
+							revision: surviving.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION,
+							settings: keptSettings,
+						}
 						this.log(
 							`[setConfiguration] kept the profile record '${savedProfileName}': another view wrote ` +
 								`it (id '${surviving.id}', this call wrote '${savedId}').`,
@@ -1246,31 +1329,46 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 						return
 					}
 					// A view that saves the same profile keeps its id - saveConfig preserves it - so the id
-					// alone does not prove this call still owns the record. Compare what the store holds
-					// against the values our own save wrote, read back from the store above.
-					// Same limit as the restore branch: a re-save with identical values passes both checks, so the delete
-					// stands until #2488 decides the write-revision ownership that case needs. The rows named above are
-					// the pins for those cases.
-					const { id: _ownId, ...ownSettings } = surviving
-					if (writtenSettings === undefined || !deepEqual(ownSettings, writtenSettings)) {
-						if (writtenSettings === undefined) {
+					// alone does not prove this call still owns the record. The write revision does:
+					// this call stored it, and only the writer that stored it may delete the record. A
+					// re-save with identical values moves the revision, so the delete below no longer
+					// fires over another view's write - the case the value comparison could not see.
+					const survivingRevision = surviving.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION
+					const ownsRecord = writtenState !== undefined && survivingRevision === writtenState.revision
+					if (!ownsRecord) {
+						if (writtenState === undefined) {
 							recordStateConfirmed = false
 						} else {
-							survivingRecordSettings = ownSettings
+							const keptSettings = settingsOfRecord(surviving)
+							replayPlan = {
+								kind: "settings",
+								id: surviving.id,
+								revision: survivingRevision,
+								settings: keptSettings,
+							}
 						}
 						this.log(
 							"[setConfiguration] skipped deleting the profile record '" +
 								savedProfileName +
 								"': " +
-								(writtenSettings === undefined
-									? "the value this call wrote could not be read back, so the delete is " +
-										"unconfirmed"
-									: "another view rewrote it under this call with the same id '" + savedId + "'") +
+								(writtenState === undefined
+									? "the pair this call stored could not be read back, so the delete is" +
+										" unconfirmed"
+									: "another view rewrote it under this call with the same id '" +
+										savedId +
+										"', revision " +
+										String(survivingRevision) +
+										" instead of " +
+										String(writtenState.revision)) +
 								", so the surviving value is kept.",
 						)
 						return
 					}
+					// Same pair, so the record in the store is the one this call wrote. The delete is ours,
+					// and the replay below may clear the overlays pinned to it only while the name is
+					// still absent when it runs.
 					await manager.deleteConfig(savedProfileName)
+					replayPlan = { kind: "absent" }
 				})
 			} catch (restoreError) {
 				this.log(
@@ -1355,9 +1453,59 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			// rollback, and an empty overlay when the record is gone. When the re-read failed nothing is
 			// replayed at all, and the configuration restore above is told not to refresh them either, so they keep
 			// what they hold - the same rule the record compensation follows for an unconfirmed read.
-			const overlaySettingsForSavedProfile: ProviderSettings | undefined = recordStateConfirmed
-				? (survivingRecordSettings ?? previousSettings ?? {})
-				: undefined
+			// The replay writes are last so the overlays end on the record the store actually
+			// holds. Installing a captured snapshot is only safe while the pair it was captured
+			// under is still the pair in the record: a save that landed after the compensation
+			// above, or a delete and re-create under the same name, means the pinned views keep
+			// what they hold instead of being paved with a snapshot of a record that no longer
+			// exists in that form. So the plan names the pair its settings were read under, and
+			// the write re-reads the record first: a match installs those settings, an absent
+			// plan installs an empty overlay only while the name is still absent, and anything
+			// else - a moved pair, an unreadable record, a recreated name - skips the install
+			// and says why.
+			let overlaySettingsForSavedProfile: ProviderSettings | undefined
+			let replaySkipped: string | undefined
+			if (replayPlan.kind === "settings") {
+				try {
+					const verified = await manager.readProfileRecordState(savedProfileName)
+					const verifiedRevision = verified.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION
+					if (verified.id === replayPlan.id && verifiedRevision === replayPlan.revision) {
+						overlaySettingsForSavedProfile = settingsOfRecord(verified)
+					} else {
+						replaySkipped =
+							"the record moved again after the compensation: it now reads '" +
+							String(verified.id) +
+							"' / " +
+							String(verifiedRevision) +
+							"', not" +
+							String(replayPlan.id) +
+							"' / " +
+							String(replayPlan.revision) +
+							"' this call" +
+							" planned for"
+					}
+				} catch (rereadError) {
+					replaySkipped =
+						"the record could not be read before the replay (" +
+						(rereadError instanceof Error ? rereadError.message : String(rereadError)) +
+						")"
+				}
+			} else if (replayPlan.kind === "absent") {
+				try {
+					if (await manager.hasConfig(savedProfileName)) {
+						replaySkipped = "another view recreated the profile after this call deleted it"
+					} else {
+						overlaySettingsForSavedProfile = {}
+					}
+				} catch (probeError) {
+					replaySkipped =
+						"the record existence could not be confirmed after the delete (" +
+						(probeError instanceof Error ? probeError.message : String(probeError)) +
+						")"
+				}
+			} else {
+				replaySkipped = "the record compensation could not read its current value"
+			}
 			if (overlaySettingsForSavedProfile) {
 				try {
 					await this.sidebarProvider.refreshViewLocalStateForUpdatedProfile(
@@ -1372,12 +1520,13 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 							(restoreError instanceof Error ? restoreError.message : String(restoreError)),
 					)
 				}
-			} else {
+			} else if (replaySkipped) {
 				this.log(
 					"[setConfiguration] skipped refreshing the overlays pinned to '" +
 						savedProfileName +
-						"': the record compensation could not read its current value, so this call left " +
-						"those overlays as they are.",
+						"': " +
+						replaySkipped +
+						", so this call left those overlays as they are.",
 				)
 			}
 			// When the mutation switched profiles, the configuration restore above
