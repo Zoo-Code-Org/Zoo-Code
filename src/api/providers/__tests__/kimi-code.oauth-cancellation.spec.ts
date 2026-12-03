@@ -116,8 +116,14 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 		)
 		const secondNext = secondStream.next()
 		await vi.waitFor(() => expect(tokenPosts).toBe(1))
-		first.abort(new Error("cancelled by the first caller"))
-		await expect(firstNext).rejects.toMatchObject({ name: "AbortError" })
+		// The reason object is kept, not only its text: the two assertions below ask that the first
+		// stream rejects with this exact object as its cause, so a refresh path that dropped
+		// signal.reason on the way out fails here instead of still reading as an AbortError.
+		const firstCancellation = new Error("cancelled by the first caller")
+		first.abort(firstCancellation)
+		const firstFailure = await captureError(firstNext)
+		expect(firstFailure.name).toBe("AbortError")
+		expect(firstFailure.cause).toBe(firstCancellation)
 		expect(refreshSignal?.aborted).toBe(false)
 		resolveTokenPost(
 			new Response(JSON.stringify({ access_token: "new", refresh_token: "rotated", expires_in: 3600 }), {

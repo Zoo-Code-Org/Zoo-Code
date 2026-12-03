@@ -511,15 +511,16 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			const secondGate = new Promise<void>((resolve) => {
 				releaseSecond = resolve
 			})
-			// The second chunk is deferred: it only becomes available after the caller
-			// aborts, so the loop's next for-await pull is a suspension point only the
-			// top-of-loop break can decide on. Removing the break leaks "world"; removing
-			// the post-loop check ends the stream normally instead of rejecting.
+			// The second frame is deferred: it becomes available only after the caller aborts, so the loop
+			// is already awaiting it when the abort lands. It carries reasoning as well as content, because
+			// reasoning is yielded ahead of the content loop - the only statement that can stop it is the
+			// guard at the top of the loop body, so removing that guard leaks events here instead of being
+			// masked by the guard inside the content loop.
 			mockCreate.mockImplementationOnce(() =>
 				(async function* () {
 					yield { choices: [{ delta: { content: "hello " } }] }
 					await secondGate
-					yield { choices: [{ delta: { content: "world" } }] }
+					yield { choices: [{ delta: { content: "world", reasoning_content: "deliberating" } }] }
 				})(),
 			)
 
@@ -530,24 +531,23 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			const first = await gen.next()
 			expect(first.value).toEqual({ type: "text", text: "hello " })
 
+			// The pull after the first chunk starts before the stop, and the gate is released only after it,
+			// so what is under test is the decision the loop takes when a frame returns to an aborted
+			// caller, not a decision taken before the pull began.
+			const emitted: unknown[] = []
+			const draining = (async () => {
+				for await (const chunk of gen) {
+					emitted.push(chunk)
+				}
+			})()
 			controller.abort()
 			releaseSecond()
+			const result = await captureError(draining)
 
-			// Anything yielded after the abort is a leak: the deferred second chunk
-			// must not come through an aborted stream — only the top-of-loop break
-			// stops the loop from processing content pulled after the abort.
-			const leaked: string[] = []
-			const result = await captureError(
-				(async () => {
-					for await (const chunk of gen) {
-						if (chunk.type === "text") {
-							leaked.push(chunk.text)
-						}
-					}
-				})(),
-			)
-
-			expect(leaked).toEqual([])
+			// Asserted unfiltered: reasoning, content, tool and usage events are all output a stopped
+			// caller must not receive, so nothing may come through after the abort. The rejection below is
+			// the other half - the stream still ends in the abort contract rather than normally.
+			expect(emitted).toEqual([])
 			expect(result.name).toBe("AbortError")
 			expect(result.message).toBe("The TestProvider request was aborted")
 			expect(result.message.endsWith("aborted")).toBe(true)

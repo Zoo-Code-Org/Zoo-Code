@@ -188,6 +188,22 @@ async function nextChunk(iterator: AsyncIterator<ApiStreamChunk>): Promise<ApiSt
 	return next.value
 }
 
+/**
+ * Closes a suspended iterator on a row's way out. Closing a stream whose request signal already
+ * aborted rejects with the provider's cancellation verdict, which these rows pin through the signal
+ * itself, and a cleanup step must not replace the failure the row is reporting: that one verdict is
+ * tolerated by name, anything else is raised.
+ */
+async function closeToleratingAbort(iterator: AsyncIterator<ApiStreamChunk>): Promise<void> {
+	try {
+		await iterator.return?.(undefined)
+	} catch (closeError) {
+		if (!(closeError instanceof Error && closeError.name === "AbortError")) {
+			throw closeError
+		}
+	}
+}
+
 describe("abort listener lifecycle on the caller's signal", () => {
 	it("detaches the request listener after a streamed request completes", async () => {
 		stubFetch(() => sseResponse(completedStreamBody()))
@@ -345,12 +361,21 @@ describe("the bridged request signal keeps caller semantics", () => {
 			const iterator = streamedRequest(handler, makeCreateMessageMetadata({ abortSignal: controller.signal }))[
 				Symbol.asyncIterator
 			]()
-			expect(await nextChunk(iterator)).toMatchObject({ type: "text", text: "a" })
-			controller.abort()
-			// Observed on the signal the provider handed the client, and without pulling another chunk:
-			// a bridge released before the stream is over stops forwarding at once, so this fails by
-			// assertion inside the row's own short timeout instead of by the suite timeout.
-			await vi.waitFor(() => expect(handed[0]?.signal?.aborted).toBe(true), { timeout: 1000, interval: 25 })
+			// The stream is left suspended on purpose: the provider releases its bridge only when the
+			// request signal aborts or the caller closes the iterator, and the forwarding check below has to
+			// be taken before either happens. The abort and the close therefore belong in a finally - an
+			// assertion failing earlier must not leave this row's response body open.
+			try {
+				expect(await nextChunk(iterator)).toMatchObject({ type: "text", text: "a" })
+				controller.abort()
+				// Observed on the signal the provider handed the client, and without pulling another chunk:
+				// a bridge released before the stream is over stops forwarding at once, so this fails by
+				// assertion inside the row's own short timeout instead of by the suite timeout.
+				await vi.waitFor(() => expect(handed[0]?.signal?.aborted).toBe(true), { timeout: 1000, interval: 25 })
+			} finally {
+				controller.abort()
+				await closeToleratingAbort(iterator)
+			}
 		},
 	)
 
