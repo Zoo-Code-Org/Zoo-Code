@@ -21712,6 +21712,231 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			}
 		})
 
+		it("keeps a task replaced during the awaited profile save out of the rebuild", async () => {
+			// Defensive: the doubles in this suite can leave console writes pending
+			// at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+
+			// The sibling pins the saved profile and runs a task launched onto it.
+			sibling["viewLocalState"].currentApiConfigName = "saved-profile"
+			sibling["viewLocalState"].apiConfiguration = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "old-key",
+			}
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+			// Task is a class; the double assertion is the only way to attach a minimal
+			// double without the full provider/services graph.
+			const launchedTask = {
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "old-key" },
+				taskId: "task-launched",
+				taskApiConfigName: "saved-profile",
+				updateApiConfiguration: vi.fn(),
+			}
+			vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+				launchedTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+			)
+
+			// A save that awaits is the window this row is about: hold the sibling's save open
+			// so the task swap below lands strictly inside the awaited write, then hand back to
+			// the real implementation so the view buffer still refreshes.
+			const originalSave = ClineProvider.prototype["_saveViewLocalStateFromMutation"]
+			sibling["_saveViewLocalStateFromMutation"] = async (...args: Parameters<typeof originalSave>) => {
+				await new Promise<void>((resolve) => {
+					saveStarted = true
+					releaseSave = resolve
+				})
+				await originalSave.apply(sibling, args)
+			}
+
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const savedForReadBack15: Record<string, Record<string, unknown>> = {}
+			// @ts-ignore - Replace providerSettingsManager with a test double.
+			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack15[name] = settings
+					return "saved-id"
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: "saved-id",
+					...savedForReadBack15[name],
+				})),
+				listConfig: vi.fn().mockResolvedValue([]),
+				setModeConfig: vi.fn(),
+			}
+			// The save hook flips this the moment the awaited write starts, so the row can tell
+			// "the window opened" from "the row raced ahead of itself".
+			let saveStarted = false
+			let releaseSave: () => void = () => {
+				throw new Error("the sibling's durable save never started")
+			}
+			try {
+				const refreshing = provider.upsertProviderProfile(
+					"saved-profile",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "new-key" },
+					false,
+				)
+
+				await vi.waitFor(() => expect(saveStarted).toBe(true))
+				const restoredTask = {
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "restored-key" },
+					taskId: "task-restored",
+					taskApiConfigName: "other-profile",
+					updateApiConfiguration: vi.fn(),
+				}
+				// A history restore in the sibling view replaces the running task while the save is
+				// awaited. The replacement runs under a different profile, so the saved profile's
+				// settings must not be pushed onto it: that would send the wrong API key.
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					restoredTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+
+				releaseSave()
+
+				await refreshing
+
+				// The swap really happened: the current task now follows another profile.
+				expect(sibling.getCurrentTask()?.taskApiConfigName).toBe("other-profile")
+				// The rebuild decision was taken against the task launched on the saved profile,
+				// so the replacement must keep its own settings and API key.
+				expect(restoredTask.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(launchedTask.updateApiConfiguration).not.toHaveBeenCalled()
+				// The view buffer follows the pin and still catches up.
+				expect(sibling["viewLocalState"].apiConfiguration).toEqual({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "new-key",
+				})
+
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				if (saveStarted) {
+					releaseSave()
+				}
+				await sibling.dispose()
+			}
+		})
+
+		it("rebuilds a task replaced during the awaited save when it follows the saved profile", async () => {
+			// Defensive: the doubles in this suite can leave console writes pending
+			// at worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+
+			// The sibling pins the saved profile and runs a task launched onto it.
+			sibling["viewLocalState"].currentApiConfigName = "saved-profile"
+			sibling["viewLocalState"].apiConfiguration = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "old-key",
+			}
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+			// Task is a class; the double assertion is the only way to attach a minimal
+			// double without the full provider/services graph.
+			const launchedTask = {
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "old-key" },
+				taskId: "task-launched",
+				taskApiConfigName: "saved-profile",
+				updateApiConfiguration: vi.fn(),
+			}
+			vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+				launchedTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+			)
+
+			// A save that awaits is the window this row is about: hold the sibling's save open
+			// so the task swap below lands strictly inside the awaited write, then hand back to
+			// the real implementation so the view buffer still refreshes.
+			const originalSave = ClineProvider.prototype["_saveViewLocalStateFromMutation"]
+			sibling["_saveViewLocalStateFromMutation"] = async (...args: Parameters<typeof originalSave>) => {
+				await new Promise<void>((resolve) => {
+					saveStarted = true
+					releaseSave = resolve
+				})
+				await originalSave.apply(sibling, args)
+			}
+
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const savedForReadBack15: Record<string, Record<string, unknown>> = {}
+			// @ts-ignore - Replace providerSettingsManager with a test double.
+			provider.providerSettingsManager = {
+				runExclusiveAcrossInstances: runManagerSectionInline,
+				saveConfig: vi.fn(async (name: string, settings: Record<string, unknown>) => {
+					savedForReadBack15[name] = settings
+					return "saved-id"
+				}),
+				getProfile: vi.fn(async ({ name }: { name: string }) => ({
+					name,
+					id: "saved-id",
+					...savedForReadBack15[name],
+				})),
+				listConfig: vi.fn().mockResolvedValue([]),
+				setModeConfig: vi.fn(),
+			}
+			// The save hook flips this the moment the awaited write starts, so the row can tell
+			// "the window opened" from "the row raced ahead of itself".
+			let saveStarted = false
+			let releaseSave: () => void = () => {
+				throw new Error("the sibling's durable save never started")
+			}
+			try {
+				const refreshing = provider.upsertProviderProfile(
+					"saved-profile",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "new-key" },
+					false,
+				)
+
+				await vi.waitFor(() => expect(saveStarted).toBe(true))
+				const restoredTask = {
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "restored-key" },
+					taskId: "task-restored",
+					taskApiConfigName: "saved-profile",
+					updateApiConfiguration: vi.fn(),
+				}
+				// The restore replaces the task, but the replacement was also launched on the
+				// saved profile: the guard must not abandon a rebuild that is still wanted.
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					restoredTask as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+
+				releaseSave()
+
+				await refreshing
+
+				expect(sibling.getCurrentTask()?.taskApiConfigName).toBe("saved-profile")
+				expect(restoredTask.updateApiConfiguration).toHaveBeenCalledWith({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "new-key",
+				})
+				// The replaced task was not rebuilt a second time behind the replacement.
+				expect(launchedTask.updateApiConfiguration).not.toHaveBeenCalled()
+
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				if (saveStarted) {
+					releaseSave()
+				}
+				await sibling.dispose()
+			}
+		})
+
 		it("does not rebuild a pinned sibling's task that runs under another profile", async () => {
 			// Defensive: the doubles in this suite can leave console writes pending
 			// at worker teardown.

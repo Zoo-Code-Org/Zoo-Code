@@ -5120,11 +5120,7 @@ export class ClineProvider
 
 		await Promise.all(
 			affected.map(async (instance) => {
-				// Read the task once: the selection above and the two updates below must be decided against
-				// the same task, not against two reads that a task switch could separate mid-refresh.
-				const task = instance.getCurrentTask()
 				const viewFollowsProfile = instance.pinnedProfileName === name
-				const taskFollowsProfile = task?.taskApiConfigName === name
 
 				if (viewFollowsProfile) {
 					// Direct private access: compile-time safe across sibling instances.
@@ -5137,7 +5133,14 @@ export class ClineProvider
 				// under the saved profile: a task that follows a different sticky profile must keep
 				// its own settings. Direct private access across sibling instances of the same class
 				// is compile-time safe.
-				if (taskFollowsProfile) {
+				// Re-read the task at the rebuild site instead of reusing the read above the
+				// save: the save awaits, and restoring a history item in a sibling view can
+				// make a different task current during that yield. Reading once above did not
+				// protect the rebuild - it only pinned the decision to a task the awaited save
+				// could replace. The check and the rebuild below run in one synchronous step,
+				// so both act on the same task, and a task that still follows the saved
+				// profile keeps its rebuild.
+				if (instance.getCurrentTask()?.taskApiConfigName === name) {
 					instance.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
 				}
 				// A sibling's UI refresh must not reject an already-applied profile mutation or
