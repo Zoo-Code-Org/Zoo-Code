@@ -76,6 +76,37 @@ describe("runEsbuild error classification", () => {
 			exitCode: 1,
 			permanent: true,
 		},
+		{
+			name: "CRLF and blank lines",
+			stderr: `[ERROR] Unexpected token\r\n\r\n    ${entryPoint}:1:0:\r\n`,
+			exitCode: 1,
+			permanent: true,
+		},
+		{
+			name: "blank lines",
+			stderr: `[ERROR] Expected identifier\n  \n\n    ${entryPoint}:1:0:\n`,
+			exitCode: 1,
+			permanent: true,
+		},
+		{
+			name: "dependency first",
+			stderr: `[ERROR] Unexpected token\n    ${path.resolve("dep.ts")}:1:0:\n[ERROR] Expected identifier${location}`,
+			exitCode: 1,
+			permanent: true,
+		},
+		{
+			name: "foreign Windows path",
+			stderr: "[ERROR] Unexpected token\n    C:\\tools\\broken.ts:1:0:\n",
+			exitCode: 1,
+			permanent: false,
+		},
+		{
+			name: "Windows entry path",
+			stderr: "[ERROR] Unexpected token\r\n\r\n    C:\\tools\\broken.ts:1:0:\r\n",
+			entry: "C:\\tools\\broken.ts",
+			exitCode: 1,
+			permanent: true,
+		},
 		{ name: "syntax error", stderr: `[ERROR] Syntax error${location}`, exitCode: 1, permanent: true },
 		{
 			name: "relative source",
@@ -115,9 +146,9 @@ describe("runEsbuild error classification", () => {
 			permanent: false,
 		},
 		{ name: "process failure", stderr: "Could not start compiler", exitCode: undefined, permanent: false },
-	])("classifies $name", async ({ stderr, exitCode, permanent }) => {
+	])("classifies $name", async ({ stderr, exitCode, permanent, entry }) => {
 		vi.mocked(execa).mockRejectedValueOnce(Object.assign(new Error(stderr), { stderr, exitCode }))
-		const build = runEsbuild({ entryPoint, outfile: path.resolve("cache", "bundle.tmp.mjs") })
+		const build = runEsbuild({ entryPoint: entry ?? entryPoint, outfile: path.resolve("cache", "bundle.tmp.mjs") })
 		if (permanent) await expect(build).rejects.toBeInstanceOf(EsbuildSourceError)
 		else {
 			await expect(build).rejects.toBeInstanceOf(Error)

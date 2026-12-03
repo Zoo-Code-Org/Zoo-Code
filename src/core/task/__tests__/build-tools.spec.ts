@@ -7,6 +7,8 @@
 // `disabledTools` entry naming a protocol tool, which the resolver ignores, so
 // the completion tool stays callable.
 
+import { customToolRegistry } from "@roo-code/core"
+
 import type OpenAI from "openai"
 import type * as vscode from "vscode"
 
@@ -26,10 +28,11 @@ vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
 }))
 
 // Keeps the test independent of the bundled @roo-code/core package; the
-// customTools experiment stays off in every case below.
+// Custom tool cases use explicit load results below.
 vi.mock("@roo-code/core", () => ({
 	customToolRegistry: {
 		loadFromDirectoriesIfStale: vi.fn(),
+		has: () => false,
 		getAllSerialized: () => [],
 	},
 	formatNative: vi.fn(),
@@ -47,12 +50,14 @@ import { buildNativeToolsArrayWithRestrictions } from "../build-tools"
 type ProviderDouble = {
 	context: Pick<vscode.ExtensionContext, "extensionPath" | "globalStoragePath" | "storagePath" | "logPath">
 	getMcpHub: () => Pick<McpHub, "getServers"> | undefined
+	postMessageToWebview: ClineProvider["postMessageToWebview"]
 }
 
 function makeProvider(servers: McpServer[] = []): ClineProvider {
 	const provider: ProviderDouble = {
 		context: { extensionPath: "/mock", globalStoragePath: "/mock", storagePath: "/mock", logPath: "/mock" },
 		getMcpHub: () => ({ getServers: () => servers }),
+		postMessageToWebview: vi.fn(),
 	}
 	return provider as ClineProvider
 }
@@ -294,5 +299,37 @@ describe("buildNativeToolsArrayWithRestrictions — Gemini includeAllToolsWithRe
 		})
 
 		expect(toolNames(result.tools)).toContain("mcp--test-server--test_tool")
+	})
+})
+
+// A failed source must remain visible when other tools load.
+describe("custom tool load reports", () => {
+	it.each([
+		{ failed: [] },
+		{ failed: [{ file: "safe.ts", error: "Cannot read .env" }] },
+		{
+			failed: [
+				{ file: "safe.ts", error: "Cannot read .env" },
+				{ file: "other.ts", error: "Invalid tool" },
+			],
+		},
+	])("reports failed rows: %j", async ({ failed }) => {
+		const provider = makeProvider()
+		vi.mocked(customToolRegistry.loadFromDirectoriesIfStale).mockResolvedValueOnce({ loaded: [], failed })
+		await buildNativeToolsArrayWithRestrictions({
+			provider,
+			cwd: "/test/path",
+			mode: "code",
+			customModes: undefined,
+			experiments: { customTools: true },
+			apiConfiguration: undefined,
+		})
+		if (failed.length === 0) expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		else
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "customToolsResult",
+				tools: [],
+				error: failed.map(({ file, error }) => `${file}: ${error}`).join("\n"),
+			})
 	})
 })

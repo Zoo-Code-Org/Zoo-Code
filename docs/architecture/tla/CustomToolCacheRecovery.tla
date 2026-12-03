@@ -1,95 +1,92 @@
 ---------------------- MODULE CustomToolCacheRecovery ----------------------
-(* Sources: loadFromDirectoryIfStale, import, copyEnvFiles, and clearCache in CustomToolRegistry.
-Sinks: lastLoaded, import(bundle.mjs), and the next cleanup entry. *)
-(* PR #2485, recovery review: Failed loads stay retryable. Published entries have complete env files.
-Deleted entries rebuild. Publication checks the directory. Cleanup continues after an entry error. *)
-(* Expectation: Each old-path config breaks its named invariant. The fixed model passes.
-This round follows the review ratchet. The findings were supplied before these invariants. *)
-(* Simplification: A bundle path follows from the source key. The runtime needs no memory mirror.
-The mirror choice is a constant. Compiler and filesystem results are oracles. *)
-(* Findings: The fixed model passes seven invariants over 120 states. All eight old-path configs fail as expected.
-The bounds use one writer, one reload, and two cleanup entries. No process fairness claim is made. *)
-(* Replay: The first old-code run has ten assertion failures and one timeout. The timeout is not a counterexample.
-Round 7 code passes 75 integration tests and 34 unit tests. No new runtime defect was found by the model. *)
-(* Mutation replay: All eight targeted mutations are caught. The ancestor fixture needed an existing safe parent.
-The redundant memory-hit check no longer exists. The single disk-hit check is covered by bundle-swap tests. *)
-(* Cost: One agent, about 15 minutes including cold compiler runs. No delegates.
-The model checks the policy. It does not prove the runtime implementation or power-loss durability. *)
-(* PR #2485, repeated-build review: An unchanged source syntax failure must not rerun the compiler.
-A changed file version allows another build. Four old-code assertion cases confirm the repeated calls. *)
-(* The new repeated-build variant fails after a second request. Cache failures still use FailedLoadIsRetryable.
-Source-error classification is an oracle. Unit cases and real compiler calls check the runtime classification. *)
-(* Round 8 validation: 90 integration tests and 51 unit tests pass. The final classifier passes six focused retry cases.
-Both type checks and focused lint pass. No suppression count increases. *)
-(* Round 8 cost: One agent, about 10 minutes including checks. No delegates.
-Dependency and unknown compiler errors remain retryable. Changed diagnostics fall back to retry. *)
-(* Round 9 null result: The old ChangedSourceCanRetry checked only version numbers. It could not detect a blocked rebuild.
-The new rule checks a completed request. It does not claim that a request must eventually occur. *)
-(* Round 9 expectation: A completed request must rebuild after a source edit. The old invariant cannot detect a blocked rebuild.
-The new variant must fail ChangedSourceCanRetry. Existing runtime tables check all three directory entry points. *)
-(* Review ratchet: PR #2485, thread PRRT_kwDOSK-bwM67Mmrq adds the completed-request invariant. Added 1.
-Thread PRRT_kwDOSK-bwM67Mmru is covered by OwnershipMockReachesRoot in CustomToolCache. Covered 1. *)
-(* Round 9 findings: Fixed passes seven invariants over 120 states. All eight sabotage configs fail as expected.
-KeepFailureAfterEdit fails ChangedSourceCanRetry after a completed request with zero new compiler calls. *)
-(* Replay: Keeping every remembered failure makes all three changed-source runtime cases fail. Restoring the guard passes.
-Using raw sandbox paths under a symlinked TMPDIR makes seven path assertions fail. Canonical paths pass. *)
-(* Validation: All 81 registry integration tests pass under direct and symlinked temporary roots. Both type checks and lint pass.
-The existing table is the runtime property check for changed-source retries. No suppression count increases. *)
-(* Cost: Round 9 took one agent about five minutes, including checks. No delegates. No new runtime defect was found.
-The new action records request completion without a new variable. Compiler results remain oracles. *)
+(* Sources: CustomToolRegistry.import, copyEnvFiles, loadFromDirectoryIfStale, and clearCache.
+Sinks: bundle.mjs, copied env files, lastLoaded, and the next cleanup entry. *)
+(* Failures: An incomplete or unsafe bundle is reused. A failed load or deleted entry cannot rebuild.
+Cleanup stops after an entry error. clearCache leaves a stale freshness mark. *)
+(* Invariants below check disk contents and completed requests. Compiler and filesystem results are oracles.
+One initial build, one deletion, and one subsequent request bound each trace. No fairness claim is made. *)
+(* PR #2485 history: Round 7 added six recovery checks. Round 8 added unchanged-source memoization.
+CustomToolSourceRetry now owns memoization and the round 9 changed-source check. *)
+(* Round 9: PRRT_kwDOSK-bwM67Mmrq added the completed-request check. PRRT_kwDOSK-bwM67Mmru was covered.
+Replay caught blocked rebuilds and path aliases. Round 9 cost was about five minutes, with one agent. *)
+(* Supplied review at 0c14b2cf13: Added 3 (1, 3, 4), covered 5 (5, 6, 7, 8, 9), gap 2 (2, 10).
+CustomToolLoadReport covers UI delivery (2). PR structure (10) has no runtime transition. *)
+(* Earlier results: 120 states before round 10, then 720 states. All eleven sabotage configs failed as expected.
+Replays caught partial deletion, loose-directory retry, and removal of lastLoaded.clear. No new runtime defect was found. *)
+(* Earlier validation: 94 host integration, 56 unit, and 175 extension tests passed. Types and lint passed.
+Rounds 7, 8, and 10 cost about 15, 10, and 10 minutes. Each used one agent and no delegates. *)
+(* Simplification expectation: Reuse and retry failures must follow changes to the same disk and freshness state.
+Remove reviewState and the independent cleanup state. Check source-error requests in a separate model. *)
+(* Basis: https://lamport.azurewebsites.net/tla/book-02-02-27.pdf, sections 3.1 and 3.4.
+Choose state and step granularity for the contract. Define values that follow from existing state. *)
+(* Findings: The model passes 15 states. All nine recovery sabotage configs fail. Source retry passes five states.
+Both retry sabotage configs fail. The shared state replaces expected-result labels. No new runtime defect was found. *)
+(* Validation: 94 host integration, 56 unit, and 175 extension tests pass. Extension types and lint pass.
+The prior regression tests provide runtime correspondence. Suppression counts do not increase. *)
+(* Cost: About five minutes, one agent, no delegates. The rewrite changes abstraction, without a refinement-equivalence claim.
+Gap: Concurrent builders, pending temporary files, and power-loss durability remain outside this model. *)
 EXTENDS Naturals
-CONSTANTS CommitSuccessOnly, EnvBeforeBundle, UseMemoryMirror, RecheckDirectory, ContinueCleanup, CurrentFormatOnly, RememberSourceFailure, RebuildAfterEdit
-VARIABLES stage, bundle, env, safeDirectory, marked, cleanup, retryState, sourceVersion, failedVersion, compilerCalls
-recoveryVars == <<stage, bundle, env, safeDirectory, marked, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
-RecoveryInit == /\ stage = "idle" /\ bundle = "absent" /\ env = FALSE /\ safeDirectory = TRUE
-                /\ marked = FALSE /\ cleanup = "idle"
-                /\ retryState = "untried" /\ sourceVersion = 0 /\ failedVersion = 2 /\ compilerCalls = 0
+CONSTANTS ClearFreshness, BundleFirst, RepairLoose, CommitSuccessOnly, EnvBeforeBundle,
+          UseMemoryMirror, RecheckDirectory, ContinueCleanup, CurrentFormatOnly
+VARIABLES stage, bundle, env, safeDirectory, marked
+recoveryVars == <<stage, bundle, env, safeDirectory, marked>>
+RecoveryInit == /\ stage = "idle" /\ bundle = "absent" /\ env = FALSE
+                /\ safeDirectory = TRUE /\ marked = FALSE
 Begin == /\ stage = "idle" /\ stage' = "building"
          /\ marked' = ~CommitSuccessOnly
-         /\ UNCHANGED <<bundle, env, safeDirectory, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
+         /\ UNCHANGED <<bundle, env, safeDirectory>>
 CopyEnv == /\ stage = "building" /\ env' = TRUE
-           /\ UNCHANGED <<stage, bundle, safeDirectory, marked, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
+           /\ UNCHANGED <<stage, bundle, safeDirectory, marked>>
+(* The compiler can recreate a deleted entry with loose permissions. *)
 ClearDuringBuild == /\ stage = "building" /\ safeDirectory' = FALSE
-                    /\ UNCHANGED <<stage, bundle, env, marked, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
+                    /\ UNCHANGED <<stage, bundle, env, marked>>
 Commit == /\ stage = "building" /\ (~EnvBeforeBundle \/ env)
           /\ (~RecheckDirectory \/ safeDirectory)
           /\ stage' = "loaded" /\ bundle' = "ready" /\ marked' = TRUE
-          /\ UNCHANGED <<env, safeDirectory, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
+          /\ UNCHANGED <<env, safeDirectory>>
+(* A safe directory is private, or absent and available for private creation on the next request. *)
 LoadFails == /\ stage = "building" /\ stage' = "failed"
              /\ marked' = IF CommitSuccessOnly THEN FALSE ELSE marked
-             /\ UNCHANGED <<bundle, env, safeDirectory, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
-DeleteEntry == /\ stage = "loaded" /\ stage' = "deleted" /\ bundle' = "absent" /\ env' = FALSE
-               /\ UNCHANGED <<safeDirectory, marked, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
+             /\ safeDirectory' = IF RepairLoose THEN TRUE ELSE safeDirectory
+             /\ UNCHANGED <<bundle, env>>
+Retry == /\ stage = "failed" /\ stage' = "retried"
+         /\ bundle' = IF safeDirectory THEN "ready" ELSE "absent"
+         /\ env' = safeDirectory /\ marked' = safeDirectory
+         /\ UNCHANGED safeDirectory
+DeleteEntry == /\ stage = "loaded" /\ stage' = "deleted"
+               /\ bundle' = "absent" /\ env' = FALSE
+               /\ UNCHANGED <<safeDirectory, marked>>
 Reload == /\ stage = "deleted" /\ stage' = "reloaded"
-          /\ UNCHANGED <<bundle, env, safeDirectory, marked, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
-CleanupFails == /\ cleanup = "idle" /\ cleanup' = IF ContinueCleanup THEN "next" ELSE "stopped"
-                /\ UNCHANGED <<stage, bundle, env, safeDirectory, marked, retryState, sourceVersion, failedVersion, compilerCalls>>
-(* Old entries can contain a bundle without env files. The versioned key excludes them. *)
+          /\ bundle' = IF UseMemoryMirror THEN bundle ELSE "ready"
+          /\ env' = IF UseMemoryMirror THEN env ELSE TRUE
+          /\ UNCHANGED <<safeDirectory, marked>>
+(* The bundle is the commit marker. Invalidate it before recursive deletion can remove env files. *)
+ClearCache == /\ stage = "loaded" /\ stage' = "clearing"
+              /\ marked' = IF ClearFreshness THEN FALSE ELSE marked
+              /\ bundle' = IF BundleFirst THEN "absent" ELSE bundle
+              /\ UNCHANGED <<env, safeDirectory>>
+PartialDelete == /\ stage = "clearing" /\ stage' = "cleared" /\ env' = FALSE
+                 /\ UNCHANGED <<bundle, safeDirectory, marked>>
+StaleReload == /\ stage = "cleared" /\ stage' = "staleReloaded"
+               /\ bundle' = IF marked THEN bundle ELSE "ready"
+               /\ env' = IF marked THEN env ELSE TRUE
+               /\ UNCHANGED <<safeDirectory, marked>>
+CleanupFails == /\ stage = "clearing"
+                /\ stage' = IF ContinueCleanup THEN "nextEntry" ELSE "stopped"
+                /\ UNCHANGED <<bundle, env, safeDirectory, marked>>
+(* The old format can contain a bundle without copied env files. *)
 OldDiskHit == /\ stage = "idle" /\ ~CurrentFormatOnly
-              /\ stage' = "loaded" /\ bundle' = "ready"
-              /\ UNCHANGED <<env, safeDirectory, marked, cleanup, retryState, sourceVersion, failedVersion, compilerCalls>>
-(* A recognized entry-source syntax diagnostic is an oracle result from runEsbuild. Cache and unknown failures stay retryable. *)
-SourceBuildFails == /\ retryState = "untried"
-                    /\ retryState' = "failed" /\ failedVersion' = sourceVersion /\ compilerCalls' = 1
-                    /\ UNCHANGED <<stage, bundle, env, safeDirectory, marked, cleanup, sourceVersion>>
-RequestAgain == /\ retryState = "failed" /\ retryState' = "requested"
-                /\ compilerCalls' = IF RememberSourceFailure THEN compilerCalls ELSE compilerCalls + 1
-                /\ UNCHANGED <<stage, bundle, env, safeDirectory, marked, cleanup, sourceVersion, failedVersion>>
-EditSource == /\ retryState = "requested" /\ sourceVersion = 0
-              /\ sourceVersion' = 1 /\ retryState' = "edited" /\ compilerCalls' = 0
-              /\ UNCHANGED <<stage, bundle, env, safeDirectory, marked, cleanup, failedVersion>>
-(* PR #2485, thread PRRT_kwDOSK-bwM67Mmrq: Complete a request after an edit, including the blocked path.
-The counter resets for the new source version. No fairness assumption is needed. *)
-RequestEdited == /\ retryState = "edited" /\ retryState' = "retried"
-                 /\ compilerCalls' = IF RebuildAfterEdit /\ sourceVersion # failedVersion THEN 1 ELSE 0
-                 /\ UNCHANGED <<stage, bundle, env, safeDirectory, marked, cleanup, sourceVersion, failedVersion>>
-UnchangedSourceDoesNotRebuild == compilerCalls <= 1
-ChangedSourceCanRetry == retryState = "retried" => compilerCalls = 1
-RecoveryNext == Begin \/ CopyEnv \/ ClearDuringBuild \/ Commit \/ LoadFails \/ DeleteEntry \/ Reload \/ CleanupFails \/ OldDiskHit \/ SourceBuildFails \/ RequestAgain \/ EditSource \/ RequestEdited
+              /\ stage' = "loaded" /\ bundle' = "ready" /\ marked' = TRUE
+              /\ UNCHANGED <<env, safeDirectory>>
+RecoveryNext == Begin \/ CopyEnv \/ ClearDuringBuild \/ Commit \/ LoadFails \/ Retry
+                \/ DeleteEntry \/ Reload \/ ClearCache \/ PartialDelete \/ StaleReload \/ CleanupFails \/ OldDiskHit
 RecoverySpec == RecoveryInit /\ [][RecoveryNext]_recoveryVars
 FailedLoadIsRetryable == stage = "failed" => ~marked
 PublishedEntryIsComplete == bundle = "ready" => env
 PublishedDirectoryIsSafe == bundle = "ready" => safeDirectory
-DeletedEntryCanRebuild == stage = "reloaded" => ~UseMemoryMirror
-CleanupDoesNotStop == cleanup # "stopped"
+DeletedEntryCanRebuild == stage = "reloaded" => bundle = "ready"
+CleanupDoesNotStop == stage # "stopped"
+PartialCleanupInvalidatesEntry == stage = "cleared" => bundle = "absent"
+LooseEntryCanRetry == stage = "retried" => bundle = "ready"
+ClearedEntryReloads == stage = "staleReloaded" => bundle = "ready"
 =============================================================================
