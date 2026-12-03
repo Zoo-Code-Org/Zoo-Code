@@ -336,6 +336,11 @@ export class TaskHistoryStore {
 	 *
 	 * - Tasks on disk but missing from cache: read and add
 	 * - Tasks in cache but missing from disk: remove
+	 *
+	 * - Tasks on disk whose record differs from one this host already holds: left alone.
+	 *   The cached record is the baseline this host's next save diffs against, so adopting a
+	 *   peer's whole record here would re-base it. `invalidate()` and
+	 *   `reconcile({ forceRefresh: true })` are the refresh paths for such a task.
 	 */
 	async reconcile(options: { forceRefresh?: boolean } = {}): Promise<void> {
 		// Run through the write lock to prevent interleaving with upsert/delete
@@ -377,7 +382,16 @@ export class TaskHistoryStore {
 					if (item?.id === taskId) {
 						const previous = this.cache.get(taskId)
 						this.taskFileMtimes.set(taskId, mtimeMs)
-						if (!deepEqual(previous, item)) {
+						// The cached record is the baseline this host's next save diffs against: a
+						// caller holds a snapshot of it, and swapping in a peer's whole record here
+						// would make that stale snapshot write this host's old fields back over the
+						// peer's newer ones - the same stale-save stomp that autoTitle settlement
+						// avoids by copying only autoTitle. A task this host has never held is added
+						// from disk, a task whose file is gone is evicted below, and a peer's field
+						// updates reach a record this host holds through invalidate(), through
+						// invalidateAll() followed by reconcile(), or through the forced refresh at
+						// startup. This scan does not silently re-base a baseline.
+						if (!deepEqual(previous, item) && (!previous || options.forceRefresh)) {
 							this.cache.set(taskId, item)
 						}
 					}
