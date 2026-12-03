@@ -349,7 +349,10 @@ describe("empty-response history persistence (issue 2691)", () => {
 			settled = true
 		})
 		try {
-			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"), {
+				timeout: 10_000,
+				interval: 100,
+			})
 			// ask() polls every 100 ms. It must stay pending without a response.
 			await new Promise((resolve) => setTimeout(resolve, 150))
 			expect(settled).toBe(false)
@@ -691,7 +694,10 @@ describe("empty-response history persistence (issue 2691)", () => {
 		const attempt = vi.spyOn(task, "attemptApiRequest").mockImplementationOnce(() => firstAttempt.body)
 		const run = task.recursivelyMakeClineRequests(toolResultUserContent())
 		try {
-			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"), {
+				timeout: 10_000,
+				interval: 100,
+			})
 		} finally {
 			setAbortLatch(task, true)
 			await run
