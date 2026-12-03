@@ -320,13 +320,13 @@ describe("safeWriteText", () => {
 			await safeWriteText(targetPath, "data", { platform: "linux" })
 
 			// Verify call order: openSync(temp) → writeSync → fsyncSync(temp)
-			// → closeSync(temp) → rename. On POSIX the parent directory is then
-			// opened and fsynced after the commit rename, so openSync/fsyncSync/
-			// closeSync each have a second (directory) call.
-			expect(vi.mocked(fsSync.openSync).mock.calls.length).toBe(2)
+			// → closeSync(temp) → rename. On POSIX the target directory and then
+			// the directory above it are opened and fsynced after the commit rename,
+			// so openSync/fsyncSync/closeSync each have three calls.
+			expect(vi.mocked(fsSync.openSync).mock.calls.length).toBe(3)
 			expect(vi.mocked(fsSync.writeSync).mock.calls.length).toBe(1)
-			expect(vi.mocked(fsSync.fsyncSync).mock.calls.length).toBe(2)
-			expect(vi.mocked(fsSync.closeSync).mock.calls.length).toBe(2)
+			expect(vi.mocked(fsSync.fsyncSync).mock.calls.length).toBe(3)
+			expect(vi.mocked(fsSync.closeSync).mock.calls.length).toBe(3)
 
 			// the temp file was fully closed before the commit rename
 			expect(vi.mocked(fsSync.closeSync).mock.calls[0][0]).toBe(1)
@@ -397,6 +397,90 @@ describe("safeWriteText", () => {
 			// the staging temp was already committed by the rename; nothing
 			// temp-shaped is unlinked afterwards
 			expect(fs.unlink).not.toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"))
+		})
+	})
+
+	// ── Ancestor-directory durability: the chain step 4b leaves above the target directory ──
+
+	describe("ancestor durability", () => {
+		it("fsyncs the directory above the target directory after the commit, and stops below the volume root", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			const dirPath = path.dirname(targetPath)
+			const ancestor = path.dirname(dirPath)
+			const aboveAncestor = path.dirname(ancestor)
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+
+			await safeWriteText(targetPath, "data", { platform: "linux" })
+
+			// The commit rename dirties two directory entries: the one inside dirPath that
+			// points at the target, and the one inside dirPath's parent that points at
+			// dirPath. The row above pins the first; this row pins the second, opened after
+			// the commit under its own descriptor, synced and closed again. The directory
+			// above that one is not opened: an entry written before this write existed cannot
+			// be made durable by this write, and its own fsync is the volume's cost to carry.
+			const opened = vi.mocked(fsSync.openSync).mock.calls.map((call: unknown[]) => String(call[0]))
+			expect(opened).toContain(ancestor)
+			expect(opened).not.toContain(aboveAncestor)
+			expect(vi.mocked(fsSync.fsyncSync).mock.calls.length).toBe(3)
+			expect(vi.mocked(fsSync.closeSync).mock.calls.length).toBe(3)
+			const ancestorOpenOrder = vi.mocked(fsSync.openSync).mock.invocationCallOrder[opened.indexOf(ancestor)]
+			expect(ancestorOpenOrder).toBeGreaterThan(vi.mocked(fs.rename).mock.invocationCallOrder[0])
+		})
+
+		it("reports an ancestor that cannot be opened as a durability failure, with the content still published", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			const ancestor = path.dirname(path.dirname(targetPath))
+			const eacces = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			// The staging file and the target directory open normally; only the walk above
+			// them fails. Today that ancestor is never opened, so this is a failure mode the
+			// new step introduces, and it is the price of claiming durability for a nested
+			// path: the promise is not granted by a chain with a hole in it.
+			vi.mocked(fsSync.openSync).mockImplementation((candidate) => {
+				if (String(candidate) === ancestor) {
+					throw eacces
+				}
+				return 1
+			})
+
+			let failure: unknown = null
+			try {
+				await safeWriteText(targetPath, "data", { platform: "linux" })
+			} catch (error: unknown) {
+				failure = error
+			}
+
+			expect(failure).toBeInstanceOf(PostCommitDurabilityError)
+			if (failure instanceof PostCommitDurabilityError) {
+				// The content is at the target and the contract is unchanged: the error names
+				// the target it can still be found at, and carries the ancestor failure as its
+				// cause rather than replacing it.
+				expect(failure.targetPath).toBe(targetPath)
+				expect(failure.cause).toBe(eacces)
+			}
+			expect(fs.rename).toHaveBeenCalledTimes(1)
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+			// Nothing after the commit removes the published name or its staging name.
+			expect(fs.unlink).not.toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"))
+			expect(fs.unlink).not.toHaveBeenCalledWith(expect.stringContaining("safeWriteText.bak_"))
+		})
+
+		it("leaves the ancestor chain alone on Windows, where a directory cannot be opened for fsync", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			const ancestor = path.dirname(path.dirname(targetPath))
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+
+			await safeWriteText(targetPath, "data", { platform: "win32" })
+
+			// Windows keeps today's behaviour exactly: the target directory itself is not
+			// opened after the commit either, because opening a directory for fsync fails
+			// there, so the step that walks above it must stay closed on that platform.
+			const opened = vi.mocked(fsSync.openSync).mock.calls.map((call: unknown[]) => String(call[0]))
+			expect(opened).not.toContain(path.dirname(targetPath))
+			expect(opened).not.toContain(ancestor)
+			expect(vi.mocked(fsSync.fsyncSync).mock.calls.length).toBe(1)
 		})
 	})
 

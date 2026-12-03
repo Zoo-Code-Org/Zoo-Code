@@ -877,6 +877,36 @@ export async function safeWriteText(
 				}
 			}
 
+			// -- Step 4c (POSIX): fsync the directories above the one step 4b just
+			// fsynced, nearest first. The recursive mkdir at the top of this function can
+			// create a whole chain of missing directories, and fsyncing only the target
+			// directory leaves unsynced the entry in its parent that points at it, so a
+			// crash can drop the parent tree with the published file inside it. fsync(2)
+			// does not name which directories need the call, so the chain is walked to the
+			// volume root: that is the form that does not have to guess which components
+			// mkdir created. Child before parent, so a durable top implies durable
+			// bottoms. Windows is skipped for the reason step 4b gives. A failure keeps
+			// the meaning step 4b gave this error: the content is at the target, the
+			// directory entries above it are not known to be durable.
+			if (platform !== "win32") {
+				try {
+					for (
+						let ancestor = path.dirname(dirPath);
+						ancestor !== path.dirname(ancestor);
+						ancestor = path.dirname(ancestor)
+					) {
+						const ancestorFd = fsSync.openSync(ancestor, "r")
+						try {
+							fsSync.fsyncSync(ancestorFd)
+						} finally {
+							fsSync.closeSync(ancestorFd)
+						}
+					}
+				} catch (error: unknown) {
+					throw new PostCommitDurabilityError(targetPath, error)
+				}
+			}
+
 			// -- Step 5 (win32): restore DACL AFTER commit rename ---------
 			// daclDumpPath is non-null only when the win32 step-2 block saved a
 			// successful dump, so this gate is closed on every other platform
