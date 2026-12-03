@@ -808,6 +808,104 @@ describe("safeWriteText", () => {
 			expect(fsSync.mkdirSync).not.toHaveBeenCalled()
 		})
 
+		it("publishes a caller-supplied staging name spelled as a Windows 8.3 short path", async () => {
+			// The publish target is canonical: resolvePublishTarget obtains it through fs.realpath, and on
+			// Windows that call expands an 8.3 short name. A caller whose temp-directory name is longer than
+			// eight characters gets the short spelling from os.tmpdir() - RUNNER~1 is the alias of the
+			// runneradmin account directory on a CI runner - so one directory reaches this write in two
+			// spellings. The double below is not "every path is the same path": it rewrites only paths that
+			// carry the short prefix, which is the behaviour measured on a Windows host with an alias, where
+			// fs.realpath expands the short form and fs.realpathSync does not.
+			const canonicalDir = path.resolve("/tmp/test-dir")
+			const shortDir = path.resolve("/tmp/TEST-D~1")
+			const targetPath = path.join(canonicalDir, "target.txt")
+			const shortTempPath = path.join(shortDir, "custom-temp.tmp")
+			vi.mocked(fs.realpath).mockImplementation(async (p) => {
+				const s = String(p)
+				return s.startsWith(shortDir) ? canonicalDir + s.slice(shortDir.length) : s
+			})
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+
+			await safeWriteText(targetPath, "", { tempPath: shortTempPath, platform: "linux" })
+
+			// One directory, two spellings: the guard may not read the short form as a second location, and
+			// the name the caller staged under is the name that gets published.
+			expect(fs.rename).toHaveBeenCalledWith(shortTempPath, targetPath)
+			expect(fsSync.openSync).toHaveBeenCalledWith(shortTempPath, "r+")
+			expect(fsSync.mkdirSync).not.toHaveBeenCalled()
+		})
+
+		it("refuses a staging name that names the target even in its short spelling", async () => {
+			// "Naming the target is not staging it" has to survive the same spelling difference, and it
+			// comes out of the same realpath result as the location check above: a caller that hands over
+			// the target 8.3 short name is naming the target, and comparing it against the canonical target
+			// in literal form would let the publish rename a file onto itself.
+			const canonicalDir = path.resolve("/tmp/test-dir")
+			const shortDir = path.resolve("/tmp/TEST-D~1")
+			const targetPath = path.join(canonicalDir, "target.txt")
+			const shortTargetSpelling = path.join(shortDir, "target.txt")
+			vi.mocked(fs.realpath).mockImplementation(async (p) => {
+				const s = String(p)
+				return s.startsWith(shortDir) ? canonicalDir + s.slice(shortDir.length) : s
+			})
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+
+			await expect(
+				safeWriteText(targetPath, "", { tempPath: shortTargetSpelling, platform: "linux" }),
+			).rejects.toThrow(StagingPathError)
+
+			expect(fs.rename).not.toHaveBeenCalled()
+		})
+
+		it("propagates a non-ENOENT realpath failure on the staging name instead of relabelling it", async () => {
+			// Canonicalising the staging name can fail for reasons that say nothing about spelling: an
+			// ancestor that cannot be read, a symlink loop in the middle of the path. Swallowing those and
+			// falling back to the literal compare would turn a real failure into a location error the caller
+			// cannot act on, so the guard catch accepts ENOENT and nothing else.
+			const canonicalDir = path.resolve("/tmp/test-dir")
+			const shortDir = path.resolve("/tmp/TEST-D~1")
+			const targetPath = path.join(canonicalDir, "target.txt")
+			const shortTempPath = path.join(shortDir, "custom-temp.tmp")
+			const eacces = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+			vi.mocked(fs.realpath).mockImplementation(async (p) =>
+				String(p) === shortTempPath ? Promise.reject(eacces) : Promise.resolve(String(p)),
+			)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+
+			const error = await safeWriteText(targetPath, "", {
+				tempPath: shortTempPath,
+				platform: "linux",
+			}).catch((reason: unknown) => reason)
+
+			// The failure the filesystem reported, not StagingPathError in disguise.
+			expect(error).not.toBeInstanceOf(StagingPathError)
+			expect(error).toMatchObject({ message: "EACCES: permission denied" })
+			expect(fs.rename).not.toHaveBeenCalled()
+		})
+
+		it("keeps the location refusal when the staging name is not there yet (ENOENT)", async () => {
+			// ENOENT is the one realpath failure the guard may swallow, and swallowing it must not become a
+			// new failure mode: a caller that has not created its staging file yet still gets today's
+			// refusal, in the same words, rather than a realpath error dressed up as a path problem.
+			// The refusal is also what a swallowed ENOENT falls back to, so this row is what pins the
+			// swallow to one error code.
+			const canonicalDir = path.resolve("/tmp/test-dir")
+			const shortDir = path.resolve("/tmp/TEST-D~1")
+			const targetPath = path.join(canonicalDir, "target.txt")
+			const shortTempPath = path.join(shortDir, "custom-temp.tmp")
+			const enoent = Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+			vi.mocked(fs.realpath).mockImplementation(async (p) =>
+				String(p) === shortTempPath ? Promise.reject(enoent) : Promise.resolve(String(p)),
+			)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+
+			await expect(safeWriteText(targetPath, "", { tempPath: shortTempPath, platform: "linux" })).rejects.toThrow(
+				/must sit in the target's directory/,
+			)
+
+			expect(fs.rename).not.toHaveBeenCalled()
+		})
+
 		it("applies the existing target's mode to a caller-supplied tempPath before publishing", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)

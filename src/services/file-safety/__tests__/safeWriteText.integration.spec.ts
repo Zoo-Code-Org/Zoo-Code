@@ -2,6 +2,7 @@ import * as fs from "fs/promises"
 import * as fsSync from "fs"
 import * as os from "os"
 import * as path from "path"
+import { execFileSync } from "child_process"
 
 import { safeWriteText } from "../safeWriteText"
 
@@ -147,5 +148,65 @@ describe("safeWriteText staging identity against a real filesystem", () => {
 		// under it. The peer's own inode was never the one this write acted on.
 		expect(fsSync.existsSync(stagingPath)).toBe(false)
 		expect(fsSync.existsSync(targetPath)).toBe(false)
+	})
+})
+
+// -- Test 8: Windows 8.3 short-name staging path --------------------------------------------------
+
+// os.tmpdir() comes back in Windows 8.3 short form on hosts whose user-directory name exceeds eight
+// characters (RUNNER~1 is the alias of the runneradmin account directory on a CI runner), while the
+// publish target this write canonicalises arrives in the long spelling. The two spellings denote one
+// directory - same device, same node - so a location check that compares spellings rejects a legal
+// write. The row below builds that situation from the real filesystem: it asks the shell for the short
+// name of the directory the row created (for %A in (...) do @echo %~sA), checks that the short name
+// really denotes the same directory, and stages under it. Where the host generates no short names the
+// row skips, and the companion row states the reason where CI and a reader can see it.
+function _shortNameAlias(dir: string): string | undefined {
+	const out = execFileSync("cmd.exe", ["/c", "for %A in (" + dir + ") do @echo %~sA"], {
+		encoding: "utf8",
+	}).trim()
+	if (out === "" || out.includes(" ") || out === dir) return undefined
+	let aliasStats: fsSync.Stats
+	let dirStats: fsSync.Stats
+	try {
+		aliasStats = fsSync.statSync(out)
+		dirStats = fsSync.statSync(dir)
+	} catch {
+		return undefined
+	}
+	// A short name is only usable if it denotes the same directory: same device, same node.
+	if (aliasStats.dev !== dirStats.dev || String(aliasStats.ino) !== String(dirStats.ino)) {
+		return undefined
+	}
+	return out
+}
+
+const probeDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "safe-write-text-int-83-"))
+const shortAlias = process.platform === "win32" ? _shortNameAlias(probeDir) : undefined
+const describeShortName = shortAlias === undefined ? describe.skip : describe
+
+afterAll(async () => {
+	await fs.rm(probeDir, { recursive: true, force: true })
+})
+
+it("runs the 8.3 short-name row or explains why it cannot run", () => {
+	// A skipped row is silent, so the reason is asserted where CI and a reader can see it: this host
+	// either generates 8.3 short names for the directory the row created, or it is not Windows at all
+	// (POSIX has no short-name aliasing, so the spelling defect cannot arise there).
+	expect(shortAlias !== undefined || process.platform !== "win32").toBe(true)
+})
+
+describeShortName("safeWriteText with a Windows 8.3 short-name staging path", () => {
+	it("publishes a staging file handed over under the directory short alias", async () => {
+		const stagingPath = path.join(String(shortAlias), "caller.tmp")
+		const targetPath = path.join(probeDir, "target.txt")
+
+		// Stage under the short name, exactly as a caller whose os.tmpdir() is short-form would.
+		await fs.writeFile(stagingPath, "staged bytes")
+
+		await safeWriteText(targetPath, "staged bytes", { tempPath: stagingPath, backup: false })
+
+		expect(await fs.readFile(targetPath, "utf8")).toBe("staged bytes")
+		expect(fsSync.existsSync(stagingPath)).toBe(false)
 	})
 })

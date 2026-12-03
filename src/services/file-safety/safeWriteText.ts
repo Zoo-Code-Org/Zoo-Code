@@ -518,7 +518,28 @@ export async function safeWriteText(
 		// link points at, which is the same trust problem as writing through a
 		// dangling symlink in resolvePublishTarget.
 		const supplied = path.resolve(options.tempPath)
-		if (path.dirname(supplied) !== path.resolve(dirPath)) {
+		// Identity, not spelling: the target side of the comparison below is canonical, because
+		// resolvePublishTarget obtained it through fs.realpath, and on Windows that call expands an
+		// 8.3 short name (os.tmpdir() reports the short form whenever the user directory name is
+		// longer than eight characters - RUNNER~1 is the alias of the runneradmin account directory
+		// on a CI runner). A staging name that only LOOKS like it sits elsewhere is therefore asked
+		// of the filesystem before it is refused. The question is only asked once the two spellings
+		// already disagree, so a write that lines up name-for-name gains no syscall and no new
+		// failure mode. Only ENOENT is swallowed, and only because a caller that has not created its
+		// staging file yet must keep today's outcome - the refusal below - rather than a realpath
+		// error promoted into a new failure mode. Any other realpath failure (an ancestor that
+		// cannot be read, a symlink loop) says nothing reliable about spelling, so it travels to the
+		// caller unchanged rather than becoming a location error the caller cannot act on.
+		let suppliedDir = path.dirname(supplied)
+		let canonicalSupplied: string | undefined
+		if (suppliedDir !== path.resolve(dirPath)) {
+			canonicalSupplied = await fs.realpath(supplied).catch((error: unknown) => {
+				if (getErrorCode(error) === "ENOENT") return undefined
+				throw error
+			})
+			if (canonicalSupplied !== undefined) suppliedDir = path.dirname(canonicalSupplied)
+		}
+		if (suppliedDir !== path.resolve(dirPath)) {
 			throw new StagingPathError(
 				`Staging file must sit in the target's directory (${dirPath}), got ${supplied}`,
 				supplied,
@@ -528,7 +549,9 @@ export async function safeWriteText(
 		// the publish target would let the commit rename move the target file
 		// onto itself, and the fsync and permission steps below would then act on
 		// the target as if it were the staged bytes.
-		if (supplied === targetPath) {
+		// The same spelling question and the same canonical answer: a caller that handed over the
+		// target 8.3 short name is naming the target, not staging beside it.
+		if (supplied === targetPath || canonicalSupplied === targetPath) {
 			throw new StagingPathError(
 				`Staging file must not name the publish target (${targetPath}), got ${supplied}`,
 				supplied,
