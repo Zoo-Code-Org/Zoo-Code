@@ -182,6 +182,16 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 
 		try {
 			for await (const chunk of stream) {
+				// The usage record travels ahead of the cancellation check. The SDK can buffer text and
+				// usage in one read, so the chunk this iteration already pulled can carry token counts
+				// the endpoint returned even though the caller has stopped: dropping them here deletes
+				// cost the caller was owed. Content and tool events stay behind the guard below, so a
+				// stopped caller still receives no further output.
+				// The optional chain keeps a malformed chunk failing where it already fails - at the
+				// choices reads below - instead of moving the failure to this property read.
+				if (chunk?.usage) {
+					lastUsage = chunk.usage
+				}
 				// Streaming-loop abort defense: the for-await above already pulled this
 				// chunk; the top-of-loop break stops *processing* (and yielding) buffered
 				// content that arrived after the caller's signal aborted.
@@ -254,10 +264,6 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 						yield { type: "tool_call_end", id }
 					}
 					activeToolCallIds.clear()
-				}
-
-				if (chunk.usage) {
-					lastUsage = chunk.usage
 				}
 			}
 		} catch (error) {

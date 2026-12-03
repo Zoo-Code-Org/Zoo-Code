@@ -1253,6 +1253,99 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 		expect(result.message).toBe("The TestProvider request was aborted")
 	})
 
+	it("records the usage that arrives with the chunk an aborted caller skips", async () => {
+		// The endpoint may answer one read with both the text and the token counts, so the pull
+		// that follows a caller's stop can return a chunk that carries usage the caller is
+		// already owed. The post-abort list is asserted unfiltered: this chunk's usage reaches
+		// the caller while its content, tool call and finish events stay suppressed, and the
+		// abort contract still ends the stream.
+		let releaseSecond!: () => void
+		const secondGate = new Promise<void>((resolve) => {
+			releaseSecond = resolve
+		})
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield { choices: [{ delta: { content: "hello " } }] }
+				await secondGate
+				yield {
+					choices: [
+						{
+							delta: {
+								content: "world",
+								tool_calls: [
+									{ index: 0, id: "call_late", function: { name: "late_tool", arguments: "{}" } },
+								],
+							},
+							finish_reason: "tool_calls",
+						},
+					],
+					usage: { prompt_tokens: 7, completion_tokens: 11 },
+				}
+			})(),
+		)
+
+		const controller = new AbortController()
+		const gen = handler.createMessage("system prompt", [], {
+			taskId: "test-task",
+			abortSignal: controller.signal,
+		})
+		const first = await gen.next()
+		expect(first.value).toMatchObject({ type: "text", text: "hello " })
+
+		controller.abort()
+		releaseSecond()
+
+		const postAbort: unknown[] = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of gen) {
+					postAbort.push(chunk)
+				}
+			})(),
+		)
+
+		expect(postAbort).toMatchObject([{ type: "usage", inputTokens: 7, outputTokens: 11 }])
+		expect(result.name).toBe("AbortError")
+		expect(result.message).toBe("The TestProvider request was aborted")
+	})
+
+	it("releases every event from that chunk when nothing cancels", async () => {
+		// Positive control for the row above, on the same fixture: with no cancellation the
+		// second chunk yields its content, its tool call and its finish event before the usage
+		// record, so the suppressed list above is the guard's doing and not the fixture
+		// withholding content.
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield { choices: [{ delta: { content: "hello " } }] }
+				yield {
+					choices: [
+						{
+							delta: {
+								content: "world",
+								tool_calls: [
+									{ index: 0, id: "call_late", function: { name: "late_tool", arguments: "{}" } },
+								],
+							},
+							finish_reason: "tool_calls",
+						},
+					],
+					usage: { prompt_tokens: 7, completion_tokens: 11 },
+				}
+			})(),
+		)
+
+		const chunks = await collectStream(handler.createMessage("system prompt", [], { taskId: "test-task" }))
+		expect(chunks.map((chunk) => chunk.type)).toEqual([
+			"text",
+			"text",
+			"tool_call_partial",
+			"tool_call_end",
+			"usage",
+		])
+		expect(chunks[2]).toMatchObject({ type: "tool_call_partial", id: "call_late", name: "late_tool" })
+		expect(chunks[4]).toMatchObject({ type: "usage", inputTokens: 7, outputTokens: 11 })
+	})
+
 	it("records the captured usage before an iterator error instead of bypassing it", async () => {
 		// No cancellation at all: an async iterator that fails on the next pull used to
 		// discard the usage record captured from the first chunk, because the catch
