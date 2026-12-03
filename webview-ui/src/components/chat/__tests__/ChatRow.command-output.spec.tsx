@@ -71,5 +71,9 @@ describe("command output read display", () => {
 
 		expect(screen.getByText("0 B - 5.2 KB of 11.7 KB")).toBeInTheDocument()
 		expect(screen.getByText('search: "failed" · 2 matches')).toBeInTheDocument()
+		expect(screen.getByRole("button", { name: "chat:readCommandOutput.title ×2" })).toHaveAttribute(
+			"aria-expanded",
+			"true",
+		)
 	})
 })
