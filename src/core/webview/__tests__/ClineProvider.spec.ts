@@ -15051,6 +15051,276 @@ describe("ClineProvider", () => {
 			await expect(provider.createTask(undefined, undefined, undefined, {})).resolves.toBeDefined()
 		})
 
+		// 4779610128: a delegated child runs on the context selected from the delegating
+		// task, so an unresolved pin on this view must not gate it. The transition closes the
+		// parent before it creates the child, so a refusal arriving after that close leaves the
+		// view with no task at all - the recorded order below is asserted for that reason.
+		it("starts the delegated child on the parent task own context while the view pin is unresolved", async () => {
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await p["setViewStateId"]("delegating-pin-view")
+			p["viewLocalState"] = { currentApiConfigName: "guarded-pin" }
+			p["unresolvedPinnedProfileRead"] = "guarded-pin"
+			const order: string[] = []
+			const parentTask = {
+				taskId: "delegating-parent",
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, anthropicApiKey: "task-local-key" },
+				getTaskMode: vi.fn().mockResolvedValue("code"),
+				getTaskApiConfigName: vi.fn().mockResolvedValue("task-local-profile"),
+				emit: vi.fn(),
+				flushPendingToolResultsToHistory: vi.fn().mockResolvedValue(true),
+				retrySaveApiConversationHistory: vi.fn(),
+			}
+			// Double assertion: the double carries only the members the delegation prologue reads
+			// from the parent task, matching the harness of the delegation spec file.
+			const currentTaskSpy = vi.spyOn(p, "getCurrentTask")
+			currentTaskSpy.mockReturnValue(parentTask as unknown as ReturnType<typeof p.getCurrentTask>)
+			const removeSpy = vi.spyOn(p, "removeClineFromStack").mockImplementation(async () => {
+				order.push("parent-closed")
+			})
+			let installedTask: Task | undefined
+			// Stubs the stack push so the row does not also run the preparation tasks and the
+			// state post that follow it: what matters here is that production installed a child.
+			const addSpy = vi.spyOn(p, "addClineToStack").mockImplementation(async (task) => {
+				installedTask = task
+				order.push("child-installed")
+			})
+			p["taskScheduler"] = {
+				schedule: vi.fn().mockResolvedValue(undefined),
+				// Disposal cancels permits a queued task is still holding; the stub answers it.
+				cancelQueued: vi.fn(),
+			} as unknown as ClineProvider["taskScheduler"]
+			type CommittedParent = Parameters<
+				Parameters<ClineProvider["taskHistoryStore"]["atomicReadAndUpdate"]>[1]
+			>[0]
+			// The transition commits the parent record through atomicReadAndUpdate. The store field
+			// is read-only, so only its public members are replaced here: this row is about the
+			// guard decision, not about the disk-backed cache.
+			let parentRecord: CommittedParent = {
+				id: "delegating-parent",
+				task: "Parent",
+				ts: 1,
+				number: 1,
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+				childIds: [],
+				status: "active",
+			}
+			const invalidateSpy = vi.spyOn(p.taskHistoryStore, "invalidate").mockResolvedValue(undefined)
+			const readUpdateSpy = vi
+				.spyOn(p.taskHistoryStore, "atomicReadAndUpdate")
+				.mockImplementation(async (_taskId, updater) => {
+					parentRecord = updater(parentRecord)
+					return [parentRecord]
+				})
+			const realCreateTask = p.createTask.bind(p)
+			const createSpy = vi
+				.spyOn(p, "createTask")
+				.mockImplementation((...args: Parameters<typeof realCreateTask>) => {
+					order.push("createTask-enter")
+					return realCreateTask(...args).then(
+						(task) => {
+							order.push("createTask-resolved")
+							return task
+						},
+						(error: unknown) => {
+							order.push("createTask-threw")
+							throw error
+						},
+					)
+				})
+			try {
+				let createdChild: Awaited<ReturnType<typeof p.delegateParentAndOpenChild>> | undefined
+				const refusal = await p
+					.delegateParentAndOpenChild({
+						parentTaskId: "delegating-parent",
+						message: "child started from a pinned view",
+						initialTodos: [],
+						mode: "code",
+					})
+					.then(
+						(child) => {
+							createdChild = child
+							return undefined
+						},
+						(reason) => (reason instanceof Error ? reason.message : String(reason)),
+					)
+				// One assertion so a failure shows both the refusal text and where the transition
+				// stopped: on the reviewed bytes the parent is already closed when the guard refuses.
+				expect({ refusal, order }).toEqual({
+					refusal: undefined,
+					order: ["parent-closed", "createTask-enter", "child-installed", "createTask-resolved"],
+				})
+				// This file mocks the Task module, so identity with the value production returned
+				// from createTask is what shows the child really was installed on the stack.
+				expect(installedTask).toBe(createdChild)
+				expect(parentRecord.status).toBe("delegated")
+				expect(parentRecord.childIds).toHaveLength(1)
+				const handoffOptions = createSpy.mock.calls[0]?.[3]
+				expect(handoffOptions?.handoffExecutionContext?.apiConfigName).toBe("task-local-profile")
+				expect(handoffOptions?.handoffExecutionContext?.apiConfiguration?.apiProvider).toBe(
+					providerIdentifiers.anthropic,
+				)
+				// The exemption must not clear the record: this view still lacks its own settings.
+				expect(p["unresolvedPinnedProfileRead"]).toBe("guarded-pin")
+			} finally {
+				readUpdateSpy.mockRestore()
+				invalidateSpy.mockRestore()
+				createSpy.mockRestore()
+				addSpy.mockRestore()
+				removeSpy.mockRestore()
+				currentTaskSpy.mockRestore()
+				await p.dispose()
+			}
+		})
+
+		// 4779610123: createTask reads the snapshot before it decides, so the pin and its failure
+		// record have to be paired from the moment the snapshot was requested. A settings write that
+		// landed while that await was in flight used to flip the refusal into a start.
+		it("refuses a task when the pinned settings are delivered while createTask awaits its own snapshot", async () => {
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await p["setViewStateId"]("await-delivery-view")
+			p["viewLocalState"] = { currentApiConfigName: "await-pin" }
+			p["unresolvedPinnedProfileRead"] = "await-pin"
+			const originalGetState = p.getState.bind(p)
+			let snapshotRequests = 0
+			let holdFirstSnapshot = true
+			let markerInsideAwait: string | undefined
+			let markerAfterDelivery: string | undefined
+			let signalSnapshotRequested!: () => void
+			const snapshotRequested = new Promise<void>((resolve) => {
+				signalSnapshotRequested = resolve
+			})
+			let signalDeliveryDone!: () => void
+			const deliveryDone = new Promise<void>((resolve) => {
+				signalDeliveryDone = resolve
+			})
+			const stateSpy = vi
+				.spyOn(p, "getState")
+				.mockImplementation(async (...args: Parameters<typeof originalGetState>) => {
+					const snapshot = await originalGetState(...args)
+					snapshotRequests += 1
+					if (snapshotRequests === 1 && holdFirstSnapshot) {
+						// Re-entrant reads must not park again, or the row would wait on its own delivery.
+						holdFirstSnapshot = false
+						markerInsideAwait = p["unresolvedPinnedProfileRead"]
+						signalSnapshotRequested()
+						await deliveryDone
+						holdFirstSnapshot = true
+					}
+					return snapshot
+				})
+			try {
+				const started = p.createTask(undefined, undefined, undefined, {})
+				await snapshotRequested
+				await p["_saveViewLocalStateFromMutation"]({
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+				})
+				markerAfterDelivery = p["unresolvedPinnedProfileRead"]
+				signalDeliveryDone()
+				const error = await started.then(
+					() => undefined,
+					(reason) => (reason instanceof Error ? reason : new Error(String(reason))),
+				)
+				expect(markerInsideAwait).toBe("await-pin")
+				// The delivery really did land while createTask was holding its snapshot.
+				expect(markerAfterDelivery).toBeUndefined()
+				expect(error).toBeInstanceOf(Error)
+				if (error instanceof Error) {
+					expect(error.message).toContain(
+						"Refusing to start a task: this view is pinned to the profile 'await-pin'",
+					)
+				}
+			} finally {
+				stateSpy.mockRestore()
+				signalDeliveryDone()
+				await p.dispose()
+			}
+		})
+
+		// Control for the row above: the frozen decision still refuses when nothing lands
+		// during the wait, so a guard that always refuses cannot pass for the pair capture.
+		it("refuses a task when no settings are delivered while createTask awaits its own snapshot", async () => {
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await p["setViewStateId"]("await-control-view")
+			p["viewLocalState"] = { currentApiConfigName: "await-pin" }
+			p["unresolvedPinnedProfileRead"] = "await-pin"
+			const originalGetState = p.getState.bind(p)
+			let snapshotRequests = 0
+			let holdFirstSnapshot = true
+			let markerInsideAwait: string | undefined
+			let signalSnapshotRequested!: () => void
+			const snapshotRequested = new Promise<void>((resolve) => {
+				signalSnapshotRequested = resolve
+			})
+			let signalDeliveryDone!: () => void
+			const deliveryDone = new Promise<void>((resolve) => {
+				signalDeliveryDone = resolve
+			})
+			const stateSpy = vi
+				.spyOn(p, "getState")
+				.mockImplementation(async (...args: Parameters<typeof originalGetState>) => {
+					const snapshot = await originalGetState(...args)
+					snapshotRequests += 1
+					if (snapshotRequests === 1 && holdFirstSnapshot) {
+						holdFirstSnapshot = false
+						markerInsideAwait = p["unresolvedPinnedProfileRead"]
+						signalSnapshotRequested()
+						await deliveryDone
+						holdFirstSnapshot = true
+					}
+					return snapshot
+				})
+			try {
+				const started = p.createTask(undefined, undefined, undefined, {})
+				await snapshotRequested
+				signalDeliveryDone()
+				const error = await started.then(
+					() => undefined,
+					(reason) => (reason instanceof Error ? reason : new Error(String(reason))),
+				)
+				expect(markerInsideAwait).toBe("await-pin")
+				expect(error).toBeInstanceOf(Error)
+				if (error instanceof Error) {
+					expect(error.message).toContain(
+						"Refusing to start a task: this view is pinned to the profile 'await-pin'",
+					)
+				}
+			} finally {
+				stateSpy.mockRestore()
+				signalDeliveryDone()
+				await p.dispose()
+			}
+		})
+
+		// Covers the pinnedProfileAtEntry !== undefined clause of the guard below: a view with no
+		// pinned name and no recorded read failure is neither a failure nor a pin, so it must
+		// start. The reviewed bytes never reached that branch: they read the pin after the await.
+		it("starts a task for a view with no pinned profile name and no recorded read failure", async () => {
+			provider["viewLocalState"] = {}
+			provider["unresolvedPinnedProfileRead"] = undefined
+
+			await expect(provider.createTask(undefined, undefined, undefined, {})).resolves.toBeDefined()
+		})
+
 		it("keeps the prior read the save and the read-back inside one cross-instance section", async () => {
 			// Structural (self-wait) proof: a depth counter around a queue that mirrors the real
 			// one shows every manager call of the flow running while the section is held, and no

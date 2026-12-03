@@ -7705,6 +7705,10 @@ export class ClineProvider
 			}
 		}
 
+		// The pin and its failure record are read before the await below: the refusal judges the
+		// state this task was requested against, not a write that lands during the wait.
+		const pinnedProfileAtEntry = this.pinnedProfileName
+		const unresolvedProfileReadAtEntry = this.unresolvedPinnedProfileRead
 		const {
 			apiConfiguration,
 			enableCheckpoints,
@@ -7719,10 +7723,16 @@ export class ClineProvider
 		// profile's settings and record a different profile's name in its history, so the
 		// refusal is explicit. Only a recorded read failure counts: a buffer that has
 		// not been populated yet is not a failure and must not block a task.
-		const unresolvedPin = this.pinnedProfileName
-		if (unresolvedPin !== undefined && this.unresolvedPinnedProfileRead === unresolvedPin) {
+		// A delegated child runs on the handoff context selected for the delegating task, never
+		// on this view buffer, so an unresolved pin here does not describe its settings.
+		const runsOnViewConfiguration = options.handoffExecutionContext?.apiConfiguration === undefined
+		if (
+			runsOnViewConfiguration &&
+			pinnedProfileAtEntry !== undefined &&
+			unresolvedProfileReadAtEntry === pinnedProfileAtEntry
+		) {
 			throw new Error(
-				`[ClineProvider#createTask] Refusing to start a task: this view is pinned to the profile '${unresolvedPin}' but its settings could not be read, so the task would run the shared profile settings under the pinned name.`,
+				`[ClineProvider#createTask] Refusing to start a task: this view is pinned to the profile '${pinnedProfileAtEntry}' but its settings could not be read, so the task would run the shared profile settings under the pinned name.`,
 			)
 		}
 		const effectiveApiConfiguration = getEffectiveTaskApiConfiguration(
