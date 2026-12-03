@@ -228,6 +228,7 @@ describe("reader recovery", () => {
 		expect(tie.name).toBe("AmbiguousBackupRecencyError")
 		expect(tie.message).not.toContain(path.sep)
 		expect(tie.message).not.toContain(dir)
+		expect(tie.stack).not.toContain(dir)
 		expect(tie.message).toContain("history_item.json")
 		expect(tie.message).toContain("share mtime 1700000000000")
 		expect(tie.targetPath).toBe(target)
