@@ -1,27 +1,33 @@
 # Zoo Code Roadmap
 
-Our roadmap is a platform roadmap. It defines contribution buckets. It also defines the platform work that helps contributors submit changes and get feedback fast.
+This is a platform roadmap. It does not list features. It describes the lanes where contributions fit and the platform work that helps contributors submit changes and get feedback fast.
 
-Feature ideas stay welcome. A feature idea fits into a bucket. It does not become a roadmap line.
+Feature ideas stay welcome. A feature idea joins a lane. It does not become a roadmap line.
+
+## How to read this roadmap
+
+- The lanes are deliberately broad. They describe intent, not code boundaries.
+- Interpretation is expected. If an idea straddles two lanes, pick the closest one. Reviewers help with placement.
+- Lane boundaries stay open to change. Propose a split or a merge in a discussion. The community and maintainers decide together.
 
 ## Contribution buckets
 
-Find your bucket. Claim an issue in it. Follow the feedback path for that bucket.
+Find your bucket. State your goal. Follow the feedback path for that bucket.
 
-| Bucket | Scope | Code entry points | Feedback path |
+| Bucket | Covers | Contributions that fit | Feedback path |
 |---|---|---|---|
-| Task engine and orchestration | Task lifecycle, delegation, persistence, checkpoints | `src/core/task/`, `src/core/task-persistence/`, `src/core/message-manager/`, `src/core/message-queue/`, `src/core/checkpoints/`, `packages/ipc/` | Unit tests. Persistence and interruption tests. |
-| Context pipeline | Condensation, context tracking, prompts, token cost | `src/core/condense/`, `src/core/context-management/`, `src/core/context-tracking/`, `src/core/prompts/` | Token and cost evals on a standard task set. |
-| Code intelligence | Indexing, search, semantic retrieval, memory | `src/services/code-index/`, `src/services/search/`, `src/services/tree-sitter/`, `src/services/ripgrep/`, `src/services/glob/` | Retrieval fixtures with known answers. |
-| Providers and models | Provider APIs, model configuration, tool calling, error recovery | `src/api/`, `src/services/language-models/`, `packages/cloud/` | Provider conformance tests. |
-| Tools, MCP, and integrations | Built in tools, MCP, terminal, workspace, web access | `src/core/tools/`, `src/services/tools/`, `src/services/mcp/`, `src/integrations/` | Tool contract tests. |
-| Editor and UI experience | Webview UI, modes system, settings | `webview-ui/src/`, `src/core/webview/`, `src/integrations/editor/` | E2E tests in `apps/vscode-e2e/`. Screenshots for UI changes. |
-| Safety and guardrails | Auto approval, protected files, destructive command guard, diff safety | `src/core/auto-approval/`, `src/core/protect/`, `src/services/destructive-command-guard/`, `src/core/diff/` | Mutation tests with Stryker. Small focused changes. |
+| Task engine and orchestration | How the agent plans, runs, and recovers multi step work. Task lifecycles, delegation, persistence, checkpoints. | New task behaviors. Resumption and interruption handling. Orchestration primitives. | Unit tests. Focused integration tests. |
+| Context and memory | What the model sees and remembers. Context assembly, condensation, token cost, long term memory. | Context strategies. Memory designs. Cost reductions. | Token and cost measurements on a shared task set. |
+| Code intelligence | How the agent understands a codebase. Indexing, search, retrieval, codebase maps. | Retrieval quality work. New search strategies. Indexing improvements. | Retrieval fixtures with known answers. |
+| Providers and models | How the agent talks to models. Provider APIs, configuration, tool calling, error recovery. | New provider support. Conformance fixes. Configuration features. | Provider conformance checks. |
+| Tools and integrations | What the agent can do. Built in tools, MCP, terminal, workspace and web access. | New tools. MCP improvements. Integration hardening. | Tool contract checks. |
+| Editor and UI experience | How people use the agent. Editor surfaces, modes, settings, chat experience. | UI improvements. New interactions. Settings work. | End to end checks. Screenshots for visible changes. |
+| Safety and guardrails | How the agent stays safe. Approvals, protected paths, destructive command guards, diff safety. | Guardrail improvements. Approval flows. Safety tests. | Mutation testing. Small focused changes. |
 
 Cross cutting lanes:
 
-- Docs and i18n: Zoo-Code-Docs, `locales/`, `src/i18n/`. A behavior changing PR pairs with a docs PR.
-- CLI and standalone: `apps/cli/`. Open to contributors today. A first class CLI target needs a core team decision.
+- Docs and internationalization. A behavior change pairs with a docs change.
+- CLI and standalone use. Open to contributors today. A first class CLI target needs a core team decision.
 
 ## Platform workstream
 
@@ -29,33 +35,29 @@ This workstream improves the feedback loop for every bucket.
 
 ### Phase 1: route and set expectations
 
-- Add bucket labels to issues and pull requests.
-- Require one line in each PR. The line names the bucket it targets.
-- Map buckets to CODEOWNERS. GitHub then requests the right reviewer on day zero.
-- Document one focused test command per bucket in CONTRIBUTING.md.
-- Maintain this roadmap as the visible project direction.
+- Give each bucket a label. Issues and pull requests carry it.
+- Ask each pull request to name its bucket.
+- Route review by bucket ownership, so the right reviewer joins on day zero.
+- Document one focused test command per bucket.
 
-### Phase 2: environments and scoped CI
+### Phase 2: faster starts and scoped checks
 
-- Ship a devcontainer or compose setup. New contributors start in minutes, not days.
-- Tag tests by bucket. Run only the affected bucket tests on PRs.
-- Check the docs pairing rule with a bot comment.
+- Ship ready to use development environments. New contributors start in minutes, not days.
+- Tag checks by bucket. Run only the checks a pull request can affect.
+- Check the docs pairing rule automatically.
 - Run issue triage automation for faster first responses.
 
 ### Phase 3: measurable feedback and ownership
 
-- Add one eval per bucket where quality is measurable. Post results on PRs. Feedback becomes a number.
+- Add one evaluation per bucket where quality is measurable. Post results on pull requests. Feedback becomes a number.
 - Name an owner or a small team per bucket.
 - Publish a response time expectation per bucket.
 - Put open product decisions to community votes. Record outcomes in this roadmap.
 
 ## Rules for changes
 
-- Every PR states its bucket and its goal.
-- Automated review starts when CI passes.
+- Every pull request states its bucket and its goal.
+- Automated review starts when checks pass.
 - A bucket reviewer responds within the stated window.
-- The `community-approved` label marks community approval for maintainer review.
 
-## Source
-
-This roadmap came out of the maintainer and community discussion in the Zoo Code Discord. See the proposal and audit in #2807.
+This roadmap is a living document. Community discussion shapes it. Maintainers keep it current.
