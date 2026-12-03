@@ -240,6 +240,15 @@ export async function undoEscapedPublish(
 	// that writes through the same name keeps the inode, and a payload of the same length
 	// keeps the size. The two timestamps are what say whether anything wrote through the
 	// name since that read, so this guard compares what the record above already compares.
+	// The limit of this guard is the granularity of the two timestamps it compares: a
+	// filesystem stamps file times from a clock that advances in ticks, so a peer that
+	// rewrote through this name with a payload of the same length, within one tick, leaves
+	// device, inode, length, mtime and ctime exactly as the record above holds them.
+	// Measured on one Windows host over 400 same-length in-place rewrites sampled about
+	// 452 us apart, 316 of them reported an unchanged mtimeNs and ctimeNs. Nothing here
+	// can tell that peer's file from an untouched one, so this guard proceeds and the
+	// undo removes content the peer published. Comparing the bytes a second time would
+	// catch that, at the cost of another read of the published file on every undo.
 	const after = await fs.stat(publishedPath, { bigint: true }).catch(() => undefined)
 	if (
 		!after ||

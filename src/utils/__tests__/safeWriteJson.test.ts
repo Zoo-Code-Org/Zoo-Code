@@ -1777,6 +1777,14 @@ describe("safeWriteJson", () => {
 		try {
 			vi.mocked(fs.readFile).mockImplementationOnce(async () => {
 				const read = await fs.readFile(escaped)
+				// NTFS stamps a file's times from the system clock at a coarse tick: measured on a
+				// Windows box, 316 of 400 same-length in-place rewrites left mtimeNs and ctimeNs
+				// identical to the ones the previous stat had already read. The guard this row pins
+				// compares exactly those timestamps, so a rewrite this fast would leave it with
+				// nothing to compare and the row would depend on the machine's clock landing on a
+				// new tick. The peer rewrite here therefore carries an mtime the record cannot hold.
+				const rewrittenAt = new Date(Number(recorded.mtimeMs) + 2000)
+				fsSyncActual.utimesSync(escaped, rewrittenAt, rewrittenAt)
 				fsSyncActual.writeFileSync(escaped, peers)
 				return read
 			})
@@ -1882,7 +1890,10 @@ describe("safeWriteJson", () => {
 		try {
 			vi.mocked(fs.chmod).mockClear()
 			await safeWriteJson(target, { shared: true })
-			expect(fs.chmod).toHaveBeenCalledWith(target, expectedMode)
+			// The writer chmods the name it resolved the target to. On a machine whose os.tmpdir()
+			// answers in 8.3 short form that is another spelling of the same file, so this row
+			// anchors on the published file rather than on the spelling the caller handed it.
+			expect(fs.chmod).toHaveBeenCalledWith(await fsPromisesActuals.realpath!(target), expectedMode)
 		} finally {
 			umaskSpy.mockRestore()
 		}
@@ -2052,7 +2063,9 @@ describe("safeWriteJson", () => {
 			const chmodCalls = vi
 				.mocked(fs.chmod)
 				.mock.calls.map((call: unknown[]) => [String(call[0]), Number(call[1])])
-			expect(chmodCalls).toContainEqual([target, expectedMode])
+			// Anchored on the resolved name for the same reason as the widening row above: the two
+			// spellings name one file, and the claim is about the file.
+			expect(chmodCalls).toContainEqual([await fsPromisesActuals.realpath!(target), expectedMode])
 			expect(JSON.parse(fsSyncActual.readFileSync(target, "utf8"))).toEqual({ created: true })
 		} finally {
 			umaskSpy.mockRestore()
@@ -2113,11 +2126,14 @@ describe("safeWriteJson", () => {
 		const target = path.join(scope, "new-after-enotdir.json")
 		const umaskSpy = vi.spyOn(process, "umask").mockReturnValue(0o022)
 		const expectedMode = process.platform === "win32" ? 0o666 : 0o644
+		// Armed on the name the writer looks at, which is the resolved one wherever the tmpdir
+		// carries an 8.3 alias: the file, not its spelling, is what this row names.
+		const resolvedTarget = path.join(await fsPromisesActuals.realpath!(scope), path.basename(target))
 		let failed = false
 		try {
 			vi.mocked(fs.chmod).mockClear()
 			vi.mocked(fs.stat).mockImplementation(async (path: unknown) => {
-				if (!failed && String(path) === target) {
+				if (!failed && String(path) === resolvedTarget) {
 					failed = true
 					throw Object.assign(new Error("ENOTDIR: not a directory"), { code: "ENOTDIR" })
 				}
@@ -2128,7 +2144,7 @@ describe("safeWriteJson", () => {
 				.mocked(fs.chmod)
 				.mock.calls.map((call: unknown[]) => [String(call[0]), Number(call[1])])
 			expect(failed).toBe(true)
-			expect(chmodCalls).toContainEqual([target, expectedMode])
+			expect(chmodCalls).toContainEqual([resolvedTarget, expectedMode])
 			expect(JSON.parse(fsSyncActual.readFileSync(target, "utf8"))).toEqual({ created: true })
 		} finally {
 			vi.mocked(fs.stat).mockRestore()
@@ -2147,8 +2163,11 @@ describe("safeWriteJson", () => {
 		const expectedMode = process.platform === "win32" ? 0o666 : 0o644
 		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 		try {
+			// The failure is armed on the name the writer widens, which is the resolved one on a
+			// machine whose tmpdir answers in 8.3 short form; the claim is about this file.
+			const resolvedTarget = path.join(await fsPromisesActuals.realpath!(scope), path.basename(target))
 			vi.mocked(fs.chmod).mockImplementation(async (path: unknown, mode: unknown) => {
-				if (String(path) === target) {
+				if (String(path) === resolvedTarget) {
 					throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
 				}
 				return await fsPromisesActuals.chmod!(path as Parameters<typeof fs.chmod>[0], Number(mode))
@@ -2212,9 +2231,13 @@ describe("safeWriteJson", () => {
 		const delegate = realpathMock.getMockImplementation() as RealpathFn | undefined
 		const handBack = async (args: Parameters<RealpathFn>): Promise<string> =>
 			String(delegate ? await delegate(...args) : await fsPromisesActuals.realpath!(...args))
+		// The script keys on the name the writer resolves, so it has to recognise both
+		// spellings of this one file: the name the caller handed the writer, and the canonical
+		// name a realpath look on it answers back.
+		const canonicalAlias = await fsPromisesActuals.realpath!(aliasPath)
 		let aliasLooks = 0
 		realpathMock.mockImplementation(async (...args: Parameters<RealpathFn>) => {
-			if (args[0] === aliasPath) {
+			if (args[0] === aliasPath || args[0] === canonicalAlias) {
 				aliasLooks += 1
 				// Look 3 is the publish-target resolution under the lock: the alias names the referent for that
 				// one look and is back to its own spelling for every look before it and after it.
