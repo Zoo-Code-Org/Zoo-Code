@@ -5434,6 +5434,65 @@ describe("ClineProvider", () => {
 			await ClineProvider["persistedViewStateWriteQueue"]
 		})
 
+		it("activates the profile into the durable viewStates entry, not only the view buffer", async () => {
+			// Review row 4774950127 (Minor half of that thread): the activation closed with a
+			// buffer-only write, so the profile it pinned lived only in this view memory. The
+			// pin is the half storage keeps, so a restarted view came back on the profile it
+			// had been on before the activation while the shared store already carried the new
+			// settings. The row reads the durable entry back from storage rather than trusting
+			// an in-memory cache.
+			// Defensive: the doubles in this suite can leave console writes pending at
+			// worker teardown.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(console, "info").mockImplementation(() => {})
+			const activated: ProviderSettingsEntry = {
+				name: "activated-durably",
+				id: "activated-durably-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const durableProvider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			vi.spyOn(durableProvider.providerSettingsManager, "saveConfig").mockResolvedValue("activated-durably-id")
+			vi.spyOn(durableProvider.providerSettingsManager, "listConfig").mockResolvedValue([activated])
+			vi.spyOn(durableProvider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+			vi.spyOn(durableProvider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			vi.spyOn(durableProvider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "activated-durably",
+				id: "activated-durably-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-durable",
+			})
+			vi.spyOn(durableProvider, "postStateToWebview").mockResolvedValue(undefined)
+			await durableProvider["setViewStateId"]("durable-activation-view")
+			// The view starts pinned elsewhere, and that pin is already in storage: the
+			// activation has to move the stored entry, not just the in-memory pair.
+			await durableProvider.saveViewState("currentApiConfigName", "previous-profile")
+
+			await durableProvider.upsertProviderProfile("activated-durably", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-durable",
+			})
+
+			const durable = mockContext.globalState.get<NonNullable<RooCodeSettings["viewStates"]>>("viewStates")
+			expect(durable?.["durable-activation-view"]?.currentApiConfigName).toBe("activated-durably")
+			// The settings half is this view own snapshot and it lands with the pin, so the
+			// pair never splits in front of a reader.
+			expect(durableProvider["viewLocalState"].currentApiConfigName).toBe("activated-durably")
+			expect(durableProvider["viewLocalState"].apiConfiguration).toEqual({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-durable",
+			})
+			await ClineProvider["persistedViewStateWriteQueue"]
+			await durableProvider.dispose()
+		})
+
 		it("carries the activated record into the acting view when a profile is switched", async () => {
 			// The switch path is the second activation site: activateProviderProfile writes the
 			// shared store from the manager's record and must write the same record into this

@@ -3829,16 +3829,19 @@ export class ClineProvider
 
 				if (failedActivation) throw failedActivation.reason
 
-				// The pin and the settings enter this view buffer as one update, once every durable
-				// write of the group has settled. While the group was in flight a read of this view
-				// saw the prior pair: the pin used to reach the buffer only after its own
-				// viewStates write had landed, while a settings buffer write landed at once, so a
-				// state post or a new task started inside that window ran on the old pin with the
-				// new settings (review row 4774950127, the Minor half of this thread). Routing the
-				// pin through setValue was what kept this view buffer tracking the activated
-				// profile, and the update below covers that too, so the durable write above can go
-				// through the plain global path.
-				this._updateViewLocalStateFromMutation({
+				// The pin and the settings enter this view as one update, once every write of the
+				// group above has settled. The update now goes through the awaited durable save:
+				// the pin is the half storage keeps, and the buffer-only close that used to sit
+				// here left a restarted or freshly registered view coming back on the profile it
+				// had been on before this activation while the shared store already carried the
+				// new settings. _saveViewLocalStateFromMutation writes the durable viewStates
+				// entry first and this view buffer immediately after it, so the pair still arrives
+				// together and the buffer still cannot lead storage: the mid-flight window review
+				// row 4774950127 reports is closed by the group settling above, not by dropping the
+				// durable half. The settings stay buffer-only - the persisted subset is mode and
+				// currentApiConfigName - so this view keeps serving the activated profile from the
+				// pair, which is what review row 4506513941 requires.
+				await this._saveViewLocalStateFromMutation({
 					apiConfiguration: normalizedSettings,
 					currentApiConfigName: name,
 				})
