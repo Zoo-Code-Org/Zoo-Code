@@ -474,6 +474,11 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 	let committedBeforeTeardown = false
 	let escapeToReport: ConfinedPathEscapeError | undefined
 	let publishedIdentity: PublishedIdentity | undefined
+	// Whether the post-commit re-check at the publish site has already answered for this
+	// name on its way out. The teardown below asks the same question about the same name,
+	// and by then the name may carry the file that re-check restored rather than the one
+	// this write published, so it is not a question the teardown may answer twice.
+	let escapeUndoneInHandler = false
 
 	// Variables to hold the actual paths of temp files if they are created.
 	let actualTempNewFilePath: string | null = null
@@ -718,6 +723,11 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 			} catch (escapeError) {
 				// Undo only the file this write published, never a same-named file a peer
 				// placed there after the commit, nor a peer's rewrite of that name.
+				// From here the publish site owns the answer about this name: it either removed
+				// this write's file or declined to, and it has already made its offer for the
+				// displaced content. The teardown must not answer twice about a file it no
+				// longer describes.
+				escapeUndoneInHandler = true
 				const removedOurs = await undoEscapedPublish(
 					publishedPath,
 					stagedBytes,
@@ -773,10 +783,13 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 					// rename, nothing was published at the escaped name, and a byte-identical file
 					// that was already sitting there is somebody else's file: removing it would
 					// delete a file this write never wrote.
-					if (committedBeforeTeardown) {
-						// No restore here. An escape that reached this teardown already passed through the
-						// post-commit re-check above, which undid and restored on its own way out; this second
-						// undo is the guard for a failure that landed elsewhere, and its answer is no.
+					if (committedBeforeTeardown && !escapeUndoneInHandler) {
+						// No restore here, and no second undo once the publish site has answered for
+						// this name. This branch is the guard for a failure that landed elsewhere than
+						// the publish site. An escape the post-commit re-check saw there was undone
+						// there, and what sits at the name now is the file that re-check put back: the
+						// second undo would judge it by this write's staged bytes, and restored content
+						// that equals what this write staged passes that test and would be deleted.
 						await undoEscapedPublish(publishedPath, stagedBytes, publishedIdentity)
 					}
 					// The escape is the error the caller learns, but it must not be reported with

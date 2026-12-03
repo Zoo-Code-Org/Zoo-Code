@@ -2463,6 +2463,64 @@ describe("safeWriteJson", () => {
 		expect(fsSyncActual.existsSync(link)).toBe(false)
 		expect(JSON.parse(fsSyncActual.readFileSync(target, "utf8"))).toEqual({ written: "payload" })
 	})
+	// 4779349395: the teardown's second undo and the publish site's undo ask the same question
+	// about the same name, and the comment there claims the second one answers no. It does not
+	// always: once the publish site has undone and restored, the file at the name is the one the
+	// restore put back, and a restore of content that happens to equal what this write staged
+	// still matches this write's bytes. Only the recorded identity has been stopping the second
+	// undo from deleting the file the first one restored, and an identity record is a best
+	// effort: this row fails it on purpose, which is the shape the comment describes as safe.
+	test("keeps the file the publish site restored when the teardown asks the same name again", async () => {
+		const projectDir = path.join(tempDir, "double-undo-project")
+		const ancestor = path.join(projectDir, "settings")
+		await fs.mkdir(ancestor, { recursive: true })
+		const target = path.join(ancestor, "mcp.json")
+		const payload = { written: "payload" }
+		await fs.writeFile(target, JSON.stringify(payload))
+		const swappedIn = path.join(tempDir, "double-undo-elsewhere", "settings")
+		await fs.mkdir(swappedIn, { recursive: true })
+		const outsideFile = path.join(swappedIn, "mcp.json")
+		// The outside file already holds exactly what this write is about to stage: the same
+		// payload written here before the ancestor moved. It is the case where the second undo
+		// cannot tell the restored file from this write's own, because the bytes do match.
+		fsSyncActual.writeFileSync(outsideFile, JSON.stringify(payload))
+		let armed = false
+		let identitySuppressed = false
+		const statMock = vi.mocked(fs.stat)
+		statMock.mockImplementation(async (filePath, options) => {
+			const wantsBigint = Boolean(options && (options as { bigint?: boolean }).bigint)
+			if (armed && wantsBigint) {
+				armed = false
+				identitySuppressed = true
+				throw Object.assign(new Error("EIO: i/o error, identity record"), { code: "EIO" })
+			}
+			return fsPromisesActuals.stat!(filePath, options)
+		})
+		try {
+			await expect(
+				safeWriteJson(target, payload, {
+					confineTo: projectDir,
+					merge: () => {
+						swapAncestorAfterTheCheck(ancestor, swappedIn)
+						return payload
+					},
+					trace: (event) => {
+						if (event.stage === "write-complete") {
+							armed = true
+						}
+					},
+				}),
+			).rejects.toBeInstanceOf(ConfinedPathEscapeError)
+			// The record is taken right after the write-complete trace, so the armed failure is
+			// that one and not some later lookup: without this the row would pass on a shape it
+			// never entered.
+			expect(identitySuppressed).toBe(true)
+			expect(fsSyncActual.existsSync(outsideFile)).toBe(true)
+			expect(JSON.parse(fsSyncActual.readFileSync(outsideFile, "utf8"))).toEqual(payload)
+		} finally {
+			statMock.mockRestore()
+		}
+	})
 
 	it("refuses to publish a captured target whose own key is not the key it holds", async () => {
 		// The kept-changing check compares two derivations of the path the caller named, so an alias that moves to
