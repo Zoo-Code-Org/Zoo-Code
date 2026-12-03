@@ -10588,6 +10588,74 @@ describe("ClineProvider", () => {
 			expect(provider.contextProxy.getValue("mode")).toBe("code")
 			expect(provider.getValues().mode).toBe("architect")
 		})
+
+		const armRegistrationFailure = (payload: Record<string, unknown>, switchDuringRegistration: boolean) => {
+			const registrationFailure = new Error("registration down")
+			let landed = false
+			const updateCustomMode = vi.fn(async () => {
+				if (switchDuringRegistration && !landed) {
+					landed = true
+					// A mode switch on another path finishes while this payload registration is pending.
+					await provider.setValues({ mode: "architect" })
+					await provider.saveViewState("mode", "architect")
+				}
+				throw registrationFailure
+			})
+			provider["customModesManager"].updateCustomMode = updateCustomMode
+			return {
+				failure: registrationFailure,
+				create: () =>
+					provider.createTask(
+						undefined,
+						undefined,
+						undefined,
+						{},
+						{
+							...payload,
+							customModes: [
+								{ slug: "reviewer", name: "Reviewer", roleDefinition: "Reviews code", groups: [] },
+							],
+						},
+					),
+			}
+		}
+
+		it("keeps a mode switch that completed during a pending custom-mode registration when the payload named no mode", async () => {
+			await provider.setValues({ mode: "code" })
+			await provider.saveViewState("mode", "code")
+			const flow = armRegistrationFailure({}, true)
+			await expect(flow.create()).rejects.toBe(flow.failure)
+			// The payload never wrote either mode layer, so the rollback may not drag both layers
+			// back over a switch that had already completed on both of them.
+			expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			expect(provider["viewLocalState"].mode).toBe("architect")
+			expect(provider.getValues().mode).toBe("architect")
+		})
+
+		it("keeps a newer mode switch that landed during a pending registration when the payload changed the mode", async () => {
+			await provider.setValues({ mode: "code" })
+			await provider.saveViewState("mode", "code")
+			const flow = armRegistrationFailure({ mode: "reviewer" }, true)
+			await expect(flow.create()).rejects.toBe(flow.failure)
+			// The payload did write both layers, but its value is no longer there: the newest write
+			// owns the layers now, so the rollback leaves it in place instead of restoring this
+			// call s own capture.
+			expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			expect(provider["viewLocalState"].mode).toBe("architect")
+			expect(provider.getValues().mode).toBe("architect")
+		})
+
+		it("restores both mode layers when custom-mode registration fails with no competing switch", async () => {
+			await provider.setValues({ mode: "code" })
+			await provider.saveViewState("mode", "code")
+			const flow = armRegistrationFailure({ mode: "reviewer" }, false)
+			await expect(flow.create()).rejects.toBe(flow.failure)
+			// Control: with nothing newer on either layer the payload still owns them, so a failed
+			// registration must still roll both back rather than skip the restore outright.
+			expect(provider.contextProxy.getValue("mode")).toBe("code")
+			expect(provider["viewLocalState"].mode).toBe("code")
+			expect(provider.getValues().mode).toBe("code")
+		})
 		it("gives a task created from flat provider settings the payload provider instead of the acting view snapshot", async () => {
 			// The acting view holds an OpenRouter snapshot of its own while the payload
 			// brings flat Bedrock settings, which setValues persists as shared settings.

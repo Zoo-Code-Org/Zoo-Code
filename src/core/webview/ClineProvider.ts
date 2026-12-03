@@ -5997,29 +5997,40 @@ export class ClineProvider
 		}
 	}
 	/**
-	 * Rolls both mode selection layers back to their own prior values. The shared store and
-	 * the per-view pin are separate durable writes, so each is awaited and logged on its own:
-	 * a failed shared restore must not conceal a restored pin, and a layer whose prior value
-	 * was unset goes back to unset rather than to a copy of the other layer.
+	 * Rolls each mode selection layer back to its own prior value, but only while that layer
+	 * still holds what this mutation wrote. A payload that named no mode wrote neither layer,
+	 * so a mode switch that completed during the failed step stays selected; a layer a newer
+	 * write already moved is left to that write instead of dragged back to this capture.
 	 */
 	private async _restoreModeSelection(
 		previousMode: RooCodeSettings["mode"],
 		previousViewMode: RooCodeSettings["mode"],
+		writtenMode: RooCodeSettings["mode"],
+		writtenViewMode: RooCodeSettings["mode"],
 		failureStage: string,
 	): Promise<void> {
-		try {
-			await this.contextProxy.setValue("mode", previousMode)
-		} catch (rollbackError) {
-			this.log(
-				`[ClineProvider#createTask] Failed to restore the shared mode ${failureStage}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
-			)
+		// Both ownership checks are a check-then-write: this helper takes no cross-instance
+		// lock, so a mode write that lands between a check and the restore under it is still
+		// overwritten by that restore. What is protected is a write that already landed.
+		if (this.contextProxy.getValue("mode") === writtenMode) {
+			try {
+				await this.contextProxy.setValue("mode", previousMode)
+			} catch (rollbackError) {
+				this.log(
+					`[ClineProvider#createTask] Failed to restore the shared mode ${failureStage}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+				)
+			}
 		}
-		try {
-			await this.saveViewState("mode", previousViewMode)
-		} catch (rollbackError) {
-			this.log(
-				`[ClineProvider#createTask] Failed to restore the view mode pin ${failureStage}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
-			)
+		if (this.viewLocalState?.mode === writtenViewMode) {
+			// Same bound one layer down: the pin is only held back while nothing newer has already
+			// moved it, so a write racing the restore itself still wins.
+			try {
+				await this.saveViewState("mode", previousViewMode)
+			} catch (rollbackError) {
+				this.log(
+					`[ClineProvider#createTask] Failed to restore the view mode pin ${failureStage}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+				)
+			}
 		}
 	}
 
@@ -6792,6 +6803,8 @@ export class ClineProvider
 				await this._restoreModeSelection(
 					previousMode,
 					previousViewMode,
+					configuration.mode,
+					configuration.mode,
 					"after the profile selection failed before custom-mode registration",
 				)
 				throw error
@@ -6823,6 +6836,8 @@ export class ClineProvider
 					await this._restoreModeSelection(
 						previousMode,
 						previousViewMode,
+						configuration.mode,
+						configuration.mode,
 						"after custom-mode registration failed",
 					)
 					throw error
