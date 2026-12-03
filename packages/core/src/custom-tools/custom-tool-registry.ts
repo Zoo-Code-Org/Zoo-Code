@@ -315,7 +315,8 @@ export class CustomToolRegistry {
 					const entryPath = path.join(this.cacheDir, entry.name)
 					try {
 						if (entry.isDirectory()) {
-							// Remove tool-specific subdirectory and all its contents.
+							// Invalidate the commit marker before recursive deletion can remove env files.
+							fs.rmSync(path.join(entryPath, "bundle.mjs"), { force: true })
 							fs.rmSync(entryPath, { recursive: true, force: true })
 						} else if (entry.name.endsWith(".mjs")) {
 							// Also clean up any legacy flat .mjs files from older cache format.
@@ -413,6 +414,11 @@ export class CustomToolRegistry {
 			// The bundle is the commit marker. Readers only reuse a complete entry.
 			fs.renameSync(pendingFile, tempFile)
 		} catch (error) {
+			// A compiler can recreate a deleted directory with loose permissions.
+			// Remove that entry so the next request can create a private directory.
+			if (fs.existsSync(toolCacheDir) && (fs.lstatSync(toolCacheDir).mode & 0o077) !== 0) {
+				fs.rmSync(toolCacheDir, { recursive: true, force: true })
+			}
 			if (error instanceof EsbuildSourceError) {
 				this.sourceFailures.set(absolutePath, { mtimeMs: stat.mtimeMs, error })
 			}

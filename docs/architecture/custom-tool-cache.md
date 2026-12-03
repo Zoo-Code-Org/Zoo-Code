@@ -53,5 +53,14 @@ The design follows these references:
 - [SQLite atomic commit](https://sqlite.org/atomiccommit.html): a final commit point separates preparation from committed state.
 
 The SQLite reference guides the commit-marker design. This cache does not implement SQLite's durability or locking protocol.
-`CustomToolCache.tla` checks publication and path rules. `CustomToolCacheRecovery.tla` checks retry, deletion, and cleanup rules.
-Both models check abstractions. The filesystem tests check their correspondence with the runtime.
+`CustomToolCache.tla` checks publication and path rules. `CustomToolCacheRecovery.tla` checks disk recovery and cleanup.
+`CustomToolSourceRetry.tla` checks source-error memoization. `CustomToolLoadReport.tla` checks load-error reporting.
+These models check abstractions. The filesystem and message-handler tests check their correspondence with the runtime.
+
+The recovery model changes the bundle, environment, and freshness state before it evaluates a later request.
+It has no separate state that records the expected review result. Source-error requests use an independent model.
+The publication model keeps pending files separate from writer phases so a failed cleanup can violate its invariant.
+
+This model structure follows [Specifying Systems](https://lamport.azurewebsites.net/tla/book-02-02-27.pdf), sections 3.1 and 3.4.
+Those sections explain state abstraction and definitions. The separate models describe different contracts.
+[The Module Structure of TLA+](https://lamport.azurewebsites.net/tla/newmodule.html) explains how modules group specifications.

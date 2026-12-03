@@ -12,6 +12,11 @@ import * as esbuildRunner from "../esbuild-runner.js"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+function entryDirFor(cacheDir: string, source: string, prefix = "v2:"): string {
+	const key = `${prefix}${source}:${fs.statSync(source).mtimeMs}`
+	return path.join(cacheDir, createHash("sha256").update(key).digest("hex").slice(0, 16))
+}
+
 const TEST_FIXTURES_DIR = path.join(__dirname, "fixtures")
 const TEST_FIXTURES_OVERRIDE_DIR = path.join(__dirname, "fixtures-override")
 
@@ -52,8 +57,7 @@ describe.sequential("CustomToolRegistry integration", () => {
 				'export default { name: "safe", description: "trusted", execute: async () => "ok" }',
 			)
 			fs.writeFileSync(path.join(toolDir, ".env"), "SYNTHETIC_TEST_VALUE=example")
-			const key = `v2:${source}:${fs.statSync(source).mtimeMs}`
-			entryDir = path.join(cacheDir, createHash("sha256").update(key).digest("hex").slice(0, 16))
+			entryDir = entryDirFor(cacheDir, source)
 			registry = new CustomToolRegistry({ cacheDir })
 		})
 
@@ -378,14 +382,15 @@ describe.sequential("CustomToolRegistry integration", () => {
 
 		it("does not reuse entries from the old publication format", async () => {
 			const source = path.join(toolDir, "safe.ts")
-			const key = `${source}:${fs.statSync(source).mtimeMs}`
-			const oldEntry = path.join(cacheDir, createHash("sha256").update(key).digest("hex").slice(0, 16))
+			const oldEntry = entryDirFor(cacheDir, source, "")
 			fs.mkdirSync(cacheDir, { mode: 0o700 })
-			fs.mkdirSync(oldEntry, { mode: 0o755 })
-			fs.writeFileSync(path.join(oldEntry, "bundle.mjs"), 'throw new Error("Old incomplete entry")')
+			fs.mkdirSync(oldEntry, { mode: 0o700 })
+			fs.writeFileSync(path.join(oldEntry, "bundle.mjs"), 'throw new Error("Old incomplete entry")', {
+				mode: 0o600,
+			})
 			expect(await registry.loadFromDirectory(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
 			expect(fs.readFileSync(path.join(entryDir, ".env"), "utf8")).toBe("SYNTHETIC_TEST_VALUE=example")
-			expect(fs.statSync(oldEntry).mode & 0o777).toBe(0o755)
+			expect(fs.statSync(oldEntry).mode & 0o777).toBe(0o700)
 		})
 
 		it("can reuse a complete entry after an interruption at the commit marker", async () => {
@@ -398,10 +403,12 @@ describe.sequential("CustomToolRegistry integration", () => {
 			const result = await registry.loadFromDirectory(toolDir)
 			expect(result.failed[0]?.error).toBe("Synthetic interruption after commit")
 			vi.restoreAllMocks()
+			const build = vi.spyOn(esbuildRunner, "runEsbuild")
 			expect(await new CustomToolRegistry({ cacheDir }).loadFromDirectory(toolDir)).toEqual({
 				loaded: ["safe"],
 				failed: [],
 			})
+			expect(build).not.toHaveBeenCalled()
 			expect(fs.readFileSync(path.join(entryDir, ".env"), "utf8")).toBe("SYNTHETIC_TEST_VALUE=example")
 		})
 
@@ -444,6 +451,54 @@ describe.sequential("CustomToolRegistry integration", () => {
 				expect(build).toHaveBeenCalledTimes(2)
 			},
 		)
+
+		it("reloads a successful stale load after clearCache", async () => {
+			expect(await registry.loadFromDirectoryIfStale(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
+			const load = vi.spyOn(registry, "loadFromDirectory")
+			await registry.loadFromDirectoryIfStale(toolDir)
+			expect(load).not.toHaveBeenCalled()
+			registry.clearCache()
+			const build = vi.spyOn(esbuildRunner, "runEsbuild")
+			expect(await registry.loadFromDirectoryIfStale(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
+			expect(build).toHaveBeenCalledTimes(1)
+		})
+
+		it("invalidates the bundle before a partial cleanup failure", async () => {
+			await registry.loadFromDirectory(toolDir)
+			const original = fs.rmSync
+			vi.spyOn(fs, "rmSync").mockImplementation((location, options) => {
+				if (String(location) === entryDir) {
+					fs.unlinkSync(path.join(entryDir, ".env"))
+					throw new Error("Synthetic partial cleanup")
+				}
+				original(location, options)
+			})
+			registry.clearCache()
+			expect(fs.existsSync(path.join(entryDir, "bundle.mjs"))).toBe(false)
+			vi.restoreAllMocks()
+			const build = vi.spyOn(esbuildRunner, "runEsbuild")
+			expect(await registry.loadFromDirectoryIfStale(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
+			expect(build).toHaveBeenCalledTimes(1)
+			expect(fs.existsSync(path.join(entryDir, ".env"))).toBe(true)
+		})
+
+		it("checks ancestors above the grandparent", async () => {
+			const nested = path.join(sandbox, "a", "b", "cache")
+			fs.mkdirSync(path.dirname(nested), { recursive: true, mode: 0o700 })
+			fs.chmodSync(sandbox, 0o777)
+			const result = await new CustomToolRegistry({ cacheDir: nested }).loadFromDirectory(toolDir)
+			expect(result.loaded).toEqual([])
+			expect(result.failed[0]?.error).toContain("Unsafe custom tool cache parent")
+		})
+
+		it("copies env variants and skips directories and unrelated files", async () => {
+			fs.writeFileSync(path.join(toolDir, ".env.local"), "LOCAL=example")
+			fs.writeFileSync(path.join(toolDir, "unrelated.txt"), "skip")
+			fs.mkdirSync(path.join(toolDir, ".env.d"))
+			expect(await registry.loadFromDirectory(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
+			expect(fs.readdirSync(entryDir).sort()).toEqual([".env", ".env.local", "bundle.mjs"])
+			expect(fs.readFileSync(path.join(entryDir, ".env.local"), "utf8")).toBe("LOCAL=example")
+		})
 
 		it("clearCache permits another build of an unchanged failed source", async () => {
 			fs.writeFileSync(path.join(toolDir, "safe.ts"), "export default {")
@@ -529,7 +584,7 @@ describe.sequential("CustomToolRegistry integration", () => {
 			})
 		})
 
-		it("checks the cache directory again before publication", async () => {
+		it("checks the cache directory again before publication and recovers", async () => {
 			const originalChmod = fs.chmodSync
 			vi.spyOn(fs, "chmodSync").mockImplementation((location, mode) => {
 				originalChmod(location, mode)
@@ -539,6 +594,8 @@ describe.sequential("CustomToolRegistry integration", () => {
 			expect(result.loaded).toEqual([])
 			expect(result.failed[0]?.error).toContain(`Unsafe custom tool cache path: ${entryDir}`)
 			expect(fs.existsSync(path.join(entryDir, "bundle.mjs"))).toBe(false)
+			vi.restoreAllMocks()
+			expect(await registry.loadFromDirectory(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
 		})
 
 		it("continues cleanup after an entry fails", () => {
