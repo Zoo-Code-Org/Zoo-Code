@@ -44,6 +44,23 @@ function _sameFileIdentity(left: BigIntStats, right: BigIntStats): boolean {
 	)
 }
 
+/**
+ * The version sitting at a path at the moment of the call, spelled with the same token
+ * the tool's hunk reads recorded. Three answers, because "cannot tell" is not
+ * "unchanged": the file is gone, the filesystem refused to answer, or the token
+ * itself. Rows 4508420822 and 4509011474: removing a source has to be conditioned
+ * on the version the read observed, and a probe that could not answer must not be
+ * read as agreement with it.
+ */
+async function freshVersionToken(absolutePath: string): Promise<string | "absent" | "refused"> {
+	try {
+		const stats = await fs.stat(absolutePath, { bigint: true })
+		return versionTokenOfStat(stats)
+	} catch (error: unknown) {
+		return errorCode(error) === "ENOENT" ? "absent" : "refused"
+	}
+}
+
 export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 	readonly name = "apply_patch" as const
 
@@ -337,6 +354,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						callbacks,
 						isWriteProtected,
 						toolObservations,
+						verifiedReadTokens,
 					)
 				} else if (change.type === "update") {
 					// Row 4758418975: a change earlier in this patch can publish this very path - a move
@@ -523,6 +541,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		callbacks: ToolCallbacks,
 		isWriteProtected: boolean,
 		toolObservations: Map<string, FileObservation>,
+		verifiedReadTokens: Map<string, string>,
 	): Promise<void> {
 		const { askApproval, pushToolResult } = callbacks
 
@@ -556,6 +575,32 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		if (!didApprove) {
 			pushToolResult("Delete operation was rejected by the user.")
+			return
+		}
+
+		// A delete publishes nothing: it removes whatever is at the path now. The only
+		// version this call ever proved for those bytes is the one its read verified, so
+		// that version is the one this removal is authorized for (row 4508420822: "a
+		// standalone delete has the same gap"). If the path answers a different version
+		// now, the unlink below would delete content no reading in this patch named, and
+		// the tool would report it deleted. A read that never verified a version has
+		// nothing to compare against, and this removal keeps its current reach.
+		const verifiedDeleteToken = verifiedReadTokens.get(absolutePath)
+		let deleteKeptReason: string | undefined
+		if (typeof verifiedDeleteToken === "string") {
+			const sourceNow = await freshVersionToken(absolutePath)
+			if (sourceNow === "refused") {
+				deleteKeptReason = "the filesystem would not say which version it holds now"
+			} else if (sourceNow !== "absent" && sourceNow !== verifiedDeleteToken) {
+				deleteKeptReason = "it changed after this patch read it"
+			}
+		}
+		if (deleteKeptReason !== undefined) {
+			// Nothing was published and nothing was removed: name the path, name both facts,
+			// and say what stayed. Only a re-read can settle which bytes are the current ones.
+			const keptMessage = `Cannot delete ${relPath}: ${deleteKeptReason}. ${relPath} was left in place with the bytes it holds now, which no reading in this patch named. Re-read it before deleting it.`
+			await task.say("error", keptMessage)
+			pushToolResult(formatResponse.toolError(keptMessage))
 			return
 		}
 
@@ -901,8 +946,14 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// directories at publish time, so no mkdir is needed and a rejected guard leaves none
 				// behind. Completeness is carried from the source view: the bytes here are that source
 				// plus one hunk, so they are only as complete as the model's view of it, and the guard
-				// records exactly that. The destination's own observation still decides authorization
-				// and version, but it cannot vouch for content assembled from another file.
+				// publish records that value and not the destination's own (guardedWrite.ts:710). The
+				// compare the sentence above credits is narrower than it sounds: of the verdicts a
+				// destination can get here, only an observed-and-complete one is replaced under a
+				// compare against the version the destination was read at; an observed-but-partial
+				// one is refused as a partial read (guardedWrite.ts:646-652), and an unobserved one
+				// is created when the path is absent or refused as unread when it is not
+				// (guardedWrite.ts:645, :654-671). No verdict vouches for content assembled from
+				// another file.
 				await guardedWrite(task, change.movePath, newContent, "create", sourceComplete)
 			}
 
@@ -913,15 +964,41 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// that path is a fresh create, not a second publish over bytes this patch committed.
 			publishedByThisPatch.add(moveAbsolutePath)
 
+			// Removing the source is the second destruction in this change, and it stands on a
+			// different promise than the publish did: the user approved deleting the bytes this
+			// patch read, not whatever the path holds by then. The publish above guards the
+			// destination's version only - it never looks at the source - so a source that
+			// somebody else wrote while the approval was pending still holds bytes no reading
+			// in this patch named, and unlinking it now would delete them after the move had
+			// already reported itself saved. The version this patch verified for the source is
+			// therefore asked for again, and only that version may be removed (rows 4508420822
+			// and 4509011474). A source the filesystem will not describe is kept as well: an
+			// unreadable version is not a version that stayed. Where no read ever verified a
+			// version for this path there is nothing to compare against, and the removal below
+			// keeps its current reach. A source that already vanished is left to the unlink,
+			// which reports its own failure.
+			let sourceKeptReason: string | undefined
+			if (typeof verifiedSourceToken === "string") {
+				const sourceNow = await freshVersionToken(absolutePath)
+				if (sourceNow === "refused") {
+					sourceKeptReason = "the filesystem would not say which version it holds now"
+				} else if (sourceNow !== "absent" && sourceNow !== verifiedSourceToken) {
+					sourceKeptReason = "it changed after this patch read it"
+				}
+			}
 			// Delete the original file. A failure here is logged and tolerated: the destination
 			// has already published, but the source is still sitting on disk with the bytes it
 			// had before the move, so nothing was published at that path.
 			let sourceRemoved = true
-			try {
-				await fs.unlink(absolutePath)
-			} catch (error) {
+			if (sourceKeptReason !== undefined) {
 				sourceRemoved = false
-				console.error(`Failed to delete original file after move: ${error}`)
+			} else {
+				try {
+					await fs.unlink(absolutePath)
+				} catch (error) {
+					sourceRemoved = false
+					console.error(`Failed to delete original file after move: ${error}`)
+				}
 			}
 
 			await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
@@ -932,6 +1009,20 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			toolObservations.delete(moveAbsolutePath)
 			if (sourceRemoved) {
 				toolObservations.delete(absolutePath)
+			}
+			if (sourceKeptReason !== undefined) {
+				// Half a move, and the report has to carry both halves: the destination holds what
+				// this patch published, and the source holds bytes this patch never read. The
+				// generic write report below would describe a completed change, so this exit
+				// replaces it. It advises no re-apply: the destination is already committed, and
+				// running the patch again would publish the moved content a second time.
+				const keptMessage = `Moved ${relPath} to ${change.movePath}: ${change.movePath} holds the content this patch published, but ${relPath} was left in place because ${sourceKeptReason}. Re-read ${relPath} before removing it or moving it again.`
+				await task.say("error", keptMessage)
+				pushToolResult(formatResponse.toolError(keptMessage))
+				await task.diffViewProvider.reset()
+				task.didEditFile = true
+				task.processQueuedMessages()
+				return
 			}
 		} else {
 			// Save changes to the same file

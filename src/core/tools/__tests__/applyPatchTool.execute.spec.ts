@@ -2752,6 +2752,208 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(reg.get(destKey)?.version).toBe("7:4343:1234:1700000000123456789:1700000000789999999")
 	})
 
+	// Rows 4508420822 and 4509011474: the removal of a move's source is a second destruction,
+	// separate from the publish, and it is authorized by the version the hunk read verified.
+	// The rows below arm one stat answer - the probe the removal asks - and leave every other
+	// probe in the patch answering the per-path identity the committed rows use, so the only
+	// difference between these states and a completed move is what the source says about
+	// itself at the moment the tool reaches for the unlink.
+
+	it("move: leaves the source in place when it changed after the read that built the move", async () => {
+		// The hunk read verified version A of src/old.ts and the destination published the
+		// content built from it. Before the removal asks what is at the source, somebody
+		// else writes that path: the newer bytes were never read by this patch, and
+		// unlinking them here would delete them after the move had reported itself saved.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const reg = mockTask.observationRegistry
+		// A file bigger and newer than the one every committed row uses - a different token
+		// under the spelling the tool compares versions with.
+		const newerIdentity = {
+			dev: 7n,
+			ino: 4242n,
+			size: 1235n,
+			mtimeNs: 1_700_000_000_222_000_000n,
+			ctimeNs: 1_700_000_000_333_000_000n,
+		}
+		// Stats 1 and 2 are the hunk read's pair and agree, which is what earns the version
+		// the removal is conditioned on. Stat 3 is the move branch's own identity question
+		// about the source. Stat 4 is the removal's probe, and it is the one this row arms.
+		let sourceStats = 0
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === sourceKey && ++sourceStats === 4) {
+				return Promise.resolve(newerIdentity)
+			}
+			return sharedIdentity(target)
+		})
+
+		try {
+			await tool.execute({ patch: movePatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "move-source-changed-after-read",
+			})
+
+			// The destination published: the half that completed did complete.
+			expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+			expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/new.ts")
+			// The source is still there: the removal was asked about a version it no longer
+			// holds, so nothing was unlinked.
+			expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain("Moved src/old.ts to src/new.ts")
+			expect(reported).toContain("src/old.ts was left in place because it changed after this patch read it")
+			expect(reported).toContain("Re-read src/old.ts before removing it or moving it again")
+			// The report a completed move produces would have claimed a finished change,
+			// which is the claim this state cannot make.
+			expect(reported).not.toContain("Saved file")
+			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("src/old.ts was left in place"))
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.consecutiveMistakeCount).toBe(0)
+			expect(mockTask.didEditFile).toBe(true)
+			// What the source's observation leaves behind: the file still on disk is not the
+			// version this call read, so its entry goes with the sweep instead of authorizing
+			// a later edit of bytes nobody read.
+			expect(reg.get(sourceKey)).toBeUndefined()
+			// The pin on the arm itself: the counter names which ask at this path the row
+			// changed the answer for, so the reported strings above are not the accident of a
+			// probe armed somewhere else in the patch.
+			expect(sourceStats).toBe(4)
+		} finally {
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+		}
+	})
+
+	it("move: leaves the source in place when the filesystem will not say its version", async () => {
+		// The other answer the removal can get: not a different version, no answer at all.
+		// "Cannot tell" is not "unchanged" - an unreadable source is kept for the same reason
+		// a changed one is, and the report says which of the two it is.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		let sourceStats = 0
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === sourceKey && ++sourceStats === 4) {
+				return Promise.reject(Object.assign(new Error("EIO: i/o error, stat failed"), { code: "EIO" }))
+			}
+			return sharedIdentity(target)
+		})
+
+		try {
+			await tool.execute({ patch: movePatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "move-source-version-unreadable",
+			})
+
+			expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+			expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain(
+				"src/old.ts was left in place because the filesystem would not say which version it holds now",
+			)
+			expect(reported).not.toContain("Saved file")
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.consecutiveMistakeCount).toBe(0)
+			// The pin on the arm itself: the counter names which ask at this path the row
+			// changed the answer for, so the reported strings above are not the accident of a
+			// probe armed somewhere else in the patch.
+			expect(sourceStats).toBe(4)
+		} finally {
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+		}
+	})
+
+	it("delete: leaves the file when its version moved between the read and the unlink", async () => {
+		// Row 4508420822 names this shape too - "a standalone delete has the same gap". A
+		// delete publishes nothing, so the only version this call ever proved for the bytes
+		// is the one its own read verified. Stat 3 is the probe the removal asks; stats 1
+		// and 2 are the read's pair and they agree.
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		const reg = mockTask.observationRegistry
+		const newerIdentity = {
+			dev: 7n,
+			ino: 4242n,
+			size: 1235n,
+			mtimeNs: 1_700_000_000_222_000_000n,
+			ctimeNs: 1_700_000_000_333_000_000n,
+		}
+		let sourceStats = 0
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === targetKey && ++sourceStats === 3) {
+				return Promise.resolve(newerIdentity)
+			}
+			return sharedIdentity(target)
+		})
+
+		try {
+			await tool.execute({ patch: deleteOnlyPatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "delete-source-changed-after-read",
+			})
+
+			expect(mockSaveDirectly).not.toHaveBeenCalled()
+			expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain("Cannot delete src/thing.ts: it changed after this patch read it")
+			expect(reported).toContain("src/thing.ts was left in place with the bytes it holds now")
+			expect(reported).not.toContain("Successfully deleted")
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.consecutiveMistakeCount).toBe(0)
+			expect(mockTask.didEditFile).toBe(false)
+			expect(reg.get(targetKey)).toBeUndefined()
+			// The pin on the arm itself: the counter names which ask at this path the row
+			// changed the answer for, so the reported strings above are not the accident of a
+			// probe armed somewhere else in the patch.
+			expect(sourceStats).toBe(3)
+		} finally {
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+		}
+	})
+
+	it("delete: reports a vanished file through the unlink, not as a version that moved", async () => {
+		// The scope of the new check, pinned from the other side. A source that already
+		// went away holds no bytes for the removal to destroy: the probe answers absent, the
+		// unlink still runs, and its own failure - not this check - is what a vanished path
+		// is reported by. Nothing here is claimed as a change nobody made.
+		const targetKey = path.resolve("/workspace/project", "src/thing.ts")
+		let sourceStats = 0
+		const sharedIdentity = (target: unknown) => Promise.resolve(_identityOf(String(target)))
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) => {
+			if (String(target) === targetKey && ++sourceStats === 3) {
+				return Promise.reject(
+					Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" }),
+				)
+			}
+			return sharedIdentity(target)
+		})
+
+		try {
+			await tool.execute({ patch: deleteOnlyPatch }, mockTask as Task, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "delete-source-vanished-before-unlink",
+			})
+
+			expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(targetKey)
+			const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+			expect(reported).toContain("Successfully deleted src/thing.ts")
+			expect(reported).not.toContain("was left in place")
+			expect(mockTask.consecutiveMistakeCount).toBe(0)
+			// The pin on the arm itself: the counter names which ask at this path the row
+			// changed the answer for, so the reported strings above are not the accident of a
+			// probe armed somewhere else in the patch.
+			expect(sourceStats).toBe(3)
+		} finally {
+			mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
+		}
+	})
+
 	it("move: the destination cannot claim completeness when the source was never observed", async () => {
 		// The hunk read records no observation when its stat fails, so the model has
 		// no authority over the source content the move carried over. Nothing is
