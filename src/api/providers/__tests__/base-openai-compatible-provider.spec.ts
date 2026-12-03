@@ -487,4 +487,43 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			expect(endChunks).toHaveLength(0)
 		})
 	})
+
+	// The thinking assignment needs supportsReasoningBinary and enableReasoningEffort together,
+	// which no fixture in this file combined, so neither arm of its guard had a row running.
+	class BinaryReasoningProvider extends BaseOpenAiCompatibleProvider<"binary-model"> {
+		constructor(options?: { enableReasoningEffort?: boolean }) {
+			const models: Record<"binary-model", ModelInfo> = {
+				"binary-model": { ...TEST_MODEL_INFO, supportsReasoningBinary: true },
+			}
+
+			super({
+				providerName: "BinaryProvider",
+				baseURL: "https://binary.example.com/v1",
+				defaultProviderModelId: "binary-model",
+				providerModels: models,
+				apiKey: "test-api-key",
+				...options,
+			})
+		}
+	}
+
+	describe("thinking for binary-reasoning models", () => {
+		it("sends thinking when streaming with reasoning enabled", async () => {
+			const reasoningHandler = new BinaryReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			await collectStream(reasoningHandler.createMessage("system prompt", []))
+
+			expect(mockCreate.mock.calls[0][0].thinking).toEqual({ type: "enabled" })
+		})
+
+		it("sends thinking when completing a prompt with reasoning enabled", async () => {
+			const reasoningHandler = new BinaryReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(reasoningHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0].thinking).toEqual({ type: "enabled" })
+		})
+	})
 })
