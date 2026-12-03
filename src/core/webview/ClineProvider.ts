@@ -2540,6 +2540,7 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
+		const previousApiConfigName = this.contextProxy.getValues().currentApiConfigName
 		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
 		if (signal?.aborted) return
@@ -2581,6 +2582,14 @@ export class ClineProvider
 		}
 
 		if (!skipCurrentTaskRebuild) {
+			// Profile-scoped idle thresholds/times changed with the activated
+			// profile, but profile activation does not flow through the
+			// updateSettings path that re-evaluates idle condensing. Re-arm an
+			// already-armed countdown so its deadline uses the new profile's
+			// settings; activating the same profile leaves it untouched.
+			if (previousApiConfigName !== name) {
+				this.getCurrentTask()?.reevaluateIdleCondenseAfterSettingsSave()
+			}
 			await this.postStateToWebview()
 		}
 

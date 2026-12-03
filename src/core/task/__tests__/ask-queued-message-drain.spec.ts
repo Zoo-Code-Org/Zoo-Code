@@ -149,6 +149,34 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued while condensing")
 	})
 
+	it("processQueuedMessages skips the drain while a direct response is held", async () => {
+		const task = await createTask()
+
+		// The condense completion paths call processQueuedMessages directly,
+		// inside the lease, before the barrier clears in the finally. A direct
+		// response the user already landed must survive: submitting the queued
+		// message runs handleWebviewAskResponse, which would overwrite it before
+		// the waiting ask could consume it.
+		task.messageQueueService.addMessage("queued while condensing")
+		task.handleWebviewAskResponse("messageResponse", "answered mid-condense")
+
+		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue()
+		vi.useFakeTimers()
+		task.processQueuedMessages()
+		vi.runAllTimers()
+		expect(submitSpy).not.toHaveBeenCalled()
+		// The queued message stays unclaimed for a later turn.
+		expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+
+		// Accept path: once the held response is gone, the drain proceeds again.
+		task["askResponse"] = undefined
+		task.processQueuedMessages()
+		vi.runAllTimers()
+		vi.useRealTimers()
+		expect(submitSpy).toHaveBeenCalledTimes(1)
+		expect(submitSpy).toHaveBeenCalledWith("queued while condensing", undefined, undefined, undefined, undefined)
+	})
+
 	it("forwards the queued message segments to the ask response", async () => {
 		const task = await createTask()
 		const segments = [{ text: "@/a", source: "user" as const }]

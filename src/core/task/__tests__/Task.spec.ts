@@ -9805,6 +9805,63 @@ describe("Queued message processing after condense", () => {
 		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
+	it("discards a condense summary when a rewind replaces the history mid-summarize", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		// Hold the summarization request pending so a rewind can land mid-summarize.
+		let settleSummarize!: (result: Awaited<ReturnType<typeof summarizeConversation>>) => void
+		const summarizePending = new Promise<Awaited<ReturnType<typeof summarizeConversation>>>((resolve) => {
+			settleSummarize = resolve
+		})
+		vi.mocked(summarizeConversation).mockReturnValueOnce(summarizePending)
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		// The summarizeConversation module mock is never cleared, so pin the
+		// call count this condense starts from.
+		const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+
+		const condensing = task.condenseContext()
+		// Wait until the summarize request has actually started, so the condense
+		// has already snapshotted the history revision it guards.
+		await vi.waitFor(() =>
+			expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore + 1),
+		)
+
+		// A rewind (or any history replacement) lands while the summary request
+		// runs: the summary was built from the pre-rewind snapshot, so committing
+		// it would resurrect what the rewind removed.
+		const rewoundHistory: ApiMessage[] = [
+			{ role: "user", content: [{ type: "text", text: "kept after rewind" }], ts: Date.now() },
+		]
+		await task.overwriteApiConversationHistory(rewoundHistory)
+
+		settleSummarize({
+			messages: [{ role: "user", content: [{ type: "text", text: "stale summary" }], ts: Date.now() }],
+			summary: "stale summary",
+			cost: 0,
+			newContextTokens: 10,
+			condenseId: "stale-condense-id",
+		})
+		await condensing
+
+		// The rewound history survives untouched: no stale summary commit.
+		const firstTexts = task.apiConversationHistory.map((message) => {
+			const content = message.content
+			const firstBlock = Array.isArray(content) ? content[0] : undefined
+			return typeof firstBlock === "object" && firstBlock !== null && "text" in firstBlock
+				? firstBlock.text
+				: content
+		})
+		expect(firstTexts).toEqual(["kept after rewind"])
+		expect(saySpy.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
+	})
+
 	it("retries a drain that an edit blocked, once the edit commits", async () => {
 		const task = new Task({
 			provider: createProvider(),

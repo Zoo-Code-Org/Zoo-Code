@@ -555,6 +555,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private lastActionWasCondense = false
 	/**
+	 * Monotonic counter bumped on every in-memory API-history replacement or
+	 * append. The condense path captures it before the summarization request
+	 * and rejects a summary whose snapshot no longer matches the live history,
+	 * so a rewind (or any history replacement) landing mid-summarize cannot be
+	 * resurrected by committing a summary built from the pre-rewind snapshot.
+	 */
+	private apiHistoryRevision = 0
+	/**
 	 * True when the idle condense timer expired while API work was in flight and
 	 * was therefore discarded. Consumed when the last in-flight request finishes:
 	 * the timer is re-armed only if a follow-up ask is still pending, so a
@@ -1597,6 +1605,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				apiConversationHistory: this.apiConversationHistory,
 			}),
 		)
+		this.apiHistoryRevision++
 
 		let saved = await this.saveApiConversationHistory()
 		if (!saved && resolvesPendingAction) {
@@ -1728,6 +1737,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// restart could lose.
 			this.apiConversationHistory = previousHistory
 			this.lastActionWasCondense = previousCondenseFlag
+			this.apiHistoryRevision++
 		}
 		return durable
 	}
@@ -1820,6 +1830,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const validatedMessage = validateAndFixToolResultIds(userMessage, historyForValidation)
 		const userMessageWithTs = { ...validatedMessage, messageId: crypto.randomUUID(), ts: Date.now() }
 		this.apiConversationHistory.push(userMessageWithTs as ApiMessage)
+		this.apiHistoryRevision++
 
 		const saved = await this.saveApiConversationHistory()
 
@@ -1955,6 +1966,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private hydrateApiConversationHistory(messages: ApiMessage[]) {
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
+		this.apiHistoryRevision++
 
 		// The condense suppression flag tracks whether the conversation still
 		// ends in a condense summary. Reconcile it on every wholesale history
@@ -3538,6 +3550,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (this.abort || this.abandoned) {
 			return { condensed: false, prevContextTokens }
 		}
+		// Snapshot the history revision immediately before the seconds-long
+		// summarization request: any rewind or replacement landing during that
+		// request bumps the counter and invalidates this snapshot.
+		const revisionBeforeSummarize = this.apiHistoryRevision
 
 		const {
 			messages,
@@ -3580,6 +3596,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// trigger a submit (the condense was the resumed action).
 			this.processQueuedMessages()
 			return { condensed: false, error, prevContextTokens }
+		}
+		// A rewind or replacement that landed during the summarization request
+		// changed the live history: committing this summary (built from the
+		// pre-change snapshot) would resurrect what the rewind removed. Discard
+		// the stale summary and leave the rewound history intact.
+		if (revisionBeforeSummarize !== this.apiHistoryRevision) {
+			return { condensed: false, prevContextTokens }
 		}
 		const durable = await this.overwriteApiConversationHistoryDurable(messages)
 		if (!durable) {
@@ -3906,6 +3929,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// messages from previous session).
 			this.clineMessages = []
 			this.apiConversationHistory = []
+			this.apiHistoryRevision++
 
 			// The todo list is already set in the constructor if initialTodos were provided
 			// No need to add any messages - the todoList property is already set
@@ -7451,10 +7475,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * This ensures that queued user messages are sent when appropriate,
 	 * preventing them from getting stuck in the queue.
 	 *
-	 * @param context - Context string for logging (e.g., the calling tool name)
+	 * A direct response the user already landed (held pending while a condense
+	 * barrier releases) must be delivered as-is: submitting a queued message
+	 * here would run through handleWebviewAskResponse and overwrite it before
+	 * the waiting ask could consume it. The queued message stays unclaimed for
+	 * a later turn, same rule as mayDrainQueuedMessageForAsk.
 	 */
 	public processQueuedMessages(): void {
 		try {
+			if (this.askResponse !== undefined) {
+				return
+			}
 			if (!this.messageQueueService.isEmpty()) {
 				const queued = this.messageQueueService.drain()
 				if (queued) {
