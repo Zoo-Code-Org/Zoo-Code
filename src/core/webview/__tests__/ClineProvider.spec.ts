@@ -41,6 +41,7 @@ import { WorkspaceIndexingEnablementManager } from "../../../services/code-index
 import { Task, TaskOptions } from "../../task/Task"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
 
+import { checkAutoApproval } from "../../auto-approval"
 import { ClineProvider } from "../ClineProvider"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import { Terminal } from "../../../integrations/terminal/Terminal"
@@ -4509,6 +4510,87 @@ describe("ClineProvider", () => {
 			expect(state.deniedCommands).toEqual(["pnpm"])
 			expect(state.globalAllowedCommands).not.toContain("git")
 			expect(state.globalDeniedCommands).not.toContain("curl")
+		})
+
+		test("getState reads the command-policy flags with the lists they qualify, so a save during an await is kept", async () => {
+			await provider.contextProxy.setValue("alwaysAllowExecute", true)
+			await provider.contextProxy.setValue("autoApprovalEnabled", true)
+			await provider.contextProxy.setValue("allowedCommands", [])
+
+			// Hold the first await of getState, so the save below lands inside it.
+			let releaseCustomModes!: () => void
+			const customModesPending = new Promise<void>((resolve) => {
+				releaseCustomModes = () => resolve()
+			})
+			vi.mocked(provider.customModesManager.getCustomModes).mockImplementationOnce(async () => {
+				await customModesPending
+				return []
+			})
+
+			const pendingState = provider.getState()
+			try {
+				await provider.contextProxy.setValue("alwaysAllowExecute", false)
+				await provider.contextProxy.setValue("allowedCommands", ["docker"])
+			} finally {
+				releaseCustomModes()
+			}
+
+			const state = await pendingState
+
+			// Both halves of the command policy describe the save, not the call. A flag
+			// taken from the call-time snapshot would pair `true` with the saved
+			// `["docker"]` entry and approve a command the user just disabled.
+			expect(state.alwaysAllowExecute).toBe(false)
+			expect(state.allowedCommands).toContain("docker")
+
+			const result = await checkAutoApproval({
+				state,
+				ask: "command",
+				text: "docker ps",
+				cwd: "/root/one",
+			})
+
+			expect(result.decision).toBe("ask")
+		})
+
+		test("getState reads a per-tool approval flag beside the master switch, so a save during an await is kept", async () => {
+			await provider.contextProxy.setValue("autoApprovalEnabled", false)
+			await provider.contextProxy.setValue("alwaysAllowWrite", true)
+
+			// Hold the first await of getState, so the save below lands inside it.
+			let releaseCustomModes!: () => void
+			const customModesPending = new Promise<void>((resolve) => {
+				releaseCustomModes = () => resolve()
+			})
+			vi.mocked(provider.customModesManager.getCustomModes).mockImplementationOnce(async () => {
+				await customModesPending
+				return []
+			})
+
+			const pendingState = provider.getState()
+			try {
+				await provider.contextProxy.setValue("autoApprovalEnabled", true)
+				await provider.contextProxy.setValue("alwaysAllowWrite", false)
+			} finally {
+				releaseCustomModes()
+			}
+
+			const state = await pendingState
+
+			// The master gate and the per-tool flag it governs describe the save, not
+			// the call. A per-tool flag taken from the call-time snapshot would stay
+			// `true` while the gate reads the saved `true`, approving a write the user
+			// just revoked.
+			expect(state.autoApprovalEnabled).toBe(true)
+			expect(state.alwaysAllowWrite).toBe(false)
+
+			const result = await checkAutoApproval({
+				state,
+				ask: "tool",
+				text: JSON.stringify({ tool: "editedExistingFile", path: "notes.md" }),
+			})
+
+			expect(result.decision).toBe("ask")
 		})
 
 		test("getState prefers the workspace-folder value for multi-root workspaces", async () => {

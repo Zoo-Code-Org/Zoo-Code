@@ -3591,6 +3591,37 @@ export class ClineProvider
 
 		const taskSyncEnabled: boolean = false
 
+		// Every value that decides an approval is read in this one synchronous block,
+		// after the last await, so no two of them can describe different saves. A save
+		// landing during an await would otherwise pair a pre-save value with a
+		// post-save one, and `checkAutoApproval` would approve under a policy the user
+		// just replaced. `autoApprovalEnabled` is the master gate for every ask type,
+		// so the per-tool flags it governs have to be read beside it rather than
+		// beside the lists. `contextProxy.getValue` is synchronous, so nothing can
+		// suspend between these reads.
+		const approvalPolicy = {
+			alwaysAllowExecute: this.contextProxy.getValue("alwaysAllowExecute") ?? false,
+			autoApprovalEnabled: this.contextProxy.getValue("autoApprovalEnabled") ?? false,
+			destructiveCommandGuardEnabled:
+				this.contextProxy.getValue("destructiveCommandGuardEnabled") ??
+				DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
+			alwaysDenyUnapprovedCommands:
+				this.contextProxy.getValue("alwaysDenyUnapprovedCommands") ?? DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
+			alwaysAllowReadOnly: this.contextProxy.getValue("alwaysAllowReadOnly") ?? false,
+			alwaysAllowReadOnlyOutsideWorkspace:
+				this.contextProxy.getValue("alwaysAllowReadOnlyOutsideWorkspace") ?? false,
+			allowedReadFiles: this.contextProxy.getValue("allowedReadFiles") ?? [],
+			alwaysAllowWrite: this.contextProxy.getValue("alwaysAllowWrite") ?? false,
+			alwaysAllowWriteOutsideWorkspace: this.contextProxy.getValue("alwaysAllowWriteOutsideWorkspace") ?? false,
+			alwaysAllowWriteProtected: this.contextProxy.getValue("alwaysAllowWriteProtected") ?? false,
+			allowedWriteFiles: this.contextProxy.getValue("allowedWriteFiles") ?? [],
+			alwaysAllowMcp: this.contextProxy.getValue("alwaysAllowMcp") ?? false,
+			alwaysAllowModeSwitch: this.contextProxy.getValue("alwaysAllowModeSwitch") ?? false,
+			alwaysAllowSubtasks: this.contextProxy.getValue("alwaysAllowSubtasks") ?? false,
+			alwaysAllowFollowupQuestions: this.contextProxy.getValue("alwaysAllowFollowupQuestions") ?? false,
+			followupAutoApproveTimeoutMs: this.contextProxy.getValue("followupAutoApproveTimeoutMs") ?? 60000,
+		}
+
 		// One gate read and one resolver pass per call, so the effective lists
 		// and the gate value always describe one configuration state.
 		const gateEnabled = workspaceCommandListsEnabled()
@@ -3609,23 +3640,21 @@ export class ClineProvider
 			lastShownAnnouncementId: stateValues.lastShownAnnouncementId,
 			customInstructions: stateValues.customInstructions,
 			apiModelId: stateValues.apiModelId,
-			alwaysAllowReadOnly: stateValues.alwaysAllowReadOnly ?? false,
-			alwaysAllowReadOnlyOutsideWorkspace: stateValues.alwaysAllowReadOnlyOutsideWorkspace ?? false,
-			allowedReadFiles: stateValues.allowedReadFiles ?? [],
-			alwaysAllowWrite: stateValues.alwaysAllowWrite ?? false,
-			alwaysAllowWriteOutsideWorkspace: stateValues.alwaysAllowWriteOutsideWorkspace ?? false,
-			alwaysAllowWriteProtected: stateValues.alwaysAllowWriteProtected ?? false,
-			allowedWriteFiles: stateValues.allowedWriteFiles ?? [],
-			alwaysAllowExecute: stateValues.alwaysAllowExecute ?? false,
-			destructiveCommandGuardEnabled:
-				stateValues.destructiveCommandGuardEnabled ?? DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
-			alwaysDenyUnapprovedCommands:
-				stateValues.alwaysDenyUnapprovedCommands ?? DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
-			alwaysAllowMcp: stateValues.alwaysAllowMcp ?? false,
-			alwaysAllowModeSwitch: stateValues.alwaysAllowModeSwitch ?? false,
-			alwaysAllowSubtasks: stateValues.alwaysAllowSubtasks ?? false,
-			alwaysAllowFollowupQuestions: stateValues.alwaysAllowFollowupQuestions ?? false,
-			followupAutoApproveTimeoutMs: stateValues.followupAutoApproveTimeoutMs ?? 60000,
+			alwaysAllowReadOnly: approvalPolicy.alwaysAllowReadOnly,
+			alwaysAllowReadOnlyOutsideWorkspace: approvalPolicy.alwaysAllowReadOnlyOutsideWorkspace,
+			allowedReadFiles: approvalPolicy.allowedReadFiles,
+			alwaysAllowWrite: approvalPolicy.alwaysAllowWrite,
+			alwaysAllowWriteOutsideWorkspace: approvalPolicy.alwaysAllowWriteOutsideWorkspace,
+			alwaysAllowWriteProtected: approvalPolicy.alwaysAllowWriteProtected,
+			allowedWriteFiles: approvalPolicy.allowedWriteFiles,
+			alwaysAllowExecute: approvalPolicy.alwaysAllowExecute,
+			destructiveCommandGuardEnabled: approvalPolicy.destructiveCommandGuardEnabled,
+			alwaysDenyUnapprovedCommands: approvalPolicy.alwaysDenyUnapprovedCommands,
+			alwaysAllowMcp: approvalPolicy.alwaysAllowMcp,
+			alwaysAllowModeSwitch: approvalPolicy.alwaysAllowModeSwitch,
+			alwaysAllowSubtasks: approvalPolicy.alwaysAllowSubtasks,
+			alwaysAllowFollowupQuestions: approvalPolicy.alwaysAllowFollowupQuestions,
+			followupAutoApproveTimeoutMs: approvalPolicy.followupAutoApproveTimeoutMs,
 			diagnosticsEnabled: stateValues.diagnosticsEnabled ?? true,
 			allowedMaxRequests: stateValues.allowedMaxRequests,
 			allowedMaxCost: stateValues.allowedMaxCost,
@@ -3675,7 +3704,7 @@ export class ClineProvider
 			customSupportPrompts: stateValues.customSupportPrompts ?? {},
 			enhancementApiConfigId: stateValues.enhancementApiConfigId,
 			experiments: stateValues.experiments ?? experimentDefault,
-			autoApprovalEnabled: stateValues.autoApprovalEnabled ?? false,
+			autoApprovalEnabled: approvalPolicy.autoApprovalEnabled,
 			customModes,
 			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,
 			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? 200,
