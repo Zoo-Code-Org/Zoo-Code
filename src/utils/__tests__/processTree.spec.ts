@@ -52,6 +52,9 @@ describe("bounded process snapshots", () => {
 			{ pid: 2, parentPid: 1 },
 		])
 		expect(parseProcessSnapshot("null", "win32")).toEqual([])
+		expect(
+			parseProcessSnapshot('[{"ProcessId":0,"ParentProcessId":1},{"ProcessId":2,"ParentProcessId":1}]', "win32"),
+		).toEqual([{ pid: 2, parentPid: 1 }])
 		expect(parseProcessSnapshot("", "win32")).toEqual([])
 		expect(() => parseProcessSnapshot("not JSON", "win32")).toThrow()
 		expect(
