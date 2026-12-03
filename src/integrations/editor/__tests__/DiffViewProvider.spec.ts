@@ -1536,6 +1536,110 @@ describe("DiffViewProvider", () => {
 			}
 		})
 
+		it("reports the buffer conflict when the publish committed but was not durable", async () => {
+			// Row 4733310129: the rename landed and only the parent-directory fsync failed, so the bytes
+			// at the target path are this save's. An open buffer holding different unsaved edits is
+			// then a committed-write conflict, not a failed write: the model must not re-apply the
+			// publish, and the durability fact has to travel inside that report rather than replace it.
+			const userEditedDoc = {
+				uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+				isDirty: true,
+				getText: () => "user unsaved edit",
+				save: vi.fn().mockResolvedValue(undefined),
+			}
+			const docDouble = userEditedDoc as unknown as vscode.TextDocument // Structural double: the reconcile path reads uri, isDirty and getText only.
+			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
+			documents.push(docDouble)
+			const { PostCommitDurabilityError, safeWriteText } =
+				await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(
+				new PostCommitDurabilityError(`${mockCwd}/test.ts`, new Error("directory fsync failed"), null, "v2"),
+			)
+			try {
+				const failure = await diffViewProvider
+					.saveDirectly("test.ts", "new content", false, false, 0)
+					.catch((error: unknown) => error)
+				expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
+				expect((failure as Error).message).toContain("the buffer held unsaved edits")
+				expect((failure as Error).message).toContain("directory entry may not be durable")
+				expect((failure as Error).cause).toBeInstanceOf(PostCommitDurabilityError)
+				// The session records the committed publish: that is the state revertChanges reads at
+				// DiffViewProvider.ts:1102 to refuse a rollback and to report the conflict at :1269.
+				expect(diffViewProvider["committedPublish"]).toEqual({
+					path: `${mockCwd}/test.ts`,
+					content: "new content",
+				})
+				// The user's edits survive: no revert command ran, and the buffer was never saved.
+				expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.files.revert")
+				expect(userEditedDoc.save).not.toHaveBeenCalled()
+			} finally {
+				documents.splice(documents.indexOf(docDouble), 1)
+			}
+		})
+
+		it("reconciles the open buffer and still hands the durability failure to the caller", async () => {
+			// The same committed-but-not-durable outcome with no buffer conflict: the published bytes
+			// are on disk, so the open document is reconciled to them - an ordinary VS Code save of
+			// its stale text would otherwise republish over them - and only then does the typed
+			// durability error reach the caller, whose guidance says do not re-issue the write.
+			const openDoc = {
+				uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+				isDirty: true,
+				getText: () => "new content",
+				save: vi.fn().mockResolvedValue(undefined),
+			}
+			const docDouble = openDoc as unknown as vscode.TextDocument // Structural double: revertDocument drives the revert command and reads isDirty.
+			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
+			documents.push(docDouble)
+			vi.mocked(vscode.commands.executeCommand).mockImplementation(async (command: string) => {
+				if (command === "workbench.action.files.revert") {
+					openDoc.isDirty = false
+				}
+				return undefined
+			})
+			const { PostCommitDurabilityError, safeWriteText } =
+				await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(
+				new PostCommitDurabilityError(`${mockCwd}/test.ts`, new Error("directory fsync failed"), null, "v2"),
+			)
+			try {
+				await expect(diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0)).rejects.toThrow(
+					PostCommitDurabilityError,
+				)
+				// The buffer was reconciled before the error surfaced, and never saved through VS Code.
+				expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
+				expect(openDoc.save).not.toHaveBeenCalled()
+				expect(diffViewProvider["committedPublish"]).toEqual({
+					path: `${mockCwd}/test.ts`,
+					content: "new content",
+				})
+			} finally {
+				documents.splice(documents.indexOf(docDouble), 1)
+				vi.mocked(vscode.commands.executeCommand).mockReset()
+			}
+		})
+
+		it("keeps the committed state when the durability failure cannot name the version", async () => {
+			// The commit stands whether or not the post-commit stat could name the version: the failure
+			// is the directory entry, not the rename (safeWriteText.ts:120-126). So the committed
+			// publish is recorded for this shape of the error too, and the caller still receives the
+			// error whose guidance is to read the file again rather than re-issue the write.
+			const { PostCommitDurabilityError, safeWriteText } =
+				await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(
+				new PostCommitDurabilityError(`${mockCwd}/test.ts`, new Error("directory fsync failed")),
+			)
+			await expect(diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0)).rejects.toThrow(
+				PostCommitDurabilityError,
+			)
+			expect(diffViewProvider["committedPublish"], "a commit with no nameable version is still a commit").toEqual(
+				{
+					path: `${mockCwd}/test.ts`,
+					content: "new content",
+				},
+			)
+		})
+
 		it("should skip diagnostics when diagnosticsEnabled is false", async () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()

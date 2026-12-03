@@ -34,6 +34,30 @@ export const DIFF_VIEW_URI_SCHEME = "cline-diff"
 export const DIFF_VIEW_LABEL_CHANGES = "Original ↔ Zoo's Changes"
 
 // TODO: https://github.com/cline/cline/pull/3354
+/**
+ * The committed-write buffer conflict for a guarded publish that could not reconcile the
+ * open buffer. When the durability step failed as well, the report says both: the caller's
+ * next step is the buffer, and the fact that the directory entry may not be durable has to
+ * travel with it rather than be replaced by the conflict. The durability error itself is
+ * attached as the cause, so a caller that inspects causes still finds the typed error.
+ */
+function bufferConflictAfterPublish(
+	absolutePath: string,
+	detail: string,
+	durability: PostCommitDurabilityError | undefined,
+): CommittedWriteBufferConflictError {
+	const conflict = new CommittedWriteBufferConflictError(
+		absolutePath,
+		durability === undefined
+			? detail
+			: `${detail} The rename committed but the parent directory could not be fsynced, so the content is at the target path and the directory entry may not be durable.`,
+	)
+	if (durability !== undefined) {
+		conflict.cause = durability
+	}
+	return conflict
+}
+
 export class DiffViewProvider {
 	// Properties to store the results of saveChanges
 	newProblemsMessage?: string
@@ -2605,13 +2629,30 @@ export class DiffViewProvider {
 		// No pre-guard mkdir: safeWriteText creates missing parent directories at publish
 		// time, so a rejected guard leaves NO directories behind - including outside the
 		// workspace, where a rejected write must not leave a trace.
-		await guardedWrite(task, relPath, content, writeKind, completeOverride, {
-			approvedOutsideWorkspace: approvedOutsideWorkspace === true,
-			approvedCanonicalTarget,
-			additionalRoots: this.additionalWorkspaceRoots(),
-		})
-		// The publish committed: a later revertChanges on this session reports the committed-write
-		// conflict instead of rolling the content back.
+		// A rename that committed while its parent-directory fsync failed leaves this save's bytes at
+		// the target path: safeWriteText raises PostCommitDurabilityError after the commit, and the
+		// class documents that the commit stands whether or not the post-commit stat could name the
+		// version (safeWriteText.ts:120-126). Letting that error fly straight out of here would skip
+		// both the state below and the buffer reconciliation after it, which is the pair that keeps a
+		// dirty buffer from republishing stale text over bytes that are already on disk, and keeps a
+		// later cancellation out of the rollback branch (revertChanges reads it at :1102 and reports
+		// the conflict at :1269). Record it, reconcile, then rethrow at the end of this method.
+		let committedButNotDurable: PostCommitDurabilityError | undefined
+		try {
+			await guardedWrite(task, relPath, content, writeKind, completeOverride, {
+				approvedOutsideWorkspace: approvedOutsideWorkspace === true,
+				approvedCanonicalTarget,
+				additionalRoots: this.additionalWorkspaceRoots(),
+			})
+		} catch (error) {
+			if (error instanceof PostCommitDurabilityError) {
+				committedButNotDurable = error
+			} else {
+				throw error
+			}
+		}
+		// The publish committed (durable or not): a later revertChanges on this session reports the
+		// committed-write conflict instead of rolling the content back.
 		this.committedPublish = { path: absolutePath, content }
 
 		// The guarded publish wrote the bytes to disk directly. If the target
@@ -2631,10 +2672,13 @@ export class DiffViewProvider {
 			if (openTarget.isDirty && openTarget.getText() !== content) {
 				// The publish already committed: report the committed-write buffer conflict.
 				// A generic error would tell the model to retry a non-idempotent edit
-				// (SearchReplaceTool/EditTool would re-read and duplicate the change).
-				throw new CommittedWriteBufferConflictError(
+				// (SearchReplaceTool/EditTool would re-read and duplicate the change). When the durability
+				// step failed too, the conflict names both and carries the durability error as its cause:
+				// the buffer is the caller's next step, and the durability fact is not dropped on the way.
+				throw bufferConflictAfterPublish(
 					absolutePath,
 					"saveDirectly: the buffer held unsaved edits that differ from the content the guard published.",
+					committedButNotDurable,
 				)
 			}
 			const reconciled = await this.revertDocument(openTarget).catch(() => false)
@@ -2655,17 +2699,27 @@ export class DiffViewProvider {
 				if (reopened?.isDirty) {
 					// Same error the branch above uses: the publish committed, so what the caller must not
 					// do is re-apply the edit. The stale-bytes hazard is named in the detail line, and the
-					// no-retry guidance comes from the shared error.
-					throw new CommittedWriteBufferConflictError(
+					// no-retry guidance comes from the shared error. A durability failure that came with the
+					// publish is carried along in the same report and as its cause.
+					throw bufferConflictAfterPublish(
 						absolutePath,
 						`saveDirectly: the open document at ${absolutePath} is still dirty after the guarded publish -- ` +
 							"reverting and reopening it did not reconcile the buffer, so its stale bytes could overwrite " +
 							"the published content on the next save.",
+						committedButNotDurable,
 					)
 				}
 			}
 		}
 
+		// The buffer is reconciled, closed, or absent: nothing in this session can now put stale
+		// text over what committed, so the durability failure goes back to the caller unchanged.
+		// Its own guidance says do not re-issue the write, which is right - the content landed - and
+		// swallowing it here would report a publish whose directory entry never reached storage as a
+		// clean save.
+		if (committedButNotDurable !== undefined) {
+			throw committedButNotDurable
+		}
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
 		if (openFile) {
