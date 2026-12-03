@@ -746,8 +746,29 @@ export const webviewMessageHandler = async (
 								// private from callers outside it.
 								const rePinnedTask = provider.getCurrentTask()
 								if (seedSettings && rePinnedTask?.taskApiConfigName === currentConfigName) {
-									provider["updateTaskApiHandlerIfNeeded"](seedSettings, { forceRebuild: true })
-									await provider["persistStickyProviderProfileToCurrentTask"](globalConfigName)
+									try {
+										provider["updateTaskApiHandlerIfNeeded"](seedSettings, { forceRebuild: true })
+										await provider["persistStickyProviderProfileToCurrentTask"](globalConfigName)
+									} catch (error) {
+										// The rebuild is construction-first, so the conversation keeps naming and running the
+										// deleted profile. Aborting here would post no repaired state and refresh no profile
+										// list, so report it and let the rest of launch publish.
+										provider.log(
+											`[webviewDidLaunch] Retained task ${rePinnedTask.taskId} could not follow "${globalConfigName}"; launch continues with its previous profile: ${String(error)}`,
+										)
+										// Undo the re-pin so the next launch runs this repair again: a pin naming the survivor
+										// would otherwise skip a conversation that still names the deleted profile.
+										try {
+											await provider.saveViewState({
+												apiConfiguration: currentState.apiConfiguration,
+												currentApiConfigName: currentConfigName,
+											})
+										} catch (rollbackError) {
+											provider.log(
+												`[webviewDidLaunch] Rollback of the re-pin failed: ${String(rollbackError)}`,
+											)
+										}
+									}
 								}
 								// The repair changes what this view resolves to, so the state has to be posted: the
 								// two writes above update provider state without posting it, and the listApiConfig

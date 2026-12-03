@@ -1386,6 +1386,157 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 			currentApiConfigName: "shared-profile",
 		})
 	})
+	it("logs the task that could not follow the profile, rolls the re-pin back, and still finishes launch", async () => {
+		// Review cid 4774698290: the re-pin is written before the conversation is re-pointed, so a rebuild
+		// that threw used to abort the rest of this handler: no repaired state posted, no profile list
+		// refreshed, and the only trace was the generic list-api error. The repair has to stay retryable,
+		// so the re-pin is undone and launch continues with the conversation still naming the profile it
+		// was built for.
+		// Double assertion: the spec-wide provider double only declares the members most tests drive, so
+		// this structural widening keeps these rows free of any.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		const flow = armRepairFlow(false)
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "view-local-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		const originalSaveViewState = mockClineProvider.saveViewState
+		// The stub parameter is unknown because saveViewState is overloaded (one key, or several keys as
+		// one mutation) and a stub typed for the single-key shape is not assignable to it.
+		const writes: unknown[] = []
+		mockClineProvider.saveViewState = vi.fn(async (keyOrValues: unknown) => {
+			writes.push(keyOrValues)
+		})
+		const rebuild = vi.fn(() => {
+			throw new Error("handler construction rejected the replacement profile")
+		})
+		const sticky = vi.fn(async () => {})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			mockClineProvider.saveViewState = originalSaveViewState
+			// The launch suite clears mock calls between rows but not implementations, so the task double
+			// installed above is put back at the module-level default (no task) here.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+		// The whole record of durable writes: the re-pin, then the same mutation carrying the prior name
+		// back. A third shape here is a half-applied repair.
+		expect(writes).toEqual([
+			{
+				apiConfiguration: {
+					id: "shared-profile-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "sk-shared-profile",
+				},
+				currentApiConfigName: "shared-profile",
+			},
+			{
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+				currentApiConfigName: "view-local-profile",
+			},
+		])
+		// The conversation keeps naming the profile its handler was built for: the sticky write is what
+		// would have moved it, and it never ran.
+		expect(sticky).not.toHaveBeenCalled()
+		// The launch still posts the repaired state ...
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(2)
+		// ... and still refreshes the profile list.
+		expect(flow.postedNames()).toHaveLength(1)
+		expect(flow.postedNames()[0]).toContain("shared-profile")
+		// The failure is reported as itself, naming the conversation that stayed behind ...
+		const named = vi
+			.mocked(mockClineProvider.log)
+			.mock.calls.filter((call: unknown[]) =>
+				String(call[0]).includes('Retained task task-1 could not follow "shared-profile"'),
+			)
+		expect(named).toHaveLength(1)
+		// ... and it no longer falls through to the outer catch, whose text names the list-api message
+		// rather than this repair.
+		expect(
+			vi
+				.mocked(mockClineProvider.log)
+				.mock.calls.filter((call: unknown[]) => String(call[0]).includes("Error list api configuration")),
+		).toHaveLength(0)
+	})
+
+	it("re-points the retained task when the next launch runs the rolled-back repair again", async () => {
+		// Review cid 4774698290 second half: the durable pin decides whether the next launch repairs at
+		// all. Rolling it back keeps this conversation eligible, so the retry - rebuild plus the sticky
+		// write - lands on the following launch, instead of a valid pin silently skipping a conversation
+		// that still names the deleted profile.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		const flow = armRepairFlow(false)
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "view-local-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		let constructionFails = true
+		const rebuild = vi.fn(() => {
+			if (constructionFails) {
+				constructionFails = false
+				throw new Error("handler construction rejected the replacement profile")
+			}
+		})
+		const sticky = vi.fn(async () => {})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		const originalSaveViewState = mockClineProvider.saveViewState
+		// The pinned name is read out of the writes the repair itself performed, so the second launch is
+		// driven by what survived rather than by a canned name.
+		const pinnedNames: string[] = []
+		mockClineProvider.saveViewState = vi.fn(async (keyOrValues: unknown) => {
+			pinnedNames.push(String((keyOrValues as { currentApiConfigName?: string }).currentApiConfigName))
+		})
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+			vi.mocked(mockClineProvider.getState).mockResolvedValue(
+				Object.assign({} as Awaited<ReturnType<typeof mockClineProvider.getState>>, {
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+					currentApiConfigName: pinnedNames[pinnedNames.length - 1],
+				}),
+			)
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			mockClineProvider.saveViewState = originalSaveViewState
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+		// Forward re-pin, then the rollback, then the re-pin the retry performs.
+		expect(pinnedNames).toEqual(["shared-profile", "view-local-profile", "shared-profile"])
+		// The retry reaches the same conversation a second time ...
+		expect(rebuild).toHaveBeenCalledTimes(2)
+		// ... and this time its profile name is written, so the conversation is re-pointed for real.
+		expect(sticky).toHaveBeenCalledTimes(1)
+		expect(sticky).toHaveBeenCalledWith("shared-profile")
+		// Both launches finished their publish.
+		expect(flow.postedNames()).toHaveLength(2)
+	})
+
 	it("re-points the retained task onto the replacement settings before posting the repaired state", async () => {
 		// Review cid 4506514002: this repair re-points the view, and the task the view retained is the
 		// other half. A task started under the missing profile carries its own API handler and its own
