@@ -641,5 +641,33 @@ describe("BaseOpenAiCompatibleProvider", () => {
 				"TestProvider completion error: TestProvider API Error (2003): Unknown error",
 			)
 		})
+
+		it("streams normally when the streamed base_resp carries the success status code", async () => {
+			// Every other row here carries a non-zero code, so nothing pinned the boundary the second half
+			// of the guard exists for: a check that rejects any base_resp at all would pass this file today.
+			// A success envelope carries 0, and it carries no status_msg here either, so a fallback string
+			// would have to show up for this row to fail.
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						base_resp: { status_code: 0 },
+						choices: [{ delta: { content: "answer" }, finish_reason: "stop" }],
+					},
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+		})
+
+		it("completes the prompt when the completed base_resp carries the success status code", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "done" } }],
+				base_resp: { status_code: 0 },
+			})
+
+			await expect(handler.completePrompt("hello")).resolves.toBe("done")
+		})
 	})
 })
