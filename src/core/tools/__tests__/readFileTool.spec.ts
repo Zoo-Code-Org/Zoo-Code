@@ -29,6 +29,7 @@ import { ObservationRegistry } from "../../task/observationRegistry"
 import { formatResponse } from "../../prompts/responses"
 import { validateImageForProcessing, processImageFile, isSupportedImageFormat } from "../helpers/imageHelpers"
 import { extractTextFromFile, getSupportedBinaryFormats } from "../../../integrations/misc/extract-text"
+import { MAX_LINE_LENGTH } from "../../../core/prompts/tools/native-tools/read_file"
 import { readWithIndentation, readWithSlice } from "../../../integrations/misc/indentation-reader"
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
@@ -883,8 +884,8 @@ describe("ReadFileTool", () => {
 			const callbacks = createMockCallbacks()
 
 			mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: undefined, images: undefined })
-			mockedFsReadFile.mockResolvedValueOnce(Buffer.from("file1 content"))
-			mockedFsReadFile.mockResolvedValueOnce(Buffer.from("file2 content"))
+			mockedFsReadFile.mockResolvedValueOnce("file1 content")
+			mockedFsReadFile.mockResolvedValueOnce("file2 content")
 
 			// Override readWithSlice to return content that reflects the actual file data
 			mockedReadWithSlice
@@ -1204,7 +1205,7 @@ describe("ReadFileTool", () => {
 			const callbacks = createMockCallbacks()
 
 			mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: undefined, images: undefined })
-			mockedFsReadFile.mockResolvedValue(Buffer.from("content"))
+			mockedFsReadFile.mockResolvedValue("content")
 
 			await readFileTool.execute({ files: [{ path: "tracked.ts" }] } as any, mockTask as any, callbacks)
 
@@ -2139,6 +2140,9 @@ describe("ReadFileTool", () => {
 				})
 				const callbacks = createMockCallbacks()
 
+				// The legacy branch asks fs.readFile for utf8 text, so the double hands back text.
+				mockedFsReadFile.mockResolvedValue("legacy content")
+
 				mockedFsStat.mockResolvedValue(makeStats())
 				mockedIsBinaryFile.mockResolvedValue(false)
 
@@ -2366,6 +2370,165 @@ describe("ReadFileTool", () => {
 				expect(observeSpy).toHaveBeenCalledTimes(1)
 				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
 				expect(calledPath).toBe(path.resolve("/test/workspace", "existing.ts"))
+				expect(calledComplete).toBe(false)
+				expect(reg.get(calledPath)?.complete).toBe(false)
+			})
+			it("a read that clipped a long line is recorded as an incomplete observation", async () => {
+				// One character above the formatter per-line limit: every line number is in the
+				// range and nothing was line-truncated, yet the line came back with its tail
+				// replaced by an ellipsis, so the model never saw the last characters.
+				const realReader = await vi.importActual<
+					typeof import("../../../integrations/misc/indentation-reader")
+				>("../../../integrations/misc/indentation-reader")
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(Buffer.from("a".repeat(MAX_LINE_LENGTH + 1)))
+				mockedReadWithSlice.mockImplementationOnce(realReader.readWithSlice)
+
+				await readFileTool.execute({ path: "existing.ts" }, mockTask as unknown as Task, callbacks)
+
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				// The clipped tail is what the model was shown.
+				const shown = String(callbacks.pushToolResult.mock.calls[0][0])
+				expect(shown).toContain("a".repeat(MAX_LINE_LENGTH - 3))
+				expect(shown).toContain("...")
+				// The characters past the clip never reached the model.
+				expect(shown).not.toContain("a".repeat(MAX_LINE_LENGTH))
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
+				expect(calledPath).toBe(path.resolve("/test/workspace", "existing.ts"))
+				expect(calledComplete).toBe(false)
+				// Not complete: a clipped view must not authorize a full-file replacement.
+				expect(reg.get(calledPath)?.complete).toBe(false)
+			})
+
+			it("a read that ended exactly at the character limit stays a complete observation", async () => {
+				// The boundary the row above leans on: at MAX_LINE_LENGTH the formatter leaves the
+				// line alone, so nothing was lost and full-file authority is the right verdict.
+				const realReader = await vi.importActual<
+					typeof import("../../../integrations/misc/indentation-reader")
+				>("../../../integrations/misc/indentation-reader")
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(Buffer.from("a".repeat(MAX_LINE_LENGTH)))
+				mockedReadWithSlice.mockImplementationOnce(realReader.readWithSlice)
+
+				await readFileTool.execute({ path: "existing.ts" }, mockTask as unknown as Task, callbacks)
+
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				const shown = String(callbacks.pushToolResult.mock.calls[0][0])
+				expect(shown).toContain("1 | " + "a".repeat(MAX_LINE_LENGTH))
+				expect(shown).not.toContain("...")
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
+				expect(calledComplete).toBe(true)
+				expect(reg.get(calledPath)?.complete).toBe(true)
+			})
+
+			it("a default legacy read that clipped a long line is recorded as an incomplete observation", async () => {
+				// The legacy path runs its default read through the same slice reader, so a clipped
+				// tail must not buy full-file authority there either.
+				const realReader = await vi.importActual<
+					typeof import("../../../integrations/misc/indentation-reader")
+				>("../../../integrations/misc/indentation-reader")
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockImplementation(async () => "a".repeat(MAX_LINE_LENGTH + 1))
+				mockedReadWithSlice.mockImplementationOnce(realReader.readWithSlice)
+
+				const legacyParams: LegacyReadFileParams = {
+					files: [{ path: "legacy.ts" }],
+					_legacyFormat: true,
+				}
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				const shown = String(callbacks.pushToolResult.mock.calls[0][0])
+				expect(shown).toContain("a".repeat(MAX_LINE_LENGTH - 3))
+				expect(shown).toContain("...")
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
+				expect(calledPath).toBe(path.resolve("/test/workspace", "legacy.ts"))
+				expect(calledComplete).toBe(false)
+				expect(reg.get(calledPath)?.complete).toBe(false)
+			})
+
+			it("a whole-file read that clipped one line among several is recorded as an incomplete observation", async () => {
+				// Coverage is intact across the three lines and only the middle one loses its tail.
+				// A guard that looked at the first line only, or at single-line files only, would
+				// still hand this read full-file authority.
+				const realReader = await vi.importActual<
+					typeof import("../../../integrations/misc/indentation-reader")
+				>("../../../integrations/misc/indentation-reader")
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(
+					Buffer.from(["before", "a".repeat(MAX_LINE_LENGTH + 1), "after"].join("\n")),
+				)
+				mockedReadWithSlice.mockImplementationOnce(realReader.readWithSlice)
+
+				await readFileTool.execute({ path: "existing.ts" }, mockTask as unknown as Task, callbacks)
+
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				// Every line number came back, including the last one.
+				const shown = String(callbacks.pushToolResult.mock.calls[0][0])
+				expect(shown).toContain("3 | after")
+				expect(shown).toContain("a".repeat(MAX_LINE_LENGTH - 3))
+				expect(shown).toContain("...")
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
+				expect(calledComplete).toBe(false)
+				expect(reg.get(calledPath)?.complete).toBe(false)
+			})
+
+			it("an indentation read that clipped a long line is recorded as an incomplete observation", async () => {
+				// The indentation path formats through the same function, so a clipped line there is
+				// the same loss with a different reader in front of it.
+				const realReader = await vi.importActual<
+					typeof import("../../../integrations/misc/indentation-reader")
+				>("../../../integrations/misc/indentation-reader")
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(Buffer.from("a".repeat(MAX_LINE_LENGTH + 1)))
+				mockedReadWithIndentation.mockImplementationOnce(realReader.readWithIndentation)
+
+				await readFileTool.execute(
+					{ path: "existing.ts", mode: "indentation", indentation: { anchor_line: 1 } },
+					mockTask as unknown as Task,
+					callbacks,
+				)
+
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				const shown = String(callbacks.pushToolResult.mock.calls[0][0])
+				expect(shown).toContain("a".repeat(MAX_LINE_LENGTH - 3))
+				expect(shown).toContain("...")
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, , calledComplete] = observeSpy.mock.calls[0]
 				expect(calledComplete).toBe(false)
 				expect(reg.get(calledPath)?.complete).toBe(false)
 			})

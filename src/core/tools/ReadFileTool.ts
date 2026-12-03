@@ -29,7 +29,7 @@ import {
 	readWithSlice,
 	type IndentationReadResult,
 } from "../../integrations/misc/indentation-reader"
-import { DEFAULT_LINE_LIMIT } from "../prompts/tools/native-tools/read_file"
+import { DEFAULT_LINE_LIMIT, MAX_LINE_LENGTH } from "../prompts/tools/native-tools/read_file"
 import type { ToolUse, PushToolResult } from "../../shared/tools"
 
 import {
@@ -311,7 +311,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				output += `\n\nIncluded ranges: ${rangeStr} (total: ${result.totalLines} lines)`
 			}
 
-			return { output, complete: readCoversWholeFile(result) }
+			return { output, complete: readCoversWholeFile(result, content) }
 		}
 
 		// Slice mode (default): simple offset/limit reading
@@ -338,7 +338,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			output = "Note: File is empty"
 		}
 
-		return { output, complete: readCoversWholeFile(result) }
+		return { output, complete: readCoversWholeFile(result, content) }
 	}
 
 	/**
@@ -827,7 +827,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// Read with default limits using slice mode
 					const result = readWithSlice(rawContent, 0, DEFAULT_LINE_LIMIT)
 					content = result.content
-					readComplete = readCoversWholeFile(result)
+					readComplete = readCoversWholeFile(result, rawContent)
 					if (result.wasTruncated) {
 						content += `\n\n[File truncated: showing ${result.returnedLines} of ${result.totalLines} total lines]`
 					}
@@ -888,8 +888,13 @@ function observeReadVersion(task: Task, fullPath: string, version: string | unde
  * a full-file replacement. A single range covering lines 1..totalLines and no truncation is
  * the only shape that says the whole file came back; an empty file counts as whole because
  * there was nothing left out.
+ *
+ * Coverage is only half the claim. formatWithLineNumbers rewrites any line longer than
+ * MAX_LINE_LENGTH into that many characters with the tail replaced by an ellipsis, so a
+ * file holding such a line came back shortened even when every line number is in range.
+ * Checking the read source against the same limit is what says the model saw everything.
  */
-function readCoversWholeFile(result: IndentationReadResult): boolean {
+function readCoversWholeFile(result: IndentationReadResult, source: string): boolean {
 	if (result.totalLines === 0) {
 		return true
 	}
@@ -900,7 +905,10 @@ function readCoversWholeFile(result: IndentationReadResult): boolean {
 		return false
 	}
 	const [start, end] = result.includedRanges[0]
-	return start === 1 && end === result.totalLines
+	if (start !== 1 || end !== result.totalLines) {
+		return false
+	}
+	return !source.split("\n").some((line) => line.length > MAX_LINE_LENGTH)
 }
 
 /**
