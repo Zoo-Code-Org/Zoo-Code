@@ -5380,6 +5380,91 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("creates a new task with the settings of the profile this view activated", async () => {
+			// Review row 4506513941 asks that a view which activated profile A "can start new tasks with"
+			// its own settings instead of inheriting a sibling's later activation, yet no row ever created a
+			// task after an activation: the pinned rows only read state, and
+			// ClineProvider.apiHandlerRebuild.spec.ts only rebuilds a task that is already in the stack. This
+			// row closes that gap, and the source attribution below names where the created task's settings
+			// come from instead of assuming it.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(console, "info").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				provider.contextProxy,
+				new WebviewFocusTracker(),
+			)
+			const profileA: ProviderSettingsEntry = {
+				name: "profile-a",
+				id: "id-a",
+				apiProvider: providerIdentifiers.anthropic,
+			}
+			const profileB: ProviderSettingsEntry = {
+				name: "profile-b",
+				id: "id-b",
+				apiProvider: providerIdentifiers.openrouter,
+			}
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				...profileA,
+				apiKey: "sk-a",
+			})
+			vi.spyOn(sibling.providerSettingsManager, "activateProfile").mockResolvedValue({
+				...profileB,
+				apiKey: "sk-b",
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([profileA, profileB])
+			vi.spyOn(sibling.providerSettingsManager, "listConfig").mockResolvedValue([profileA, profileB])
+			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+			vi.spyOn(sibling.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			vi.spyOn(sibling.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+			try {
+				await provider.activateProviderProfile({ name: "profile-a" })
+				await sibling.activateProviderProfile({ name: "profile-b" })
+
+				const historyItem = {
+					id: "task-after-activation",
+					ts: Date.now(),
+					task: "started after a sibling activation",
+					mode: "code",
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+				}
+				await provider.createTaskWithHistoryItem(historyItem)
+
+				const construction = vi.mocked(Task).mock.calls.at(-1)?.[0]
+				expect(construction?.apiConfiguration).toEqual(
+					expect.objectContaining({ apiProvider: providerIdentifiers.anthropic, apiKey: "sk-a" }),
+				)
+				expect(construction?.apiConfiguration?.apiKey).not.toBe("sk-b")
+
+				// Source attribution, asserted after the requirement: getState resolves to this view's own
+				// snapshot when it has one (ClineProvider.ts 5655 captures viewLocalState.apiConfiguration,
+				// 5738 returns it) and to contextProxy.getProviderSettings() only when it has none (5667 /
+				// 5743). The sibling activation moved the shared store to profile B, so the two sources
+				// disagree here and the assertion above measures which one the task was built from.
+				expect(provider["viewLocalState"].apiConfiguration).toEqual({
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "sk-a",
+				})
+				expect(provider.contextProxy.getProviderSettings()).toEqual(
+					expect.objectContaining({ apiProvider: providerIdentifiers.openrouter, apiKey: "sk-b" }),
+				)
+			} finally {
+				await sibling.dispose()
+				await ClineProvider["persistedViewStateWriteQueue"]
+			}
+		})
+
 		it("should sync the view-local buffer when creating and activating a profile", async () => {
 			const provider = new ClineProvider(
 				mockContext,
