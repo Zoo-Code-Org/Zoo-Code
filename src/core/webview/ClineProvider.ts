@@ -3872,6 +3872,11 @@ export class ClineProvider
 					profileCreatesSucceeded.delete(name)
 				}
 			}
+			// The group committed: no compensation of this group will run, so the pointer is released
+			// with the same identity check the compensation uses - a newer activation keeps its own record.
+			if (this.activationEvictionRecord === preWriteSnapshot.viewStateEvictions) {
+				this.activationEvictionRecord = null
+			}
 			return id
 		} catch (error) {
 			// Compensate every write that may have landed, each restore awaited
@@ -4404,6 +4409,11 @@ export class ClineProvider
 				}
 				await this._restoreProfileActivationState(activationSnapshot)
 				throw error
+			}
+			// This group committed: later writes on this instance belong to no rollback of it, so the
+			// pointer is released with the identity check the compensation uses - a newer record stays.
+			if (this.activationEvictionRecord === activationSnapshot.viewStateEvictions) {
+				this.activationEvictionRecord = null
 			}
 		}
 

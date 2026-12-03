@@ -9077,6 +9077,180 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		// pin write is the growth that evicts the oldest entry, so the activation group really lands
+		// an eviction in this instance's record. Manager reads and writes are typed spies on the
+		// real instance, so a method the flow starts calling later is still the real one.
+		const seedActivationEvictionFixture = async (provider: ClineProvider) => {
+			const seeded: Record<string, { mode: string; updatedAt: number }> = {}
+			for (let i = 1; i <= 50; i++) {
+				seeded["evict-view-" + i] = { mode: "code", updatedAt: i }
+			}
+			await provider.contextProxy.setValue("viewStates", seeded)
+			await provider.contextProxy.setValue("currentApiConfigName", "older-profile")
+			await provider.contextProxy.setValue("listApiConfigMeta", [
+				{ name: "older-profile", id: "older-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("new-id")
+			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(false)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "older-profile", id: "older-id", apiProvider: providerIdentifiers.anthropic },
+				{ name: "new-profile", id: "new-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			vi.spyOn(provider.providerSettingsManager, "getCurrentProfileName").mockResolvedValue("older-profile")
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+		}
+
+		it("releases the activation eviction record when a profile save and activation succeed", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("saving-stable-view")
+			await seedActivationEvictionFixture(provider)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const savedId = await provider.upsertProviderProfile(
+				"new-profile",
+				{ apiProvider: providerIdentifiers.anthropic },
+				true,
+			)
+			expect(savedId).toBe("new-id")
+			// The group committed, so its record has served its only purpose: a rollback. A later
+			// pin write must not keep filling it.
+			expect(provider["activationEvictionRecord"]).toBeNull()
+			await provider.dispose()
+		})
+
+		it("releases the activation eviction record when a direct profile activation succeeds", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("activating-stable-view")
+			await seedActivationEvictionFixture(provider)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			await provider.activateProviderProfile({ name: "new-profile" })
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("new-profile")
+			expect(provider["activationEvictionRecord"]).toBeNull()
+			await provider.dispose()
+		})
+
+		it("keeps recording later evictions in the shared list after the activation eviction record is released", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("saving-stable-view")
+			await seedActivationEvictionFixture(provider)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			await provider.upsertProviderProfile("new-profile", { apiProvider: providerIdentifiers.anthropic }, true)
+			expect(provider["activationEvictionRecord"]).toBeNull()
+			const trackedBefore = [...provider["prunedViewIdsDuringActivation"]]
+			// A later pin write on the same instance, under a fresh durable id, while the stored
+			// map is still at the cap: it lands another eviction that must be tracked. Releasing
+			// the record is not the same as stopping the recording.
+			await provider["setViewStateId"]("later-pinned-view")
+			await provider["savePersistedViewState"]({ currentApiConfigName: "new-profile", updatedAt: 9301 })
+			const trackedAfter = provider["prunedViewIdsDuringActivation"]
+			expect(trackedAfter.length).toBeGreaterThan(trackedBefore.length)
+			expect(trackedAfter.length).not.toEqual(trackedBefore.length)
+			expect(trackedAfter).not.toEqual(trackedBefore)
+			expect(provider["activationEvictionRecord"]).toBeNull()
+			expect(Object.keys(provider["getPersistedViewStates"]({ fresh: true }))).toHaveLength(50)
+			await provider.dispose()
+		})
+
+		// The two public activation flows are serialized in this fixture (measured: a second
+		// upsert queued behind the first one and never reached its own state post), so the newer
+		// activation is installed by running the same snapshot step a newer activation runs.
+		it("does not release a newer activation eviction record when an older activation succeeds", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("overlapping-stable-view")
+			await seedActivationEvictionFixture(provider)
+			let releasePost: () => void = () => {}
+			let reachedPost = false
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(() => {
+				const held = new Promise<undefined>((resolve) => {
+					releasePost = () => resolve(undefined)
+				})
+				reachedPost = true
+				return held
+			})
+			const olderRun = provider.upsertProviderProfile(
+				"new-profile",
+				{ apiProvider: providerIdentifiers.anthropic },
+				true,
+			)
+			try {
+				for (let tick = 0; tick < 20 && !reachedPost; tick++) {
+					await new Promise((resolve) => setTimeout(resolve, 25))
+				}
+				expect(reachedPost).toBe(true)
+				const newerSnapshot = await provider["_snapshotProfileActivationState"]()
+				const newerRecord = newerSnapshot.viewStateEvictions
+				expect(newerRecord).not.toBeNull()
+				expect(provider["activationEvictionRecord"]).toBe(newerRecord)
+				releasePost()
+				expect(await olderRun).toBe("new-id")
+				// The older group committed, but its record is no longer the one this instance is
+				// filling: the newer activation owes a rollback, so its record must stay reachable.
+				expect(provider["activationEvictionRecord"]).toBe(newerRecord)
+				expect(provider["activationEvictionRecord"]).not.toBeNull()
+			} finally {
+				releasePost()
+				await olderRun.catch(() => {})
+				provider["activationEvictionRecord"] = null
+				await provider.dispose()
+			}
+		})
+
+		it("releases the activation eviction record when a failed activation restores its evictions", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("failing-stable-view")
+			await seedActivationEvictionFixture(provider)
+			const postFailure = new Error("state post failed")
+			vi.spyOn(provider, "postStateToWebview").mockRejectedValue(postFailure)
+			// The upsert catch converts a failed group into an undefined id after compensating.
+			await expect(
+				provider.upsertProviderProfile("new-profile", { apiProvider: providerIdentifiers.anthropic }, true),
+			).resolves.toBeUndefined()
+			const restored = provider["getPersistedViewStates"]({ fresh: true })
+			// The eviction the activation group landed is back with the value it dropped.
+			expect(restored["evict-view-1"]).toEqual({ mode: "code", updatedAt: 1 })
+			expect(Object.keys(restored)).toHaveLength(50)
+			expect(provider["activationEvictionRecord"]).toBeNull()
+			await provider.dispose()
+		})
 		it("restores the complete durable viewStates map when an activation rollback follows a pruning pin write", async () => {
 			const provider = new ClineProvider(
 				mockContext,
