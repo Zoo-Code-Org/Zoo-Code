@@ -540,6 +540,25 @@ describe("abort-signal utilities", () => {
 			expect((caught as Error).name).toBe("AbortError")
 			expect((caught as Error).message).toBe("This operation was aborted")
 		})
+
+		it("attaches the signal's own reason as the cause", () => {
+			// The name and message are the caller-facing half of the contract; the cause is the
+			// diagnostic half, so a guard rejection can still say which failure the stop caused.
+			const controller = new AbortController()
+			const reason = new Error("caller gave up before the request")
+			controller.abort(reason)
+
+			let caught: unknown
+			try {
+				throwIfAborted(controller.signal)
+			} catch (error) {
+				caught = error
+			}
+
+			expect((caught as Error).name).toBe("AbortError")
+			expect((caught as Error).message).toBe("This operation was aborted")
+			expect((caught as Error).cause).toBe(reason)
+		})
 	})
 
 	describe("isRequestAborted", () => {

@@ -1,4 +1,5 @@
 import { clearAllMocks } from "../../../test-utils/reset"
+import { captureError } from "../../../test-utils/errors"
 import { makeCreateMessageMetadata } from "../../../test-utils/api"
 
 const { mockGetModels, mockGetKimiCodeModels } = vi.hoisted(() => ({
@@ -127,5 +128,21 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 		expect(tokenPosts).toBe(1)
 		// Close the second caller's stream so the shared refresh state is released.
 		await secondStream.return(undefined)
+	})
+
+	it("carries the caller's reason as the cause when a request-building guard fast-fails", async () => {
+		// A caller that stopped before the request was built is recorded only by the fast-fail
+		// guard, so the cause must carry the reason while name and message stay byte-identical
+		// for the Task.ts abort contract.
+		const controller = new AbortController()
+		const reason = new Error("cancelled before the request was built")
+		controller.abort(reason)
+		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "oauth" })
+
+		const error = await captureError(handler.completePrompt("test", { abortSignal: controller.signal }))
+
+		expect(error.name).toBe("AbortError")
+		expect(error.message).toBe("This operation was aborted")
+		expect(error.cause).toBe(reason)
 	})
 })

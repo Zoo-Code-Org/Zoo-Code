@@ -112,13 +112,16 @@ export function bridgeExternalAbortSignal(externalSignal?: AbortSignal): {
  * Use as a fast-fail guard at the top of request-building code paths so
  * callers receive a consistent `name === "AbortError"` when the operation
  * was cancelled before it started, without building or issuing the request.
+ * The signal's own reason rides along as `cause`: a guard rejection that only
+ * says "aborted" cannot tell a caller stop down from an internal deadline, and
+ * the name and message stay byte-identical for the Task.ts abort contract.
  */
 export function throwIfAborted(signal?: AbortSignal): void {
 	if (!signal?.aborted) {
 		return
 	}
 
-	const abortError = new Error("This operation was aborted")
+	const abortError = new Error("This operation was aborted", { cause: signal.reason })
 	abortError.name = "AbortError"
 	throw abortError
 }
