@@ -355,6 +355,96 @@ describe("safeWriteJson lock key under a peer commit", () => {
 		expect(peerArtefactRead.ino).toBe(ownArtefactRead.ino)
 	})
 
+	// The guard compares two spellings only where the volume answers one name for both: measured
+	// on a case-sensitive host the acquired key and the publish target key stay the very same
+	// path there - both spellings are separate files - so the guard is never asked and this
+	// hazard cannot be built on that side. The sibling EACCES row below is scoped by the same
+	// probe for the same reason. The refusal asserted here is about the artefact this write
+	// holds, not about case.
+	it.runIf(CASE_FOLDING_VOLUME)(
+		"refuses a lock artefact that was moved aside and replaced under the same name",
+		async () => {
+			const dir = await makeDir("lockkey-swap-")
+			// The reviewer's remaining case: the artefact this write obtained its lock on is moved
+			// aside and a different one is put where both spellings look. Both lookups then reach
+			// the same - foreign - object, and a guard that re-derives the acquired side from its
+			// name has nothing left telling it that it is comparing something it never obtained.
+			// The artefact is swapped rather than the directory that holds it because the artefact
+			// is what both lookups resolve through: lockPathFor names a file (fileLock.ts:23-25) and
+			// on a folded volume one name serves both spellings, so replacing whatever sits at that
+			// name is the same hazard told from the side the guard actually reads.
+			const lower = path.join(dir, "settings.json")
+			const upper = path.join(dir, "SETTINGS.JSON")
+			const ownArtefact = lockPathFor(upper)
+			const real = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			// The case-restating realpath the acceptance row uses too: GetFinalPathNameByHandle hands
+			// back the name the directory stores; the double reproduces that answer from readdir, so
+			// the divergence this row builds does not depend on the host API or on readdir order. The
+			// swap rides on the first resolution AFTER acquisition returned - which is where the
+			// hazard has to sit: the guard is asked about the world as it looks by then.
+			let acquired = false
+			let swapped = false
+			const swapFacts: Array<{ heldMovedAside: boolean; replacementIsForeign: boolean }> = []
+			const swapAsideAndReplace = async (): Promise<void> => {
+				swapped = true
+				const held = await real.stat(ownArtefact, { bigint: true })
+				await fs.rename(ownArtefact, path.join(dir, "stale.artefact"))
+				await fs.writeFile(ownArtefact, "peer")
+				const replacement = await real.stat(ownArtefact, { bigint: true })
+				swapFacts.push({
+					heldMovedAside: true,
+					replacementIsForeign: replacement.dev !== held.dev || replacement.ino !== held.ino,
+				})
+			}
+			const restatingRealpath = async (target: string): Promise<string> => {
+				const resolved = await real.realpath(target)
+				if (acquired && !swapped) {
+					await swapAsideAndReplace()
+				}
+				const parent = path.dirname(resolved)
+				const name = path.basename(resolved)
+				const listed = await real.readdir(parent).catch(() => [] as string[])
+				const stored = listed.find(
+					(entry: string) => entry !== name && entry.toLowerCase() === name.toLowerCase(),
+				)
+				return stored === undefined ? resolved : path.join(parent, stored)
+			}
+			const probePath = path.join(dir, "probe.json")
+			await real.writeFile(probePath, "{}")
+			await real.rm(probePath, { force: true })
+			mockedRealpath.mockImplementation(async (p) => await restatingRealpath(String(p)))
+			mockedLstat.mockImplementation(async (p) => await real.lstat(String(p), { bigint: true }))
+			mockedReadlink.mockImplementation(async (p) => await real.readlink(String(p)))
+			mockedAcquireFileLock.mockImplementation(async () => {
+				// Acquisition-time world: the peer has committed under its own name, this write has its
+				// own artefact, and the two artefact spellings are one object because this volume answers
+				// one name for both spellings - the property the runIf above checks before running.
+				await fs.writeFile(ownArtefact, "")
+				await fs.writeFile(lower, JSON.stringify({ mcpServers: { peer: true } }))
+				acquired = true
+				return async () => {}
+			})
+			const error = await safeWriteJson(upper, { mcpServers: { mine: true } }).then(
+				() => undefined,
+				(caught: unknown) => caught as Error,
+			)
+			// Geometry before verdict: acquisition really returned, the swap really ran after it, and
+			// it really produced a different filesystem object - so any refusal below is an answer
+			// about the replacement and not about a fixture that failed to build one.
+			expect(acquired).toBe(true)
+			expect(swapFacts.length).toBe(1)
+			expect(
+				swapFacts.map((fact: { replacementIsForeign: boolean }) => fact.replacementIsForeign),
+				"the artefact left at the acquired path was the same filesystem object, so this row measured nothing",
+			).toEqual([true])
+			// This writer holds the lock of an artefact that is no longer where either spelling looks.
+			// It must refuse rather than publish through a lock some other writer can take, and the
+			// peer's commit must still be the file's content.
+			expect(String(error && error.name)).toBe("LockKeyDriftError")
+			expect(await fs.readFile(lower, "utf8")).toBe(JSON.stringify({ mcpServers: { peer: true } }))
+			expect((await fs.readdir(dir)).filter(stagedFile)).toEqual([])
+		},
+	)
 	it("does not stage or publish while the lock acquisition has not returned", async () => {
 		const dir = await makeDir("lockkey-pending-")
 		const target = path.join(dir, "settings.json")

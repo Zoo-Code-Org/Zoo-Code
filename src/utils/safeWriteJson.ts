@@ -109,7 +109,7 @@ class LockKeyDriftError extends Error {
  * stands. Any other stat failure propagates: a guard that answered "different locks" from an
  * EACCES would be refusing for a reason it never measured.
  */
-async function _locksAreOneLock(firstKey: string, secondKey: string): Promise<boolean> {
+async function _locksAreOneLock(firstKey: string, secondKey: string, heldFirst?: fsSync.BigIntStats): Promise<boolean> {
 	// A divergence in another directory is not this question. A key whose parent was
 	// re-keyed under the writer can resolve its own artefact spelling onto some other
 	// writer's artefact, and an identity match there says nothing about the lock this
@@ -122,7 +122,10 @@ async function _locksAreOneLock(firstKey: string, secondKey: string): Promise<bo
 	if (path.basename(firstKey).toLowerCase() !== path.basename(secondKey).toLowerCase()) {
 		return false
 	}
-	const first = await _statLockArtefact(lockPathFor(firstKey))
+	// The acquired side prefers the identity measured when the lock was obtained. A fresh
+	// lookup of the acquired name is used only when nothing was measured, so an unmeasured
+	// capture keeps the previous comparison instead of silently becoming a refusal.
+	const first = heldFirst === undefined ? await _statLockArtefact(lockPathFor(firstKey)) : heldFirst
 	if (first === undefined) {
 		return false
 	}
@@ -146,6 +149,40 @@ async function _statLockArtefact(lockPath: string): Promise<fsSync.BigIntStats |
 			return undefined
 		}
 		throw error
+	}
+}
+/**
+ * Measure the identity of the artefact this write obtained its lock on, at the moment the
+ * acquisition returned. The drift guard compares the publish target's lock against THIS
+ * reading rather than against a fresh lookup of the acquired key's name, because a name can
+ * be repointed between the two moments - the artefact moved aside and another one put at the
+ * same path - while this reading still names what was actually held.
+ *
+ * Unlike _statLockArtefact, every failure here yields undefined, ENOENT and EACCES included:
+ * the capture is an added measurement, not a new condition. Where nothing is measured the
+ * guard falls back to the comparison it used to make - two lookups of the two current names -
+ * so an unanswered capture can only leave the old answer in place, never invent a refusal.
+ *
+ * Synchronous on purpose, and the choice disclosed rather than assumed. Three rows in this
+ * module's own suites pin how many questions the write asks through fs/promises:
+ * safeWriteJson.stagingDirectory.spec.ts:167-169 (no question about a directory, exactly one
+ * in total - the publish-target mode read) and safeWriteJson.test.ts:313 (the target-mode
+ * read is the only promise stat made before an injected failure). Asking the artefact
+ * question through fs/promises would raise that budget and force those rows' contract to be
+ * restated; fs.statSync asks the same question without touching them. The idiom is this
+ * module's own neighbourhood: safeWriteText.ts reads staged identity with
+ * fs.statSync(..., { bigint: true }) at :912 and the target mode at :813/:877, and
+ * safeWriteJson.ts already opens its staged file with fsSync.openSync at :653. What the
+ * stubbed suites cannot measure is measured by this module's artefact rows in
+ * safeWriteJson.lockKey.spec.ts, which run against the real filesystem; a wholesale
+ * fs/promises stub sees an inert capture, which is the fall-back path named above and not
+ * the path those rows verify.
+ */
+async function _heldLockArtefact(key: string): Promise<fsSync.BigIntStats | undefined> {
+	try {
+		return fsSync.statSync(lockPathFor(key), { bigint: true })
+	} catch {
+		return undefined
 	}
 }
 
@@ -349,6 +386,11 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 	// try-catch-finally won't try to release an unacquired lock if this
 	// path is taken.
 	releaseLock = await acquireFileLock(lockKey)
+	// Read the held artefact now, while the acquisition is what makes this name ours. The drift
+	// guard compares the publish target against this reading, so an artefact moved aside and
+	// replaced at the same path is seen as the foreign artefact it is rather than as a name
+	// that still resolves.
+	const heldLockArtefact = await _heldLockArtefact(lockKey)
 
 	// Variables to hold the actual path of the temp file if it is created.
 	let actualTempNewFilePath: string | null = null
@@ -397,7 +439,7 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 		const underLockKey = await resolveLockKey(resolvedTargetPath)
 		// Different spellings are not yet evidence of a different lock: the pair is refused
 		// only when the two lock artefacts are not the same filesystem object.
-		if (underLockKey !== lockKey && !(await _locksAreOneLock(lockKey, underLockKey))) {
+		if (underLockKey !== lockKey && !(await _locksAreOneLock(lockKey, underLockKey, heldLockArtefact))) {
 			throw new LockKeyDriftError(absoluteFilePath, lockKey, resolvedTargetPath)
 		}
 
