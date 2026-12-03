@@ -380,6 +380,23 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 +modified moved content
 *** End Patch`
 	// A delete on its own: one read, one unlink, no content the tool built and no compare-and-swap.
+	// One path read twice with nothing published between the reads: the first section's hunk replaces the
+	// line with itself, so its publish is skipped ("No changes needed") while its read still verifies and
+	// still fills the version map the move consults. That is the only shipped shape in which two reads of
+	// one path coexist without the earlier one becoming a publish this patch has to refuse (rows
+	// 4775257556 and 4777362968), so the token-withdrawal rows below run on it.
+	const noopUpdateThenMovePatch = `*** Begin Patch
+*** Update File: src/old.ts
+@@
+-original file content
++original file content
+*** Update File: src/old.ts
+*** Move to: src/new.ts
+@@
+-original file content
++modified file content
+*** End Patch`
+
 	const deleteOnlyPatch = `*** Begin Patch
 *** Delete File: src/thing.ts
 *** End Patch`
@@ -2241,27 +2258,22 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(reg.get(destKey)?.version).toBe("7:4343:1234:1690000000000000002:1690000000000000003")
 	})
 
-	it("move: refuses complete authority when a publish re-recorded the source past the version the hunk reads verified", async () => {
-		// The other stale condition, produced by a different mechanism: every verified hunk read
-		// records exactly the version it verified, so the registry entry and the token stay in step -
-		// until a committed publish re-records the source at the version it wrote. The guarded-write
-		// contract does re-record after commit (the durability rows above pin that), and the publish
-		// double models it here: the in-place update publishes, then the second update moves the same
-		// path. By the time the move branch asks, the entry describes the published version, and the
-		// only token the reads left standing names the pre-publish version the hunk read verified.
-		// The entry claims completeness for a version this execute never verified in full: the honest
-		// argument is again false. A grant that compares only the flag - the stale-entry grant a
-		// version-blind change would introduce - is visible exactly here, because this is the only
-		// shipped flow in which a standing token and a stale entry coexist when the move asks.
+	it("move: refuses the move whose source a publish in this patch moved past the verified version", async () => {
+		// Rows 4775257556 and 4777362968 removed the carve-out that used to exempt a moving change from
+		// this compare. The state is the same one this row has always built - the in-place publish
+		// re-records the source at the version it committed, while the token the reads left standing
+		// names the pre-publish version the hunk verified - and the move's queued content is that
+		// source plus one hunk, so it is the stale bytes the move would have published at its
+		// destination. The version compare now asks the question it already asked for an in-place
+		// update, and it asks it before the move is offered, so the completeness argument below is
+		// never reached: the state no longer reaches the guard at all.
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const reg = mockTask.observationRegistry
 		// Current at seeding: matches the identity the pre-read stats answer with, so the reads
-		// carry completeness forward honestly and the staleness is introduced by the publish below,
-		// not by a token nobody can match.
+		// carry completeness forward honestly and the staleness is introduced by the publish below.
 		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
-		// The in-place publish (first save) re-records the source at the version it committed -
-		// what guardedWrite does after a committed publish. The second save is the move publish and
-		// falls back to the plain double.
+		// The in-place publish (the only save) re-records the source at the version it committed -
+		// what guardedWrite does after a committed publish.
 		mockSaveDirectly.mockImplementationOnce(async () => {
 			reg.observe(sourceKey, "7:4242:1234:1700000000222000000:1700000000333000000", true)
 			return { newProblemsMessage: "", userEdits: undefined, finalContent: "modified file content\n" }
@@ -2274,22 +2286,26 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			toolCallId: "move-entry-re-recorded-past-verified-token",
 		})
 
-		// Both publishes ran: the in-place update (which re-recorded) first, then the move.
-		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+		// One save: the in-place update. The move that would have published the stale bytes at the
+		// destination never reached its approval or its guard.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
 		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
-		// The destination has no registry entry, so the move branch never probes it and the create
-		// publish proceeds; what the row pins is that the entry's fresh flag does not travel to the
-		// guard on the strength of a token from an older verified version.
-		expect(mockSaveDirectly.mock.calls[1]?.[6]).toBe(false)
-		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
-		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
-		expect(mockHandleError).not.toHaveBeenCalled()
-		// The re-recorded entry keeps the version and flag the publish earned for it; the tool
-		// withholds the argument, it does not edit the history away.
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "ApplyPatchError",
+				message: expect.stringContaining("another change in this patch published src/old.ts"),
+			}),
+		)
+		// The source keeps what its publish earned; the tool refuses, it does not edit the history
+		// away, and it leaves the source file on disk rather than half-moving it.
 		expect(reg.get(sourceKey)?.complete).toBe(true)
 		expect(reg.get(sourceKey)?.version).toBe("7:4242:1234:1700000000222000000:1700000000333000000")
+		expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).toContain("Saved file")
+		expect(reported).not.toContain("modified file content")
 	})
 
 	it("refuses an in-place update whose path a move earlier in the same patch already published", async () => {
@@ -2354,6 +2370,62 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(reported).not.toContain("modified second content")
 	})
 
+	it("refuses an in-place update of a destination this patch published by moving onto it", async () => {
+		// Row 4777362968: the move now records the path it published. The section after it built
+		// its content from the read it made before the move ran, so publishing it writes the
+		// destination's pre-move content over the file the move just committed - and the tool had
+		// already reported the move as saved. The row above this group arms the post-publish refresh
+		// and is refused by the version compare; this one leaves the save double silent about the
+		// entry, which is what the flag-off save does, so no version compare can see the staleness
+		// and the refusal has to come from this patch's own record of where it published. That
+		// record used to name only in-place publishes (00cda02225), which is the half 4777362968
+		// found missing for a move.
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const reg = mockTask.observationRegistry
+		// Both names seeded current at the identity their stats answer with, so the reads carry
+		// completeness honestly and no entry is stale for a reason this row does not intend.
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		reg.observe(destKey, "7:4343:1234:1700000000123456789:1700000000789999999", true)
+		// The publish double answers like a committed publish that records nothing: a flag-off save
+		// does not re-record the observation, and that is the state where only the published-paths
+		// record can refuse.
+		const published: { relPath: string; writeKind: unknown; content: unknown }[] = []
+		mockSaveDirectly.mockImplementation(async (...args: unknown[]) => {
+			const [relPath, content, , , , writeKind] = args
+			published.push({ relPath: String(relPath), writeKind, content })
+			return { newProblemsMessage: "", userEdits: undefined, finalContent: String(content) }
+		})
+
+		await tool.execute({ patch: moveThenUpdateDestinationPatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-published-the-destination-the-later-update-is-refused",
+		})
+
+		// One save: the move's. The update that would have written the destination's pre-move
+		// content over it asked no approval and reached no guard.
+		expect(published.map((call) => [call.relPath, call.writeKind])).toEqual([["src/new.ts", "create"]])
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "ApplyPatchError",
+				message: expect.stringContaining("an earlier change in this patch already published src/new.ts"),
+			}),
+		)
+		// The destination's entry still names the version the update read made, so the refusal is
+		// the patch's own record and not a version compare - which is what this row is for.
+		expect(reg.get(destKey)?.version).toBe("7:4343:1234:1700000000123456789:1700000000789999999")
+		// The move itself completed: its source is unlinked and its success reported, and the
+		// refused section's content was never reported as saved.
+		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported.split("Saved file").length - 1).toBe(1)
+		expect(reported).not.toContain("modified second content")
+	})
+
 	it("publishes both changes when the update of the destination is read and saved before the move", async () => {
 		// The scope of the refusal above, taken from the other side: what refuses is that an earlier
 		// change published this path after this hunk read it, not that a move in the same patch
@@ -2408,6 +2480,9 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// hand the guard a complete claim for content this call read from a version the model
 		// never saw. The publish still runs - what the create guard makes of the destination
 		// is its own business - and what this layer owes is the honest argument.
+		// The fixture is a no-op first section: an update that publishes would now refuse the
+		// move after it (rows 4775257556 and 4777362968), and this row needs both reads of the
+		// path inside one execute with no publish between them.
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const reg = mockTask.observationRegistry
 		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
@@ -2441,46 +2516,57 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			return Promise.resolve(_identityOf(String(target)))
 		})
 
-		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
+		await tool.execute({ patch: noopUpdateThenMovePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
 			toolCallId: "move-token-cleared-by-failed-verification",
 		})
 
-		// Both publishes ran: the in-place update first, then the move onto the destination.
-		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
-		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
+		// One save: the move. The section before it published nothing, so it left nothing
+		// on the record of paths this patch may not publish twice (rows 4775257556 and
+		// 4777362968), and the guard is handed the argument this finding refuses.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/new.ts")
+		expect(mockSaveDirectly.mock.calls[0]?.[5]).toBe("create")
 		// The seventh argument is the completeness authorization the move hands the guard.
-		// With the token still standing the entry version equals it and the argument is
-		// true - the grant this finding refuses. A failed read must withdraw it, so the
-		// honest claim here is false.
-		expect(mockSaveDirectly.mock.calls[1]?.[6]).toBe(false)
-		// The move completed, and the model's earned entry is untouched: what the failed
-		// read withdraws is this execute's map entry, not the read the model actually made.
+		expect(mockSaveDirectly.mock.calls[0]?.[6]).toBe(false)
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).toContain("No changes needed for 'src/old.ts'")
+		expect(reported).toContain("Saved file")
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
-		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
+		// The registry keeps what the model earned. What the withdrawal acts on is the version
+		// this execute stored for the path, not the entry, and neither a disagreed pair nor a
+		// probe that could not answer rewrites the entry - so the entry still names the seeded
+		// version while the argument handed to the guard above is false.
 		expect(reg.get(sourceKey)?.complete).toBe(true)
+		expect(reg.get(sourceKey)?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
 		expect(mockHandleError).not.toHaveBeenCalled()
+		// Hand the stat double back: beforeEach clears calls but keeps implementations.
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
+			Promise.resolve(_identityOf(String(target))),
+		)
 	})
+
 	it("move: withdraws the stored token when the later read rejects at its pre-read", async () => {
 		// Finding 4747783171 asks for the probe that rejects after an earlier read already verified.
-		// The two neighbours of this state are pinned above: one rejects the only read this execute
-		// makes, so no token was stored yet and the withdrawal has nothing to act on there; the other
-		// rejects nothing - its later pair answers with two different versions, which runs the
-		// disagreed-pair clear rather than the clear for a probe that could not answer at all. Here
-		// the in-place update read verifies first and stores its version, and the move read of the
-		// same path pre-reads an EIO while its post-read answers normally: the pair names no version,
+		// The two neighbours of this state are pinned beside it: one rejects the only read this
+		// execute makes, so no token was stored yet and the withdrawal has nothing to act on there;
+		// the other rejects nothing - its later pair answers with two different versions, which runs
+		// the disagreed-pair clear rather than the clear for a probe that could not answer at all.
+		// Here the first read verifies and stores its version, and the move read of the same path
+		// pre-reads an EIO while its post-read answers normally: the pair names no version,
 		// verification did not happen, and a standing token describes a version this call cannot
 		// connect to the bytes it found. It is withdrawn, and the move hands the guard false.
+		// The fixture is a no-op first section: an update that publishes would now refuse the move
+		// after it (rows 4775257556 and 4777362968), and this row needs both reads of the path
+		// inside one execute with no publish between them.
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const reg = mockTask.observationRegistry
 		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
-		// The in-place update read is stats one and two and answers with the identity every
-		// committed row uses, so its pair agrees and verifies. Stat 3 belongs to the move
-		// read of the same path and rejects with EIO.
+		// The first read is stats one and two and answers with the identity every committed row
+		// uses, so its pair agrees and verifies. Stat 3 belongs to the move read of the same path
+		// and rejects with EIO.
 		let sourceStats = 0
 		// The move asks the filesystem what each of its two names refers to, so the destination has
 		// a probe of its own in this state. The patch is about to create that path, and a double
@@ -2503,57 +2589,60 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			return sharedIdentity(target)
 		})
 
-		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
+		await tool.execute({ patch: noopUpdateThenMovePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
 			toolCallId: "move-token-withdrawn-by-rejected-preread",
 		})
 
-		// Both publishes ran: the in-place update first, then the move onto the destination.
-		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
-		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
-		// The seventh argument is the completeness authorization the move hands the guard. With
-		// the stored token still standing the entry version equals it and the argument is true;
-		// a probe that could not answer must withdraw it, so the honest claim is false.
-		expect(mockSaveDirectly.mock.calls[1]?.[6]).toBe(false)
-		// The move completed and the model earned entry is untouched: what the rejected probe
-		// withdraws is this execute map entry, not the read the model actually made.
+		// One save: the move. The section before it published nothing, so it left nothing on the
+		// record of paths this patch may not publish twice (rows 4775257556 and 4777362968), and
+		// the guard is handed the argument these findings refuse.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/new.ts")
+		expect(mockSaveDirectly.mock.calls[0]?.[5]).toBe("create")
+		// The seventh argument is the completeness authorization the move hands the guard.
+		expect(mockSaveDirectly.mock.calls[0]?.[6]).toBe(false)
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).toContain("No changes needed for 'src/old.ts'")
+		expect(reported).toContain("Saved file")
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
-		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
-		expect(reg.get(sourceKey)?.complete).toBe(true)
 		// The destination was probed and answered absent: that is the only state a create-mode
 		// publish tells the truth about. The answer comes from the double itself, so pinning it
 		// here is what stops the fixture from describing the path as present again in silence.
 		expect(destStatAnswers).toEqual(["ENOENT"])
-		// The destination access probe at ApplyPatchTool.ts:729 belongs to the branch that
-		// downgrades an existing destination the model had read. This state observes the source
-		// only, so that branch never runs and the shared access double is never asked about the
-		// destination. Pinned rather than answered, because the fixture makes no claim about a
-		// probe this state does not make.
+		// The destination access probe belongs to the branch that downgrades an existing
+		// destination the model had read. This state observes the source only, so that branch
+		// never runs and the shared access double is never asked about the destination.
 		expect(mockedFsPromises.default.access.mock.calls.map((call) => String(call[0]))).not.toContain(destKey)
+		// The registry keeps what the model earned. What the withdrawal acts on is the version
+		// this execute stored for the path, not the entry, and neither a failed pair nor a probe
+		// that could not answer rewrites the entry - so the entry still names the seeded version
+		// while the argument handed to the guard above is false.
+		expect(reg.get(sourceKey)?.complete).toBe(true)
+		expect(reg.get(sourceKey)?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
 		expect(mockHandleError).not.toHaveBeenCalled()
 		// Hand the stat double back: beforeEach clears calls but keeps implementations, so an
 		// implementation set inside one row answers for every later row as well.
 		mockedFsPromises.default.stat.mockImplementation(sharedIdentity)
 	})
-
 	it("move: withdraws the stored token when the later read rejects at its post-read", async () => {
 		// The other member of the pair, and the one a withdrawal keyed on the pre-read alone would
 		// miss: the pre-read of the move read answers with the file identity while the post-read
-		// rejects with EIO. The in-place update read verified and stored its version first. A probe
-		// that cannot answer says nothing about the version the pair was meant to prove, so the
-		// standing token is withdrawn for exactly the reason the disagreed pair withdraws its own,
-		// and the honest argument to the create guard is false. The publish still runs: what the
-		// guard makes of the destination is the guard business, not a reason to claim a full read.
+		// rejects with EIO. The first read verified and stored its version. A probe that cannot
+		// answer says nothing about the version the pair was meant to prove, so the standing token
+		// is withdrawn for exactly the reason the disagreed pair withdraws its own, and the honest
+		// argument to the create guard is false. The publish still runs: what the guard makes of
+		// the destination is the guard business, not a reason to claim a full read.
+		// The fixture is a no-op first section, as in the row above: an update that publishes
+		// would now refuse the move after it (rows 4775257556 and 4777362968).
 		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
 		const reg = mockTask.observationRegistry
 		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
-		// The in-place update read is stats one and two and answers with the identity every
-		// committed row uses, so its pair agrees and verifies. Stat 4 belongs to the move
-		// read of the same path and rejects with EIO.
+		// The first read is stats one and two and answers with the identity every committed row
+		// uses, so its pair agrees and verifies. Stat 4 belongs to the move read of the same path
+		// and rejects with EIO.
 		let sourceStats = 0
 		// The move asks the filesystem what each of its two names refers to, so the destination has
 		// a probe of its own in this state. The patch is about to create that path, and a double
@@ -2576,37 +2665,39 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			return sharedIdentity(target)
 		})
 
-		await tool.execute({ patch: updateThenMovePatch }, mockTask as Task, {
+		await tool.execute({ patch: noopUpdateThenMovePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
 			toolCallId: "move-token-withdrawn-by-rejected-postread",
 		})
 
-		// Both publishes ran: the in-place update first, then the move onto the destination.
-		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
-		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
-		// The seventh argument is the completeness authorization the move hands the guard. With
-		// the stored token still standing the entry version equals it and the argument is true;
-		// a probe that could not answer must withdraw it, so the honest claim is false.
-		expect(mockSaveDirectly.mock.calls[1]?.[6]).toBe(false)
-		// The move completed and the model earned entry is untouched: what the rejected probe
-		// withdraws is this execute map entry, not the read the model actually made.
+		// One save: the move. The section before it published nothing, so it left nothing on the
+		// record of paths this patch may not publish twice (rows 4775257556 and 4777362968), and
+		// the guard is handed the argument these findings refuse.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
+		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/new.ts")
+		expect(mockSaveDirectly.mock.calls[0]?.[5]).toBe("create")
+		// The seventh argument is the completeness authorization the move hands the guard.
+		expect(mockSaveDirectly.mock.calls[0]?.[6]).toBe(false)
+		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
+		expect(reported).toContain("No changes needed for 'src/old.ts'")
+		expect(reported).toContain("Saved file")
 		expect(mockedFsPromises.default.unlink).toHaveBeenCalledWith(sourceKey)
-		expect(mockPushToolResult).toHaveBeenCalledWith("Saved file")
-		expect(reg.get(sourceKey)?.complete).toBe(true)
 		// The destination was probed and answered absent: that is the only state a create-mode
 		// publish tells the truth about. The answer comes from the double itself, so pinning it
 		// here is what stops the fixture from describing the path as present again in silence.
 		expect(destStatAnswers).toEqual(["ENOENT"])
-		// The destination access probe at ApplyPatchTool.ts:729 belongs to the branch that
-		// downgrades an existing destination the model had read. This state observes the source
-		// only, so that branch never runs and the shared access double is never asked about the
-		// destination. Pinned rather than answered, because the fixture makes no claim about a
-		// probe this state does not make.
+		// The destination access probe belongs to the branch that downgrades an existing
+		// destination the model had read. This state observes the source only, so that branch
+		// never runs and the shared access double is never asked about the destination.
 		expect(mockedFsPromises.default.access.mock.calls.map((call) => String(call[0]))).not.toContain(destKey)
+		// The registry keeps what the model earned. What the withdrawal acts on is the version
+		// this execute stored for the path, not the entry, and neither a failed pair nor a probe
+		// that could not answer rewrites the entry - so the entry still names the seeded version
+		// while the argument handed to the guard above is false.
+		expect(reg.get(sourceKey)?.complete).toBe(true)
+		expect(reg.get(sourceKey)?.version).toBe("7:4242:1234:1700000000123456789:1700000000789999999")
 		expect(mockHandleError).not.toHaveBeenCalled()
 		// Hand the stat double back: beforeEach clears calls but keeps implementations, so an
 		// implementation set inside one row answers for every later row as well.
@@ -3352,24 +3443,43 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockTask.consecutiveMistakeCount).toBe(0)
 	})
 
-	it("update: leaves an update followed by a move of the same path alone", async () => {
-		// The other boundary: a change that moves this path publishes at a different path, so it
-		// is not the hazard this refusal is about - the same carve-out row 4758418975 wrote into
-		// the version compare at ApplyPatchTool.ts:340-342. The in-place update records its path
-		// as published, and the move that follows is untouched: both saves still run, and the
-		// row 2207 pins what the move publish is then authorized to claim.
+	it("update: refuses a move whose source an earlier section already published", async () => {
+		// Rows 4775257556 and 4777362968 overturn the carve-out this row used to pin, which
+		// fc5d6cfb2b wrote into the version compare and 00cda02225 wrote into this refusal: a change
+		// that moves this path publishes at a different path, so it was said not to be the hazard.
+		// The premise is wrong in this direction. Every hunk read runs before any publish
+		// (processAllHunks builds all the change content up front), so the move's content came from
+		// the source as it stood before the earlier section saved it. The move is a publish of that
+		// path's content too - at its destination - and the earlier section's committed bytes are
+		// what it would overwrite there, while the tool had already reported that section as saved.
+		// The row therefore now pins the refusal. What the move was authorized to claim about the
+		// destination is pinned beside it, by the rows that do reach the guard.
 		// The readFile double keeps its implementation across rows - vi.clearAllMocks() clears calls,
 		// not implementations - so this row states the content both of its hunks match rather than
 		// inheriting whatever a neighbouring row armed.
 		mockedFsPromises.default.readFile.mockResolvedValue(Buffer.from("original file content\n"))
+
 		await runPatch(updateThenMovePatch)
-		expect(mockSaveDirectly).toHaveBeenCalledTimes(2)
+
+		// One save: the in-place update. The move was refused before its approval was asked, so the
+		// pre-move content was never published at the destination and the source was never unlinked.
+		expect(mockSaveDirectly).toHaveBeenCalledTimes(1)
 		expect(mockSaveDirectly.mock.calls[0]?.[0]).toBe("src/old.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[0]).toBe("src/new.ts")
-		expect(mockSaveDirectly.mock.calls[1]?.[5]).toBe("create")
-		expect(mockAskApproval).toHaveBeenCalledTimes(2)
-		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.unlink).not.toHaveBeenCalled()
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "ApplyPatchError",
+				message: expect.stringContaining("an earlier change in this patch already published src/old.ts"),
+			}),
+		)
+		// Refusing a change the tool could not apply is not a model mistake, the same way the
+		// second in-place update is not one: nothing reached the approval prompt, and the report
+		// names only the section that was saved.
+		expect(mockTask.consecutiveMistakeCount).toBe(0)
 		const reported = mockPushToolResult.mock.calls.map((call) => String(call[0])).join(" ")
-		expect(reported.split("Saved file").length - 1).toBe(2)
+		expect(reported.split("Saved file").length - 1).toBe(1)
+		expect(reported).not.toContain("modified moved content")
 	})
 })

@@ -107,13 +107,15 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		// the delete read of the same path verified a newer version, wrote it into the one entry per path,
 		// and the edit guard then authorized the older queued bytes with a token no read earned for them.
 		const queuedPublishVersions = new Map<string, string | null>()
-		// Paths this patch already committed a publish to. Every hunk read runs before any publish
-		// (processAllHunks builds all the change content up front), so a later in-place update of a
-		// path another change already published holds content built from a reading that predates that
-		// publish: publishing it writes the whole file again and drops the earlier change, while the
-		// tool has already reported that change as saved. Row 4509006990. The map above cannot see
-		// this when the earlier publish left the registry naming the same version - the flag-off save
-		// does not re-record - so this set is what makes the refusal hold for both save modes.
+		// Paths this patch already committed a publish to, at either name: an in-place update records
+		// the path it wrote, and a move records the destination it wrote. Every hunk read runs before
+		// any publish (processAllHunks builds all the change content up front), so a later section
+		// that publishes one of these paths again - in place or by moving something onto it - holds
+		// content built from a reading that predates that publish: publishing it writes the whole
+		// file again and drops the earlier change, while the tool has already reported that change as
+		// saved. Rows 4509006990, 4775257556 and 4777362968. The map above cannot see this when the
+		// publish left the registry naming the same version - the flag-off save does not re-record -
+		// so this set is what makes the refusal hold for both save modes.
 		const publishedByThisPatch = new Set<string>()
 		const forgetToolObservationsIfCurrent = (): void => {
 			for (const [observedPath, entry] of toolObservations) {
@@ -345,13 +347,15 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					// publish replaced: it matches, and the save writes older content over what the earlier
 					// change just committed. This map is the only place left that still names the version
 					// the queued content was built from, so the mismatch is asked here - before the
-					// approval is offered and before anything is saved. A change that moves this path
-					// publishes at a different path, so it is not this hazard, and a queued version nobody
-					// verified has no token to compare: the guard's own fail-closed rule still covers it.
+					// approval is offered and before anything is saved. A change that moves this path carries
+					// the same hazard: its content is that source file plus one hunk, every hunk read runs
+					// before any publish, so an earlier publish of the source leaves the move publishing
+					// bytes that predate it - and it publishes them at the destination, where no other
+					// compare looks at them. Only a queued version nobody verified is out of reach here:
+					// it has no token to compare, and the guard's own fail-closed rule still covers it.
 					const queuedContentVersion = queuedPublishVersions.get(absolutePath)
 					const standingObservation = task.observationRegistry.get(absolutePath)
 					if (
-						change.movePath === undefined &&
 						typeof queuedContentVersion === "string" &&
 						standingObservation !== undefined &&
 						standingObservation.version !== queuedContentVersion
@@ -613,10 +617,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		task.diffViewProvider.originalContent = originalContent
 
 		// Generate and validate diff
-		// Row 4509006990: refuse a second in-place publish of one path before its approval is asked.
-		// A change that moves this path publishes at a different path, so it is not this hazard - the
-		// version compare in the publish loop already covers what lands on the path it moved away from.
-		if (change.movePath === undefined && publishedByThisPatch.has(absolutePath)) {
+		// Row 4509006990: refuse a second publish of one path before its approval is asked.
+		// Rows 4775257556 and 4777362968 remove the carve-out this comment used to state: a change
+		// that moves this path carries content built from a read made before the earlier publish
+		// (processAllHunks builds every change up front), and the move publishes those bytes at its
+		// destination, so the earlier change's committed bytes are what it would overwrite. The
+		// version compare above and this refusal now cover in-place and moving changes alike.
+		if (publishedByThisPatch.has(absolutePath)) {
 			throw new ApplyPatchError(
 				`Cannot apply patch to ${relPath}: an earlier change in this patch already published ${relPath}, and this change's content was built from the reading that ran before that publish, so publishing it would write the whole file over the earlier change and drop it. apply_patch refuses rather than dropping a change the model asked for; fold both edits into one section, or re-read the file and re-apply the patch.`,
 			)
@@ -898,6 +905,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// and version, but it cannot vouch for content assembled from another file.
 				await guardedWrite(task, change.movePath, newContent, "create", sourceComplete)
 			}
+
+			// The destination is now a path this patch published. A later section that updates it in
+			// place built its content from a read made before this publish, so the same refusal that
+			// covers an in-place publish has to cover this one too (row 4777362968). The source path
+			// is deliberately not recorded: its file is unlinked below, so a later section that adds
+			// that path is a fresh create, not a second publish over bytes this patch committed.
+			publishedByThisPatch.add(moveAbsolutePath)
 
 			// Delete the original file. A failure here is logged and tolerated: the destination
 			// has already published, but the source is still sitting on disk with the bytes it
