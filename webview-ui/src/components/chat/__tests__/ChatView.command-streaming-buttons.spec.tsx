@@ -189,6 +189,44 @@ describe("ChatView command ask approval buttons while streaming", () => {
 		expect(screen.getByRole("button", { name: RUN_BUTTON_LABEL })).toBeEnabled()
 	})
 
+	// A partial command ask must CLEAR the button keys, not merely skip the
+	// write. The command_output ask before it left Proceed While Running and
+	// Kill on screen; a skip-only handler keeps them drawn while the new ask
+	// streams (PR 2648 review). Every other test renders a fresh view, where
+	// the keys start undefined, so only this case can tell skip from clear.
+	it("clears the running-command buttons when a partial command ask follows a command_output ask", async () => {
+		const { queryByText } = renderChatView()
+
+		// A command the user already approved is running: its ask is answered
+		// and its streaming output ask holds the Proceed/Kill controls. The
+		// answered command ask also keeps a row alive, because
+		// combineCommandSequences hides bare command_output messages.
+		const runningCommand: ClineMessage[] = [
+			{ type: "say", say: "task", ts: 1, text: "Initial task" },
+			{ type: "ask", ask: "command", ts: 2, text: "echo hi", partial: false, isAnswered: true },
+			{ type: "ask", ask: "command_output", ts: 3, text: "hi", partial: true },
+		]
+
+		await act(async () => {
+			hydrateState(runningCommand)
+		})
+		await settle()
+
+		// Sanity: the running command drew its controls before the new ask arrived.
+		expect(queryByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
+		expect(queryByText("chat:killCommand.title")).toBeInTheDocument()
+
+		await act(async () => {
+			hydrateState([...runningCommand, { type: "ask", ask: "command", ts: 4, text: "echo again", partial: true }])
+		})
+		await settle()
+
+		expect(queryByText(RUN_BUTTON_LABEL)).not.toBeInTheDocument()
+		expect(queryByText(DENY_BUTTON_LABEL)).not.toBeInTheDocument()
+		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
+	})
+
 	// Property sweep from the invariant sentence: the Run/Deny pair is drawn
 	// if, and only if, the command ask is complete and not already answered.
 	it.each([
