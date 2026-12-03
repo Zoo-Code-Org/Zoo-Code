@@ -3601,6 +3601,9 @@ export const webviewMessageHandler = async (
 								// under the same exclusion the write takes, and skip when the name is gone
 								// or its token is already gone, so this write never resurrects a superseded
 								// snapshot.
+								// Whether this pass actually removed the token from this name; the sibling refresh
+								// below runs only when the write above committed.
+								let cleanedForSiblings: ProviderSettings | undefined
 								await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
 									if (!(await provider.providerSettingsManager.hasConfig(entry.name))) {
 										return
@@ -3613,6 +3616,7 @@ export const webviewMessageHandler = async (
 									}
 									const { zooSessionToken: _supersededToken, ...currentCleaned } = currentProfile
 									await provider.providerSettingsManager.saveConfig(entry.name, currentCleaned)
+									cleanedForSiblings = currentCleaned
 									// A rename on another view can commit after the scan above was taken, which lands the
 									// token under a name this pass never iterated. While the exclusion is held no rename
 									// can slip in, so re-list here and clear the zoo-gateway profiles the scan missed;
@@ -3633,6 +3637,24 @@ export const webviewMessageHandler = async (
 										await provider.providerSettingsManager.saveConfig(late.name, lateCurrent)
 									}
 								})
+								// The write under this exclusion is the one that actually removed the token, so the
+								// record every sibling view pins to this name is now tokenless on disk. Hand them the
+								// same cleaned record: their buffers and running task handlers rebuild on it and no
+								// view activates the profile. Direct private access: this fan-out is the class own
+								// sibling refresh (ClineProvider.ts:4500). A failed catch-up must not undo the cleared
+								// token, so it is reported here rather than rethrown.
+								if (cleanedForSiblings) {
+									try {
+										await provider["refreshViewLocalStateForUpdatedProfile"](
+											entry.name,
+											cleanedForSiblings,
+										)
+									} catch (refreshError) {
+										provider.log(
+											`[zooCodeSignOut] Cleared "${entry.name}" but a pinned view could not catch up: ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`,
+										)
+									}
+								}
 								provider.log(`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile`)
 							}
 						} catch (profileError) {

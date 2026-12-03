@@ -3898,16 +3898,26 @@ describe("webviewMessageHandler - zooCodeSignOut persisted-only write", () => {
 			getValues: ReturnType<typeof vi.fn>
 		}
 		upsertProviderProfile: ReturnType<typeof vi.fn>
+		// Bracket-only members: production reaches the sibling refresh through
+		// provider["refreshViewLocalStateForUpdatedProfile"], the same direct-private precedent as
+		// the launch repair above, so the double names it the same way. Declaring it and the log
+		// here lets the rows stub the refresh and read the report list without a further cast.
+		refreshViewLocalStateForUpdatedProfile: ReturnType<typeof vi.fn>
+		log: ReturnType<typeof vi.fn>
 	}
 	const originals = {
 		providerSettingsManager: provider.providerSettingsManager,
 		contextProxy: provider.contextProxy,
 		upsertProviderProfile: provider.upsertProviderProfile,
+		refreshViewLocalStateForUpdatedProfile: provider.refreshViewLocalStateForUpdatedProfile,
 	}
 	afterEach(() => {
 		provider.providerSettingsManager = originals.providerSettingsManager
 		provider.contextProxy = originals.contextProxy
 		provider.upsertProviderProfile = originals.upsertProviderProfile
+		// Drop the sibling-refresh double this suite installs: the class member is private and
+		// the spec-wide double never carries it, so leaving it set would leak into a later suite.
+		Reflect.deleteProperty(provider as object, "refreshViewLocalStateForUpdatedProfile")
 	})
 	// The record the handler reads outside the exclusion, and the one the store
 	// holds once the exclusion is held: a rename on another view is modelled by the
@@ -4099,6 +4109,101 @@ describe("webviewMessageHandler - zooCodeSignOut persisted-only write", () => {
 			"read:Cleaned Zoo",
 		])
 		expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledTimes(2)
+	})
+
+	// The sibling half of this write. Clearing the token in storage does not by itself reach the
+	// other views that pin this profile: their Settings View buffer and their running task handler
+	// keep the token until the class sibling refresh is handed the same cleaned record. These rows
+	// pin that the writer hands it over exactly when its own write landed, and only then.
+	it("hands the cleaned record to the sibling views once the persisted-only write commits", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "token-backup",
+				zooGatewayModelId: "model-after",
+			}),
+			true,
+		)
+		const siblingRefresh = vi.fn().mockResolvedValue(undefined)
+		provider.refreshViewLocalStateForUpdatedProfile = siblingRefresh
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		// The write lands tokenless, and the record handed over is that same record: the token is the
+		// field sign-out removed, so a refresh that carried it back would post a token the profile
+		// no longer holds.
+		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion", "write:model-after"])
+		expect(siblingRefresh).toHaveBeenCalledTimes(1)
+		expect(siblingRefresh).toHaveBeenCalledWith(
+			"Backup Zoo",
+			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
+		)
+	})
+
+	it("leaves the sibling views alone when the existence check skips the persisted-only write", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "token-backup",
+				zooGatewayModelId: "model-after",
+			}),
+			false,
+		)
+		const siblingRefresh = vi.fn().mockResolvedValue(undefined)
+		provider.refreshViewLocalStateForUpdatedProfile = siblingRefresh
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		// Nothing was rewritten, so there is nothing a sibling view could catch up to: reporting a
+		// write that never happened would post settings this pass did not change.
+		expect(order).toEqual(["exclusionEntered", "hasConfig"])
+		expect(siblingRefresh).not.toHaveBeenCalled()
+	})
+
+	it("leaves the sibling views alone when the re-read shows the token was already cleared", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: "model-after",
+			}),
+			true,
+		)
+		const siblingRefresh = vi.fn().mockResolvedValue(undefined)
+		provider.refreshViewLocalStateForUpdatedProfile = siblingRefresh
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion"])
+		expect(siblingRefresh).not.toHaveBeenCalled()
+	})
+
+	it("reports a sibling view that could not catch up once and keeps the cleared token", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "token-backup",
+				zooGatewayModelId: "model-after",
+			}),
+			true,
+		)
+		const refreshFailure = new Error("sibling view state write failed")
+		const siblingRefresh = vi.fn().mockRejectedValue(refreshFailure)
+		provider.refreshViewLocalStateForUpdatedProfile = siblingRefresh
+		provider.log.mockClear()
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		// The token is gone from storage whatever the catch-up costs: a sibling view that could not
+		// rebuild must not roll the sign-out back, so the write and this view own state post both
+		// stand and the failure is reported once rather than rethrown.
+		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion", "write:model-after"])
+		expect(siblingRefresh).toHaveBeenCalledTimes(1)
+		const signOutLogs = provider.log.mock.calls.map((call: unknown[]) => String((call as unknown[])[0]))
+		expect(signOutLogs.filter((line: string) => line.includes("Backup Zoo"))).toEqual([
+			expect.stringContaining("sibling view state write failed"),
+			expect.stringContaining("[zooCodeSignOut] Cleared zooSessionToken"),
+		])
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
 	})
 })
 
