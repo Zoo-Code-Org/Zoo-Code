@@ -815,14 +815,14 @@ export class ClineProvider
 	}
 
 	/**
-	 * Removes the given view's entry from the registered viewStates map.
-	 * Runs through the serialized write queue to avoid racing concurrent view-state writes.
+	 * Clears the registered viewStates map. Runs through the serialized write queue to avoid
+	 * racing concurrent view-state writes. A reset must drop the whole map, not only this
+	 * view's key: a save a sibling queued before the wipe lands after it and re-creates an
+	 * entry, and deleting one key leaves it behind (see row 4732827142).
 	 */
-	private async clearPersistedViewState(viewStateId = this.viewStateId): Promise<void> {
+	private async clearPersistedViewState(): Promise<void> {
 		const write = ClineProvider.persistedViewStateWriteQueue.then(async () => {
-			const states = this.getPersistedViewStates({ fresh: true })
-			delete states[viewStateId]
-			await this.contextProxy.setValue("viewStates", states)
+			await this.contextProxy.setValue("viewStates", {})
 		})
 
 		ClineProvider.persistedViewStateWriteQueue = write.catch(() => {})

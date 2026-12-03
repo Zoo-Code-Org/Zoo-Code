@@ -9182,6 +9182,103 @@ describe("ClineProvider", () => {
 		expect(mockContext.globalState.get("viewStates")).toEqual({})
 		await provider.dispose()
 	})
+	it("clears a sibling view entry that a pre-reset write re-created after the wipe", async () => {
+		const provider = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		const sibling = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+		vi.spyOn(provider, "log").mockImplementation(() => {})
+		vi.spyOn(sibling, "log").mockImplementation(() => {})
+		// @ts-ignore - Replace customModesManager with a test double (the real reset writes to disk).
+		;(provider as MemberSwapTarget).customModesManager = {
+			resetCustomModes: vi.fn().mockResolvedValue(undefined),
+			dispose: vi.fn(),
+		}
+		// Same last-resort double assertion as the row above: production compares the modal
+		// answer against the string label, so the runtime value must stay a string.
+		vi.mocked(vscode.window.showInformationMessage).mockResolvedValue(
+			t("common:answers.yes") as unknown as vscode.MessageItem,
+		)
+		await provider["setViewStateId"]("reset-view")
+		await sibling["setViewStateId"]("sibling-view")
+		// The wipe at `resetAllState` does not join the durable write queue, so a selection
+		// save that a sibling queued before the reset keeps its position on the queue and runs
+		// after it (row 4732827142). The gate parks the queue until the wipe has landed, so the
+		// interleaving is fixed instead of left to microtask timing; rows 8021-8036 use the same
+		// handle on the queue to fix a different write's position.
+		let releaseQueue: () => void = () => {}
+		ClineProvider["persistedViewStateWriteQueue"] = new Promise<void>((resolve) => {
+			releaseQueue = resolve
+		}).then(async () => {})
+		const originalResetAllState = ContextProxy.prototype.resetAllState
+		vi.spyOn(provider.contextProxy, "resetAllState").mockImplementation(async () => {
+			await originalResetAllState.call(provider.contextProxy)
+			releaseQueue()
+		})
+		const siblingWrite = sibling.saveViewState("mode", "architect")
+		const reset = provider.resetState()
+		await reset
+		await siblingWrite
+		expect(mockContext.globalState.get("viewStates")).toEqual({})
+		ClineProvider["persistedViewStateWriteQueue"] = Promise.resolve()
+		await provider.dispose()
+		await sibling.dispose()
+	})
+
+	it("drops a sibling view entry that a completed pre-reset write had already persisted", async () => {
+		const provider = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		const sibling = new ClineProvider(
+			mockContext,
+			mockOutputChannel,
+			"sidebar",
+			new ContextProxy(mockContext),
+			new WebviewFocusTracker(),
+		)
+		vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+		vi.spyOn(provider, "log").mockImplementation(() => {})
+		vi.spyOn(sibling, "log").mockImplementation(() => {})
+		// @ts-ignore - Replace customModesManager with a test double (the real reset writes to disk).
+		;(provider as MemberSwapTarget).customModesManager = {
+			resetCustomModes: vi.fn().mockResolvedValue(undefined),
+			dispose: vi.fn(),
+		}
+		// Same last-resort double assertion as the row above: production compares the modal
+		// answer against the string label, so the runtime value must stay a string.
+		vi.mocked(vscode.window.showInformationMessage).mockResolvedValue(
+			t("common:answers.yes") as unknown as vscode.MessageItem,
+		)
+		await provider["setViewStateId"]("reset-view")
+		await sibling["setViewStateId"]("sibling-view")
+		// This write is awaited before the reset starts, so the sibling's entry - keyed by the
+		// sibling's own host-minted view id (measured with a throw-away probe) - is already in
+		// storage when resetAllState clears the whole viewStates key (row 4732827142). No queue
+		// parking is needed: the narrower reading "only clears writes queued before the wipe"
+		// also passes this row, so it is pinned separately from the queued-write row above.
+		await sibling.saveViewState("mode", "architect")
+		await provider.resetState()
+
+		expect(mockContext.globalState.get("viewStates")).toEqual({})
+
+		await provider.dispose()
+		await sibling.dispose()
+	})
 
 	it("should discard a load that finishes after reset cleared the buffer", async () => {
 		const provider = new ClineProvider(
