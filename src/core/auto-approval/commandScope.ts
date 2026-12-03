@@ -308,15 +308,30 @@ export function readCommandListScopes(
  * inspection so one save compares against one configuration state, and a live
  * read there would judge the save against a layer edited mid-save.
  *
- * The state copy is the fallback. A lookup that throws, reports no value, or
- * reports a non-array cannot be read, and falling back keeps enforcement
- * working from the value it already has rather than from an empty layer.
+ * The state copy is the fallback for a read that failed: a lookup that throws or
+ * reports a non-array cannot be read, and the copy keeps enforcement working
+ * from the value it already holds rather than from an empty layer.
+ *
+ * An absent user layer is a successful read of nothing, which for
+ * `allowedCommands` is not the same event as a failed read. This branch covers
+ * the `undefined` `globalValue` that `inspect()` reports for a key the user
+ * deleted and one the user never set, so the state copy is what separates them:
+ * it stands in only while it still equals the inspected `defaultValue`, because
+ * that equality is what an activation-seeded copy has and a since-removed list
+ * does not. A copy that differs records a list the user no longer holds, so the
+ * absent layer decides and no entry approves. An explicitly `null` value is not
+ * a deletion here: it is not an array, so it takes the non-array fallback above.
+ * `deniedCommands` keeps the copy either way: an empty deny list there would
+ * approve commands the copy still denies, and a copy ahead of an absent deny key
+ * is also what a half-failed write leaves behind.
  *
  * @param configKey - The extension configuration key to read.
  * @param stateCopy - The seeded copy to use when the live read is unavailable.
  * @param folderResource - Workspace folder to scope to. `undefined` keeps the
  * first-folder default.
- * @returns The live user-level list, or the state copy when it cannot be read.
+ * @returns The live user-level list; the state copy when the read failed or the
+ * copy still equals the shipped default; no entries when the user removed an
+ * allow list.
  */
 export function readLiveGlobalCommandList(
 	configKey: CommandListConfigKey,
@@ -325,9 +340,21 @@ export function readLiveGlobalCommandList(
 ): string[] {
 	try {
 		const inspected = commandListConfiguration(folderResource).inspect<string[]>(configKey)
-		return Array.isArray(inspected?.globalValue)
-			? sanitizeCommandList(inspected.globalValue)
-			: sanitizeCommandList(stateCopy)
+		if (Array.isArray(inspected?.globalValue)) {
+			return sanitizeCommandList(inspected.globalValue)
+		}
+		if (inspected !== undefined && inspected.globalValue === undefined && configKey === "allowedCommands") {
+			// Compared sanitized on both sides: the copy leaves here sanitized, so a
+			// raw default would compare unequal to its own sanitized spelling.
+			const copy = sanitizeCommandList(stateCopy)
+			const shippedDefault = sanitizeCommandList(inspected.defaultValue)
+			const copyIsShippedDefault =
+				Array.isArray(inspected.defaultValue) &&
+				shippedDefault.length === copy.length &&
+				shippedDefault.every((entry) => copy.includes(entry))
+			return copyIsShippedDefault ? copy : []
+		}
+		return sanitizeCommandList(stateCopy)
 	} catch {
 		return sanitizeCommandList(stateCopy)
 	}

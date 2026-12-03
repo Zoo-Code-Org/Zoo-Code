@@ -754,7 +754,9 @@ function mockFolderConfigurations(scripts: Record<string, { gate?: boolean; deny
 // Scripts each folder's user-level layers and workspace layer independently.
 // The gate and the folder layers keep the `mockFolderConfigurations` shape, and
 // the user-level layers are the values the composition must read live. A
-// throwing entry stands for a configuration that cannot be read at all.
+// throwing entry stands for a configuration that cannot be read at all. The
+// shipped defaults are scripted separately because an absent user layer and a
+// deleted one are told apart only by comparing the state copy against them.
 function mockFolderConfigurationsWithUserLayers(
 	scripts: Record<
 		string,
@@ -764,6 +766,8 @@ function mockFolderConfigurationsWithUserLayers(
 			allow?: string[]
 			userDeny?: string[]
 			userAllow?: string[]
+			defaultDeny?: string[]
+			defaultAllow?: string[]
 			throws?: boolean
 		}
 	>,
@@ -784,7 +788,13 @@ function mockFolderConfigurationsWithUserLayers(
 						: key === "allowedCommands"
 							? entry?.userAllow
 							: undefined
-				return { key, globalValue: userLayer, workspaceFolderValue: layer }
+				const defaultValue =
+					key === "deniedCommands"
+						? entry?.defaultDeny
+						: key === "allowedCommands"
+							? entry?.defaultAllow
+							: undefined
+				return { key, globalValue: userLayer, workspaceFolderValue: layer, defaultValue }
 			})
 			return config
 		},
@@ -1189,6 +1199,78 @@ it("checkAutoApproval command: falls back to the state copy when the user-level 
 	// is the only rule left, and it decides, exactly as it did before the live read.
 	mockFolderConfigurationsWithUserLayers({
 		[folderA.fsPath]: { gate: true, throws: true },
+	})
+
+	const result = await checkAutoApproval({
+		state: { ...taskFolderState([]), globalAllowedCommands: [], globalDeniedCommands: ["docker"] },
+		cwd: folderA.fsPath,
+		ask: "command",
+		text: "docker ps",
+	})
+
+	expect(result).toEqual({
+		decision: "deny",
+		autoDeny: { kind: "denylist", command: "docker ps", pattern: "docker" },
+	})
+})
+
+it("checkAutoApproval command: stops approving a removed user allow list after the key is deleted", async () => {
+	vi.clearAllMocks()
+	const { folderA } = openMultiRootWindow()
+	workspaceState.workspaceFolders = [{ uri: folderA }]
+	// The user deleted allowedCommands from their own settings. The layer reports
+	// no value and the shipped default still does, so the state copy is the only
+	// record of the removed list. It differs from the default, which is what marks
+	// it as a removed list rather than a seeded one, so it may not approve.
+	mockFolderConfigurationsWithUserLayers({
+		[folderA.fsPath]: { gate: true, defaultAllow: ["git log", "git diff", "git show"] },
+	})
+
+	const result = await checkAutoApproval({
+		state: { ...taskFolderState([]), globalAllowedCommands: ["echo"], globalDeniedCommands: [] },
+		cwd: folderA.fsPath,
+		ask: "command",
+		text: "echo hi",
+	})
+
+	expect(result).toEqual({ decision: "ask" })
+})
+
+it("checkAutoApproval command: keeps the state copy's approvals when the user never set the key", async () => {
+	vi.clearAllMocks()
+	const { folderA } = openMultiRootWindow()
+	workspaceState.workspaceFolders = [{ uri: folderA }]
+	// No user layer, and the copy still equals the shipped default, so the copy is
+	// the value activation seeded. Equality is the whole difference from a removed
+	// list, and it keeps the seeded approvals in force.
+	mockFolderConfigurationsWithUserLayers({
+		[folderA.fsPath]: { gate: true, defaultAllow: ["git log", "git diff", "git show"] },
+	})
+
+	const state = {
+		...taskFolderState([]),
+		globalAllowedCommands: ["git log", "git diff", "git show"],
+		globalDeniedCommands: [],
+	}
+
+	expect(await checkAutoApproval({ state, cwd: folderA.fsPath, ask: "command", text: "git log" })).toEqual({
+		decision: "approve",
+	})
+	expect(await checkAutoApproval({ state, cwd: folderA.fsPath, ask: "command", text: "echo hi" })).toEqual({
+		decision: "ask",
+	})
+})
+
+it("checkAutoApproval command: keeps the state copy's deny entries when the user-level deny key is absent", async () => {
+	vi.clearAllMocks()
+	const { folderA } = openMultiRootWindow()
+	workspaceState.workspaceFolders = [{ uri: folderA }]
+	// The deny key ships empty, so deciding an absent deny key the way an absent
+	// allow key is decided would approve what the copy still denies. An absent deny
+	// key is also what a half-failed write leaves behind after its state half
+	// landed, so the copy stays authoritative.
+	mockFolderConfigurationsWithUserLayers({
+		[folderA.fsPath]: { gate: true, defaultDeny: [] },
 	})
 
 	const result = await checkAutoApproval({
