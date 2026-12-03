@@ -32,7 +32,7 @@ export async function recoverMissingJsonFile(
 	filePath: string,
 	options: { waitForStaleLock?: boolean } = {},
 ): Promise<boolean> {
-	const absoluteFilePath = path.resolve(filePath)
+	const absoluteFilePath = await resolveLockKey(path.resolve(filePath))
 	let entries: string[]
 	try {
 		entries = await fs.readdir(path.dirname(absoluteFilePath))

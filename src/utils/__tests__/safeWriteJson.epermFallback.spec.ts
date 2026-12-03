@@ -4,7 +4,7 @@ import * as os from "os"
 import * as fs from "fs/promises"
 
 import { safeWriteJson } from "../safeWriteJson"
-import { deleteJsonFile } from "../jsonFileRecovery"
+import { deleteJsonFile, recoverMissingJsonFile } from "../jsonFileRecovery"
 import { resolveLockKey } from "../../services/file-safety/safeWriteText"
 
 // The defect this file pins is about an alias: the caller hands in a path that runs through a
@@ -401,5 +401,219 @@ describe("safeWriteJson - the EPERM fallback against an alias target", () => {
 	// file symlink can run it. The row above is the one the Windows lane executes.
 	itPosix("keeps a real alias write and an alias-side delete on one lock through the fallback", async () => {
 		await deleteDuringFallback("real")
+	})
+	// Rows E8 to E11 pin the reader half of the same asymmetry the two rows above pin for a delete:
+	// recoverMissingJsonFile keys its lock on the spelling it was handed, while the writer above keys
+	// its own recovery pass on the resolved key (safeWriteJson.ts:417 asks recoverInterruptedReplacement
+	// for lockKey). A text this writer renamed aside therefore sits where an alias-side recovery pass
+	// is not looking - the referent's directory under the referent's basename, the convention
+	// jsonFileRecovery.ts:97 states for a backup of a file reached through an alias.
+	const stageFailedFallback = async (
+		kind: "modelled" | "real",
+		committed: unknown,
+		interrupted: unknown,
+	): Promise<void> => {
+		if (kind === "real") {
+			await fs.writeFile(referent, JSON.stringify(committed), "utf8")
+			await fs.symlink(referent, alias)
+		} else {
+			await stageAliasFixture(committed)
+		}
+		const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const seamRename = vi.mocked(fs.rename).getMockImplementation()
+		if (seamRename === undefined) {
+			throw new Error("the seam must expose its rename implementation before a row replaces it")
+		}
+		const failure = (message: string, code: string | null): Error =>
+			Object.assign(new Error(message), code === null ? {} : { code })
+		try {
+			vi.mocked(fs.rename).mockImplementation(
+				async (source: string | Buffer | URL, destination: string | Buffer | URL) => {
+					const from = String(source)
+					const to = String(destination)
+					seam.renames.push([from, to])
+					if (seam.renames.length === 1) {
+						// The Windows condition the fallback exists for: a reader holds the target open.
+						throw failure("EPERM: operation not permitted", "EPERM")
+					}
+					if (seam.renames.length === 3) {
+						throw failure("fallback replacement refused", null)
+					}
+					if (seam.renames.length === 4) {
+						// Keeps the crash state standing: the rollback is logged, not rethrown.
+						throw failure("rollback refused", null)
+					}
+					const linkHere = seam.links.get(from)
+					if (linkHere !== undefined) {
+						seam.links.delete(from)
+						seam.links.set(to, linkHere)
+						return
+					}
+					if (seam.links.has(to)) {
+						seam.links.delete(to)
+						return
+					}
+					await actual.rename(from, to)
+				},
+			)
+			await expect(safeWriteJson(alias, interrupted)).rejects.toThrow("fallback replacement refused")
+		} finally {
+			vi.mocked(fs.rename).mockImplementation(seamRename)
+		}
+		const aside = seam.renames[1][1]
+		expect(path.dirname(aside)).toBe(dir)
+		expect(path.basename(aside).startsWith("." + path.basename(referent) + ".bak_")).toBe(true)
+	}
+
+	// The state a reader meets next depends on which spelling the recovery pass aims at. Aimed at the
+	// caller's spelling it finds only the staging file named after that spelling - which is the file a
+	// writer still inside the fallback is about to commit - and it never contends with that writer.
+	// Absence, asked through the seam: the fs/promises mock does not export existsSync, while access
+	// is the real one and answers ENOENT for a path that is not there.
+	const missing = async (target: string): Promise<boolean> => {
+		try {
+			await fs.access(target)
+			return false
+		} catch {
+			return true
+		}
+	}
+
+	const recoverThroughAliasSpelling = async (kind: "modelled" | "real"): Promise<string> => {
+		const outcome = await recoverMissingJsonFile(alias, {
+			waitForStaleLock: false,
+		}).then(
+			(recovered: boolean) => "RECOVERED-" + String(recovered),
+			(error: unknown) => "THREW-" + errorLetter(error),
+		)
+		void kind
+		return outcome
+	}
+
+	const recoveryDuringFallback = async (kind: "modelled" | "real"): Promise<void> => {
+		const committed = { message: "committed before the fallback" }
+		const replacement = { message: "published through the fallback" }
+		if (kind === "real") {
+			await fs.writeFile(referent, JSON.stringify(committed), "utf8")
+			await fs.symlink(referent, alias)
+		} else {
+			await stageAliasFixture(committed)
+		}
+		const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const seamRename = vi.mocked(fs.rename).getMockImplementation()
+		if (seamRename === undefined) {
+			throw new Error("the seam must expose its rename implementation before a row replaces it")
+		}
+		const facts: {
+			keyAlias?: string
+			keyReferent?: string
+			duringWindow?: string[]
+			outcome?: string
+			writer?: string
+		} = {}
+		try {
+			vi.mocked(fs.rename).mockImplementation(
+				async (source: string | Buffer | URL, destination: string | Buffer | URL) => {
+					const from = String(source)
+					const to = String(destination)
+					seam.renames.push([from, to])
+					if (seam.renames.length === 1) {
+						throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
+					}
+					if (seam.renames.length === 3) {
+						// The writer is between the two renames and holds the lock it resolved to.
+						facts.keyAlias = await resolveLockKey(alias).catch((e: unknown) => "ERR-" + errorLetter(e))
+						facts.keyReferent = await resolveLockKey(referent).catch(
+							(e: unknown) => "ERR-" + errorLetter(e),
+						)
+						facts.duringWindow = await leftoverNames()
+						facts.outcome = await recoverThroughAliasSpelling(kind)
+					}
+					const linkHere = seam.links.get(from)
+					if (linkHere !== undefined) {
+						seam.links.delete(from)
+						seam.links.set(to, linkHere)
+						return
+					}
+					if (seam.links.has(to)) {
+						seam.links.delete(to)
+						return
+					}
+					await actual.rename(from, to)
+				},
+			)
+			await safeWriteJson(alias, replacement).then(
+				() => {
+					facts.writer = "COMPLETED"
+				},
+				(error: unknown) => {
+					facts.writer = "THREW-" + errorLetter(error)
+				},
+			)
+		} finally {
+			vi.mocked(fs.rename).mockImplementation(seamRename)
+		}
+		expect(facts.keyAlias, "the alias must still resolve to the key the writer holds").toBe(facts.keyReferent)
+		expect(facts.duringWindow).toHaveLength(2)
+		expect(facts.duringWindow).toEqual(
+			expect.arrayContaining([expect.stringContaining(".new_"), expect.stringContaining(".bak_")]),
+		)
+		// Contention, pinned by the rejection itself: waitForStaleLock false is what asks the question
+		// without burning the bounded wait, and the answer is the same ELOCKED the waiting branch ends in.
+		expect(facts.outcome, "an alias-side recovery during the fallback must contend, not sweep").toBe(
+			"THREW-ELOCKED",
+		)
+		expect(facts.writer, "the writer must still be able to commit its own staging file").toBe("COMPLETED")
+		expect(JSON.parse(await fs.readFile(referent, "utf8"))).toEqual(replacement)
+		expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true)
+		if (kind === "real") {
+			expect(await fs.readlink(alias)).toBe(referent)
+		} else {
+			expect(seam.links.get(alias)).toBe(referent)
+		}
+		expect(await leftoverNames()).toEqual([])
+	}
+
+	const recoveryAfterCrash = async (kind: "modelled" | "real"): Promise<void> => {
+		const committed = { message: "committed before the crash" }
+		const interrupted = { message: "interrupted write" }
+		await stageFailedFallback(kind, committed, interrupted)
+		const aside = seam.renames[1][1]
+		expect(await recoverThroughAliasSpelling(kind), "an alias-side recovery must reach the aside text").toBe(
+			"RECOVERED-true",
+		)
+		// The aside text came back to the file the lock names, so the alias resolves again.
+		expect(await missing(aside), "the aside text was renamed onto the file the lock names").toBe(true)
+		expect(JSON.parse(await fs.readFile(referent, "utf8"))).toEqual(committed)
+		expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true)
+		if (kind === "real") {
+			expect(await fs.readlink(alias)).toBe(referent)
+		} else {
+			expect(seam.links.get(alias)).toBe(referent)
+		}
+		// Nothing else was swept on the way. Which spelling a recovery pass aims at is what decides the
+		// state a writer is still standing in, and that is the case the row above pins from inside the
+		// window: there the staging file is named after the caller's spelling, and only a pass aimed at
+		// the resolved key leaves it to its writer.
+		expect(await leftoverNames()).toEqual([])
+	}
+
+	it("contends with the writer when an alias-side recovery runs during the EPERM fallback", async () => {
+		await recoveryDuringFallback("modelled")
+	})
+
+	it("restores the renamed-aside text for an alias-side recovery once no writer holds the lock", async () => {
+		await recoveryAfterCrash("modelled")
+	})
+
+	// Rows E10 and E11 are the same two claims against a real link, for the reason the block above E5
+	// gives: only the POSIX lanes can create a file symlink. The two modelled rows are the ones the
+	// Windows lane executes.
+	itPosix("contends with a real writer when an alias-side recovery runs during the fallback", async () => {
+		await recoveryDuringFallback("real")
+	})
+
+	itPosix("restores a real renamed-aside text for an alias-side recovery once no writer holds the lock", async () => {
+		await recoveryAfterCrash("real")
 	})
 })
