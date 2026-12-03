@@ -2693,6 +2693,14 @@ export class ClineProvider
 
 		const webview = this.view?.webview
 		if (!webview) {
+			this.diagnosticsRecorder.record({
+				boundary: "webview-out",
+				phase: "failure",
+				type: message.type,
+				action: message.action,
+				elapsedMs: Date.now() - startedAt,
+				taskId,
+			})
 			return
 		}
 
@@ -2702,14 +2710,30 @@ export class ClineProvider
 		// path (e.g. the trailing postStateToWebview in handleModeSwitchUnlocked gates the next
 		// turn after a mode switch). Message ordering is enforced by the message seq, not the ack.
 		// Promise.resolve() normalizes non-promise returns (e.g. test doubles) before the catch.
-		void Promise.resolve(webview.postMessage(omitOriginalContentFromExtensionMessage(message))).catch((error) => {
-			// Swallow: postMessage rejects when the webview is disposed in flight.
-			// Log the dropped message type so a wedged webview channel is diagnosable
-			// instead of silently losing state updates.
-			this.log(
-				`[postMessageToWebview] dropped message type=${message.type}: ${error instanceof Error ? error.message : String(error)}`,
-			)
-		})
+		void Promise.resolve(webview.postMessage(omitOriginalContentFromExtensionMessage(message)))
+			.then((delivered) => {
+				// A resolution of false is VS Code reporting a dropped post; anything else (including a
+				// double that returns undefined) is not a refusal, so compare to false literally.
+				if (delivered === false) {
+					this.diagnosticsRecorder.record({
+						boundary: "webview-out",
+						phase: "failure",
+						type: message.type,
+						action: message.action,
+						elapsedMs: Date.now() - startedAt,
+						taskId,
+					})
+					this.log(`[postMessageToWebview] webview refused message type=${message.type}`)
+				}
+			})
+			.catch((error) => {
+				// Swallow: postMessage rejects when the webview is disposed in flight.
+				// Log the dropped message type so a wedged webview channel is diagnosable
+				// instead of silently losing state updates.
+				this.log(
+					`[postMessageToWebview] dropped message type=${message.type}: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			})
 	}
 
 	public requestWebviewThemeFixture(timeoutMs = 5_000): Promise<WebviewThemeFixture> {

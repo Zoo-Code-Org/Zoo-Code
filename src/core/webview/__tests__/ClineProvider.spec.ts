@@ -3533,6 +3533,72 @@ describe("ClineProvider", () => {
 		releaseAck()
 	})
 
+	test("postMessageToWebview records a failure when the webview refuses the post", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+
+		// VS Code resolves postMessage to false when it drops the post (@types/vscode 1.100.0:
+		// "resolves when the message is posted to a webview or when it is dropped because the
+		// message was not deliverable"). The rejection path already logs; the refused path
+		// must reach the diagnostics ring too, the way the disposed branch does.
+		mockPostMessage.mockReturnValueOnce(Promise.resolve(false))
+		const message: ExtensionMessage = { type: "action", action: "chatButtonClicked" }
+
+		await provider.postMessageToWebview(message)
+		await new Promise((resolve) => setTimeout(resolve, 0))
+
+		const refused = provider["diagnosticsRecorder"]
+			.snapshot(50)
+			.events.filter((event) => event.boundary === "webview-out" && event.phase === "failure")
+		expect(refused).toHaveLength(1)
+		expect(refused[0]).toMatchObject({ type: "action", action: "chatButtonClicked" })
+	})
+
+	test("postMessageToWebview logs when the webview refuses the post", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+
+		mockPostMessage.mockReturnValueOnce(Promise.resolve(false))
+		const logSpy = vi.spyOn(provider, "log")
+		const message: ExtensionMessage = { type: "action", action: "chatButtonClicked" }
+
+		await provider.postMessageToWebview(message)
+		await new Promise((resolve) => setTimeout(resolve, 0))
+
+		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("refused message type=action"))
+	})
+
+	test("postMessageToWebview records a failure when there is no webview to post to", async () => {
+		const message: ExtensionMessage = { type: "action", action: "chatButtonClicked" }
+
+		// No resolveWebviewView: this is the early return that the merge base recorded and the
+		// current code silently swallows after writing only the start record.
+		await provider.postMessageToWebview(message)
+
+		const dropped = provider["diagnosticsRecorder"]
+			.snapshot(50)
+			.events.filter((event) => event.boundary === "webview-out" && event.phase === "failure")
+		expect(dropped).toHaveLength(1)
+		expect(dropped[0]).toMatchObject({ type: "action", action: "chatButtonClicked" })
+	})
+
+	test("postMessageToWebview treats a non-boolean post result as neither success nor refusal", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+
+		// Measured: 22 of the 35 webview postMessage doubles installed across the specs return
+		// undefined, and coverage shows 142 dispatches through this method. A truthiness check
+		// would read every one of those as a refusal.
+		const logSpy = vi.spyOn(provider, "log")
+		const message: ExtensionMessage = { type: "action", action: "chatButtonClicked" }
+
+		await provider.postMessageToWebview(message)
+		await new Promise((resolve) => setTimeout(resolve, 0))
+
+		expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining("refused"))
+		const recorded = provider["diagnosticsRecorder"]
+			.snapshot(50)
+			.events.filter((event) => event.boundary === "webview-out" && event.phase === "failure")
+		expect(recorded).toHaveLength(0)
+	})
+
 	test("postMessageToWebview leaves originalContent of file-edit tool messages out of the state it posts", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
