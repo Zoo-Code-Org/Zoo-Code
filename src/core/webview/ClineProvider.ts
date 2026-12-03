@@ -3591,14 +3591,14 @@ export class ClineProvider
 
 		const taskSyncEnabled: boolean = false
 
-		// Every value that decides an approval is read in this one synchronous block,
-		// after the last await, so no two of them can describe different saves. A save
-		// landing during an await would otherwise pair a pre-save value with a
-		// post-save one, and `checkAutoApproval` would approve under a policy the user
-		// just replaced. `autoApprovalEnabled` is the master gate for every ask type,
-		// so the per-tool flags it governs have to be read beside it rather than
-		// beside the lists. `contextProxy.getValue` is synchronous, so nothing can
-		// suspend between these reads.
+		// The approval-policy inputs read here are grouped after the last await, so a
+		// save landing mid-call cannot produce a decision from mismatched values;
+		// otherwise `checkAutoApproval` could approve under a policy the user just
+		// replaced. `allowedCommands`, `deniedCommands`, and `mcpServers` are read
+		// outside this block and carry no such guarantee. `autoApprovalEnabled` gates
+		// the ask types that reach it, so the per-tool flags it governs are read
+		// beside it rather than beside the lists. `contextProxy.getValue` is
+		// synchronous, so nothing can suspend between these reads.
 		const approvalPolicy = {
 			alwaysAllowExecute: this.contextProxy.getValue("alwaysAllowExecute") ?? false,
 			autoApprovalEnabled: this.contextProxy.getValue("autoApprovalEnabled") ?? false,
