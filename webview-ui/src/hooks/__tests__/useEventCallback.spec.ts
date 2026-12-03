@@ -16,6 +16,10 @@ describe("useEventCallback", () => {
 		expect(original("two")).toBe("second:two")
 		expect(first).toHaveBeenCalledTimes(1)
 		expect(second).toHaveBeenCalledExactlyOnceWith("two")
+		rerender({ callback: first })
+		expect(result.current).toBe(original)
+		expect(original("three")).toBe("first:three")
+		expect(first).toHaveBeenLastCalledWith("three")
 	})
 
 	it("forwards arguments, promises and errors without swallowing them", async () => {
