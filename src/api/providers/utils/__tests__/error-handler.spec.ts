@@ -448,6 +448,24 @@ describe("handleOpenAIRequestError (abort awareness)", () => {
 		expect((result as Error & { cause?: unknown }).cause).toBe(original)
 	})
 
+	it("keeps a terminal HTTP failure status-classified when the caller has already aborted", () => {
+		// Coverage-closing row for the status-first early return in handleOpenAIRequestError, not
+		// repro: the guard already works, but no row above reaches it because none of their inputs
+		// carries a numeric status, so that early return had nothing executing it. A 401/429 that
+		// lands in the same tick as the caller's stop must keep its own identity - backoff and the
+		// UI read the top-level status, and masking it as AbortError would hide the provider error.
+		const original = Object.assign(new Error("Too many requests"), { status: 429 })
+		const controller = new AbortController()
+		controller.abort()
+
+		const result = handleOpenAIRequestError(original, "OpenAI", controller.signal)
+
+		expect(result).not.toBe(original)
+		expect(result.name).toBe("Error")
+		expect(result.message).toBe("OpenAI completion error: Too many requests")
+		expect((result as Error & { status?: number }).status).toBe(429)
+	})
+
 	it("normalizes the SDK user-abort error when no signal was passed", () => {
 		const result = handleOpenAIRequestError(new APIUserAbortError(), "Zai")
 

@@ -176,6 +176,10 @@ export function handleOpenAIError(error: unknown, providerName: string): Error {
  * Error with name "AbortError" and a message ending in "aborted" (the Task.ts
  * contract) instead of being wrapped as a regular completion error, which a
  * plain rethrow of the SDK abort error would produce.
+ *
+ * @internal Exported for the provider request sites that adopt it in the follow-up
+ * #1311 splits; direct contract tests cover it here (docs/development-quality-checks.md
+ * "intentional direct-test seam").
  */
 export function handleOpenAIRequestError(
 	error: unknown,
