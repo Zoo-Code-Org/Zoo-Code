@@ -1815,6 +1815,12 @@ describe("KimiCodeOAuthManager", () => {
 		// that replaced this save's own write while the store was parked must not be removed by it.
 		const key = "kimi-code-oauth-credentials"
 		const initial = JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 })
+		const newer = JSON.stringify({
+			type: "kimi-code",
+			accessToken: "newer",
+			refreshToken: "newer-refresh",
+			expiresAt: 0,
+		})
 		const { context, values } = createContext()
 		values.set(key, initial)
 		const manager = new KimiCodeOAuthManager()
@@ -1830,24 +1836,32 @@ describe("KimiCodeOAuthManager", () => {
 			values.set(storedKey, value)
 			await storeGate
 		})
-		let reads = 0
+		const readValues: string[] = []
 		vi.mocked(context.secrets.get).mockImplementation(async () => {
-			reads++
-			return reads === 1 ? initial : "newer-credentials"
+			// Every read answers from the Map the storage is backed by, so a read can only report a
+			// value storage actually holds, and the list below is the read history, not a script.
+			const stored = values.get(key)
+			readValues.push(String(stored))
+			return stored
 		})
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
 
 		const staleSave = manager.getAccessToken()
 		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalledOnce())
-		// A newer write supersedes this save while its store is parked.
+		// A newer sign-in's pair supersedes this save while its store is parked. It is installed into
+		// the Map, not into the mock's return value, because that is the only way a newer write can
+		// reach a read: a real credential pair, the only shape a sign-in writes.
+		values.set(key, newer)
 		manager["credentialsGeneration"]++
-		values.set(key, "newer-credentials")
 		releaseStore()
 		await expect(staleSave).resolves.toBeNull()
 
 		expect(written).toContain("rotated-refresh")
+		// The rollback compared against the newer pair rather than this save's own write, so it had
+		// nothing to delete, and it stopped after that one read instead of re-reading a stale match.
+		expect(readValues, "the load read and the rollback read, both answered from storage").toEqual([initial, newer])
 		expect(context.secrets.delete).not.toHaveBeenCalled()
-		expect(values.get(key)).toBe("newer-credentials")
+		expect(values.get(key), "the exact pair the newer sign-in wrote is what survives").toBe(newer)
 	})
 
 	it("does not delete when the stored value changes between the two rollback reads", async () => {
