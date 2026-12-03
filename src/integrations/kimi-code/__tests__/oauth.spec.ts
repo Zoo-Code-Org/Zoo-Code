@@ -1803,12 +1803,23 @@ describe("KimiCodeOAuthManager", () => {
 			values.set(storedKey, value)
 			await storeGate
 		})
+		const newer = JSON.stringify({
+			type: "kimi-code",
+			accessToken: "newer",
+			refreshToken: "newer-refresh",
+			expiresAt: 0,
+		})
 		let reads = 0
 		vi.mocked(context.secrets.get).mockImplementation(async () => {
 			reads++
 			// 1: loadCredentials, 2: the rollback's first read (this save's own value), 3: the re-read.
-			if (reads === 1) return initial
-			return reads === 2 ? written : "newer-credentials"
+			// A newer sign-in writes its own pair into the storage between those two reads; the
+			// write goes through the Map the reads answer from, so a read can never report a value
+			// the storage does not hold.
+			if (reads === 2) {
+				queueMicrotask(() => values.set(key, newer))
+			}
+			return values.get(key)
 		})
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
 
@@ -1818,7 +1829,12 @@ describe("KimiCodeOAuthManager", () => {
 		releaseStore()
 		await expect(staleSave).resolves.toBeNull()
 
+		// This save's own rotated pair is what the rollback's first read compared against.
+		expect(written).toContain("rotated-refresh")
 		expect(reads).toBe(3)
 		expect(context.secrets.delete).not.toHaveBeenCalled()
+		// The pair the newer sign-in wrote is what survives: the rollback left it alone rather
+		// than deleting it or writing this save's own pair back over it.
+		expect(values.get(key)).toBe(newer)
 	})
 })
