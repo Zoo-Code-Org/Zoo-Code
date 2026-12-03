@@ -2024,15 +2024,27 @@ describe("safeWriteJson", () => {
 		try {
 			vi.mocked(fs.readFile).mockImplementationOnce(async () => {
 				const read = await fs.readFile(escaped)
-				// NTFS stamps a file's times from the system clock at a coarse tick: measured on a
-				// Windows box, 316 of 400 same-length in-place rewrites left mtimeNs and ctimeNs
-				// identical to the ones the previous stat had already read. The guard this row pins
-				// compares exactly those timestamps, so a rewrite this fast would leave it with
-				// nothing to compare and the row would depend on the machine's clock landing on a
-				// new tick. The peer rewrite here therefore carries an mtime the record cannot hold.
-				const rewrittenAt = new Date(Number(recorded.mtimeMs) + 2000)
-				fsSyncActual.utimesSync(escaped, rewrittenAt, rewrittenAt)
+				// The margin this row needs has to come from the fixture, not from the clock. A
+				// same-length in-place rewrite does not reliably move the stamps: measured 400
+				// times per filesystem on this pair of hosts, a plain rewrite left mtimeMs and
+				// ctimeMs identical to the previous stat in 327 of 400 runs on NTFS and in 398 of
+				// 400 on ext4. Stamping before the rewrite, which is what this row used to do,
+				// did not repair that - 275 of 400 stayed identical on NTFS and 396 of 400 on
+				// ext4 - because the write re-stamps from the system clock afterwards. So the
+				// stamp goes on after the rewrite, at a time the record cannot already hold:
+				// the recorded mtime plus 60 seconds, which is wide against the granularity
+				// measured here, where plain-rewrite mtime deltas were {0, 665800, 996500,
+				// 996800, ...} ns on NTFS and {0, 4038874} ns on ext4 and the zero dominates.
+				// This shape measured 0 of 400 blind on both filesystems while keeping device,
+				// inode and length identical in 400 of 400, which is the premise this row rests
+				// on. Two limits are deliberate in the wording here: only the mtime side is
+				// dependable - ctime follows the clock and stayed identical in 273 of 400 NTFS
+				// runs and 391 of 400 ext4 runs even with this stamp - and it is the fixture,
+				// not the filesystem, that supplies the gap, so this row does not claim that a
+				// real peer rewrite would be told apart.
 				fsSyncActual.writeFileSync(escaped, peers)
+				const rewrittenAt = new Date(Number(recorded.mtimeMs) + 60_000)
+				fsSyncActual.utimesSync(escaped, rewrittenAt, rewrittenAt)
 				return read
 			})
 			expect(await undoEscapedPublish(escaped, Buffer.from(ours), recorded)).toBe(false)
