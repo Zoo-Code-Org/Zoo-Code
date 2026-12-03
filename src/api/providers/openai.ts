@@ -618,7 +618,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				})
 				// The SDK clears its own fetch timer once the headers arrive and then reads the body, so the
 				// deadline only stays armed if it is forwarded as this request's signal.
-				const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
+				// Bridged onto a request-local controller for the reason the chat branch below states: the
+				// SDK keeps one abort listener per attempt, so the caller's own signal would retain a
+				// controller for every completed prompt.
+				const callerBridge = bridgeExternalAbortSignal(options?.abortSignal)
+				const requestSignal = mergeAbortSignalAndTimeout(callerBridge.signal, options?.timeoutMs)
 				let response
 				try {
 					response = await this.client.responses.create(
@@ -638,6 +642,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
 					}
 					throw error
+				} finally {
+					callerBridge.dispose()
 				}
 				assertResponsesApiSuccess(response)
 				return response.output
@@ -665,7 +671,17 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			requestOptions = this.withExtraBody(requestOptions)
 
 			let response
-			const requestConfig = this.buildCompletePromptRequestConfig(isAzureAiInference, options)
+			// Bridged onto a request-local controller: the SDK attaches one abort listener per attempt
+			// and does not detach it when the call settles, so handing it the caller's own signal would
+			// retain a controller for every completed prompt on a signal that outlives this request. The
+			// bridge is disposed in the finally below, which runs on completion, on failure and when the
+			// abort race settles the call first.
+			const callerBridge = bridgeExternalAbortSignal(options?.abortSignal)
+			const requestConfig = this.buildCompletePromptRequestConfig(
+				isAzureAiInference,
+				options,
+				callerBridge.signal,
+			)
 			try {
 				const create = this.client.chat.completions.create(requestOptions, requestConfig)
 				// The SDK sleeps between retries and does not observe the merged signal: race the call so
@@ -679,10 +695,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					options?.abortSignal,
 					requestConfig.signal ?? undefined,
 				)
+			} finally {
+				callerBridge.dispose()
 			}
 
-			// A cancellation that lands while the response is in flight must not be reported as a
-			// completed prompt: the answer is discarded and the abort contract is raised instead.
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the answer is discarded and the abort contract is raised instead.
 			if (options?.abortSignal?.aborted) {
@@ -750,12 +766,13 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 	private buildCompletePromptRequestConfig(
 		isAzureAiInference: boolean,
 		options?: CompletePromptOptions,
+		callerSignal?: AbortSignal,
 	): OpenAI.RequestOptions {
 		const requestTimeout = getRequestTimeoutMs(options?.timeoutMs)
 		return (
 			new RequestConfigBuilder<OpenAiRequestConfig>()
 				.setOption("path", isAzureAiInference ? OPENAI_AZURE_AI_INFERENCE_PATH : undefined)
-				.setOption("signal", mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs))
+				.setOption("signal", mergeAbortSignalAndTimeout(callerSignal, options?.timeoutMs))
 				.setOption("timeout", requestTimeout)
 				.build() ?? {}
 		)
