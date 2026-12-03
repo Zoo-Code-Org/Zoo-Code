@@ -30,6 +30,7 @@ describe("transcript delta application", () => {
 		{ length: 0 },
 		{ updates: [] },
 		{ updates: [{ index: 3, message: second }] },
+		{ updates: [{ index: -1, message: second }, ...delta.updates] },
 		{ updates: [delta.updates[0], delta.updates[0]] },
 	])("requests recovery for a mismatched or incomplete patch: %j", (override) => {
 		expect(applyClineMessagesDelta(state, { ...delta, ...override })).toBeUndefined()
