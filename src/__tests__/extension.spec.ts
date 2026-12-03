@@ -816,10 +816,11 @@ describe("extension.ts", () => {
 		})
 
 		test("releases the subscriptions registered before the seed when seeding rejects activation", async () => {
-			// `deactivate()` is the only other disposer, and the host may skip it after a
-			// failed activation. Development mode makes the proxy register its
-			// configuration listener and its TLS/fetch restore disposable before the
-			// seed runs, so both are dangling unless this path releases them.
+			// The host disposes `context.subscriptions` only through the deactivation
+			// path, and it may skip that path after a failed activation. Development mode
+			// makes the proxy register its configuration listener and its TLS/fetch
+			// restore disposable before the seed runs, so both are dangling unless this
+			// path releases them.
 			const vscode = await import("vscode")
 			setConfigScope(vscode, { globalValue: ["git"], deniedGlobalValue: ["docker"] })
 			rejectingCommandListKeys.add("deniedCommands")
@@ -835,7 +836,7 @@ describe("extension.ts", () => {
 				await expect(activate(context)).rejects.toThrow("seed state write failed")
 
 				// Both proxy entries were registered and then released, and the channel's
-				// own entry stays for the host, which is what `deactivate()` disposes.
+				// own entry stays for the host, which disposes it on deactivation.
 				const channel = vi.mocked(vscode.window.createOutputChannel)("Test Output")
 				expect(context.subscriptions).toEqual([channel])
 			} finally {

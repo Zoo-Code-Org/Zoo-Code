@@ -196,11 +196,12 @@ export async function activate(context: vscode.ExtensionContext) {
 		setPersistenceTraceSink(undefined)
 		// Everything the activation registered before the seed — the network-proxy
 		// configuration listener and its TLS/fetch restore disposable — is released
-		// here, because `deactivate()` is the only other disposer and the host may
-		// skip it after a failed activation. Each entry leaves the list once released,
-		// so a host-driven dispose that does run is a no-op. Reverse acquisition
-		// order, so the earliest registration goes last; the output channel's own
-		// entry stays, because this catch disposes it next.
+		// here so the host does not have to: the host disposes these subscriptions
+		// only through the deactivation path, and it may skip that path after a
+		// failed activation. Each entry leaves the list once released, so a
+		// host-driven dispose that does run is a no-op. Reverse acquisition order, so
+		// the earliest registration goes last; the output channel's own entry stays,
+		// because this catch disposes it next.
 		for (let index = context.subscriptions.length - 1; index >= 0; index -= 1) {
 			const subscription = context.subscriptions[index]
 			if (subscription === outputChannel) {
