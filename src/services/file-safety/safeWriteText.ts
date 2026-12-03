@@ -912,6 +912,17 @@ export async function safeWriteText(
 			// directory entries above it are not known to be durable.
 			if (platform !== "win32") {
 				try {
+					// The termination test is `ancestor !== path.dirname(ancestor)`: it stops the walk on a
+					// child of the volume root, so the root itself is never opened or fsynced. That is the one
+					// sync this primitive cannot perform - every other component of the chain has its entry
+					// synced by its parent's fsync, but an entry that this write's own recursive mkdir
+					// creates directly in the root has no parent fsync behind it. safeWriteText.spec.ts:423-424
+					// pins the same bound from the other side: that row asserts the ancestor is opened and the
+					// directory above the ancestor is not, so widening this walk is a change to the row, not
+					// only to the loop. The bound was measured rather than read off the condition (WSL2
+					// Ubuntu, node v22.23.4, /tmp on ext4): the directories opened were dirPath and every
+					// ancestor up to a child of the root, each opened with flag "r", fsynced and closed once,
+					// strictly child before parent, and "/" never appeared in the opened set.
 					for (
 						let ancestor = path.dirname(dirPath);
 						ancestor !== path.dirname(ancestor);
