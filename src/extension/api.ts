@@ -1015,6 +1015,9 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 		// deletes that view record together with its secrets. Nothing inside this section joins the
 		// queue again: hasConfig, getProfile and saveConfig take only the per-instance lock, which is
 		// the inner one, so the section cannot deadlock against itself.
+		// The queue is a static in-memory map: it orders cooperating managers inside one extension
+		// host and does not order a writer in another host. A cross-host compare-and-write needs a
+		// shared lock or an atomic store operation, which this store does not have.
 		// Existence comes from the store rather than the cached profile list: a stale list could hide an
 		// existing record and let rollback delete it. A failed existence read is treated as "may exist"
 		// so rollback never deletes blindly, and the prior-record read still fails closed before
