@@ -186,6 +186,9 @@ export async function createIfAbsent(
 					failIfExist: true,
 					expectedResolvedPath: authorized?.target,
 					expectedAncestorIdentities: authorized?.ancestors,
+					// Handed to the publish so the verdict is asked again at its commit moment: every check
+					// above completes before the publish starts, and the publish then awaits I/O of its own.
+					beforeCommit: () => cancelledBeforePublish(absolutePath, displayPath, isCancelled),
 				})
 			} catch (error: unknown) {
 				if (error instanceof TargetExistsError) {
@@ -283,6 +286,9 @@ export async function replaceIfVersion(
 			await safeWriteText(absolutePath, content, {
 				expectedResolvedPath: authorized?.target,
 				expectedAncestorIdentities: authorized?.ancestors,
+				// Handed to the publish so the verdict is asked again at its commit moment: every check
+				// above completes before the publish starts, and the publish then awaits I/O of its own.
+				beforeCommit: () => cancelledBeforePublish(absolutePath, displayPath, isCancelled),
 			})
 			// Read the new token under the same lock, otherwise a peer lock-using
 			// writer can publish in the gap and the caller records that writer's

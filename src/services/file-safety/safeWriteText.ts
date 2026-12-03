@@ -78,6 +78,15 @@ export interface SafeWriteTextOptions {
 	 * same inode.
 	 */
 	expectedAncestorIdentities?: DirectoryIdentity[]
+	/**
+	 * Synchronous cancellation verdict, consulted once: after the last awaited check the publish
+	 * performs and immediately before the link or rename that commits it. It has to be synchronous,
+	 * because it runs in the gap between the final look at the staging name and the commit - awaiting
+	 * a verdict there would reopen the window the position is meant to close. Throwing refuses the
+	 * publish the way a failed check does: nothing is committed, the staged file is removed by the
+	 * teardown, the target keeps the bytes it already had, and the error reaches the caller unchanged.
+	 */
+	beforeCommit?: () => void
 }
 
 /** One directory's on-disk identity, read with bigint stats so NTFS 64-bit values survive. */
@@ -811,6 +820,14 @@ export async function safeWriteText(
 			if (stagingIdentity !== undefined) {
 				await _assertStagingUnchanged(tempPath, stagingIdentity, "the commit")
 			}
+
+			// The caller's cancellation verdict, asked after the last awaited check above and immediately
+			// before the commit below. Every verdict a caller can ask on its own runs before this
+			// function's own awaited I/O, so only one asked here can still stop a publish whose task was
+			// cancelled while the write was staging. A refusal throws out of the commit: nothing is
+			// linked or renamed, the teardown below removes the staged file, and the target keeps the
+			// bytes it already had.
+			options?.beforeCommit?.()
 
 			// -- Step 4: atomic commit temp -> target ---------------------
 			if (options?.failIfExist) {

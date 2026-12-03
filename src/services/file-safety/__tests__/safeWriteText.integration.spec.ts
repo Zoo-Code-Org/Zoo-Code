@@ -210,3 +210,60 @@ describeShortName("safeWriteText with a Windows 8.3 short-name staging path", ()
 		expect(fsSync.existsSync(stagingPath)).toBe(false)
 	})
 })
+
+// -- Test 9: cancellation recheck at the commit -------------------------------------------------
+
+// The publish performs its last awaited look and only then commits. A task cancelled inside that
+// window must not publish, and the bytes already under the target must survive the refusal. The resume
+// half retries after the task resumed and publishes then. These rows run against a real filesystem:
+// no mock stands in for the commit itself.
+describe("safeWriteText refuses to commit a cancelled task and still publishes after a resume", () => {
+	let dir: string
+
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "safe-write-text-int-cancel-"))
+	})
+
+	afterEach(async () => {
+		await fs.rm(dir, { recursive: true, force: true })
+	})
+
+	it("leaves the target bytes untouched and leaves no residue when the check reports a cancellation", async () => {
+		const targetPath = path.join(dir, "target.txt")
+		await fs.writeFile(targetPath, "old bytes")
+
+		await expect(
+			safeWriteText(targetPath, "new bytes", {
+				beforeCommit: () => {
+					throw new Error("Task was cancelled before this write published")
+				},
+			}),
+		).rejects.toThrow("Task was cancelled before this write published")
+
+		expect(await fs.readFile(targetPath, "utf8")).toBe("old bytes")
+		expect(await fs.readdir(dir)).toEqual(["target.txt"])
+	})
+
+	it("publishes on the retry after the task resumed", async () => {
+		const targetPath = path.join(dir, "target.txt")
+		await fs.writeFile(targetPath, "old bytes")
+		let cancelled = true
+		const check = (): void => {
+			if (cancelled) {
+				throw new Error("Task was cancelled before this write published")
+			}
+		}
+
+		await expect(safeWriteText(targetPath, "new bytes", { beforeCommit: check })).rejects.toThrow(
+			"Task was cancelled before this write published",
+		)
+		expect(await fs.readFile(targetPath, "utf8")).toBe("old bytes")
+
+		// The task resumes and the caller retries the same write with the same check, now silent.
+		cancelled = false
+		await safeWriteText(targetPath, "new bytes", { beforeCommit: check })
+
+		expect(await fs.readFile(targetPath, "utf8")).toBe("new bytes")
+		expect(await fs.readdir(dir)).toEqual(["target.txt"])
+	})
+})

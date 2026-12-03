@@ -2359,3 +2359,96 @@ describe("safeWriteText staging identity re-checks", () => {
 		expect(error).toBe(eio)
 	})
 })
+
+describe("safeWriteText pre-commit cancellation check", () => {
+	// Resolved the way the publish resolves it, so a positive commit assertion names the same string.
+	const CANCEL_TARGET = path.resolve("/tmp/cancel-check/target.txt")
+	const CANCEL_TEMP = path.resolve("/tmp/cancel-check/custom-temp.tmp")
+	// say where the cancellation verdict was taken and not only that a refusal happened.
+	let events: string[]
+
+	beforeEach(() => {
+		mockDefaults()
+		events = []
+		vi.mocked(fs.realpath).mockImplementation(async (p: unknown) => {
+			events.push("realpath")
+			return String(p)
+		})
+		// The staged name has to look like the regular file beside the target that the checks expect,
+		// so a caller-supplied tempPath reaches the commit instead of being refused on the way there.
+		vi.mocked(fs.lstat).mockImplementation(async () => {
+			events.push("lstat")
+			return _fileStats(false)
+		})
+		vi.mocked(fs.rename).mockImplementation(async () => {
+			events.push("rename")
+		})
+		vi.mocked(fs.link).mockImplementation(async () => {
+			events.push("link")
+		})
+		vi.mocked(fs.unlink).mockImplementation(async () => {
+			events.push("unlink")
+		})
+		vi.mocked(fsSync.openSync).mockReturnValue(7)
+		vi.mocked(fsSync.statSync).mockReturnValue(_stats(0o644))
+	})
+
+	const commitWithCheck = async (check?: () => void, failIfExist?: boolean): Promise<unknown> =>
+		safeWriteText(CANCEL_TARGET, "new bytes", {
+			tempPath: CANCEL_TEMP,
+			platform: "linux",
+			...(failIfExist ? { failIfExist: true } : {}),
+			...(check === undefined ? {} : { beforeCommit: check }),
+		}).catch((error: unknown) => error)
+
+	it("refuses at the commit and never calls rename when the task was cancelled", async () => {
+		const error = await commitWithCheck(() => {
+			events.push("check")
+			throw new Error("Task was cancelled before this write published")
+		})
+		expect(String(error)).toContain("Task was cancelled before this write published")
+		expect(events).toContain("check")
+		expect(fs.rename).not.toHaveBeenCalled()
+		expect(fs.link).not.toHaveBeenCalled()
+		// Nothing was committed, so the staged file is the only thing this write may remove.
+		expect(fs.unlink).toHaveBeenCalledWith(CANCEL_TEMP)
+	})
+
+	it("refuses at the commit and never calls link when the task was cancelled", async () => {
+		const error = await commitWithCheck(() => {
+			events.push("check")
+			throw new Error("Task was cancelled before this write published")
+		}, true)
+		expect(String(error)).toContain("Task was cancelled before this write published")
+		expect(fs.link).not.toHaveBeenCalled()
+		expect(fs.rename).not.toHaveBeenCalled()
+		expect(fs.unlink).toHaveBeenCalledWith(CANCEL_TEMP)
+	})
+
+	it("takes the verdict after the last awaited look and immediately before the commit", async () => {
+		await commitWithCheck(() => {
+			events.push("check")
+		})
+		// The last look the publish performs is the staging re-check. A verdict taken before it would
+		// still commit a task cancelled during that look's own await, which is the case the finding is
+		// about, so the position is the assertion and not an incidental ordering.
+		expect(events.slice(-3)).toEqual(["lstat", "check", "rename"])
+		expect(fs.rename).toHaveBeenCalledTimes(1)
+	})
+
+	it("publishes when the check reports the task is still running", async () => {
+		let verdicts = 0
+		await commitWithCheck(() => {
+			verdicts++
+		})
+		expect(verdicts).toBe(1)
+		expect(fs.rename).toHaveBeenCalledWith(CANCEL_TEMP, CANCEL_TARGET)
+		expect(fs.unlink).not.toHaveBeenCalled()
+	})
+
+	it("control: publishes exactly as before when the caller passes no check", async () => {
+		await commitWithCheck()
+		expect(fs.rename).toHaveBeenCalledWith(CANCEL_TEMP, CANCEL_TARGET)
+		expect(events).not.toContain("check")
+	})
+})

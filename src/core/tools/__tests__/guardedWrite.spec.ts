@@ -146,8 +146,29 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("new-file.txt"), "hello", {
 				failIfExist: true,
 				expectedResolvedPath: abs("new-file.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
+		})
+		it("the create path hands the publish primitive a check for a cancellation that lands after its own checks", async () => {
+			mockedFsAccess.mockRejectedValue({ code: "ENOENT" })
+			mockedComputeVersionToken.mockResolvedValue("v1")
+			const task = createMockTask()
+
+			await guardedWrite(task, "new-file.txt", "hello", "create")
+
+			// Every check the guard makes runs before it hands the publish over, and the publish performs
+			// awaited I/O after that point, so the verdict has to travel with the call.
+			const options = mockedSafeWriteText.mock.calls[0]?.[2] as { beforeCommit?: () => void } | undefined
+			expect(options?.beforeCommit).toBeTypeOf("function")
+			// Nothing was cancelled, so the handed-over verdict stays silent.
+			expect(() => options?.beforeCommit?.()).not.toThrow()
+			// Cancelled afterwards: it raises the guard's own verdict, with the caller-facing path.
+			setCancellationState(task, 1, true)
+			expect(() => options?.beforeCommit?.()).toThrow(GuardRejectedError)
+			expect(() => options?.beforeCommit?.()).toThrow(
+				"Task was cancelled before this write published -- nothing was written.",
+			)
 		})
 
 		it("publishes caller-supplied bytes unchanged", async () => {
@@ -162,6 +183,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("bytes.txt"), Buffer.from([0x00, 0x68]), {
 				failIfExist: true,
 				expectedResolvedPath: abs("bytes.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -222,6 +244,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("race.txt"), "hello", {
 				failIfExist: true,
 				expectedResolvedPath: abs("race.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -272,6 +295,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("new-file.txt"), "hello", {
 				failIfExist: true,
 				expectedResolvedPath: abs("new-file.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -443,6 +467,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 				// The canonical target the containment check authorized is pinned onto the
 				// publish, so a link swapped in afterwards cannot redirect it.
 				expectedResolvedPath: "/real/workspace/nested/in.txt",
+				beforeCommit: expect.any(Function),
 				// No ancestor is pinned here: the fixture stat reports "not on disk".
 				expectedAncestorIdentities: [],
 			})
@@ -482,6 +507,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("nested/in.txt"), "data", {
 				failIfExist: true,
 				expectedResolvedPath: abs("nested/in.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [
 					{ dir: path.resolve(WORKSPACE), dev: 1n, ino: 100n },
 					{ dir: abs("nested"), dev: 1n, ino: 200n },
@@ -579,6 +605,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("gone.txt"), "back", {
 				failIfExist: true,
 				expectedResolvedPath: abs("gone.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -594,6 +621,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("kept.txt"), "rewritten", {
 				expectedResolvedPath: abs("kept.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -637,8 +665,30 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedComputeVersionToken).toHaveBeenCalledWith(abs("doc.txt"))
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "new content", {
 				expectedResolvedPath: abs("doc.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
+		})
+		it("the compare-and-swap path hands the publish primitive a check for a cancellation that lands after its own checks", async () => {
+			const reg = new ObservationRegistry()
+			reg.observe(abs("doc.txt"), "v1")
+			mockedComputeVersionToken.mockResolvedValue("v1")
+			const task = createMockTask({ observationRegistry: reg })
+
+			await guardedWrite(task, "doc.txt", "new content", "update")
+
+			// Every check the guard makes runs before it hands the publish over, and the publish performs
+			// awaited I/O after that point, so the verdict has to travel with the call.
+			const options = mockedSafeWriteText.mock.calls[0]?.[2] as { beforeCommit?: () => void } | undefined
+			expect(options?.beforeCommit).toBeTypeOf("function")
+			// Nothing was cancelled, so the handed-over verdict stays silent.
+			expect(() => options?.beforeCommit?.()).not.toThrow()
+			// Cancelled afterwards: it raises the guard's own verdict, with the caller-facing path.
+			setCancellationState(task, 1, true)
+			expect(() => options?.beforeCommit?.()).toThrow(GuardRejectedError)
+			expect(() => options?.beforeCommit?.()).toThrow(
+				"Task was cancelled before this write published -- nothing was written.",
+			)
 		})
 
 		it("fails with the stale remediation suffix when the version moved - nothing published", async () => {
@@ -680,6 +730,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "new content", {
 				expectedResolvedPath: abs("doc.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -694,6 +745,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "patched", {
 				expectedResolvedPath: abs("doc.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -746,6 +798,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "created", {
 				failIfExist: true,
 				expectedResolvedPath: abs("doc.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -761,6 +814,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "created", {
 				expectedResolvedPath: abs("doc.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -781,6 +835,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(2)
 			expect(mockedSafeWriteText).toHaveBeenLastCalledWith(abs("doc.txt"), "second edit", {
 				expectedResolvedPath: abs("doc.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 			// the observation now carries the post-publish token, complete
@@ -850,6 +905,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("doc.txt"), "patched", {
 				expectedResolvedPath: abs("doc.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -892,10 +948,12 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(2)
 			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, abs("shared.txt"), "first", {
 				expectedResolvedPath: abs("shared.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, abs("shared.txt"), "second", {
 				expectedResolvedPath: abs("shared.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -929,10 +987,12 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, abs("absent.txt"), "first", {
 				failIfExist: true,
 				expectedResolvedPath: abs("absent.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, abs("absent.txt"), "second", {
 				expectedResolvedPath: abs("absent.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -955,6 +1015,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("settle.txt"), "second", {
 				expectedResolvedPath: abs("settle.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -1012,6 +1073,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("sub/dir.txt"), "content", {
 				expectedResolvedPath: abs("sub/dir.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -1032,6 +1094,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
 			expect(mockedSafeWriteText).toHaveBeenCalledWith(canonical, "content", {
 				expectedResolvedPath: canonical,
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -1061,10 +1124,12 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 			expect(mockedSafeWriteText).toHaveBeenCalledTimes(2)
 			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, canonical, "first", {
 				expectedResolvedPath: canonical,
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, canonical, "second", {
 				expectedResolvedPath: canonical,
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -1177,6 +1242,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 
 			expect(mockedSafeWriteText).toHaveBeenLastCalledWith(abs("x.txt"), "b", {
 				expectedResolvedPath: abs("x.txt"),
+				beforeCommit: expect.any(Function),
 				expectedAncestorIdentities: [],
 			})
 		})
@@ -1236,6 +1302,7 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 		expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("queued.txt"), "first", {
 			failIfExist: true,
 			expectedResolvedPath: abs("queued.txt"),
+			beforeCommit: expect.any(Function),
 			expectedAncestorIdentities: [],
 		})
 	})
