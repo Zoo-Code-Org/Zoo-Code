@@ -1,7 +1,7 @@
 // npx vitest run core/auto-approval/__tests__/allowedWriteFiles.spec.ts
 
 import { checkAutoApproval } from ".."
-import { CWD, baseState, type State } from "./fixtures"
+import { CWD, baseState, setWorkspaceFolders, type State } from "./fixtures"
 
 const askToWrite = async ({
 	path,
@@ -27,6 +27,10 @@ const askToWrite = async ({
 		text: JSON.stringify({ tool, path, isOutsideWorkspace, isProtected, batchDiffs }),
 		isProtected,
 	})
+
+// The write branch resolves the real target of a file against the workspace
+// folders, so the specs register the folder their paths sit in.
+beforeEach(() => setWorkspaceFolders(CWD))
 
 describe("allowedWriteFiles auto-approval", () => {
 	it("asks when the file is not listed", async () => {

@@ -1,11 +1,14 @@
 import { checkAutoApproval } from ".."
-import { baseState as sharedBaseState, type State } from "./fixtures"
+import { baseState as sharedBaseState, setWorkspaceFolders, type State } from "./fixtures"
 
 // Matrix over the blanket auto-deny feature (`alwaysDenyUnapprovedCommands`):
 // DCG on/off × blanket on/off × command shapes. The blanket setting only
 // engages while command auto-approval (`autoApprovalEnabled` +
 // `alwaysAllowExecute`) is on, so the engagement cases keep both gates on; the
 // disengagement cases turn them off to prove the setting is inert.
+// The write ask below sits in `/repo`; the write branch resolves its real target.
+beforeEach(() => setWorkspaceFolders("/repo"))
+
 describe("blanket auto-deny for unapproved commands", () => {
 	const baseState = {
 		...sharedBaseState,

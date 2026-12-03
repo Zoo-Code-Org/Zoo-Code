@@ -14,6 +14,7 @@ import path from "path"
 
 import type { ApprovalFileTarget } from "../../shared/tools"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
+import { isRealPathOutsideWorkspace } from "../../utils/pathUtils"
 
 import { isWriteToolAction, isReadOnlyToolAction } from "./tools"
 import { isMcpToolAlwaysAllowed } from "./mcp"
@@ -202,6 +203,37 @@ function isWriteAllowedByPatterns(
 	return areAllFilesMatched(tool, targets, (filePath) =>
 		isFileMatchedByPatterns({ filePath, cwd, patterns: state.allowedWriteFiles }),
 	)
+}
+
+/**
+ * Whether a write action reaches a file whose real target is outside every
+ * workspace folder. The approval payload carries a lexical flag only. A link
+ * inside the workspace can lead outside it, and a write through it then rides
+ * the workspace permission. The realpath check resolves each named file through
+ * the link, and fails closed when nothing resolves the target.
+ *
+ * Only write actions take this check. Read actions stay on the payload flag.
+ *
+ * A tool that sent no file targets names its files by display path. Those are
+ * resolved against `cwd`. A task with no `cwd` has no folder to resolve
+ * against, so the payload flag stands for it.
+ */
+async function escapesWorkspaceBySymlink(
+	tool: ClineSayTool,
+	targets: readonly ApprovalFileTarget[] | undefined,
+	cwd: string | undefined,
+): Promise<boolean> {
+	const paths = targets
+		? targets.map((target) => target.absolutePath)
+		: cwd
+			? namedFiles(tool).paths.map((filePath) => path.resolve(cwd, filePath))
+			: []
+	for (const filePath of paths) {
+		if (await isRealPathOutsideWorkspace(filePath)) {
+			return true
+		}
+	}
+	return false
 }
 
 export type CheckAutoApprovalResult =
@@ -490,10 +522,14 @@ export async function checkAutoApproval({
 			// protected files like `AGENTS.md`.
 			const isAllowedWriteFile = isWriteAllowedByPatterns(tool, targets, cwd, state)
 
+			// A lexical "inside" is not final: a link inside the workspace can lead
+			// outside it. The real target decides the outside-workspace consent.
+			const escapesWorkspace = isOutsideWorkspace || (await escapesWorkspaceBySymlink(tool, targets, cwd))
+
 			const isWriteAllowed =
 				isAllowedWriteFile ||
 				(state.alwaysAllowWrite === true &&
-					(!isOutsideWorkspace || state.alwaysAllowWriteOutsideWorkspace === true))
+					(!escapesWorkspace || state.alwaysAllowWriteOutsideWorkspace === true))
 
 			return isWriteAllowed && (!isProtected || state.alwaysAllowWriteProtected === true)
 				? { decision: "approve" }

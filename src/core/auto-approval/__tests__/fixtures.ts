@@ -6,6 +6,7 @@
 // maintaining near-identical literals side by side.
 
 import path from "path"
+import * as vscode from "vscode"
 
 import type { ClineSayTool, ExtensionState } from "@roo-code/types"
 
@@ -75,4 +76,19 @@ export function readFileAsk(
 			isOutsideWorkspace: file.isOutsideWorkspace ?? false,
 		})),
 	}
+}
+
+/**
+ * Register `roots` as the workspace folders. The write branch resolves the
+ * real target of a file against them, so a spec that approves an inside write
+ * names the folder the file is inside.
+ */
+export function setWorkspaceFolders(...roots: string[]): void {
+	Object.assign(vscode.workspace, {
+		workspaceFolders: roots.map((fsPath, index) => ({
+			uri: vscode.Uri.file(fsPath),
+			name: path.basename(fsPath),
+			index,
+		})),
+	})
 }

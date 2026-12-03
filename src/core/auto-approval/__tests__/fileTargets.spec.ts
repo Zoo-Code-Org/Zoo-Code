@@ -4,7 +4,7 @@ import type { ClineSayTool } from "@roo-code/types"
 
 import type { ApprovalFileTarget } from "../../../shared/tools"
 import { checkAutoApproval } from "../index"
-import { baseState, CWD, type State } from "./fixtures"
+import { baseState, CWD, setWorkspaceFolders, type State } from "./fixtures"
 
 vi.mock("fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("fs/promises")>()
@@ -28,6 +28,8 @@ function approval(tool: ClineSayTool, state: Partial<State>, fileTargets?: reado
 
 beforeEach(() => {
 	vi.mocked(fs.realpath).mockReset().mockResolvedValue(CWD)
+	// The write branch resolves the real target of a target against the folders.
+	setWorkspaceFolders(CWD)
 })
 
 describe("file targets decide allowlist matches", () => {
