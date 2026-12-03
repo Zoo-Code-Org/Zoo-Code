@@ -556,5 +556,33 @@ describe("BaseOpenAiCompatibleProvider", () => {
 				"TestProvider completion error: TestProvider API Error (1004): insufficient balance",
 			)
 		})
+
+		it("falls back to a named unknown error when the streamed base_resp has no message", async () => {
+			// Both rows above carry a status_msg, so the right-hand side of that fallback never ran: emptying
+			// the fallback string passed mutation as a logged known-survivor shape. A code with no message is
+			// also the shape a provider returns for an unmapped code, so this row pins the contract, not a
+			// string.
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ base_resp: { status_code: 2003 } }]))
+
+			const stream = handler.createMessage("system prompt", [])
+			const failure = await collectStream(stream).catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe("TestProvider API Error (2003): Unknown error")
+		})
+
+		it("falls back to a named unknown error when a completed base_resp has no message", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "ignored" } }],
+				base_resp: { status_code: 2003 },
+			})
+
+			const failure = await handler.completePrompt("hello").catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe(
+				"TestProvider completion error: TestProvider API Error (2003): Unknown error",
+			)
+		})
 	})
 })
