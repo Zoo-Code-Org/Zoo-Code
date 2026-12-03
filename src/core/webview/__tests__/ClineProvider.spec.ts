@@ -6494,6 +6494,308 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("keeps a newer save that landed while the sibling overlay snapshot was in flight", async () => {
+			// Finding 4610600217. Between the profile save and the shared-settings write, the await below
+			// reads the settings of views pinned to other profiles. Another extension-host window can
+			// complete a newer save of this profile during it; when that read then rejects, the
+			// compensation must keep the newer record instead of writing back what this call read
+			// beforehand. An unreadable sibling pin is fatal, so the snapshot throws and the
+			// compensation path is the one under test.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// The pin the snapshot filter reads is the view-local buffer (ClineProvider.ts:671-673):
+			// a sibling pinned to another profile with no overlay of its own is what puts a real
+			// sibling read on the path under test. Direct private access: the pin itself is only a
+			// getter over that buffer, so the buffer is what a row has to write.
+			sibling["viewLocalState"] = { currentApiConfigName: "other-profile" }
+			provider["getState"] = vi.fn().mockResolvedValue({ mode: "act" })
+			const reads = new Map<string, number>()
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
+				const name = "name" in params && params.name ? params.name : "p"
+				const seen = (reads.get(name) ?? 0) + 1
+				reads.set(name, seen)
+				// The sibling pin cannot be read, and while that read is in flight the sibling window
+				// completes its own save of this profile through its own manager view.
+				if (name === "other-profile") {
+					await sibling.providerSettingsManager.saveConfig("p", {
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "newer-key",
+					})
+					throw new Error("sibling profile read failed")
+				}
+				if (seen === 1) {
+					// The record this call read before it started.
+					return { name: "p", id: "p-id", apiProvider: providerIdentifiers.anthropic, apiKey: "prior-key" }
+				}
+				if (seen === 2) {
+					// The normalized copy this call wrote, as the post-save read-back returns it.
+					return {
+						name: "p",
+						id: "p-id",
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "this-call-key",
+					}
+				}
+				// The ownership check sees the sibling record: same id, newer settings.
+				return { name: "p", id: "p-id", apiProvider: providerIdentifiers.anthropic, apiKey: "newer-key" }
+			})
+			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(true)
+			const saveSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("p-id")
+			const deleteSpy = vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			;(mockOutputChannel.appendLine as ReturnType<typeof vi.fn>).mockClear()
+
+			await expect(
+				provider["persistProviderProfile"](
+					"p",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" },
+					true,
+					new AbortController().signal,
+				),
+			).rejects.toThrow("could not be resolved")
+
+			// The newer record survived: no compensation write carried this call's earlier snapshot back
+			// over it.
+			expect(saveSpy).not.toHaveBeenCalledWith("p", expect.objectContaining({ apiKey: "prior-key" }))
+			expect(deleteSpy).not.toHaveBeenCalled()
+			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
+				expect.stringContaining("kept the profile record"),
+			)
+			// The caller still sees the failure that happened, not the compensation outcome.
+			await provider.dispose()
+			await sibling.dispose()
+		})
+
+		it("keeps a created profile that another window re-saved while the snapshot was in flight", async () => {
+			// The delete half of the same hazard: this call was the create, so the compensation would
+			// deleteConfig the profile and take the newer record another window wrote into it with it.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// The pin the snapshot filter reads is the view-local buffer (ClineProvider.ts:671-673):
+			// a sibling pinned to another profile with no overlay of its own is what puts a real
+			// sibling read on the path under test. Direct private access: the pin itself is only a
+			// getter over that buffer, so the buffer is what a row has to write.
+			sibling["viewLocalState"] = { currentApiConfigName: "other-profile" }
+			provider["getState"] = vi.fn().mockResolvedValue({ mode: "act" })
+			const reads = new Map<string, number>()
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
+				const name = "name" in params && params.name ? params.name : "p"
+				const seen = (reads.get(name) ?? 0) + 1
+				reads.set(name, seen)
+				// The sibling pin cannot be read, and while that read is in flight the sibling window
+				// completes its own save of this profile through its own manager view.
+				if (name === "other-profile") {
+					await sibling.providerSettingsManager.saveConfig("p", {
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "newer-key",
+					})
+					throw new Error("sibling profile read failed")
+				}
+				if (seen === 1) {
+					// Absence: getProfile wraps a missing record and a read failure in one plain Error.
+					throw new Error("profile not found")
+				}
+				if (seen === 2) {
+					return {
+						name: "p",
+						id: "new-id",
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "this-call-key",
+					}
+				}
+				// The sibling re-saved the created profile: same id, newer settings.
+				return { name: "p", id: "new-id", apiProvider: providerIdentifiers.anthropic, apiKey: "newer-key" }
+			})
+			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(false)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("new-id")
+			const deleteSpy = vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			;(mockOutputChannel.appendLine as ReturnType<typeof vi.fn>).mockClear()
+
+			await expect(
+				provider["persistProviderProfile"](
+					"p",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" },
+					true,
+					new AbortController().signal,
+				),
+			).rejects.toThrow("could not be resolved")
+
+			// A landed create whose record somebody else has since written is kept, not deleted.
+			expect(deleteSpy).not.toHaveBeenCalled()
+			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
+				expect.stringContaining("kept the profile record"),
+			)
+			await provider.dispose()
+			await sibling.dispose()
+		})
+
+		it("still compensates when a sibling read rejects with nobody else having written", async () => {
+			// Control for the ownership check: the skip is conditional. The stored record still matches
+			// what this call wrote, so the landed create is deleted exactly as it was before the check.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// The pin the snapshot filter reads is the view-local buffer (ClineProvider.ts:671-673):
+			// a sibling pinned to another profile with no overlay of its own is what puts a real
+			// sibling read on the path under test. Direct private access: the pin itself is only a
+			// getter over that buffer, so the buffer is what a row has to write.
+			sibling["viewLocalState"] = { currentApiConfigName: "other-profile" }
+			provider["getState"] = vi.fn().mockResolvedValue({ mode: "act" })
+			// Nobody else wrote: the record still holds exactly what this call wrote, so the check
+			// passes and the landed create is deleted as it always was.
+			const reads = new Map<string, number>()
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
+				const name = "name" in params && params.name ? params.name : "p"
+				const seen = (reads.get(name) ?? 0) + 1
+				reads.set(name, seen)
+				if (name === "other-profile") {
+					throw new Error("sibling profile read failed")
+				}
+				if (seen === 1) {
+					// Absence: this call is the create, so there is no prior record to restore to.
+					throw new Error("profile not found")
+				}
+				return { name: "p", id: "new-id", apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" }
+			})
+			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(false)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("new-id")
+			const deleteSpy = vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			;(mockOutputChannel.appendLine as ReturnType<typeof vi.fn>).mockClear()
+
+			await expect(
+				provider["persistProviderProfile"](
+					"p",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" },
+					true,
+					new AbortController().signal,
+				),
+			).rejects.toThrow("could not be resolved")
+
+			// Unchanged behaviour, pinned: this call still owns the record, so the create is undone.
+			expect(deleteSpy).toHaveBeenCalledWith("p")
+			expect(mockOutputChannel.appendLine).not.toHaveBeenCalledWith(
+				expect.stringContaining("kept the profile record"),
+			)
+			await provider.dispose()
+			await sibling.dispose()
+		})
+
+		it("compensates over an identical-value re-save by another window (deferred to #2488)", async () => {
+			// The residual gap the ownership check cannot close: saveConfig always stores and getProfile
+			// exposes no write revision, so a re-save of identical settings reads as nobody having
+			// written and is rolled over. Telling the two apart is the profile-record write revision
+			// issue #2488 has not decided in code, so this row pins today's behaviour instead of
+			// asserting a rule the store cannot express yet. The check is host-local as well: as the
+			// reviewer corrected itself, runExclusiveAcrossInstances is a static in-memory map that
+			// coordinates cooperating managers in one extension host, so a cross-host
+			// compare-and-write still needs a shared lock or an atomic store operation.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// The pin the snapshot filter reads is the view-local buffer (ClineProvider.ts:671-673):
+			// a sibling pinned to another profile with no overlay of its own is what puts a real
+			// sibling read on the path under test. Direct private access: the pin itself is only a
+			// getter over that buffer, so the buffer is what a row has to write.
+			sibling["viewLocalState"] = { currentApiConfigName: "other-profile" }
+			provider["getState"] = vi.fn().mockResolvedValue({ mode: "act" })
+			const reads = new Map<string, number>()
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
+				const name = "name" in params && params.name ? params.name : "p"
+				const seen = (reads.get(name) ?? 0) + 1
+				reads.set(name, seen)
+				// The sibling pin cannot be read, and while that read is in flight the sibling window
+				// completes its own save of this profile through its own manager view.
+				if (name === "other-profile") {
+					await sibling.providerSettingsManager.saveConfig("p", {
+						apiProvider: providerIdentifiers.anthropic,
+						apiKey: "this-call-key",
+					})
+					throw new Error("sibling profile read failed")
+				}
+				if (seen === 1) {
+					return { name: "p", id: "p-id", apiProvider: providerIdentifiers.anthropic, apiKey: "prior-key" }
+				}
+				// Absence cannot be probed here: every later read sees the identical settings.
+				return { name: "p", id: "p-id", apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" }
+			})
+			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(true)
+			const saveSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("p-id")
+			const deleteSpy = vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
+			;(mockOutputChannel.appendLine as ReturnType<typeof vi.fn>).mockClear()
+
+			await expect(
+				provider["persistProviderProfile"](
+					"p",
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" },
+					true,
+					new AbortController().signal,
+				),
+			).rejects.toThrow("could not be resolved")
+
+			// Pinned as-is: the identical-value write is indistinguishable from silence, so the prior
+			// record is written back and the other window's completed save is lost.
+			expect(saveSpy).toHaveBeenLastCalledWith("p", expect.objectContaining({ apiKey: "prior-key" }))
+			expect(deleteSpy).not.toHaveBeenCalled()
+			expect(mockOutputChannel.appendLine).not.toHaveBeenCalledWith(
+				expect.stringContaining("kept the profile record"),
+			)
+			await provider.dispose()
+			await sibling.dispose()
+		})
+
 		it("aborts the save when the pre-save profile lookup fails for a reason other than absence", async () => {
 			const provider = new ClineProvider(
 				mockContext,

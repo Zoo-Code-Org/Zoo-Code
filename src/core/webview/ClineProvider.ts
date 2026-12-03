@@ -3980,15 +3980,45 @@ export class ClineProvider
 				await this.snapshotSiblingOverlaysBeforeSharedSettingsWrite(name)
 			} catch (error) {
 				try {
-					if (previousRecord) {
-						const { name: _previousName, id: _previousId, ...previousSettings } = previousRecord
-						await this.providerSettingsManager.saveConfig(name, previousSettings)
-					} else {
-						await this.providerSettingsManager.deleteConfig(name)
-					}
+					await this.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						// Compare the record that is stored now against what this call wrote, inside the
+						// manager's cross-instance section - free here because only the save above joins
+						// the queue, so this is a fresh section rather than a nested one. A record this
+						// call cannot read is retained rather than compensated: the check cannot prove
+						// ownership, and overwriting another window's completed write is the failure being
+						// fixed. A re-save of identical settings passes the compare and is still rolled
+						// over - telling it from silence needs #2488's write revision. The queue is a
+						// static in-memory map, so it orders cooperating managers in one extension host;
+						// separate hosts still need a shared lock or an atomic store write.
+						let owned = false
+						try {
+							const {
+								name: _currentName,
+								id: currentId,
+								...currentSettings
+							} = await this.providerSettingsManager.getProfile({ name })
+							owned = currentId === id && deepEqual(currentSettings, normalizedSettings)
+						} catch {
+							owned = false
+						}
+						if (!owned) {
+							this.log(
+								`[persistProviderProfile] kept the profile record '${name}': the stored record no longer matches what this call wrote, so this call does not own it.`,
+								// keep the newer record and let the original error rethrow below
+							)
+							return
+						}
+						if (previousRecord) {
+							const { name: _previousName, id: _previousId, ...previousSettings } = previousRecord
+							await this.providerSettingsManager.saveConfig(name, previousSettings)
+						} else {
+							await this.providerSettingsManager.deleteConfig(name)
+						}
+					})
 				} catch (restoreError) {
 					this.log(
 						`[persistProviderProfile] failed to compensate the landed save of '${name}': ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+						// the original failure is the one the caller must see
 					)
 				}
 				throw error
