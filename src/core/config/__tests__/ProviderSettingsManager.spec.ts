@@ -1154,6 +1154,87 @@ describe("ProviderSettingsManager", () => {
 				openRouterBaseUrl: "https://openrouter.ai/api/v1",
 			})
 		})
+
+		it("drops a stored secret from the provider the record switched away from", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.openrouter,
+							id: "default-id",
+							openRouterApiKey: "stored-key",
+							openRouterModelId: "openai/gpt-4.1",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			await providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "new-anthropic-key",
+				apiModelId: "claude-sonnet-4",
+			})
+
+			// Read the store the save actually wrote: the get mock is fixed, so re-seed it with what was
+			// stored before asking the manager for the profile back.
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+
+			// The rescued key belongs to the provider the record had before this save, so the provider filter
+			// has to run after the rescue rather than before it. Keeping it means the switched profile
+			// carries a credential the new provider never reads, and SettingsView renders a key for a provider
+			// the record is no longer on.
+			const storedProfiles = JSON.parse(serializedProfiles)
+			expect(storedProfiles.apiConfigs.default.openRouterApiKey).toBeUndefined()
+			expect(storedProfiles.apiConfigs.default.apiKey).toBe("new-anthropic-key")
+
+			await expect(providerSettingsManager.getProfile({ name: "default" })).resolves.toMatchObject({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "new-anthropic-key",
+			})
+		})
+
+		it("drops a stored secret when a save asks for the exact record it was given", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.openrouter,
+							id: "default-id",
+							openRouterApiKey: "added-by-the-failed-save",
+							openRouterModelId: "openai/gpt-4.1",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			// The record a compensation hands back is the one the mutation captured before it started.
+			// Writing it as the whole record is what makes the rollback undo a secret the failed save
+			// re-attached, instead of preserving that credential on the way back.
+			await providerSettingsManager.saveConfig(
+				"default",
+				{
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "openai/gpt-4.1",
+				},
+				{ replaceSecrets: true },
+			)
+
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+
+			const storedProfiles = JSON.parse(serializedProfiles)
+			expect(storedProfiles.apiConfigs.default.openRouterApiKey).toBeUndefined()
+			expect(storedProfiles.apiConfigs.default.openRouterModelId).toBe("openai/gpt-4.1")
+
+			await expect(providerSettingsManager.getProfile({ name: "default" })).resolves.toMatchObject({
+				openRouterModelId: "openai/gpt-4.1",
+			})
+		})
 	})
 
 	describe("DeleteConfig", () => {

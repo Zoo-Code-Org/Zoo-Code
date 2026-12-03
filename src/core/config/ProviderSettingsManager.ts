@@ -461,8 +461,15 @@ export class ProviderSettingsManager {
 	 * Save a config with the given name.
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).
+	 *
+	 * replaceSecrets is for compensation paths: the record it is given becomes the
+	 * whole record, so a rollback also drops a secret the failed save re-attached.
 	 */
-	public async saveConfig(name: string, config: ProviderSettingsWithId): Promise<string> {
+	public async saveConfig(
+		name: string,
+		config: ProviderSettingsWithId,
+		options: { replaceSecrets?: boolean } = {},
+	): Promise<string> {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
@@ -476,21 +483,28 @@ export class ProviderSettingsManager {
 				// For retired providers, preserve full profile fields (including legacy
 				// provider-specific keys) to avoid data loss — passthrough() keeps
 				// unknown keys that strict parse() would strip.
-				const filteredConfig =
-					typeof normalizedConfig.apiProvider === "string" && isRetiredProvider(normalizedConfig.apiProvider)
-						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
-						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
 				// A secret key the incoming record never names must not delete the credential the record already
 				// holds: getConfiguration() filters every secret out of the settings it returns, so a
 				// read-modify-write round trip that sends that result straight back through setConfiguration
 				// rewrites the profile without its key. Presence is the test, not truthiness - a key that is
 				// present with "" or with undefined is the user clearing the field, because SettingsView hands
 				// the input value through unchanged, and that path must keep clearing.
-				const storedConfig = {
-					...filteredConfig,
-					...this.unmentionedSecretFields(providerProfiles.apiConfigs[name], normalizedConfig),
-					id,
-				}
+				const preservedSecrets = options.replaceSecrets
+					? {}
+					: this.unmentionedSecretFields(providerProfiles.apiConfigs[name], normalizedConfig)
+				const mergedConfig = { ...normalizedConfig, ...preservedSecrets }
+				// The provider filter runs over the merged record, not over the caller payload alone. A
+				// preserved secret belongs to the provider the stored record had before the save, so filtering
+				// before the merge let a provider switch revive the key the merge had just rescued: the record
+				// ended up carrying a credential the incoming provider cannot use. The parse stays the
+				// authority for every key - a preserved key outside the incoming provider family is dropped,
+				// and a key the caller named but the schema strips stays stripped. Retired providers keep
+				// passthrough, which is the documented reason that branch keeps unknown keys at all.
+				const filteredConfig =
+					typeof mergedConfig.apiProvider === "string" && isRetiredProvider(mergedConfig.apiProvider)
+						? providerSettingsWithIdSchema.passthrough().parse(mergedConfig)
+						: discriminatedProviderSettingsWithIdSchema.parse(mergedConfig)
+				const storedConfig = { ...filteredConfig, id }
 				providerProfiles.apiConfigs[name] = storedConfig
 				await this.store(providerProfiles)
 				return id
@@ -822,7 +836,9 @@ export class ProviderSettingsManager {
 	 * Only a key the incoming record does not name counts as unmentioned: a key that arrives with an empty
 	 * string or with undefined is an explicit clear and is left to the incoming value, so clearing a key in
 	 * SettingsView keeps working. Keys the caller named but the schema filtered away are left filtered too,
-	 * so the parse above stays the authority over everything the caller mentioned.
+	 * so the parse above stays the authority over every key: the merge happens before that parse, so
+	 * a preserved key that does not belong to the incoming provider is stripped along with anything the
+	 * caller named by mistake.
 	 */
 	private unmentionedSecretFields(
 		stored: ProviderSettingsWithId | undefined,

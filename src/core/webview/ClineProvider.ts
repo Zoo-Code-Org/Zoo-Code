@@ -3506,7 +3506,12 @@ export class ClineProvider
 	private async _restoreProviderManagerRecord(name: string, snapshot: ProviderManagerSnapshot): Promise<void> {
 		try {
 			if (snapshot.recordExisted === true && snapshot.previousRecord) {
-				await this.providerSettingsManager.saveConfig(name, snapshot.previousRecord)
+				// Write the snapshot as the whole record. A save that failed after its own write landed
+				// re-attached a stored secret the snapshot never names, and preserving it here would leave
+				// the rollback holding a credential that only the failed save had added.
+				await this.providerSettingsManager.saveConfig(name, snapshot.previousRecord, {
+					replaceSecrets: true,
+				})
 			} else if (snapshot.recordExisted === false) {
 				// Delete only when this mutation owns the last create claim for the
 				// name: another view may have created the same profile concurrently

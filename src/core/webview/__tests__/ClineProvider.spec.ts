@@ -6629,7 +6629,9 @@ describe("ClineProvider", () => {
 
 			// The landed save was compensated with the prior record, and no
 			// activation write carried the raw payload into the shared store.
-			expect(saveSpy).toHaveBeenLastCalledWith("p", expect.objectContaining({ apiKey: "prior-key" }))
+			expect(saveSpy).toHaveBeenLastCalledWith("p", expect.objectContaining({ apiKey: "prior-key" }), {
+				replaceSecrets: true,
+			})
 			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "p")
 
 			await provider.dispose()
@@ -8843,10 +8845,14 @@ describe("ClineProvider", () => {
 			// The manager store is compensated too: the record written by saveConfig
 			// returns to its prior content and the manager selection returns to the
 			// prior profile.
-			expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledWith("new-profile", {
-				id: "old-rec-id",
-				apiProvider: providerIdentifiers.anthropic,
-			})
+			expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledWith(
+				"new-profile",
+				{
+					id: "old-rec-id",
+					apiProvider: providerIdentifiers.anthropic,
+				},
+				{ replaceSecrets: true },
+			)
 			expect(activateProfileSpy).toHaveBeenCalledWith({ name: "old-profile" })
 			await provider.dispose()
 		})
