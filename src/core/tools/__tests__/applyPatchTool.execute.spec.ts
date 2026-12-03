@@ -681,7 +681,8 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		// and the observation must not survive as authority for a later write.
 		const key = path.resolve(mockTask.cwd, "src/thing.ts")
 		const reg = mockTask.observationRegistry
-		mockSaveDirectly.mockRejectedValue(new Error("extension host went away"))
+		const publishError = new Error("extension host went away")
+		mockSaveDirectly.mockRejectedValue(publishError)
 
 		await tool.execute({ patch: updatePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,
@@ -690,7 +691,7 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			toolCallId: "test-tool-call-id",
 		})
 
-		expect(mockHandleError).toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledWith("apply patch", publishError)
 		expect(reg.has(key)).toBe(false)
 	})
 
