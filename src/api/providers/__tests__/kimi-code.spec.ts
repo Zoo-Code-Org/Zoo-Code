@@ -10,6 +10,9 @@ const { mockGetAccessToken, mockForceRefreshAccessToken, mockGetModels } = vi.ho
 	mockGetModels: vi.fn(),
 }))
 
+/** The one production call this test replaces: a non-streaming chat completion. */
+type CompletionCreateSeam = { create: (body: unknown) => Promise<unknown> }
+
 vi.mock("../../../integrations/kimi-code/oauth", () => ({
 	kimiCodeOAuthManager: {
 		getAccessToken: mockGetAccessToken,
@@ -138,7 +141,10 @@ describe("KimiCodeHandler", () => {
 		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "oauth" })
 		const unauthorized = Object.assign(new Error("Unauthorized"), { status: 401 })
 		const createCompletion = vi
-			.spyOn((handler as any).client.chat.completions, "create")
+			// `client` is protected on the handler, so the mock reaches it by bracket
+			// access; the seam is narrowed to the single create call the mock replaces
+			// (same shape as anthropic-vertex.spec.ts:277/581) instead of widening to `any`.
+			.spyOn(handler["client"].chat.completions as unknown as CompletionCreateSeam, "create")
 			.mockRejectedValueOnce(unauthorized)
 			.mockResolvedValueOnce({ choices: [{ message: { content: "retried" } }] })
 
