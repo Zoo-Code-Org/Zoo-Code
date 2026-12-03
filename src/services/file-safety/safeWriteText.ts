@@ -505,10 +505,15 @@ export async function safeWriteText(
 	await fs.mkdir(dirPath, { recursive: true })
 	await fs.access(dirPath)
 
-	// Create the staging directory only when we generate the temp file there;
-	// callers supplying their own tempPath (e.g. safeWriteJson) must not be left
-	// with an empty .file-safety-staging directory behind. Track the directory this
-	// write created so its cleanup removes its own directory, not a shared one.
+	// Create the staging directory only when we generate the temp file there: a caller
+	// that hands over its own staging name must not be left with an empty
+	// .file-safety-staging directory beside its target. No production caller passes
+	// tempPath today - guardedWrite stages inside the directory this function makes,
+	// and safeWriteJson borrows only resolveLockKey and resolvePublishTarget from
+	// this module, never the publish itself - so the option is
+	// waiting for the unit that gives it a consumer, and the branch below is written
+	// for that consumer rather than for a caller that exists now. Track the directory
+	// this write created so its cleanup removes its own directory, not a shared one.
 	let stagingDir: string | null = null
 	let tempPath: string
 	let stagingIdentity: StagingIdentity | undefined
