@@ -5465,6 +5465,115 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		type PerViewWriteSeam = {
+			_saveViewLocalStateFromMutation: (values: unknown) => Promise<void>
+		}
+		const siblingPin = (view: ClineProvider) => (view["viewLocalState"] as { mode?: string }).mode
+
+		it("keeps a newer shared write from a sibling view when this view's per-view store fails", async () => {
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(console, "info").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				provider.contextProxy,
+				new WebviewFocusTracker(),
+			)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+			await provider.setValue("mode", "code")
+			expect(provider.contextProxy.getValue("mode")).toBe("code")
+			try {
+				// The per-view persistence seam is private, and spying it is the only way to land a newer
+				// sibling write inside the failure window of this view's own store. AGENTS.md allows the
+				// double assertion here because no typed seam exposes the method.
+				const perViewWrite = vi
+					.spyOn(provider as unknown as PerViewWriteSeam, "_saveViewLocalStateFromMutation")
+					.mockImplementation(async () => {
+						await sibling.setValue("mode", "architect")
+						throw new Error("per-view persistence failed")
+					})
+				try {
+					await expect(provider.setValue("mode", "code")).rejects.toThrow("per-view persistence failed")
+				} finally {
+					perViewWrite.mockRestore()
+				}
+				// The sibling's write landed after this view's shared write and succeeded, so it owns the
+				// shared mode now: this view's compensation must leave it alone.
+				expect(provider.contextProxy.getValue("mode")).toBe("architect")
+				expect(siblingPin(sibling)).toBe("architect")
+			} finally {
+				await sibling.dispose()
+				await ClineProvider["persistedViewStateWriteQueue"]
+			}
+		})
+
+		it("still rolls back the shared mode when no newer shared write landed", async () => {
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(console, "info").mockImplementation(() => {})
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			// Seed a prior shared mode so the compensation has a real state to restore.
+			await provider.contextProxy.setValue("mode", "architect")
+			try {
+				const perViewWrite = vi
+					.spyOn(provider as unknown as PerViewWriteSeam, "_saveViewLocalStateFromMutation")
+					.mockRejectedValue(new Error("per-view persistence failed"))
+				try {
+					await expect(provider.setValue("mode", "code")).rejects.toThrow("per-view persistence failed")
+				} finally {
+					perViewWrite.mockRestore()
+				}
+				// Nothing wrote the shared mode after this view did, so the compensation still owns it and
+				// must undo the write.
+				expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			} finally {
+				await ClineProvider["persistedViewStateWriteQueue"]
+			}
+		})
+
+		it("keeps a newer shared write per key when a multi-key compensation is partly owned", async () => {
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(console, "info").mockImplementation(() => {})
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				provider.contextProxy,
+				new WebviewFocusTracker(),
+			)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+			await provider.setValues({ mode: "architect", currentApiConfigName: "profile-x" })
+			try {
+				const perViewWrite = vi
+					.spyOn(provider as unknown as PerViewWriteSeam, "_saveViewLocalStateFromMutation")
+					.mockImplementation(async () => {
+						await sibling.setValue("currentApiConfigName", "profile-y")
+						throw new Error("per-view persistence failed")
+					})
+				try {
+					const failedWrite = provider.setValues({ mode: "code", currentApiConfigName: "profile-z" })
+					await expect(failedWrite).rejects.toThrow("per-view persistence failed")
+				} finally {
+					perViewWrite.mockRestore()
+				}
+				// Only the key nobody wrote after this view may be rolled back: the overtaken key belongs to
+				// the sibling's successful write, the untouched key still belongs to this view.
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("profile-y")
+				expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			} finally {
+				await sibling.dispose()
+				await ClineProvider["persistedViewStateWriteQueue"]
+			}
+		})
+
 		it("should sync the view-local buffer when creating and activating a profile", async () => {
 			const provider = new ClineProvider(
 				mockContext,

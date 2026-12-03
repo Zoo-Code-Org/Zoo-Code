@@ -3094,7 +3094,7 @@ export class ClineProvider
 			await this.setValue("mode", newMode)
 		} catch (error) {
 			try {
-				await this.contextProxy.setValue("mode", previousMode)
+				await this._restoreSharedValuesAfterFailedViewWrite({ mode: previousMode }, { mode: newMode })
 			} catch (rollbackError) {
 				this.log(
 					`[handleModeSwitch] Failed to roll back shared mode after persistence failure: ${
@@ -5964,7 +5964,7 @@ export class ClineProvider
 		} catch (error) {
 			// The per-view record did not land: restore the prior shared value so the two
 			// persistence layers cannot diverge, then surface the original failure.
-			await this._restoreSharedValuesAfterFailedViewWrite(previousSharedValues)
+			await this._restoreSharedValuesAfterFailedViewWrite(previousSharedValues, { [key]: value })
 			throw error
 		}
 	}
@@ -5974,9 +5974,22 @@ export class ClineProvider
 	 * per-view persistence failed so the shared store cannot move ahead of the per-view
 	 * record. A failed rollback is logged; the original failure is what callers see.
 	 */
-	private async _restoreSharedValuesAfterFailedViewWrite(previous: RooCodeSettings): Promise<void> {
+	private async _restoreSharedValuesAfterFailedViewWrite(
+		previous: RooCodeSettings,
+		written: RooCodeSettings,
+	): Promise<void> {
+		// A newer shared write can land while this view's per-view persistence is failing. Only restore
+		// the keys this setter still owns: a key whose shared value no longer matches what this setter
+		// wrote was committed by a newer operation, and that value must survive this compensation.
+		const owned = Object.entries(previous).filter(
+			([key]) =>
+				this.contextProxy.getValue(key as keyof RooCodeSettings) === written[key as keyof RooCodeSettings],
+		)
+		if (owned.length === 0) {
+			return
+		}
 		try {
-			await this.contextProxy.setValues(previous)
+			await this.contextProxy.setValues(Object.fromEntries(owned) as RooCodeSettings)
 		} catch (rollbackError) {
 			this.log(
 				`[ClineProvider] Shared-state rollback after failed per-view write failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
@@ -6050,7 +6063,7 @@ export class ClineProvider
 		} catch (error) {
 			// The per-view record did not land: restore the prior shared values so the two
 			// persistence layers cannot diverge, then surface the original failure.
-			await this._restoreSharedValuesAfterFailedViewWrite(previousSharedValues)
+			await this._restoreSharedValuesAfterFailedViewWrite(previousSharedValues, sanitizedValues)
 			throw error
 		}
 	}
