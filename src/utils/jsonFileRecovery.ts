@@ -27,8 +27,9 @@ function isReplacementLeftover(absoluteFilePath: string, entry: string): boolean
  * The lock is taken on the key resolveLockKey produces, the way deleteJsonFile below
  * takes it: recovery through an alias serializes with a writer holding the referent's
  * lock, and the leftover scan is named after the referent spelling too. Leftovers named
- * for another spelling - the alias the caller passed - are outside this pass's view, the
- * same trade the delete comment records.
+ * for another spelling - the alias the caller passed - are outside this pass's view: a
+ * delete sweeps them ahead of its unlink, and restoring from a copy only the alias name
+ * remembers would resurrect content somebody deleted on purpose.
  */
 export async function recoverMissingJsonFile(
 	filePath: string,
@@ -88,29 +89,56 @@ export async function recoverMissingJsonFile(
  * through an alias contends with the writer that holds the referent's lock, and what
  * the unlink removes is the referent: the link the caller named survives as a dangling
  * symlink, and a caller that wants its own spelling removed has to remove it itself.
+ * The sweep covers both namings - the referent's basename and the spelling the caller
+ * handed in - because a writer that published through an alias named its backups after
+ * that alias, and neither pass would ever read those copies again once the referent is
+ * gone.
  * Computing that key is fail-closed. If the filesystem will not answer what the path
  * refers to, the delete does not happen at all and the caller receives that error
  * rather than an unlocked deletion under a key that names something else.
  */
 export async function deleteJsonFile(filePath: string): Promise<void> {
-	// Resolved before the lock is taken, the way guardedWrite.ts:192 and DiffViewProvider.ts:722
-	// resolve for a write. The key below is the one the writer holds, so the contention is real,
-	// and everything the loop unlinks is named from it: for an alias that is the referent, its
-	// leftovers, and the backup prefix built from the referent's basename rather than the
-	// spelling the caller passed in.
-	await withFileLock(await resolveLockKey(path.resolve(filePath)), async (absoluteFilePath) => {
+	// Resolved before the lock is taken, the way guardedWrite resolves for a publish and the way
+	// DiffViewProvider resolves for its teardown write. The key below is the one the writer holds,
+	// so the contention is real, and every name the loop unlinks comes from the key it resolved
+	// to: for an alias that is the referent plus the leftovers named from the referent's basename.
+	// The spelling the caller handed in contributes a second set of names, because a writer asked
+	// to publish through the alias named its backups after the alias, and those copies do not match
+	// the referent-named prefix - so they are swept in the same pass, ahead of the unlink, instead
+	// of being left beside a referent that no longer exists.
+	const requestedPath = path.resolve(filePath)
+	await withFileLock(await resolveLockKey(requestedPath), async (absoluteFilePath) => {
+		const referentDirectory = path.dirname(absoluteFilePath)
 		let entries: string[]
 		try {
-			entries = await fs.readdir(path.dirname(absoluteFilePath))
+			entries = await fs.readdir(referentDirectory)
 		} catch (error: unknown) {
 			if (getErrorCode(error) === "ENOENT") return
 			throw error
 		}
-		const leftovers = entries.filter((entry) => isReplacementLeftover(absoluteFilePath, entry))
-		for (const target of [
-			...leftovers.map((entry) => path.join(path.dirname(absoluteFilePath), entry)),
-			absoluteFilePath,
-		]) {
+		const leftovers = entries
+			.filter((entry) => isReplacementLeftover(absoluteFilePath, entry))
+			.map((entry) => path.join(referentDirectory, entry))
+		if (requestedPath !== absoluteFilePath) {
+			const requestedDirectory = path.dirname(requestedPath)
+			let requestedEntries = entries
+			if (requestedDirectory !== referentDirectory) {
+				try {
+					requestedEntries = await fs.readdir(requestedDirectory)
+				} catch (error: unknown) {
+					// A directory the caller's spelling sits in that is not there gives the same answer
+					// as an empty listing: nothing was ever named after that spelling.
+					if (getErrorCode(error) !== "ENOENT") throw error
+					requestedEntries = []
+				}
+			}
+			for (const entry of requestedEntries) {
+				if (isReplacementLeftover(requestedPath, entry)) {
+					leftovers.push(path.join(requestedDirectory, entry))
+				}
+			}
+		}
+		for (const target of [...leftovers, absoluteFilePath]) {
 			try {
 				await fs.unlink(target)
 			} catch (error: unknown) {

@@ -613,7 +613,47 @@ describe("safeWriteJson - the EPERM fallback against an alias target", () => {
 		await recoveryDuringFallback("real")
 	})
 
-	itPosix("restores a real renamed-aside text for an alias-side recovery once no writer holds the lock", async () => {
-		await recoveryAfterCrash("real")
+	// The delete half of the same spelling question the two rows above answer for a recovery pass:
+	// leftovers are named after whichever spelling a writer was asked to publish, so a directory that
+	// saw alias-side writes holds backups under the alias basename too, and a delete asked for through
+	// the alias has to sweep both namings before it unlinks the referent - otherwise the copy named
+	// for the caller's spelling outlives the file it backs and neither pass will ever read it again.
+	// E13 models the alias at the seam so the Windows lane runs the claim; E14 runs it against a real
+	// link on the lanes that can create one, for the reason the block above E5 gives.
+	const deleteSweepsBothSpellings = async (kind: "modelled" | "real"): Promise<void> => {
+		const committed = { message: "committed before the alias delete" }
+		const aliasLeftover = path.join(dir, ".alias.json.bak_stale.tmp")
+		const referentLeftover = path.join(dir, ".target.json.bak_stale.tmp")
+		if (kind === "real") {
+			await fs.writeFile(referent, JSON.stringify(committed), "utf8")
+			await fs.symlink(referent, alias)
+		} else {
+			await stageAliasFixture(committed)
+		}
+		await fs.writeFile(aliasLeftover, JSON.stringify({ named: "for the caller's spelling" }), "utf8")
+		await fs.writeFile(referentLeftover, JSON.stringify({ named: "for the referent" }), "utf8")
+
+		await deleteJsonFile(alias)
+
+		expect(await missing(referent), "the referent the alias names is gone").toBe(true)
+		expect(await leftoverNames()).toEqual([])
+		if (kind === "real") {
+			expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true)
+			await expect(fs.stat(alias)).rejects.toMatchObject({ code: "ENOENT" })
+		} else {
+			expect(seam.links.get(alias)).toBe(referent)
+		}
+		// And the pass that used to leave it behind still refuses to restore from it, so the delete is
+		// final rather than a rename into a copy a later reader would pick up.
+		expect(await recoverThroughAliasSpelling(kind)).toBe("RECOVERED-false")
+		expect(await missing(referent), "a recovery asked through the alias finds nothing to restore").toBe(true)
+	}
+
+	it("deletes the leftovers named for either spelling ahead of the referent", async () => {
+		await deleteSweepsBothSpellings("modelled")
+	})
+
+	itPosix("deletes a real alias's leftovers under both spellings ahead of the referent", async () => {
+		await deleteSweepsBothSpellings("real")
 	})
 })

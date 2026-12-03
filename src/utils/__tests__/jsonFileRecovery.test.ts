@@ -320,6 +320,89 @@ describe("reader recovery", () => {
 		await expect(fs.readFile(alias, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
 	})
 
+	// The alias half of the delete: a leftover named after the spelling the caller passed is a file some
+	// earlier writer left beside the referent, and once the referent is gone nothing will ever read it
+	// again - recovery is keyed to the referent's spelling too, so that copy sits outside both passes.
+	// It used to survive the delete, which is the leftover the review asks about. The link geometry is
+	// handed over by a realpath spy for the same reason the three rows above hand over theirs
+	// (fs.symlink on a file answers EPERM on the Windows lane); the files, the sweep and the assertions
+	// all run on the real filesystem, and the real-link twin runs in
+	// safeWriteJson.epermFallback.spec.ts.
+	it("sweeps the leftover named for the caller's spelling before unlinking the referent", async () => {
+		const alias = path.join(dir, "history_item_alias.json")
+		const aliasBackup = path.join(dir, ".history_item_alias.json.bak_stale.tmp")
+		await fs.writeFile(target, JSON.stringify({ committed: true }))
+		await fs.writeFile(aliasBackup, JSON.stringify({ stale: true }))
+		const actualFs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const unlinked: string[] = []
+		vi.mocked(fs.unlink).mockClear()
+		vi.mocked(fs.unlink).mockImplementation(async (unlinkPath: Parameters<typeof fs.unlink>[0]) => {
+			unlinked.push(String(unlinkPath))
+			await actualFs.unlink(unlinkPath)
+		})
+		const realpathSpy = vi.spyOn(fs, "realpath").mockResolvedValueOnce(path.resolve(target))
+		try {
+			await deleteJsonFile(alias)
+		} finally {
+			realpathSpy.mockRestore()
+			vi.mocked(fs.unlink).mockRestore()
+		}
+		// Both spellings' leftovers go, and they go ahead of the unlink: a referent that is already
+		// gone leaves a later pass facing the backups alone, which is the order the delete promise kept.
+		const names = unlinked.map((unlinkedPath: string) => path.basename(unlinkedPath))
+		expect(names).toContain(".history_item_alias.json.bak_stale.tmp")
+		expect(names).toContain(".history_item.json.bak_1_saved.tmp")
+		expect(names[names.length - 1]).toBe("history_item.json")
+		expect(names.indexOf(".history_item_alias.json.bak_stale.tmp")).toBeLessThan(names.length - 1)
+		expect(fsSync.existsSync(aliasBackup)).toBe(false)
+		expect(fsSync.existsSync(backup)).toBe(false)
+		expect(fsSync.existsSync(target)).toBe(false)
+	})
+
+	// The sweep has to look in the directory the caller's spelling sits in, not only the referent's:
+	// a link can live beside one file and name another, and a writer that published through it named
+	// its backups after it, in that directory. The row supplies the link through the seam the rows
+	// above use; both directories are real.
+	it("sweeps a leftover in the directory the caller's spelling sits in", async () => {
+		const otherDir = await fs.mkdtemp(path.join(os.tmpdir(), "json-recovery-alias-dir-"))
+		const alias = path.join(otherDir, "history_item_alias.json")
+		const aliasBackup = path.join(otherDir, ".history_item_alias.json.bak_stale.tmp")
+		try {
+			await fs.writeFile(target, JSON.stringify({ committed: true }))
+			await fs.writeFile(aliasBackup, JSON.stringify({ stale: true }))
+			const realpathSpy = vi.spyOn(fs, "realpath").mockResolvedValueOnce(path.resolve(target))
+			try {
+				await deleteJsonFile(alias)
+			} finally {
+				realpathSpy.mockRestore()
+			}
+			expect(fsSync.existsSync(aliasBackup)).toBe(false)
+			expect(fsSync.existsSync(backup)).toBe(false)
+			expect(fsSync.existsSync(target)).toBe(false)
+		} finally {
+			await fs.rm(otherDir, { recursive: true, force: true })
+		}
+	})
+	// The other half of the same trade, written down so that a change to either pass has to answer
+	// it: recovery still aims only at the referent's spelling. An alias-named copy is not a candidate
+	// to restore, and that is what keeps a deliberately deleted referent from being resurrected by a
+	// backup only the alias name remembers.
+	it("keeps an alias-named backup out of the recovery pass", async () => {
+		const alias = path.join(dir, "history_item_alias.json")
+		const aliasBackup = path.join(dir, ".history_item_alias.json.bak_stale.tmp")
+		await fs.rm(backup)
+		await fs.writeFile(aliasBackup, JSON.stringify({ stale: true }))
+		const realpathSpy = vi.spyOn(fs, "realpath").mockResolvedValueOnce(path.resolve(target))
+		let outcome: string
+		try {
+			outcome = "RECOVERED-" + String(await recoverMissingJsonFile(alias, { waitForStaleLock: false }))
+		} finally {
+			realpathSpy.mockRestore()
+		}
+		expect(outcome).toBe("RECOVERED-false")
+		expect(fsSync.existsSync(aliasBackup)).toBe(true)
+		expect(fsSync.existsSync(target)).toBe(false)
+	})
 	it("does not create a missing task directory", async () => {
 		await fs.rm(dir, { recursive: true })
 		await expect(recoverMissingJsonFile(target)).resolves.toBe(false)
