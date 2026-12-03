@@ -110,7 +110,7 @@ describe("BaseOpenAiCompatibleProvider Timeout Configuration", () => {
 	})
 
 	it("should use custom timeout value from getApiRequestTimeout", () => {
-		;(getApiRequestTimeout as any).mockReturnValue(1800000) // 30 minutes in ms
+		vi.mocked(getApiRequestTimeout).mockReturnValue(1_800_000) // 30 minutes in ms
 
 		new TestOpenAiCompatibleProvider("test-api-key")
 
