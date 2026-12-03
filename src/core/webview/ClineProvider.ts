@@ -648,6 +648,14 @@ export class ClineProvider
 	 */
 	private viewLocalState: Partial<ExtensionState> = {}
 	/**
+	 * The profile name whose read most recently failed for this view. A pin alone does not
+	 * mean unreadable settings: the persisted load writes the pin name into the buffer
+	 * before it resolves the profile, so a view that has simply not finished loading
+	 * looks identical to a view whose pinned profile could not be read. Only a failure
+	 * that actually happened is recorded here, and delivering settings clears it.
+	 */
+	private unresolvedPinnedProfileRead: string | undefined
+	/**
 	 * Fields mutated after loadViewState cleared the set: a completed mutation (including a
 	 * clear) wins over the persisted values an in-flight load read, so a stale load can never
 	 * re-apply a value the user changed while the load was in flight.
@@ -1524,10 +1532,15 @@ export class ClineProvider
 						name: persisted.currentApiConfigName,
 					})
 					loadedState.apiConfiguration = apiConfiguration as ProviderSettings
+					// The profile resolved: the record no longer describes this buffer, so drop it.
+					this.unresolvedPinnedProfileRead = undefined
 				} catch (error) {
 					this.log(
 						`[loadViewState] Unable to resolve API profile '${persisted.currentApiConfigName}' for viewId ${this.viewId}: ${error instanceof Error ? error.message : String(error)}`,
 					)
+					// Record the failure by name: this is the load-side witness that the pinned profile
+					// could not be read, as opposed to a load that has not run or has not finished.
+					this.unresolvedPinnedProfileRead = persisted.currentApiConfigName
 				}
 			}
 
@@ -4829,6 +4842,11 @@ export class ClineProvider
 					// mutation aborted by this read alone would have had to compensate anyway.
 					if (!deletedPin && instance !== this) {
 						unresolvedPins.push({ pinName, error })
+					} else if (!deletedPin) {
+						// This view's own pin: record it so a task started here cannot run another
+						// profile's settings under the pinned name. A deleted pin is excluded for the same
+						// reason the sibling path excludes it - the deletion path re-points this view.
+						this.unresolvedPinnedProfileRead = pinName
 					}
 
 					this.log(
@@ -6814,6 +6832,11 @@ export class ClineProvider
 	 * sync with global state changes that would otherwise be invisible behind mergedStateValues.
 	 */
 	private _updateViewLocalStateFromMutation(values: Partial<RooCodeSettings> & Partial<ExtensionState>): void {
+		// One clear point for every write path that runs through a mutation: once the
+		// pinned settings are in the buffer, an earlier read failure is stale.
+		if ("apiConfiguration" in values) {
+			this.unresolvedPinnedProfileRead = undefined
+		}
 		if ("mode" in values) {
 			this.viewLocalStateMutatedFields.add("mode")
 			const val = values.mode
@@ -7622,6 +7645,18 @@ export class ClineProvider
 			organizationAllowList,
 			diffFuzzyThreshold,
 		} = await this.getState()
+		// A pinned profile whose read failed leaves this view buffer without its own
+		// settings while getState still reports the pinned name. Pairing that name with
+		// the shared store's configuration would let the task send requests with one
+		// profile's settings and record a different profile's name in its history, so the
+		// refusal is explicit. Only a recorded read failure counts: a buffer that has
+		// not been populated yet is not a failure and must not block a task.
+		const unresolvedPin = this.pinnedProfileName
+		if (unresolvedPin !== undefined && this.unresolvedPinnedProfileRead === unresolvedPin) {
+			throw new Error(
+				`[ClineProvider#createTask] Refusing to start a task: this view is pinned to the profile '${unresolvedPin}' but its settings could not be read, so the task would run the shared profile settings under the pinned name.`,
+			)
+		}
 		const effectiveApiConfiguration = getEffectiveTaskApiConfiguration(
 			apiConfiguration,
 			options.handoffExecutionContext,

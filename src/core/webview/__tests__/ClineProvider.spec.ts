@@ -14392,6 +14392,94 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("starts a task for a view whose pinned settings have not been delivered yet", async () => {
+			// Regression against the conflation: an unpopulated buffer looks exactly like an
+			// unreadable pin, but no read has failed here, so the task must start.
+			provider["viewLocalState"] = { currentApiConfigName: "default" }
+
+			await expect(provider.createTask(undefined, undefined, undefined, {})).resolves.toBeDefined()
+		})
+
+		it("refuses a task when the restored view state names a profile whose read failed", async () => {
+			// Reviewer's main route: the restored state carries the profile name, the profile
+			// read rejects inside loadViewState, and the buffer is left holding a name with no
+			// settings. Harness follows the profile-lookup-failure row above.
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			// @ts-ignore - Replace providerSettingsManager with a failing test double.
+			p.providerSettingsManager = {
+				getProfile: vi.fn().mockRejectedValue(new Error("profile missing")),
+				runExclusiveAcrossInstances: runManagerSectionInline,
+			}
+			await p.saveViewState("currentApiConfigName", "restored-pin")
+			await p["setViewStateId"]("stable-sidebar-view")
+
+			expect(p["viewLocalState"].currentApiConfigName).toBe("restored-pin")
+			expect(p["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			expect(p["unresolvedPinnedProfileRead"]).toBe("restored-pin")
+			const error = await p.createTask(undefined, undefined, undefined, {}).catch((e) => e)
+			expect(error).toBeInstanceOf(Error)
+			if (error instanceof Error) {
+				expect(error.message).toContain(
+					"[ClineProvider#createTask] Refusing to start a task: this view is pinned to the profile 'restored-pin'",
+				)
+			}
+			await p.dispose()
+		})
+
+		it("refuses a task after this view's own pin failed to resolve during a shared-settings snapshot", async () => {
+			// Direct route to the record point: the snapshot is private, bracket access is how
+			// AGENTS.md says to reach a private member, and includeSelf opts this view into its
+			// own snapshot - the only shape that reaches the own-pin branch.
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
+				const readName = "name" in params && params.name ? params.name : ""
+				if (readName === "unreadable-pin") {
+					throw new Error("pinned profile read failed")
+				}
+				return { name: readName, id: "fresh-id", apiProvider: providerIdentifiers.anthropic }
+			})
+			provider["viewLocalState"] = { currentApiConfigName: "unreadable-pin" }
+
+			const snapshotError = await provider["snapshotSiblingOverlaysBeforeSharedSettingsWrite"](
+				"activated-profile",
+				{ includeSelf: true },
+			).then(
+				() => undefined,
+				(error) => (error instanceof Error ? error.message : String(error)),
+			)
+
+			expect(provider["unresolvedPinnedProfileRead"]).toBe("unreadable-pin")
+			const error = await provider.createTask(undefined, undefined, undefined, {}).catch((e) => e)
+			expect(error).toBeInstanceOf(Error)
+			if (error instanceof Error) {
+				expect(error.message).toContain("pinned to the profile 'unreadable-pin'")
+			}
+			expect(String(snapshotError)).not.toBe("pinned profile read failed")
+		})
+
+		it("starts a task when the view is re-pinned to another profile after a recorded read failure", async () => {
+			provider["viewLocalState"] = { currentApiConfigName: "second-pin" }
+			provider["unresolvedPinnedProfileRead"] = "first-pin"
+
+			await expect(provider.createTask(undefined, undefined, undefined, {})).resolves.toBeDefined()
+		})
+
+		it("starts a task once the pinned settings are delivered after a recorded read failure", async () => {
+			provider["viewLocalState"] = { currentApiConfigName: "delivered-pin" }
+			provider["unresolvedPinnedProfileRead"] = "delivered-pin"
+
+			await provider["_saveViewLocalStateFromMutation"]({
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			})
+
+			await expect(provider.createTask(undefined, undefined, undefined, {})).resolves.toBeDefined()
+		})
+
 		it("restores the previous mode when custom-mode registration fails during createTask", async () => {
 			await provider.setValues({ mode: "architect" })
 			// setValues mirrors the write into the view buffer; drop it so this case
