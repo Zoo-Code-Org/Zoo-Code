@@ -169,11 +169,55 @@ describe("KimiCodeOAuthManager", () => {
 		})
 		const tokenPromise = manager.getAccessToken()
 
+		// The assertion is attached before the clock moves: the deadline rejects this promise during
+		// the timer step, so the awaiting assertion is what holds the rejection.
+		const rejection = expect(tokenPromise).rejects.toMatchObject({
+			name: "TimeoutError",
+			message: "Kimi Code OAuth request timed out",
+		})
+
 		await vi.advanceTimersByTimeAsync(30_000)
-		await expect(tokenPromise).resolves.toBeNull()
+		await rejection
 		expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true)
 		expect(values.has("kimi-code-oauth-credentials")).toBe(true)
 		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("surfaces the token refresh deadline as its own typed timeout, not as a cancellation", async () => {
+		// Answering null for every refresh failure used to reach the caller as the generic "sign in
+		// from provider settings" error, which is what made a stalled POST indistinguishable from
+		// being signed out. The deadline is the failure the manager now re-raises, so the type, the
+		// message and the distance from the cancellation contract are pinned at the manager boundary.
+		vi.useFakeTimers()
+		const { context, values } = createContext()
+		values.set(
+			"kimi-code-oauth-credentials",
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+			return new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+			})
+		})
+		// Captured before the clock moves, so the rejection is observed by this row and not by the
+		// unhandled-rejection handler during the timer step.
+		const pending = captureError(manager.getAccessToken())
+		await vi.advanceTimersByTimeAsync(30_000)
+		const error = await pending
+		expect(error.name, "the deadline keeps the repository timeout name").toBe("TimeoutError")
+		expect(error.message).toBe("Kimi Code OAuth request timed out")
+		expect(error.name, "the deadline is not laundered into the cancellation contract").not.toBe("AbortError")
+		expect(error.cause, "a timeout carries no cancellation cause").toBeUndefined()
+		// The rejection is the deadline's own object: the guard re-raises it instead of wrapping it.
+		expect(
+			vi.mocked(fetch).mock.calls[0][1]?.signal?.reason,
+			"no wrapper stands between the deadline and the caller",
+		).toBe(error)
+		expect(values.has("kimi-code-oauth-credentials"), "the stored pair survives a stalled POST").toBe(true)
+		expect(vi.getTimerCount()).toBe(0)
+		vi.useRealTimers()
 	})
 
 	it("bounds the answered body read with the request deadline", async () => {

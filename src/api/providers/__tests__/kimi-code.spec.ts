@@ -127,6 +127,26 @@ describe("KimiCodeHandler", () => {
 		}).rejects.toThrow("Not authenticated with Kimi Code")
 	})
 
+	it("surfaces a token refresh deadline unchanged instead of the sign-in error", async () => {
+		// The manager re-raises its deadline as a typed timeout and the provider has no mapping for
+		// it: a POST that never got an answer must stay distinguishable from a signed-out session,
+		// which is exactly what the "Not authenticated" null path above cannot express.
+		const deadline = Object.assign(new Error("Kimi Code OAuth request timed out"), { name: "TimeoutError" })
+		mockGetAccessToken.mockRejectedValueOnce(deadline)
+		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "oauth" })
+		const createCompletion = completionsCreate(handler)
+		const error = await captureError(handler.completePrompt("test"))
+		expect(error, "the provider does not replace the deadline with its own error").toBe(deadline)
+		expect(error.name).toBe("TimeoutError")
+		expect(error.message).toBe("Kimi Code OAuth request timed out")
+		expect(error.message, "a timeout is not reported as a missing sign-in").not.toContain("Not authenticated")
+		expect(
+			createCompletion,
+			"a deadline during token resolution issues no completion request",
+		).not.toHaveBeenCalled()
+		expect(mockForceRefreshAccessToken, "a deadline does not start a second OAuth refresh").not.toHaveBeenCalled()
+	})
+
 	it("throws error when API key auth is missing the key", async () => {
 		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "api-key" })
 		const gen = handler.createMessage("system", [{ role: "user", content: "test" }])

@@ -72,6 +72,19 @@ class KimiCodeOAuthError extends Error {
 	}
 }
 
+/** The request deadline's own failure, typed so a timeout is distinguishable from a
+ * cancellation without reading its message. The name follows the timeout contract the
+ * repository already uses for provider timeouts (abort-signal.ts classifies a signal whose
+ * reason is named "TimeoutError", and openai.ts:700 treats that name as a timeout rather
+ * than a user cancellation); the message is the string the deadline already raised as a
+ * plain Error, so nothing that prints it sees new text. */
+class KimiCodeOAuthTimeoutError extends Error {
+	constructor() {
+		super("Kimi Code OAuth request timed out")
+		this.name = "TimeoutError"
+	}
+}
+
 /** The cancellation contract shared with the provider layer: name AbortError, cause kept. */
 function createOAuthAbortError(cause?: unknown): Error {
 	const error = new Error("The Kimi Code OAuth request was aborted")
@@ -99,10 +112,7 @@ async function postForm(
 	const forwardAbort = () => controller.abort(signal?.reason)
 	if (signal?.aborted) forwardAbort()
 	else signal?.addEventListener("abort", forwardAbort, { once: true })
-	const timeout = setTimeout(
-		() => controller.abort(new Error("Kimi Code OAuth request timed out")),
-		OAUTH_REQUEST_TIMEOUT_MS,
-	)
+	const timeout = setTimeout(() => controller.abort(new KimiCodeOAuthTimeoutError()), OAUTH_REQUEST_TIMEOUT_MS)
 	const settle = () => {
 		signal?.removeEventListener("abort", forwardAbort)
 		clearTimeout(timeout)
@@ -444,6 +454,10 @@ export class KimiCodeOAuthManager {
 						return true
 					})
 				}
+				// The request deadline is the one failure re-raised rather than answered with null: it is
+				// typed, and answering null for it would reach the caller as the generic "sign in from
+				// provider settings" error even though the pair is intact and a retry could succeed.
+				if (error instanceof KimiCodeOAuthTimeoutError) throw error
 				// Waiter detachment does not abort the shared POST. This guard covers an abort from
 				// another source, and reaches each caller as one instead of the "not authenticated" null path.
 				if (controller.signal.aborted) throw createOAuthAbortError()
