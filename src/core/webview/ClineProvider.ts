@@ -1892,6 +1892,29 @@ export class ClineProvider
 		}
 
 		this._disposed = true
+		try {
+			await this.disposeUnlocked()
+		} finally {
+			// Deregistration must not depend on the cleanup above completing: a
+			// throwing disposable (e.g. an MCP client whose disposal rejects)
+			// would otherwise leave this provider registered while _disposed is
+			// already set, so no later retry could repair the registration.
+			ClineProvider.activeInstances.delete(this)
+
+			// Clean up any event listeners attached to this provider
+			this.removeAllListeners()
+
+			McpServerManager.unregisterProvider(this)
+		}
+	}
+
+	/**
+	 * The cleanup body of dispose(). It runs inside the try above so that a step which
+	 * throws or rejects before the disposables - a webview subscription disposer, a
+	 * rejected view disposal, a pending-operation clear - cannot leave this provider
+	 * registered while _disposed is already set.
+	 */
+	private async disposeUnlocked(): Promise<void> {
 		this._postStateToWebviewThrottled.cancel()
 		this.stopWebviewWatchdog()
 		this.diagnosticsRecorder.record({ boundary: "provider", phase: "start", type: "dispose" })
@@ -1933,31 +1956,18 @@ export class ClineProvider
 			CloudService.instance.off("settings-updated", this.handleCloudSettingsUpdate)
 		}
 
-		try {
-			this._workspaceTracker?.dispose()
-			this._workspaceTracker = undefined
-			await this.mcpHub?.unregisterClient()
-			this.mcpHub = undefined
-			await this.skillsManager?.dispose()
-			this.skillsManager = undefined
-			await this.marketplaceManager?.cleanup()
-			this.customModesManager?.dispose()
-			this.taskTitleService.dispose()
-			this.taskHistoryStore.dispose()
-			this.diagnosticsRequestBroker.dispose()
-			this.log("Disposed all disposables")
-		} finally {
-			// Deregistration must not depend on the cleanup above completing: a
-			// throwing disposable (e.g. an MCP client whose disposal rejects)
-			// would otherwise leave this provider registered while _disposed is
-			// already set, so no later retry could repair the registration.
-			ClineProvider.activeInstances.delete(this)
-
-			// Clean up any event listeners attached to this provider
-			this.removeAllListeners()
-
-			McpServerManager.unregisterProvider(this)
-		}
+		this._workspaceTracker?.dispose()
+		this._workspaceTracker = undefined
+		await this.mcpHub?.unregisterClient()
+		this.mcpHub = undefined
+		await this.skillsManager?.dispose()
+		this.skillsManager = undefined
+		await this.marketplaceManager?.cleanup()
+		this.customModesManager?.dispose()
+		this.taskTitleService.dispose()
+		this.taskHistoryStore.dispose()
+		this.diagnosticsRequestBroker.dispose()
+		this.log("Disposed all disposables")
 	}
 
 	public get isViewVisible(): boolean {

@@ -833,6 +833,106 @@ describe("ClineProvider", () => {
 
 			expect(ClineProvider.getAllInstances()).toEqual([kept])
 		})
+		it("deregisters the provider when a webview disposer throws before the protected cleanup", async () => {
+			const closing = newProvider()
+			// A view subscription whose disposal throws. clearWebviewResources pops it
+			// before any disposable in the protected block, so the failure used to escape
+			// dispose() with this provider still registered.
+			closing["webviewDisposables"].push({
+				dispose: () => {
+					throw new Error("view disposer down")
+				},
+			})
+			expect(ClineProvider.getAllInstances()).toContain(closing)
+
+			await expect(closing.dispose()).rejects.toThrow("view disposer down")
+
+			expect(ClineProvider.getAllInstances()).not.toContain(closing)
+		})
+
+		it("deregisters the provider when the view itself throws during cleanup", async () => {
+			const closing = newProvider()
+			// The host view disposing itself badly happens even earlier than the
+			// subscriptions, so it needs the same protection.
+			closing["view"] = {
+				dispose: () => {
+					throw new Error("view disposal down")
+				},
+				visible: false,
+			} as unknown as ClineProvider["view"]
+			expect(ClineProvider.getAllInstances()).toContain(closing)
+
+			await expect(closing.dispose()).rejects.toThrow("view disposal down")
+
+			expect(ClineProvider.getAllInstances()).not.toContain(closing)
+		})
+
+		it("deregisters the provider when pending-operation cleanup throws", async () => {
+			const closing = newProvider()
+			// The earliest cleanup step this file can reach from a test: a throwing
+			// pending-operation store aborts dispose before any disposable is touched.
+			closing["pendingEditOperations"].clearAll = () => {
+				throw new Error("pending operations down")
+			}
+			expect(ClineProvider.getAllInstances()).toContain(closing)
+
+			await expect(closing.dispose()).rejects.toThrow("pending operations down")
+
+			expect(ClineProvider.getAllInstances()).not.toContain(closing)
+		})
+
+		it("lets a returning view claim the id when an earlier provider failed to deregister", async () => {
+			const stale = newProvider()
+			await stale["setViewStateId"]("stable-sidebar-view")
+			stale["pendingEditOperations"].clearAll = () => {
+				throw new Error("pending operations down")
+			}
+
+			await expect(stale.dispose()).rejects.toThrow("pending operations down")
+
+			// The ownership check walks the live instance registry, so a provider that
+			// stayed registered after a failed dispose would hold this id hostage and the
+			// returning view would be refused and keep its temporary id.
+			const returning = newProvider()
+			await returning["setViewStateId"]("stable-sidebar-view")
+
+			expect(returning["viewStateId"]).toBe("stable-sidebar-view")
+
+			await returning.dispose()
+			await stale.dispose()
+		})
+
+		it("deregisters on the first failed dispose so the disposed flag cannot strand the provider", async () => {
+			const closing = newProvider()
+			closing["pendingEditOperations"].clearAll = () => {
+				throw new Error("pending operations down")
+			}
+
+			await expect(closing.dispose()).rejects.toThrow("pending operations down")
+			// _disposed is already set, so this call only takes the early return: nothing
+			// after it could repair a registration that the first failure skipped.
+			await closing.dispose()
+
+			expect(ClineProvider.getAllInstances()).not.toContain(closing)
+		})
+
+		it("a provider stays listed while its own disposers run", async () => {
+			const closing = newProvider()
+			const listedWhileDisposing: boolean[] = []
+			closing["webviewDisposables"].push({
+				dispose: () => {
+					listedWhileDisposing.push(ClineProvider.getAllInstances().includes(closing))
+				},
+			})
+
+			await closing.dispose()
+
+			// Kept on purpose: deregistration runs in the finally after the cleanup body,
+			// so whatever these disposers reach - a state fan-out, a sibling-instance
+			// inspection - still sees the closing provider. Hoisting the deregistration
+			// above the cleanup would flip this, and no other row here pins that order.
+			expect(listedWhileDisposing).toEqual([true])
+		})
 	})
 
 	describe("Add to Context destination", () => {
