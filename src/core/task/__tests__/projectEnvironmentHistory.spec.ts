@@ -87,5 +87,6 @@ today
 		const projected = projectEnvironmentHistory([quoted, older, latest])
 		expect(projected[0]).toBe(quoted)
 		expect(projected[1]).toBe(older)
+		expect(projected[2]).toBe(latest)
 	})
 })
