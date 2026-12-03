@@ -543,6 +543,56 @@ describe("KimiCodeHandler", () => {
 		releaseRetry()
 	})
 
+	it("aborts the first completion attempt's signal when the caller stops while it is in flight", async () => {
+		// The row above can only speak about the retry's signal: its first attempt has already
+		// rejected with the 401 by the time the caller stops, and its per-attempt loop asserts that
+		// each signal is merged and not yet aborted. Kept pending here, the first attempt's own
+		// signal is the one read after controller.abort(), so a first attempt wired to the deadline
+		// alone - without the caller's signal merged in - cannot pass this row.
+		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "oauth" })
+		const firstAttempt = {
+			id: "cmpl-1",
+			object: "chat.completion",
+			created: 0,
+			model: "kimi-for-coding",
+			choices: [
+				{
+					index: 0,
+					message: { role: "assistant", content: "first", refusal: null },
+					logprobs: null,
+					finish_reason: "stop",
+				},
+			],
+		}
+		let releaseFirst!: () => void
+		const firstGate = new Promise<typeof firstAttempt>((resolve) => {
+			releaseFirst = () => resolve(firstAttempt)
+		})
+		// The double keeps the SDK's promise type; the value never reaches the caller because the
+		// request is cancelled while this gate is still closed (AGENTS.md last-resort cast).
+		const createCompletion = completionsCreate(handler).mockImplementationOnce(
+			(() => firstGate) as unknown as Parameters<typeof createCompletion.mockImplementationOnce>[0],
+		)
+		const controller = new AbortController()
+		const request = captureError(
+			handler.completePrompt("test", { abortSignal: controller.signal, timeoutMs: 30_000 }),
+		)
+		await vi.waitFor(() => expect(createCompletion).toHaveBeenCalledTimes(1))
+		const options = createCompletion.mock.calls[0][1]
+		expect(options).toBeDefined()
+		expect(options?.timeout).toBe(30_000)
+		expect(options?.signal).toBeInstanceOf(AbortSignal)
+		expect(options?.signal).not.toBe(controller.signal)
+		expect(options?.signal?.aborted, "the first attempt is still in flight").toBe(false)
+		const attemptSignal = options?.signal
+		controller.abort()
+		expect(attemptSignal?.aborted, "the in-flight first attempt follows the caller's stop").toBe(true)
+		// Release only after the abort is observed, so the pending request is the thing that settles.
+		releaseFirst()
+		expect((await request).name).toBe("AbortError")
+		expect(mockForceRefreshAccessToken, "a caller stop must not trigger an OAuth refresh").not.toHaveBeenCalled()
+	})
+
 	it("rejects before any request when the completePrompt signal is already aborted", async () => {
 		// OAuth auth so the token assertions below are not vacuous: without the
 		// cancellation guard, resolveAccessToken would invoke the OAuth mocks.
