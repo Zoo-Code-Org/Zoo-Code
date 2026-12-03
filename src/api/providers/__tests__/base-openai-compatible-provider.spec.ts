@@ -508,6 +508,25 @@ describe("BaseOpenAiCompatibleProvider", () => {
 	}
 
 	describe("thinking for binary-reasoning models", () => {
+		// Each half of that guard is a condition of its own, so each half gets a row of its own: the
+		// negative side has to keep thinking out of the request when only one condition holds.
+		class UnsupportedReasoningProvider extends BaseOpenAiCompatibleProvider<"plain-model"> {
+			constructor(options?: { enableReasoningEffort?: boolean }) {
+				const models: Record<"plain-model", ModelInfo> = {
+					"plain-model": { ...TEST_MODEL_INFO, supportsReasoningBinary: false },
+				}
+
+				super({
+					providerName: "PlainProvider",
+					baseURL: "https://plain.example.com/v1",
+					defaultProviderModelId: "plain-model",
+					providerModels: models,
+					apiKey: "test-api-key",
+					...options,
+				})
+			}
+		}
+
 		it("sends thinking when streaming with reasoning enabled", async () => {
 			const reasoningHandler = new BinaryReasoningProvider({ enableReasoningEffort: true })
 			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
@@ -524,6 +543,44 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			await expect(reasoningHandler.completePrompt("hello")).resolves.toBe("done")
 
 			expect(mockCreate.mock.calls[0][0].thinking).toEqual({ type: "enabled" })
+		})
+
+		it("keeps thinking out of the streamed request when reasoning effort is off", async () => {
+			const plainHandler = new BinaryReasoningProvider({ enableReasoningEffort: false })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			const chunks = await collectStream(plainHandler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of the streamed request when the model cannot signal binary reasoning", async () => {
+			const plainHandler = new UnsupportedReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			const chunks = await collectStream(plainHandler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of a completed request when reasoning effort is off", async () => {
+			const plainHandler = new BinaryReasoningProvider({ enableReasoningEffort: false })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(plainHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of a completed request when the model cannot signal binary reasoning", async () => {
+			const plainHandler = new UnsupportedReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(plainHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
 		})
 	})
 	// The base_resp envelope is how MiniMax-class providers report a failure inside a 200
