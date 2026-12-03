@@ -989,24 +989,24 @@ describe("ZAiHandler", () => {
 			const controller = new AbortController()
 			// The GLM endpoint answered, and the answer arrived after the caller had already
 			// cancelled: the provider must not turn a cancelled request into a completed prompt.
+			// The answer has to win the race against the request signal. Resolving the mock from the
+			// abort callback cannot show that: the same abort rejects the race first, so the provider
+			// never reaches the guard that discards the arrived content. So the mock hands back a
+			// pending promise - the endpoint answered on its own, nothing about it waits for the stop -
+			// the test fulfils it, and the caller stops one microtask later: after the race has taken
+			// the answer, before the provider wakes up to read the response.
+			let resolveAnswer: (value: unknown) => void = () => {}
 			mockCreate.mockImplementationOnce(
-				async (_params: unknown, options?: { signal?: AbortSignal }) =>
+				() =>
 					new Promise((resolve) => {
-						if (options?.signal?.aborted) {
-							resolve({ choices: [{ message: { role: "assistant", content: "late answer" } }] })
-						} else {
-							options?.signal?.addEventListener(
-								"abort",
-								() =>
-									resolve({ choices: [{ message: { role: "assistant", content: "late answer" } }] }),
-								{ once: true },
-							)
-						}
+						resolveAnswer = resolve
 					}),
 			)
 
 			const answered = h53.completePrompt("prompt", { abortSignal: controller.signal })
-			controller.abort()
+			resolveAnswer({ choices: [{ message: { role: "assistant", content: "late answer" } }] })
+			queueMicrotask(() => controller.abort())
+
 			const failure = await answered.then(
 				(): unknown => null,
 				(error: unknown) => error,
