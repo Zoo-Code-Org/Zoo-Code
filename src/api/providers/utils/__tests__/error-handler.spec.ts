@@ -260,8 +260,10 @@ describe("handleProviderError", () => {
 			expect(result.message).toBe("TestProvider completion error: Connection timeout")
 		})
 
-		it("shows the underlying socket reason for a terminated stream", () => {
-			const cause = Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" })
+		it.each([
+			Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+			{ message: "other side closed", code: "UND_ERR_SOCKET" },
+		])("shows the underlying socket reason for a terminated stream (%j)", (cause) => {
 			const original = new TypeError("terminated", { cause })
 
 			const result = handleProviderError(original, providerName)
@@ -272,10 +274,13 @@ describe("handleProviderError", () => {
 			expect(result.cause).toBe(original)
 		})
 
-		it("preserves the existing message when no cause is attached", () => {
-			const result = handleProviderError(new TypeError("terminated"), providerName)
-			expect(result.message).toBe("TestProvider completion error: terminated")
-		})
+		it.each([undefined, { message: " ", code: 42 }])(
+			"preserves the existing message without useful details (%j)",
+			(cause) => {
+				const result = handleProviderError(new TypeError("terminated", { cause }), providerName)
+				expect(result.message).toBe("TestProvider completion error: terminated")
+			},
+		)
 	})
 
 	describe("real-world error scenarios", () => {

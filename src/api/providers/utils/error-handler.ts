@@ -85,11 +85,18 @@ export function handleProviderError(
 		const anyErr = error as any
 		const msg = anyErr?.error?.metadata?.raw || error.message || ""
 		const cause = error.cause
-		const causeCode = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined
-		const causeDetail =
-			msg === "terminated" && cause instanceof Error
-				? ` (response stream ended unexpectedly; cause: ${cause.message}${typeof causeCode === "string" ? `; code: ${causeCode}` : ""})`
-				: ""
+		let causeDetail = ""
+		if (msg === "terminated" && cause && typeof cause === "object") {
+			const detail = []
+			if ("message" in cause && typeof cause.message === "string" && cause.message.trim()) {
+				detail.push(`cause: ${cause.message}`)
+			}
+			if ("code" in cause && typeof cause.code === "string" && cause.code.trim()) {
+				detail.push(`code: ${cause.code}`)
+			}
+			if (detail.length) causeDetail = ` (response stream ended unexpectedly; ${detail.join("; ")})`
+		}
+		const displayMessage = msg + causeDetail
 
 		// Log the original error details for debugging
 		console.error(`[${providerName}] API error:`, {
@@ -110,8 +117,8 @@ export function handleProviderError(
 		} else {
 			// Apply custom transformer if provided, otherwise use default format
 			const finalMessage = options?.messageTransformer
-				? options.messageTransformer(msg)
-				: `${providerName} ${messagePrefix} error: ${msg}${causeDetail}`
+				? options.messageTransformer(displayMessage)
+				: `${providerName} ${messagePrefix} error: ${displayMessage}`
 			wrapped = new Error(finalMessage, { cause: error })
 		}
 

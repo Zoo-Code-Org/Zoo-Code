@@ -648,6 +648,17 @@ describe("NanoGptHandler", () => {
 		expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("temperature")
 	})
 
+	it("redacts the API key in a terminated stream's socket cause", async () => {
+		mockCreate.mockRejectedValueOnce(
+			new TypeError("terminated", { cause: { message: "socket closed with secret-key", code: "ECONNRESET" } }),
+		)
+		const handler = new NanoGptHandler({ nanoGptApiKey: "secret-key", nanoGptModelId: "model:thinking" })
+
+		await expect(collectStream(handler.createMessage("sys", messages))).rejects.toThrow(
+			"NanoGPT streaming error: terminated (response stream ended unexpectedly; cause: socket closed with [REDACTED]; code: ECONNRESET)",
+		)
+	})
+
 	it("keeps unauthenticated catalog fetches public and preserves streaming error metadata while redacting", async () => {
 		const errorDetails = [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "10s" }]
 		mockCreate.mockRejectedValue(
