@@ -667,6 +667,23 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					callerBridge.dispose()
 				}
 				assertResponsesApiSuccess(response)
+				// A stop that lands while the response is in flight must not be reported as a completed
+				// prompt: the answer is discarded and the abort contract is raised instead, as the Chat
+				// Completions branch of this method does. The bridge is already released by the finally
+				// above, so the caller's own signal is the only one left that answers this question -
+				// requestSignal is passed along to classify a deadline, and is deliberately not tested
+				// here, because a timeout must stay the timeout contract. The check sits after the
+				// success assertion so a payload that reports its own failure keeps that verdict rather
+				// than being masked by a stop landing in the same turn.
+				if (options?.abortSignal?.aborted) {
+					throw handleOpenAIRequestError(
+						createAbortError(this.providerName),
+						this.providerName,
+						options.abortSignal,
+						requestSignal,
+					)
+				}
+
 				return response.output
 					.flatMap((item) =>
 						item.type === "message"
