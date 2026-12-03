@@ -20,6 +20,7 @@ import {
 	RooCodeEventName,
 	TaskCommandName,
 	isSecretStateKey,
+	PROVIDER_SETTINGS_KEYS,
 	IpcOrigin,
 	IpcMessageType,
 	TASK_START_FAILURE_ERROR_CODE,
@@ -657,21 +658,56 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	 * with a `SettingsWriteError` that lists the keys that were stored and the keys that were not (the cache of the
 	 * failed keys has been read back from storage), the stored settings stay, and nothing after the settings is
 	 * written. Invalid values of the display settings are dropped and logged first.
+	 *
+	 * A payload that selects a profile by name and names no provider setting is a profile switch, not a settings
+	 * write. It goes through the activation path, which writes the selected profile's provider settings together
+	 * with its name; the name is taken out of the shared write so the store never carries the new name over
+	 * another profile's settings. A payload that names provider settings keeps the path it had: the shared write,
+	 * the view-local invalidation, and the profile record write. A selected name with no record rejects before
+	 * anything is written, with the message `setActiveProfile` uses.
 	 */
 	public async setConfiguration(allValues: RooCodeSettings) {
 		const values = withoutInvalidDisplaySettings(allValues, (key) =>
 			this.sidebarProvider.log(`[setConfiguration] Ignored an invalid value for ${key}`),
 		)
-		await this.sidebarProvider.contextProxy.setValues(values)
-		// The write above lands in the shared store only, so this view keeps the profile
-		// pair it was serving: the pin plus the settings snapshot that getState() prefers
-		// over the shared store. An API-driven provider change would then keep starting
-		// every task this view launches with an empty configuration on the previous
-		// provider. Review row 4774950127 (Major, Data Integrity & Integration, created
-		// 2026-12-02T19:39:52Z) reports it. A payload that names no provider setting
-		// leaves the pair alone, which the callee checks.
-		await this.sidebarProvider.invalidateViewLocalProfileForSettingsChange(values)
-		await this.sidebarProvider.providerSettingsManager.saveConfig(values.currentApiConfigName || "default", values)
+		const selectedProfileName =
+			typeof values.currentApiConfigName === "string" && !PROVIDER_SETTINGS_KEYS.some((key) => key in values)
+				? values.currentApiConfigName
+				: undefined
+		if (selectedProfileName !== undefined && !this.getProfileEntry(selectedProfileName)) {
+			throw new Error(`Profile with name "${selectedProfileName}" does not exist`)
+		}
+		const sharedValues = { ...values }
+		if (selectedProfileName !== undefined) {
+			delete sharedValues.currentApiConfigName
+		}
+		await this.sidebarProvider.contextProxy.setValues(sharedValues)
+		if (selectedProfileName !== undefined) {
+			// The activation applies the selected profile's provider settings together with its name, and it
+			// carries the activated record into this view's profile pair instead of leaving the pair cleared -
+			// measured: activating after an invalidation leaves the view following the shared store, so a
+			// sibling activation can move it again (ClineProvider.ts). It runs on the provider-profile
+			// mutation queue with `runToCompletion: true` (ClineProvider.ts:4363), so it serializes against a
+			// sibling view's profile mutation, and it posts the state to the webview once itself.
+			// No `saveConfig` on this path: the payload names no provider setting, and a save would rewrite
+			// the selected record from an empty payload - the record-wipe defect, which this commit stops
+			// triggering for this payload shape without fixing. Review row 4784335507 (Major, Data Integrity
+			// & Integration, created 2026-12-03T12:00:48Z) reports the mismatch this path removes.
+			await this.sidebarProvider.activateProviderProfile({ name: selectedProfileName })
+		} else {
+			// The write above lands in the shared store only, so this view keeps the profile
+			// pair it was serving: the pin plus the settings snapshot that getState() prefers
+			// over the shared store. An API-driven provider change would then keep starting
+			// every task this view launches with an empty configuration on the previous
+			// provider. Review row 4774950127 (Major, Data Integrity & Integration, created
+			// 2026-12-02T19:39:52Z) reports it. Every payload reaching this branch names a
+			// provider setting, so the callee drops the pair.
+			await this.sidebarProvider.invalidateViewLocalProfileForSettingsChange(values)
+			await this.sidebarProvider.providerSettingsManager.saveConfig(
+				values.currentApiConfigName || "default",
+				values,
+			)
+		}
 		if (values.modeApiConfigs) {
 			await Promise.all(
 				Object.entries(values.modeApiConfigs).map(([mode, configId]) =>

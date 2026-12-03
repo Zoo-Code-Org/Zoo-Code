@@ -45,6 +45,7 @@ describe("API - configuration", () => {
 	it("persists every supplied mode API config mapping", async () => {
 		const setValues = vi.fn().mockResolvedValue(undefined)
 		const saveConfig = vi.fn().mockResolvedValue("default-id")
+		const activateProviderProfile = vi.fn().mockResolvedValue(undefined)
 		const setModeConfig = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
 		const provider = {
@@ -52,8 +53,10 @@ describe("API - configuration", () => {
 			on: vi.fn(),
 			log: vi.fn(),
 			contextProxy: { setValues },
+			getProviderProfileEntry: vi.fn().mockReturnValue({ name: "default", id: "default-id" }),
 			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
 			providerSettingsManager: { saveConfig },
+			activateProviderProfile,
 			setModeConfig,
 			postStateToWebview,
 		} as unknown as ClineProvider
@@ -65,10 +68,12 @@ describe("API - configuration", () => {
 			modeApiConfigs: { code: "code-config", architect: "architect-config" },
 		})
 
-		expect(saveConfig).toHaveBeenCalledWith("default", expect.objectContaining({ currentApiConfigName: "default" }))
+		// The selection names no provider setting, so it travels with the activation and
+		// the shared write keeps only the mode mappings. Review row 4784335507 moved it.
+		expect(activateProviderProfile).toHaveBeenCalledWith({ name: "default" })
+		expect(saveConfig).not.toHaveBeenCalled()
 		expect(setValues).toHaveBeenCalledWith(
 			expect.objectContaining({
-				currentApiConfigName: "default",
 				modeApiConfigs: expect.anything(),
 			}),
 		)
@@ -88,8 +93,12 @@ describe("API - configuration", () => {
 			on: vi.fn(),
 			log: vi.fn(),
 			contextProxy: { setValues },
+			// The payload selects the profile that the record write used to create; the
+			// selection now goes through the activation path.
+			getProviderProfileEntry: vi.fn().mockReturnValue({ name: "default", id: "default-id" }),
 			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
 			providerSettingsManager: { saveConfig },
+			activateProviderProfile: vi.fn().mockResolvedValue(undefined),
 			setModeConfig,
 			postStateToWebview,
 		} as unknown as ClineProvider
@@ -102,6 +111,295 @@ describe("API - configuration", () => {
 		expect(postStateToWebview).toHaveBeenCalledOnce()
 	})
 
+	// The same invariant sentence as the TLA+ invariant SettingsFollowSelection:
+	// after a name-only selection, the settings in force belong to the named profile.
+	// docs/architecture/tla/AGENTS.md step 10: "Write a property test from the same
+	// invariant sentence. Run it on the real code." The domain is enumerated, so this
+	// row checks every case rather than a sample of it.
+	it("leaves no other profile settings in force after any name-only selection", async () => {
+		const profiles = [
+			{
+				name: "A",
+				id: "a-id",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-a",
+			},
+			{
+				name: "B",
+				id: "b-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "model-b",
+			},
+			{
+				name: "C",
+				id: "c-id",
+				apiProvider: providerIdentifiers.openai,
+				openAiModelId: "model-c",
+			},
+		]
+		const extras: RooCodeSettings[] = [{}, { timeFormat: "24h" }, { modeApiConfigs: { code: "mode-config" } }]
+		for (const pinned of profiles) {
+			for (const target of profiles) {
+				for (const extra of extras) {
+					const label = `pin ${pinned.name} select ${target.name} with ${JSON.stringify(extra)}`
+					const shared: Record<string, unknown> = {
+						currentApiConfigName: pinned.name,
+						apiProvider: pinned.apiProvider,
+					}
+					const setValues = vi.fn().mockImplementation(async (values: RooCodeSettings) => {
+						Object.assign(shared, values)
+					})
+					const saveConfig = vi.fn().mockResolvedValue("shared-id")
+					const activateProviderProfile = vi.fn().mockImplementation(async ({ name }: { name: string }) => {
+						const record = profiles.find((profile) => profile.name === name)
+						if (record) {
+							shared.currentApiConfigName = record.name
+							shared.apiProvider = record.apiProvider
+						}
+					})
+					const provider = {
+						context: {},
+						on: vi.fn(),
+						log: vi.fn(),
+						contextProxy: { setValues },
+						getProviderProfileEntry: vi
+							.fn()
+							.mockImplementation((name: string) => profiles.find((profile) => profile.name === name)),
+						getValues: vi.fn().mockImplementation(() => ({ ...shared })),
+						activateProviderProfile,
+						providerSettingsManager: { saveConfig },
+						invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
+						setModeConfig: vi.fn().mockResolvedValue(undefined),
+						postStateToWebview: vi.fn().mockResolvedValue(undefined),
+					} as unknown as ClineProvider
+					const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+					const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+					await api.setConfiguration({ ...extra, currentApiConfigName: target.name })
+
+					// The name never travels alone: the shared write carries no name, and no
+					// record write happens for a payload that names no provider setting.
+					const written = setValues.mock.calls[0]?.[0] as Record<string, unknown> | undefined
+					expect(written === undefined || !("currentApiConfigName" in written), label).toBe(true)
+					expect(saveConfig, label).not.toHaveBeenCalled()
+					expect(activateProviderProfile, label).toHaveBeenCalledExactlyOnceWith({ name: target.name })
+					// The settings in force belong to the profile the name in force names.
+					expect(shared.currentApiConfigName, label).toBe(target.name)
+					expect(shared.apiProvider, label).toBe(target.apiProvider)
+				}
+			}
+		}
+	})
+	// The rows below are the profile-selection contract of setConfiguration.
+	// Review row 4784335507 (Major, Data Integrity & Integration, created 2026-12-03T12:00:48Z).
+
+	it("routes a name-only profile selection through the profile activation path", async () => {
+		// The scenario the review row names: this view pins profile A, the shared store
+		// carries profile C (name plus provider settings), and the caller selects profile
+		// B by name only. Writing the name into the shared store alone left the view
+		// showing B while it used C's provider and credentials.
+		const calls: string[] = []
+		const setValues = vi.fn().mockImplementation(async () => {
+			calls.push("setValues")
+		})
+		const invalidate = vi.fn().mockImplementation(async () => {
+			calls.push("invalidate")
+		})
+		const saveConfig = vi
+			.fn()
+			.mockResolvedValue("c-id")
+			.mockImplementation(async () => {
+				calls.push("saveConfig")
+			})
+		const activate = vi.fn().mockImplementation(async () => {
+			calls.push("activate")
+		})
+		const setModeConfig = vi.fn().mockImplementation(async () => {
+			calls.push("setModeConfig")
+		})
+		const postStateToWebview = vi.fn().mockImplementation(async () => {
+			calls.push("post")
+		})
+		const records = {
+			A: { name: "A", id: "a-id" },
+			B: { name: "B", id: "b-id" },
+			C: { name: "C", id: "c-id" },
+		}
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			getProviderProfileEntry: vi
+				.fn()
+				.mockImplementation((name: string) => records[name as keyof typeof records]),
+			invalidateViewLocalProfileForSettingsChange: invalidate,
+			providerSettingsManager: { saveConfig },
+			activateProviderProfile: activate,
+			setModeConfig,
+			postStateToWebview,
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({ currentApiConfigName: "B", modeApiConfigs: { code: "b-code" } })
+
+		// The selection resolves the profile and applies its settings with its name, on the
+		// path that already serves setActiveProfile. The name is not written on its own.
+		expect(activate).toHaveBeenCalledExactlyOnceWith({ name: "B" })
+		expect(setValues).toHaveBeenCalledWith({ modeApiConfigs: { code: "b-code" } })
+		// A save here would rewrite profile B's record from a payload that names no
+		// provider setting, and an invalidation would drop the pair the activation carries.
+		expect(saveConfig).not.toHaveBeenCalled()
+		expect(invalidate).not.toHaveBeenCalled()
+		// The mode mappings join after the activation: the activation owns the mapping of
+		// the current mode inside its own mutation group, so writing one first is undone.
+		expect(calls).toEqual(["setValues", "activate", "setModeConfig", "post"])
+		expect(setModeConfig).toHaveBeenCalledExactlyOnceWith("code", "b-code")
+		// The activation posts once inside itself; this method adds its own single post.
+		expect(postStateToWebview).toHaveBeenCalledOnce()
+	})
+
+	it("leaves the same configuration for setActiveProfile as for a name-only setConfiguration", async () => {
+		// Two entry points, one user-visible act. The double below applies what an
+		// activation applies - the selected record's settings under its name - so the
+		// comparison is about the instruction each entry point hands the provider.
+		type ProfileRecord = {
+			name: string
+			id: string
+			apiProvider: string
+			apiModelId?: string
+			openRouterModelId?: string
+		}
+		const records: Record<string, ProfileRecord> = {
+			A: {
+				name: "A",
+				id: "a-id",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-a",
+			},
+			B: {
+				name: "B",
+				id: "b-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "model-b",
+			},
+		}
+		const makeApi = () => {
+			const shared: Record<string, unknown> = {
+				currentApiConfigName: "A",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-a",
+			}
+			const provider = {
+				context: {},
+				on: vi.fn(),
+				log: vi.fn(),
+				contextProxy: {
+					setValues: vi.fn().mockImplementation(async (values: RooCodeSettings) => {
+						Object.assign(shared, values)
+					}),
+				},
+				getProviderProfileEntry: vi.fn().mockImplementation((name: string) => records[name]),
+				getValues: vi.fn().mockImplementation(() => ({ ...shared })),
+				// An activation writes the selected name together with the record settings.
+				activateProviderProfile: vi.fn().mockImplementation(async ({ name }: { name: string }) => {
+					shared.currentApiConfigName = name
+					Object.assign(shared, records[name])
+				}),
+				providerSettingsManager: { saveConfig: vi.fn().mockResolvedValue("a-id") },
+				invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
+				setModeConfig: vi.fn().mockResolvedValue(undefined),
+				postStateToWebview: vi.fn().mockResolvedValue(undefined),
+			} as unknown as ClineProvider
+			const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+			return new API(outputChannel, provider, makeClineProviderFactory())
+		}
+
+		const viaSetter = makeApi()
+		const activeName = await viaSetter.setActiveProfile("B")
+
+		const viaConfiguration = makeApi()
+		await viaConfiguration.setConfiguration({ currentApiConfigName: "B" })
+
+		expect(activeName).toBe("B")
+		expect(viaConfiguration.getConfiguration()).toEqual(viaSetter.getConfiguration())
+		expect(viaConfiguration.getConfiguration().currentApiConfigName).toBe("B")
+		expect(viaConfiguration.getConfiguration().apiProvider).toBe(providerIdentifiers.anthropic)
+	})
+	it("keeps the record write for a payload that names provider settings together with a name", async () => {
+		const activate = vi.fn().mockResolvedValue(undefined)
+		const saveConfig = vi.fn().mockResolvedValue("b-id")
+		const invalidate = vi.fn().mockResolvedValue(undefined)
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			getProviderProfileEntry: vi.fn().mockReturnValue(undefined),
+			invalidateViewLocalProfileForSettingsChange: invalidate,
+			providerSettingsManager: { saveConfig },
+			activateProviderProfile: activate,
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({
+			currentApiConfigName: "B",
+			apiProvider: providerIdentifiers.anthropic,
+			apiKey: "mock-key",
+		})
+
+		// The explicit path is unchanged: a payload that names provider settings still
+		// writes them shared, still hands the payload to the view, and still writes the
+		// record - this name may name a profile the record write creates.
+		expect(activate).not.toHaveBeenCalled()
+		expect(setValues).toHaveBeenCalledWith(
+			expect.objectContaining({ currentApiConfigName: "B", apiProvider: providerIdentifiers.anthropic }),
+		)
+		expect(invalidate).toHaveBeenCalledWith(
+			expect.objectContaining({ currentApiConfigName: "B", apiProvider: providerIdentifiers.anthropic }),
+		)
+		expect(saveConfig).toHaveBeenCalledExactlyOnceWith(
+			"B",
+			expect.objectContaining({ apiProvider: providerIdentifiers.anthropic }),
+		)
+	})
+
+	it("rejects a name-only selection of a profile that has no record, before writing anything", async () => {
+		// A name with no record is the same mismatch in another shape: the stored name
+		// changes while no settings come with it.
+		const setValues = vi.fn().mockResolvedValue(undefined)
+		const activate = vi.fn().mockResolvedValue(undefined)
+		const saveConfig = vi.fn().mockResolvedValue("default-id")
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: { setValues },
+			getProviderProfileEntry: vi.fn().mockReturnValue(undefined),
+			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
+			providerSettingsManager: { saveConfig },
+			activateProviderProfile: activate,
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await expect(api.setConfiguration({ currentApiConfigName: "ghost" })).rejects.toThrow(
+			'Profile with name "ghost" does not exist',
+		)
+
+		expect(setValues).not.toHaveBeenCalled()
+		expect(activate).not.toHaveBeenCalled()
+		expect(saveConfig).not.toHaveBeenCalled()
+		expect(provider.postStateToWebview).not.toHaveBeenCalled()
+	})
+
 	describe("the display settings", () => {
 		const setup = () => {
 			const setValues = vi.fn().mockResolvedValue(undefined)
@@ -111,11 +409,13 @@ describe("API - configuration", () => {
 				on: vi.fn(),
 				log,
 				contextProxy: { setValues },
+				getProviderProfileEntry: vi.fn().mockReturnValue({ name: "default", id: "default-id" }),
 				invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
 				providerSettingsManager: {
 					saveConfig: vi.fn().mockResolvedValue("default-id"),
 					setModeConfig: vi.fn(),
 				},
+				activateProviderProfile: vi.fn().mockResolvedValue(undefined),
 				postStateToWebview: vi.fn().mockResolvedValue(undefined),
 			} as unknown as ClineProvider
 			const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
