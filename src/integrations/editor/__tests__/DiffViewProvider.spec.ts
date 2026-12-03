@@ -6202,6 +6202,54 @@ describe("DiffViewProvider", () => {
 		// A buffer that stays dirty after the reopen still holds the bytes the guard published, so
 		// the save reports the committed-write conflict instead of proceeding into the save-over
 		// and returning ordinary success - the same name the no-diff path uses for the same state.
+		it("keeps the shared guidance wording accurate when the revert fails", async () => {
+			// Thread #4507764622: the diff-view save only attempts the revert while the buffer
+			// still equals what the guard published, so when the reopen leaves the buffer dirty
+			// its text is exactly the published text. The shared guidance must not claim the
+			// buffer holds edits that differ from it here - that is a different window - while the
+			// committed-write and no-retry fragments have to survive any rewording.
+			const document = makeTextDocument({
+				uri: makeUri(mockTargetPath),
+				getText: vi.fn().mockReturnValue("content"),
+				isDirty: true,
+				save: vi.fn().mockResolvedValue(undefined),
+			})
+			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
+			documents.length = 0
+			documents.push(document)
+			// Row 4753503196 (measured): the mocked workspace textDocuments array is shared across
+			// rows in this file, so the entries that were here before are put back in the finally.
+			const documentsBefore = documents.slice()
+			diffViewProvider["revertDocument"] = vi.fn().mockResolvedValue(false)
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["relPath"] = "mock-target-file.ts"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
+			diffViewProvider["newContent"] = "content"
+			diffViewProvider.isEditing = true
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
+			try {
+				const failure = await diffViewProvider.saveChanges(false).catch((error: unknown) => error)
+				expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
+				const message = String((failure as Error).message)
+				// The window the caller is told about, and the guidance every site shares.
+				expect(message).toContain("saveChanges: the diff-view save committed its content")
+				expect(message).toContain("write is already committed")
+				expect(message).toContain("do not retry")
+				expect(message).not.toContain("then retry")
+				expect(document.getText(), "this window only reverts a buffer equal to the publish").toBe(
+					diffViewProvider["committedPublish"]?.content,
+				)
+				expect(message, "no differing-edits claim where the buffer equals the published bytes").not.toContain(
+					"differ",
+				)
+			} finally {
+				documents.length = 0
+				documents.push(...documentsBefore)
+			}
+		})
+
 		it("saveChanges() reports the committed-write conflict when it cannot clear the buffer it published", async () => {
 			const document = makeTextDocument({
 				uri: makeUri(mockTargetPath),
