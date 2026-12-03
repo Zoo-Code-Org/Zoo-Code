@@ -3851,10 +3851,15 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
 		})
 
-		expect(repoint).toHaveBeenCalledWith("old-profile", "new-profile", {
-			apiProvider: providerIdentifiers.anthropic,
-			id: "profile-id",
-		})
+		expect(repoint).toHaveBeenCalledWith(
+			"old-profile",
+			"new-profile",
+			{
+				apiProvider: providerIdentifiers.anthropic,
+				id: "profile-id",
+			},
+			true,
+		)
 		// The re-point must precede the deletion: a pinned view switches while the
 		// old name still resolves, instead of dangling for a window.
 		expect(order).toEqual(["repoint", "delete"])
@@ -4236,11 +4241,16 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 
 		// saveConfig normalizes the record; the views and task handlers must receive
 		// that stored copy, not the raw webview payload with its unvalidated fields.
-		expect(repoint).toHaveBeenCalledWith("old-profile", "new-profile", {
-			id: "profile-id",
-			apiProvider: providerIdentifiers.anthropic,
-			apiModelId: "stored-model",
-		})
+		expect(repoint).toHaveBeenCalledWith(
+			"old-profile",
+			"new-profile",
+			{
+				id: "profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "stored-model",
+			},
+			true,
+		)
 	})
 
 	it("rejects a rename onto an existing profile without saving", async () => {
@@ -4339,6 +4349,89 @@ describe("webviewMessageHandler - renameApiConfiguration", () => {
 			id: "profile-id",
 			apiModelId: "old-model",
 		})
+	})
+
+	it("keeps the old profile stored when the rename re-point reports a task-history failure", async () => {
+		// Review cid 4747813724: the re-point is the last step before this transaction deletes the
+		// old name, so a task-history failure inside it must arrive here. The old record is what a
+		// reopened task history line still resolves to, and the compensation re-point below must
+		// keep the best-effort default: a second failure on the way back may not abort the undo.
+		const order: string[] = []
+		const deleteConfig = vi.fn(async (name: string) => {
+			order.push("delete:" + name)
+		})
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig,
+		}
+		// The mock is variadic on purpose: the fourth argument is the propagation request, and
+		// reading it here is what shows which calls asked for the failure back.
+		const repoint = vi.fn(async (...args: unknown[]) => {
+			order.push("repoint:" + String(args[0]) + "->" + String(args[1]) + " propagate=" + String(args[3]))
+			if (args[0] === "old-profile") {
+				throw new Error("task history write failed")
+			}
+		})
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		expect(order).toEqual([
+			"repoint:old-profile->new-profile propagate=true",
+			"repoint:new-profile->old-profile propagate=undefined",
+			"delete:new-profile",
+		])
+		expect(deleteConfig).not.toHaveBeenCalledWith("old-profile")
+		expect(provider.activateProviderProfile).not.toHaveBeenCalled()
+	})
+
+	it("removes the new record when a rename re-point failure aborts the rename", async () => {
+		// A half-applied rename is what this row rules out: the compensation has to finish - the
+		// moved views go back onto the stored record and the freshly saved name goes away - even
+		// though the trigger was a task-history write failure. Under a shape that propagated on
+		// every re-point call the reverse re-point would throw, the deletion of the new record
+		// would be skipped, and both names would stay stored.
+		const deleteCalls: string[] = []
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn(async (name: string) => {
+				deleteCalls.push(name)
+			}),
+		}
+		const repoint = vi.fn(async (from: string) => {
+			if (from === "old-profile") {
+				throw new Error("task history write failed")
+			}
+		})
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The undo re-pointed onto the previously stored record with the same three arguments the
+		// best-effort path has always taken, then removed the new record: the pre-rename state is
+		// what survives, including the name the task history still names.
+		expect(repoint).toHaveBeenCalledWith("new-profile", "old-profile", {
+			id: "profile-id",
+			apiProvider: providerIdentifiers.anthropic,
+		})
+		expect(deleteCalls).toEqual(["new-profile"])
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration"))
 	})
 
 	it("logs a failed rename compensation", async () => {

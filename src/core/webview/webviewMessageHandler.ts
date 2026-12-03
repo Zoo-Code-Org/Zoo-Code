@@ -2765,7 +2765,14 @@ export const webviewMessageHandler = async (
 						// that moved (the others never left oldName) and the new record goes
 						// away, leaving the pre-rename state intact.
 						try {
-							await provider.repointViewLocalStateAfterProfileRename(oldName, newName, normalizedRenamed)
+							// The rename can still roll its own transaction back, so a task-history failure
+							// must reach it; the two compensation calls keep the best-effort default.
+							await provider.repointViewLocalStateAfterProfileRename(
+								oldName,
+								newName,
+								normalizedRenamed,
+								true,
+							)
 						} catch (error) {
 							try {
 								await provider.repointViewLocalStateAfterProfileRename(newName, oldName, previousRecord)

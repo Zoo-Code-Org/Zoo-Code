@@ -10301,6 +10301,226 @@ describe("ClineProvider", () => {
 				await provider.dispose()
 			}
 		})
+		it("rejects the rename re-point when the task history write fails and the rename asks for it", async () => {
+			// Review cid 4747813724: the rename handler deletes the old profile right after this
+			// re-point returns, so a task whose saved history could not be rewritten has to report
+			// the failure instead of logging it. A swallowed failure deletes the old name while the
+			// history line still names it, and reopening that task falls back to the shared
+			// selection. The task is a structural double, as in the rows above: a full Task needs an
+			// extension host, so the cast onto the getCurrentTask return type is what this file uses.
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const renamedSettings: ProviderSettingsWithId = {
+					id: "renamed-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "renamed-key",
+				}
+				const taskOnRenamedProfile = {
+					taskId: "task-rename-history-write-failed",
+					taskApiConfigName: "profile-old",
+					apiConfiguration: {
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "pre-rename-key",
+					},
+					updateApiConfiguration: vi.fn(),
+					setTaskApiConfigName: vi.fn(),
+				}
+				// The saved history line the sticky write is meant to rewrite.
+				const seededHistoryItem = {
+					id: taskOnRenamedProfile.taskId,
+					task: "rename history write failure",
+					ts: 1,
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					apiConfigName: "profile-old",
+				}
+				vi.spyOn(provider.taskHistoryStore, "get").mockImplementation((taskId: string) =>
+					taskId === seededHistoryItem.id ? seededHistoryItem : undefined,
+				)
+				vi.spyOn(provider, "getCurrentTask").mockReturnValue(
+					taskOnRenamedProfile as unknown as ReturnType<typeof provider.getCurrentTask>,
+				)
+				const historyWrite = vi
+					.spyOn(provider, "updateTaskHistory")
+					.mockRejectedValue(new Error("task history write failed"))
+				const logSpy = vi.spyOn(provider, "log")
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+				// The fourth argument is what distinguishes the rename from its own compensation call:
+				// the rename can still undo its durable write, so it asks for the failure back.
+				await expect(
+					provider["repointViewLocalStateAfterProfileRename"](
+						"profile-old",
+						"profile-new",
+						renamedSettings,
+						true,
+					),
+				).rejects.toThrow("task history write failed")
+
+				// The conversation moved onto the new name before the write was attempted: the write
+				// is the only thing that makes the saved history agree with it, so its failure is the
+				// fact the caller needs in order to keep the old profile stored.
+				expect(taskOnRenamedProfile.setTaskApiConfigName).toHaveBeenCalledWith("profile-new")
+				expect(historyWrite).toHaveBeenCalledWith(
+					expect.objectContaining({ id: seededHistoryItem.id, apiConfigName: "profile-new" }),
+				)
+				expect(logSpy).toHaveBeenCalledWith(
+					expect.stringContaining("Failed to persist provider profile switch for task"),
+				)
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await provider.dispose()
+			}
+		})
+
+		it("keeps the best-effort default for a rename re-point that does not ask for propagation", async () => {
+			// The rename compensation re-point calls this method without asking for the failure back:
+			// by then the transaction has already rolled itself back, and a second task-history
+			// failure on the way must not abort that cleanup. An ordinary profile switch relies on
+			// the same default. This row pins the default itself, so a propagation flag that became
+			// the default goes red here rather than silently widening the fix.
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const renamedSettings: ProviderSettingsWithId = {
+					id: "renamed-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "renamed-key",
+				}
+				const taskOnRenamedProfile = {
+					taskId: "task-compensation-history-write-failed",
+					taskApiConfigName: "profile-old",
+					apiConfiguration: {
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "pre-rename-key",
+					},
+					updateApiConfiguration: vi.fn(),
+					setTaskApiConfigName: vi.fn(),
+				}
+				const seededHistoryItem = {
+					id: taskOnRenamedProfile.taskId,
+					task: "compensation history write failure",
+					ts: 1,
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					apiConfigName: "profile-old",
+				}
+				vi.spyOn(provider.taskHistoryStore, "get").mockImplementation((taskId: string) =>
+					taskId === seededHistoryItem.id ? seededHistoryItem : undefined,
+				)
+				vi.spyOn(provider, "getCurrentTask").mockReturnValue(
+					taskOnRenamedProfile as unknown as ReturnType<typeof provider.getCurrentTask>,
+				)
+				const historyWrite = vi
+					.spyOn(provider, "updateTaskHistory")
+					.mockRejectedValue(new Error("task history write failed"))
+				const logSpy = vi.spyOn(provider, "log")
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+
+				await provider["repointViewLocalStateAfterProfileRename"]("profile-old", "profile-new", renamedSettings)
+
+				expect(taskOnRenamedProfile.setTaskApiConfigName).toHaveBeenCalledWith("profile-new")
+				expect(historyWrite).toHaveBeenCalledTimes(1)
+				expect(logSpy).toHaveBeenCalledWith(
+					expect.stringContaining("Failed to persist provider profile switch for task"),
+				)
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await provider.dispose()
+			}
+		})
+
+		it("keeps swallowing the task-history failure while re-pinning views after a profile delete", async () => {
+			// The delete flow has no transaction left to roll back: the deleted profile is already
+			// gone, so the honest outcome there stays a logged swallow plus a re-pointed
+			// conversation. Only the rename passes the failure through, because only the rename can
+			// still undo its own durable write. The acting view runs the delete; the second view
+			// holds the conversation that followed the deleted profile, which is the instance the
+			// sticky write runs on.
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const taskOnDeletedProfile = {
+					taskId: "task-deleted-profile-history-write-failed",
+					taskApiConfigName: "profile-deleted",
+					apiConfiguration: {
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "pre-delete-key",
+					},
+					updateApiConfiguration: vi.fn(),
+					setTaskApiConfigName: vi.fn(),
+				}
+				const seededHistoryItem = {
+					id: taskOnDeletedProfile.taskId,
+					task: "deleted profile history write failure",
+					ts: 1,
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					apiConfigName: "profile-deleted",
+				}
+				vi.spyOn(sibling.taskHistoryStore, "get").mockImplementation((taskId: string) =>
+					taskId === seededHistoryItem.id ? seededHistoryItem : undefined,
+				)
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					taskOnDeletedProfile as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+				const historyWrite = vi
+					.spyOn(sibling, "updateTaskHistory")
+					.mockRejectedValue(new Error("task history write failed"))
+				const logSpy = vi.spyOn(sibling, "log")
+				vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+
+				await expect(
+					provider["rePinViewLocalStateForDeletedProfile"]("profile-deleted", "profile-survivor", undefined),
+				).resolves.toBeUndefined()
+
+				expect(taskOnDeletedProfile.setTaskApiConfigName).toHaveBeenCalledWith("profile-survivor")
+				expect(historyWrite).toHaveBeenCalledTimes(1)
+				expect(logSpy).toHaveBeenCalledWith(
+					expect.stringContaining("Failed to persist provider profile switch for task"),
+				)
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await sibling.dispose()
+				await provider.dispose()
+			}
+		})
+
 		it("re-points persisted pins of closed views onto the renamed profile", async () => {
 			const provider = new ClineProvider(
 				mockContext,

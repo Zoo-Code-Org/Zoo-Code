@@ -4257,7 +4257,11 @@ export class ClineProvider
 
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
-		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
+		options: {
+			skipCurrentTaskRebuild?: boolean
+			expectedCurrentTaskId?: string
+			propagateTaskHistoryFailure?: boolean
+		} = {},
 	): Promise<void> {
 		if (options.skipCurrentTaskRebuild) return
 		const task = this.getCurrentTask()
@@ -4282,6 +4286,10 @@ export class ClineProvider
 					error instanceof Error ? error.message : String(error)
 				}`,
 			)
+			// A caller that can still roll its own transaction back needs the failure, not a log.
+			if (options.propagateTaskHistoryFailure) {
+				throw error
+			}
 		}
 	}
 
@@ -4621,6 +4629,7 @@ export class ClineProvider
 		oldName: string,
 		newName: string,
 		renamedSettings: ProviderSettingsWithId | undefined,
+		propagateTaskHistoryFailure = false,
 	): Promise<void> {
 		// Closed views keep their pin only in the persisted map: re-point those entries
 		// first so a view that launches after an intervening activation still follows the
@@ -4657,7 +4666,9 @@ export class ClineProvider
 					if (renamedSettings) {
 						instance.updateTaskApiHandlerIfNeeded(renamedSettings, { forceRebuild: true })
 					}
-					await instance.persistStickyProviderProfileToCurrentTask(newName)
+					await instance.persistStickyProviderProfileToCurrentTask(newName, {
+						propagateTaskHistoryFailure,
+					})
 				}
 				await instance.postStateToWebview()
 			}),
@@ -4667,7 +4678,9 @@ export class ClineProvider
 				if (renamedSettings) {
 					instance.updateTaskApiHandlerIfNeeded(renamedSettings, { forceRebuild: true })
 				}
-				await instance.persistStickyProviderProfileToCurrentTask(newName)
+				await instance.persistStickyProviderProfileToCurrentTask(newName, {
+					propagateTaskHistoryFailure,
+				})
 				await instance.postStateToWebview()
 			}),
 		])
