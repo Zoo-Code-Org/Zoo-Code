@@ -23,6 +23,10 @@ function isReplacementLeftover(absoluteFilePath: string, entry: string): boolean
  * Recover a missing canonical file for a reader or startup scan, without a new
  * write. A live writer retains its lock; a crashed writer's lock must age out.
  * The unlocked scan is only a hint: recovery rechecks everything under the lock.
+ *
+ * The lock is taken on the caller's spelling, not on resolveLockKey: recovery through an
+ * alias therefore does not serialize with a writer holding the referent's lock, and the
+ * leftover scan names leftovers after that spelling too.
  */
 export async function recoverMissingJsonFile(
 	filePath: string,

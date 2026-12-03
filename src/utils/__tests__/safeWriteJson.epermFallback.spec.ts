@@ -4,6 +4,8 @@ import * as os from "os"
 import * as fs from "fs/promises"
 
 import { safeWriteJson } from "../safeWriteJson"
+import { deleteJsonFile } from "../jsonFileRecovery"
+import { resolveLockKey } from "../../services/file-safety/safeWriteText"
 
 // The defect this file pins is about an alias: the caller hands in a path that runs through a
 // link, and the publish is promised to land on the file the link refers to - the location the
@@ -298,5 +300,106 @@ describe("safeWriteJson - the EPERM fallback against an alias target", () => {
 		expect(await fs.readlink(alias)).toBe(referent)
 		expect(JSON.parse(await fs.readFile(alias, "utf8"))).toEqual(replacement)
 		expect(await leftoverNames()).toEqual([])
+	})
+
+	const errorLetter = (error: unknown): string =>
+		error && typeof error === "object" && "code" in error
+			? String((error as { code: unknown }).code)
+			: String(error)
+
+	// Rows E6 and E7 verify the window CodeRabbit #4507851718 asked to have verified: a delete that
+	// starts while this writer is inside the EPERM fallback. Everything is measured through the key the
+	// delete asks for, because the alignment rests on that key. Between the second rename and the third
+	// the canonical path is absent - the fallback has just renamed it aside - so the alias is a dangling
+	// link, which is the moment at which a delete could have resolved the alias to some other name,
+	// contended with nobody, and removed the staging file and the renamed-aside text under the writer.
+	const deleteDuringFallback = async (kind: "modelled" | "real"): Promise<void> => {
+		const committed = { message: "committed before the fallback" }
+		const replacement = { message: "published through the fallback" }
+		if (kind === "real") {
+			await fs.writeFile(referent, JSON.stringify(committed), "utf8")
+			await fs.symlink(referent, alias)
+		} else {
+			await stageAliasFixture(committed)
+		}
+		const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const seamRename = vi.mocked(fs.rename).getMockImplementation()
+		if (seamRename === undefined) {
+			throw new Error("the seam must expose its rename implementation before a row replaces it")
+		}
+		const facts: {
+			keyAlias?: string
+			keyReferent?: string
+			outcome?: string
+			duringWindow?: string[]
+		} = {}
+		try {
+			vi.mocked(fs.rename).mockImplementation(
+				async (source: string | Buffer | URL, destination: string | Buffer | URL) => {
+					const from = String(source)
+					const to = String(destination)
+					seam.renames.push([from, to])
+					if (seam.renames.length === 1) {
+						// The Windows condition the fallback exists for: a reader holds the target open.
+						throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
+					}
+					if (seam.renames.length === 3) {
+						facts.keyAlias = await resolveLockKey(alias).catch((e: unknown) => "ERR-" + errorLetter(e))
+						facts.keyReferent = await resolveLockKey(referent).catch(
+							(e: unknown) => "ERR-" + errorLetter(e),
+						)
+						facts.duringWindow = await leftoverNames()
+						facts.outcome = await deleteJsonFile(alias).then(
+							() => "DELETED",
+							(e: unknown) => "THREW-" + errorLetter(e),
+						)
+					}
+					// Same alias semantics the seam uses: POSIX rename moves the link, and renaming onto a
+					// link path replaces the link. Bytes stay on the real filesystem either way.
+					const linkHere = seam.links.get(from)
+					if (linkHere !== undefined) {
+						seam.links.delete(from)
+						seam.links.set(to, linkHere)
+						return
+					}
+					if (seam.links.has(to)) {
+						seam.links.delete(to)
+						return
+					}
+					await actual.rename(from, to)
+				},
+			)
+			await safeWriteJson(alias, replacement)
+		} finally {
+			vi.mocked(fs.rename).mockImplementation(seamRename)
+		}
+		// The delete asked for the same key the writer holds, so it never got past acquisition.
+		expect(facts.keyAlias, "the alias must still resolve to the key the writer holds").toBe(facts.keyReferent)
+		expect(facts.outcome, "an alias-side delete must contend, not delete").toBe("THREW-ELOCKED")
+		// ... and contending is what saved them: the staging file and the renamed-aside text were both
+		// present inside the window and are gone only because the writer itself finished the job.
+		expect(facts.duringWindow).toHaveLength(2)
+		expect(facts.duringWindow).toEqual(
+			expect.arrayContaining([expect.stringContaining(".new_"), expect.stringContaining(".bak_")]),
+		)
+		expect(JSON.parse(await fs.readFile(referent, "utf8"))).toEqual(replacement)
+		expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true)
+		if (kind === "real") {
+			expect(await fs.readlink(alias)).toBe(referent)
+		} else {
+			expect(seam.links.get(alias)).toBe(referent)
+		}
+		expect(await leftoverNames()).toEqual([])
+	}
+
+	it("keeps the staging file and the renamed-aside text out of an alias-side delete during the fallback", async () => {
+		await deleteDuringFallback("modelled")
+	})
+
+	// Row E7 is the same claim against a real link, for the reason the block comment above E5 gives:
+	// the bot asked for a synchronized symlink write/delete test, and only the lanes that can create a
+	// file symlink can run it. The row above is the one the Windows lane executes.
+	itPosix("keeps a real alias write and an alias-side delete on one lock through the fallback", async () => {
+		await deleteDuringFallback("real")
 	})
 })
