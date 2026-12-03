@@ -1576,6 +1576,157 @@ describe("safeWriteJson", () => {
 		expect(fsSyncActual.existsSync(path.join(failSwappedIn, "mcp.json"))).toBe(false)
 		expect(failLogged.some((line: string) => line.includes("Could not restore"))).toBe(true)
 	})
+	// 4779342169: the restore writes onto a name that this write emptied. A process that never
+	// took the advisory lock can file its own content there first, and the two rows below are
+	// the halves of that window: the name is this write's to fill only when nobody else has.
+	test("leaves a file another process filed at the escaped name to that process", async () => {
+		const projectDir = path.join(tempDir, "peer-restore-project")
+		const ancestor = path.join(projectDir, "settings")
+		await fs.mkdir(ancestor, { recursive: true })
+		const target = path.join(ancestor, "mcp.json")
+		await fs.writeFile(target, JSON.stringify({ inside: true }))
+		const swappedIn = path.join(tempDir, "peer-restore-elsewhere", "settings")
+		await fs.mkdir(swappedIn, { recursive: true })
+		const outsideFile = path.join(swappedIn, "mcp.json")
+		// The commit rename displaces this file, so the undo has bytes to put back.
+		fsSyncActual.writeFileSync(outsideFile, JSON.stringify({ outside: "original" }))
+		const logged: string[] = []
+		const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+			logged.push(String(args[0]))
+		})
+		// The undo's unlink is the last step inside the window, so the peer is planted by the
+		// unlink hook right after the real unlink of this write's file: the name is empty for
+		// one moment, and somebody outside the lock fills it before the restore runs.
+		let planted = false
+		const unlinkMock = vi.mocked(fs.unlink)
+		unlinkMock.mockImplementation(async (filePath) => {
+			const removed = await fsPromisesActuals.unlink!(filePath)
+			const name = filePath.toString()
+			if (path.basename(name) === "mcp.json" && !name.includes(".safe-writer-")) {
+				fsSyncActual.writeFileSync(name, JSON.stringify({ peer: "own file" }), { mode: 0o600 })
+				planted = true
+			}
+			return removed
+		})
+		try {
+			await expect(
+				safeWriteJson(
+					target,
+					{ written: "payload" },
+					{
+						confineTo: projectDir,
+						merge: () => {
+							swapAncestorAfterTheCheck(ancestor, swappedIn)
+							return { written: "payload" }
+						},
+					},
+				),
+			).rejects.toBeInstanceOf(ConfinedPathEscapeError)
+			// Without the plant the row would pass on a window that never opened.
+			expect(planted).toBe(true)
+			expect(JSON.parse(fsSyncActual.readFileSync(outsideFile, "utf8"))).toEqual({ peer: "own file" })
+			expect(logged.some((line: string) => line.includes("Could not restore"))).toBe(true)
+		} finally {
+			unlinkMock.mockRestore()
+			spy.mockRestore()
+		}
+	})
+
+	test.skipIf(process.platform === "win32")(
+		"puts the displaced file's access policy back on the name the restore creates",
+		async () => {
+			const projectDir = path.join(tempDir, "mode-restore-project")
+			const ancestor = path.join(projectDir, "settings")
+			await fs.mkdir(ancestor, { recursive: true })
+			const target = path.join(ancestor, "mcp.json")
+			await fs.writeFile(target, JSON.stringify({ inside: true }))
+			const swappedIn = path.join(tempDir, "mode-restore-elsewhere", "settings")
+			await fs.mkdir(swappedIn, { recursive: true })
+			const outsideFile = path.join(swappedIn, "mcp.json")
+			fsSyncActual.writeFileSync(outsideFile, JSON.stringify({ outside: "original" }))
+			fsSyncActual.chmodSync(outsideFile, 0o600)
+
+			await expect(
+				safeWriteJson(
+					target,
+					{ written: "payload" },
+					{
+						confineTo: projectDir,
+						merge: () => {
+							swapAncestorAfterTheCheck(ancestor, swappedIn)
+							return { written: "payload" }
+						},
+					},
+				),
+			).rejects.toBeInstanceOf(ConfinedPathEscapeError)
+
+			expect(JSON.parse(fsSyncActual.readFileSync(outsideFile, "utf8"))).toEqual({ outside: "original" })
+			// The undo removed this write's file, so the restore creates the name fresh. Left to
+			// the umask a new file here is 0o644, while the file that sat at this name before the
+			// write was a 0o600 one: the bytes came back with a wider door than the one they left.
+			expect(fsSyncActual.statSync(outsideFile).mode & 0o777).toBe(0o600)
+		},
+	)
+
+	test("restores the displaced bytes without inventing a mode when the displaced mode will not answer", async () => {
+		const projectDir = path.join(tempDir, "mode-unknown-project")
+		const ancestor = path.join(projectDir, "settings")
+		await fs.mkdir(ancestor, { recursive: true })
+		const target = path.join(ancestor, "mcp.json")
+		await fs.writeFile(target, JSON.stringify({ inside: true }))
+		const swappedIn = path.join(tempDir, "mode-unknown-elsewhere", "settings")
+		await fs.mkdir(swappedIn, { recursive: true })
+		const outsideFile = path.join(swappedIn, "mcp.json")
+		fsSyncActual.writeFileSync(outsideFile, JSON.stringify({ outside: "original" }))
+		fsSyncActual.chmodSync(outsideFile, 0o600)
+		// Only the capture is failed: the identity record asks with { bigint: true } and the
+		// undo's lookups do too, so an unreadable mode cannot be confused with an unreadable
+		// identity. Arming after write-start keeps the recovery pass, which stats the requested
+		// name before any of this, out of it.
+		let armed = false
+		let captureFailed = false
+		const statMock = vi.mocked(fs.stat)
+		statMock.mockImplementation(async (filePath, options) => {
+			const name = filePath.toString()
+			const wantsBigint = Boolean(options && (options as { bigint?: boolean }).bigint)
+			if (armed && !wantsBigint && path.basename(name) === "mcp.json" && !name.includes(".safe-writer-")) {
+				armed = false
+				captureFailed = true
+				throw Object.assign(new Error("EIO: i/o error, stat"), { code: "EIO" })
+			}
+			return fsPromisesActuals.stat!(filePath, options)
+		})
+		try {
+			await expect(
+				safeWriteJson(
+					target,
+					{ written: "payload" },
+					{
+						confineTo: projectDir,
+						merge: () => {
+							swapAncestorAfterTheCheck(ancestor, swappedIn)
+							return { written: "payload" }
+						},
+						trace: (event) => {
+							if (event.stage === "write-start") {
+								armed = true
+							}
+						},
+					},
+				),
+			).rejects.toBeInstanceOf(ConfinedPathEscapeError)
+			expect(captureFailed).toBe(true)
+			expect(JSON.parse(fsSyncActual.readFileSync(outsideFile, "utf8"))).toEqual({ outside: "original" })
+			if (process.platform !== "win32") {
+				// No mode readable is not a licence to guess one: the name comes back with what an
+				// ordinary creation gives, not with the displaced file's 0o600.
+				expect(fsSyncActual.statSync(outsideFile).mode & 0o777).not.toBe(0o600)
+			}
+		} finally {
+			statMock.mockRestore()
+		}
+	})
+
 	// The byte record alone cannot tell this write's file from a peer's that happens to hold the
 	// same JSON, and it cannot see a peer that rewrote the file in place: after either event the
 	// name and the content both still match. Where the publish recorded the inode and the

@@ -268,14 +268,36 @@ export async function undoEscapedPublish(
  * Puts back the file a confined commit rename displaced, when there is one to put back.
  * Best effort like the other permission and cleanup steps here: the escape is reported to
  * the caller whether or not the displaced content could be written again, and a failure is
- * named rather than swallowed.
+ * named rather than swallowed. It fills the name only while nobody else holds it, and
+ * it puts back the access policy the displaced file had - see the two windows noted in
+ * the body.
  */
-async function _restoreDisplacedTarget(publishedPath: string, displacedBytes: Buffer | undefined): Promise<void> {
+async function _restoreDisplacedTarget(
+	publishedPath: string,
+	displacedBytes: Buffer | undefined,
+	displacedMode?: number,
+): Promise<void> {
 	if (displacedBytes === undefined) {
 		return
 	}
 	try {
-		await fs.writeFile(publishedPath, displacedBytes)
+		// Exclusive creation: a process that never took the advisory lock can file its own
+		// content under this name in the moment the undo left it empty, and a default open
+		// would replace that file with this write's displaced bytes. Refusing with EEXIST
+		// leaves it to its owner, and the catch below names the failure.
+		await fs.writeFile(publishedPath, displacedBytes, { flag: "wx" })
+		if (displacedMode !== undefined) {
+			// The mode goes on after the creation, because a creation honours the umask: a
+			// 0o600 file the commit displaced would otherwise come back as 0o644 under a
+			// 0o022 umask (measured on ext4 with node v22.23.4). The two steps are not one
+			// atomic act. Between them the name already carries the displaced bytes at the
+			// mode an ordinary creation gives - 0o644 under a 0o022 umask - so a reader that
+			// opens in that window sees the content one permission class wider than the file
+			// it displaced. Closing it would need the mode set at creation, which means
+			// clearing the process-wide umask around this call, or a descriptor-level create
+			// with the mode; this module's publish path above avoids both kinds of state.
+			await fs.chmod(publishedPath, displacedMode)
+		}
 	} catch (restoreError: unknown) {
 		console.error(`Could not restore the file the escaped publish displaced at ${publishedPath}:`, restoreError)
 	}
@@ -419,6 +441,10 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 	// publish left behind; the assignment below stays where our copy put it.
 	let stagedBytes: Buffer | undefined
 	let displacedBytes: Buffer | undefined
+	// The displaced file's mode travels with its bytes: the restore below creates the
+	// name fresh, and a creation left to the process umask is not the mode the file
+	// that stood there before this write had.
+	let displacedMode: number | undefined
 
 	// Set once the commit rename has landed; the rollback below may only restore the
 	// backup while the committed replacement has not been published yet.
@@ -563,6 +589,14 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 			// nothing to restore, which costs the restore and not the write. The copy is held in
 			// memory for the length of a confined write, which is the cost of not widening the
 			// publish into the two-step rename the EPERM fallback below already knows.
+			// The mode is read beside the bytes, from the same name, before the commit rename
+			// replaces it: one extra stat on a confined write. A mode that will not answer is
+			// recorded as none rather than guessed at, and the restore then creates with the
+			// mode an ordinary creation gives.
+			displacedMode = await fs.stat(resolvedTargetPath).then(
+				(current) => current.mode & 0o777,
+				() => undefined,
+			)
 			displacedBytes = await fs.readFile(resolvedTargetPath).catch(() => undefined)
 		}
 
@@ -667,7 +701,7 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 				// the undo left a peer's file in place, removedOurs is false and nothing is written,
 				// because that content is the peer's and not this write's to restore.
 				if (removedOurs) {
-					await _restoreDisplacedTarget(publishedPath, displacedBytes)
+					await _restoreDisplacedTarget(publishedPath, displacedBytes, displacedMode)
 				}
 				throw escapeError
 			}
