@@ -1640,6 +1640,120 @@ describe("DiffViewProvider", () => {
 			)
 		})
 
+		it("reconciles a buffer the host lists under the path the guard resolved", async () => {
+			// Row 4733304860. The caller named test.ts; the guard published through the identity it
+			// resolved, and the host lists this file's open buffer under THAT spelling. A lookup
+			// restricted to the requested name finds nothing, reports a clean save, and leaves a buffer
+			// holding pre-publish text free to republish it over what committed on the next save.
+			const aliasDoc = {
+				uri: { fsPath: "/real/cwd/real.ts", scheme: "file" },
+				isDirty: false,
+				getText: () => "content from before the publish",
+				save: vi.fn().mockResolvedValue(undefined),
+			}
+			const docDouble = aliasDoc as unknown as vscode.TextDocument // Structural double: the reconcile path reads uri, getText and isDirty.
+			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
+			documents.push(docDouble)
+			// The workspace root is the link: the guard resolves the target to a different spelling
+			// and the host lists the file's buffer under the resolved one.
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				const key = String(target)
+				if (key === `${mockCwd}/test.ts`) {
+					return "/real/cwd/real.ts"
+				}
+				return key === mockCwd ? "/real/cwd" : key
+			})
+			try {
+				await diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0)
+				// Reconciled by reloading the published bytes, not by saving the buffer's own stale text.
+				expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
+				expect(aliasDoc.save).not.toHaveBeenCalled()
+			} finally {
+				documents.splice(documents.indexOf(docDouble), 1)
+				// The module-level double resolves a path to itself; put that back for later rows.
+				vi.mocked(fs.realpath).mockImplementation(async (target) => String(target))
+			}
+		})
+
+		it("reports the committed-write conflict for a buffer listed under the resolved path", async () => {
+			// The same identity, the other verdict: the buffer holds edits the user never saved and
+			// they differ from what landed, so reverting would throw the user's typing away. The
+			// publish committed, so what the caller must not do is re-apply the write - which is what
+			// the shared committed-write conflict tells it, with the durability clause absent because
+			// nothing about durability failed here.
+			const aliasDoc = {
+				uri: { fsPath: "/real/cwd/real.ts", scheme: "file" },
+				isDirty: true,
+				getText: () => "user unsaved edit",
+				save: vi.fn().mockResolvedValue(undefined),
+			}
+			const docDouble = aliasDoc as unknown as vscode.TextDocument // Structural double: the conflict branch reads uri, isDirty and getText.
+			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
+			documents.push(docDouble)
+			// The workspace root is the link: the guard resolves the target to a different spelling
+			// and the host lists the file's buffer under the resolved one.
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				const key = String(target)
+				if (key === `${mockCwd}/test.ts`) {
+					return "/real/cwd/real.ts"
+				}
+				return key === mockCwd ? "/real/cwd" : key
+			})
+			try {
+				const failure = await diffViewProvider
+					.saveDirectly("test.ts", "new content", false, false, 0)
+					.catch((error: unknown) => error)
+				expect(failure).toBeInstanceOf(CommittedWriteBufferConflictError)
+				expect((failure as Error).message).toContain("the buffer held unsaved edits")
+				expect((failure as Error).cause).toBeUndefined()
+				// The buffer is the caller's next step, so it was not silently reverted away.
+				expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("workbench.action.files.revert")
+				expect(aliasDoc.save).not.toHaveBeenCalled()
+			} finally {
+				documents.splice(documents.indexOf(docDouble), 1)
+				// The module-level double resolves a path to itself; put that back for later rows.
+				vi.mocked(fs.realpath).mockImplementation(async (target) => String(target))
+			}
+		})
+
+		it("keeps reconciling the requested buffer when the identity lookup fails", async () => {
+			// Row 4733304860, the failure shape. The guard REFUSES a write when the target cannot be
+			// canonicalized - a symlink loop included. This lookup runs after the publish committed:
+			// inheriting that refusal would report a committed save as a failure and still leave the
+			// stale buffer open, so a resolution error here falls back to the lexical match. The guard
+			// resolves the target twice, before the chain (guardedWrite.ts:592) and again under the
+			// lock (:263), so the third attempt is this lookup and only it fails.
+			const aliasDoc = {
+				uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+				isDirty: false,
+				getText: () => "content from before the publish",
+				save: vi.fn().mockResolvedValue(undefined),
+			}
+			const docDouble = aliasDoc as unknown as vscode.TextDocument // Structural double: the reconcile path reads uri, getText and isDirty.
+			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
+			documents.push(docDouble)
+			let targetLookups = 0
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				const key = String(target)
+				if (key === `${mockCwd}/test.ts`) {
+					targetLookups += 1
+					if (targetLookups > 2) {
+						throw Object.assign(new Error("too many symbolic links encountered"), { code: "ELOOP" })
+					}
+				}
+				return key
+			})
+			try {
+				await diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0)
+				expect(vscode.commands.executeCommand).toHaveBeenCalledWith("workbench.action.files.revert")
+				expect(aliasDoc.save).not.toHaveBeenCalled()
+				expect(targetLookups, "the guard resolves the target twice; this lookup is the third").toBe(3)
+			} finally {
+				documents.splice(documents.indexOf(docDouble), 1)
+				// The module-level double resolves a path to itself; put that back for later rows.
+				vi.mocked(fs.realpath).mockImplementation(async (target) => String(target))
+			}
+		})
 		it("should skip diagnostics when diagnosticsEnabled is false", async () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()

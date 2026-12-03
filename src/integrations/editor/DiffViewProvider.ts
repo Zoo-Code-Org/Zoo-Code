@@ -26,7 +26,13 @@ import type { FileObservation } from "../../core/task/observationRegistry"
 import { versionTokenOfStat } from "../../utils/versionToken"
 import { withFileLock } from "../../utils/fileLock"
 import { PostCommitDurabilityError, resolveLockKey } from "../../services/file-safety/safeWriteText"
-import { errorCode, guardedWrite, GuardRejectedError, type GuardedWriteKind } from "../../core/tools/guardedWrite"
+import {
+	canonicalizeForApproval,
+	errorCode,
+	guardedWrite,
+	GuardRejectedError,
+	type GuardedWriteKind,
+} from "../../core/tools/guardedWrite"
 
 import { DecorationController } from "./DecorationController"
 
@@ -557,11 +563,41 @@ export class DiffViewProvider {
 	 * reports success. Prefer the file document; keep the first path match as the
 	 * fallback so a document the host reports under another scheme is reconciled
 	 * rather than skipped.
+	 *
+	 * A link adds a second way the buffer can be missed: the guard publishes through the
+	 * identity it resolved (guardedWrite.ts verifyTarget returns it to the publish
+	 * primitives), while this caller named another spelling of the same file. A buffer
+	 * the host lists under the resolved spelling IS the same file's buffer, and a lookup
+	 * restricted to the requested name finds nothing, reports success, and leaves the
+	 * stale text free to be republished by the next ordinary save. Ask for the identity
+	 * with the guard's own canonicalizer (canonicalizeForApproval) instead of inventing a
+	 * second resolution policy here, and match both spellings. A lookup must not fail the
+	 * save: the publish already happened, so where the guard REFUSES a write on a
+	 * resolution error (guardedWrite.ts realpathNearest tolerates ENOENT the way a create
+	 * does, including the dangling leaf, and turns anything else - a loop included - into
+	 * a GuardRejectedError), this lookup falls back to the lexical match it has always
+	 * performed. Row 4733304860.
 	 */
-	private findReconciliationDocument(absolutePath: string): vscode.TextDocument | undefined {
-		const matches = vscode.workspace.textDocuments.filter((document) =>
-			arePathsEqual(document.uri.fsPath, absolutePath),
-		)
+	private async findReconciliationDocument(absolutePath: string): Promise<vscode.TextDocument | undefined> {
+		const identities: string[] = [absolutePath]
+		try {
+			const resolved = await canonicalizeForApproval(absolutePath)
+			if (!arePathsEqual(resolved, absolutePath)) {
+				identities.push(resolved)
+			}
+		} catch {
+			// A loop, a vanished target, a directory this process may not read: none of
+			// them can un-commit the publish, and refusing here would report a committed
+			// save as a failure while the stale buffer stays open. Keep the lexical match.
+		}
+		const matches: vscode.TextDocument[] = []
+		for (const identity of identities) {
+			for (const document of vscode.workspace.textDocuments) {
+				if (arePathsEqual(document.uri.fsPath, identity) && !matches.includes(document)) {
+					matches.push(document)
+				}
+			}
+		}
 		return matches.find((document) => document.uri.scheme === "file") ?? matches[0]
 	}
 
@@ -905,7 +941,7 @@ export class DiffViewProvider {
 					// edit it is free to re-apply.
 					await this.closeFileTab(absolutePath)
 					await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
-					const reopened = this.findReconciliationDocument(absolutePath)
+					const reopened = await this.findReconciliationDocument(absolutePath)
 					if (reopened?.isDirty) {
 						throw new CommittedWriteBufferConflictError(
 							absolutePath,
@@ -1156,7 +1192,7 @@ export class DiffViewProvider {
 								await this.closeFileTab(absolutePath)
 								await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
 								committedBufferUncleared =
-									this.findReconciliationDocument(absolutePath)?.isDirty === true
+									(await this.findReconciliationDocument(absolutePath))?.isDirty === true
 							} catch {
 								// best-effort: the flag already says the only thing the failure proves, and the pass
 								// has to go on to the tab work, the preview restore and the reset. A teardown that
@@ -2663,7 +2699,7 @@ export class DiffViewProvider {
 		// reverting reloads the published bytes and clears the dirty flag - so no
 		// open buffer is left whose text differs from the publish. Reverting a
 		// document that already matches the disk is a no-op.
-		const openTarget = this.findReconciliationDocument(absolutePath)
+		const openTarget = await this.findReconciliationDocument(absolutePath)
 		if (openTarget !== undefined) {
 			// A dirty buffer holds edits the user has not saved. The guarded publish wrote the
 			// accepted content to disk, so reverting would discard those edits. Only a clean
@@ -2695,7 +2731,7 @@ export class DiffViewProvider {
 					// best-effort close: the reopened-document check below decides
 				}
 				await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
-				const reopened = this.findReconciliationDocument(absolutePath)
+				const reopened = await this.findReconciliationDocument(absolutePath)
 				if (reopened?.isDirty) {
 					// Same error the branch above uses: the publish committed, so what the caller must not
 					// do is re-apply the edit. The stale-bytes hazard is named in the detail line, and the
