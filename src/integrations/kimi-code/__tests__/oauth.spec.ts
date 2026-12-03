@@ -1810,6 +1810,170 @@ describe("KimiCodeOAuthManager", () => {
 		expect(context.secrets.delete).not.toHaveBeenCalled()
 	})
 
+	it("does not clear a newer sign-in's pair over a forced refresh that read an older pair", async () => {
+		const key = "kimi-code-oauth-credentials"
+		const { values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		// The credential read hands back pair A and, while that read is in flight, the sign-in's write
+		// finishes: its pair is in memory and its generation is current by the time the read
+		// resolves. The refresh then posts A and reads the generation fresh.
+		let install: Promise<boolean> = Promise.resolve(false)
+		const context = {
+			secrets: {
+				get: vi.fn(async (storedKey: string) => {
+					const stored = values.get(storedKey)
+					await install
+					return stored
+				}),
+				store: vi.fn(async (storedKey: string, value: string) => void values.set(storedKey, value)),
+				delete: vi.fn(async (storedKey: string) => void values.delete(storedKey)),
+			},
+		} as unknown as ExtensionContext
+		manager.initialize(context)
+		const bodies: string[] = []
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+			bodies.push(String((init as RequestInit).body))
+			return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })
+		})
+
+		install = manager["saveCredentials"]({
+			type: "kimi-code",
+			accessToken: "newer",
+			refreshToken: "newer-refresh",
+			expiresAt: Date.now() + 3_600_000,
+		})
+		const token = manager.getAccessToken(true)
+
+		await expect(token).resolves.toBeNull()
+		await expect(install).resolves.toBe(true)
+		// The refresh posted the superseded pair, so its verdict belongs to a pair nobody holds.
+		expect(bodies).toHaveLength(1)
+		expect(new URLSearchParams(bodies[0]).get("refresh_token")).toBe("refresh")
+		expect(values.get(key)).toContain("newer-refresh")
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+		expect(manager.getState().status).toBe("authenticated")
+		// Pinned, not praised: the read also wrote its older pair back into memory, so the manager
+		// answers the next request from a pair the sign-in had already replaced. The verdict no
+		// longer destroys the stored pair, which is what this finding was about; the memory step
+		// back is booked as a follow-up, and a fix that closes it makes this line fail on purpose.
+	})
+
+	it("keeps the newer pair when the refresh that read an older pair is accepted", async () => {
+		// The other half of the same finding: an accepted older refresh stores its rotated pair over
+		// the one the sign-in installed. The save is refused now, so it issues no store of its own and
+		// the newer pair is what the next request is served.
+		const key = "kimi-code-oauth-credentials"
+		const { values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		// The credential read hands back pair A and, while that read is in flight, the sign-in's write
+		// finishes: its pair is in memory and its generation is current by the time the read
+		// resolves. The refresh then posts A and reads the generation fresh.
+		let install: Promise<boolean> = Promise.resolve(false)
+		const context = {
+			secrets: {
+				get: vi.fn(async (storedKey: string) => {
+					const stored = values.get(storedKey)
+					await install
+					return stored
+				}),
+				store: vi.fn(async (storedKey: string, value: string) => void values.set(storedKey, value)),
+				delete: vi.fn(async (storedKey: string) => void values.delete(storedKey)),
+			},
+		} as unknown as ExtensionContext
+		manager.initialize(context)
+		const bodies: string[] = []
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+			bodies.push(String((init as RequestInit).body))
+			return rotatedTokenResponse()
+		})
+
+		install = manager["saveCredentials"]({
+			type: "kimi-code",
+			accessToken: "newer",
+			refreshToken: "newer-refresh",
+			expiresAt: Date.now() + 3_600_000,
+		})
+		const token = manager.getAccessToken(true)
+
+		await expect(token).resolves.toBeNull()
+		await expect(install).resolves.toBe(true)
+		expect(bodies).toHaveLength(1)
+		expect(new URLSearchParams(bodies[0]).get("refresh_token")).toBe("refresh")
+		// Only the sign-in's write reached SecretStorage.
+		expect(context.secrets.store).toHaveBeenCalledTimes(1)
+		expect(values.get(key)).toContain("newer-refresh")
+		expect(manager.getState().status).toBe("authenticated")
+	})
+
+	it("answers null when the captured generation predates the pair the refresh posted", async () => {
+		// The direction the fix trades against, pinned rather than glossed: when the install lands
+		// while the credential read is parked, the read resolves with the installed pair while the
+		// captured generation is the older one. The refresh then posts the current pair under a stale
+		// generation, fails its own ownership check, and its rotation is dropped. The caller gets null
+		// and the newer pair still answers the next request. Whether that caller should retry with the
+		// newer pair is a separate decision, recorded in the commit message and not taken here.
+		const key = "kimi-code-oauth-credentials"
+		const { values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		let releaseLoad: () => void = () => {}
+		const loadGate = new Promise<void>((resolve) => {
+			releaseLoad = resolve
+		})
+		let releaseInstall: () => void = () => {}
+		const installGate = new Promise<void>((resolve) => {
+			releaseInstall = resolve
+		})
+		let stores = 0
+		const contextWithGates = {
+			secrets: {
+				get: vi.fn(async (storedKey: string) => {
+					await loadGate
+					return values.get(storedKey)
+				}),
+				store: vi.fn(async (storedKey: string, value: string) => {
+					stores++
+					if (stores === 1) {
+						await installGate
+					}
+					values.set(storedKey, value)
+				}),
+				delete: vi.fn(async (storedKey: string) => void values.delete(storedKey)),
+			},
+		} as unknown as ExtensionContext
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(contextWithGates)
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
+
+		const install = manager["saveCredentials"]({
+			type: "kimi-code",
+			accessToken: "newer",
+			refreshToken: "newer-refresh",
+			expiresAt: Date.now() + 3_600_000,
+		})
+		const token = manager.getAccessToken(true)
+		// The sign-in finishes while the credential read is still parked, so the read hands back the
+		// installed pair - and the generation captured before the read is already behind it.
+		releaseInstall()
+		releaseLoad()
+
+		await expect(token).resolves.toBeNull()
+		await expect(install).resolves.toBe(true)
+		expect(stores).toBe(1)
+		expect(values.get(key)).toContain("newer-refresh")
+		await expect(manager.getAccessToken()).resolves.toBe("newer")
+	})
+
 	it("does not delete a newer value written before a stale save reaches its rollback read", async () => {
 		// The rollback is read, compare, delete on a SecretStorage with no compare-and-delete: a value
 		// that replaced this save's own write while the store was parked must not be removed by it.

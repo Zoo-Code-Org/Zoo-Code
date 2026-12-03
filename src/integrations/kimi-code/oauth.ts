@@ -386,6 +386,15 @@ export class KimiCodeOAuthManager {
 	}
 
 	async getAccessToken(forceRefresh = false, signal?: AbortSignal): Promise<string | null> {
+		// The generation is read before the credential pair, not after it. The pair arrives across
+		// loadCredentials' await, and a device sign-in can install during that await: reading the
+		// generation afterwards pairs an older refresh with the newer sign-in's generation, which makes
+		// the older refresh look current to every ownership check below and lets its verdict delete, or
+		// its rotated pair overwrite, what the sign-in just stored. Capturing it here ties the generation
+		// to the pair this refresh actually posts. A refresh whose snapshot was superseded then answers
+		// its caller with null even though the newer pair is valid; whether that caller should retry
+		// with the newer pair is a separate decision, and it is not taken here.
+		const generation = this.credentialsGeneration
 		const credentials = await this.loadCredentials()
 		// Cancellation is checked before any early answer, including the empty-credentials one: a caller
 		// that cancelled while the secret read was pending must reach the cancellation. Answering null
@@ -405,14 +414,17 @@ export class KimiCodeOAuthManager {
 		// start a replacement even if the old promise has not run its finally yet. A refresh that
 		// is committing its own write is the exception - it still settles with that write's token.
 		if (!this.refreshPromise || (this.refreshController?.signal.aborted && !this.refreshCommitting)) {
-			this.startRefresh(credentials)
+			this.startRefresh(credentials, generation)
 		}
 		return this.awaitRefresh(signal)
 	}
 
-	/** Start the shared refresh POST; callers join it through awaitRefresh(). */
-	private startRefresh(credentials: KimiCodeCredentials): void {
-		const generation = this.credentialsGeneration
+	/**
+	 * Start the shared refresh POST; callers join it through awaitRefresh(). The generation arrives
+	 * with the pair it was read next to, so a sign-in that installs while the credential read is
+	 * pending makes this refresh stale on purpose instead of current by accident.
+	 */
+	private startRefresh(credentials: KimiCodeCredentials, generation: number): void {
 		const controller = new AbortController()
 		this.refreshController = controller
 		this.refreshWaiters = new Set()
