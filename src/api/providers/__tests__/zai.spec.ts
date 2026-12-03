@@ -1274,6 +1274,7 @@ describe("ZAiHandler", () => {
 					reasoning_effort: "max",
 					temperature: 1,
 				}),
+				undefined,
 			)
 		})
 
