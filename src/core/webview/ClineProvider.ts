@@ -4613,10 +4613,14 @@ export class ClineProvider
 			// the buffer alone: that view still pins a different profile, and its own pin must not be
 			// rewritten as a side effect of repairing the conversation.
 			...taskBoundViews.map(async (instance) => {
+				// The sticky name may only follow the survivor once the survivor own settings resolved:
+				// without them the handler above keeps serving the deleted profile, and rewriting the
+				// name would claim the survivor for a conversation the survivor never configured.
+				// Same guard the deleting view applies to its own task earlier in this flow.
 				if (replacementSettings) {
 					instance.updateTaskApiHandlerIfNeeded(replacementSettings, { forceRebuild: true })
+					await instance.persistStickyProviderProfileToCurrentTask(replacementName)
 				}
-				await instance.persistStickyProviderProfileToCurrentTask(replacementName)
 				await instance.postStateToWebview()
 			}),
 		])

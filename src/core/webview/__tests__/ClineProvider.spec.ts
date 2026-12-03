@@ -10706,13 +10706,96 @@ describe("ClineProvider", () => {
 				const logSpy = vi.spyOn(sibling, "log")
 				vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
 
+				// The survivor settings resolve here: this row is about the swallowed task-history write,
+				// not about an unreadable survivor. That edge has its own row below.
+				const survivorSettings: ProviderSettingsWithId = {
+					id: "survivor-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "survivor-key",
+				}
+
 				await expect(
-					provider["rePinViewLocalStateForDeletedProfile"]("profile-deleted", "profile-survivor", undefined),
+					provider["rePinViewLocalStateForDeletedProfile"](
+						"profile-deleted",
+						"profile-survivor",
+						survivorSettings,
+					),
 				).resolves.toBeUndefined()
 
 				expect(taskOnDeletedProfile.setTaskApiConfigName).toHaveBeenCalledWith("profile-survivor")
 				expect(historyWrite).toHaveBeenCalledTimes(1)
 				expect(logSpy).toHaveBeenCalledWith(
+					expect.stringContaining("Failed to persist provider profile switch for task"),
+				)
+				await ClineProvider["persistedViewStateWriteQueue"]
+			} finally {
+				await sibling.dispose()
+				await provider.dispose()
+			}
+		})
+		it("keeps the sibling task on the deleted profile name when the survivor cannot be loaded", async () => {
+			// Review thread 4747813716: when the deleted record was already gone and the survivor
+			// lookup failed, the delete still runs this pass, but it has no survivor settings to hand
+			// over. Moving the conversation sticky name onto that name would label the running task
+			// with a profile whose settings this path never read - the same rule the deleting view
+			// already follows for its own task. The view still posts state; only the name stays put.
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const sibling = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			try {
+				const taskOnDeletedProfile = {
+					taskId: "task-deleted-profile-survivor-unreadable",
+					taskApiConfigName: "profile-deleted",
+					apiConfiguration: {
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "pre-delete-key",
+					},
+					updateApiConfiguration: vi.fn(),
+					setTaskApiConfigName: vi.fn((name: string | undefined) => {
+						taskOnDeletedProfile.taskApiConfigName = name ?? ""
+					}),
+				}
+				const seededHistoryItem = {
+					id: taskOnDeletedProfile.taskId,
+					task: "deleted profile survivor unreadable",
+					ts: 1,
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					apiConfigName: "profile-deleted",
+				}
+				vi.spyOn(sibling.taskHistoryStore, "get").mockImplementation((taskId: string) =>
+					taskId === seededHistoryItem.id ? seededHistoryItem : undefined,
+				)
+				vi.spyOn(sibling, "getCurrentTask").mockReturnValue(
+					taskOnDeletedProfile as unknown as ReturnType<typeof sibling.getCurrentTask>,
+				)
+				const historyWrite = vi.spyOn(sibling, "updateTaskHistory").mockResolvedValue([])
+				const stickyWrite = taskOnDeletedProfile.setTaskApiConfigName
+				const postState = vi.spyOn(sibling, "postStateToWebview").mockResolvedValue(undefined)
+				const logSpy = vi.spyOn(sibling, "log")
+				await provider["rePinViewLocalStateForDeletedProfile"]("profile-deleted", "profile-survivor", undefined)
+				expect(stickyWrite).not.toHaveBeenCalled()
+				expect(historyWrite).not.toHaveBeenCalled()
+				expect(taskOnDeletedProfile.taskApiConfigName).toBe("profile-deleted")
+				expect(taskOnDeletedProfile.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(sibling["viewLocalState"].currentApiConfigName).not.toBe("profile-survivor")
+				expect(postState).toHaveBeenCalledTimes(1)
+				expect(logSpy).not.toHaveBeenCalledWith(
 					expect.stringContaining("Failed to persist provider profile switch for task"),
 				)
 				await ClineProvider["persistedViewStateWriteQueue"]
