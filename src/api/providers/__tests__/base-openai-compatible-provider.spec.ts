@@ -526,4 +526,35 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			expect(mockCreate.mock.calls[0][0].thinking).toEqual({ type: "enabled" })
 		})
 	})
+	// The base_resp envelope is how MiniMax-class providers report a failure inside a 200
+	// response, and no row in this repo ever carried one, so neither check executed. The
+	// stream throw leaves createMessage directly, while the completePrompt throw is caught
+	// by its own catch and rewrapped, which is why the two messages differ.
+	describe("provider error envelope (base_resp)", () => {
+		it("turns a base_resp carried by a streamed chunk into a provider API error", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([{ base_resp: { status_code: 1004, status_msg: "insufficient balance" } }]),
+			)
+
+			const stream = handler.createMessage("system prompt", [])
+			const failure = await collectStream(stream).catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe("TestProvider API Error (1004): insufficient balance")
+		})
+
+		it("rewraps a base_resp carried by a completed response through the error handler", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "ignored" } }],
+				base_resp: { status_code: 1004, status_msg: "insufficient balance" },
+			})
+
+			const failure = await handler.completePrompt("hello").catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe(
+				"TestProvider completion error: TestProvider API Error (1004): insufficient balance",
+			)
+		})
+	})
 })
