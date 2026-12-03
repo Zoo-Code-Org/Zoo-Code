@@ -492,14 +492,28 @@ export class ProviderSettingsManager {
 				const preservedSecrets = options.replaceSecrets
 					? {}
 					: this.unmentionedSecretFields(providerProfiles.apiConfigs[name], normalizedConfig)
-				const mergedConfig = { ...normalizedConfig, ...preservedSecrets }
 				// The provider filter runs over the merged record, not over the caller payload alone. A
 				// preserved secret belongs to the provider the stored record had before the save, so filtering
 				// before the merge let a provider switch revive the key the merge had just rescued: the record
 				// ended up carrying a credential the incoming provider cannot use. The parse stays the
-				// authority for every key - a preserved key outside the incoming provider family is dropped,
+				// authority for every key - a preserved key outside the effective provider family is dropped,
 				// and a key the caller named but the schema strips stays stripped. Retired providers keep
 				// passthrough, which is the documented reason that branch keeps unknown keys at all.
+				//
+				// The family itself is the effective provider: the one the payload names, or else the one the
+				// stored record already carried. A payload that names no provider - API.setConfiguration passing
+				// a settings object that only holds modeApiConfigs is the case that shipped broken - left the
+				// merged record without the discriminator the union switches on, so the parse fell to a variant it
+				// cannot recognise and dropped every field, the rescued credential included.
+				const effectiveApiProvider =
+					typeof normalizedConfig.apiProvider === "string"
+						? normalizedConfig.apiProvider
+						: providerProfiles.apiConfigs[name]?.apiProvider
+				const mergedConfig = {
+					...normalizedConfig,
+					...(typeof effectiveApiProvider === "string" ? { apiProvider: effectiveApiProvider } : {}),
+					...preservedSecrets,
+				}
 				const filteredConfig =
 					typeof mergedConfig.apiProvider === "string" && isRetiredProvider(mergedConfig.apiProvider)
 						? providerSettingsWithIdSchema.passthrough().parse(mergedConfig)

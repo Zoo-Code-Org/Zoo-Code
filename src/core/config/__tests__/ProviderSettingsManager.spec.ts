@@ -1037,6 +1037,82 @@ describe("ProviderSettingsManager", () => {
 			})
 		})
 
+		it("keeps a stored profile secret when the payload names no provider at all", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.openrouter,
+							id: "default-id",
+							openRouterApiKey: "stored-key",
+							openRouterBaseUrl: "https://openrouter.ai/api/v1",
+							openRouterModelId: "openai/gpt-4.1",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			// The flow that regressed end to end: API.setConfiguration (src/extension/api.ts:674) hands the
+			// whole settings payload straight to saveConfig, so a payload carrying only modeApiConfigs
+			// names neither a provider nor the credential. The provider the stored record already carries
+			// is the only thing that says which provider family the preserved credential belongs to.
+			await providerSettingsManager.saveConfig("default", {
+				modeApiConfigs: { plan: "default" },
+			} as unknown as ProviderSettings)
+
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+
+			const storedProfiles = JSON.parse(serializedProfiles)
+			expect(storedProfiles.apiConfigs.default.openRouterApiKey).toBe("stored-key")
+
+			await expect(providerSettingsManager.getProfile({ name: "default" })).resolves.toMatchObject({
+				openRouterApiKey: "stored-key",
+			})
+		})
+
+		it("keeps a retired provider record whole when the save names no provider", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: retiredProviderIdentifiers.groq,
+							id: "default-id",
+							apiKey: "legacy-retired-key",
+							apiModelId: "legacy-model",
+							groqApiKey: "legacy-groq-specific-key",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			// The effective provider is also what picks the parse. The stored record is retired, so a save
+			// that names no provider now reaches the passthrough branch instead of falling to a
+			// discriminated variant it cannot recognise and stripping the record down to its id.
+			await providerSettingsManager.saveConfig("default", {
+				modeApiConfigs: { plan: "default" },
+			} as unknown as ProviderSettings)
+
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+
+			const storedProfiles = JSON.parse(serializedProfiles)
+			// The payload names a field the profile schema does not know either (modeApiConfigs), which is
+			// the observable difference between passthrough and a discriminated variant: the parse keeps
+			// it only because the judgement landed on the stored record retired provider.
+			expect(storedProfiles.apiConfigs.default.apiProvider).toBe("groq")
+			expect(storedProfiles.apiConfigs.default.apiKey).toBe("legacy-retired-key")
+			expect(storedProfiles.apiConfigs.default.modeApiConfigs).toEqual({ plan: "default" })
+
+			await expect(providerSettingsManager.getProfile({ name: "default" })).resolves.toMatchObject({
+				apiKey: "legacy-retired-key",
+			})
+		})
+
 		it("keeps an explicitly empty secret as empty so the user can clear it", async () => {
 			mockSecrets.get.mockResolvedValue(
 				JSON.stringify({
