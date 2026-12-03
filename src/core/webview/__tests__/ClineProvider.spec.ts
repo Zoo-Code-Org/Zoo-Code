@@ -449,32 +449,45 @@ type StalledProfile = {
 /**
  * Swap the provider's ProviderSettingsManager for a double whose getProfile
  * stalls until the test resolves it, so tests can mutate view state while
- * loadViewState is in flight. The double only backs getProfile, the member
+ * loadViewState is in flight. The lookups option states how many lookups the row
+ * drives: the default of one keeps the loud failure for rows that expect a single
+ * lookup, and a row that needs the re-resolve lookup passes lookups: 2 so its
+ * second promise is resolvable instead of stranded. resolveProfile takes the
+ * oldest pending lookup first. The double only backs getProfile, the member
  * loadViewState awaits; the documented @ts-ignore replaces the per-test
  * suppressions the inlined copies used.
  */
-function stallProviderSettingsProfile(provider: ClineProvider) {
-	let resolveProfile: (value: StalledProfile) => void = () => {}
-	const getProfileSpy = vi.fn(() => {
-		// Only one lookup is resolvable: resolveProfile is bound to the first
-		// promise's resolver, so a second getProfile would strand its promise.
-		// Fail loudly instead of hanging.
-		if (getProfileSpy.mock.calls.length > 1) {
+function stallProviderSettingsProfile(provider: ClineProvider, options?: { lookups?: number }) {
+	const capacity = options?.lookups ?? 1
+	const pending: Array<(value: StalledProfile) => void> = []
+	const getProfileSpy = vi.fn((_params: { name: string }) => {
+		// A lookup beyond the declared capacity would strand its promise. The default
+		// capacity of one keeps the original single-lookup failure wording untouched.
+		if (capacity === 1 && getProfileSpy.mock.calls.length > 1) {
 			throw new Error(
 				"stallProviderSettingsProfile: getProfile called more than once; only one lookup is resolvable",
 			)
 		}
-		return new Promise<StalledProfile>((resolve) => (resolveProfile = resolve))
+		if (pending.length >= capacity) {
+			throw new Error(
+				"stallProviderSettingsProfile: ${capacity} lookup(s) already pending; only ${capacity} can be resolved",
+			)
+		}
+		return new Promise<StalledProfile>((resolve) => pending.push(resolve))
 	})
 	// @ts-ignore - Reassign the readonly providerSettingsManager for the test; the double only backs getProfile.
 	provider.providerSettingsManager = {
 		getProfile: getProfileSpy,
 		runExclusiveAcrossInstances: runManagerSectionInline,
 	}
-	// Return a stable wrapper around the closure binding: resolveProfile is
-	// reassigned to the pending promise's resolver once getProfile is called,
-	// so returning the variable directly would hand the test the initial no-op.
-	return { getProfile: getProfileSpy, resolveProfile: (value: StalledProfile) => resolveProfile(value) }
+	// Return a stable wrapper around the closure bindings: the pending queue is filled
+	// when getProfile runs, so returning the array itself would hand the test a snapshot.
+	return {
+		getProfile: getProfileSpy,
+		// Oldest pending lookup first, so a row that drives two lookups resolves them in order.
+		resolveProfile: (value: StalledProfile) => pending.shift()?.(value),
+		pendingLookups: () => pending.length,
+	}
 }
 
 // A same-name profile save joins the manager's cross-instance critical section, so a
@@ -4742,6 +4755,126 @@ describe("ClineProvider", () => {
 			// The cleared configuration must not be re-applied from the resolved profile
 			// either: without the guard the load would restore the profile's config.
 			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+
+			await provider.dispose()
+		})
+
+		it("discards an in-flight load when a clear lands during the re-resolve lookup", async () => {
+			// The re-resolve lookup is a second await inside the same load. A reset/import clear
+			// during it bumps the generation but never touches the id, so only the generation can
+			// reveal that this load's reads are stale. The id assertion below pins that the id half
+			// of the guard did not fire: the abandoned assignment is the generation half's doing.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("reresolve-view")
+			await provider.contextProxy.setValue("viewStates", {
+				"reresolve-view": { currentApiConfigName: "persisted-profile", updatedAt: 1 },
+			})
+			// lookups: 2 because this flow resolves twice: the pinned name, then the name the
+			// view actually holds after the switch below.
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider, { lookups: 2 })
+
+			const loading = provider["loadViewState"]()
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+
+			// The view switches its pin while the first lookup is stalled: a switch is a field
+			// mutation, so the re-resolve path must re-resolve settings for the new name.
+			await provider.saveViewState("currentApiConfigName", "switched-profile")
+
+			resolveProfile({
+				name: "persisted-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-x",
+			})
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(2))
+
+			// The clear lands while the second lookup is pending: generation moves, id does not.
+			provider["_clearViewLocalState"]()
+
+			resolveProfile({
+				name: "switched-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-y",
+			})
+			await loading
+
+			// The id never changed, so the id half of the supersession test could not have fired.
+			expect(provider["viewStateId"]).toBe("reresolve-view")
+			expect(getProfileSpy).toHaveBeenCalledTimes(2)
+			// The abandoned assignment must not resurrect the cleared pin or its credentials.
+			expect(provider["viewLocalState"]).toEqual({})
+			expect(provider["viewLocalState"]).not.toHaveProperty("currentApiConfigName")
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+
+			await provider.dispose()
+		})
+
+		it("applies the re-resolved settings when no clear interrupts the re-resolve lookup", async () => {
+			// Control on the same two-lookup path with the generation untouched: the guard must
+			// not abandon a load that is merely two lookups long.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("untouched-view")
+			await provider.contextProxy.setValue("viewStates", {
+				"untouched-view": { currentApiConfigName: "persisted-profile", updatedAt: 1 },
+			})
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider, { lookups: 2 })
+
+			const loading = provider["loadViewState"]()
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+			await provider.saveViewState("currentApiConfigName", "switched-profile")
+			resolveProfile({
+				name: "persisted-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-x",
+			})
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(2))
+
+			// No clear lands: the generation is untouched, so the assignment must go through.
+			resolveProfile({
+				name: "switched-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-y",
+			})
+			await loading
+
+			expect(provider["viewStateId"]).toBe("untouched-view")
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("switched-profile")
+			expect(provider["viewLocalState"].apiConfiguration?.openRouterModelId).toBe("model-y")
+
+			await provider.dispose()
+		})
+
+		it("rejects a second lookup in the harness default mode instead of stranding it", async () => {
+			// Pins the shared harness's original semantics: without an explicit lookups option a
+			// second getProfile fails with the same wording instead of hanging the row.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+			const first = getProfileSpy({ name: "any-profile" })
+
+			expect(() => getProfileSpy({ name: "second-profile" })).toThrow(
+				"stallProviderSettingsProfile: getProfile called more than once; only one lookup is resolvable",
+			)
+
+			resolveProfile({ name: "any-profile" })
+			await expect(Promise.resolve(first)).resolves.toBeDefined()
+			expect(getProfileSpy).toHaveBeenCalledTimes(2)
 
 			await provider.dispose()
 		})

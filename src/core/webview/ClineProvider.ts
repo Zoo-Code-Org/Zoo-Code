@@ -1638,7 +1638,11 @@ export class ClineProvider
 					delete mergedState.apiConfiguration
 				}
 
-				if (this.viewStateId !== loadedForViewId) {
+				// The re-resolve above is a second await: a reset or an import broadcast can clear view
+				// state while it is in flight, and a clear never touches the id, so the id alone cannot
+				// tell this load its reads are stale. Check the generation as the first lookup's recheck
+				// does, and abandon the assignment.
+				if (this.viewStateId !== loadedForViewId || this.viewStateLoadGeneration !== loadedForGeneration) {
 					this.log(`[loadViewState] Discarding stale state for superseded view id ${loadedForViewId}`)
 					return true
 				}
