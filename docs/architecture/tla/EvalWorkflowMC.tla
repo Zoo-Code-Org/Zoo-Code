@@ -4,7 +4,9 @@ EXTENDS EvalWorkflow
 Enabled == TRUE
 Disabled == FALSE
 MCInputs == [event : {"workflow_dispatch", "pull_request", "push"},
-             ref : {"main", "issue/2085", "other"},
+             ref : {"main", "tag", "other"},
+             protected : BOOLEAN,
+             reviewed : BOOLEAN,
              approved : BOOLEAN,
              startMatches : BOOLEAN,
              clean : BOOLEAN,

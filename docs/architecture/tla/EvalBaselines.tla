@@ -1,0 +1,78 @@
+---- MODULE EvalBaselines ----
+\* Source: approved evaluation artifacts, release identity, upload status, and bot handoff metadata.
+\* Sink: prepareBaselinePromotion, proposal upload, notification, and applyBaselineProposal.
+\* Failures: corrupt records, unauthorized promotion, premature notification, changed artifacts, or stale pointer writes.
+\* Invariants: ReportsVerified, PromotionsAuthorized, RecordsImmutable, NotificationAfterUpload, ProposalBound, HandoffAuthorized.
+\* Expect: guards hold; removing integrity, compatibility, authority, or append guards fails.
+\* Scope: hashes, GitHub provenance, release resolution, and PR merge are oracles.
+\* Git commits publish records and pointers together. Protected main review is external.
+\* Historical checks before the split:
+\* Initial result: base passed in 192 states; all four sabotage configs failed.
+\* Replay: code tests detected removed integrity, compatibility, authority, and append guards.
+\* Self-review: added GoodRecordsReadable after removing current-renderer reconstruction from reads.
+\* The new property accepts approved historical Markdown without rerendering it.
+\* Review ratchet: 1 covered, 1 added, 0 gap. ReportsVerified covers a missing whole fixture.
+\* No external review has run.
+\* Cost: one bounded model, six configs, and five code sabotage replays. Time was not measured.
+\* Findings: no unexpected TLC defect. Base passes in 384 states; all five sabotage configs fail.
+\* The original EvalWorkflow base passed in 6322 states. Its header records the later protected-tag extension.
+\* Code replays detect all five baseline guard removals. Focused properties pass.
+\* Gate before the tag extension: 474 evaluation tests and 40 workflow tests passed.
+\* The tag extension adds pinned main-registry reads. ReportsVerified covers corrupt selected records.
+\* External limits: environment settings, maintainer acknowledgement, and live promotion need repository validation.
+\* Zoomote handoff: expect upload ordering, digest checks, and stale-index rejection to hold.
+\* New failures: premature notification, changed artifact bytes, or a stale index overwrites approval.
+\* New sinks: upload proposal.json, notify Zoomote, and apply-baseline-proposal.mts.
+\* Notification delivery and bot invocation are oracles. A webhook never proves authorization.
+\* Self-review extension: the consumer also verifies the completed promotion run and its own artifact.
+\* Expect: a failed or foreign promotion run cannot open a PR, even after Discord delivery.
+\* Handoff result: base passes in 6400 states. All nine guard-removal configs fail as expected.
+\* Code replay detects removed upload, digest, pointer, and promotion-source guards.
+\* Gate: 550 evaluation tests and 57 workflow tests pass. No live webhook was sent.
+\* Cost: four new guard replays and one bounded model extension. Elapsed time was not measured.
+\* Null result: no unexpected TLC defect. Real Discord routing and bot PR creation remain external validation.
+\* Simplification: report validation and compatibility live in EvalBaselineReport.
+\* Expect: independent reporting inputs do not change promotion authority, upload order, or consumer checks.
+\* The consumer downloads once and still verifies the source, exact bytes, current index, and immutable record.
+\* Source: RFC 9110 section 13.1.1 motivates an index-specific precondition, not a whole-main freshness gate.
+\* Simplified result: base passes in 1344 states. All seven removed-guard configurations fail.
+\* EvalBaselineReport adds 20 states, versus 6400 states in the former combined model.
+\* Replays detect removed digest, pointer, and route guards, and a restored whole-main freshness requirement.
+\* No unexpected TLC defect was found. The consumer still needs a private checkout and protected PR review.
+\* Cost: one split model, eight configurations, and four code replays. Time was not measured.
+EXTENDS Naturals, EvalBaselineRecord
+CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff
+VARIABLES input, stage
+vars == <<input, stage>>
+Init == /\ input \in Inputs
+        /\ stage = "read"
+Verify == /\ stage = "read"
+          /\ stage' = IF AcceptRecord(input.integrity, CheckIntegrity) THEN "verified" ELSE "rejected"
+          /\ UNCHANGED input
+Promote == /\ stage = "verified"
+           /\ stage' = IF (~CheckAuthority \/ (input.approved /\ input.provenance /\ input.releaseMatches))
+                         THEN "prepared" ELSE "promotionRejected"
+           /\ UNCHANGED input
+\* Upload completion is external. Failed uploads must never notify the bot.
+Upload == /\ stage = "prepared"
+          /\ stage' = IF input.uploadOK THEN "uploaded" ELSE "uploadFailed"
+          /\ UNCHANGED input
+Notify == /\ stage \in {"uploaded", "uploadFailed"}
+          /\ (~CheckUpload \/ stage = "uploaded")
+          /\ stage' = "notified"
+          /\ UNCHANGED input
+\* Zoomote checks the artifact digest and current index before opening a PR.
+Propose == /\ stage = "notified"
+           /\ stage' = IF (~CheckDigest \/ input.digestMatches) /\ (~CheckPointer \/ input.pointerMatches)
+                         /\ (~CheckAppend \/ input.freshIdentity) /\ (~CheckHandoff \/ input.handoffAuthorized)
+                         THEN "proposed" ELSE "handoffRejected"
+           /\ UNCHANGED input
+Next == Verify \/ Promote \/ Upload \/ Notify \/ Propose
+Spec == Init /\ [][Next]_vars
+ReportsVerified == stage \in {"verified", "prepared", "uploaded", "uploadFailed", "notified", "proposed", "handoffRejected", "promotionRejected"} => input.integrity
+PromotionsAuthorized == stage \in {"prepared", "uploaded", "uploadFailed", "notified", "proposed", "handoffRejected"} => (input.approved /\ input.provenance /\ input.releaseMatches)
+RecordsImmutable == stage = "proposed" => input.freshIdentity
+NotificationAfterUpload == stage \in {"notified", "proposed", "handoffRejected"} => input.uploadOK
+ProposalBound == stage = "proposed" => (input.digestMatches /\ input.pointerMatches)
+HandoffAuthorized == stage = "proposed" => input.handoffAuthorized
+====
