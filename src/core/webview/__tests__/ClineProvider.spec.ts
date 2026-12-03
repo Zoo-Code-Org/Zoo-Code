@@ -14480,6 +14480,473 @@ describe("ClineProvider", () => {
 			await expect(provider.createTask(undefined, undefined, undefined, {})).resolves.toBeDefined()
 		})
 
+		it("keeps the prior read the save and the read-back inside one cross-instance section", async () => {
+			// Structural (self-wait) proof: a depth counter around a queue that mirrors the real
+			// one shows every manager call of the flow running while the section is held, and no
+			// second section opened from inside it.
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const events: string[] = []
+			let depth = 0
+			let stored: Record<string, unknown> = { apiProvider: providerIdentifiers.anthropic }
+			// The double mirrors the real queue shape (ProviderSettingsManager.ts lines 132-146):
+			// one callback per entry, a settled-clean continuation replaces the slot, so a nested
+			// call from inside a section waits behind the entry it is already occupying.
+			let chain: Promise<unknown> = Promise.resolve()
+			const managerDouble = {
+				getProfile: vi.fn(async (params: { name: string }) => {
+					events.push(`getProfile@${depth}`)
+					return { name: params.name, id: "profile-id", ...stored }
+				}),
+				hasConfig: vi.fn(async () => {
+					events.push(`hasConfig@${depth}`)
+					return true
+				}),
+				saveConfig: vi.fn(async (_name: string, settings: Record<string, unknown>) => {
+					events.push(`saveConfig@${depth}`)
+					stored = { ...settings }
+					return "profile-id"
+				}),
+				deleteConfig: vi.fn(async () => {
+					events.push(`deleteConfig@${depth}`)
+				}),
+				listConfig: vi.fn(async () => []),
+				getModeConfigId: vi.fn(async () => undefined),
+				runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
+					events.push(`enter@${depth}`)
+					const run = chain.then(async () => {
+						depth += 1
+						try {
+							return await cb()
+						} finally {
+							depth -= 1
+							events.push(`exit@${depth}`)
+						}
+					})
+					chain = run.then(
+						() => {},
+						() => {},
+					)
+					return run
+				}),
+			}
+			// @ts-ignore - the double only implements the methods this flow calls.
+			p.providerSettingsManager = managerDouble
+
+			await await p["persistProviderProfile"](
+				"saved-profile",
+				{ apiProvider: providerIdentifiers.openai },
+				false,
+				new AbortController().signal,
+			)
+			await new Promise((resolve) => setImmediate(resolve))
+
+			expect(events.filter((e) => e.startsWith("enter"))).toHaveLength(1)
+			expect(events.filter((e) => e.startsWith("exit"))).toHaveLength(1)
+			expect(events.filter((e) => e.endsWith("@1"))).toEqual(["getProfile@1", "saveConfig@1", "getProfile@1"])
+			expect(events.some((e) => e.includes("@2"))).toBe(false)
+			await p.dispose()
+		})
+
+		it("restores the record this call replaced when a queued rival write joins during the save", async () => {
+			// The rival queues from inside our section, so the queue orders it behind us. The
+			// read-back then fails, so the rollback must restore the record stored before our
+			// section, and the rival's queued write must survive on top of that restore.
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const events: string[] = []
+			let depth = 0
+			let storedBeforeRival: Record<string, unknown> | undefined
+			let stored: Record<string, unknown> = { apiProvider: providerIdentifiers.anthropic }
+			// The double mirrors the real queue shape (ProviderSettingsManager.ts lines 132-146):
+			// one callback per entry, a settled-clean continuation replaces the slot, so a nested
+			// call from inside a section waits behind the entry it is already occupying.
+			let chain: Promise<unknown> = Promise.resolve()
+			const managerDouble = {
+				getProfile: vi.fn(async (params: { name: string }) => {
+					events.push(`getProfile@${depth}`)
+					if (events.filter((e) => e.startsWith("getProfile")).length === 2) {
+						throw new Error("read back failed")
+					}
+					return { name: params.name, id: "profile-id", ...stored }
+				}),
+				hasConfig: vi.fn(async () => {
+					events.push(`hasConfig@${depth}`)
+					return true
+				}),
+				saveConfig: vi.fn(async (_name: string, settings: Record<string, unknown>) => {
+					events.push(`saveConfig@${depth}`)
+					if (storedBeforeRival === undefined) {
+						storedBeforeRival = { ...stored }
+						void managerDouble.runExclusiveAcrossInstances(async () => {
+							events.push(`rivalSave@${depth}`)
+							stored = { apiProvider: providerIdentifiers.openrouter }
+						})
+					}
+					stored = { ...settings }
+					return "profile-id"
+				}),
+				deleteConfig: vi.fn(async () => {
+					events.push(`deleteConfig@${depth}`)
+				}),
+				listConfig: vi.fn(async () => []),
+				getModeConfigId: vi.fn(async () => undefined),
+				runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
+					events.push(`enter@${depth}`)
+					const run = chain.then(async () => {
+						depth += 1
+						try {
+							return await cb()
+						} finally {
+							depth -= 1
+							events.push(`exit@${depth}`)
+						}
+					})
+					chain = run.then(
+						() => {},
+						() => {},
+					)
+					return run
+				}),
+			}
+			// @ts-ignore - the double only implements the methods this flow calls.
+			p.providerSettingsManager = managerDouble
+
+			const failure = await await p["persistProviderProfile"](
+				"saved-profile",
+				{ apiProvider: providerIdentifiers.openai },
+				false,
+				new AbortController().signal,
+			).then(
+				() => undefined,
+				(error) => (error instanceof Error ? error.message : String(error)),
+			)
+			void failure
+			await new Promise((resolve) => setImmediate(resolve))
+
+			expect(storedBeforeRival).toEqual({ apiProvider: providerIdentifiers.anthropic })
+			expect(events.filter((e) => e.startsWith("rivalSave"))).toHaveLength(1)
+			const rivalAt = events.findIndex((e) => e.startsWith("rivalSave"))
+			expect(events.indexOf("saveConfig@1")).toBeLessThan(rivalAt)
+			expect(stored).toEqual({ apiProvider: providerIdentifiers.openrouter })
+			await p.dispose()
+		})
+
+		it("reports this call's own settings to the read-back when a rival queues during the save", async () => {
+			// Second window: with the section ending right after the save, the queued rival runs
+			// before the read-back and the read-back reports the rival's record as if it were
+			// this call's. Under the widening the rival stays queued behind the whole flow.
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const events: string[] = []
+			let depth = 0
+			let storedBeforeRival: Record<string, unknown> | undefined
+			let stored: Record<string, unknown> = { apiProvider: providerIdentifiers.anthropic }
+			// The double mirrors the real queue shape (ProviderSettingsManager.ts lines 132-146):
+			// one callback per entry, a settled-clean continuation replaces the slot, so a nested
+			// call from inside a section waits behind the entry it is already occupying.
+			let chain: Promise<unknown> = Promise.resolve()
+			const managerDouble = {
+				getProfile: vi.fn(async (params: { name: string }) => {
+					events.push(`getProfile@${depth}`)
+					return { name: params.name, id: "profile-id", ...stored }
+				}),
+				saveConfig: vi.fn(async (_name: string, settings: Record<string, unknown>) => {
+					events.push(`saveConfig@${depth}`)
+					if (storedBeforeRival === undefined) {
+						storedBeforeRival = { ...stored }
+						void managerDouble.runExclusiveAcrossInstances(async () => {
+							events.push(`rivalSave@${depth}`)
+							stored = { apiProvider: providerIdentifiers.gemini }
+						})
+					}
+					stored = { ...settings }
+					return "profile-id"
+				}),
+				deleteConfig: vi.fn(async () => {
+					events.push(`deleteConfig@${depth}`)
+				}),
+				listConfig: vi.fn(async () => []),
+				getModeConfigId: vi.fn(async () => undefined),
+				runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
+					events.push(`enter@${depth}`)
+					const run = chain.then(async () => {
+						depth += 1
+						try {
+							return await cb()
+						} finally {
+							depth -= 1
+							events.push(`exit@${depth}`)
+						}
+					})
+					chain = run.then(
+						() => {},
+						() => {},
+					)
+					return run
+				}),
+			}
+			// @ts-ignore - the double only implements the methods this flow calls.
+			p.providerSettingsManager = managerDouble
+
+			await await p["persistProviderProfile"](
+				"saved-profile",
+				{ apiProvider: providerIdentifiers.openai },
+				false,
+				new AbortController().signal,
+			)
+			await new Promise((resolve) => setImmediate(resolve))
+
+			expect(events.filter((e) => e.startsWith("getProfile"))).toEqual(["getProfile@1", "getProfile@1"])
+			expect(events.filter((e) => e.startsWith("rivalSave"))).toHaveLength(1)
+			expect(stored).toEqual({ apiProvider: providerIdentifiers.gemini })
+			await p.dispose()
+		})
+
+		it("restores the prior record when the read-back fails and no rival wrote", async () => {
+			// Control on the same failure route with no competing writer: the compensation must
+			// restore exactly what this call overwrote instead of deleting a landed create.
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const events: string[] = []
+			let depth = 0
+			let stored: Record<string, unknown> = { apiProvider: providerIdentifiers.anthropic }
+			// The double mirrors the real queue shape (ProviderSettingsManager.ts lines 132-146):
+			// one callback per entry, a settled-clean continuation replaces the slot, so a nested
+			// call from inside a section waits behind the entry it is already occupying.
+			let chain: Promise<unknown> = Promise.resolve()
+			const managerDouble = {
+				getProfile: vi.fn(async (params: { name: string }) => {
+					events.push(`getProfile@${depth}`)
+					if (events.filter((e) => e.startsWith("getProfile")).length === 2) {
+						throw new Error("read back failed")
+					}
+					return { name: params.name, id: "profile-id", ...stored }
+				}),
+				hasConfig: vi.fn(async () => {
+					events.push(`hasConfig@${depth}`)
+					return true
+				}),
+				saveConfig: vi.fn(async (_name: string, settings: Record<string, unknown>) => {
+					events.push(`saveConfig@${depth}`)
+					stored = { ...settings }
+					return "profile-id"
+				}),
+				deleteConfig: vi.fn(async () => {
+					events.push(`deleteConfig@${depth}`)
+				}),
+				listConfig: vi.fn(async () => []),
+				getModeConfigId: vi.fn(async () => undefined),
+				runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
+					events.push(`enter@${depth}`)
+					const run = chain.then(async () => {
+						depth += 1
+						try {
+							return await cb()
+						} finally {
+							depth -= 1
+							events.push(`exit@${depth}`)
+						}
+					})
+					chain = run.then(
+						() => {},
+						() => {},
+					)
+					return run
+				}),
+			}
+			// @ts-ignore - the double only implements the methods this flow calls.
+			p.providerSettingsManager = managerDouble
+
+			const failure = await await p["persistProviderProfile"](
+				"saved-profile",
+				{ apiProvider: providerIdentifiers.openai },
+				false,
+				new AbortController().signal,
+			).then(
+				() => undefined,
+				(error) => (error instanceof Error ? error.message : String(error)),
+			)
+
+			expect(String(failure)).toContain("could not be read back after save")
+			expect(events.filter((e) => e.startsWith("saveConfig"))).toHaveLength(2)
+			expect(events.filter((e) => e.startsWith("deleteConfig"))).toHaveLength(0)
+			expect(stored).toEqual({ apiProvider: providerIdentifiers.anthropic })
+			await p.dispose()
+		})
+
+		it("returns the saved id without a read-back when the signal is already aborted", async () => {
+			// The aborted arm of the section result: the abort check runs inside the section, so
+			// the flow releases the queue after the save and never spends the read-back round trip.
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const events: string[] = []
+			let depth = 0
+			let stored: Record<string, unknown> = { apiProvider: providerIdentifiers.anthropic }
+			// The double mirrors the real queue shape (ProviderSettingsManager.ts lines 132-146):
+			// one callback per entry, a settled-clean continuation replaces the slot, so a nested
+			// call from inside a section waits behind the entry it is already occupying.
+			let chain: Promise<unknown> = Promise.resolve()
+			const managerDouble = {
+				getProfile: vi.fn(async (params: { name: string }) => {
+					events.push(`getProfile@${depth}`)
+					return { name: params.name, id: "profile-id", ...stored }
+				}),
+				hasConfig: vi.fn(async () => {
+					events.push(`hasConfig@${depth}`)
+					return true
+				}),
+				saveConfig: vi.fn(async (_name: string, settings: Record<string, unknown>) => {
+					events.push(`saveConfig@${depth}`)
+					stored = { ...settings }
+					return "profile-id"
+				}),
+				deleteConfig: vi.fn(async () => {
+					events.push(`deleteConfig@${depth}`)
+				}),
+				listConfig: vi.fn(async () => []),
+				getModeConfigId: vi.fn(async () => undefined),
+				runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
+					events.push(`enter@${depth}`)
+					const run = chain.then(async () => {
+						depth += 1
+						try {
+							return await cb()
+						} finally {
+							depth -= 1
+							events.push(`exit@${depth}`)
+						}
+					})
+					chain = run.then(
+						() => {},
+						() => {},
+					)
+					return run
+				}),
+			}
+			// @ts-ignore - the double only implements the methods this flow calls.
+			p.providerSettingsManager = managerDouble
+
+			const aborted = new AbortController()
+			aborted.abort()
+			const id = await await p["persistProviderProfile"](
+				"saved-profile",
+				{ apiProvider: providerIdentifiers.openai },
+				false,
+				aborted.signal,
+			)
+			await new Promise((resolve) => setImmediate(resolve))
+
+			expect(id).toBe("profile-id")
+			expect(events.filter((e) => e.startsWith("getProfile"))).toHaveLength(1)
+			expect(events.filter((e) => e.startsWith("saveConfig"))).toHaveLength(1)
+			await p.dispose()
+		})
+
+		it("deletes the landed create when the read-back fails and there was no prior record", async () => {
+			// The other arm of the compensation: absence is classified by hasConfig before the
+			// save, so a create whose read-back fails is removed rather than restored.
+			const p = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const events: string[] = []
+			let depth = 0
+			let stored: Record<string, unknown> = { apiProvider: providerIdentifiers.anthropic }
+			// The double mirrors the real queue shape (ProviderSettingsManager.ts lines 132-146):
+			// one callback per entry, a settled-clean continuation replaces the slot, so a nested
+			// call from inside a section waits behind the entry it is already occupying.
+			let chain: Promise<unknown> = Promise.resolve()
+			const managerDouble = {
+				getProfile: vi.fn(async (params: { name: string }) => {
+					events.push(`getProfile@${depth}`)
+					if (events.filter((e) => e.startsWith("getProfile")).length === 1) {
+						throw new Error("prior read failed")
+					}
+					if (events.filter((e) => e.startsWith("getProfile")).length === 2) {
+						throw new Error("read back failed")
+					}
+					return { name: params.name, id: "profile-id", ...stored }
+				}),
+				hasConfig: vi.fn(async () => {
+					events.push(`hasConfig@${depth}`)
+					return false
+				}),
+				saveConfig: vi.fn(async (_name: string, settings: Record<string, unknown>) => {
+					events.push(`saveConfig@${depth}`)
+					stored = { ...settings }
+					return "profile-id"
+				}),
+				deleteConfig: vi.fn(async () => {
+					events.push(`deleteConfig@${depth}`)
+				}),
+				listConfig: vi.fn(async () => []),
+				getModeConfigId: vi.fn(async () => undefined),
+				runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
+					events.push(`enter@${depth}`)
+					const run = chain.then(async () => {
+						depth += 1
+						try {
+							return await cb()
+						} finally {
+							depth -= 1
+							events.push(`exit@${depth}`)
+						}
+					})
+					chain = run.then(
+						() => {},
+						() => {},
+					)
+					return run
+				}),
+			}
+			// @ts-ignore - the double only implements the methods this flow calls.
+			p.providerSettingsManager = managerDouble
+
+			const failure = await await p["persistProviderProfile"](
+				"saved-profile",
+				{ apiProvider: providerIdentifiers.openai },
+				false,
+				new AbortController().signal,
+			).then(
+				() => undefined,
+				(error) => (error instanceof Error ? error.message : String(error)),
+			)
+
+			expect(String(failure)).toContain("could not be read back after save")
+			expect(events.filter((e) => e.startsWith("hasConfig"))).toHaveLength(1)
+			expect(events.filter((e) => e.startsWith("deleteConfig"))).toHaveLength(1)
+			await p.dispose()
+		})
+
 		it("restores the previous mode when custom-mode registration fails during createTask", async () => {
 			await provider.setValues({ mode: "architect" })
 			// setValues mirrors the write into the view buffer; drop it so this case

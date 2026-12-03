@@ -3890,76 +3890,91 @@ export class ClineProvider
 		// we rely on the `ContextProxy`'s data store and in other cases
 		// we rely on the `ProviderSettingsManager`'s data store. It might
 		// be simpler to unify these two.
-		// Snapshot the prior manager record before the save so a failed post-save
-		// read-back can compensate the landed write instead of leaving the record
-		// changed while the shared store was not.
-		let previousRecord: Awaited<ReturnType<ProviderSettingsManager["getProfile"]>> | undefined
-		try {
-			previousRecord = await this.providerSettingsManager.getProfile({ name })
-		} catch (error) {
-			// getProfile wraps a missing record and a storage read failure in the same plain
-			// Error, so absence is classified with hasConfig instead of by message text. A read
-			// failure that is not absence must not be mistaken for a create: the compensation
-			// below would then deleteConfig a profile that exists and take its credentials with
-			// it. Fail closed before saveConfig runs; a failing hasConfig fails closed too.
-			if (await this.providerSettingsManager.hasConfig(name)) {
-				throw error
-			}
-		}
-
+		// Snapshot the prior manager record inside the same critical section as the save
+		// below, so a competing view's save cannot slip between the two and leave this
+		// compensation holding a record that predates it. The section covers the read-back
+		// for the same reason: outside it a competing save can land between the save and
+		// the read-back, and the read-back then reports the other view's settings as if
+		// they were this call's.
+		type ProfileRecord = Awaited<ReturnType<ProviderSettingsManager["getProfile"]>>
+		type PersistedProfileSection =
+			| { aborted: true; id: string; previousRecord: ProfileRecord | undefined }
+			| {
+					aborted: false
+					id: string
+					previousRecord: ProfileRecord | undefined
+					normalizedSettings: ProviderSettings
+			  }
 		// TODO: Do we need to be calling `activateProfile`? It's not
 		// clear to me what the source of truth should be; in some cases
 		// we rely on the `ContextProxy`'s data store and in other cases
 		// we rely on the `ProviderSettingsManager`'s data store. It might
 		// be simpler to unify these two.
-		// The profile rename holds the manager's cross-instance critical section across its
-		// name check, its save, and its compensation delete. Only the per-instance mutation
-		// queue orders this view's writes, so a same-name save from another view can land
-		// between that rename's check and its save and then be deleted by its compensation.
-		// Joining the section here puts both writers behind one lock; only the store write
-		// is wrapped, so the shared lock is never held across the activation work below.
-		const id = await this.providerSettingsManager.runExclusiveAcrossInstances(() =>
-			this.providerSettingsManager.saveConfig(name, providerSettings),
-		)
-
-		if (signal.aborted) return id
-
-		// saveConfig normalizes the record (schema parse, legacy downgrades):
-		// read the stored copy back and use it for every activation write,
-		// sibling refresh, overlay, and task-handler update below, so raw
-		// webview fields the profile schema strips cannot enter the shared
-		// store, sibling view state, or task configuration. Fail closed when
-		// the read-back fails: the raw caller payload must never stand in for
-		// the validated record, so the landed save is compensated and the
-		// mutation group fails instead of propagating unvalidated settings.
-		let normalizedSettings: ProviderSettings
-		try {
-			const {
-				name: _savedName,
-				id: _savedId,
-				...storedRecord
-			} = await this.providerSettingsManager.getProfile({ name })
-			normalizedSettings = storedRecord as ProviderSettings
-		} catch (error) {
-			// Fail closed: compensate the landed save (restore the prior record,
-			// or delete a landed create) and fail the group so the raw caller
-			// payload never stands in for the validated stored record.
-			try {
-				if (previousRecord) {
-					const { name: _previousName, id: _previousId, ...previousSettings } = previousRecord
-					await this.providerSettingsManager.saveConfig(name, previousSettings)
-				} else {
-					await this.providerSettingsManager.deleteConfig(name)
+		const persistedSection: PersistedProfileSection =
+			await this.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+				let previousRecord: ProfileRecord | undefined
+				try {
+					previousRecord = await this.providerSettingsManager.getProfile({ name })
+				} catch (error) {
+					// getProfile wraps a missing record and a storage read failure in the same plain
+					// Error, so absence is classified with hasConfig instead of by message text. A read
+					// failure that is not absence must not be mistaken for a create: the compensation
+					// below would then deleteConfig a profile that exists and take its credentials with
+					// it. Fail closed before saveConfig runs; a failing hasConfig fails closed too.
+					if (await this.providerSettingsManager.hasConfig(name)) {
+						throw error
+					}
 				}
-			} catch (restoreError) {
-				this.log(
-					`[persistProviderProfile] failed to compensate the landed save of '${name}': ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
-				)
-			}
-			throw new Error(
-				`Provider profile '${name}' could not be read back after save: ${error instanceof Error ? error.message : String(error)}`,
-			)
-		}
+				const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
+				// The abort check runs inside the section so an aborted call releases the queue
+				// before the read-back spends another round trip on a write nobody needs.
+				if (signal.aborted) {
+					return { aborted: true, id, previousRecord }
+				}
+				// saveConfig normalizes the record (schema parse, legacy downgrades):
+				// read the stored copy back and use it for every activation write,
+				// sibling refresh, overlay, and task-handler update below, so raw
+				// webview fields the profile schema strips cannot enter the shared
+				// store, sibling view state, or task configuration. Fail closed when
+				// the read-back fails: the raw caller payload must never stand in for
+				// the validated record, so the landed save is compensated and the
+				// mutation group fails instead of propagating unvalidated settings.
+				try {
+					const {
+						name: _savedName,
+						id: _savedId,
+						...storedRecord
+					} = await this.providerSettingsManager.getProfile({ name })
+					return { aborted: false, id, previousRecord, normalizedSettings: storedRecord as ProviderSettings }
+				} catch (error) {
+					// Fail closed: compensate the landed save (restore the prior record, or delete
+					// a landed create) and fail the group so the raw caller payload never stands in
+					// for the validated stored record. These two writes are deliberately lock-free:
+					// the cross-instance queue is a non-reentrant promise chain
+					// (ProviderSettingsManager.ts lines 132-146), so a nested call from inside its
+					// own section would await the very entry this callback occupies and hang instead
+					// of running. The snapshot-failure compensation below keeps the same shape and
+					// stays outside, where it can open a fresh section.
+					try {
+						if (previousRecord) {
+							const { name: _previousName, id: _previousId, ...previousSettings } = previousRecord
+							await this.providerSettingsManager.saveConfig(name, previousSettings)
+						} else {
+							await this.providerSettingsManager.deleteConfig(name)
+						}
+					} catch (restoreError) {
+						this.log(
+							`[persistProviderProfile] failed to compensate the landed save of '${name}': ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+						)
+					}
+					throw new Error(
+						`Provider profile '${name}' could not be read back after save: ${error instanceof Error ? error.message : String(error)}`,
+					)
+				}
+			})
+		const { id, previousRecord } = persistedSection
+		if (persistedSection.aborted) return id
+		const normalizedSettings = persistedSection.normalizedSettings
 
 		if (activate) {
 			const { mode } = await this.getState()
