@@ -497,6 +497,73 @@ function stallProviderSettingsProfile(provider: ClineProvider, options?: { looku
 // double that stubs the manager must still run the callback inline: the real lock does
 // that whenever no other view holds the section.
 const runManagerSectionInline = (cb: () => Promise<unknown>): Promise<unknown> => cb()
+/**
+ * A row-local seam over the fixture's secret storage. Two real ProviderSettingsManager instances
+ * bind to the returned context, so a row drives the JSON those managers actually serialize and
+ * gates the storage call the flow is waiting on, instead of scripting returned records.
+ * `holdNextStore` parks the next store call and settles `entered` once a manager is inside that
+ * write; `release()` settles the write. `failNextRead` rejects the next read. Everything else
+ * passes through to an in-memory store that starts empty, so what a manager writes is what the
+ * next read returns.
+ */
+function makeStorageSeam(context: vscode.ExtensionContext) {
+	type StoreGate = {
+		markEntered: (key: string) => void
+		parked: Promise<void>
+	}
+	const records = new Map<string, string>()
+	let rejectNextRead: Error | undefined
+	let armedGate: StoreGate | undefined
+	const secretsStore = {
+		get: vi.fn(async (key: string) => {
+			if (rejectNextRead) {
+				const error = rejectNextRead
+				rejectNextRead = undefined
+				throw error
+			}
+			return records.get(key)
+		}),
+		store: vi.fn(async (key: string, value: string | undefined) => {
+			const gate = armedGate
+			armedGate = undefined
+			if (gate) {
+				gate.markEntered(key)
+				await gate.parked
+			}
+			if (value === undefined) {
+				records.delete(key)
+			} else {
+				records.set(key, value)
+			}
+		}),
+		delete: vi.fn(async (key: string) => {
+			records.delete(key)
+		}),
+	}
+	return {
+		// Double assertion: the seam swaps out only the secret store, and the fields around it are
+		// the same fixture object beforeEach hands out, which is asserted the same way there.
+		context: { ...context, secrets: secretsStore } as unknown as vscode.ExtensionContext,
+		/** Park the next store call; `entered` settles with the key once a manager is inside
+		 * that write, and `release()` settles the write itself. */
+		holdNextStore: () => {
+			let markEntered: (key: string) => void = () => {}
+			let settleWrite: () => void = () => {}
+			const entered = new Promise<string>((resolve) => {
+				markEntered = resolve
+			})
+			const parked = new Promise<void>((resolve) => {
+				settleWrite = resolve
+			})
+			armedGate = { markEntered, parked }
+			return { entered, release: () => settleWrite() }
+		},
+		/** Reject the next read with this message. */
+		failNextRead: (message: string) => {
+			rejectNextRead = new Error(message)
+		},
+	}
+}
 
 // Matches a non-empty segment list that holds only generated text.
 const noUserSegments = {
@@ -6658,51 +6725,53 @@ describe("ClineProvider", () => {
 		})
 
 		it("fails the upsert and compensates the record when the post-save read-back fails", async () => {
+			// Real storage on both sides of the compensation: the prior record is written by a second
+			// manager sharing the same secret store, so what the rollback restores is what is actually
+			// stored, and the preserved id and settings are read back through a third manager. The
+			// read-back is failed at the storage boundary - the save's write is parked, the failure is
+			// armed while it is parked, and releasing it makes the very next read reject.
+			const seam = makeStorageSeam(mockContext)
 			const provider = new ClineProvider(
-				mockContext,
+				seam.context,
 				mockOutputChannel,
 				"sidebar",
-				new ContextProxy(mockContext),
+				new ContextProxy(seam.context),
 				new WebviewFocusTracker(),
 			)
-			// The pre-save snapshot sees the prior record; the post-save read-back
-			// fails: the raw caller payload must never stand in for the validated
-			// stored record.
-			let saved = false
-			const saveSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig").mockImplementation(async () => {
-				saved = true
-				return "p-id"
+			const otherWindow = new ProviderSettingsManager(seam.context)
+			const manager = provider.providerSettingsManager
+			// Both managers initialize on construction; settling a read through each one first keeps
+			// the seam aimed at the flow's own write rather than at a manager's startup migration.
+			await manager.listConfig()
+			await otherWindow.listConfig()
+			// The record the flow must fall back to, written through a different manager view.
+			const priorId = await otherWindow.saveConfig("p", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "prior-key",
 			})
-			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async () => {
-				if (saved) {
-					throw new Error("read-back down")
-				}
-				return {
-					name: "p",
-					id: "p-id",
-					apiProvider: providerIdentifiers.anthropic,
-					apiKey: "prior-key",
-				}
-			})
-			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
-			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
-			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(true)
+			const saveSpy = vi.spyOn(manager, "saveConfig")
 			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
 
-			await expect(
-				provider["persistProviderProfile"](
-					"p",
-					{ apiProvider: providerIdentifiers.anthropic, apiKey: "raw-key" },
-					true,
-					new AbortController().signal,
-				),
-			).rejects.toThrow("could not be read back")
+			const parkedWrite = seam.holdNextStore()
+			const flow = provider["persistProviderProfile"](
+				"p",
+				{ apiProvider: providerIdentifiers.anthropic, apiKey: "raw-key" },
+				true,
+				new AbortController().signal,
+			)
+			await parkedWrite.entered
+			seam.failNextRead("read-back down")
+			parkedWrite.release()
 
-			// The landed save was compensated with the prior record, and no
-			// activation write carried the raw payload into the shared store.
+			await expect(flow).rejects.toThrow("could not be read back after save")
+			// The landed save was compensated with the stored record: a fresh manager reads the same
+			// profile back under the id it had before this call, holding the settings this call never
+			// wrote rather than the raw payload it arrived with.
+			const compensated = await new ProviderSettingsManager(seam.context).getProfile({ name: "p" })
+			expect(compensated.id).toBe(priorId)
+			expect(compensated.apiKey).toBe("prior-key")
 			expect(saveSpy).toHaveBeenLastCalledWith("p", expect.objectContaining({ apiKey: "prior-key" }))
 			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "p")
-
 			await provider.dispose()
 		})
 
@@ -15419,75 +15488,58 @@ describe("ClineProvider", () => {
 		})
 
 		it("keeps the prior read the save and the read-back inside one cross-instance section", async () => {
-			// Structural (self-wait) proof: a depth counter around a queue that mirrors the real
-			// one shows every manager call of the flow running while the section is held, and no
-			// second section opened from inside it.
+			// Real machinery instead of a mirrored queue: two ProviderSettingsManager instances over one
+			// secret store. The save's storage write is parked inside the flow's critical section, and a
+			// rival manager bound to the same secrets key has to queue behind it. The double this row used
+			// before could not show that, because its queue was the test's own.
+			const seam = makeStorageSeam(mockContext)
 			const p = new ClineProvider(
-				mockContext,
+				seam.context,
 				mockOutputChannel,
 				"sidebar",
-				new ContextProxy(mockContext),
+				new ContextProxy(seam.context),
 				new WebviewFocusTracker(),
 			)
-			const events: string[] = []
-			let depth = 0
-			let stored: Record<string, unknown> = { apiProvider: providerIdentifiers.anthropic }
-			// The double mirrors the real queue shape (ProviderSettingsManager.ts lines 132-146):
-			// one callback per entry, a settled-clean continuation replaces the slot, so a nested
-			// call from inside a section waits behind the entry it is already occupying.
-			let chain: Promise<unknown> = Promise.resolve()
-			const managerDouble = {
-				getProfile: vi.fn(async (params: { name: string }) => {
-					events.push(`getProfile@${depth}`)
-					return { name: params.name, id: "profile-id", ...stored }
-				}),
-				hasConfig: vi.fn(async () => {
-					events.push(`hasConfig@${depth}`)
-					return true
-				}),
-				saveConfig: vi.fn(async (_name: string, settings: Record<string, unknown>) => {
-					events.push(`saveConfig@${depth}`)
-					stored = { ...settings }
-					return "profile-id"
-				}),
-				deleteConfig: vi.fn(async () => {
-					events.push(`deleteConfig@${depth}`)
-				}),
-				listConfig: vi.fn(async () => []),
-				getModeConfigId: vi.fn(async () => undefined),
-				runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
-					events.push(`enter@${depth}`)
-					const run = chain.then(async () => {
-						depth += 1
-						try {
-							return await cb()
-						} finally {
-							depth -= 1
-							events.push(`exit@${depth}`)
-						}
-					})
-					chain = run.then(
-						() => {},
-						() => {},
-					)
-					return run
-				}),
-			}
-			// @ts-ignore - the double only implements the methods this flow calls.
-			p.providerSettingsManager = managerDouble
+			const manager = p.providerSettingsManager
+			const rival = new ProviderSettingsManager(seam.context)
+			// Both managers initialize on construction; settling a read through each one first keeps
+			// the queue and the seam aimed at the flow rather than at a manager's startup migration.
+			await manager.listConfig()
+			await rival.listConfig()
+			const sectionSpy = vi.spyOn(manager, "runExclusiveAcrossInstances")
+			const getProfileSpy = vi.spyOn(manager, "getProfile")
+			const saveSpy = vi.spyOn(manager, "saveConfig")
 
-			await await p["persistProviderProfile"](
+			const parkedWrite = seam.holdNextStore()
+			const flow = p["persistProviderProfile"](
 				"saved-profile",
 				{ apiProvider: providerIdentifiers.openai },
 				false,
 				new AbortController().signal,
 			)
+			await parkedWrite.entered
+			// Parked inside the section on the storage write: the prior read has run, the save has
+			// entered storage, and no second section has been opened.
+			expect(getProfileSpy).toHaveBeenCalledTimes(1)
+			expect(saveSpy).toHaveBeenCalledTimes(1)
+			expect(sectionSpy).toHaveBeenCalledTimes(1)
+			const rivalEntered: string[] = []
+			const rivalSection = rival.runExclusiveAcrossInstances(async () => {
+				rivalEntered.push("rival")
+			})
 			await new Promise((resolve) => setImmediate(resolve))
-
-			expect(events.filter((e) => e.startsWith("enter"))).toHaveLength(1)
-			expect(events.filter((e) => e.startsWith("exit"))).toHaveLength(1)
-			expect(events.filter((e) => e.endsWith("@1"))).toEqual(["getProfile@1", "saveConfig@1", "getProfile@1"])
-			expect(events.some((e) => e.includes("@2"))).toBe(false)
+			expect(rivalEntered).toEqual([])
+			expect(sectionSpy).toHaveBeenCalledTimes(1)
+			parkedWrite.release()
+			// The released write lets the save return, so the read-back is the call that follows it.
+			await new Promise((resolve) => setImmediate(resolve))
+			expect(getProfileSpy).toHaveBeenCalledTimes(2)
+			await flow
+			await rivalSection
+			// The rival shares the secrets key, so it could only enter once this flow's section -
+			// prior read, save and read-back - had released it.
+			expect(rivalEntered).toEqual(["rival"])
+			expect(sectionSpy).toHaveBeenCalledTimes(1)
 			await p.dispose()
 		})
 
@@ -15807,81 +15859,54 @@ describe("ClineProvider", () => {
 		})
 
 		it("deletes the landed create when the read-back fails and there was no prior record", async () => {
-			// The other arm of the compensation: absence is classified by hasConfig before the
-			// save, so a create whose read-back fails is removed rather than restored.
+			// The other arm of the compensation, on real storage: absence is classified by hasConfig
+			// before the save, so a create whose read-back fails is removed rather than restored, and
+			// the removal is proved from what the manager stores - a third manager reads the profile
+			// list back - rather than from the deleteConfig call the flow made. The read-back is
+			// failed at the storage boundary: the save's write is parked, the failure is armed while
+			// it is parked, and releasing it makes the next read reject.
+			const seam = makeStorageSeam(mockContext)
 			const p = new ClineProvider(
-				mockContext,
+				seam.context,
 				mockOutputChannel,
 				"sidebar",
-				new ContextProxy(mockContext),
+				new ContextProxy(seam.context),
 				new WebviewFocusTracker(),
 			)
-			const events: string[] = []
-			let depth = 0
-			let stored: Record<string, unknown> = { apiProvider: providerIdentifiers.anthropic }
-			// The double mirrors the real queue shape (ProviderSettingsManager.ts lines 132-146):
-			// one callback per entry, a settled-clean continuation replaces the slot, so a nested
-			// call from inside a section waits behind the entry it is already occupying.
-			let chain: Promise<unknown> = Promise.resolve()
-			const managerDouble = {
-				getProfile: vi.fn(async (params: { name: string }) => {
-					events.push(`getProfile@${depth}`)
-					if (events.filter((e) => e.startsWith("getProfile")).length === 1) {
-						throw new Error("prior read failed")
-					}
-					if (events.filter((e) => e.startsWith("getProfile")).length === 2) {
-						throw new Error("read back failed")
-					}
-					return { name: params.name, id: "profile-id", ...stored }
-				}),
-				hasConfig: vi.fn(async () => {
-					events.push(`hasConfig@${depth}`)
-					return false
-				}),
-				saveConfig: vi.fn(async (_name: string, settings: Record<string, unknown>) => {
-					events.push(`saveConfig@${depth}`)
-					stored = { ...settings }
-					return "profile-id"
-				}),
-				deleteConfig: vi.fn(async () => {
-					events.push(`deleteConfig@${depth}`)
-				}),
-				listConfig: vi.fn(async () => []),
-				getModeConfigId: vi.fn(async () => undefined),
-				runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
-					events.push(`enter@${depth}`)
-					const run = chain.then(async () => {
-						depth += 1
-						try {
-							return await cb()
-						} finally {
-							depth -= 1
-							events.push(`exit@${depth}`)
-						}
-					})
-					chain = run.then(
-						() => {},
-						() => {},
-					)
-					return run
-				}),
-			}
-			// @ts-ignore - the double only implements the methods this flow calls.
-			p.providerSettingsManager = managerDouble
+			const otherWindow = new ProviderSettingsManager(seam.context)
+			const manager = p.providerSettingsManager
+			await manager.listConfig()
+			await otherWindow.listConfig()
+			// A profile this flow must not touch, so the assertions below show a targeted removal
+			// rather than a wiped store.
+			await otherWindow.saveConfig("keeper-profile", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "keeper-key",
+			})
+			const hasConfigSpy = vi.spyOn(manager, "hasConfig")
+			const deleteSpy = vi.spyOn(manager, "deleteConfig")
 
-			const failure = await await p["persistProviderProfile"](
+			const parkedWrite = seam.holdNextStore()
+			const flow = p["persistProviderProfile"](
 				"saved-profile",
 				{ apiProvider: providerIdentifiers.openai },
 				false,
 				new AbortController().signal,
-			).then(
-				() => undefined,
-				(error) => (error instanceof Error ? error.message : String(error)),
 			)
+			await parkedWrite.entered
+			seam.failNextRead("read back down")
+			parkedWrite.release()
 
-			expect(String(failure)).toContain("could not be read back after save")
-			expect(events.filter((e) => e.startsWith("hasConfig"))).toHaveLength(1)
-			expect(events.filter((e) => e.startsWith("deleteConfig"))).toHaveLength(1)
+			await expect(flow).rejects.toThrow("could not be read back after save")
+			expect(hasConfigSpy).toHaveBeenCalledTimes(1)
+			expect(deleteSpy).toHaveBeenCalledTimes(1)
+			// The landed create is gone from the stored profiles while the profile this flow never
+			// touched is still there.
+			const reader = new ProviderSettingsManager(seam.context)
+			const names = (await reader.listConfig()).map((entry) => entry.name)
+			expect(names).toContain("keeper-profile")
+			expect(names).not.toContain("saved-profile")
+			await expect(reader.getProfile({ name: "saved-profile" })).rejects.toThrow(ProviderSettingsNotFoundError)
 			await p.dispose()
 		})
 
