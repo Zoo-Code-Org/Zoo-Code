@@ -821,6 +821,21 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		)
 	}
 
+	// Absence for a create target, for the rows that need the publish to land: the probes that
+	// ask whether the file is there answer "absent", while a stat afterwards still answers with
+	// the file's identity. A create publish reads the new version token from that very stat,
+	// and that token is what the guard records, so arming the stat to reject as well - which
+	// armDestinationAbsent does - would skip the refresh and leave no observation to assert.
+	const armCreateTargetAbsent = (destKey: string): void => {
+		const enoent = (): Error => Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
+			Promise.resolve(_identityOf(String(target))),
+		)
+		mockedFsPromises.default.access.mockImplementation((target: unknown) =>
+			String(target) === destKey ? Promise.reject(enoent()) : Promise.resolve(undefined),
+		)
+	}
+
 	it("update: does not observe when the pre- and post-read tokens disagree", async () => {
 		// The file changed mid-read: pre/post stats differ, so no observation is
 		// recorded and the guarded publish surfaces the unobserved-existing
@@ -2846,7 +2861,7 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 	// said that routing this branch through the guarded publish should turn them red. It did: both
 	// rows were rewritten rather than deleted, because they still ask the same two questions - is the
 	// destination consulted, and what publishes onto it - and now get the guarded answers.
-	it("flag-off move: publishes through the guard with create kind and no completeness carry", async () => {
+	it("flag-off move: publishes through the guard with create kind", async () => {
 		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
 		const destKey = path.resolve("/workspace/project", "src/new.ts")
 		armDestinationAbsent(destKey)
@@ -2876,6 +2891,74 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockSaveChanges).not.toHaveBeenCalled()
 		expect(mockHandleError).not.toHaveBeenCalled()
 		expect(mockPushToolResult).toHaveBeenCalled()
+	})
+
+	it("flag-off move: a partial source view leaves the destination observation partial", async () => {
+		// The bytes published at the destination are the source file plus one hunk, so they are only
+		// as complete as the view the model had of the source. This mode carried no completeness, and
+		// the guard refreshes the destination observation with whatever the call carries: with no
+		// override it records complete, and that entry is what would let a later full-file write
+		// publish bytes assembled from a slice the model never read whole.
+		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const reg = mockTask.observationRegistry
+		// A slice read of the source, recorded at the version that read verified.
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", false)
+		armCreateTargetAbsent(destKey)
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "flag-off-move-partial-source",
+		})
+
+		// The publish landed, through the guard's own commit rename.
+		expect(mockSaveDirectly).not.toHaveBeenCalled()
+		expect(mockedFsPromises.default.rename).toHaveBeenCalledWith(expect.any(String), destKey)
+		expect(mockHandleError).not.toHaveBeenCalled()
+		const published = reg.get(destKey)
+		// The destination's own entry, recorded at the token the post-publish stat answers,
+		// not a leftover of the source's.
+		expect(typeof published?.version).toBe("string")
+		expect(published?.version).toContain(":4343:")
+		expect(published?.complete).toBe(false)
+		// Leave the shared doubles as the rows after these expect them: an absence arm changes
+		// implementations, not just recorded calls, and this file clears calls only.
+		mockedFsPromises.default.access.mockResolvedValue(undefined)
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
+			Promise.resolve(_identityOf(String(target))),
+		)
+	})
+
+	it("flag-off move: a complete source read carries completeness to the destination", async () => {
+		// The pair the partial row above needs. Without it, passing false unconditionally would
+		// satisfy the finding while refusing a move whose content the model really did read whole.
+		mockGetState.mockResolvedValue({ diagnosticsEnabled: true, writeDelayMs: 1000, experiments: {} })
+		const sourceKey = path.resolve("/workspace/project", "src/old.ts")
+		const destKey = path.resolve("/workspace/project", "src/new.ts")
+		const reg = mockTask.observationRegistry
+		reg.observe(sourceKey, "7:4242:1234:1700000000123456789:1700000000789999999", true)
+		armCreateTargetAbsent(destKey)
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "flag-off-move-complete-source",
+		})
+
+		expect(mockedFsPromises.default.rename).toHaveBeenCalledWith(expect.any(String), destKey)
+		const published = reg.get(destKey)
+		expect(typeof published?.version).toBe("string")
+		expect(published?.complete).toBe(true)
+		// Leave the shared doubles as the rows after these expect them: an absence arm changes
+		// implementations, not just recorded calls, and this file clears calls only.
+		mockedFsPromises.default.access.mockResolvedValue(undefined)
+		mockedFsPromises.default.stat.mockImplementation((target: unknown) =>
+			Promise.resolve(_identityOf(String(target))),
+		)
 	})
 
 	it("flag-off move: the destination is consulted before anything is staged", async () => {

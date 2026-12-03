@@ -793,6 +793,18 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				return
 			}
 
+			// Completeness of the bytes about to land at the destination: the content is the source
+			// file plus one hunk, so it is only as complete as the view the model had of the source,
+			// and only when the hunk read verified the version it read. Computed for both publish
+			// paths: the guarded one passes it explicitly, and the unguarded one has to pass it too,
+			// because the write records a complete observation whenever no override is given.
+			const sourceObs = task.observationRegistry.get(absolutePath)
+			const verifiedSourceToken = verifiedReadTokens.get(absolutePath)
+			const sourceComplete =
+				sourceObs !== undefined &&
+				sourceObs.complete === true &&
+				verifiedSourceToken !== undefined &&
+				sourceObs.version === verifiedSourceToken
 			// Save new content to the new path
 			if (isPreventFocusDisruptionEnabled) {
 				// The destination content is the source file plus one targeted hunk, so it can
@@ -802,22 +814,6 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// the per-path chain runs. Downgrading only after saveDirectly leaves a window
 				// in which a concurrent writer sees the destination as complete for content the
 				// model never fully read.
-				const sourceObs = task.observationRegistry.get(absolutePath)
-				// Completeness here authorizes the guard to treat the bytes about to be published
-				// as content the model saw in full. That only holds when the registry entry was
-				// carried onto a version the hunk read itself verified (the pair of stats around
-				// readFile, threaded in as the verifiedReadTokens parameter): a verification that
-				// failed or disagreed on versions records no observation and leaves a stale entry
-				// - complete for a version nobody read here - in the registry. Without the
-				// matching verified token the entry's flag must not be granted, the same rule the
-				// hunk-read carry applies to the model's prior entry at read time. A stable read
-				// of the version the model read in full still carries true.
-				const verifiedSourceToken = verifiedReadTokens.get(absolutePath)
-				const sourceComplete =
-					sourceObs !== undefined &&
-					sourceObs.complete === true &&
-					verifiedSourceToken !== undefined &&
-					sourceObs.version === verifiedSourceToken
 				if (!sourceComplete) {
 					// Only carry completeness the model already had for the destination. An
 					// unobserved destination stays unobserved so the guard's "read before a
@@ -896,9 +892,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// checked against the workspace canonically instead of only lexically - fs.writeFile
 				// follows a link sitting at the destination. safeWriteText creates missing parent
 				// directories at publish time, so no mkdir is needed and a rejected guard leaves none
-				// behind. Completeness is not carried: the guard reads the destination's own
-				// observation, which is the stricter answer for a mode that never opened a diff view.
-				await guardedWrite(task, change.movePath, newContent, "create")
+				// behind. Completeness is carried from the source view: the bytes here are that source
+				// plus one hunk, so they are only as complete as the model's view of it, and the guard
+				// records exactly that. The destination's own observation still decides authorization
+				// and version, but it cannot vouch for content assembled from another file.
+				await guardedWrite(task, change.movePath, newContent, "create", sourceComplete)
 			}
 
 			// Delete the original file. A failure here is logged and tolerated: the destination
