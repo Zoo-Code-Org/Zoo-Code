@@ -922,11 +922,17 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 			listConfig: () => Promise<unknown[]>
 			hasConfig: (name: string) => Promise<boolean>
 			getProfile: (options: { name: string }) => Promise<unknown>
+			runExclusiveAcrossInstances: (cb: () => Promise<unknown>) => Promise<unknown>
 		}
 		activateProviderProfile: (options: { name: string }) => Promise<void>
 		getMcpHub: () => unknown
 		getStateToPostToWebview: () => Promise<{ telemetrySetting: string }>
 	}
+	// Observes the cross-instance critical section the launch publish must enter: depth is the
+	// nesting level of runExclusiveAcrossInstances callbacks, and readDepths records the depth
+	// at every listConfig read this suite performs.
+	const lockTrace = { depth: 0, readDepths: [] as number[] }
+
 	const double = mockClineProvider as LaunchProviderFixture
 
 	beforeEach(() => {
@@ -944,6 +950,14 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 				.fn()
 				.mockResolvedValue([{ name: "shared-profile", apiProvider: providerIdentifiers.anthropic }]),
 			hasConfig: vi.fn().mockResolvedValue(false),
+			runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
+				lockTrace.depth++
+				try {
+					return await cb()
+				} finally {
+					lockTrace.depth--
+				}
+			}),
 			getProfile: vi.fn().mockResolvedValue({
 				id: "shared-profile-id",
 				name: "shared-profile",
@@ -961,6 +975,81 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 			key === "currentApiConfigName" ? "shared-profile" : undefined,
 		)
 		vi.mocked(mockClineProvider.contextProxy.setValue).mockResolvedValue(undefined)
+	})
+
+	const profileA = { name: "shared-profile", id: "id-a", apiProvider: providerIdentifiers.anthropic }
+	const profileSavedBySibling = { name: "sibling-profile", id: "id-b", apiProvider: providerIdentifiers.anthropic }
+	// Configures the re-pin branch: the view-local name is invalid, the shared global still
+	// resolves, so the launch repairs the view pin and then refreshes the profile list.
+	const armRepairFlow = (siblingSaveDuringRepair: boolean) => {
+		let listCalls = 0
+		lockTrace.readDepths = []
+		double.providerSettingsManager.listConfig = vi.fn(async () => {
+			lockTrace.readDepths.push(lockTrace.depth)
+			listCalls++
+			return listCalls === 1 ? [profileA] : [profileA, profileSavedBySibling]
+		})
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+		let durableList: { name: string }[] = [profileA]
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockImplementation(async (key: string, value: unknown) => {
+			if (key === "listApiConfigMeta") durableList = value as { name: string }[]
+			return undefined
+		})
+		vi.mocked(mockClineProvider.postStateToWebview).mockImplementation(async () => {
+			if (siblingSaveDuringRepair) {
+				// A second view finishes saving a new profile inside the repair window; its own save
+				// publishes the list that carries the new profile.
+				await mockClineProvider.contextProxy.setValue("listApiConfigMeta", [profileA, profileSavedBySibling])
+			}
+		})
+		return {
+			durableNames: () => durableList.map((entry) => entry.name),
+			postedNames: () =>
+				vi
+					.mocked(mockClineProvider.postMessageToWebview)
+					.mock.calls.filter((call) => (call[0] as { type?: string }).type === "listApiConfig")
+					.map((call) =>
+						((call[0] as { listApiConfig?: { name: string }[] }).listApiConfig ?? []).map(
+							(entry) => entry.name,
+						),
+					),
+		}
+	}
+
+	it("posts the profile list a sibling view saved while the launch repair waited", async () => {
+		const flow = armRepairFlow(true)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The sibling save completed before this launch published its list, so both layers must
+		// carry it: the metadata it wrote and the list it posted.
+		expect(flow.durableNames()).toContain("sibling-profile")
+		expect(flow.postedNames()).toHaveLength(1)
+		expect(flow.postedNames()[0]).toContain("sibling-profile")
+	})
+
+	it("writes and posts the profile list when no sibling save lands", async () => {
+		const flow = armRepairFlow(false)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// Without a concurrent save there is nothing newer to keep, but the refresh must still
+		// happen on both layers: skipping the write or the post is not a fix.
+		expect(flow.durableNames()).toContain("shared-profile")
+		expect(flow.postedNames()).toHaveLength(1)
+		expect(flow.postedNames()[0]).toContain("shared-profile")
+	})
+
+	it("re-reads the profile list inside the cross-instance critical section", async () => {
+		const flow = armRepairFlow(true)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The list read that feeds the publish must happen while the shared critical section is
+		// held, exactly like the save path: a read taken outside it can still be overtaken.
+		expect(lockTrace.readDepths.length).toBeGreaterThanOrEqual(2)
+		expect(lockTrace.readDepths[lockTrace.readDepths.length - 1]).toBe(1)
+		void flow
 	})
 
 	it("validates the view-local currentApiConfigName on launch", async () => {

@@ -768,10 +768,18 @@ export const webviewMessageHandler = async (
 						}
 					}
 
-					await Promise.all([
-						await updateGlobalState("listApiConfigMeta", listApiConfig),
-						await provider.postMessageToWebview({ type: "listApiConfig", listApiConfig }),
-					])
+					// The list this callback closes over was read before the repair awaits, so a profile saved
+					// from another view can have landed in between. Re-read it under the same cross-instance
+					// exclusion the save path takes, and publish that fresh list, so a completed save is
+					// never replaced by this launch's older snapshot.
+					await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						const freshListApiConfig = await provider.providerSettingsManager.listConfig()
+						await updateGlobalState("listApiConfigMeta", freshListApiConfig)
+						await provider.postMessageToWebview({
+							type: "listApiConfig",
+							listApiConfig: freshListApiConfig,
+						})
+					})
 				})
 				.catch((error) =>
 					provider.log(
