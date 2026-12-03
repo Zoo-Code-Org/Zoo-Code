@@ -75,9 +75,10 @@ vi.mock("fs/promises", () => {
 })
 
 // The publisher behind a guarded write stages with the synchronous fs API: it makes its
-// staging directory, opens the staged file, writes it, fsyncs it and closes it through
-// fs/*Sync, and it asks the target it is replacing for its mode. Nothing in this file
-// reaches those calls until a write actually gets past a guard, so each double answers
+// staging directory, looks at that directory before it writes a byte into it and again just
+// before the commit rename, opens the staged file, writes it, fsyncs it and closes it
+// through fs/*Sync, and it asks the target it is replacing for its mode. Nothing in this
+// file reaches those calls until a write actually gets past a guard, so each double answers
 // one of the publisher's own questions and reports a file this spec never created.
 vi.mock("fs", () => {
 	const syncDoubles = {
@@ -92,6 +93,19 @@ vi.mock("fs", () => {
 				code: "ENOENT",
 			})
 		}),
+		// The publisher asks the staging directory it just made what it is: once before any byte goes
+		// into it, and once immediately before the commit rename, refusing when the name answers a
+		// symbolic link or stops answering the directory it created. The double answers a real
+		// directory with one identity, because a different identity between those two looks is
+		// another refusal that no row below asks for. The bigint fields match what the real call
+		// answers for the { bigint: true } option the publisher passes.
+		lstatSync: vi.fn(() => ({
+			dev: 7n,
+			ino: 8080n,
+			size: 4096n,
+			isDirectory: () => true,
+			isSymbolicLink: () => false,
+		})),
 		openSync: vi.fn(() => 42),
 		fchmodSync: vi.fn(),
 		fstatSync: vi.fn(() => ({ dev: 7n, ino: 4242n, size: 1234n, mtimeNs: 1n, ctimeNs: 2n })),
