@@ -1726,6 +1726,54 @@ describe("safeWriteJson", () => {
 			statMock.mockRestore()
 		}
 	})
+	// The same ask seen from the flow rather than the function: the offer a refused undo makes
+	// is only as good as the bytes that reach it. The handler is the one holding the displaced
+	// file, so it has to hand them over or the step that could still put that file back never
+	// runs at all. The content assertion states what a refused undo leaves behind: the escaped
+	// name still carries this write's own bytes, which is the situation the finding described.
+	test("names the failed restore when the flow's undo is refused the unlink", async () => {
+		const projectDir = path.join(tempDir, "refused-undo-project")
+		const ancestor = path.join(projectDir, "settings")
+		await fs.mkdir(ancestor, { recursive: true })
+		const target = path.join(ancestor, "mcp.json")
+		await fs.writeFile(target, JSON.stringify({ inside: true }))
+		const swappedIn = path.join(tempDir, "refused-undo-elsewhere", "settings")
+		await fs.mkdir(swappedIn, { recursive: true })
+		const outsideFile = path.join(swappedIn, "mcp.json")
+		fsSyncActual.writeFileSync(outsideFile, JSON.stringify({ outside: "original" }))
+		const logged: string[] = []
+		const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+			logged.push(String(args[0]))
+		})
+		const unlinkMock = vi.mocked(fs.unlink)
+		unlinkMock.mockImplementation(async (filePath) => {
+			const name = filePath.toString()
+			if (path.basename(name) === "mcp.json" && !name.includes(".safe-writer-")) {
+				throw Object.assign(new Error("EPERM: operation not permitted, unlink"), { code: "EPERM" })
+			}
+			return fsPromisesActuals.unlink!(filePath)
+		})
+		try {
+			await expect(
+				safeWriteJson(
+					target,
+					{ written: "payload" },
+					{
+						confineTo: projectDir,
+						merge: () => {
+							swapAncestorAfterTheCheck(ancestor, swappedIn)
+							return { written: "payload" }
+						},
+					},
+				),
+			).rejects.toBeInstanceOf(ConfinedPathEscapeError)
+			expect(JSON.parse(fsSyncActual.readFileSync(outsideFile, "utf8"))).toEqual({ written: "payload" })
+			expect(logged.some((line: string) => line.includes("Could not restore"))).toBe(true)
+		} finally {
+			unlinkMock.mockRestore()
+			spy.mockRestore()
+		}
+	})
 
 	// The byte record alone cannot tell this write's file from a peer's that happens to hold the
 	// same JSON, and it cannot see a peer that rewrote the file in place: after either event the
@@ -1914,6 +1962,54 @@ describe("safeWriteJson", () => {
 			expect(JSON.parse(fsSyncActual.readFileSync(escaped, "utf8"))).toEqual({ ours: true })
 		} finally {
 			vi.mocked(fs.stat).mockRestore()
+		}
+	})
+	// 4779342166: the return value is documented as whether this undo removed this write's
+	// file, and it is what the caller uses to decide whether the name may be filled again.
+	// An unlink that failed left the answer at yes with the file still sitting at the name.
+	test("reports no removal when the unlink of its own file fails", async () => {
+		const ours = JSON.stringify({ ours: true })
+		const displaced = JSON.stringify({ outside: "original" })
+		const { escaped, recorded } = undoRowFixture("undo-unlink-refused", ours)
+		const logged: string[] = []
+		const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+			logged.push(String(args[0]))
+		})
+		try {
+			vi.mocked(fs.unlink).mockImplementation(async () => {
+				throw Object.assign(new Error("EPERM: operation not permitted, unlink"), { code: "EPERM" })
+			})
+			const removed = await undoEscapedPublish(escaped, Buffer.from(ours), recorded, Buffer.from(displaced))
+			expect(removed).toBe(false)
+			expect(fsSyncActual.existsSync(escaped)).toBe(true)
+			expect(JSON.parse(fsSyncActual.readFileSync(escaped, "utf8"))).toEqual({ ours: true })
+			// The name still carries this write's own file, so the displaced content cannot land
+			// on it. That is a loss the caller cannot see from the error, so it has to be said.
+			expect(logged.some((line: string) => line.includes("Could not restore"))).toBe(true)
+		} finally {
+			vi.mocked(fs.unlink).mockRestore()
+			spy.mockRestore()
+		}
+	})
+
+	// The other answer the same question can get: the name is taken away between the last
+	// look and the unlink. Something removed this write's file, but it was not this undo,
+	// so the undo does not own that removal either - and the displaced content still has
+	// to go back onto the now-empty name.
+	test("reports no removal and still returns the displaced bytes when the name was taken first", async () => {
+		const ours = JSON.stringify({ ours: true })
+		const displaced = JSON.stringify({ outside: "original" })
+		const { escaped, recorded } = undoRowFixture("undo-unlink-late-removal", ours)
+		try {
+			vi.mocked(fs.unlink).mockImplementation(async () => {
+				fsSyncActual.unlinkSync(escaped)
+				throw Object.assign(new Error("ENOENT: no such file or directory, unlink"), { code: "ENOENT" })
+			})
+			const removed = await undoEscapedPublish(escaped, Buffer.from(ours), recorded, Buffer.from(displaced))
+			expect(removed).toBe(false)
+			expect(JSON.parse(fsSyncActual.readFileSync(escaped, "utf8"))).toEqual({ outside: "original" })
+		} finally {
+			vi.mocked(fs.unlink).mockRestore()
 		}
 	})
 

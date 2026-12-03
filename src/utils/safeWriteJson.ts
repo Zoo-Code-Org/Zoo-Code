@@ -200,13 +200,19 @@ function _declaredScopeRoot(confineTo: string | undefined, requestedPath: string
  * rewrote the file in place keeps both the name and the length.
  *
  * Reports whether it removed this write's file, so the caller can tell a name it may put
- * something back on from a name that now carries a peer's file.
+ * something back on from a name it may not. The undo owns a removal only when it
+ * performed one: an unlink that was refused leaves this write's file at the name, and a
+ * name a peer took away between the last look and the unlink was removed by that peer.
+ * Neither is answered yes. Where nothing was taken back the displaced content is still
+ * offered to the name, so a failed undo cannot turn into a silent loss of it.
  * @internal Exported for the escape-undo regression tests.
  */
 export async function undoEscapedPublish(
 	publishedPath: string,
 	expectedBytes: Buffer | undefined,
 	recordedIdentity?: PublishedIdentity,
+	displacedBytes?: Buffer,
+	displacedMode?: number,
 ): Promise<boolean> {
 	if (expectedBytes === undefined) {
 		return false
@@ -260,8 +266,25 @@ export async function undoEscapedPublish(
 	) {
 		return false
 	}
-	await fs.unlink(publishedPath).catch(() => {})
-	return true
+	// Removing this write's file is the whole of what this undo may claim. A refused unlink
+	// leaves the file at the name holding this write's bytes, and a name a peer removed
+	// between the last look and this call was removed by that peer. The caller reads a yes
+	// as "the name is free to fill again", so answering yes to a name that still carries
+	// this write's file is what let the displaced content go missing without a word.
+	if (
+		await fs.unlink(publishedPath).then(
+			() => true,
+			() => false,
+		)
+	) {
+		return true
+	}
+	// Nothing was taken back. The name either still holds this write's file or is empty.
+	// In the empty case the displaced content goes back onto it now; in the occupied case
+	// the restore declines with EEXIST and names the failure. Skipping the attempt here
+	// would make a refused undo a permanent, silent loss of somebody else's file.
+	await _restoreDisplacedTarget(publishedPath, displacedBytes, displacedMode)
+	return false
 }
 
 /**
@@ -695,11 +718,18 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 			} catch (escapeError) {
 				// Undo only the file this write published, never a same-named file a peer
 				// placed there after the commit, nor a peer's rewrite of that name.
-				const removedOurs = await undoEscapedPublish(publishedPath, stagedBytes, publishedIdentity)
+				const removedOurs = await undoEscapedPublish(
+					publishedPath,
+					stagedBytes,
+					publishedIdentity,
+					displacedBytes,
+					displacedMode,
+				)
 				// Our bytes are off the escaped name now, so the file the commit rename displaced goes
 				// back onto it: an escaped write cannot leave a preexisting outside target absent. When
-				// the undo left a peer's file in place, removedOurs is false and nothing is written,
-				// because that content is the peer's and not this write's to restore.
+				// the undo did not remove our file - because a peer's file sits there, or because the
+				// unlink was refused - the caller writes nothing, and the undo has already made its
+				// own offer for the displaced content and logged whatever came of it.
 				if (removedOurs) {
 					await _restoreDisplacedTarget(publishedPath, displacedBytes, displacedMode)
 				}
