@@ -2986,6 +2986,64 @@ Body.`
 			])
 			expect(skillsManager.getSkillDiagnostics()).toEqual([])
 		})
+		it("keeps a parse diagnostic whose container target lies outside the failed root", async () => {
+			// .roo/skills/shared -> /repo/skills, with one malformed SKILL.md inside. The
+			// diagnostic is recorded under the target path, not under the skills root.
+			const containerDir = p(globalSkillsDir, "shared")
+			const repoSkillsDir = p("/repo", "skills")
+			const skillDir = p(repoSkillsDir, "broken-in-container")
+			const skillMd = p(skillDir, "SKILL.md")
+			const malformed = `---
+name: broken-in-container
+description: Triggers on: "TDD"
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(
+				async (dir: string) => dir === globalSkillsDir || dir === containerDir,
+			)
+			mockRealpath.mockImplementation(async (pathArg: string) => {
+				if (pathArg === globalSkillsDir) return globalSkillsDir
+				if (pathArg === containerDir) return repoSkillsDir
+				return pathArg
+			})
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === containerDir) return { isDirectory: () => true }
+				if (pathArg === skillDir) return { isDirectory: () => true }
+				throw enoent()
+			})
+			mockSymlinks(containerDir)
+			mockFileExists.mockImplementation(async (file: string) => file === skillMd)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) return ["shared"]
+				if (dir === repoSkillsDir) return ["broken-in-container"]
+				return []
+			})
+			mockReadFile.mockResolvedValue(malformed)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+
+			// The next pass cannot read the skills root. The container is still kept, because
+			// its link path sits under the failed root, so its target path becomes a kept
+			// container. The diagnostic lives under that target, which sits under no failed
+			// path, so retention must consult kept containers too, as the skill-retention
+			// check right above already does (see row 4776975282).
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				return []
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				expect.objectContaining({ path: skillMd, source: "global", line: 3 }),
+			])
+		})
 	})
 
 	describe("deleteSkill", () => {

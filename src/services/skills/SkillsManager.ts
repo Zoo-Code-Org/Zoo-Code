@@ -191,8 +191,12 @@ export class SkillsManager {
 			// produced this diagnostic, exactly like the skills and containers kept above. A
 			// fresh diagnostic for the same path cannot exist here: loadSkillMetadata
 			// records the failure and returns without recording one. The next pass that
-			// reads the path clears it (see row 4774950127).
-			if (!isUnderAny(diagnostic.path, pass.failedPaths)) continue
+			// reads the path clears it (see row 4774950127). A skill inside a symlinked
+			// container is the same case one level down: its parse failure is recorded under
+			// the container's target path, and that path sits under no failed path when only
+			// the skills root was unreadable, so the check has to consult kept containers
+			// exactly as the skill check above does (see row 4776975282).
+			if (!isUnderAny(diagnostic.path, pass.failedPaths) && !isUnderAny(diagnostic.path, keptContainers)) continue
 			pass.diagnostics.push(diagnostic)
 		}
 		this.diagnostics = pass.diagnostics
