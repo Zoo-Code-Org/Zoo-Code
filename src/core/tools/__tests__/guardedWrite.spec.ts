@@ -932,6 +932,90 @@ describe("guardedWrite (S4a, epic #1375)", () => {
 	})
 
 	describe("concurrency: per-path FIFO chain", () => {
+		it("publishes two same-task writes in submission order when the first verification resolves late", async () => {
+			// Rows 4509011480 / 4508420830. The target check is asynchronous and it used to run
+			// before the link was queued, so while the first write was still resolving its target the
+			// second one - issued later, resolved sooner - took the slot on the chain and published
+			// first. The reservation now happens before the check, so the order the model issued the
+			// writes in is the order they publish in.
+			const reg = new ObservationRegistry()
+			reg.observe(abs("slow.txt"), "v1")
+			mockedComputeVersionToken.mockResolvedValue("v1")
+			const task = createMockTask({ observationRegistry: reg })
+			let releaseFirstCheck: () => void = () => {}
+			const firstCheckHeld = new Promise<void>((resolve) => {
+				releaseFirstCheck = resolve
+			})
+			let targetChecks = 0
+			mockedFsRealpath.mockImplementation(async (target) => {
+				const key = String(target)
+				if (key === abs("slow.txt") && targetChecks++ === 0) {
+					// Hold only the first write's verification: the second one resolves immediately,
+					// which is exactly the situation the ordering defect turned into an inversion.
+					await firstCheckHeld
+				}
+				return key
+			})
+			const first = guardedWrite(task, "slow.txt", "first", "update")
+			const second = guardedWrite(task, "slow.txt", "second", "update")
+			releaseFirstCheck()
+			const [r1, r2] = await Promise.allSettled([first, second])
+			expect(r1.status).toBe("fulfilled")
+			expect(r2.status).toBe("fulfilled")
+			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(1, abs("slow.txt"), "first", {
+				isCancelled: expect.any(Function),
+			})
+			expect(mockedSafeWriteText).toHaveBeenNthCalledWith(2, abs("slow.txt"), "second", {
+				isCancelled: expect.any(Function),
+			})
+		})
+
+		it("lets the queued write publish only after the write ahead of it was refused", async () => {
+			// Same defect, the other edge: the first write is refused by its own target check. That
+			// refusal must not become a way of jumping the queue: with the slot reserved up front the
+			// order below is fixed by the chain rather than by how the microtasks happen to settle.
+			// (At the parent this interleaving did settle in the same order, by timing and not by
+			const reg = new ObservationRegistry()
+			// construction; the row pins the order so a scheduling change cannot invert it quietly.)
+			reg.observe(abs("held.txt"), "v1")
+			mockedComputeVersionToken.mockResolvedValue("v1")
+			const task = createMockTask({ observationRegistry: reg })
+			const events: string[] = []
+			let releaseFirstCheck: () => void = () => {}
+			const firstCheckHeld = new Promise<void>((resolve) => {
+				releaseFirstCheck = resolve
+			})
+			let targetChecks = 0
+			mockedFsRealpath.mockImplementation(async (target) => {
+				const key = String(target)
+				if (key === abs("held.txt") && targetChecks++ === 0) {
+					await firstCheckHeld
+					throw Object.assign(new Error("too many symbolic links encountered"), { code: "ELOOP" })
+				}
+				return key
+			})
+			mockedSafeWriteText.mockImplementation(async () => {
+				events.push("published")
+				mockedComputeVersionToken.mockResolvedValue("v2")
+			})
+			const first = guardedWrite(task, "held.txt", "first", "update")
+			const refused = first.then(
+				() => "fulfilled",
+				() => events.push("refused"),
+			)
+			const second = guardedWrite(task, "held.txt", "second", "update")
+			releaseFirstCheck()
+			await Promise.all([refused, second])
+			expect(events, "the refused write held its slot: refusal first, then the queued publish").toEqual([
+				"refused",
+				"published",
+			])
+			expect(mockedSafeWriteText).toHaveBeenCalledTimes(1)
+			expect(mockedSafeWriteText).toHaveBeenCalledWith(abs("held.txt"), "second", {
+				isCancelled: expect.any(Function),
+			})
+		})
+
 		it("two concurrent updates on one path - serialized, both publish against the refreshed observation", async () => {
 			const reg = new ObservationRegistry()
 			reg.observe(abs("shared.txt"), "v1")

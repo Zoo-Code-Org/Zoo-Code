@@ -542,10 +542,14 @@ export async function guardedWrite(
 	// extension-host caller because the tool layer classifies against all of them.
 	const roots = [path.resolve(task.cwd), ...(options?.additionalRoots ?? []).map((root) => path.resolve(root))]
 
-	// Containment is decided before the link is queued: a write that would land
-	// outside the workspace must not take a slot on the FIFO chain, take the file
-	// lock, or touch the filesystem at all. An approved outside-workspace write skips
-	// containment - the tool layer already put it in front of the user - but not the
+	// The LEXICAL containment is decided before the link is queued: a write whose own spelling
+	// lands outside the workspace must not take a slot on the FIFO chain, take the file lock,
+	// or touch the filesystem at all. The check that has to follow a link cannot be decided
+	// without touching the filesystem, so it runs inside the reserved link below - the
+	// reservation comes first, which is what keeps two writes by one task in the order the
+	// model issued them, and the publish is still bound to the identity the verification
+	// authorized and re-checked under the file lock. An approved outside-workspace write
+	// skips containment - the tool layer already put it in front of the user - but not the
 	// identity re-check below.
 	if (!approvedOutside) {
 		assertInsideWorkspace(roots, absolutePath, displayPath)
@@ -589,8 +593,6 @@ export async function guardedWrite(
 		}
 		return resolved
 	}
-	await verifyTarget()
-
 	return enqueue(absolutePath, async () => {
 		// Cancellation is checked when the link is dequeued, not when it was enqueued:
 		// a write queued before an abort can still reach its turn on the chain after the
@@ -601,6 +603,16 @@ export async function guardedWrite(
 				displayPath,
 			)
 		}
+		// Reserved first, verified second. This asynchronous target check used to run before the
+		// link was queued, so a second write by the same task to the same path could take the
+		// slot - and with it the publish - while this one was still resolving its target, and
+		// the two publishes then ran in the opposite order to the order the model issued them.
+		// Nothing below publishes without this check, and the guard primitives re-run it under
+		// the file lock immediately before the commit, so moving it here moves the queue
+		// position only, never the authorization. A link that fails it rejects inside the
+		// chain, where the next link still runs: enqueue skips a rejected predecessor rather
+		// than propagating it. Rows 4509011480 / 4508420830.
+		await verifyTarget()
 		const obs = task.observationRegistry.get(absolutePath)
 		// A targeted edit authorizes only the view the model saw, so a partial
 		// observation stays partial; a full-file publish is complete.
