@@ -502,7 +502,9 @@ const runManagerSectionInline = (cb: () => Promise<unknown>): Promise<unknown> =
  * bind to the returned context, so a row drives the JSON those managers actually serialize and
  * gates the storage call the flow is waiting on, instead of scripting returned records.
  * `holdNextStore` parks the next store call and settles `entered` once a manager is inside that
- * write; `release()` settles the write. `failNextRead` rejects the next read. Everything else
+ * write; `release()` settles the write. `failNextRead` rejects the next read. `armRead` holds the
+ * nth read served after it and awaits a hook before returning the stored value, so work issued
+ * from that hook lands while the read is still in flight. Everything else
  * passes through to an in-memory store that starts empty, so what a manager writes is what the
  * next read returns.
  */
@@ -514,16 +516,31 @@ function makeStorageSeam(context: vscode.ExtensionContext) {
 	const records = new Map<string, string>()
 	let rejectNextRead: Error | undefined
 	let armedGate: StoreGate | undefined
+	// The seam's own traffic in arrival order: "g" read, "s" write, "x" secret delete.
+	const ops: string[] = []
+	let readsServed = 0
+	let armedRead: { n: number; at: number; hook: (key: string) => unknown } | undefined
 	const secretsStore = {
 		get: vi.fn(async (key: string) => {
+			ops.push("g")
+			readsServed += 1
 			if (rejectNextRead) {
 				const error = rejectNextRead
 				rejectNextRead = undefined
 				throw error
 			}
+			const armed = armedRead
+			if (armed && readsServed - armed.at === armed.n) {
+				armedRead = undefined
+				// The gate is spent before the hook runs, so a read served from inside the hook -
+				// the rival manager's own load of the same secrets key - passes straight through
+				// instead of waiting on the read it is meant to race.
+				await armed.hook(key)
+			}
 			return records.get(key)
 		}),
 		store: vi.fn(async (key: string, value: string | undefined) => {
+			ops.push("s")
 			const gate = armedGate
 			armedGate = undefined
 			if (gate) {
@@ -537,6 +554,7 @@ function makeStorageSeam(context: vscode.ExtensionContext) {
 			}
 		}),
 		delete: vi.fn(async (key: string) => {
+			ops.push("x")
 			records.delete(key)
 		}),
 	}
@@ -562,6 +580,21 @@ function makeStorageSeam(context: vscode.ExtensionContext) {
 		failNextRead: (message: string) => {
 			rejectNextRead = new Error(message)
 		},
+		/** Hold the nth read served after this call: that read consumes the gate, awaits `hook`,
+		 * and only then returns the stored value. Reads served from inside `hook` see no gate,
+		 * which is what keeps a rival save from waiting on itself. A hook that throws fails that
+		 * read once its work has landed, which is how a row turns a real read fatal. */
+		armRead: (n: number, hook: (key: string) => unknown) => {
+			armedRead = { n, at: readsServed, hook }
+		},
+		/** Where this row's own traffic starts in the seam's log. */
+		markOps: () => ops.length,
+		/** The seam's traffic after a mark, as one string: "g" read, "s" write, "x" delete. */
+		opsFrom: (mark: number) => ops.slice(mark).join(","),
+		/** The traffic between two marks, so a row can pin the flow's own segment alone. */
+		opsBetween: (from: number, to: number) => ops.slice(from, to).join(","),
+		/** Reads the seam has served since it was built. */
+		readCount: () => readsServed,
 	}
 }
 
@@ -6776,24 +6809,26 @@ describe("ClineProvider", () => {
 		})
 
 		it("keeps a newer save that landed while the sibling overlay snapshot was in flight", async () => {
-			// Finding 4610600217. Between the profile save and the shared-settings write, the await below
-			// reads the settings of views pinned to other profiles. Another extension-host window can
-			// complete a newer save of this profile during it; when that read then rejects, the
-			// compensation must keep the newer record instead of writing back what this call read
-			// beforehand. An unreadable sibling pin is fatal, so the snapshot throws and the
-			// compensation path is the one under test.
+			// Finding 4610600217, on the real settings manager: between the profile save and the
+			// shared-settings write the flow reads the settings of views pinned to other profiles. The
+			// hold below lets the sibling window complete its own save of this profile while that
+			// lookup is still in flight, through a second manager bound to the same secret store, and
+			// only then fails the lookup, rather than scripting what a read returns. When the
+			// unreadable sibling pin turns the snapshot fatal, the compensation has to keep the newer
+			// record instead of writing back what this call read beforehand.
+			const seam = makeStorageSeam(mockContext)
 			const provider = new ClineProvider(
-				mockContext,
+				seam.context,
 				mockOutputChannel,
 				"sidebar",
-				new ContextProxy(mockContext),
+				new ContextProxy(seam.context),
 				new WebviewFocusTracker(),
 			)
 			const sibling = new ClineProvider(
-				mockContext,
+				seam.context,
 				mockOutputChannel,
 				"editor",
-				new ContextProxy(mockContext),
+				new ContextProxy(seam.context),
 				new WebviewFocusTracker(),
 			)
 			// The pin the snapshot filter reads is the view-local buffer (ClineProvider.ts:671-673):
@@ -6802,79 +6837,93 @@ describe("ClineProvider", () => {
 			// getter over that buffer, so the buffer is what a row has to write.
 			sibling["viewLocalState"] = { currentApiConfigName: "other-profile" }
 			provider["getState"] = vi.fn().mockResolvedValue({ mode: "act" })
-			const reads = new Map<string, number>()
-			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
-				const name = "name" in params && params.name ? params.name : "p"
-				const seen = (reads.get(name) ?? 0) + 1
-				reads.set(name, seen)
-				// The sibling pin cannot be read, and while that read is in flight the sibling window
-				// completes its own save of this profile through its own manager view.
-				if (name === "other-profile") {
+			const manager = provider.providerSettingsManager
+			// Settling a read through each manager first keeps the hold aimed at the flow rather than
+			// at a manager's startup migration, and the record this call reads beforehand is written
+			// through the same store the sibling window shares with it.
+			await manager.listConfig()
+			await sibling.providerSettingsManager.listConfig()
+			const priorId = await new ProviderSettingsManager(seam.context).saveConfig("p", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "prior-key",
+			})
+			const saveSpy = vi.spyOn(manager, "saveConfig")
+			const deleteSpy = vi.spyOn(manager, "deleteConfig")
+			;(mockOutputChannel.appendLine as ReturnType<typeof vi.fn>).mockClear()
+			const startedAt = seam.markOps()
+			const siblingWrite: string[] = []
+			seam.armRead(5, async () => {
+				siblingWrite.push(
 					await sibling.providerSettingsManager.saveConfig("p", {
 						apiProvider: providerIdentifiers.anthropic,
 						apiKey: "newer-key",
-					})
-					throw new Error("sibling profile read failed")
-				}
-				if (seen === 1) {
-					// The record this call read before it started.
-					return { name: "p", id: "p-id", apiProvider: providerIdentifiers.anthropic, apiKey: "prior-key" }
-				}
-				if (seen === 2) {
-					// The normalized copy this call wrote, as the post-save read-back returns it.
-					return {
-						name: "p",
-						id: "p-id",
-						apiProvider: providerIdentifiers.anthropic,
-						apiKey: "this-call-key",
-					}
-				}
-				// The ownership check sees the sibling record: same id, newer settings.
-				return { name: "p", id: "p-id", apiProvider: providerIdentifiers.anthropic, apiKey: "newer-key" }
+					}),
+				)
+				// The pinned profile is unreadable, and it fails only after the sibling's write has
+				// landed behind this read: that is what makes the snapshot fatal on the real path.
+				throw new Error("sibling profile read failed")
 			})
-			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(true)
-			const saveSpy = vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("p-id")
-			const deleteSpy = vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
-			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
-			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
-			;(mockOutputChannel.appendLine as ReturnType<typeof vi.fn>).mockClear()
+			const flow = provider["persistProviderProfile"](
+				"p",
+				{ apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" },
+				true,
+				new AbortController().signal,
+			)
 
-			await expect(
-				provider["persistProviderProfile"](
-					"p",
-					{ apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" },
-					true,
-					new AbortController().signal,
-				),
-			).rejects.toThrow("could not be resolved")
+			await expect(flow).rejects.toThrow("could not be resolved")
+			const flowEnded = seam.markOps()
 
-			// The newer record survived: no compensation write carried this call's earlier snapshot back
-			// over it.
+			// The sibling's write went through the store once, into the record this call was updating
+			// rather than beside it, because the manager it used preserves a stored profile's id.
+			expect(siblingWrite).toEqual([priorId])
+			// A third manager reads the newer record back out of the shared store: the compensation
+			// kept it, and no write carried this call's earlier snapshot back over it.
+			const reader = new ProviderSettingsManager(seam.context)
+			const stored = await reader.getProfile({ name: "p" })
+			expect(stored.id).toBe(priorId)
+			expect(stored.apiKey).toBe("newer-key")
+			expect(saveSpy).toHaveBeenCalledTimes(1)
 			expect(saveSpy).not.toHaveBeenCalledWith("p", expect.objectContaining({ apiKey: "prior-key" }))
 			expect(deleteSpy).not.toHaveBeenCalled()
 			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
 				expect.stringContaining("kept the profile record"),
 			)
-			// The caller still sees the failure that happened, not the compensation outcome.
+			// The seam's own log pins where the hold sat: four reads and this call's write, the held
+			// sibling lookup, then the sibling manager's load and write served *inside* it - the gate
+			// was already spent, so the rival read passed through instead of queueing behind the read
+			// it was meant to race - and one last read, the compensation's ownership check, which ends
+			// the trace because the newer record was kept rather than written back over.
+			expect(seam.opsBetween(startedAt, flowEnded)).toBe("g,g,s,g,g,g,g,s,g")
+			expect(
+				seam
+					.opsBetween(startedAt, flowEnded)
+					.split(",")
+					.filter((op) => op === "g").length,
+			).toBe(7)
 			await provider.dispose()
 			await sibling.dispose()
 		})
 
 		it("keeps a created profile that another window re-saved while the snapshot was in flight", async () => {
-			// The delete half of the same hazard: this call was the create, so the compensation would
-			// deleteConfig the profile and take the newer record another window wrote into it with it.
+			// The delete half of the same hazard, also on the real settings manager: this call created
+			// the profile, so its compensation would deleteConfig it and take with it the record another
+			// window wrote into the same name while the sibling lookup was in flight. The hold aims
+			// that write at the lookup through the sibling window's own manager, then fails the lookup,
+			// and the kept record is read back through a third manager instead of inferred from the
+			// calls this one made.
+			const seam = makeStorageSeam(mockContext)
 			const provider = new ClineProvider(
-				mockContext,
+				seam.context,
 				mockOutputChannel,
 				"sidebar",
-				new ContextProxy(mockContext),
+				new ContextProxy(seam.context),
 				new WebviewFocusTracker(),
 			)
 			const sibling = new ClineProvider(
-				mockContext,
+				seam.context,
 				mockOutputChannel,
 				"editor",
-				new ContextProxy(mockContext),
+				new ContextProxy(seam.context),
 				new WebviewFocusTracker(),
 			)
 			// The pin the snapshot filter reads is the view-local buffer (ClineProvider.ts:671-673):
@@ -6883,56 +6932,61 @@ describe("ClineProvider", () => {
 			// getter over that buffer, so the buffer is what a row has to write.
 			sibling["viewLocalState"] = { currentApiConfigName: "other-profile" }
 			provider["getState"] = vi.fn().mockResolvedValue({ mode: "act" })
-			const reads = new Map<string, number>()
-			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) => {
-				const name = "name" in params && params.name ? params.name : "p"
-				const seen = (reads.get(name) ?? 0) + 1
-				reads.set(name, seen)
-				// The sibling pin cannot be read, and while that read is in flight the sibling window
-				// completes its own save of this profile through its own manager view.
-				if (name === "other-profile") {
+			const manager = provider.providerSettingsManager
+			// Neither window has stored anything yet: this call is the create, and the sibling lookup
+			// reads a pin whose profile is absent from the shared store.
+			await manager.listConfig()
+			await sibling.providerSettingsManager.listConfig()
+			const saveSpy = vi.spyOn(manager, "saveConfig")
+			const deleteSpy = vi.spyOn(manager, "deleteConfig")
+			;(mockOutputChannel.appendLine as ReturnType<typeof vi.fn>).mockClear()
+			const startedAt = seam.markOps()
+			const siblingWrite: string[] = []
+			seam.armRead(6, async () => {
+				siblingWrite.push(
 					await sibling.providerSettingsManager.saveConfig("p", {
 						apiProvider: providerIdentifiers.anthropic,
 						apiKey: "newer-key",
-					})
-					throw new Error("sibling profile read failed")
-				}
-				if (seen === 1) {
-					// Absence: getProfile wraps a missing record and a read failure in one plain Error.
-					throw new Error("profile not found")
-				}
-				if (seen === 2) {
-					return {
-						name: "p",
-						id: "new-id",
-						apiProvider: providerIdentifiers.anthropic,
-						apiKey: "this-call-key",
-					}
-				}
-				// The sibling re-saved the created profile: same id, newer settings.
-				return { name: "p", id: "new-id", apiProvider: providerIdentifiers.anthropic, apiKey: "newer-key" }
+					}),
+				)
+				// The pinned profile is unreadable, and it fails only after the sibling's write has
+				// landed behind this read: that is what makes the snapshot fatal on the real path.
+				throw new Error("sibling profile read failed")
 			})
-			vi.spyOn(provider.providerSettingsManager, "hasConfig").mockResolvedValue(false)
-			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("new-id")
-			const deleteSpy = vi.spyOn(provider.providerSettingsManager, "deleteConfig").mockResolvedValue(undefined)
-			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
-			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
-			;(mockOutputChannel.appendLine as ReturnType<typeof vi.fn>).mockClear()
+			const flow = provider["persistProviderProfile"](
+				"p",
+				{ apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" },
+				true,
+				new AbortController().signal,
+			)
 
-			await expect(
-				provider["persistProviderProfile"](
-					"p",
-					{ apiProvider: providerIdentifiers.anthropic, apiKey: "this-call-key" },
-					true,
-					new AbortController().signal,
-				),
-			).rejects.toThrow("could not be resolved")
+			await expect(flow).rejects.toThrow("could not be resolved")
+			const flowEnded = seam.markOps()
 
-			// A landed create whose record somebody else has since written is kept, not deleted.
+			// The create survived the compensation that would have deleted it, and the record standing
+			// in the store is the one the other window wrote into it.
+			expect(siblingWrite).toHaveLength(1)
+			const reader = new ProviderSettingsManager(seam.context)
+			const names = (await reader.listConfig()).map((entry) => entry.name)
+			expect(names).toContain("p")
+			const stored = await reader.getProfile({ name: "p" })
+			expect(stored.id).toBe(siblingWrite[0])
+			expect(stored.apiKey).toBe("newer-key")
 			expect(deleteSpy).not.toHaveBeenCalled()
+			expect(saveSpy).toHaveBeenCalledTimes(1)
 			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
 				expect.stringContaining("kept the profile record"),
 			)
+			// Same pin as its update half, one read earlier in the flow's own traffic: the held sibling
+			// lookup, the sibling manager's load and write served inside it, and the compensation's
+			// ownership read last - the create was kept, so nothing wrote over or deleted it.
+			expect(seam.opsBetween(startedAt, flowEnded)).toBe("g,g,g,s,g,g,g,g,s,g")
+			expect(
+				seam
+					.opsBetween(startedAt, flowEnded)
+					.split(",")
+					.filter((op) => op === "g").length,
+			).toBe(8)
 			await provider.dispose()
 			await sibling.dispose()
 		})
