@@ -11687,26 +11687,6 @@ describe("ClineProvider", () => {
 		})
 
 		it("should persist queued writes under the viewStateId active when the change was made", async () => {
-			let releaseFirstWrite!: () => void
-			const firstWriteStarted = new Promise<void>((resolve) => {
-				mockContext.globalState.update = vi
-					.fn()
-					.mockImplementationOnce((key: string, value: unknown) => {
-						mockContext.globalState.get = vi
-							.fn()
-							.mockImplementation((lookupKey: string) => (lookupKey === key ? value : undefined))
-						resolve()
-						return new Promise<void>((writeResolve) => {
-							releaseFirstWrite = writeResolve
-						})
-					})
-					.mockImplementation((key: string, value: unknown) => {
-						mockContext.globalState.get = vi
-							.fn()
-							.mockImplementation((lookupKey: string) => (lookupKey === key ? value : undefined))
-						return Promise.resolve()
-					})
-			})
 			const provider = new ClineProvider(
 				mockContext,
 				mockOutputChannel,
@@ -11716,11 +11696,42 @@ describe("ClineProvider", () => {
 			)
 
 			await provider["setViewStateId"]("view-a")
-			const firstSave = provider.saveViewState("mode", "architect")
+
+			// The write mock goes on after construction and after the first registration: the
+			// constructor consumes an update of its own, and a gate installed earlier would be
+			// spent on that write instead of blocking the one this row is about.
+			let releaseFirstWrite!: () => void
+			const updateSpy = vi.spyOn(mockContext.globalState, "update")
+			const getSpy = vi.spyOn(mockContext.globalState, "get")
+			const firstWriteStarted = new Promise<void>((resolve) => {
+				updateSpy
+					.mockImplementationOnce((key: string, value: unknown) => {
+						getSpy.mockImplementation((lookupKey: string) => (lookupKey === key ? value : undefined))
+						resolve()
+						return new Promise<void>((writeResolve) => {
+							releaseFirstWrite = writeResolve
+						})
+					})
+					.mockImplementation((key: string, value: unknown) => {
+						getSpy.mockImplementation((lookupKey: string) => (lookupKey === key ? value : undefined))
+						return Promise.resolve()
+					})
+			})
+
+			const earlierSave = provider.saveViewState("currentApiConfigName", "earlier-profile")
 			await firstWriteStarted
-			await provider["setViewStateId"]("view-b")
+			const queuedSave = provider.saveViewState("mode", "architect")
+			// Registered while the tested write is still queued, and not awaited yet: awaiting
+			// it would await the re-key write the blocked write is holding.
+			const secondRegistration = provider["setViewStateId"]("view-b")
 			releaseFirstWrite()
-			await firstSave
+			await secondRegistration
+			await queuedSave
+			await earlierSave
+			// Restored before the assertions rather than at the end: later rows in this describe
+			// share mockContext, and this row must not leave its write overrides behind.
+			updateSpy.mockRestore()
+			getSpy.mockRestore()
 
 			expect(provider.contextProxy.getValue("viewStates")).toMatchObject({
 				"view-a": { mode: "architect" },
