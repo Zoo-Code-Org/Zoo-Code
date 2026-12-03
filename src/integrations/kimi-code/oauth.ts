@@ -80,9 +80,11 @@ function createOAuthAbortError(cause?: unknown): Error {
 	return error
 }
 
-/** A form POST whose cancellation contract outlives the response headers: `settle` detaches the
- * caller's abort forwarder once the body is consumed, so an abort during a body read cancels the
- * underlying response too. An abort detaches the forwarder by itself ({ once: true }). */
+/** A form POST whose caller-stop contract ends at the response headers. postForm detaches the
+ * abort forwarder as soon as the headers arrive, so an abort during the body read no longer
+ * cancels the underlying response: only the request deadline bounds that read, and a pair that
+ * is already on the wire is kept. `settle` clears the deadline timer and detaches whatever
+ * forwarder is still registered; on the no-response path it is the only cleanup that runs. */
 interface CancellingPost {
 	response: Response
 	settle: () => void
