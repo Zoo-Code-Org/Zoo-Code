@@ -115,7 +115,7 @@ export class CodeParser implements ICodeParser {
 					await pendingLoad
 				} catch (error) {
 					this.recordParserLoadFailure(ext, filePath, error)
-					return this._performFallbackChunking(filePath, content, fileHash, seenSegmentHashes)
+					return []
 				}
 			} else {
 				const loadPromise = loadRequiredLanguageParsers([filePath])
@@ -127,7 +127,7 @@ export class CodeParser implements ICodeParser {
 					}
 				} catch (error) {
 					this.recordParserLoadFailure(ext, filePath, error)
-					return this._performFallbackChunking(filePath, content, fileHash, seenSegmentHashes)
+					return []
 				} finally {
 					this.pendingLoads.delete(ext)
 				}

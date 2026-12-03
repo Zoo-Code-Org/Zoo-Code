@@ -9,9 +9,29 @@ import { loadRequiredLanguageParsers } from "../languageParser"
 // Path to the directory containing the WASM files.
 const WASM_DIR = path.join(__dirname, "../../../node_modules/tree-sitter-wasms/out")
 
-const { Language } = createRequire(import.meta.url)("web-tree-sitter") as typeof import("web-tree-sitter")
+const { Language, Parser } = createRequire(import.meta.url)("web-tree-sitter") as typeof import("web-tree-sitter")
 
 describe("loadRequiredLanguageParsers", () => {
+	it("retries initialization after Parser.init rejects", async () => {
+		vi.resetModules()
+		const { loadRequiredLanguageParsers: loadParsers } = await import("../languageParser")
+		const failure = new Error("Tree-sitter initialization failed")
+		const init = vi.spyOn(Parser, "init").mockRejectedValueOnce(failure)
+		const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
+		try {
+			await expect(loadParsers(["first.py"], WASM_DIR)).rejects.toThrow(failure)
+			expect(init).toHaveBeenCalledOnce()
+
+			const { py } = await loadParsers(["second.py"], WASM_DIR)
+			py.query.delete()
+			py.parser.delete()
+			expect(init).toHaveBeenCalledTimes(2)
+		} finally {
+			init.mockRestore()
+			errorLog.mockRestore()
+		}
+	})
+
 	it("shares concurrent Python grammar loads", async () => {
 		const directory = await mkdtemp(path.join(tmpdir(), "zoo-python-grammar-"))
 		try {
