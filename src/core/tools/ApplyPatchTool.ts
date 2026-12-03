@@ -14,6 +14,7 @@ import { fileExistsAtPath } from "../../utils/fs"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { sanitizeUnifiedDiff, computeDiffStats } from "../diff/stats"
 import { versionTokenOfStat } from "../../utils/versionToken"
+import { readThroughHandle } from "../../utils/handleRead"
 import { canonicalizeForApproval, guardedWrite, GuardRejectedError, errorCode } from "./guardedWrite"
 import { CommittedWriteBufferConflictError } from "../../integrations/editor/committedWriteBufferConflictError"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
@@ -172,20 +173,26 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 
 			// Process each hunk. The read doubles as the S2 observation for the
-			// guarded publish (ReadFileTool contract: stat before and after the
-			// read, observe only when the on-disk version is unchanged between the
-			// two stats). Without it, the in-place modify publish is an unobserved
-			// write and the composed chat-diff default rejects it ("File already
-			// exists ... and was not read before this write") even though this tool
-			// just read the exact content the patch was applied to.
+			// guarded publish (ReadFileTool contract: the version a read reports must come
+			// from the same open that supplied the bytes, and the path is looked at again
+			// after the read; observe only when the two name one version). Without it, the
+			// in-place modify publish is an unobserved write and the composed chat-diff
+			// default rejects it ("File already exists ... and was not read before this
+			// write") even though this tool just read the exact content the patch was
+			// applied to.
 			const readFile = async (filePath: string, intent: PatchReadIntent): Promise<string> => {
 				const absolutePath = path.resolve(task.cwd, filePath)
-				const preReadStats = await fs.stat(absolutePath, { bigint: true }).catch(() => undefined)
 				// Read the bytes, not a string: readFile with "utf8" has already substituted
 				// the sequences a strict decoder would refuse on, so the check below could not
 				// tell a file that contains a real replacement character from one whose bytes
 				// were replaced on the way in.
-				const raw = await fs.readFile(absolutePath)
+				// Thread 4558320078: this single open supplies both the bytes and the version the
+				// observation below would carry. A stat of the path before the read would name
+				// whatever the path pointed at then, and a symbolic link is followed by stat and
+				// by open alike, so a link that moved in between would hand A's token to content
+				// that arrived from B. The stat of the path after the read - kept below - answers
+				// whether the path still names the file this handle read from.
+				const { bytes: raw, identity: preReadStats } = await readThroughHandle(absolutePath)
 				let content: string
 				try {
 					content = new TextDecoder("utf-8", { fatal: true }).decode(raw)

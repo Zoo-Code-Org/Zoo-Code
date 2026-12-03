@@ -48,6 +48,10 @@ vi.mock("path", async () => {
 vi.mock("fs/promises", () => ({
 	readFile: vi.fn(),
 	stat: vi.fn(),
+	// Thread 4558320078: a read now runs through one open handle, so the module has to answer
+	// that call too. beforeEach arms it with a handle that defers to the readFile and stat
+	// doubles above; a row that wants the open to land on a different file replaces it.
+	open: vi.fn(),
 }))
 
 vi.mock("isbinaryfile")
@@ -125,6 +129,30 @@ vi.mock("../../prompts/responses", () => ({
 const fsPromises = await import("fs/promises")
 const mockedFsReadFile = vi.mocked(fsPromises.readFile)
 const mockedFsStat = vi.mocked(fsPromises.stat)
+// Typed loosely because FileHandle carries an overload set these doubles do not implement;
+// the rows only ever ask what the handle answered with.
+const mockedFsOpen = vi.mocked(fsPromises.open) as unknown as ReturnType<typeof vi.fn>
+
+interface HandleDouble {
+	stat: (options?: { bigint?: boolean }) => Promise<unknown>
+	readFile: (options?: { encoding?: "utf-8" }) => Promise<unknown>
+	close: () => Promise<void>
+}
+
+/**
+ * The handle a read runs through, doubled as the file its path names at the moment of the
+ * open: its stat and its readFile are this file's stat and readFile doubles, called with the
+ * path the open resolved, so a row that stubs either one still decides what a read sees. The
+ * stat of the path after the read is a separate call, made by the tool itself.
+ */
+function handleDoubleFor(target: string): HandleDouble {
+	return {
+		stat: () => Promise.resolve(mockedFsStat(target)),
+		readFile: (options?: { encoding?: "utf-8" }) =>
+			Promise.resolve(options === undefined ? mockedFsReadFile(target) : mockedFsReadFile(target, options)),
+		close: () => Promise.resolve(),
+	}
+}
 
 const mockedIsBinaryFile = vi.mocked(isBinaryFile)
 const mockedExtractTextFromFile = vi.mocked(extractTextFromFile)
@@ -227,6 +255,10 @@ describe("ReadFileTool", () => {
 		} as unknown as Stats)
 		mockedIsBinaryFile.mockResolvedValue(false)
 		mockedFsReadFile.mockResolvedValue(Buffer.from("test content"))
+		// The open resolves to the file its path names, and the handle answers with the doubles
+		// above: its stat takes the slot the pre-read stat of the path used to occupy, and the
+		// stat of the path after the read stays the call after it.
+		mockedFsOpen.mockImplementation((target: unknown) => Promise.resolve(handleDoubleFor(String(target))))
 		mockedReadWithSlice.mockReturnValue({
 			content: "1 | test content",
 			returnedLines: 1,
@@ -1964,6 +1996,156 @@ describe("ReadFileTool", () => {
 				expect(pushed).toContain("File: post-stat-fail.ts")
 				expect(pushed).toContain("test content")
 				expect(pushed).not.toContain("Error:")
+			})
+
+			it("does not observe a version the bytes did not come from when a link moves at the open", async () => {
+				// Thread 4558320078: "If a symlink points to A during both stat calls but points to
+				// B when readFile opens it, both tokens describe A while the read returns B." The
+				// doubles spell exactly that: the handle answers with B's identity and B's bytes,
+				// while every look at the path answers with A's - which is what a link pointed at A
+				// before and after the read makes true.
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				const bytesFromB = Buffer.from("content from B\n") // 15 bytes, matched by B's size below
+				const identityOfA = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(18),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+				}
+				const identityOfB = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(9),
+					size: BigInt(bytesFromB.length),
+					mtimeNs: BigInt(6_000_000_000n),
+					ctimeNs: BigInt(7_000_000_000n),
+				}
+				// What the path names, read at the moment of each stat. Moved to B in the second
+				// phase below.
+				let pathResolvesTo: typeof identityOfA = identityOfA
+				mockedFsStat.mockImplementation(() => Promise.resolve(pathResolvesTo as unknown as Stats))
+				// The open landed on B: another inode, another file, B's own bytes.
+				mockedFsOpen.mockImplementation(() =>
+					Promise.resolve({
+						stat: () => Promise.resolve(identityOfB),
+						readFile: () => Promise.resolve(bytesFromB),
+						close: () => Promise.resolve(),
+					}),
+				)
+				// The path-based read the tool used before this change delivered the same bytes.
+				mockedFsReadFile.mockResolvedValue(bytesFromB)
+				// The slicer doubles the tool builds its view with; pass the bytes through so the
+				// payload below says what was actually read.
+				mockedReadWithSlice.mockImplementation((text: string) => ({
+					content: text,
+					returnedLines: 1,
+					totalLines: 1,
+					wasTruncated: false,
+					includedRanges: [[1, 1]],
+				}))
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute({ path: "moved-link.ts" }, mockTask as unknown as Task, callbacks)
+
+				// The content the model received came from B.
+				const pushed = callbacks.pushToolResult.mock.calls[0][0]
+				expect(pushed).toContain("File: moved-link.ts")
+				expect(pushed).toContain("content from B")
+				// ... while the only version either look at the path could name was A's. A's token
+				// cannot authorize bytes that arrived from B, so the target stays unobserved. The
+				// read is not the failure: it delivered what it opened.
+				expect(observeSpy).not.toHaveBeenCalled()
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+
+				// Same open, link not moved: the path still names B, so B's own token is recorded.
+				pathResolvesTo = identityOfB
+				await readFileTool.execute({ path: "moved-link.ts" }, mockTask as unknown as Task, callbacks)
+				const observed = observeSpy.mock.calls[observeSpy.mock.calls.length - 1]
+				expect(observed).toBeDefined()
+				expect(observed![1]).toBe("1:9:15:6000000000:7000000000")
+				expect(reg.get(observed![0])!.version).toBe(observed![1])
+			})
+
+			it("legacy format: does not observe a version the bytes did not come from when a link moves at the open", async () => {
+				// The same contract on the legacy path, which the reviewer named again ("Also applies
+				// to: 894-896"): the observation there is recorded from the token of a path stat,
+				// while the bytes came from an open of its own.
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				const bytesFromB = Buffer.from("legacy content from B\n") // 22 bytes, matched below
+				const identityOfA = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(18),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+				}
+				const identityOfB = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(9),
+					size: BigInt(bytesFromB.length),
+					mtimeNs: BigInt(6_000_000_000n),
+					ctimeNs: BigInt(7_000_000_000n),
+				}
+				let pathResolvesTo: typeof identityOfA = identityOfA
+				mockedFsStat.mockImplementation(() => Promise.resolve(pathResolvesTo as unknown as Stats))
+				mockedFsOpen.mockImplementation(() =>
+					Promise.resolve({
+						stat: () => Promise.resolve(identityOfB),
+						readFile: () => Promise.resolve(bytesFromB),
+						close: () => Promise.resolve(),
+					}),
+				)
+				mockedFsReadFile.mockResolvedValue(bytesFromB)
+				mockedReadWithSlice.mockImplementation((text: string) => ({
+					content: text,
+					returnedLines: 1,
+					totalLines: 1,
+					wasTruncated: false,
+					includedRanges: [[1, 1]],
+				}))
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				const legacyParams: LegacyReadFileParams = {
+					files: [{ path: "legacy-moved-link.ts" }],
+					_legacyFormat: true,
+				}
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				const pushed = callbacks.pushToolResult.mock.calls[0][0]
+				expect(pushed).toContain("File: legacy-moved-link.ts")
+				expect(pushed).toContain("legacy content from B")
+				expect(observeSpy).not.toHaveBeenCalled()
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+
+				pathResolvesTo = identityOfB
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+				const observed = observeSpy.mock.calls[observeSpy.mock.calls.length - 1]
+				expect(observed).toBeDefined()
+				expect(observed![1]).toBe("1:9:22:6000000000:7000000000")
+				expect(reg.get(observed![0])!.version).toBe(observed![1])
 			})
 
 			it("legacy format: does not observe when the file mutates between the pre-read and post-read stats", async () => {

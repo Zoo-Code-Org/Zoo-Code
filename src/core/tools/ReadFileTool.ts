@@ -18,6 +18,7 @@ import { isLegacyReadFileParams, type ClineSayTool } from "@roo-code/types"
 
 import { Task } from "../task/Task"
 import { versionTokenOfStat } from "../../utils/versionToken"
+import { readThroughHandle, type HandleRead } from "../../utils/handleRead"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -217,10 +218,17 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// Read text file content with lossy UTF-8 conversion
 					// Reading as Buffer first allows graceful handling of non-UTF8 bytes
 					// (they become U+FFFD replacement characters instead of throwing)
-					// A2 (epic #1375): capture the on-disk token before the read so a mutation
-					// landing mid-read is detected by the post-read stat below.
-					const preReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
-					const buffer = await fs.readFile(fullPath)
+					// A2 (epic #1375) + thread 4558320078: the bytes and the version recorded below
+					// come from one open. A stat of the path here would describe whatever the path
+					// named at that instant, and a symbolic link is followed by stat and by open
+					// alike, so a link that points at A when the path is stat'd and at B when the
+					// file is opened would hand back A's token with B's content. The identity is
+					// taken through the handle that reads. The stat of the path after the read stays:
+					// it answers whether the path still names the file this read landed on, and a
+					// mismatch withholds the observation. The annotation on the read names the shape
+					// the primitive returns, so the handle identity is visible at the call site.
+					const { bytes: buffer, identity: preReadStats }: HandleRead<Buffer> =
+						await readThroughHandle(fullPath)
 					const fileContent = buffer.toString("utf-8")
 					// A lossy decode is not the whole file: the model never saw those bytes.
 					const lossyDecode = !Buffer.from(fileContent).equals(buffer)
@@ -232,11 +240,13 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					await task.fileContextTracker.trackFileContext(relPath, "read_tool" as RecordSource)
 
 					// A2 (plan #33 / epic #1375): record the observed on-disk version for the future write guard.
-					// The token is captured before AND after the read; the target is observed only
-					// when both match — a mutation between the two stats means the content the model
-					// received is not the on-disk state, and observing it would let a later write
-					// match a token the model never saw. A stat failure leaves the target
-					// unobserved and never fails the read.
+					// Two looks are compared - the identity of the file the handle read from, and the
+					// path after the read - and the target is observed only when both name one
+					// version. A mutation in between, or a link that pointed elsewhere when the file
+					// was opened, means the content the model received is not the state of the file
+					// whose name would carry the token, and observing it would let a later write match
+					// a token no read ever saw. A stat failure leaves the target unobserved and never
+					// fails the read.
 					const postReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
 					if (preReadStats && postReadStats) {
 						const preReadToken = versionTokenOfStat(preReadStats)
@@ -838,10 +848,12 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				}
 
 				// Read text file
-				// A2 (epic #1375): capture the on-disk token before the read so a mutation
-				// landing mid-read is detected by the post-read stat below.
-				const preReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
-				const rawBuffer = await fs.readFile(fullPath)
+				// A2 (epic #1375) + thread 4558320078: same contract as the native path above -
+				// one open supplies the bytes and the version the observation would carry, so a
+				// link that moved when the file was opened cannot attach A's token to content
+				// that arrived from B. The stat of the path after the read answers whether the
+				// path still names the file this read landed on.
+				const { bytes: rawBuffer, identity: preReadStats } = await readThroughHandle(fullPath)
 				const rawContent = rawBuffer.toString("utf-8")
 				// Same contract: a lossy decode is a partial view.
 				const lossyDecode = !Buffer.from(rawContent).equals(rawBuffer)
@@ -889,11 +901,13 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				// Track file in context
 				await task.fileContextTracker.trackFileContext(relPath, "read_tool")
 
-				// A2 (plan #33 / epic #1375): mirror the native path — record the observed
+				// A2 (plan #33 / epic #1375): mirror the native path - record the observed
 				// on-disk version so legacy-format reads also feed the future write guard.
-				// Observe only when the pre-read and post-read tokens match (a mutation between
-				// them means the returned content is not the on-disk state). A stat failure
-				// leaves the target unobserved and never fails the read.
+				// Observe only when the identity the read came through and the path after the
+				// read name one version (a mutation in between, or a link that moved while the
+				// file was opened, means the returned content is not the state of the file whose
+				// name would carry the token). A stat failure leaves the target unobserved and
+				// never fails the read.
 				const postReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
 				if (preReadStats && postReadStats) {
 					const preReadToken = versionTokenOfStat(preReadStats)

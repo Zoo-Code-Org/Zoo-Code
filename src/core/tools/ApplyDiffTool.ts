@@ -7,6 +7,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { getReadablePath } from "../../utils/path"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { versionTokenOfStat } from "../../utils/versionToken"
+import { readThroughHandle } from "../../utils/handleRead"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { fileExistsAtPath } from "../../utils/fs"
@@ -94,11 +95,14 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 			}
 
 			// The diff below is built from this exact read, so the save that follows must be
-			// authorized against the version captured here - not against whatever version the
-			// preview happens to stat afterwards. Same contract as ApplyPatchTool's hunk read:
-			// stat around the read and observe only when the file did not change underneath it.
-			const preReadStats = await fs.stat(absolutePath, { bigint: true }).catch(() => undefined)
-			const originalContent: string = await fs.readFile(absolutePath, "utf-8")
+			// authorized against the version that read supplied - not against whatever version
+			// the preview happens to stat afterwards. Same contract as ApplyPatchTool's hunk
+			// read, with one tightening from PR #1918 thread 4558320078: the identity comes from
+			// the open that delivered the bytes, because a symbolic link is followed by stat and
+			// by open alike and a link that moved in between would otherwise hand A's token to
+			// content that arrived from B. The stat of the path after the read answers whether
+			// the path still names the file this read landed on.
+			const { bytes: originalContent, identity: preReadStats } = await readThroughHandle(absolutePath, "utf-8")
 			const postReadStats = await fs.stat(absolutePath, { bigint: true }).catch(() => undefined)
 			if (preReadStats && postReadStats) {
 				const preReadToken = versionTokenOfStat(preReadStats)

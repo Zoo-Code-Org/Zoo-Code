@@ -70,9 +70,46 @@ vi.mock("fs/promises", () => {
 		// publish to have landed needs both.
 		rename: vi.fn().mockResolvedValue(undefined),
 		rmdir: vi.fn().mockResolvedValue(undefined),
+		// Thread 4558320078: a read now runs through one open handle, so the module has to answer
+		// that call too. installHandleDouble above arms it with a handle that defers to the doubles
+		// in this object; a row that wants the open to land on another file replaces it.
+		open: vi.fn(),
 	}
 	return { default: doubles, ...doubles }
 })
+
+// The read primitive imports "open" by name and the SUT reaches the module through its
+// default export; both spellings are the same mock because the factory spreads one doubles
+// object. Reached through this narrow view because the doubles answer with shapes this spec
+// makes up - a path identity from _identityOf above, bytes from the readFile double - which the
+// static module type does not declare.
+const handleDoubles = fsPromises as unknown as {
+	stat: (target: string, options?: unknown) => Promise<unknown>
+	readFile: (target: string, options?: unknown) => Promise<unknown>
+	open: ReturnType<typeof vi.fn>
+}
+
+/**
+ * The handle a read runs through, doubled as the file its path names at the moment of the open:
+ * its stat and its readFile are this spec's stat and readFile doubles, called with the path the
+ * open resolved, so a row that re-arms either one still decides what a read sees. A row that
+ * wants the open to land on another file replaces this and calls installHandleDouble again when
+ * it is done, because vi.clearAllMocks keeps implementations across rows.
+ */
+function handleDoubleFor(target: string) {
+	return {
+		stat: () => handleDoubles.stat(target),
+		readFile: (options?: { encoding?: "utf-8" }) =>
+			handleDoubles.readFile(target, options === undefined ? undefined : (options.encoding ?? "utf-8")),
+		close: () => Promise.resolve(),
+	}
+}
+
+function installHandleDouble() {
+	handleDoubles.open.mockImplementation((target: unknown) => Promise.resolve(handleDoubleFor(String(target))))
+}
+
+installHandleDouble()
 
 // The publisher behind a guarded write stages with the synchronous fs API: it makes its
 // staging directory, looks at that directory before it writes a byte into it and again just
@@ -951,6 +988,72 @@ describe("ApplyPatchTool.execute - guarded write (S4b, epic #1375)", () => {
 			}),
 		)
 		expect(mockHandleError.mock.calls[0]?.[1]).toBe(guardSeen.errors[0])
+	})
+	it("update: does not authorize the version a link named when the open landed on another file", async () => {
+		// Thread 4558320078 asks to "bind the observation to the file handle that
+		// supplied the bytes." The hunk below is built from the bytes the open delivered,
+		// while every stat of the path still answers the file the link pointed at when the path
+		// was looked at. The doubles spell it: the open is bound to B - another inode - and
+		// the path answers A, which is what a link that moved between the open and the stats
+		// makes true.
+		const sourceKey = path.resolve("/workspace/project", "src/thing.ts")
+		const identityOfB = {
+			dev: 7n,
+			ino: 5150n,
+			size: 1234n,
+			mtimeNs: 1_700_000_000_123_456_789n,
+			ctimeNs: 1_700_000_000_789_999_999n,
+		}
+		handleDoubles.open.mockImplementation(() =>
+			Promise.resolve({
+				// B's own identity and B's own bytes: the file the open landed on.
+				stat: () => Promise.resolve(identityOfB),
+				readFile: () => Promise.resolve(Buffer.from("original file content\n")),
+				close: () => Promise.resolve(),
+			}),
+		)
+		// The path keeps answering the default per-path identity: A.
+		const guardSeen = delegateSaveDoubleToGuard()
+
+		await tool.execute({ patch: updatePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "link-moved-at-open",
+		})
+
+		// The hunk was read from B, so the version this call reports must be B's or nothing:
+		// A's version cannot authorize content built from bytes no reading of A ever named. The
+		// read is not the failure - it delivered what it opened - and the publish then fails
+		// closed against the file nobody observed.
+		expect(mockTask.observationRegistry.has(sourceKey)).toBe(false)
+		expect(mockSaveDirectly).toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				name: "GuardRejectedError",
+				message: "File not read yet -- read the file, then retry.",
+			}),
+		)
+		expect(mockHandleError.mock.calls[0]?.[1]).toBe(guardSeen.errors[0])
+
+		// Same open, link not moved: the path answers B as well, so B's own version is what the
+		// read records and the publish is authorized against it.
+		mockedFsPromises.default.stat.mockImplementation(() => Promise.resolve(identityOfB))
+		await tool.execute({ patch: updatePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "link-not-moved",
+		})
+
+		const observation = mockTask.observationRegistry.get(sourceKey)
+		expect(observation?.version).toBe("7:5150:1234:1700000000123456789:1700000000789999999")
+		// A tool read is not a model read, so completeness stays unearned.
+		expect(observation?.complete).toBe(false)
+		// Restore the handle double this row replaced, so the next row does not have to know a
+		// neighbour redirected the open.
+		installHandleDouble()
 	})
 	it("refuses two updates of one path when the file changed between the reads", async () => {
 		// Row 4753503024 (Major - Data Integrity & Integration - Heavy lift) is headed "Same-path

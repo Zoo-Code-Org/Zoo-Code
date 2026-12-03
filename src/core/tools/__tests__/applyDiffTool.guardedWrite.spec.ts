@@ -10,8 +10,10 @@ import type { Task } from "../../task/Task"
 import { ApplyDiffTool } from "../ApplyDiffTool"
 import { ObservationRegistry } from "../../task/observationRegistry"
 
-vi.mock("fs/promises", () => ({
-	default: {
+vi.mock("fs/promises", () => {
+	// The SUT imports the module by its default export and the read primitive imports `open`
+	// by name, so the doubles are named once and spread into both spellings.
+	const doubles = {
 		readFile: vi.fn().mockResolvedValue("original file content\n"),
 		// The tool stats around its read to authorize the save against the version it
 		// actually read; one shared stats object means the file did not change.
@@ -22,8 +24,13 @@ vi.mock("fs/promises", () => ({
 			mtimeNs: 100n,
 			ctimeNs: 100n,
 		}),
-	},
-}))
+		// Thread 4558320078: a read now runs through one open handle, so the module has to
+		// answer that call too. beforeEach arms it with a handle that defers to the doubles
+		// above; a row that wants the open to land on another file replaces it.
+		open: vi.fn(),
+	}
+	return { default: doubles, ...doubles }
+})
 
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn().mockResolvedValue(true),
@@ -41,6 +48,32 @@ vi.mock("../../diff/stats", () => ({
 	sanitizeUnifiedDiff: vi.fn((diff: string) => diff),
 	computeDiffStats: vi.fn(() => ({ additions: 1, deletions: 1 })),
 }))
+
+// The doubles behind the module's default export. Typed through this narrow view once because
+// the factory exposes them under `default` (matching the SUT's default import), which the
+// static module type does not declare; the named `open` is the SAME mock, because the factory
+// spreads the doubles object, so re-arming one re-arms the other.
+const fsPromisesDefault = vi.mocked(
+	(await import("fs/promises")).default as unknown as {
+		readFile: MockedFunction<(path: string, encoding?: string) => Promise<string>>
+		stat: MockedFunction<(path: string, options?: { bigint?: boolean }) => Promise<BigIntStats>>
+		open: MockedFunction<(path: string) => Promise<unknown>>
+	},
+)
+
+/**
+ * The handle a read runs through, doubled as the file its path names at the moment of the
+ * open: its stat and its readFile are this file's stat and readFile doubles, called with the
+ * path the open resolved, so a row that stubs either one still decides what a read sees.
+ */
+function handleDoubleFor(target: string) {
+	return {
+		stat: () => Promise.resolve(fsPromisesDefault.stat(target)),
+		readFile: (options?: { encoding?: "utf-8" }) =>
+			Promise.resolve(fsPromisesDefault.readFile(target, options?.encoding ?? "utf-8")),
+		close: () => Promise.resolve(),
+	}
+}
 
 describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
@@ -81,12 +114,18 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 		const readFile = vi.mocked((await import("fs/promises")).default.readFile)
 		readFile.mockReset()
 		readFile.mockResolvedValue("original file content\n")
+		// The handle double is re-armed by beforeEach, so drop any row's own implementation here
+		// rather than leaving it queued for the next test's read.
+		fsPromisesDefault.open.mockReset()
 	})
 
 	beforeEach(() => {
 		vi.clearAllMocks()
 
 		mockedFileExistsAtPath.mockResolvedValue(true)
+		// The open resolves to the file its path names, and the handle answers with the doubles
+		// this file arms: its stat takes the slot the pre-read stat of the path used to occupy.
+		fsPromisesDefault.open.mockImplementation((target: unknown) => Promise.resolve(handleDoubleFor(String(target))))
 
 		mockSaveDirectly = vi.fn().mockResolvedValue({
 			newProblemsMessage: "",
@@ -273,6 +312,66 @@ describe("ApplyDiffTool.execute - guarded write (S4b, epic #1375)", () => {
 		expect(mockTask.observationRegistry.get(path.resolve(mockTask.cwd, "src/thing.ts"))).toBeUndefined()
 		// Exactly the two bracketing stats: no queued value left over for the next test.
 		expect(stat).toHaveBeenCalledTimes(2)
+	})
+
+	it("does not authorize the version a link named when the open landed on another file", async () => {
+		// Thread 4558320078: "If a symlink points to A during both stat calls"
+		// but points to B when readFile opens it, both tokens describe A while the read returns
+		// B." The hunks below are computed from B's content, so the version this call records
+		// must be B's; A's version cannot authorize a save built from bytes no reading of A named.
+		const stat = vi.mocked((await import("fs/promises")).default.stat)
+		// A is the file the path names for every stat of it; B is the file the open landed on.
+		const identityOfA = { dev: 1n, ino: 2n, size: 22n, mtimeNs: 100n, ctimeNs: 100n }
+		const identityOfB = { dev: 1n, ino: 9n, size: 15n, mtimeNs: 300n, ctimeNs: 300n }
+		const bytesFromB = "content from B\n"
+		let pathResolvesTo: typeof identityOfA = identityOfA
+		stat.mockImplementation(() => Promise.resolve(pathResolvesTo as unknown as BigIntStats))
+		fsPromisesDefault.open.mockImplementation(() =>
+			Promise.resolve({
+				stat: () => Promise.resolve(identityOfB),
+				readFile: () => Promise.resolve(bytesFromB),
+				close: () => Promise.resolve(),
+			}),
+		)
+		// The route the read used before this change delivers the same bytes.
+		fsPromisesDefault.readFile.mockResolvedValue(bytesFromB)
+
+		await tool.execute({ path: "src/thing.ts", diff: "unified diff" }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		const key = path.resolve(mockTask.cwd, "src/thing.ts")
+		// The diff was computed from B's content - the bytes the open delivered.
+		expect(mockTask.diffStrategy?.applyDiff).toHaveBeenCalledWith(bytesFromB, "unified diff", NaN)
+		// ... while the only version either stat of the path could name was A's, so the read
+		// authorizes nothing and the save falls back to the re-read remediation.
+		expect(mockTask.observationRegistry.get(key)).toBeUndefined()
+		expect(mockSaveDirectly).toHaveBeenCalledWith(
+			"src/thing.ts",
+			"modified file content\n",
+			false,
+			true,
+			1000,
+			"edit",
+		)
+
+		// Same open, link not moved: the path still names B, so B's own version is recorded and
+		// it is the version the save is authorized against.
+		pathResolvesTo = identityOfB
+		await tool.execute({ path: "src/thing.ts", diff: "unified diff" }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		const observation = mockTask.observationRegistry.get(key)
+		expect(observation?.version).toBe("1:9:15:300:300")
+		// A tool read is not a model read, so completeness stays unearned.
+		expect(observation?.complete).toBe(false)
 	})
 
 	it("removes the partial observation this call created when the diff cannot be applied", async () => {
