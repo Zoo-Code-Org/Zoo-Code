@@ -7084,6 +7084,207 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("fails the activation before the manager selection changes when the state read rejects", async () => {
+			// Review cid 4750523350. The mode read can reject through the custom-modes lookup, whose
+			// uncached path ends in a global-state update. It used to sit after the manager selection
+			// write, so a rejected read left the manager naming the new profile while the shared
+			// selection and this view pin still named the old one, with no compensation in reach.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			let managerName = "old-profile"
+			const managerActivate = vi
+				.spyOn(provider.providerSettingsManager, "activateProfile")
+				.mockImplementation(async (args) => {
+					const argName = "name" in args ? args.name : "by-id"
+					managerName = argName
+					return { name: argName, id: "new-id", apiProvider: providerIdentifiers.anthropic }
+				})
+			vi.spyOn(provider.providerSettingsManager, "getCurrentProfileName").mockImplementation(
+				async () => managerName,
+			)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("old-mode-id")
+			const mappingWrites = vi
+				.spyOn(provider.providerSettingsManager, "setModeConfig")
+				.mockResolvedValue(undefined)
+			const posted = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const stateReadFailure = new Error("custom modes storage update failed")
+			const stateRead = vi.spyOn(provider, "getState").mockRejectedValue(stateReadFailure)
+			await expect(provider.activateProviderProfile({ name: "new-profile" })).rejects.toBe(stateReadFailure)
+			// The read that failed was attempted once, and nothing downstream of it ran.
+			expect(stateRead).toHaveBeenCalledTimes(1)
+			expect(posted).not.toHaveBeenCalled()
+			expect(mappingWrites).not.toHaveBeenCalled()
+			// The manager store never learned the new name: the failure is retryable, not half-applied.
+			expect(managerActivate).not.toHaveBeenCalled()
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+			await provider.dispose()
+		})
+
+		it("leaves the manager store naming the profile the activation did not complete", async () => {
+			// The other half of cid 4750523350: what a reader can still observe after the failure. The
+			// double below models the manager store, so this row reads the selection back from that
+			// store instead of trusting that a write was skipped.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			let managerName = "old-profile"
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation(async (args) => {
+				managerName = "name" in args ? args.name : "new-profile"
+				return { name: managerName, id: "new-id", apiProvider: providerIdentifiers.anthropic }
+			})
+			vi.spyOn(provider.providerSettingsManager, "getCurrentProfileName").mockImplementation(
+				async () => managerName,
+			)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			vi.spyOn(provider, "getState").mockRejectedValue(new Error("custom modes storage update failed"))
+			const logSpy = vi.spyOn(provider, "log")
+			await expect(provider.activateProviderProfile({ name: "new-profile" })).rejects.toThrow(
+				"custom modes storage update failed",
+			)
+			expect(await provider.providerSettingsManager.getCurrentProfileName()).toBe("old-profile")
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+			// Nothing was swallowed on the way out: it failed without logging a half-success.
+			expect(logSpy).not.toHaveBeenCalled()
+			await provider.dispose()
+		})
+
+		it("activates the profile when the state read succeeds, carrying the mode mapping and posting state", async () => {
+			// Control for the two rows above: the read that can fail is the read a working activation
+			// depends on, so deleting it cannot pass this suite.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			let managerName = "old-profile"
+			const managerActivate = vi
+				.spyOn(provider.providerSettingsManager, "activateProfile")
+				.mockImplementation(async (args) => {
+					managerName = "name" in args ? args.name : "new-profile"
+					return { name: managerName, id: "new-id", apiProvider: providerIdentifiers.anthropic }
+				})
+			vi.spyOn(provider.providerSettingsManager, "getCurrentProfileName").mockImplementation(
+				async () => managerName,
+			)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+			const priorMapping = vi
+				.spyOn(provider.providerSettingsManager, "getModeConfigId")
+				.mockResolvedValue("old-mode-id")
+			const mappingWrites = vi
+				.spyOn(provider.providerSettingsManager, "setModeConfig")
+				.mockResolvedValue(undefined)
+			const posted = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const stateRead = vi.spyOn(provider, "getState")
+			await provider.activateProviderProfile({ name: "new-profile" })
+			expect(stateRead).toHaveBeenCalledTimes(1)
+			expect(managerActivate).toHaveBeenCalledTimes(1)
+			expect(managerActivate).toHaveBeenCalledWith({ name: "new-profile" })
+			// The mode came from that read: the mapping is keyed by the mode the activation consulted.
+			expect(priorMapping).toHaveBeenCalledWith("code")
+			expect(mappingWrites.mock.calls).toEqual([["code", "new-id"]])
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("new-profile")
+			expect(posted).toHaveBeenCalledTimes(1)
+			await provider.dispose()
+		})
+
+		it("never starts a queued activation whose caller already timed out, so it performs no state read", async () => {
+			// Cost check for cid 4750523350: the mode read now sits at the top of the mutation body, so
+			// this pins the shape that pays nothing - a caller that gave up while its activation was
+			// still queued must not have it start, read state, write the manager or post state.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			let releaseFirst!: () => void
+			const firstActivation = new Promise<void>((resolve) => {
+				releaseFirst = resolve
+			})
+			let firstStarted = false
+			const managerActivate = vi
+				.fn()
+				.mockImplementationOnce(async () => {
+					firstStarted = true
+					await firstActivation
+					return { name: "first-profile", id: "first-id", apiProvider: providerIdentifiers.anthropic }
+				})
+				.mockImplementation(async (args: { name: string } | { id: string }) => ({
+					name: "name" in args ? args.name : "second-profile",
+					id: "second-id",
+					apiProvider: providerIdentifiers.anthropic,
+				}))
+			provider["providerSettingsManager"].activateProfile = managerActivate
+			provider["providerSettingsManager"].getProfile = vi.fn(async () => ({
+				name: "second-profile",
+				id: "second-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}))
+			provider["providerSettingsManager"].listConfig = vi.fn(async () => [])
+			provider["providerSettingsManager"].getModeConfigId = vi.fn(async () => "old-mode-id")
+			provider["providerSettingsManager"].setModeConfig = vi.fn(async () => undefined)
+			const posted = vi.fn(async () => undefined)
+			provider["postStateToWebview"] = posted
+			const stateRead = vi.spyOn(provider, "getState")
+			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
+			const first = provider.activateProviderProfile({ name: "first-profile" })
+			const second = provider.activateProviderProfile({ name: "second-profile" })
+			await vi.waitFor(() => expect(firstStarted).toBe(true))
+			const firstResult = expect(first).rejects.toThrow("Provider profile mutation timed out")
+			const secondResult = expect(second).rejects.toThrow("Provider profile mutation timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+			releaseFirst()
+			await firstResult
+			await secondResult
+			await provider["providerProfileMutationQueue"].catch(() => undefined)
+			// Only the running activation read state and wrote the manager; the queued-out one never started.
+			expect(stateRead).toHaveBeenCalledTimes(1)
+			expect(managerActivate).toHaveBeenCalledTimes(1)
+			// The queued-out activation attempted no manager write of its own: the only attempt names
+			// the profile that actually ran, and only that activation posted state.
+			expect(
+				managerActivate.mock.calls.map((call: unknown[]) => String((call[0] as { name?: string }).name)),
+			).toEqual(["first-profile"])
+			expect(posted).toHaveBeenCalledTimes(1)
+			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("first-profile")
+			vi.useRealTimers()
+			await provider.dispose()
+		})
+
 		it("compensates the mode mapping when the mapping write is the one that fails", async () => {
 			// Review cid 4746968719. The explicit mapping used to be written after the group,
 			// so a rejected mapping reported a failed activation while the manager selection,

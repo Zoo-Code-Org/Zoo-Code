@@ -4328,15 +4328,11 @@ export class ClineProvider
 		// The manager selection written by activateProfile belongs to the same
 		// mutation group as the writes below: snapshot it first so a failed group
 		// compensates the manager store, not just its copies.
-		const managerSelectionSnapshot = await this._snapshotProviderManagerSelection()
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
-
-		if (signal?.aborted) return
-
-		const persistModeConfig = options?.persistModeConfig ?? true
-		const persistTaskHistory = options?.persistTaskHistory ?? true
-		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
-
+		// The mode read comes ahead of the manager selection write below, not only ahead of the group:
+		// this read can reject through the custom-modes lookup, whose uncached path ends in a
+		// global-state update. Read afterwards, a rejected read left the manager naming the new
+		// profile while the shared selection and this view pin still named the old one, with
+		// nothing to put them back.
 		// The mode has to be known before the group below, because the explicit mode mapping
 		// is one of the writes this activation performs. Read afterwards, the mapping landed
 		// after the compensation had already run: a rejected mapping write then reported
@@ -4346,6 +4342,15 @@ export class ClineProvider
 		// the group. The single getState call is the group's own - the paths below read the
 		// mode from here rather than asking again.
 		const { mode } = await this.getState()
+		const managerSelectionSnapshot = await this._snapshotProviderManagerSelection()
+		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
+
+		if (signal?.aborted) return
+
+		const persistModeConfig = options?.persistModeConfig ?? true
+		const persistTaskHistory = options?.persistTaskHistory ?? true
+		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
+
 		const writesModeConfig = id && persistModeConfig
 		let priorModeConfigId: string | undefined
 		if (writesModeConfig) {
