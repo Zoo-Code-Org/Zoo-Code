@@ -58,10 +58,18 @@ export interface SafeWriteTextOptions {
 }
 
 /**
- * A caller-supplied staging path that is not a file this write may publish: it
- * sits outside the target's directory (so the commit rename would cross
- * filesystems) or is not a regular file. Rejecting it before any write keeps the
- * target from being replaced by whatever the path points at.
+ * A staging path this write must not publish as it stands.
+ *
+ * For a caller-supplied staging file: it is not a file this write may publish -
+ * it sits outside the target's directory (so the commit rename would cross
+ * filesystems) or it is not a regular file. Rejecting it before any write keeps
+ * the target from being replaced by whatever the path points at.
+ *
+ * For a staging path this function generated itself: the name stopped naming the
+ * thing this write made. The private staging directory answers as a link rather
+ * than as the directory it created, or the staged file no longer carries the
+ * identity this write gave it. Different cause, same reason to refuse - the
+ * commit rename would publish content this write never staged.
  */
 export class StagingPathError extends Error {
 	readonly stagingPath: string
@@ -553,6 +561,10 @@ export async function safeWriteText(
 	// reported, plus the spelling a refusal should quote back. The open and the commit rename
 	// each re-confirm the path against it, because validation is a statement about one moment.
 	let validatedStaging: { stats: fsSync.BigIntStats; supplied: string } | null = null
+	// Identity of the staging directory this write created, when a look could be taken at it. A
+	// directory is only private until somebody renames in it, so the creation look and the last
+	// look before the commit are compared by device and inode.
+	let stagingDirIdentity: { path: string; stats: fsSync.BigIntStats } | null = null
 	if (options?.tempPath) {
 		// A caller-supplied staging file is only safe when it is the file this
 		// write is staging, not an arbitrary path. Two properties are checked:
@@ -639,6 +651,23 @@ export async function safeWriteText(
 		// for its own staging directory.
 		await fs.mkdir(dirPath, { recursive: true })
 		stagingDir = _stagingDir(dirPath)
+		// Somebody who can rename entries in the target's parent can replace this write's freshly
+		// created staging directory with a link to a directory they control, and the staged file then
+		// lands where that actor can swap it before the commit. Confirm the name answers as a real
+		// directory before any content goes into it. A look that answers nothing is not evidence that
+		// anything was replaced, so it does not fail a write that is otherwise going through.
+		const createdDir = fsSync.lstatSync(stagingDir, { bigint: true })
+		// The re-check on stagingDir is the same one the cleanup path uses before removing a
+		// staging directory; it narrows nothing about the attack, only about the name.
+		if (stagingDir && createdDir?.isSymbolicLink()) {
+			// This write's own directory goes back out of the target's parent before the refusal
+			// leaves. rmdir does not follow a link, so this cannot remove the directory the link
+			// points at - the actor's entry stays exactly where they put it - and a directory this
+			// write never filled has nothing in it to lose.
+			await fs.rmdir(stagingDir).catch(() => {})
+			throw new StagingPathError("Staging directory is a symbolic link", stagingDir)
+		}
+		stagingDirIdentity = createdDir ? { path: stagingDir, stats: createdDir } : null
 		tempPath = _tempName(stagingDir, "safeWriteText")
 	}
 
@@ -934,6 +963,32 @@ export async function safeWriteText(
 					throw new StagingPathError(
 						"Staging file was replaced between validation and the commit",
 						validatedStaging.supplied,
+					)
+				}
+			}
+			// The staged path is a name inside a directory another process can rename in, and the commit
+			// rename publishes whatever that name answers at the moment it runs. Confirm by inode that
+			// the name still answers the file this write staged, and that it answers a file rather than
+			// a link.
+			if (!validatedStaging && stagedIdentity) {
+				// A caller-supplied staging file has its own gate above, which looks at that path twice
+				const stagedNow = fsSync.lstatSync(tempPath, { bigint: true })
+				if (stagedNow && (stagedNow.isSymbolicLink() || _stagingIdentityDiffers(stagedIdentity, stagedNow))) {
+					throw new StagingPathError(
+						"Staged file was replaced between the staging write and the commit",
+						tempPath,
+					)
+				}
+			}
+			// The directory the staged file sits in is a name in somebody else's directory too: a
+			// replacement between the creation look and this one moves the staged file under an actor
+			// who can finish the substitution before the rename.
+			if (stagingDirIdentity) {
+				const dirNow = fsSync.lstatSync(stagingDirIdentity.path, { bigint: true })
+				if (dirNow && _stagingIdentityDiffers(stagingDirIdentity.stats, dirNow)) {
+					throw new StagingPathError(
+						"Staging directory was replaced between staging and the commit",
+						stagingDirIdentity.path,
 					)
 				}
 			}

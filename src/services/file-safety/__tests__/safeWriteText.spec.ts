@@ -43,6 +43,9 @@ vi.mock("fs", () => ({
 	chmodSync: vi.fn(),
 	fchmodSync: vi.fn(),
 	fstatSync: vi.fn(),
+	// The three identity looks a self-staged write makes of its own generated names are
+	// synchronous, so the double set has to carry lstatSync.
+	lstatSync: vi.fn(),
 	statSync: vi.fn(),
 	Stats: class Stats {},
 }))
@@ -2118,6 +2121,157 @@ describe("resolveLockKey when the parent directory does not exist yet", () => {
 		await expect(resolveLockKey(target)).rejects.toThrow("EACCES")
 	})
 })
+// A self-staged write generates both names it publishes through: the private staging directory
+// and the file inside it. Both sit inside a directory another process can rename in, so neither
+// name is this write's to keep. These rows arm the three identity looks this write makes of
+// those generated names - the directory when it is made, the staged file, and the directory
+// again immediately before the commit rename - and say what each one answers.
+describe("self-staged entries protected through publication", () => {
+	beforeEach(() => mockDefaults())
+
+	// The directory and the staged file are armed apart because a substitution can land on either
+	// name, and a refusal has to show which look caught it. The defaults below are the honest
+	// answer - the same directory at both looks, the same file this write staged - so a row
+	// that stays silent is a row that publishes.
+	function _selfStaged(
+		targetPath: string,
+		looks: {
+			dirAtCreation?: fsSync.BigIntStats
+			fileAtCommit?: fsSync.BigIntStats
+			dirAtCommit?: fsSync.BigIntStats
+		} = {},
+	): void {
+		const staged = _fileStatsWithIdentity(8n, 3n)
+		const dirMade = looks.dirAtCreation ?? _fileStatsWithIdentity(5n, 3n)
+		const dirAtCommit = looks.dirAtCommit ?? dirMade
+		vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+		vi.mocked(fsSync.openSync).mockReturnValue(1)
+		// One double answers two reads: the existing target's mode, and the identity of the file
+		// this write staged. Answering them apart is what lets a row move one without moving the
+		// other. Both answers carry bigint identity, because that is the shape production
+		// asks for when it takes either look.
+		vi.mocked(fsSync.statSync).mockImplementation((p: Parameters<typeof fsSync.statSync>[0]) =>
+			String(p).includes("safeWriteText_") ? staged : _bigintId(3n, 11n, 0n, 0n, 0n),
+		)
+		let dirLooks = 0
+		vi.mocked(fsSync.lstatSync).mockImplementation((p: Parameters<typeof fsSync.lstatSync>[0]) => {
+			if (String(p).includes("safeWriteText_")) {
+				return looks.fileAtCommit ?? staged
+			}
+			dirLooks += 1
+			return dirLooks === 1 ? dirMade : dirAtCommit
+		})
+	}
+
+	// The staging directory is named in the cleanup assertions below and is generated at run
+	// time, so it is read back out of the creation calls rather than spelled out here.
+	function _createdStagingDir(): string {
+		const call = vi
+			.mocked(fsSync.mkdirSync)
+			.mock.calls.find((c: readonly unknown[]) => String(c[0]).includes(".file-safety-staging"))
+		if (!call) {
+			throw new Error("this write created no staging directory")
+		}
+		return String(call[0])
+	}
+
+	it("refuses before staging when the generated staging directory answers as a symbolic link", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		// Somebody renamed the directory this write made away and put a link in its place.
+		const replacedDir = _fileStatsWithIdentity(5n, 3n)
+		replacedDir.isSymbolicLink = () => true
+		_selfStaged(targetPath, { dirAtCreation: replacedDir })
+
+		await expect(safeWriteText(targetPath, "hello world", { platform: "linux" })).rejects.toThrow(
+			/Staging directory is a symbolic link/,
+		)
+
+		// The refusal came before the open that would have created the staged file, so nothing
+		// was staged and nothing was published.
+		expect(fsSync.openSync).not.toHaveBeenCalled()
+		expect(fsSync.writeSync).not.toHaveBeenCalled()
+		expect(fs.rename).not.toHaveBeenCalled()
+		// The refusal still took this write's own staging directory away and unlinked only the
+		// file inside it, so a rejected write leaves no directory sitting in somebody else's tree.
+		expect(fs.rmdir).toHaveBeenCalledTimes(1)
+		const stagedDir = _createdStagingDir()
+		expect(fs.rmdir).toHaveBeenCalledWith(stagedDir)
+		// Nothing was staged, so there is no staged file to unlink: the refusal undid only
+		// the directory it created, and left the actor's link standing.
+		expect(fs.unlink).not.toHaveBeenCalled()
+	})
+
+	it("publishes when every look at its own generated names answers the same entries", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		_selfStaged(targetPath, {})
+
+		await safeWriteText(targetPath, "hello world", { platform: "linux" })
+
+		// The gate that refused nothing here is the gate every row below refuses with. A guard that
+		// refused every self-staged write would stop ordinary saves, and no other row in this
+		// file would notice.
+		expect(fs.rename).toHaveBeenCalledTimes(1)
+		expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+		// The asks are asserted as calls, not only as decisions: the directory is looked at twice
+		// - once when it is made, once immediately before the rename - and the staged file once,
+		// every one of them asking for bigint identity.
+		const looks = vi.mocked(fsSync.lstatSync).mock.calls
+		const dirLooks = looks.filter((c: readonly unknown[]) => !String(c[0]).includes("safeWriteText_"))
+		const fileLooks = looks.filter((c: readonly unknown[]) => String(c[0]).includes("safeWriteText_"))
+		expect(dirLooks).toHaveLength(2)
+		expect(fileLooks).toHaveLength(1)
+		for (const c of looks) {
+			expect(c[1]).toEqual({ bigint: true })
+		}
+	})
+
+	it("refuses the commit when the staged file no longer carries the identity this write gave it", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		// The directory answers the same both times. Only the file the staged name answers has
+		// moved onto another inode - an actor inside that directory renamed our staged file away
+		// and put one of their own where ours was. The rename would have published their bytes.
+		_selfStaged(targetPath, { fileAtCommit: _fileStatsWithIdentity(9n, 3n) })
+
+		await expect(safeWriteText(targetPath, "hello world", { platform: "linux" })).rejects.toThrow(
+			/Staged file was replaced between the staging write and the commit/,
+		)
+		expect(fs.rename).not.toHaveBeenCalled()
+		expect(fs.unlink).toHaveBeenCalledTimes(1)
+		expect(fs.rmdir).toHaveBeenCalledTimes(1)
+		expect(fs.rmdir).toHaveBeenCalledWith(_createdStagingDir())
+	})
+
+	it("refuses the commit when the staged file's name answers a symbolic link", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		// The type of the answer matters as much as the inode: a rename follows a link, so what
+		// would be published is whatever the link points at.
+		const stagedLink = _fileStatsWithIdentity(8n, 3n)
+		stagedLink.isSymbolicLink = () => true
+		_selfStaged(targetPath, { fileAtCommit: stagedLink })
+
+		await expect(safeWriteText(targetPath, "hello world", { platform: "linux" })).rejects.toThrow(
+			/Staged file was replaced between the staging write and the commit/,
+		)
+		expect(fs.rename).not.toHaveBeenCalled()
+	})
+
+	it("refuses the commit when the staging directory was replaced after it was created", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		// The staged file is untouched and still names what this write wrote; the directory it
+		// sits in is now a different one. This is the finding's own scenario: the write staged
+		// safely, and then somebody renamed under it.
+		_selfStaged(targetPath, { dirAtCommit: _fileStatsWithIdentity(6n, 3n) })
+
+		await expect(safeWriteText(targetPath, "hello world", { platform: "linux" })).rejects.toThrow(
+			/Staging directory was replaced between staging and the commit/,
+		)
+		expect(fs.rename).not.toHaveBeenCalled()
+		expect(fs.unlink).toHaveBeenCalledTimes(1)
+		expect(fs.rmdir).toHaveBeenCalledTimes(1)
+		expect(fs.rmdir).toHaveBeenCalledWith(_createdStagingDir())
+	})
+})
+
 describe("caller-staged file protected through publication", () => {
 	beforeEach(() => mockDefaults())
 
@@ -2251,6 +2405,7 @@ describe("caller-staged file protected through publication", () => {
 	// writer already takes, because the check must fire from inside the writer:
 	// a guard that only asked once before calling would keep publishing a file the
 	// task aborted while the writer was staging it.
+
 	describe("cancellation at the commit boundary", () => {
 		// Shared arming: the target resolves to itself and the staging open reports a
 		// usable fd; everything else keeps the file-wide defaults, so each row differs
