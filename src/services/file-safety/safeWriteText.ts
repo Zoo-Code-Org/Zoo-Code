@@ -338,6 +338,16 @@ async function _runIcaclsWindows(
  * report, in the shape this module already uses for a failing icacls on the target: skip the DACL
  * work, commit the write, tell the caller. A host without icacls, a principal that maps to no SID
  * and a child that never returns are all non-fatal here.
+ *
+ * The notice is worded to name the exposure, not only the failed command: on both failure paths content is still staged,
+ * under rights this write could not narrow away, and a caller watching onWarning should learn that from the message.
+ * Making the failure fatal was not taken here - the module documents skipping the DACL work, committing the write and
+ * reporting, and a host whose volume carries no NTFS access lists depends on exactly that posture.
+ *
+ * What is fatal here is narrower and deliberate: when the narrowing command reports success but reading that directory's
+ * own access list back shows the accounts the parent admits still hold a right, this write refuses instead of staging
+ * content under rights it was asked to withhold. The paths where nothing could be established - no account name to grant
+ * to, a failed command, a host with no NTFS access lists at all - keep the posture above: report, and stage.
  */
 async function _restrictStagingDaclWindows(
 	stagingDir: string,
@@ -347,7 +357,7 @@ async function _restrictStagingDaclWindows(
 	if (principal === null) {
 		return {
 			appliedTo: null,
-			notice: "Could not narrow the access rights of the staging directory: this process offered no account name to grant them to.",
+			notice: "Could not narrow the access rights of the staging directory: this process offered no account name to grant them to; content staged under the inherited rights stays readable to the accounts the parent admits.",
 		}
 	}
 	const restricted = await _runIcaclsWindows(
@@ -357,10 +367,45 @@ async function _restrictStagingDaclWindows(
 	if (!restricted.ok) {
 		return {
 			appliedTo: null,
-			notice: `Could not narrow the access rights of ${stagingDir} (icacls exited ${restricted.code}); the directory keeps the rights it inherited.`,
+			notice: `Could not narrow the access rights of ${stagingDir} (icacls exited ${restricted.code}); the directory keeps the rights it inherited, so content staged under them stays readable to the accounts the parent admits.`,
 		}
 	}
 	return { appliedTo: stagingDir, notice: null }
+}
+
+// The accounts a staging directory inherits on this volume and that a 0o700 mode is meant to withhold. Named here so
+// the read-back below can say which accounts still hold a right instead of only reporting a failed command.
+const STAGING_EXPOSED_PRINCIPALS = ["BUILTIN\\Users", "NT AUTHORITY\\Authenticated Users"]
+
+/**
+ * Read the staging directory's own access list back after the narrowing command reported success, and report which of
+ * the accounts a 0o700 mode is meant to withhold still hold a right. icacls stays advisory here as it is everywhere
+ * else in this module: a listing this host cannot produce answers null, which is evidence neither way.
+ */
+async function _verifyStagingDaclWindows(
+	stagingDir: string,
+	execFileRunner?: typeof execFile,
+): Promise<{ readable: string[] | null }> {
+	const runner = execFileRunner ?? execFile
+	let listing: string | null = null
+	try {
+		await new Promise<void>((resolve, reject) => {
+			runner("icacls", [stagingDir], { timeout: DACL_COMMAND_TIMEOUT_MS, windowsHide: true }, (err, stdout) => {
+				if (err) {
+					reject(err)
+					return
+				}
+				listing = String(stdout)
+				resolve()
+			})
+		})
+	} catch {
+		return { readable: null }
+	}
+	const lowered = (listing ?? "").toLowerCase()
+	return {
+		readable: STAGING_EXPOSED_PRINCIPALS.filter((principal: string) => lowered.includes(principal.toLowerCase())),
+	}
 }
 
 // -- public API ------------------------------------------------------------
@@ -724,6 +769,16 @@ export async function safeWriteText(
 			warn(stagingDacl.notice)
 		}
 		stagingDaclAppliedTo = stagingDacl.appliedTo
+		if (stagingDacl.appliedTo !== null) {
+			const listed = await _verifyStagingDaclWindows(stagingDacl.appliedTo, options?.execFileRunner)
+			if (listed.readable !== null && listed.readable.length > 0) {
+				await fs.rmdir(stagingDacl.appliedTo).catch(() => {})
+				throw new StagingPathError(
+					`The staging directory ${stagingDacl.appliedTo} still lists access for ${listed.readable.join(", ")} after narrowing; the write was refused instead of staging content under those rights.`,
+					stagingDacl.appliedTo,
+				)
+			}
+		}
 	}
 
 	let backupPath: string | null = null

@@ -80,13 +80,29 @@ function _useAccount(name: string): void {
 }
 
 // The icacls verbs one write asked for, in the order it asked for them. A win32 self-staged write
-// asks for "narrow" (the staging directory, before any content goes into it), then "save" and
-// "restore" for the target's DACL, and "reset" only when a narrowing left this process no right to
-// stage into the directory at all.
+// asks for "narrow" (the staging directory, before any content goes into it), then "list" (the
+// read-back that checks the narrowing took), then "save" and "restore" for the target's DACL,
+// and "reset" only when a narrowing left this process no right to stage into the directory at
+// all.
 function _icaclsVerb(call: readonly unknown[]): string {
-	const parts = call
-		.slice(1)
-		.flatMap((part: unknown) => (Array.isArray(part) ? part.map((item: unknown) => String(item)) : [String(part)]))
+	// Only the argument list is icacls's own wording: the options object and the callback that
+	// follow it stringify into this helper otherwise, and counting them would make a bare listing
+	// look like a multi-argument call. The argument count, not a leading slash, is what separates
+	// a listing from a rights-changing verb: a POSIX directory path starts with a slash, so a
+	// test that asked whether any argument starts with one answered other for the listing call
+	// on a Linux lane while answering list on a Windows one.
+	const parts: string[] = []
+	for (const part of call.slice(1)) {
+		if (typeof part === "string") {
+			parts.push(part)
+		} else if (Array.isArray(part)) {
+			for (const item of part) {
+				if (typeof item === "string") {
+					parts.push(item)
+				}
+			}
+		}
+	}
 	if (parts.includes("/inheritance:r")) {
 		return "narrow"
 	}
@@ -95,6 +111,9 @@ function _icaclsVerb(call: readonly unknown[]): string {
 	}
 	if (parts.includes("/restore")) {
 		return "restore"
+	}
+	if (parts.length === 1) {
+		return "list"
 	}
 	return parts.includes("/reset") ? "reset" : "other"
 }
@@ -303,7 +322,7 @@ describe("safeWriteText", () => {
 				// default platform is win32: the staging narrowing + the DACL save + restore still ran
 				// through the default icacls path (options?.execFileRunner must not throw when options is
 				// undefined)
-				expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "save", "restore"])
+				expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "list", "save", "restore"])
 				expect(vi.mocked(fs.unlink)).toHaveBeenCalledWith(expect.stringContaining("safeWriteText.acl"))
 			}
 		})
@@ -767,7 +786,7 @@ describe("safeWriteText", () => {
 
 			// the staging directory was narrowed, then the target DACL was dumped and restored onto
 			// the published file (execFile is a callback-based mock)
-			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "save", "restore"])
+			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "list", "save", "restore"])
 		})
 
 		it("non-win32: DACL path is unreachable when platform is not win32", async () => {
@@ -829,7 +848,7 @@ describe("safeWriteText", () => {
 			await safeWriteText(targetPath, "data", { platform: "win32" })
 
 			const calls = vi.mocked(execFile).mock.calls
-			expect(_icaclsVerbs(calls)).toEqual(["narrow", "save", "restore"])
+			expect(_icaclsVerbs(calls)).toEqual(["narrow", "list", "save", "restore"])
 			for (const call of calls) {
 				expect(call[0]).toBe("icacls")
 				// An execFile without a timeout waits for its child forever. While it waits,
@@ -885,7 +904,7 @@ describe("safeWriteText", () => {
 
 			// The target could not be checked, so nothing was dumped and nothing was restored. The
 			// staging narrowing answers a different question and still ran.
-			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow"])
+			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "list"])
 			expect(warnings.filter((m) => m.includes("Could not check"))).toHaveLength(1)
 		})
 
@@ -922,15 +941,15 @@ describe("safeWriteText", () => {
 			await safeWriteText(targetPath, "data", { backup: true, platform: "win32" })
 
 			// The staging directory is narrowed first, then the target DACL is dumped and restored
-			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "save", "restore"])
+			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "list", "save", "restore"])
 
 			// The dump: save DACL from the target before the backup rename
-			const dumpCall = vi.mocked(execFile).mock.calls[1]
+			const dumpCall = vi.mocked(execFile).mock.calls[2]
 			expect(dumpCall[0]).toBe("icacls")
 			expect(dumpCall[1]).toEqual([targetPath, "/save", expect.stringContaining("safeWriteText.acl"), "/T"])
 
 			// The restore: DACL onto the directory after the commit rename
-			const restoreCall = vi.mocked(execFile).mock.calls[2]
+			const restoreCall = vi.mocked(execFile).mock.calls[3]
 			expect(restoreCall[0]).toBe("icacls")
 			expect(restoreCall[1]).toEqual([
 				expect.stringContaining("/tmp/test-dir"),
@@ -1015,7 +1034,7 @@ describe("safeWriteText", () => {
 
 			// The target was absent, so there was no DACL to save and nothing to restore. Only the
 			// staging narrowing ran.
-			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow"])
+			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "list"])
 
 			// no dump file created or unlinked
 			expect(fs.unlink).not.toHaveBeenCalled()
@@ -1053,7 +1072,7 @@ describe("safeWriteText", () => {
 
 			await safeWriteText(targetPath, "data", { platform: "win32", onWarning: (m) => warnings.push(m) })
 
-			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "save", "restore"])
+			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "list", "save", "restore"])
 			expect(narrowCalls).toHaveLength(1)
 			expect(narrowCalls[0]).toContain(".file-safety-staging")
 			expect(narrowCalls[0]).toContain("/inheritance:r")
@@ -1061,6 +1080,125 @@ describe("safeWriteText", () => {
 			expect(narrowCalls[0]).toContain(account)
 			expect(openSyncCallsAtNarrow).toEqual([0])
 			expect(warnings).toEqual([])
+		})
+		it("win32: a read-back that still lists the accounts the parent admits refuses the write and stages nothing", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			const listingCalls: string[] = []
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				const argv = Array.isArray(args) ? args.map((item: unknown) => String(item)) : [String(args)]
+				if (argv.length === 1) {
+					// The read-back asks the same tool what the narrowed directory now allows. The measured
+					// shape of a directory that kept the inherited grant names the group explicitly.
+					listingCalls.push(argv[0])
+					if (typeof cb === "function") {
+						cb(null, "file-safety-staging_1 BUILTIN\\Users:(I)(OI)(CI)(RX)", "")
+					}
+					return fakeChild
+				}
+				if (typeof cb === "function") {
+					cb(null, "", "")
+				}
+				return fakeChild
+			})
+			const warnings: string[] = []
+
+			await expect(
+				safeWriteText(targetPath, "data", { platform: "win32", onWarning: (m) => warnings.push(m) }),
+			).rejects.toThrow("still lists access for")
+
+			// Nothing was staged: the staged open never happened, so no byte reached a directory this
+			// module could not narrow, and the directory it made is taken back rather than left behind.
+			expect(fsSync.openSync).not.toHaveBeenCalled()
+			expect(fs.rename).not.toHaveBeenCalled()
+			expect(fs.rmdir).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"))
+			expect(listingCalls).toHaveLength(1)
+			expect(listingCalls[0]).toContain(".file-safety-staging")
+			expect(warnings).toEqual([])
+		})
+
+		it("win32: a read-back whose listing command fails leaves the write on the documented best-effort path", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			const listingCalls: string[] = []
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				const argv = Array.isArray(args) ? args.map((item: unknown) => String(item)) : [String(args)]
+				if (argv.length === 1) {
+					listingCalls.push(argv[0])
+					if (typeof cb === "function") {
+						cb(new Error("icacls could not list the directory"), "", "")
+					}
+					return fakeChild
+				}
+				if (typeof cb === "function") {
+					cb(null, "", "")
+				}
+				return fakeChild
+			})
+			const warnings: string[] = []
+
+			await expect(
+				safeWriteText(targetPath, "data", { platform: "win32", onWarning: (m) => warnings.push(m) }),
+			).resolves.toBeUndefined()
+
+			// A listing this host cannot produce is evidence neither way: the write commits under the
+			// rights the narrowing did establish, and no refusal is reported.
+			expect(listingCalls).toHaveLength(1)
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"), targetPath)
+			expect(warnings.filter((m: string) => m.includes("still lists access"))).toHaveLength(0)
+		})
+
+		it("win32: a read-back that names no other-account right commits as before", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			const listingCalls: string[] = []
+			const account = ACL_TEST_ACCOUNT
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				const argv = Array.isArray(args) ? args.map((item: unknown) => String(item)) : [String(args)]
+				if (argv.length === 1) {
+					listingCalls.push(argv[0])
+					if (typeof cb === "function") {
+						cb(null, "file-safety-staging_1 " + account + ":(OI)(CI)(F)", "")
+					}
+					return fakeChild
+				}
+				if (typeof cb === "function") {
+					cb(null, "", "")
+				}
+				return fakeChild
+			})
+			const warnings: string[] = []
+
+			await expect(
+				safeWriteText(targetPath, "data", { platform: "win32", onWarning: (m) => warnings.push(m) }),
+			).resolves.toBeUndefined()
+
+			// The narrowing established the rights and the read-back confirms nothing else holds a right,
+			// so this is the same publish as before the read-back existed.
+			expect(listingCalls).toHaveLength(1)
+			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"), targetPath)
+			expect(fs.rmdir).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"))
+			expect(warnings).toEqual([])
+		})
+		it("classifies a one-argument icacls call as a listing under either path spelling", () => {
+			// The read-back hands icacls one argument: the directory itself. A POSIX directory path
+			// starts with a slash, so the argument count has to be the discriminator rather than the
+			// spelling of the arguments - which is how these rows went red on the ubuntu lane while
+			// staying green on this host.
+			const posixDir = "/tmp/test-dir/.file-safety-staging_1_abc"
+			const windowsDir = "C:\\tmp\\test-dir\\.file-safety-staging_1_abc"
+			expect(_icaclsVerb(["icacls", [posixDir]])).toBe("list")
+			expect(_icaclsVerb(["icacls", [windowsDir]])).toBe("list")
+			expect(_icaclsVerb(["icacls", [posixDir, "/inheritance:r", "BUILTIN\\Users:(OI)(CI)(RX)"]])).toBe("narrow")
+			expect(_icaclsVerb(["icacls", [posixDir, "/reset"]])).toBe("reset")
+			expect(_icaclsVerb(["icacls", [posixDir, "/restore", "/tmp/test-dir/dump.txt"]])).toBe("restore")
+			expect(_icaclsVerb(["icacls", ["/tmp/test-dir/target.txt", "/save", "/tmp/test-dir/dump.txt", "/T"]])).toBe(
+				"save",
+			)
+			expect(_icaclsVerb(["icacls", [posixDir], { timeout: 5000 }, function cb(): void {}])).toBe("list")
 		})
 
 		it("win32: an icacls that cannot map the principal is named by its exit code and does not stop the write", async () => {
@@ -1149,7 +1287,7 @@ describe("safeWriteText", () => {
 
 			expect(resetCalls).toHaveLength(1)
 			expect(resetCalls[0]).toContain(".file-safety-staging")
-			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "reset", "save", "restore"])
+			expect(_icaclsVerbs(vi.mocked(execFile).mock.calls)).toEqual(["narrow", "list", "reset", "save", "restore"])
 			expect(warnings.filter((m) => m.includes("inherited rights were restored"))).toHaveLength(1)
 			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"), targetPath)
 		})
