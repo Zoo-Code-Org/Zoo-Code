@@ -5,7 +5,7 @@ import type { ClineMessage } from "@roo-code/types"
 
 import { readTaskMessages, saveTaskMessages } from "../taskMessages"
 import { getLatestTodo } from "../../../shared/todo"
-import { parseTodoListInput } from "../../../shared/todoChecklist"
+import { parseTodoListInput } from "../../tools/todoChecklist"
 
 describe("TODO disk history round trip", () => {
 	let storage: string

@@ -1,5 +1,5 @@
 import { parseMarkdownChecklist, parseTodoListInput, TODO_ARGUMENT_EXAMPLE } from "../todoChecklist"
-import updateTodoTool from "../../core/prompts/tools/native-tools/update_todo_list"
+import updateTodoTool from "../../prompts/tools/native-tools/update_todo_list"
 
 describe("TODO input contract", () => {
 	it("accepts the exact JSON example advertised in the native schema", () => {

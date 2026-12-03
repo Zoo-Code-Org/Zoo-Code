@@ -1,5 +1,5 @@
 import type OpenAI from "openai"
-import { TODO_ARGUMENT_EXAMPLE } from "../../../../shared/todoChecklist"
+import { TODO_ARGUMENT_EXAMPLE } from "../../../tools/todoChecklist"
 
 const UPDATE_TODO_LIST_DESCRIPTION = `Replace the entire task TODO list. Include all unfinished tasks and any completed tasks you want to retain; this is a replacement, not an append.
 

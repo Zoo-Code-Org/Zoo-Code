@@ -3,10 +3,10 @@ import { formatResponse } from "../prompts/responses"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
 import { TodoItem } from "@roo-code/types"
-import { parseMarkdownChecklist, parseTodoListInput } from "../../shared/todoChecklist"
+import { parseMarkdownChecklist, parseTodoListInput } from "./todoChecklist"
 import { getLatestTodo } from "../../shared/todo"
 
-export { parseMarkdownChecklist } from "../../shared/todoChecklist"
+export { parseMarkdownChecklist } from "./todoChecklist"
 
 interface UpdateTodoListParams {
 	todos: unknown
