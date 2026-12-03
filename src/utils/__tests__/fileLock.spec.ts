@@ -7,6 +7,7 @@ import * as fsPromises from "fs/promises"
 import * as lockfile from "proper-lockfile"
 
 import { acquireFileLock, withFileLock } from "../fileLock"
+import { setPersistenceTraceSink } from "../../core/task-persistence/persistenceTrace"
 
 vi.mock("fs/promises", () => ({
 	realpath: vi.fn(async (target: unknown) => {
@@ -36,10 +37,19 @@ vi.mock("proper-lockfile", () => ({
  * updates against each other - the shape a task file under a symlinked task directory
  * has against a task-history delete.
  */
+const stagesOf = (lines: string[]): Record<string, unknown>[] =>
+	lines.map((line) => JSON.parse(line.replace("[persistence-trace] ", "")) as Record<string, unknown>)
+
 const STORE = path.resolve("/tmp/store")
 
 describe("fileLock - canonical lock keys", () => {
 	beforeEach(() => {
+		afterEach(() => {
+			// Every row here installs a trace sink; leaking one into the next row would make
+			// its silence assertion pass or fail on the previous row's events.
+			setPersistenceTraceSink(undefined)
+		})
+
 		vi.mocked(lockfile.lock).mockClear()
 	})
 
@@ -95,6 +105,43 @@ describe("fileLock - canonical lock keys", () => {
 		})
 
 		expect(lockfile.lock).toHaveBeenCalledWith(callerPath, expect.objectContaining({ realpath: false }))
+	})
+	test("reports the unverified lock key once when the realpath fallback is taken", async () => {
+		// The reporting half of the decision the two rows above own: a non-ENOENT,
+		// non-ENOTDIR inspection failure forces the lexical fallback, and the caller has
+		// to be able to see that the key it got was never verified. The count is pinned to
+		// exactly one so a trace that cries on every walk frame - or that fires on the
+		// canonical path too - is caught rather than accepted.
+		const lines: string[] = []
+		setPersistenceTraceSink((line) => lines.push(line))
+		vi.mocked(fsPromises.realpath).mockRejectedValueOnce(
+			Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }),
+		)
+		const callerPath = path.join(STORE, "aliasDir", "task.json")
+
+		await withFileLock(callerPath, async () => undefined)
+
+		expect(stagesOf(lines)).toEqual([
+			expect.objectContaining({ stage: "json-lock-key-unverified", filePath: callerPath }),
+		])
+	})
+
+	test("says nothing while the lock key canonicalizes", async () => {
+		// The unverified-key event must not cry wolf: a key that realpath actually
+		// canonicalized is the ordinary case, and emitting for it would make the trace
+		// indistinguishable from noise and stop marking the one shape the caller cannot
+		// recover from.
+		const lines: string[] = []
+		setPersistenceTraceSink((line) => lines.push(line))
+		const callerPath = path.join(STORE, "aliasDir", "task.json")
+
+		await withFileLock(callerPath, async () => undefined)
+
+		expect(lockfile.lock).toHaveBeenCalledWith(
+			path.join(STORE, "realDir", "task.json"),
+			expect.objectContaining({ realpath: false }),
+		)
+		expect(stagesOf(lines)).toEqual([])
 	})
 
 	test("canonicalizes the nearest existing ancestor when the file does not exist yet", async () => {

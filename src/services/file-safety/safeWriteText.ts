@@ -357,6 +357,13 @@ async function canonicalDirKey(absoluteFilePath: string): Promise<string> {
 	// take different locks for one file and a read-modify-write loses one side.
 	// A realpath failure that is not "not there yet" says nothing about the canonical
 	// form, so it is propagated rather than papered over with a key that may be wrong.
+	// The asymmetry with canonicalLockPath is deliberate and undecided: that helper also
+	// treats ENOTDIR as "not there yet" and returns a key, so the two consumers of one
+	// path answer differently to the same inspection failure. Measured on WSL Ubuntu
+	// (ext4, node v22.23.4) with a regular file standing where a directory component
+	// should be: this one rejects ENOTDIR, that one keys at the re-joined lexical
+	// spelling. Both halves are pinned in fileLock.canonicalKey.spec.ts; neither is
+	// claimed here to be the correct answer, and moving either half is a decision.
 	let cursor = dirPath
 	const missing: string[] = []
 	for (;;) {

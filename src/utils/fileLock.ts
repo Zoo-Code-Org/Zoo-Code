@@ -35,6 +35,17 @@ export interface FileLockOptions {
  * canonicalized and the missing components are re-appended. If nothing can be
  * canonicalized the lexical absolute path is kept: lock keys stay stable and the
  * write's own resolution still decides where content lands.
+ *
+ * What "kept" costs, measured on WSL Ubuntu (ext4, node v22.23.4) with real symlinks:
+ * the lexical spelling only REPLACES the canonical one when the link walk itself could
+ * not run - readlink failing as well as realpath. A failure on the referent side alone
+ * still keys at the walked referent, because the recursion below hands the next frame
+ * the referent as its own starting path, so this key and the peer's key stay identical.
+ * While an unreadable directory persists it also stops proper-lockfile from creating
+ * its .lock directory beside the lexical key, so two lock files over one inode need the
+ * hostility to clear before the lock is taken. That is the one shape where this helper
+ * and a writer that keyed earlier disagree, and it is why the fallback reports itself
+ * instead of staying silent.
  */
 /**
  * Total link hops canonicalLockPath may follow across ALL its frames. The
@@ -81,7 +92,23 @@ async function canonicalLockPath(filePath: string, remainingLinkHops = MAX_TOTAL
 			return missing.length > 0 ? path.join(realPath, ...missing.reverse()) : realPath
 		} catch (error) {
 			const code = getErrorCode(error)
-			if (code !== "ENOENT" && code !== "ENOTDIR") return absoluteFilePath
+			// ENOENT and ENOTDIR are the two codes that genuinely say "this component is not
+			// a directory I can canonicalize yet", so the walk above repairs them. Any other
+			// code says nothing about the canonical form and the lexical spelling is kept, for
+			// the reasons in the module doc. The event below is the only way a caller can tell
+			// "this key was canonicalized" from "this key is the lexical spelling because
+			// inspection failed", so it is emitted here and nowhere else: not on the walked-
+			// referent path, not on the re-joined missing components, not on a success. It is
+			// deliberately not thrown - resolveLockKey answers the same failure by propagating,
+			// a divergence that is documented and not decided (pinned by the two ENOTDIR rows
+			// and the EACCES row in fileLock.canonicalKey.spec.ts).
+			if (code !== "ENOENT" && code !== "ENOTDIR") {
+				tracePersistenceEvent("json-lock-key-unverified", {
+					filePath: absoluteFilePath,
+					detail: `${code}: ${cursor}`,
+				})
+				return absoluteFilePath
+			}
 			const parent = path.dirname(cursor)
 			if (parent === cursor) return absoluteFilePath
 			missing.push(path.basename(cursor))

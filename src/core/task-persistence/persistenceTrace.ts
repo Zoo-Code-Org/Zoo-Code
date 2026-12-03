@@ -25,6 +25,7 @@ export type PersistenceTraceStage =
 	| "shutdown"
 	| "json-recovery"
 	| "json-lock-wait"
+	| "json-lock-key-unverified"
 
 export type PersistenceTraceFields = {
 	taskId?: string

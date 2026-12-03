@@ -89,4 +89,61 @@ describe("withFileLock lock-key canonicalization", () => {
 		expect(mockedLock).toHaveBeenCalledTimes(1)
 		expect(mockedLock.mock.calls[0][0]).toBe(alias)
 	})
+
+	const belowFile = path.join(dir, "plain.txt", "deep.json")
+	const enotdirOnlyAboveRoot = async (target: unknown) => {
+		if (String(target) !== dir) throw Object.assign(new Error("ENOTDIR: not a directory"), { code: "ENOTDIR" })
+		return String(target)
+	}
+	it("pins the second documented divergence, lock half: an ENOTDIR failure still yields a key", async () => {
+		// Measured on WSL Ubuntu, ext4, node v22.23.4: with a regular file standing where
+		// a directory component should be, realpath reports ENOTDIR for the whole path AND
+		// for its dirname. canonicalLockPath treats ENOTDIR like ENOENT - it walks to the
+		// nearest resolvable ancestor and keys at the re-joined lexical spelling - while
+		// canonicalDirKey, which resolveLockKey uses, treats only ENOENT as "not there yet"
+		// and rethrows ENOTDIR. Two consumers of one path therefore disagree about which
+		// inspection failures are ignorable. This row and the next pin the asymmetry as
+		// documented and undecided: neither half here is claimed to be correct, and moving
+		// either one is a decision to be taken on purpose, not a fix to be discovered.
+		vi.mocked(mockedRealpath).mockImplementation(enotdirOnlyAboveRoot)
+
+		await withFileLock(belowFile, async () => undefined)
+
+		expect(mockedLock).toHaveBeenCalledTimes(1)
+		expect(mockedLock.mock.calls[0][0]).toBe(belowFile)
+	})
+
+	it("pins the second documented divergence, writer half: resolveLockKey rethrows ENOTDIR", async () => {
+		// The same staged failure seen by the other consumer. A parent that resolves to a
+		// regular file is not "not there yet", so a read-modify-write refuses to guess which
+		// lock it would be taking and rejects instead.
+		vi.mocked(mockedRealpath).mockImplementation(enotdirOnlyAboveRoot)
+
+		await expect(resolveLockKey(belowFile)).rejects.toThrow("ENOTDIR")
+	})
+
+	it("climbs to the canonicalized ancestor when a component reports ENOTDIR", async () => {
+		// The climb is not a lexical re-join: the ancestor it stops on is itself
+		// canonicalized, so a caller under a symlinked directory and a writer that reached
+		// that directory directly still compute one key. This row is what pins the
+		// tolerance itself - on the two rows above, dropping ENOTDIR from the tolerated
+		// codes spells the same path either way, so those rows pin the answers and this
+		// one pins the walk.
+		const linkDir = path.join(path.resolve(path.join(path.sep + "work", "link")), "history")
+		const canonDir = path.join(path.resolve(path.join(path.sep + "work", "canonical")), "history")
+		const belowLink = path.join(linkDir, "plain.txt", "deep.json")
+		vi.mocked(mockedRealpath).mockImplementation(async (target) => {
+			const asString = String(target)
+			if (asString.includes("plain.txt")) {
+				throw Object.assign(new Error("ENOTDIR: not a directory"), { code: "ENOTDIR" })
+			}
+			if (asString === linkDir) return canonDir
+			return asString
+		})
+
+		await withFileLock(belowLink, async () => undefined)
+
+		expect(mockedLock).toHaveBeenCalledTimes(1)
+		expect(mockedLock.mock.calls[0][0]).toBe(path.join(canonDir, "plain.txt", "deep.json"))
+	})
 })
