@@ -4419,6 +4419,49 @@ describe("DiffViewProvider", () => {
 			expect(diffViewProvider.isEditing).toBe(false)
 		})
 
+		it("does not roll the published bytes back when only the durability step failed", async () => {
+			// Thread #4507764645: a rename that committed with a parent-directory fsync
+			// that failed leaves this save's bytes on disk. The modify branch's whole-buffer
+			// restore plus updatedDocument.save() is the one writer left that republishes through
+			// VS Code's unguarded file service, so a cancellation that lands here has to take
+			// the committed gate instead of writing the pre-save content over them.
+			const saveDoc = vi.fn().mockResolvedValue(undefined)
+			const document = makeTextDocument({
+				uri: makeUri(mockTargetPath),
+				getText: vi.fn().mockReturnValue("content"),
+				positionAt: vi.fn().mockReturnValue(makePosition()),
+				isDirty: true,
+				save: saveDoc,
+			})
+			const applyEdit = vi.mocked(vscode.workspace.applyEdit)
+			applyEdit.mockResolvedValue(true)
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["relPath"] = "mock-target-file.ts"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
+			diffViewProvider["newContent"] = "content"
+			diffViewProvider["previewAppliedContent"] = "content"
+			diffViewProvider.isEditing = true
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({ document })
+			const { PostCommitDurabilityError, safeWriteText } =
+				await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(
+				new PostCommitDurabilityError(mockTargetPath, new Error("directory fsync failed"), null, "v2"),
+			)
+			await expect(diffViewProvider.saveChanges(false)).rejects.toThrow(PostCommitDurabilityError)
+			expect(diffViewProvider["committedPublish"]?.content, "the bytes this save put on disk").toBe("content")
+			mockWorkspaceEdit.replace.mockClear()
+			applyEdit.mockClear()
+			saveDoc.mockClear()
+			const outcome = await diffViewProvider.revertChanges().catch((error: unknown) => error)
+			expect(outcome).toBeInstanceOf(CommittedWriteBufferConflictError)
+			expect(mockWorkspaceEdit.replace, "no whole-buffer restore over the published bytes").not.toHaveBeenCalled()
+			expect(applyEdit).not.toHaveBeenCalled()
+			expect(saveDoc, "no unguarded document.save() over the published bytes").not.toHaveBeenCalled()
+			expect(diffViewProvider.isEditing).toBe(false)
+		})
+
 		describe("refusal rollback preserves edits saved during the approval prompt", () => {
 			// Finding 4746890728: the refusal branches of a move (and the user-rejection path)
 			// all roll the source back through revertChanges(). A whole-buffer restore to

@@ -25,7 +25,7 @@ import { Task } from "../../core/task/Task"
 import type { FileObservation } from "../../core/task/observationRegistry"
 import { versionTokenOfStat } from "../../utils/versionToken"
 import { withFileLock } from "../../utils/fileLock"
-import { resolveLockKey } from "../../services/file-safety/safeWriteText"
+import { PostCommitDurabilityError, resolveLockKey } from "../../services/file-safety/safeWriteText"
 import { errorCode, guardedWrite, GuardRejectedError, type GuardedWriteKind } from "../../core/tools/guardedWrite"
 
 import { DecorationController } from "./DecorationController"
@@ -703,6 +703,13 @@ export class DiffViewProvider {
 			// point reverts the session, not the publish - see revertChanges.
 			this.committedPublish = { path: absolutePath, content: editedContent }
 		} catch (error) {
+			// A committed-but-not-durable publish is still a publish: the bytes this save put
+			// on disk are the bytes the buffer holds. Record it here so a cancellation that
+			// arrives after this point does not take the not-committed branch and write the
+			// pre-save content back over them (see the committedAfterPublish gate in revertChanges).
+			if (error instanceof PostCommitDurabilityError && typeof error.committedVersion === "string") {
+				this.committedPublish = { path: absolutePath, content: editedContent }
+			}
 			// Autosave can publish the modified side of the diff before the user
 			// accepts, so the bytes on disk may already be exactly what this save
 			// intended. The compare-and-swap still rejects because the version token
