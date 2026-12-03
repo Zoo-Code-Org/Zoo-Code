@@ -948,20 +948,41 @@ describe("KimiCodeOAuthManager", () => {
 		let releaseStore: () => void = () => {}
 		const store = vi.mocked(context.secrets.store)
 		const remove = vi.mocked(context.secrets.delete)
+		const read = vi.mocked(context.secrets.get)
 		const deletes: string[] = []
-		store.mockImplementation(
-			(k: string, v: string) =>
-				new Promise<void>((resolve) => {
+		// VS Code 1.100.0 runs every secret operation of one extension through a single sequencer:
+		// store, get and delete are each queued on the extension id, in the order the host received
+		// them (mainThreadSecretState.ts, _sequencer.queue(extensionId, ...) for all three). So a
+		// sign-out delete cannot overtake the write that is still in flight, and a read queued after
+		// it sees what the delete left behind. The doubles keep that order; the shared
+		// createContext double answers every call immediately, which is what let the delete run
+		// before the parked write here.
+		let chain: Promise<void> = Promise.resolve()
+		const enqueue = <T>(run: () => Promise<T>): Promise<T> => {
+			const next = chain.then(run)
+			chain = next.then(
+				() => undefined,
+				() => undefined,
+			)
+			return next
+		}
+		store.mockImplementation((k: string, v: string) =>
+			enqueue(async () => {
+				await new Promise<void>((resolve) => {
 					releaseStore = () => {
 						values.set(k, v)
 						resolve()
 					}
-				}),
+				})
+			}),
 		)
-		remove.mockImplementation(async (k: string) => {
-			deletes.push(k)
-			values.delete(k)
-		})
+		remove.mockImplementation((k: string) =>
+			enqueue(async () => {
+				deletes.push(k)
+				values.delete(k)
+			}),
+		)
+		read.mockImplementation((k: string) => enqueue(async () => values.get(k)))
 		vi.spyOn(globalThis, "fetch")
 			.mockResolvedValueOnce(
 				new Response(
@@ -1009,8 +1030,10 @@ describe("KimiCodeOAuthManager", () => {
 		expect(manager["credentials"]).toBeNull()
 		expect(manager.getState()).toEqual({ status: "idle" })
 		expect(values.has(key)).toBe(false)
-		// Once for the sign-out and once for the stale write's own cleanup.
-		expect(deletes.length).toBe(2)
+		// One delete, not two. The host runs the sign-out delete after the parked write commits, so
+		// the write is removed rather than installed; the stale write's rollback read then queues
+		// behind that same delete, finds no value, and issues no second delete.
+		expect(deletes.length).toBe(1)
 		expect(manager["clearFenceCount"]).toBe(0)
 	})
 	it("a delayed invalid_grant from a stale refresh keeps credentials a newer sign-in saved", async () => {
