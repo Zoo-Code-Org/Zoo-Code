@@ -762,7 +762,21 @@ export class DiffViewProvider {
 						async () => {
 							let discardSucceeded = !updatedDocument.isDirty
 							if (updatedDocument.isDirty) {
-								discardSucceeded = await this.revertDocument(updatedDocument)
+								// Discard only what this save submitted. The buffer text was read before the
+								// publish, the guard takes awaits to reach its verdict, and a keystroke in that
+								// window is newer than what was rejected; the paths that did commit apply the
+								// same text equality (the post-save reconcile below, and after an adopted
+								// publish). A buffer that moved on stays dirty, is reported, and counts as an
+								// incomplete discard: as with a failed revert it can still be saved by the editor,
+								// so the new-file placeholder is left in place rather than unlinked under it.
+								if (updatedDocument.getText() === editedContent) {
+									discardSucceeded = await this.revertDocument(updatedDocument)
+								} else {
+									console.error(
+										`saveChanges: the guard rejected the publish for ${this.relPath} while the buffer held text that differs from the content this save submitted; the buffer is left dirty with those edits and the discard was skipped.`,
+									)
+									discardSucceeded = false
+								}
 							}
 							if (discardSucceeded && this.editType === "create" && this.placeholderVersion) {
 								// Cleanup has to be serialized with the same resolved-path advisory lock

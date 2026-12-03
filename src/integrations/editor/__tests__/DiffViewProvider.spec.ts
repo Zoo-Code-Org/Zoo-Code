@@ -2938,6 +2938,120 @@ describe("DiffViewProvider", () => {
 			expect(vi.mocked(vscode.window.showTextDocument)).not.toHaveBeenCalled()
 		})
 
+		it("keeps edits typed during a rejected publish instead of reverting over them", async () => {
+			// The failure cleanup after a rejected guarded publish reverts the buffer so the
+			// newer disk content shows again, and it never re-saves the rejected edit. That is
+			// right for the content this save submitted, and wrong for anything typed after that
+			// content was read: the guard takes several awaits to reach its verdict, so a keystroke
+			// can land while the save is still in flight, and a blind force-revert discards it.
+			// The rows that did commit already revert only while the buffer still matches (see the
+			// post-save reconcile); this path has to apply the same rule and report the conflict.
+			let bufferText = "new content"
+			let releaseEncode: () => void = () => {}
+			const encodeGate = new Promise<void>((resolve) => {
+				releaseEncode = resolve
+			})
+			const encoder = vi.mocked(vscode.workspace.encode)
+			encoder.mockImplementationOnce(async () => {
+				// Hold the save open inside its own awaits so the keystroke below is not an
+				// artifact of two reads of one double: it lands while the save is in flight.
+				await encodeGate
+				return Buffer.from(bufferText)
+			})
+			const dirtyEditor = {
+				document: {
+					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+					getText: () => bufferText,
+					lineCount: 0,
+					encoding: "utf8",
+					isDirty: true,
+					save: vi.fn().mockResolvedValue(undefined),
+				},
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			diffViewProvider["activeDiffEditor"] = dirtyEditor
+			revertClearsDirty(dirtyEditor.document)
+			// The version moved after the preview, so the guard refuses the publish and the
+			// discard-only cleanup runs.
+			vi.mocked(computeVersionToken).mockResolvedValue("v2")
+			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			// Earlier rows in this file spy on console without restoring it, and clearing call
+			// records is what makes "reported" and "silent" mean this save and nothing else.
+			errorSpy.mockClear()
+
+			const saving = diffViewProvider.saveChanges(false)
+			while (encoder.mock.calls.length === 0) {
+				await new Promise((resolve) => setImmediate(resolve))
+			}
+			// The user types while the save is still awaiting its verdict.
+			bufferText = "new content typed while the save was in flight"
+			releaseEncode()
+
+			await expect(saving).rejects.toThrow("Stale version")
+
+			// The buffer was not reverted: the text the user typed is still what the buffer
+			// holds, so the dirty flag is still set and no revert command was issued.
+			expect(vi.mocked(vscode.commands.executeCommand)).not.toHaveBeenCalledWith("workbench.action.files.revert")
+			expect(vi.mocked(vscode.window.showTextDocument)).not.toHaveBeenCalled()
+			expect(dirtyEditor.document.isDirty).toBe(true)
+			expect(dirtyEditor.document.getText()).toBe("new content typed while the save was in flight")
+			// And the conflict is reported rather than swallowed: the save rethrew the guard
+			// verdict, and the discarded-discard is the part the caller never sees.
+			expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("the guard rejected the publish for test.ts"))
+			expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("the buffer is left dirty with those edits"))
+			errorSpy.mockRestore()
+		})
+
+		it("still reverts a dirty buffer whose text is the rejected content", async () => {
+			// The pair the row above needs: refusing to revert on a text mismatch must not turn
+			// into refusing to revert at all, or every rejected save would leave a dirty tab and
+			// a placeholder nobody cleans. Nothing was typed during this save, so the buffer still
+			// holds exactly what was submitted and the discard runs as before.
+			const bufferText = "new content"
+			let releaseEncode: () => void = () => {}
+			const encodeGate = new Promise<void>((resolve) => {
+				releaseEncode = resolve
+			})
+			const encoder = vi.mocked(vscode.workspace.encode)
+			encoder.mockImplementationOnce(async () => {
+				await encodeGate
+				return Buffer.from(bufferText)
+			})
+			const dirtyEditor = {
+				document: {
+					uri: { fsPath: `${mockCwd}/test.ts`, scheme: "file" },
+					getText: () => bufferText,
+					lineCount: 0,
+					encoding: "utf8",
+					isDirty: true,
+					save: vi.fn().mockResolvedValue(undefined),
+				},
+				selection: { active: { line: 0, character: 0 }, anchor: { line: 0, character: 0 } },
+				edit: vi.fn().mockResolvedValue(true),
+				revealRange: vi.fn(),
+			} as unknown as vscode.TextEditor
+			diffViewProvider["activeDiffEditor"] = dirtyEditor
+			revertClearsDirty(dirtyEditor.document)
+			vi.mocked(computeVersionToken).mockResolvedValue("v2")
+			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			errorSpy.mockClear()
+
+			const saving = diffViewProvider.saveChanges(false)
+			while (encoder.mock.calls.length === 0) {
+				await new Promise((resolve) => setImmediate(resolve))
+			}
+			releaseEncode()
+
+			await expect(saving).rejects.toThrow("Stale version")
+
+			expect(vi.mocked(vscode.commands.executeCommand)).toHaveBeenCalledWith("workbench.action.files.revert")
+			expect(dirtyEditor.document.isDirty).toBe(false)
+			expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining("the buffer is left dirty"))
+			errorSpy.mockRestore()
+		})
+
 		it("activates the document before the revert so the command is scoped to it, then restores the focus", async () => {
 			// workbench.action.files.revert takes no resource argument: with the Open
 			// Editors view focused it force-reverts every selected editor, otherwise the
