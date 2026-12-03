@@ -509,6 +509,8 @@ describe("safeWriteJson - the EPERM fallback against an alias target", () => {
 			keyReferent?: string
 			duringWindow?: string[]
 			outcome?: string
+			afterRejectLeftovers?: string[]
+			afterRejectBackup?: string
 			writer?: string
 		} = {}
 		try {
@@ -528,6 +530,8 @@ describe("safeWriteJson - the EPERM fallback against an alias target", () => {
 						)
 						facts.duringWindow = await leftoverNames()
 						facts.outcome = await recoverThroughAliasSpelling(kind)
+						facts.afterRejectLeftovers = await leftoverNames()
+						facts.afterRejectBackup = await fs.readFile(seam.renames[1][1], "utf8").catch(() => "MISSING")
 					}
 					const linkHere = seam.links.get(from)
 					if (linkHere !== undefined) {
@@ -562,6 +566,13 @@ describe("safeWriteJson - the EPERM fallback against an alias target", () => {
 		// without burning the bounded wait, and the answer is the same ELOCKED the waiting branch ends in.
 		expect(facts.outcome, "an alias-side recovery during the fallback must contend, not sweep").toBe(
 			"THREW-ELOCKED",
+		)
+		expect(
+			facts.afterRejectLeftovers?.slice().sort(),
+			"a rejected alias-side recovery must leave both leftovers to their writer",
+		).toEqual([path.basename(seam.renames[2][0]), path.basename(seam.renames[1][1])].sort())
+		expect(facts.afterRejectBackup, "the renamed-aside text must outlive the rejected recovery").toBe(
+			JSON.stringify(committed),
 		)
 		expect(facts.writer, "the writer must still be able to commit its own staging file").toBe("COMPLETED")
 		expect(JSON.parse(await fs.readFile(referent, "utf8"))).toEqual(replacement)
