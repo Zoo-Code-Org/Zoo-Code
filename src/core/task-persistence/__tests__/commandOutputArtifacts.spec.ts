@@ -57,6 +57,8 @@ describe("task command output references", () => {
 		await expect(flushArtifactRegistrations(directory)).rejects.toMatchObject({ code: "ENOENT" })
 		await failure
 		expect(await registerCommandOutput(directory, { content: "retry" })).toBe("output-1")
+		await flushArtifactRegistrations(directory)
+		expect(await fs.readFile(path.join(directory, "output-1.txt"), "utf8")).toBe("retry")
 	})
 
 	it("falls back to an exclusive copy when the filesystem cannot create hard links", async () => {
