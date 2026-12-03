@@ -12,7 +12,7 @@
 import { APIUserAbortError } from "openai"
 
 import i18n from "../../../i18n/setup"
-import { createAbortError, isTimeoutAbort } from "./abort-signal"
+import { createAbortError, isRequestAborted, isTimeoutAbort } from "./abort-signal"
 import { createTimeoutError } from "./request-timeout"
 
 /**
@@ -192,8 +192,8 @@ export function handleOpenAIRequestError(
 	if (hasNumericHttpStatus(error)) return handleOpenAIError(error, providerName)
 
 	// The deadline, not the caller's stop, ended this request. Classified before the abort branch so a
-	// native AbortError raised by the SDK's JSON body read is reported as a timeout as well.
-	if (!abortSignal?.aborted && isTimeoutAbort(requestSignal)) {
+	// native AbortError from the SDK's JSON body read is a timeout as well, but only abort-shaped errors:
+	if (!abortSignal?.aborted && isTimeoutAbort(requestSignal) && isRequestAborted(error)) {
 		// The abort came from this merged signal's own deadline, not the caller's stop: a timeout
 		// must stay distinguishable from a user cancellation, so the shared helper's name and
 		// message are used and the SDK abort is attached as the cause. A caller that pressed stop
