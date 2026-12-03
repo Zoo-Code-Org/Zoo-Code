@@ -1184,6 +1184,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 						const { id: _survivingId, ...survivingSettings } = surviving
 						// The base is the record this call saved, not the record it found: our own save is what moved
 						// the value, so any other value in the store belongs to a writer this call does not own.
+						// It cannot tell "nothing wrote while I was away" from "another view wrote exactly the same values":
+						// both leave the store equal to what this call wrote, so an identical-value re-save is restored over.
+						// Telling the two readings apart needs a write revision, which #2488 tracks as step 2 and has not
+						// decided in code; until it is decided the identical-value case is pinned in
+						// api-configuration.spec.ts rather than assumed harmless.
 						if (writtenSettings === undefined || !deepEqual(survivingSettings, writtenSettings)) {
 							if (writtenSettings === undefined) {
 								recordStateConfirmed = false
@@ -1240,6 +1245,9 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 					// A view that saves the same profile keeps its id - saveConfig preserves it - so the id
 					// alone does not prove this call still owns the record. Compare what the store holds
 					// against the values our own save wrote, read back from the store above.
+					// Same limit as the restore branch: a re-save with identical values passes both checks, so the delete
+					// stands until #2488 decides the write-revision ownership that case needs. The rows named above are
+					// the pins for those cases.
 					const { id: _ownId, ...ownSettings } = surviving
 					if (writtenSettings === undefined || !deepEqual(ownSettings, writtenSettings)) {
 						if (writtenSettings === undefined) {

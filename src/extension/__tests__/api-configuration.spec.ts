@@ -1480,6 +1480,80 @@ describe("API - configuration", () => {
 		expect(managerSetModeConfig).toHaveBeenCalledWith("code", undefined)
 	})
 
+	it("restores the prior record over an identical-value re-save by another window", async () => {
+		// Finding 4604351737, the case the reviewer called not harmless. After this call released the
+		// manager section a second window saves the same profile with exactly the settings this call
+		// wrote - read back from the store, so the two payloads really are equal. The value comparison
+		// in the compensation then reads the same whether that write happened or not, so it cannot tell
+		// an identical-value re-save from silence. Telling them apart needs a write revision, which
+		// #2488 tracks as step 2 and has not decided in code yet.
+		const priorSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "prior-key" }
+		const { api, store, managerSetModeConfig, outputChannel } = makeRollbackHarness({
+			records: { pinned: { id: "pinned-id", settings: priorSettings } },
+			profileEntries: [{ name: "pinned", id: "pinned-id" }],
+			snapshot: { currentApiConfigName: "pinned", apiProvider: providerIdentifiers.anthropic },
+			// The re-save copies what the store holds after this call saved, so the writes carry the same
+			// settings rather than two payloads that only look alike in the fixture.
+			beforeFailingModeWrite: async ({ store, otherWindowManager }) => {
+				const written = store.entries.get("pinned")?.settings ?? {}
+				await otherWindowManager.saveConfig("pinned", { ...written })
+			},
+		})
+
+		await expect(
+			api.setConfiguration({
+				currentApiConfigName: "pinned",
+				apiKey: "this-call-key",
+				modeApiConfigs: { code: "code-config" },
+			}),
+		).rejects.toThrow("mode write failed")
+
+		// Today the prior record wins: the compensation restores over the second window re-save.
+		expect(store.entries.get("pinned")?.settings).toEqual(expect.objectContaining({ apiKey: "prior-key" }))
+		expect(store.saveConfig).toHaveBeenCalledTimes(2)
+		expect(store.deleteConfig).not.toHaveBeenCalled()
+		expect(outputChannel.appendLine).not.toHaveBeenCalledWith(
+			expect.stringContaining("skipped restoring the profile record"),
+		)
+		expect(managerSetModeConfig).toHaveBeenCalledWith("code", undefined)
+	})
+
+	it("deletes a created profile another window re-saved with identical settings", async () => {
+		// Finding 4604351737, delete branch. This call created the profile; a second window re-saved the
+		// same name with the same settings while this call was away. saveConfig preserves the id, so the
+		// id check passes, and the settings match, so the value check passes too. Same deferral as the
+		// restore case above: the ownership decision belongs to #2488.
+		const { api, store, refreshSpy, outputChannel } = makeRollbackHarness({
+			records: {
+				default: {
+					id: "default-id",
+					settings: { apiProvider: providerIdentifiers.anthropic },
+				},
+			},
+			profileEntries: [{ name: "default", id: "default-id" }],
+			snapshot: { currentApiConfigName: "new-profile", apiProvider: providerIdentifiers.anthropic },
+			beforeFailingModeWrite: async ({ store, otherWindowManager }) => {
+				const written = store.entries.get("new-profile")?.settings ?? {}
+				await otherWindowManager.saveConfig("new-profile", { ...written })
+			},
+		})
+
+		await expect(
+			api.setConfiguration({
+				currentApiConfigName: "new-profile",
+				apiKey: "this-call-key",
+				modeApiConfigs: { code: "code-config" },
+			}),
+		).rejects.toThrow("mode write failed")
+
+		// Today the delete runs, together with the empty overlay replay to the pinned siblings.
+		expect(store.deleteConfig).toHaveBeenCalledWith("new-profile")
+		expect(refreshSpy).toHaveBeenCalled()
+		expect(outputChannel.appendLine).not.toHaveBeenCalledWith(
+			expect.stringContaining("skipped deleting the profile record"),
+		)
+	})
+
 	it("replays the surviving record to pinned siblings when another window overwrote it under the same id", async () => {
 		// Finding 4604351756 together with the same-id overwrite case of 4604351737. This call created the
 		// profile, so its rollback deletes the record and replays an empty overlay to the siblings pinned
