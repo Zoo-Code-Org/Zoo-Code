@@ -1958,6 +1958,64 @@ describe("GeminiHandler", () => {
 			expect(mockCaptureException).not.toHaveBeenCalled()
 		})
 
+		// Every delivery counter must keep the end tolerated: reasoning,
+		// tool-call, and fallback-text parts all increment deliveredEvents,
+		// so each completes instead of retrying after content was yielded.
+		it.each([
+			{
+				kind: "reasoning" as const,
+				chunk: makePartsChunk([{ thought: true, text: "thinking out loud" }]),
+				expected: [{ type: "reasoning", text: "thinking out loud" }],
+			},
+			{
+				kind: "tool call" as const,
+				chunk: makePartsChunk([{ functionCall: { name: "read_file", args: { path: "x.ts" } } }]),
+				expected: [
+					{ type: "tool_call_partial", index: 0, name: "read_file", arguments: undefined },
+					{ type: "tool_call_partial", index: 0, name: undefined, arguments: '{"path":"x.ts"}' },
+				],
+			},
+			{
+				kind: "fallback text" as const,
+				chunk: { text: "fallback content" },
+				expected: [{ type: "text", text: "fallback content" }],
+			},
+		])(
+			"completes the stream when $kind delivery precedes an unframed end, without a retry",
+			async ({ chunk, expected }) => {
+				async function* delivered(): AsyncGenerator<unknown> {
+					yield chunk
+					yield makeUsageChunk()
+					throw new Error(INCOMPLETE_JSON_SEGMENT)
+				}
+				// A second return value only exists to catch a wrongful retry:
+				// a delivered event must keep the SDK called exactly once.
+				const mockStream = vi.fn().mockReturnValueOnce(delivered()).mockReturnValueOnce(asyncStreamFrom([]))
+				handler["client"].models.generateContentStream = mockStream
+
+				const chunks = await collectStream(
+					handler.createMessage("You are a helpful assistant", messages, makeCreateMessageMetadata()),
+				)
+				const deliveredChunks = chunks.filter((c) => c.type !== "usage")
+				if (expected[0].type === "tool_call_partial") {
+					// Tool-call chunks carry a request-unique generated id: project
+					// the stable fields for the strict sequence assert.
+					expect(
+						deliveredChunks.map((c) => ({
+							type: c.type,
+							index: (c as { index: number }).index,
+							name: (c as { name?: string }).name,
+							arguments: (c as { arguments?: string }).arguments,
+						})),
+					).toStrictEqual(expected)
+				} else {
+					expect(deliveredChunks).toStrictEqual(expected)
+				}
+				expect(chunks.some((c) => c.type === "usage")).toBe(true)
+				expect(mockStream).toHaveBeenCalledTimes(1)
+			},
+		)
+
 		it.each([
 			{ settlement: "clean", aborted: false },
 			{ settlement: "clean", aborted: true },
@@ -2039,6 +2097,36 @@ describe("GeminiHandler", () => {
 				collectStream(handler.createMessage("You are a helpful assistant", messages)),
 			).rejects.toThrow()
 			expect(mockStream).toHaveBeenCalledTimes(2)
+		})
+
+		it("does not keep a discarded attempt's thought signature when the unsigned retry succeeds", async () => {
+			// Signature capture requires tools in the metadata
+			// (includeThoughtSignatures). A signature-only part sets the stored
+			// signature without counting as a delivered event, so this stream
+			// both captures one and retries. The surviving attempt succeeds
+			// without any signature part: the discarded value must not be
+			// returned for the new assistant message.
+			const toolMetadata: ApiHandlerCreateMessageMetadata = {
+				...makeCreateMessageMetadata(),
+				tools: [{ type: "function", function: { name: "read_file", description: "", parameters: {} } }],
+			}
+
+			async function* sigOnlyThenUnframed(): AsyncGenerator<unknown> {
+				yield makePartsChunk([{ thoughtSignature: "discarded-sig" }])
+				throw new Error(INCOMPLETE_JSON_SEGMENT)
+			}
+			const unsignedRetry = asyncStreamFrom([makePartsChunk([{ text: "clean retry" }]), makeUsageChunk()])
+			const mockStream = vi.fn().mockReturnValueOnce(sigOnlyThenUnframed()).mockReturnValueOnce(unsignedRetry)
+			handler["client"].models.generateContentStream = mockStream
+
+			const chunks = await collectStream(
+				handler.createMessage("You are a helpful assistant", messages, toolMetadata),
+			)
+			expect(
+				chunks.filter((c) => c.type === "text").map((c) => (c as { type: "text"; text: string }).text),
+			).toStrictEqual(["clean retry"])
+			expect(mockStream).toHaveBeenCalledTimes(2)
+			expect(handler.getThoughtSignature()).toBeUndefined()
 		})
 	})
 })

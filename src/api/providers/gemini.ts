@@ -459,6 +459,13 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 				let finalResponse: { responseId?: string } | undefined
 				let toolCallCounter = 0
 				let deliveredEvents = 0
+				// A discarded attempt's captured signature must not survive
+				// the retry: a signature-only part never counts as a
+				// delivered event, so the retry reset above does not
+				// cover it. Reset it alongside the per-attempt counters,
+				// or the failed attempt's value is saved with the
+				// successful response's message.
+				this.lastThoughtSignature = undefined
 
 				try {
 					const result = await this.client.models.generateContentStream(params)
