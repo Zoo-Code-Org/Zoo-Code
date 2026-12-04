@@ -9,7 +9,7 @@ import { McpHub } from "../McpHub"
 
 vi.mock("../../../utils/safeWriteJson", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../../utils/safeWriteJson")>()
-	return { safeWriteJson: vi.fn(actual.safeWriteJson) }
+	return { ...actual, safeWriteJson: vi.fn(actual.safeWriteJson) }
 })
 vi.mock("delay", () => ({ default: vi.fn(async () => {}) }))
 vi.mock("vscode", () => ({
@@ -215,13 +215,179 @@ describe("MCP settings writer properties", () => {
 		}
 	})
 
-	it("does not reload its own completed settings write", async () => {
+	it("checks its own completed settings write without reconnecting", async () => {
 		const harness = await startHub()
 		try {
 			await harness.hub.updateServerTimeout("local", 120, "global")
 			const update = vi.spyOn(harness.hub, "updateServerConnections")
 			await harness.hub["handleConfigFileChange"](harness.settings, "global")
-			expect(update).not.toHaveBeenCalled()
+			expect(update).toHaveBeenCalled()
+			expect(JSON.parse(harness.hub.connections[0].server.config).timeout).toBe(120)
+		} finally {
+			await harness.close()
+		}
+	})
+
+	// Invariants: AppliedEdit and RecreatedVisible. A local write must not hide disk content.
+	it.each(["merged", "recreated", "read-error"])("applies an external edit after %s", async (event) => {
+		const harness = await startHub()
+		try {
+			const config = await harness.saved()
+			config.local.alwaysAllow = ["external"]
+			config.sibling = { command: process.execPath, disabled: true }
+			await writeFile(harness.settings, JSON.stringify({ custom: true, mcpServers: config }))
+			await harness.hub.updateServerTimeout("local", 120, "global")
+			const content = await readFile(harness.settings, "utf8")
+			if (event !== "merged") {
+				await rm(harness.settings)
+				if (event === "read-error") await harness.hub["handleConfigFileChange"](harness.settings, "global")
+				else await harness.hub.deleteConnection("local", "global")
+				await writeFile(harness.settings, content)
+			}
+			await harness.hub["handleConfigFileChange"](harness.settings, "global")
+			expect(harness.hub.connections.map((connection) => connection.server.name)).toEqual(
+				expect.arrayContaining(["local", "sibling"]),
+			)
+			expect(
+				JSON.parse(
+					harness.hub.connections.find((connection) => connection.server.name === "local")!.server.config,
+				),
+			).toMatchObject({
+				alwaysAllow: ["external"],
+				timeout: 120,
+			})
+			expect(JSON.parse(await readFile(harness.settings, "utf8"))).toHaveProperty("custom", true)
+		} finally {
+			await harness.close()
+		}
+	})
+
+	// Accepted contract: a same-source action waits until watcher connection setup finishes.
+	it.each(["disable", "delete"])("waits for a slow sibling connection before %s", async (action) => {
+		const harness = await startHub()
+		let resume = () => {}
+		const held = new Promise<void>((resolve) => {
+			resume = resolve
+		})
+		let watching: Promise<void> | undefined
+		let acting: Promise<void> | undefined
+		try {
+			const config = await harness.saved()
+			config.local.disabled = false
+			const row = harness.hub.connections[0].server
+			row.disabled = false
+			row.config = JSON.stringify(config.local)
+			const connect = harness.hub["connectToServer"].bind(harness.hub)
+			let started = false
+			harness.hub["connectToServer"] = vi.fn<typeof connect>(async (name, ...args) => {
+				if (name !== "slow") return connect(name, ...args)
+				started = true
+				await held
+			})
+			await writeFile(
+				harness.settings,
+				JSON.stringify({
+					mcpServers: {
+						slow: { command: process.execPath, args: ["-e", ""] },
+						...config,
+					},
+				}),
+			)
+			watching = harness.hub["handleConfigFileChange"](harness.settings, "global")
+			await vi.waitFor(() => expect(started).toBe(true))
+			let completed = false
+			acting = (
+				action === "disable"
+					? harness.hub.toggleServerDisabled("local", true, "global")
+					: harness.hub.deleteServer("local", "global")
+			).then(() => {
+				completed = true
+			})
+			await new Promise((resolve) => setTimeout(resolve, 50))
+			const completedWhileConnecting = completed
+			resume()
+			await Promise.all([watching, acting])
+			expect(completedWhileConnecting).toBe(false)
+			if (action === "disable") expect((await harness.saved()).local.disabled).toBe(true)
+			else expect(await harness.saved()).not.toHaveProperty("local")
+		} finally {
+			resume()
+			await Promise.allSettled([watching, acting])
+			await harness.close()
+		}
+	})
+
+	// Invariant: OrderedApply. A write waits for the older watcher apply to finish.
+	it.each(["timeout", "delete"])("keeps a newer %s after an in-flight watcher apply", async (writer) => {
+		const harness = await startHub()
+		try {
+			const original = harness.hub.updateServerConnections.bind(harness.hub)
+			let release = () => {}
+			const held = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const apply = vi.spyOn(harness.hub, "updateServerConnections").mockImplementationOnce(async (...args) => {
+				await held
+				await original(...args)
+			})
+			const watching = harness.hub["handleConfigFileChange"](harness.settings, "global")
+			await vi.waitFor(() => expect(apply).toHaveBeenCalled())
+			let completed = false
+			const operation =
+				writer === "timeout"
+					? harness.hub.updateServerTimeout("local", 120, "global")
+					: harness.hub.deleteServer("local", "global")
+			const writing = operation.then(() => {
+				completed = true
+			})
+			await new Promise((resolve) => setTimeout(resolve, 50))
+			const finishedBeforeApply = completed
+			release()
+			await Promise.all([watching, writing])
+			expect(finishedBeforeApply).toBe(false)
+			if (writer === "timeout") {
+				expect(JSON.parse(harness.hub.connections[0].server.config).timeout).toBe(120)
+				expect((await harness.saved()).local.timeout).toBe(120)
+			} else {
+				expect(harness.hub.connections).toHaveLength(0)
+				expect(await harness.saved()).toEqual({})
+			}
+		} finally {
+			await harness.close()
+		}
+	})
+
+	it.each(["missing", "malformed"].flatMap((input) => ["update", "delete"].map((writer) => ({ input, writer }))))(
+		"handles $input settings during $writer without changing the row",
+		async ({ input, writer }) => {
+			const harness = await startHub()
+			try {
+				const before = harness.hub.connections[0].server.config
+				if (input === "missing") await rm(harness.settings)
+				else await writeFile(harness.settings, "{")
+				const operation =
+					writer === "update"
+						? harness.hub.updateServerTimeout("local", 120, "global")
+						: harness.hub.deleteServer("local", "global")
+				if (input === "missing" && writer === "delete") {
+					await operation
+					expect(await harness.saved()).toEqual({})
+				} else await expect(operation).rejects.toThrow()
+				expect(harness.hub.connections[0].server.config).toBe(before)
+				if (input === "malformed") expect(await readFile(harness.settings, "utf8")).toBe("{")
+			} finally {
+				await harness.close()
+			}
+		},
+	)
+
+	it("does not rewrite settings when a server is already absent", async () => {
+		const harness = await startHub()
+		try {
+			const content = '{ "custom": true, "mcpServers": {} }'
+			await writeFile(harness.settings, content)
+			await harness.hub.deleteServer("local", "global")
+			expect(await readFile(harness.settings, "utf8")).toBe(content)
 		} finally {
 			await harness.close()
 		}

@@ -22,6 +22,7 @@ vi.mock("fs/promises", () => ({
 }))
 // Keep filesystem assertions while applying the lock-held merge to the latest read.
 vi.mock("../../../utils/safeWriteJson", () => ({
+	SKIP_JSON_WRITE: Symbol.for("skip-json-write-test"),
 	safeWriteJson: vi.fn(
 		async (
 			filePath: string,
@@ -36,7 +37,8 @@ vi.mock("../../../utils/safeWriteJson", () => ({
 				if (!(error instanceof SyntaxError) && !missing) throw error
 			}
 			const merged = options?.merge ? options.merge(existing, data) : data
-			await fs.writeFile(filePath, JSON.stringify(merged), "utf-8")
+			if (merged !== Symbol.for("skip-json-write-test"))
+				await fs.writeFile(filePath, JSON.stringify(merged), "utf-8")
 		},
 	),
 }))
@@ -193,6 +195,28 @@ describe("SimpleInstaller", () => {
 			else await installer.removeItem(mockMcpItem, { target: "project" })
 			const written: unknown = JSON.parse(String(mockFs.writeFile.mock.calls[0][1]))
 			expect(written).toMatchObject({ mcpServers: { sibling: { disabled: true } } })
+			if (writer === "remove") expect(written).not.toHaveProperty("mcpServers.test-mcp")
+		})
+
+		it.each([null, undefined])("installs with an empty mcpServers value %s", async (mcpServers) => {
+			mockFs.readFile.mockResolvedValue(JSON.stringify({ custom: true, mcpServers }))
+			await installer.installItem(mockMcpItem, { target: "project" })
+			expect(JSON.parse(String(mockFs.writeFile.mock.calls[0][1]))).toMatchObject({
+				custom: true,
+				mcpServers: { "test-mcp": { command: "test-server" } },
+			})
+		})
+
+		it.each(["permission", "malformed", "missing", "absent"])("handles removal with %s settings", async (input) => {
+			if (input === "permission")
+				mockFs.readFile.mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }))
+			else if (input === "missing")
+				mockFs.readFile.mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" }))
+			else mockFs.readFile.mockResolvedValue(input === "malformed" ? "{" : JSON.stringify({ mcpServers: {} }))
+			const removing = installer.removeItem(mockMcpItem, { target: "project" })
+			if (input === "permission" || input === "malformed") await expect(removing).rejects.toThrow()
+			else await removing
+			expect(mockFs.writeFile).not.toHaveBeenCalled()
 		})
 
 		// Invariant: McpSettingsWriters.RemovedStays. A deleted document cannot restore old siblings.

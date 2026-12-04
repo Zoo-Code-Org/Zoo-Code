@@ -259,7 +259,7 @@ describe("OAuth ownership through the HTTP boundary", () => {
 		const timeout = vi
 			.spyOn(global, "setTimeout")
 			.mockImplementation((callback, delay, ...args) =>
-				timer(callback, delay === OAUTH_FLOW_TIMEOUT_MS ? 200 : delay, ...args),
+				timer(callback, outcome === "timeout" && delay === OAUTH_FLOW_TIMEOUT_MS ? 200 : delay, ...args),
 			)
 		const harness = await startHarness({ testMode: false })
 		// The runtime overload returns a string label; the VS Code type exposes its MessageItem overload.
@@ -268,7 +268,8 @@ describe("OAuth ownership through the HTTP boundary", () => {
 		)
 		Object.assign(vscode.window, { showInformationMessage: choose })
 		try {
-			await harness.hub.waitUntilReady()
+			const ready = harness.hub.waitUntilReady()
+			if (approve) await ready
 			if (!approve) {
 				await vi.waitFor(() => expect(vscode.window.showInformationMessage).toHaveBeenCalled())
 				expect(harness.count("token")).toBe(0)
@@ -276,6 +277,7 @@ describe("OAuth ownership through the HTTP boundary", () => {
 				if (outcome === "dismiss") harness.cancel()
 			}
 			await harness.settle()
+			await ready
 			expect(harness.hub.connections[0]?.server.status).toBe(approve ? "connected" : "disconnected")
 			expect(harness.count("token")).toBe(approve ? 1 : 0)
 			expect(vscode.env.openExternal).toHaveBeenCalledTimes(approve ? 1 : 0)

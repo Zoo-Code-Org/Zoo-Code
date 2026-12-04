@@ -53,14 +53,15 @@ const defaultAuthServerFetch = () => ({
 mockFetch.mockImplementation(defaultAuthServerFetch)
 
 import { McpOAuthClientProvider } from "../McpOAuthClientProvider"
-import { SecretStorageService, StoredMcpOAuthData } from "../SecretStorageService"
+import { SecretStorageService, StoredMcpOAuthData, getMcpOAuthStorageKey } from "../SecretStorageService"
 import { startCallbackServer, stopCallbackServer } from "../utils/callbackServer"
 import { discoverOAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/client/auth.js"
 import * as vscode from "vscode"
 
 function createMockSecretStorage(): SecretStorageService {
 	const store = new Map<string, string>()
-	const key = (url: string, clientId?: string) => `${url}:${clientId ?? "dynamic"}`
+	const key = getMcpOAuthStorageKey
+	// The storage double supplies getOAuthData, saveOAuthData, and deleteOAuthData.
 	return {
 		getOAuthData: vi.fn(async (url: string, clientId?: string) => {
 			const raw = store.get(key(url, clientId))
@@ -607,7 +608,7 @@ describe("McpOAuthClientProvider", () => {
 		it.each([
 			["a different issuer", "https://evil.example.com"],
 			["no issuer (saved by an older version)", undefined],
-		])("should not refresh and should clear stored data when stored data has %s", async (_label, issuer) => {
+		])("keeps stored data and does not refresh when stored data has %s", async (_label, issuer) => {
 			setupCallbackServerMock()
 			const secretStorage = createMockSecretStorage()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", secretStorage)
@@ -621,7 +622,7 @@ describe("McpOAuthClientProvider", () => {
 
 			expect(await provider.tokens()).toBeUndefined()
 			expect(mockFetch).not.toHaveBeenCalled()
-			expect(await secretStorage.getOAuthData("https://example.com/mcp")).toBeUndefined()
+			expect(await secretStorage.getOAuthData("https://example.com/mcp")).toBeDefined()
 		})
 
 		it("should refresh tokens when access token is expired but refresh token exists", async () => {
@@ -667,7 +668,7 @@ describe("McpOAuthClientProvider", () => {
 			await provider.close()
 		})
 
-		it("should use a rotated refresh token when the server returns one", async () => {
+		it.each(["open", "closed"])("saves a rotated token with the callback %s", async (listener) => {
 			setupCallbackServerMock()
 			const secretStorage = createMockSecretStorage()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", secretStorage)
@@ -692,6 +693,7 @@ describe("McpOAuthClientProvider", () => {
 					}),
 			})
 
+			if (listener === "closed") await provider.close()
 			const result = await provider.tokens()
 
 			expect(result?.access_token).toBe("new-access")
@@ -883,7 +885,7 @@ describe("McpOAuthClientProvider", () => {
 
 			expect(await provider.tokens()).toBeUndefined()
 			expect(mockFetch).not.toHaveBeenCalled()
-			expect(await secretStorage.getOAuthData(serverUrl, clientId)).toBeUndefined()
+			expect(await secretStorage.getOAuthData(serverUrl, clientId)).toBeDefined()
 		})
 
 		it("does not give the SDK the refresh token of a current access token", async () => {
@@ -978,23 +980,197 @@ describe("McpOAuthClientProvider", () => {
 			vi.mocked(storage.saveOAuthData).mockClear()
 			response.resolve(new Response(JSON.stringify({ access_token: "refreshed", token_type: "Bearer" })))
 			await refreshing
-			expect(vi.mocked(storage.saveOAuthData).mock.calls.length).toBe(action === "accept" ? 1 : 0)
+			expect(vi.mocked(storage.saveOAuthData).mock.calls.length).toBe(
+				action === "accept" || action === "close" ? 1 : 0,
+			)
+			await provider.close()
+		})
+
+		// Invariant: SharedRefresh. Both providers receive the same rotation result.
+		it.each([false, true])("shares a rotating refresh across providers, reverse order %s", async (reverse) => {
+			const storage = createMockSecretStorage()
+			const providers = await Promise.all(
+				[0, 1].map(() => McpOAuthClientProvider.create("https://example.com/mcp", storage)),
+			)
+			const data: StoredMcpOAuthData = {
+				tokens: { access_token: "expired", refresh_token: "old", token_type: "Bearer" },
+				expires_at: 0,
+				issuer: "https://auth.example.com",
+				client_info: { client_id: "registered", redirect_uris: [] },
+			}
+			await storage.saveOAuthData("https://example.com/mcp", data)
+			mockFetch.mockClear()
+			const response = deferred<Response>()
+			mockFetch.mockReturnValueOnce(response.promise)
+			const results = (reverse ? [...providers].reverse() : providers).map((provider) => provider.tokens())
+			await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1))
+			response.resolve(
+				new Response(JSON.stringify({ access_token: "fresh", refresh_token: "rotated", token_type: "Bearer" })),
+			)
+			expect(await Promise.all(results)).toEqual([
+				expect.objectContaining({ access_token: "fresh" }),
+				expect.objectContaining({ access_token: "fresh" }),
+			])
+			expect(mockFetch).toHaveBeenCalledTimes(1)
+			expect((await storage.getOAuthData("https://example.com/mcp"))?.tokens.refresh_token).toBe("rotated")
+			await Promise.all(providers.map((provider) => provider.close()))
+		})
+
+		// Invariants: SharedRefresh and SettledResult. Every caller handles the shared result.
+		it.each(
+			[true, false].flatMap((sameProvider) =>
+				["ok", "retry", "rejected"].map((outcome) => ({ sameProvider, outcome })),
+			),
+		)(
+			"shares $outcome and permits a later retry, same provider $sameProvider",
+			async ({ sameProvider, outcome }) => {
+				const storage = createMockSecretStorage()
+				const first = await McpOAuthClientProvider.create("https://example.com/mcp", storage)
+				const second = sameProvider
+					? first
+					: await McpOAuthClientProvider.create("https://example.com/mcp", storage)
+				const data: StoredMcpOAuthData = {
+					tokens: { access_token: "expired", refresh_token: "old", token_type: "Bearer" },
+					expires_at: 0,
+					issuer: "https://auth.example.com",
+					client_info: { client_id: "registered", redirect_uris: [] },
+				}
+				await storage.saveOAuthData("https://example.com/mcp", data)
+				mockFetch.mockClear()
+				const response = deferred<Response>()
+				mockFetch.mockReturnValueOnce(response.promise)
+				const calls = Promise.allSettled([first.tokens(), second.tokens()])
+				await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1))
+				response.resolve(
+					outcome === "ok"
+						? new Response(
+								JSON.stringify({
+									access_token: "fresh",
+									refresh_token: "rotated",
+									token_type: "Bearer",
+									expires_in: 3600,
+								}),
+							)
+						: new Response(
+								JSON.stringify({ error: outcome === "rejected" ? "invalid_grant" : "server_error" }),
+								{ status: outcome === "rejected" ? 400 : 500 },
+							),
+				)
+				expect(await calls).toEqual(
+					[0, 1].map(() => ({
+						status: "fulfilled",
+						value: outcome === "ok" ? expect.objectContaining({ access_token: "fresh" }) : undefined,
+					})),
+				)
+				const saved = await storage.getOAuthData("https://example.com/mcp")
+				if (outcome === "rejected") expect(saved).toBeUndefined()
+				else expect(saved?.tokens.refresh_token).toBe(outcome === "ok" ? "rotated" : "old")
+				await storage.saveOAuthData("https://example.com/mcp", data)
+				mockFetch.mockResolvedValueOnce(
+					new Response(
+						JSON.stringify({ access_token: "retry-result", token_type: "Bearer", expires_in: 3600 }),
+					),
+				)
+				expect(await second.tokens()).toMatchObject({ access_token: "retry-result" })
+				expect(mockFetch).toHaveBeenCalledTimes(2)
+				await Promise.all([first.close(), second.close()])
+			},
+		)
+
+		// Invariant: CurrentCredentialResult. A newer stored token has its own pending request.
+		it("refreshes a replacement credential while the old refresh is pending", async () => {
+			const storage = createMockSecretStorage()
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", storage)
+			const data: StoredMcpOAuthData = {
+				tokens: { access_token: "expired", refresh_token: "old", token_type: "Bearer" },
+				expires_at: 0,
+				issuer: "https://auth.example.com",
+				client_info: { client_id: "registered", redirect_uris: [] },
+			}
+			await storage.saveOAuthData("https://example.com/mcp", data)
+			mockFetch.mockClear()
+			const oldResponse = deferred<Response>()
+			mockFetch.mockReturnValueOnce(oldResponse.promise)
+			const oldCall = provider.tokens()
+			await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1))
+			await storage.saveOAuthData("https://example.com/mcp", {
+				...data,
+				tokens: { ...data.tokens, refresh_token: "replacement" },
+			})
+			mockFetch.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						access_token: "replacement-result",
+						refresh_token: "rotated",
+						token_type: "Bearer",
+						expires_in: 3600,
+					}),
+				),
+			)
+			const readsBeforeReplacement = vi.mocked(storage.getOAuthData).mock.calls.length
+			const replacementCall = provider.tokens()
+			// Wait for the storage read before releasing the older response.
+			await vi.waitFor(() =>
+				expect(vi.mocked(storage.getOAuthData).mock.calls.length).toBeGreaterThan(readsBeforeReplacement),
+			)
+			oldResponse.resolve(new Response(JSON.stringify({ access_token: "stale", token_type: "Bearer" })))
+			expect(await replacementCall).toMatchObject({ access_token: "replacement-result" })
+			expect(await oldCall).toBeUndefined()
+			expect(mockFetch).toHaveBeenCalledTimes(2)
+			expect((await storage.getOAuthData("https://example.com/mcp"))?.tokens.refresh_token).toBe("rotated")
+			await provider.close()
+		})
+
+		// Invariant: BoundRegistration. A refresh uses and saves one complete registration.
+		it("uses the registration saved with the refresh token", async () => {
+			const storage = createMockSecretStorage()
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", storage)
+			const registration = {
+				client_id: "old-id",
+				client_secret: "old-secret",
+				token_endpoint_auth_method: "client_secret_post",
+				redirect_uris: [],
+			}
+			await provider.saveClientInformation({ ...registration, client_id: "new-id", client_secret: "new-secret" })
+			await storage.saveOAuthData("https://example.com/mcp", {
+				tokens: { access_token: "expired", refresh_token: "old", token_type: "Bearer" },
+				expires_at: 0,
+				issuer: "https://auth.example.com",
+				client_info: registration,
+			})
+			mockFetch.mockClear()
+			mockFetch.mockResolvedValueOnce(
+				new Response(JSON.stringify({ access_token: "fresh", token_type: "Bearer" })),
+			)
+			await provider.tokens()
+			const body = new URLSearchParams(mockFetch.mock.calls[0][1].body)
+			expect(body.get("client_id")).toBe("old-id")
+			expect(body.get("client_secret")).toBe("old-secret")
+			expect((await storage.getOAuthData("https://example.com/mcp"))?.client_info).toEqual(registration)
 			await provider.close()
 		})
 
 		// Invariants: BoundEndpoint and AvailableEndpoint. Accept advertised HTTPS or loopback HTTP endpoints.
-		it.each([
-			["https://auth.example.com/token", true],
-			["http://auth.example.com/token", false],
-			["https://other.example.com/token", true],
-			["https://auth.example.com:444/token", true],
-			["http://localhost:8080/token", true],
-			["http://127.0.0.1:8080/token", true],
-			["http://[::1]:8080/token", true],
-			["http://localhost.evil.example/token", false],
-			["https://user:secret@auth.example.com/token", false],
-			["file:///tmp/token", false],
-		])("guards refresh endpoint %s", async (endpoint, accepted) => {
+		it.each(
+			[
+				["https://auth.example.com/token", true],
+				["http://auth.example.com/token", false],
+				["https://other.example.com/token", true],
+				["https://auth.example.com:444/token", true],
+				["http://localhost:8080/token", true],
+				["http://127.0.0.1:8080/token", true],
+				["http://[::1]:8080/token", true],
+				["http://localhost.evil.example/token", false],
+				["https://user:secret@auth.example.com/token", false],
+				["file:///tmp/token", false],
+			].flatMap(([endpoint, accepted]) =>
+				["refresh", "exchange"].map((request) => ({
+					endpoint: String(endpoint),
+					accepted: Boolean(accepted),
+					request,
+				})),
+			),
+		)("guards $request endpoint $endpoint", async ({ endpoint, accepted, request }) => {
 			const storage = createMockSecretStorage()
 			setupCallbackServerMock()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", storage, undefined, {
@@ -1015,8 +1191,10 @@ describe("McpOAuthClientProvider", () => {
 			mockFetch.mockResolvedValueOnce(
 				new Response(JSON.stringify({ access_token: "fresh", token_type: "Bearer" })),
 			)
-			const refresh = provider.refreshAccessToken("secret")
-			if (accepted) await expect(refresh).resolves.toMatchObject({ access_token: "fresh" })
+			provider["_codeVerifier"] = "verifier"
+			const refresh =
+				request === "refresh" ? provider.refreshAccessToken("secret") : provider.exchangeCodeForTokens("code")
+			if (accepted) await refresh
 			else await expect(refresh).rejects.toThrow("Unsafe OAuth token endpoint")
 			expect(mockFetch.mock.calls.length).toBe(accepted ? 1 : 0)
 			if (accepted)
