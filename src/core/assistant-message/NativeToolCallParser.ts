@@ -395,20 +395,28 @@ export class NativeToolCallParser {
 	 */
 	private static recoverFollowUpFromLegacyXml(question: string): { followUp: unknown[]; question: string } | null {
 		const patterns = [
-			{ open: /<follow_up>/, close: /<\/follow_up>/g },
-			{ open: /<parameter\s+name=["']follow_up["']>/, close: /<\/parameter>/g },
+			{ open: /<follow_up>/g, close: /<\/follow_up>/g },
+			{ open: /<parameter\s+name=["']follow_up["']>/g, close: /<\/parameter>/g },
 		]
 
 		// Select the enclosing wrapper before tags inside its JSON payload
 		// (review thread 4658490177). Match both forms and process the
 		// earliest opening tag: a wrapper tag that appears inside another
 		// form's payload opens later and must not be recovered first.
+		// Every opening match is a candidate: a literal opening tag in the
+		// prose (a dead open, review thread 4658490181) must not stop the
+		// search when a later opening tag holds the real block.
 		const candidates = patterns
-			.map((pattern) => ({ pattern, open: pattern.open.exec(question) }))
-			.filter(
-				(candidate): candidate is { pattern: (typeof patterns)[number]; open: RegExpExecArray } =>
-					candidate.open !== null,
-			)
+			.flatMap((pattern) => {
+				const opens: RegExpExecArray[] = []
+				let open: RegExpExecArray | null
+
+				while ((open = pattern.open.exec(question)) !== null) {
+					opens.push(open)
+				}
+
+				return opens.map((openMatch) => ({ pattern, open: openMatch }))
+			})
 			.sort((a, b) => a.open.index - b.open.index)
 
 		// Opening candidates nested inside a rejected enclosing payload are
@@ -428,6 +436,11 @@ export class NativeToolCallParser {
 			const payloadStart = openMatch.index + openMatch[0].length
 			const tail = question.slice(payloadStart)
 			let closeMatch: RegExpExecArray | null
+
+			// A rejected enclosing payload breaks the scan below mid-loop;
+			// reset the shared close regex so a stale lastIndex cannot hide
+			// a later candidate's closing tag.
+			pattern.close.lastIndex = 0
 
 			while ((closeMatch = pattern.close.exec(tail)) !== null) {
 				let parsed: unknown

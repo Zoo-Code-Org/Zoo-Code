@@ -282,6 +282,40 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
 	})
 
+	it("recovers follow_up when a literal opening tag precedes the real block (review 4658490181)", () => {
+		// The first <follow_up> match is a prose mention with no payload:
+		// recovery must move past it to the real opening tag instead of
+		// rejecting a recoverable tool call.
+		const question = 'Q? Use <follow_up> tags. <follow_up>[{"text":"A"}]</follow_up>'
+		const nativeArgs = nativeArgsOf({ question })
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+		expect(nativeArgs?.question).toBe("Q? Use <follow_up> tags.")
+	})
+
+	it("recovers the real block after a dead opening tag of the parameter form", () => {
+		const question =
+			'Q? See <parameter name="follow_up"> here. <parameter name="follow_up">[{"text":"A"}]</parameter>'
+		const nativeArgs = nativeArgsOf({ question })
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+		expect(nativeArgs?.question).not.toContain("[{")
+	})
+
+	it("recovers a same-form wrapper after a rejected non-array payload of that form", () => {
+		// The rejected first wrapper breaks the closing-tag scan mid-loop;
+		// the shared close regex must restart for the second wrapper.
+		const nativeArgs = nativeArgsOf({
+			question:
+				'Q?<parameter name="follow_up">{"text":"nope"}</parameter><parameter name="follow_up">[{"text":"A"}]</parameter>',
+		})
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+	})
+
 	// Property test from the spec invariant NoMissingFollowUpWhenRecoverable:
 	// every recoverable payload (XML block with a parseable JSON array) reaches
 	// the tool with a present follow_up, and the shown question holds no XML.
@@ -297,22 +331,36 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 			(p: string) => `Q?</question>\n<follow_up>${p}</follow_up>\n</invoke>`,
 			(p: string) => `Q?\n<parameter name="follow_up">${p}</parameter>`,
 		]
+		// Dead-open layer (review thread 4658490181): a literal opening tag
+		// of the wrapper form in the prose must not stop recovery. The
+		// mention itself stays in the question, so the no-XML check applies
+		// only to the plain layer.
+		const prefixes = [
+			{ make: (q: string) => q, xmlMustBeGone: true },
+			{ make: (q: string) => `Q? Use <follow_up> tags. ${q}`, xmlMustBeGone: false },
+		]
 
 		for (const payload of payloads) {
 			for (const wrap of wrappers) {
-				for (const followUp of [undefined, null]) {
-					const args: Record<string, unknown> = { question: wrap(payload) }
-					if (followUp !== undefined) {
-						args.follow_up = followUp
+				for (const prefix of prefixes) {
+					for (const followUp of [undefined, null]) {
+						const args: Record<string, unknown> = { question: prefix.make(wrap(payload)) }
+						if (followUp !== undefined) {
+							args.follow_up = followUp
+						}
+
+						const nativeArgs = nativeArgsOf(args)
+
+						expect(nativeArgs).not.toBeNull()
+						// Full-output check: the recovered array equals the payload
+						// exactly (review thread 4661230345) — no truncation or [].
+						expect(nativeArgs?.follow_up).toEqual(JSON.parse(payload))
+						if (prefix.xmlMustBeGone) {
+							expect(String(nativeArgs?.question)).not.toMatch(
+								/<[/]?(question|follow_up|invoke|parameter)/,
+							)
+						}
 					}
-
-					const nativeArgs = nativeArgsOf(args)
-
-					expect(nativeArgs).not.toBeNull()
-					// Full-output check: the recovered array equals the payload
-					// exactly (review thread 4661230345) — no truncation or [].
-					expect(nativeArgs?.follow_up).toEqual(JSON.parse(payload))
-					expect(String(nativeArgs?.question)).not.toMatch(/<[/]?(question|follow_up|invoke|parameter)/)
 				}
 			}
 		}
