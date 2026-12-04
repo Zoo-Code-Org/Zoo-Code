@@ -26,34 +26,46 @@ import { buildSkillResult, resolveSkillContentForMode, type SkillLookup } from "
 import type { SkillContent } from "../../shared/skills"
 
 /**
- * Extensions the extractor converts instead of reading raw. For these, the
- * extracted line numbers are not the coordinates read_file slices by, so the
- * recovery guidance must not advertise an offset. Computed on first use and
- * memoized: importing this module performs no call into extract-text, so
- * consumers may mock that module with partial factories (the ClineProvider
- * specs do not define every export).
- */
-let extractedFormats: Set<string> | undefined
-
-function getExtractedFormats(): Set<string> {
-	if (!extractedFormats) {
-		extractedFormats = new Set(getSupportedBinaryFormats())
-	}
-	return extractedFormats
-}
-
-/**
  * Recovery guidance for a truncated inline. Plain files keep the offset that
  * continues the shown lines: read_file slices raw lines, and for a plain file
  * the extracted lines are the raw lines. For an extractable format (.ipynb,
  * .pdf, .docx, .xlsx) the extraction converts the file, so an offset would
- * name the wrong lines; the guidance points at the file without one.
+ * name the wrong lines; the guidance points at the file without one. The
+ * extractable set comes from extract-text's pure getter, read at call time:
+ * importing this module performs no call into extract-text, so consumers may
+ * mock that module with partial factories (the ClineProvider specs do not
+ * define every export).
  */
 function folderInlineRecoveryHint(slice: FolderInlineFileSlice): string {
-	const extractedFormat = getExtractedFormats().has(path.extname(slice.relPath).toLowerCase())
-	return extractedFormat
+	const extractableFormat = getSupportedBinaryFormats().includes(path.extname(slice.relPath).toLowerCase())
+	return extractableFormat
 		? `Use the read_file tool on '${slice.relPath}' to read it directly.`
 		: `Use the read_file tool on '${slice.relPath}' with offset=${slice.shownLines + 1} to read more.`
+}
+
+/**
+ * Drops the phantom trailing line the plain-text reader renders for a file
+ * that ends with a newline: it numbers that empty split element as a real
+ * line, so a file whose line count equals the per-file cap looked one line
+ * longer and got a false truncation notice with an offset past its end. For
+ * a plain file the final rendered line is number-only only when it is that
+ * artifact, so nothing real is removed. Extractable formats can end in a
+ * real blank numbered line; dropping it costs one blank tail line at most.
+ */
+function withoutTrailingPhantomLine(result: ExtractTextResult): ExtractTextResult {
+	const body = result.content.endsWith("\n") ? result.content.slice(0, -1) : result.content
+	const lastNewline = body.lastIndexOf("\n")
+	const lastLine = lastNewline === -1 ? body : body.slice(lastNewline + 1)
+	if (!/^\s*\d+ \| ?$/.test(lastLine)) {
+		return result
+	}
+	const content = lastNewline === -1 ? "" : body.slice(0, lastNewline + 1)
+	return {
+		...result,
+		content,
+		totalLines: result.totalLines - 1,
+		returnedLines: Math.max(0, result.returnedLines - 1),
+	}
 }
 
 export async function openMention(cwd: string, mention?: string): Promise<void> {
@@ -383,20 +395,31 @@ async function getFileOrFolderContentWithMetadata(
 				if (entry.isFile()) {
 					folderListing += `${linePrefix}${displayName}\n`
 					if (!isIgnored) {
-						const relPath = path.join(mentionPath, entry.name).toPosix()
+						const relPath = path.join(unescapedPath, entry.name).toPosix()
 						const absoluteFilePath = path.resolve(absPath, entry.name)
 						try {
-							const isBinary = await isBinaryFile(absoluteFilePath).catch(() => false)
+							// Formats the extractor converts (.ipynb, .pdf,
+							// .docx, .xlsx) carry binary bytes but are
+							// readable: extraction runs instead of the byte
+							// check, and a failed extraction falls to the
+							// catch below like any unreadable file.
+							const isExtractable = getSupportedBinaryFormats().includes(
+								path.extname(entry.name).toLowerCase(),
+							)
+							const isBinary = isExtractable
+								? false
+								: await isBinaryFile(absoluteFilePath).catch(() => false)
 							if (isBinary) {
 								inlineInputs.push({ relPath, extracted: null })
 							} else {
 								const result = await extractTextFromFileWithMetadata(absoluteFilePath)
+								const extracted = withoutTrailingPhantomLine(result)
 								inlineInputs.push({
 									relPath,
 									extracted: {
-										content: result.content,
-										totalLines: result.totalLines,
-										returnedLines: result.returnedLines,
+										content: extracted.content,
+										totalLines: extracted.totalLines,
+										returnedLines: extracted.returnedLines,
 									},
 								})
 							}
@@ -412,8 +435,10 @@ async function getFileOrFolderContentWithMetadata(
 				}
 			}
 
-			// The ledger caps what the block can add to the context, so a
-			// folder mention can never inflate the token count (issue #1539).
+			// The ledger bounds only the inlined file bodies (per file and
+			// in total, by lines and characters). One listing line per
+			// entry, one header per inlined file, and one skip note per
+			// skipped file still grow with the entry count (issue #1539).
 			const ledger = assembleFolderInline(inlineInputs)
 
 			let content = `[read_file for folder '${mentionPath}']\nFolder listing:\n${folderListing}`
@@ -426,11 +451,13 @@ async function getFileOrFolderContentWithMetadata(
 				})
 				content += `\n\n--- File Contents ---\n\n${sections.join("\n\n")}`
 			}
+			// Keep these notes uncapped: every skipped file must stay named
+			// and reachable through its read_file guidance (SkippedReadable).
 			if (ledger.skipped.length > 0) {
 				const notes = ledger.skipped
 					.map(
 						(skip) =>
-							`- ${skip.relPath} — not inlined (${skip.reason === "budget" ? "folder budget reached" : "not readable"}). Use the read_file tool to read it.`,
+							`- ${skip.relPath} — not inlined (${skip.reason === "budget" ? "budget limit reached" : "not readable"}). Use the read_file tool to read it.`,
 					)
 					.join("\n")
 				content += `\n\n--- Files not inlined ---\n${notes}`
