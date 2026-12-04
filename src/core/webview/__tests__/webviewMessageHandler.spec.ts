@@ -5491,10 +5491,17 @@ describe("webviewMessageHandler - terminalProfile", () => {
 		Terminal.setTerminalProfile("Git Bash")
 		const closeIdleTerminalsSpy = vi.spyOn(TerminalRegistry, "closeIdleTerminals").mockImplementation(() => {})
 
-		await webviewMessageHandler(mockClineProvider, {
-			type: "updateSettings",
-			updatedSettings: { terminalProfile: 42 as any },
-		})
+		// The settings message crosses a JSON boundary, so a non-string
+		// terminalProfile is reachable at runtime even though the declared type
+		// forbids it. The handler treats such a value as unset.
+		const wireMessage: WebviewMessage = JSON.parse(
+			JSON.stringify({
+				type: "updateSettings",
+				updatedSettings: { terminalProfile: 42 },
+			}),
+		)
+
+		await webviewMessageHandler(mockClineProvider, wireMessage)
 
 		expect(Terminal.getTerminalProfile()).toBeUndefined()
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("terminalProfile", undefined)
