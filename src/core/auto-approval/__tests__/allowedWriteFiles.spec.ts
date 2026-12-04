@@ -11,6 +11,7 @@ const askToWrite = async ({
 	isOutsideWorkspace,
 	cwd = CWD,
 	batchDiffs,
+	fileTargets,
 }: {
 	path?: string
 	state: Partial<State>
@@ -19,6 +20,7 @@ const askToWrite = async ({
 	isOutsideWorkspace?: boolean
 	cwd?: string
 	batchDiffs?: { path: string }[]
+	fileTargets?: { absolutePath: string; isOutsideWorkspace: boolean }[]
 }) =>
 	checkAutoApproval({
 		state: { ...baseState, ...state },
@@ -26,6 +28,7 @@ const askToWrite = async ({
 		ask: "tool",
 		text: JSON.stringify({ tool, path, isOutsideWorkspace, isProtected, batchDiffs }),
 		isProtected,
+		fileTargets,
 	})
 
 // The write branch resolves the real target of a file against the workspace
@@ -116,7 +119,16 @@ describe("allowedWriteFiles auto-approval", () => {
 	})
 
 	it("leaves the alwaysAllowWrite behaviour unchanged when nothing is listed", async () => {
-		expect(await askToWrite({ path: "src/index.ts", state: { alwaysAllowWrite: true } })).toEqual({
+		// The write tools name their file by target (PR 2816): the blanket
+		// permission approves an inside write as before, and an outside file
+		// still needs the outside-workspace toggle.
+		expect(
+			await askToWrite({
+				path: "src/index.ts",
+				state: { alwaysAllowWrite: true },
+				fileTargets: [{ absolutePath: `${CWD}/src/index.ts`, isOutsideWorkspace: false }],
+			}),
+		).toEqual({
 			decision: "approve",
 		})
 
@@ -125,6 +137,7 @@ describe("allowedWriteFiles auto-approval", () => {
 				path: "/tmp/notes.md",
 				isOutsideWorkspace: true,
 				state: { alwaysAllowWrite: true },
+				fileTargets: [{ absolutePath: "/tmp/notes.md", isOutsideWorkspace: true }],
 			}),
 		).toEqual({ decision: "ask" })
 	})

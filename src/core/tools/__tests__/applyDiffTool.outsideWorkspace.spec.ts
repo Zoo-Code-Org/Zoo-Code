@@ -5,7 +5,7 @@ import path from "path"
 
 import type { ClineSayTool } from "@roo-code/types"
 
-import type { ToolUse } from "../../../shared/tools"
+import type { ToolUse, AutoApprovalContext } from "../../../shared/tools"
 import { isPathOutsideWorkspace, isRealPathOutsideWorkspace } from "../../../utils/pathUtils"
 import { checkAutoApproval } from "../../auto-approval"
 import { baseState } from "../../auto-approval/__tests__/fixtures"
@@ -213,11 +213,16 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 			const payload = JSON.parse(text) as ClineSayTool
 			expect(payload.isOutsideWorkspace).toBe(isOutside)
 
+			// The tool passes the native target through the approval context; the
+			// gate decides on it, so the re-check carries it as the caller does.
+			const context = askApproval.mock.calls[0][4] as AutoApprovalContext | undefined
+
 			const result = await checkAutoApproval({
 				state: { ...baseState, alwaysAllowWrite: true },
 				cwd: CWD,
 				ask: "tool",
 				text,
+				fileTargets: context?.fileTargets,
 			})
 			expect(result).toEqual({ decision: expected })
 		})
@@ -254,6 +259,10 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 					vi.mocked(isRealPathOutsideWorkspace).mockResolvedValue(realOutside)
 				}
 
+				// The tool passes the native target through the approval context;
+				// the gate decides on it, so the re-check carries it as the caller does.
+				const context = askApproval.mock.calls[0][4] as AutoApprovalContext | undefined
+
 				const result = await checkAutoApproval({
 					state: {
 						...baseState,
@@ -263,6 +272,7 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 					cwd: CWD,
 					ask: "tool",
 					text,
+					fileTargets: context?.fileTargets,
 				})
 
 				expect(result).toEqual({ decision: expected })

@@ -1,5 +1,8 @@
 // npx vitest run core/auto-approval/__tests__/workspaceContainment.property.spec.ts
 
+import path from "path"
+
+import type { ApprovalFileTarget } from "../../../shared/tools"
 import { checkAutoApproval } from ".."
 import { CWD, baseState, type State } from "./fixtures"
 
@@ -21,7 +24,14 @@ vi.mock("../../../utils/pathUtils", async (importOriginal) => ({
 
 type Input = {
 	lexicalOutside: boolean
+	/** The realpath oracle reports a resolved target outside. */
 	realOutside: boolean
+	/** The payload carries the native target of the file written. */
+	nativeTarget: boolean
+	/** The payload carries a target for every file the tool may write. */
+	allCandidatesChecked: boolean
+	/** The file the tool writes is really outside. */
+	writtenOutside: boolean
 	allowWrite: boolean
 	allowOutsideWrite: boolean
 	allowProtected: boolean
@@ -29,31 +39,59 @@ type Input = {
 	patternMatched: boolean
 }
 
+/**
+ * Every write input. The oracle is sound: when the payload carries the native
+ * target and every candidate, the written file is where the oracle says. Otherwise
+ * the display path may name another file, so the written file may be outside
+ * whatever the oracle reported.
+ */
 const inputs: Input[] = []
-for (let bits = 0; bits < 128; bits++) {
+for (let bits = 0; bits < 512; bits++) {
 	const at = (bit: number) => (bits & (1 << bit)) !== 0
-	inputs.push({
+	const base = {
 		lexicalOutside: at(0),
 		realOutside: at(1),
-		allowWrite: at(2),
-		allowOutsideWrite: at(3),
-		allowProtected: at(4),
-		protected: at(5),
-		patternMatched: at(6),
-	})
+		nativeTarget: at(2),
+		allCandidatesChecked: at(3),
+		allowWrite: at(4),
+		allowOutsideWrite: at(5),
+		allowProtected: at(6),
+		protected: at(7),
+		patternMatched: at(8),
+	}
+	// The fixed write tools name the native target exactly when they name every
+	// candidate (`SourceCandidates` in the spec, PR 2816). The gate cannot tell
+	// a partial list from a complete one, so a partial list is not an input the
+	// code can produce; the sabotage cfg models it instead.
+	if (base.nativeTarget !== base.allCandidatesChecked) {
+		continue
+	}
+	const written = base.nativeTarget && base.allCandidatesChecked ? [base.realOutside] : [false, true]
+	for (const writtenOutside of written) {
+		inputs.push({ ...base, writtenOutside })
+	}
 }
 
 const label = (input: Input) =>
 	[
 		`lexical=${input.lexicalOutside}`,
 		`real=${input.realOutside}`,
+		`native=${input.nativeTarget}`,
+		`all=${input.allCandidatesChecked}`,
+		`written=${input.writtenOutside}`,
 		`write=${input.allowWrite}`,
 		`outside=${input.allowOutsideWrite}`,
 		`protect=${input.allowProtected}/${input.protected}`,
 		`pattern=${input.patternMatched}`,
 	].join(" ")
 
-/** One write action under one input. The payload carries the lexical flag, as a tool sends it. */
+const cases = inputs.map((input) => [label(input), input] as const)
+
+/**
+ * One write action under one input. The message names `notes.md`; the action
+ * may also write `notes.png` (as `generate_image` appends an extension), which
+ * the targets list only when every candidate is checked.
+ */
 const decide = async (input: Input) => {
 	writeOracle(input.realOutside)
 	const state: State = {
@@ -63,6 +101,11 @@ const decide = async (input: Input) => {
 		alwaysAllowWriteProtected: input.allowProtected,
 		allowedWriteFiles: input.patternMatched ? ["notes.md"] : [],
 	}
+	const target = (relativePath: string): ApprovalFileTarget => ({
+		absolutePath: path.resolve(CWD, relativePath),
+		isOutsideWorkspace: input.lexicalOutside,
+	})
+
 	return checkAutoApproval({
 		state,
 		cwd: CWD,
@@ -74,12 +117,15 @@ const decide = async (input: Input) => {
 			isProtected: input.protected,
 		}),
 		isProtected: input.protected,
+		fileTargets: input.nativeTarget
+			? [target("notes.md"), ...(input.allCandidatesChecked ? [target("notes.png")] : [])]
+			: undefined,
 	})
 }
 
 describe("workspace containment invariants over every write input", () => {
-	it.each(inputs.map((input) => [label(input), input] as const))(
-		"an approved write with a real target outside has a pattern or the outside consent (%s)",
+	it.each(cases)(
+		"an approved write with a resolved target outside has a pattern or the outside consent (%s)",
 		async (_, input) => {
 			const result = await decide(input)
 			if (result.decision === "approve" && input.realOutside) {
@@ -88,16 +134,38 @@ describe("workspace containment invariants over every write input", () => {
 		},
 	)
 
-	it.each(inputs.map((input) => [label(input), input] as const))(
-		"a write that is lexically and really inside stays approved (%s)",
+	it.each(cases)(
+		"a write that is inside, with its native target and every candidate resolved, stays approved (%s)",
 		async (_, input) => {
 			if (
 				!input.lexicalOutside &&
 				!input.realOutside &&
+				input.nativeTarget &&
+				input.allCandidatesChecked &&
 				input.allowWrite &&
 				(!input.protected || input.allowProtected)
 			) {
 				expect(await decide(input)).toEqual({ decision: "approve" })
+			}
+		},
+	)
+
+	it.each(cases)(
+		"an approved write decided without the native target is not an outside write unless covered (%s)",
+		async (_, input) => {
+			const result = await decide(input)
+			if (result.decision === "approve" && !input.nativeTarget && input.writtenOutside) {
+				expect(input.patternMatched || input.allowOutsideWrite).toBe(true)
+			}
+		},
+	)
+
+	it.each(cases)(
+		"an approved write with a candidate the gate did not resolve is not an outside write unless covered (%s)",
+		async (_, input) => {
+			const result = await decide(input)
+			if (result.decision === "approve" && !input.allCandidatesChecked && input.writtenOutside) {
+				expect(input.patternMatched || input.allowOutsideWrite).toBe(true)
 			}
 		},
 	)

@@ -4,6 +4,7 @@ import path from "path"
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { getReadablePath } from "../../utils/path"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
@@ -197,7 +198,9 @@ export class EditTool extends BaseTool<"edit"> {
 				task.diffViewProvider.scrollToFirstDiff()
 			}
 
-			const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+			const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+				fileTargets: [resolveApprovalFileTarget(task.cwd, relPath)],
+			})
 
 			if (!didApprove) {
 				// Revert changes if diff view was shown

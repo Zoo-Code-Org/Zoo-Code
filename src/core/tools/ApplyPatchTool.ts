@@ -4,6 +4,7 @@ import path from "path"
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { getReadablePath } from "../../utils/path"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
@@ -201,7 +202,9 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+			fileTargets: [resolveApprovalFileTarget(task.cwd, relPath)],
+		})
 
 		if (!didApprove) {
 			if (!isPreventFocusDisruptionEnabled) {
@@ -264,7 +267,9 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			isProtected: isWriteProtected,
 		} satisfies ClineSayTool)
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+			fileTargets: [resolveApprovalFileTarget(task.cwd, relPath)],
+		})
 
 		if (!didApprove) {
 			pushToolResult("Delete operation was rejected by the user.")
@@ -358,7 +363,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+			// A move writes the new content to `movePath` as well, so both files are gated.
+			fileTargets: [relPath, ...(change.movePath ? [change.movePath] : [])].map((file) =>
+				resolveApprovalFileTarget(task.cwd, file),
+			),
+		})
 
 		if (!didApprove) {
 			if (!isPreventFocusDisruptionEnabled) {

@@ -244,12 +244,15 @@ describe("blanket auto-deny for unapproved commands", () => {
 	it("does not affect non-command asks", async () => {
 		const state = { ...baseState, alwaysDenyUnapprovedCommands: true, alwaysAllowWrite: true }
 
+		// The tool names its file by target (PR 2816); the blanket setting is
+		// command-only, so it leaves the write approval untouched.
 		expect(
 			await checkAutoApproval({
 				state,
 				cwd: "/repo",
 				ask: "tool",
 				text: JSON.stringify({ tool: "editedExistingFile", path: "a.ts" }),
+				fileTargets: [{ absolutePath: "/repo/a.ts", isOutsideWorkspace: false }],
 			}),
 		).toEqual({ decision: "approve" })
 
