@@ -5,7 +5,7 @@ import process from "process"
 import type { RooTerminal } from "./types"
 import { BaseTerminal } from "./BaseTerminal"
 import { BaseTerminalProcess } from "./BaseTerminalProcess"
-import { getShell } from "../../utils/shell"
+import { getShell, resolveExecaSpawnCwd } from "../../utils/shell"
 import { getUtf8LocaleEnv } from "./localeEnv"
 
 export class ExecaTerminalProcess extends BaseTerminalProcess {
@@ -41,9 +41,15 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		try {
 			this.isHot = true
 
+			const shellPath = BaseTerminal.getExecaShellPath() || getShell()
+			// cmd.exe cannot start in a UNC workspace path (issue #2811): without
+			// this guard it prints a UNC error and runs the command in the wrong
+			// directory. The notice names the effective directory.
+			const spawnPlan = resolveExecaSpawnCwd(shellPath, this.terminal.getCurrentWorkingDirectory())
+
 			this.subprocess = execa({
-				shell: BaseTerminal.getExecaShellPath() || getShell(),
-				cwd: this.terminal.getCurrentWorkingDirectory(),
+				shell: shellPath,
+				cwd: spawnPlan.cwd,
 				all: true,
 				// Ignore stdin to ensure non-interactive mode and prevent hanging
 				stdin: "ignore",
@@ -77,9 +83,15 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			}
 
 			const rawStream = this.subprocess.iterable({ from: "all", preserveNewlines: true })
+			const spawnNotice = spawnPlan.notice
 
 			// Wrap the stream to ensure all chunks are strings (execa can return Uint8Array)
+			// and to put the UNC notice before the command output (issue #2811).
 			const stream = (async function* () {
+				if (spawnNotice) {
+					yield spawnNotice
+				}
+
 				for await (const chunk of rawStream) {
 					yield typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)
 				}
