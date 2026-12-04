@@ -1434,6 +1434,15 @@ export class ClineProvider
 	private viewStateRegistration: Promise<void> | undefined
 
 	/**
+	 * The registration that owns the rollback right, or undefined once it has. A failed
+	 * registration restores its previous id only while it still owns this token: a newer
+	 * registration named its own id and owns the view now, and restoring the older id
+	 * over it would leave the buffer holding the newer selections under a key the next
+	 * save does not use.
+	 */
+	private viewStateRegistrationToken: symbol | undefined
+
+	/**
 	 * True once dispose has started. Dispose resolves viewStateReadiness to release
 	 * waiters, so API-driven flows awaiting readiness must consult this flag to tell a real
 	 * readiness apart from a teardown: a disposed provider must never create a task.
@@ -1527,14 +1536,19 @@ export class ClineProvider
 
 		// The registration in flight is what a repeat launch joins on. Only the call that
 		// started it clears the marker, so a newer registration never loses its pending
-		// status when an older one finishes first.
-		const registration = this.registerAndLoadViewState(normalizedViewStateId, previousViewStateId)
+		// status when an older one finishes first. The token names the same registration
+		// for the rollback guard: a failed registration restores its id only while it
+		// still owns one.
+		const token = Symbol("view-state-registration")
+		this.viewStateRegistrationToken = token
+		const registration = this.registerAndLoadViewState(normalizedViewStateId, previousViewStateId, token)
 		this.viewStateRegistration = registration
 		try {
 			await registration
 		} finally {
 			if (this.viewStateRegistration === registration) {
 				this.viewStateRegistration = undefined
+				this.viewStateRegistrationToken = undefined
 			}
 		}
 	}
@@ -1547,25 +1561,29 @@ export class ClineProvider
 	 * already handled. Readiness settles in the finally, so a waiter never proceeds on an id
 	 * that is not registered.
 	 */
-	private async registerAndLoadViewState(normalizedViewStateId: string, previousViewStateId: string): Promise<void> {
+	private async registerAndLoadViewState(
+		normalizedViewStateId: string,
+		previousViewStateId: string,
+		token: symbol,
+	): Promise<void> {
 		try {
 			// Re-key any durable entry written under the temporary pre-launch id before
 			// loading, so the load sees the view's own pre-registration selections.
 			await this.rekeyPersistedViewStateEntry(normalizedViewStateId)
 
 			// loadViewState logs and swallows its own read failures, so a false return is the
-			// only signal that the load did not happen: roll the id back here too, or a retry
+			// only signal that the load did not happen: restore the id here too, or a retry
 			// with the same id would early-return on the repeat-launch guard and the view
 			// would never reload its pinned mode/profile.
 			if (!(await this.loadViewState())) {
-				this.viewStateId = previousViewStateId
+				this.restorePreviousViewStateId(previousViewStateId, token)
 			}
 		} catch (error) {
 			// A persistence failure must not leave the provider holding an id that was
 			// never registered: restore the previous id so a later launch retries the
 			// registration and the load instead of the repeat-launch guard early-returning
 			// for the failed id.
-			this.viewStateId = previousViewStateId
+			this.restorePreviousViewStateId(previousViewStateId, token)
 			throw error
 		} finally {
 			// The stable id is now registered (or restored): API-driven task creation
@@ -1575,12 +1593,29 @@ export class ClineProvider
 	}
 
 	/**
+	 * Restores the id this registration replaced, but only while it still owns the
+	 * registration. A newer registration named its own id and owns the view now, and
+	 * taking that id back would leave the buffer holding the newer selections under a
+	 * key the next save does not use. Keeping the restore for the owner is what lets a
+	 * later launch retry the id instead of the repeat-launch guard early-returning for
+	 * the id that was never persisted.
+	 */
+	private restorePreviousViewStateId(previousViewStateId: string, token: symbol): void {
+		if (this.viewStateRegistrationToken !== token) {
+			this.log(`[registerAndLoadViewState] Keeping the id a newer registration owns.`)
+			return
+		}
+		this.viewStateId = previousViewStateId
+	}
+
+	/**
 	 * Loads non-secret persisted selections from the registered viewStates map.
 	 * Missing entries are intentionally left unset so getState() falls back to shared ContextProxy values.
 	 * Fields mutated while the async profile lookup is in flight are reapplied on top of the
 	 * loaded state, field by field, so in-flight user selections are not clobbered by the load.
 	 * @returns true when the load ran or had nothing to load, false when a read failed and the
-	 * persistence error was swallowed here (the caller must then roll back the id it registered).
+	 * persistence error was swallowed here (the caller must then restore the id it registered,
+	 * while that registration still owns it).
 	 */
 	private async loadViewState(): Promise<boolean> {
 		// Capture the id this load is for: a newer id registered while an async

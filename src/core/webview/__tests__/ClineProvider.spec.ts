@@ -5255,6 +5255,99 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("keeps the id a newer registration owns when an older registration's read fails", async () => {
+			// A failed persisted read rolls the id back so a later launch retries, but only
+			// while that registration still owns it. Here an older registration stalls inside
+			// its read and a newer one completes while it is stalled: rolling the older id
+			// back would leave the buffer holding this view's selections under a key the next
+			// save no longer uses.
+			const contextProxy = new ContextProxy(mockContext)
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				contextProxy,
+				new WebviewFocusTracker(),
+			)
+			// Both ids carry a persisted mode, so each registration reads the mode list. The
+			// first call stalls and the second answers, which is what lets the newer
+			// registration finish while the older read is still open.
+			await contextProxy.setValue("viewStates", {
+				"view-a": { mode: "architect", updatedAt: 1 },
+				"view-b": { mode: "architect", updatedAt: 2 },
+			})
+			let rejectOlderRead: (error: Error) => void = () => {}
+			const stalledModes = new Promise<never>((_, reject) => {
+				rejectOlderRead = reject
+			})
+			const getCustomModesSpy = vi
+				.spyOn(provider["customModesManager"], "getCustomModes")
+				.mockImplementationOnce(() => stalledModes)
+				.mockImplementation(async () => [])
+
+			const older = provider["setViewStateId"]("view-a")
+			await vi.waitFor(() => expect(getCustomModesSpy).toHaveBeenCalledTimes(1))
+
+			// A relaunch names another id while the older read is in flight, so the newer
+			// registration owns the view now.
+			const newer = provider["setViewStateId"]("view-b")
+			await newer
+			expect(provider["viewStateId"]).toBe("view-b")
+			expect(provider["viewLocalState"].mode).toBe("architect")
+
+			// The older read fails after the newer registration is over: it no longer owns
+			// the registration, so its rollback must not take the newer id with it.
+			rejectOlderRead(new Error("modes unavailable"))
+			await older
+
+			expect(provider["viewStateId"]).toBe("view-b")
+			expect(provider["viewLocalState"].mode).toBe("architect")
+
+			// The next save writes under the id the view holds, not the temporary key.
+			await provider.saveViewState("mode", "code")
+			const stored = mockContext.globalState.get("viewStates") as Record<string, { mode?: string }> | undefined
+			expect(stored?.["view-b"]?.mode).toBe("code")
+			expect(stored?.[provider.viewId]).toBeUndefined()
+
+			await provider.dispose()
+		})
+
+		it("keeps the id a newer registration owns when an older registration's re-key write fails", async () => {
+			// The re-key write is the other rollback path. Both launches are issued before the
+			// queued write settles, so the older registration fails while the newer one
+			// already owns the view: its rollback must not take the newer id with it.
+			const contextProxy = new ContextProxy(mockContext)
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				contextProxy,
+				new WebviewFocusTracker(),
+			)
+			// Author the pre-launch entry through the real write path so this instance owns
+			// it: an unowned temporary entry is never re-keyed, and the re-key is the write
+			// that fails here.
+			await provider["savePersistedViewState"]({ mode: "architect", updatedAt: 1 })
+			const setValueSpy = vi.spyOn(contextProxy, "setValue").mockRejectedValueOnce(new Error("storage down"))
+
+			const older = provider["setViewStateId"]("view-a")
+			const newer = provider["setViewStateId"]("view-b")
+			await expect(older).rejects.toThrow("storage down")
+			await newer
+
+			expect(provider["viewStateId"]).toBe("view-b")
+
+			// The newer registration's read ran under its own id, so the next save must land
+			// under that key and not under the temporary one the older rollback restored.
+			await provider.saveViewState("mode", "code")
+			const stored = mockContext.globalState.get("viewStates") as Record<string, { mode?: string }> | undefined
+			expect(stored?.["view-b"]?.mode).toBe("code")
+			expect(stored?.[provider.viewId]).toBeUndefined()
+
+			setValueSpy.mockRestore()
+			await provider.dispose()
+		})
+
 		it("settles viewStateReadiness even when first read after the id is registered", async () => {
 			const provider = new ClineProvider(
 				mockContext,
