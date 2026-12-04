@@ -9943,6 +9943,62 @@ describe("Queued message processing after condense", () => {
 		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
+	it("rolls back, reports the error, and drains the queue when the durable condense write fails", async () => {
+		// Every save attempt fails, so the durable overwrite returns false: the
+		// in-memory history must roll back to its pre-condense state, the user
+		// must see a condense_context_error row, and the queued message must
+		// still be submitted.
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		// The module-mocked summarizeConversation succeeds, so the failure is
+		// isolated to the persistence write the condense commits through.
+		const preCondenseHistory = task.apiConversationHistory
+		// Every save attempt (initial plus the backoff retries) fails; install
+		// before the condense starts so no write slips through with the real save.
+		const saveSpy = vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(false)
+
+		vi.useFakeTimers()
+		const condensing = task.condenseContext()
+		// Let the condense reach its summarize await, then queue a message so the
+		// failure-path drain has something to deliver.
+		await vi.advanceTimersByTimeAsync(0)
+		task.messageQueueService.addMessage("queued after write failure")
+
+		// Advance through the durable-overwrite retry sleeps so it settles at false.
+		await vi.runAllTimersAsync()
+		await condensing
+		vi.useRealTimers()
+
+		// Initial write plus the three backoff retries, none durable.
+		expect(saveSpy).toHaveBeenCalledTimes(4)
+		// Rollback: the live history is the pre-condense array again, so the
+		// unsaved summary cannot leak into a later merging write.
+		expect(task.apiConversationHistory).toBe(preCondenseHistory)
+		// The user sees the persistence error, and only it (no success row).
+		expect(saySpy).toHaveBeenCalledWith(
+			"condense_context_error",
+			"common:errors.condense_failed",
+			undefined,
+			false,
+			undefined,
+			undefined,
+			{ isNonInteractive: true },
+		)
+		expect(saySpy.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
+		// The rolled-back condense must not strand the queued prompt.
+		expect(submitSpy).toHaveBeenCalledWith("queued after write failure", undefined, undefined, undefined, undefined)
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
 	it("discards a condense summary when a rewind replaces the history mid-summarize", async () => {
 		const provider = createProvider()
 		const task = new Task({
