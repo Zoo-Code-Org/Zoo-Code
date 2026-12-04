@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react"
 import { providerIdentifiers } from "@roo-code/types"
 import { defaultModeSlug } from "@roo/modes"
 
@@ -7,6 +8,19 @@ import { vscode } from "@src/utils/vscode"
 import * as pathMentions from "@src/utils/path-mentions"
 
 import { ChatTextArea } from "../ChatTextArea"
+
+const { captureKeyDown } = vi.hoisted(() => ({ captureKeyDown: vi.fn() }))
+
+vi.mock("react-textarea-autosize", async (importOriginal) => {
+	const { default: Textarea } = await importOriginal<typeof import("react-textarea-autosize")>()
+	const { createElement, forwardRef } = await import("react")
+	return {
+		default: forwardRef<HTMLTextAreaElement, ComponentProps<typeof Textarea>>((props, ref) => {
+			captureKeyDown(props.onKeyDown)
+			return createElement(Textarea, { ...props, ref })
+		}),
+	}
+})
 
 vi.mock("@src/utils/vscode", () => ({
 	vscode: {
@@ -74,6 +88,21 @@ describe("ChatTextArea", () => {
 			taskHistory: [],
 			cwd: "/test/workspace",
 		})
+	})
+
+	it("keeps the textarea key handler stable while using the latest send callback", () => {
+		const first = vi.fn()
+		const latest = vi.fn()
+		const { rerender } = render(<ChatTextArea {...defaultProps} inputValue="first" onSend={first} />)
+		const keyDown = captureKeyDown.mock.lastCall?.[0]
+
+		rerender(<ChatTextArea {...defaultProps} inputValue="updated" onSend={latest} />)
+
+		expect(keyDown).toBeDefined()
+		expect(captureKeyDown.mock.lastCall?.[0]).toBe(keyDown)
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		expect(first).not.toHaveBeenCalled()
+		expect(latest).toHaveBeenCalledTimes(1)
 	})
 
 	it.each([false, true])("only autofocuses the mounted input when this document has focus=%s", (hasFocus) => {

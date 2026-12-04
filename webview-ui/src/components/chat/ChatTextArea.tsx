@@ -1,6 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useEvent } from "react-use"
 import DynamicTextArea from "react-textarea-autosize"
+import { useEventCallback } from "@src/hooks/useEventCallback"
 import { VolumeX, Image, WandSparkles, SendHorizontal, X, ListEnd, Square } from "lucide-react"
 
 import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
@@ -462,59 +463,24 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			[setInputValue, cursorPosition],
 		)
 
-		const handleKeyDown = useCallback(
-			(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-				if (showContextMenu) {
-					if (event.key === "Escape") {
-						setSelectedType(null)
-						setSelectedMenuIndex(3) // File by default
-						return
-					}
+		const handleKeyDown = useEventCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+			if (isEditMode && event.key === "Escape" && !event.nativeEvent?.isComposing) {
+				event.preventDefault()
+				onCancel?.()
+				return
+			}
+			if (showContextMenu) {
+				if (event.key === "Escape") {
+					setSelectedType(null)
+					setSelectedMenuIndex(3) // File by default
+					return
+				}
 
-					if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-						event.preventDefault()
-						setSelectedMenuIndex((prevIndex) => {
-							const direction = event.key === "ArrowUp" ? -1 : 1
-							const options = getContextMenuOptions(
-								t,
-								searchQuery,
-								selectedType,
-								queryItems,
-								fileSearchResults,
-								allModes,
-								commands,
-							)
-							const optionsLength = options.length
-
-							if (optionsLength === 0) return prevIndex
-
-							// Find selectable options (non-URL types)
-							const selectableOptions = options.filter(
-								(option) =>
-									option.type !== ContextMenuOptionType.URL &&
-									option.type !== ContextMenuOptionType.NoResults &&
-									option.type !== ContextMenuOptionType.SectionHeader,
-							)
-
-							if (selectableOptions.length === 0) return -1 // No selectable options
-
-							// Find the index of the next selectable option
-							const currentSelectableIndex = selectableOptions.findIndex(
-								(option) => option === options[prevIndex],
-							)
-
-							const newSelectableIndex =
-								(currentSelectableIndex + direction + selectableOptions.length) %
-								selectableOptions.length
-
-							// Find the index of the selected option in the original options array
-							return options.findIndex((option) => option === selectableOptions[newSelectableIndex])
-						})
-						return
-					}
-					if ((event.key === "Enter" || event.key === "Tab") && selectedMenuIndex !== -1) {
-						event.preventDefault()
-						const selectedOption = getContextMenuOptions(
+				if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+					event.preventDefault()
+					setSelectedMenuIndex((prevIndex) => {
+						const direction = event.key === "ArrowUp" ? -1 : 1
+						const options = getContextMenuOptions(
 							t,
 							searchQuery,
 							selectedType,
@@ -522,112 +488,128 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							fileSearchResults,
 							allModes,
 							commands,
-						)[selectedMenuIndex]
-						if (
-							selectedOption &&
-							selectedOption.type !== ContextMenuOptionType.URL &&
-							selectedOption.type !== ContextMenuOptionType.NoResults &&
-							selectedOption.type !== ContextMenuOptionType.SectionHeader
-						) {
-							handleMentionSelect(selectedOption.type, selectedOption.value)
-						}
-						return
-					}
-				}
+						)
+						const optionsLength = options.length
 
-				const isComposing = event.nativeEvent?.isComposing ?? false
+						if (optionsLength === 0) return prevIndex
 
-				// Handle prompt history navigation using custom hook
-				if (handleHistoryNavigation(event, showContextMenu, isComposing)) {
+						// Find selectable options (non-URL types)
+						const selectableOptions = options.filter(
+							(option) =>
+								option.type !== ContextMenuOptionType.URL &&
+								option.type !== ContextMenuOptionType.NoResults &&
+								option.type !== ContextMenuOptionType.SectionHeader,
+						)
+
+						if (selectableOptions.length === 0) return -1 // No selectable options
+
+						// Find the index of the next selectable option
+						const currentSelectableIndex = selectableOptions.findIndex(
+							(option) => option === options[prevIndex],
+						)
+
+						const newSelectableIndex =
+							(currentSelectableIndex + direction + selectableOptions.length) % selectableOptions.length
+
+						// Find the index of the selected option in the original options array
+						return options.findIndex((option) => option === selectableOptions[newSelectableIndex])
+					})
 					return
 				}
-
-				// Handle Enter key based on enterBehavior setting
-				if (event.key === "Enter" && !isComposing) {
-					if (enterBehavior === "newline") {
-						// New behavior: Enter = newline, Ctrl/Cmd+Enter = send
-						if (event.ctrlKey || event.metaKey) {
-							event.preventDefault()
-							resetHistoryNavigation()
-							onSend()
-						}
-						// Otherwise, let Enter create newline (don't preventDefault)
-					} else {
-						// Default behavior: Enter = send, Shift+Enter = newline
-						if (!event.shiftKey) {
-							event.preventDefault()
-							resetHistoryNavigation()
-							onSend()
-						}
-					}
-				}
-
-				if (event.key === "Backspace" && !isComposing) {
-					const charBeforeCursor = normalizedInputValue[cursorPosition - 1]
-					const charAfterCursor = normalizedInputValue[cursorPosition + 1]
-
-					const charBeforeIsWhitespace =
-						charBeforeCursor === " " || charBeforeCursor === "\n" || charBeforeCursor === "\r\n"
-
-					const charAfterIsWhitespace =
-						charAfterCursor === " " || charAfterCursor === "\n" || charAfterCursor === "\r\n"
-
-					// Checks if char before cursor is whitespace after a mention.
+				if ((event.key === "Enter" || event.key === "Tab") && selectedMenuIndex !== -1) {
+					event.preventDefault()
+					const selectedOption = getContextMenuOptions(
+						t,
+						searchQuery,
+						selectedType,
+						queryItems,
+						fileSearchResults,
+						allModes,
+						commands,
+					)[selectedMenuIndex]
 					if (
-						charBeforeIsWhitespace &&
-						// "$" is added to ensure the match occurs at the end of the string.
-						normalizedInputValue.slice(0, cursorPosition - 1).match(new RegExp(mentionRegex.source + "$"))
+						selectedOption &&
+						selectedOption.type !== ContextMenuOptionType.URL &&
+						selectedOption.type !== ContextMenuOptionType.NoResults &&
+						selectedOption.type !== ContextMenuOptionType.SectionHeader
 					) {
-						const newCursorPosition = cursorPosition - 1
-						// If mention is followed by another word, then instead
-						// of deleting the space separating them we just move
-						// the cursor to the end of the mention.
-						if (!charAfterIsWhitespace) {
-							event.preventDefault()
-							textAreaRef.current?.setSelectionRange(newCursorPosition, newCursorPosition)
-							setCursorPosition(newCursorPosition)
-						}
+						handleMentionSelect(selectedOption.type, selectedOption.value)
+					}
+					return
+				}
+			}
 
-						setCursorPosition(newCursorPosition)
-						setJustDeletedSpaceAfterMention(true)
-					} else if (justDeletedSpaceAfterMention) {
-						const { newText, newPosition } = removeMention(normalizedInputValue, cursorPosition)
+			const isComposing = event.nativeEvent?.isComposing ?? false
 
-						if (newText !== normalizedInputValue) {
-							event.preventDefault()
-							setInputValue(newText)
-							setIntendedCursorPosition(newPosition) // Store the new cursor position in state
-						}
+			// Handle prompt history navigation using custom hook
+			if (handleHistoryNavigation(event, showContextMenu, isComposing)) {
+				return
+			}
 
-						setJustDeletedSpaceAfterMention(false)
-						setShowContextMenu(false)
-					} else {
-						setJustDeletedSpaceAfterMention(false)
+			// Handle Enter key based on enterBehavior setting
+			if (event.key === "Enter" && !isComposing) {
+				if (enterBehavior === "newline") {
+					// New behavior: Enter = newline, Ctrl/Cmd+Enter = send
+					if (event.ctrlKey || event.metaKey) {
+						event.preventDefault()
+						resetHistoryNavigation()
+						onSend()
+					}
+					// Otherwise, let Enter create newline (don't preventDefault)
+				} else {
+					// Default behavior: Enter = send, Shift+Enter = newline
+					if (!event.shiftKey) {
+						event.preventDefault()
+						resetHistoryNavigation()
+						onSend()
 					}
 				}
-			},
-			[
-				onSend,
-				showContextMenu,
-				searchQuery,
-				selectedMenuIndex,
-				handleMentionSelect,
-				selectedType,
-				normalizedInputValue,
-				cursorPosition,
-				setInputValue,
-				justDeletedSpaceAfterMention,
-				queryItems,
-				allModes,
-				fileSearchResults,
-				handleHistoryNavigation,
-				resetHistoryNavigation,
-				commands,
-				enterBehavior,
-				t,
-			],
-		)
+			}
 
+			if (event.key === "Backspace" && !isComposing) {
+				const charBeforeCursor = normalizedInputValue[cursorPosition - 1]
+				const charAfterCursor = normalizedInputValue[cursorPosition + 1]
+
+				const charBeforeIsWhitespace =
+					charBeforeCursor === " " || charBeforeCursor === "\n" || charBeforeCursor === "\r\n"
+
+				const charAfterIsWhitespace =
+					charAfterCursor === " " || charAfterCursor === "\n" || charAfterCursor === "\r\n"
+
+				// Checks if char before cursor is whitespace after a mention.
+				if (
+					charBeforeIsWhitespace &&
+					// "$" is added to ensure the match occurs at the end of the string.
+					normalizedInputValue.slice(0, cursorPosition - 1).match(new RegExp(mentionRegex.source + "$"))
+				) {
+					const newCursorPosition = cursorPosition - 1
+					// If mention is followed by another word, then instead
+					// of deleting the space separating them we just move
+					// the cursor to the end of the mention.
+					if (!charAfterIsWhitespace) {
+						event.preventDefault()
+						textAreaRef.current?.setSelectionRange(newCursorPosition, newCursorPosition)
+						setCursorPosition(newCursorPosition)
+					}
+
+					setCursorPosition(newCursorPosition)
+					setJustDeletedSpaceAfterMention(true)
+				} else if (justDeletedSpaceAfterMention) {
+					const { newText, newPosition } = removeMention(normalizedInputValue, cursorPosition)
+
+					if (newText !== normalizedInputValue) {
+						event.preventDefault()
+						setInputValue(newText)
+						setIntendedCursorPosition(newPosition) // Store the new cursor position in state
+					}
+
+					setJustDeletedSpaceAfterMention(false)
+					setShowContextMenu(false)
+				} else {
+					setJustDeletedSpaceAfterMention(false)
+				}
+			}
+		})
 		useLayoutEffect(() => {
 			if (intendedCursorPosition !== null && textAreaRef.current) {
 				textAreaRef.current.setSelectionRange(intendedCursorPosition, intendedCursorPosition)
@@ -1143,15 +1125,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 									updateHighlights()
 								}}
 								onFocus={() => setIsFocused(true)}
-								onKeyDown={(e) => {
-									// Handle ESC to cancel in edit mode
-									if (isEditMode && e.key === "Escape" && !e.nativeEvent?.isComposing) {
-										e.preventDefault()
-										onCancel?.()
-										return
-									}
-									handleKeyDown(e)
-								}}
+								onKeyDown={handleKeyDown}
 								onKeyUp={handleKeyUp}
 								onBlur={handleBlur}
 								onPaste={handlePaste}

@@ -695,7 +695,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	 * @param text - The message text to send
 	 * @param images - Array of image data URLs to send with the message
 	 */
-	const handleSendMessage = useCallback(
+	const handleSendMessage = useEventCallback(
 		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
 			text = text.trim()
 			const segments = segmentsOverride ? trimSegments(segmentsOverride) : segmentsFor(text)
@@ -783,17 +783,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				handleChatReset()
 			}
 		},
-		[
-			handleChatReset,
-			markFollowUpAsAnswered,
-			sendingDisabled,
-			isStreaming,
-			messageQueue.length,
-			apiConfiguration.apiProvider,
-			segmentsFor,
-			postDraft,
-		], // messagesRef and clineAskRef are stable
 	)
+	const sendCurrentInput = useEventCallback(() => handleSendMessage(inputValue, selectedImages))
 
 	const handleSetChatBoxMessage = useCallback(
 		(text: string, images: string[], inserted?: MentionSegment[]) => {
@@ -1968,7 +1959,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				placeholderText={placeholderText}
 				selectedImages={selectedImages}
 				setSelectedImages={setSelectedImages}
-				onSend={() => handleSendMessage(inputValue, selectedImages)}
+				onSend={sendCurrentInput}
 				onSelectImages={selectImages}
 				shouldDisableImages={shouldDisableImages}
 				onHeightChange={() => {

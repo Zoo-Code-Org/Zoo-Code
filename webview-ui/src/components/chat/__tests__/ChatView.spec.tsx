@@ -272,6 +272,7 @@ interface ChatTextAreaProps {
 
 const mockInputRef = React.createRef<HTMLInputElement>()
 const mockFocus = vi.fn()
+const captureOnSend = vi.fn<(send: () => void) => void>()
 
 vi.mock("../ChatTextArea", () => {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -281,6 +282,7 @@ vi.mock("../ChatTextArea", () => {
 		props: ChatTextAreaProps,
 		ref: React.ForwardedRef<{ focus: () => void }>,
 	) {
+		captureOnSend(props.onSend)
 		// Use useImperativeHandle to expose the mock focus method
 		mockReact.useImperativeHandle(ref, () => ({
 			focus: mockFocus,
@@ -747,6 +749,21 @@ describe("ChatView - Virtualization Configuration", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockVirtuosoState.lastConfig = null
+	})
+
+	it("keeps the send callback stable while using the latest draft", async () => {
+		renderChatView()
+		const input = screen.getByRole("textbox")
+		const send = captureOnSend.mock.lastCall?.[0]
+
+		fireEvent.change(input, { target: { value: "latest draft" } })
+		expect(send).toBeDefined()
+		expect(captureOnSend.mock.lastCall?.[0]).toBe(send)
+		fireEvent.keyDown(input, { key: "Enter" })
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "newTask", text: "latest draft" }),
+		)
 	})
 
 	it("keeps the checkpoint callback stable and uses the current transcript", async () => {
