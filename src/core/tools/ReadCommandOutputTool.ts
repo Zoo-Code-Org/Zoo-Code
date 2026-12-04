@@ -111,7 +111,12 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 		}
 
 		// Validate artifact_id format to prevent path traversal
-		if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(limit) || limit <= 0) {
+		if (
+			!Number.isSafeInteger(offset) ||
+			(artifact_id === "list" && offset < 0) ||
+			!Number.isSafeInteger(limit) ||
+			limit <= 0
+		) {
 			task.consecutiveMistakeCount++
 			task.recordToolError("read_command_output")
 			task.didToolFailInCurrentTurn = true
@@ -148,7 +153,7 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 			const outputDir = path.join(taskDir, "command-output")
 			if (artifact_id === "list") {
 				const outputs = await listCommandOutputs(outputDir)
-				pushToolResult(this.formatAvailableOutputs(outputs))
+				pushToolResult(this.formatAvailableOutputs(outputs, offset))
 				return
 			}
 			const resolvedId = artifact_id === "latest" ? (await listCommandOutputs(outputDir)).at(-1) : artifact_id
@@ -238,10 +243,15 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 		return artifactId === "list" || artifactId === "latest" || artifactFileName(artifactId) !== undefined
 	}
 
-	private formatAvailableOutputs(outputs: string[]): string {
-		return outputs.length
-			? `Available outputs (${outputs.length} total; newest last): ${outputs.slice(-20).join(", ")}.`
-			: "No saved command outputs are available for this task. Outputs are saved when they exceed the preview size."
+	private formatAvailableOutputs(outputs: string[], offset?: number): string {
+		if (!outputs.length) {
+			return "No saved command outputs are available for this task. Outputs are saved when they exceed the preview size."
+		}
+		const start = offset ?? Math.max(0, outputs.length - 20)
+		const end = Math.min(start + 20, outputs.length)
+		if (start >= outputs.length) return `No saved outputs at offset ${start} (${outputs.length} total).`
+		const next = end < outputs.length ? ` Use offset=${end} to list more.` : ""
+		return `Available outputs (${outputs.length} total; newest last): ${outputs.slice(start, end).join(", ")}.${next}`
 	}
 
 	/**

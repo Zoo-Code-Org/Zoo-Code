@@ -96,6 +96,21 @@ describe("ReadCommandOutputTool", () => {
 		expect(fs.open).not.toHaveBeenCalled()
 	})
 
+	it("pages through saved references starting with legacy output", async () => {
+		const outputs = ["cmd-123.txt", ...Array.from({ length: 21 }, (_, index) => `output-${index + 1}`)]
+		vi.mocked(listCommandOutputs).mockResolvedValue(outputs)
+		await tool.execute({ artifact_id: "list" }, mockTask, mockCallbacks)
+		await tool.execute({ artifact_id: "list", offset: 20 }, mockTask, mockCallbacks)
+		expect(mockCallbacks.pushToolResult).toHaveBeenNthCalledWith(
+			1,
+			`Available outputs (22 total; newest last): ${outputs.slice(0, 20).join(", ")}. Use offset=20 to list more.`,
+		)
+		expect(mockCallbacks.pushToolResult).toHaveBeenNthCalledWith(
+			2,
+			"Available outputs (22 total; newest last): output-20, output-21.",
+		)
+	})
+
 	it("opens the latest output by its resolved short ID", async () => {
 		vi.mocked(listCommandOutputs).mockResolvedValueOnce(["output-1", "output-2"])
 		mockFileHandle.read.mockResolvedValue({ bytesRead: 0 })

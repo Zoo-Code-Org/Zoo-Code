@@ -76,10 +76,8 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 		const short = files
 			.filter((file) => shortName.test(file))
 			.sort((a, b) => Number(shortName.exec(a)?.[1]) - Number(shortName.exec(b)?.[1]))
-		// Prioritize simple references. Legacy names are still accepted for saved conversations.
-		return short.length
-			? short.map((file) => file.slice(0, -4))
-			: files.filter((file) => legacyName.test(file)).sort()
+		const legacy = files.filter((file) => legacyName.test(file)).sort()
+		return [...legacy, ...short.map((file) => file.slice(0, -4))]
 	} catch (error) {
 		if (getErrorCode(error) === "ENOENT") return []
 		throw error

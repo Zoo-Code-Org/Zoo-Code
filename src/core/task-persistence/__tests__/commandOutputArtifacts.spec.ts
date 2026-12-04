@@ -44,10 +44,13 @@ describe("task command output references", () => {
 		expect(await registerCommandOutput(directory, { content: "next" })).toBe("output-2")
 	})
 
-	it("lists legacy references until the task has short IDs and tolerates a missing output directory", async () => {
+	it("lists legacy and short references together and ignores unrelated files", async () => {
 		await fs.writeFile(path.join(directory, "cmd-456.txt"), "second")
 		await fs.writeFile(path.join(directory, "cmd-123.txt"), "first")
-		expect(await listCommandOutputs(directory)).toEqual(["cmd-123.txt", "cmd-456.txt"])
+		await fs.writeFile(path.join(directory, "output-10.txt"), "tenth")
+		await fs.writeFile(path.join(directory, "output-2.txt"), "second short output")
+		await fs.writeFile(path.join(directory, "notes.txt"), "unrelated")
+		expect(await listCommandOutputs(directory)).toEqual(["cmd-123.txt", "cmd-456.txt", "output-2", "output-10"])
 		expect(await listCommandOutputs(path.join(directory, "missing"))).toEqual([])
 	})
 

@@ -12,17 +12,17 @@ const READ_COMMAND_OUTPUT_DESCRIPTION = `Retrieve persisted task output in small
 2. A tool result or completed tool-call argument says its full content was retained as an artifact
 3. You need to search or inspect more than the preview
 
-Use artifact_id="list" to discover recent available outputs if a reference is missing. Use "latest" only when you want the most recent output. References such as output-1 are stable within this task; legacy cmd-*.txt filenames also work.
+Use artifact_id="list" to discover saved outputs. List mode shows 20 references at a time. Use the next offset if provided. Use "latest" only when you want the most recent output. References such as output-1 are stable within this task; legacy cmd-*.txt filenames also work.
 
-The tool supports two modes:
+The tool supports these modes:
 - **Read mode**: Read output starting from a byte offset with optional limit
 - **Search mode**: Filter lines matching a regex or literal pattern (like grep)
 
 Parameters:
-- artifact_id: (required) The output reference from the truncated output message (e.g., "output-1")
+- artifact_id: (required) An output reference such as "output-1", or "list" or "latest"
 - search: (optional) Pattern to filter lines. Supports regex or literal strings. Case-insensitive. **Omit this parameter entirely if you don't need to filter - do not pass null or empty string.**
-- offset: (optional) Byte offset to start reading from. Default: 0. Use for pagination.
-- limit: (optional) Maximum bytes requested. Zoo caps each response to 5% of the model's available input budget.
+- offset: (optional) Byte offset in read mode or zero-based reference index in list mode. Default: 0.
+- limit: (optional) Maximum source bytes to read or include in matching lines. Use a smaller limit to control context use.
 
 Example: Reading truncated command output
 { "artifact_id": "output-1" }
@@ -36,13 +36,13 @@ Example: Searching for errors in build output
 Example: Finding specific test failures
 { "artifact_id": "output-1", "search": "FAIL" }`
 
-const ARTIFACT_ID_DESCRIPTION = `The output reference from a retained tool or command output (e.g., "output-1")`
+const ARTIFACT_ID_DESCRIPTION = `An output reference (e.g., "output-1"), "list" to browse saved outputs, or "latest" for the most recent output`
 
 const SEARCH_DESCRIPTION = `Optional regex or literal pattern to filter lines (case-insensitive, like grep). Omit this parameter if not searching - do not pass null or empty string.`
 
-const OFFSET_DESCRIPTION = `Byte offset to start reading from (default: 0, for pagination)`
+const OFFSET_DESCRIPTION = `Byte offset in read mode or zero-based reference index in list mode (default: 0)`
 
-const LIMIT_DESCRIPTION = `Maximum bytes requested; Zoo also caps this to a small share of the model input budget`
+const LIMIT_DESCRIPTION = `Maximum source bytes to read or include in matching lines`
 
 export default {
 	type: "function",
