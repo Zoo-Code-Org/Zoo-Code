@@ -532,6 +532,26 @@ describe("ClineProvider", () => {
 		ClineProvider["activeInstances"] = new Set()
 	})
 
+	// Review thread 4774950092: rows below silence console.log, warn, error and info so
+	// their own doubles do not leave console writes pending at worker teardown, and
+	// vi.clearAllMocks in the beforeEach below only clears call history - it leaves a
+	// spy's silencing implementation installed, so every row that runs after them sees a
+	// console that never forwards. Keep the names and the functions this file captured
+	// before any spy ran, then restore what a row replaced once that row has finished.
+	const consoleMethodsUnderTest = ["log", "warn", "error", "info"] as const
+	const originalConsole = { log: console.log, warn: console.warn, error: console.error, info: console.info }
+
+	afterEach(() => {
+		for (const method of consoleMethodsUnderTest) {
+			// A row that never touched this method leaves the real function in place, and
+			// only a spy carries mockRestore.
+			const spy = console[method] as unknown as { mockRestore?: () => void }
+			if (typeof spy.mockRestore === "function") {
+				spy.mockRestore()
+			}
+		}
+	})
+
 	beforeEach(() => {
 		vi.clearAllMocks()
 
@@ -5530,6 +5550,19 @@ describe("ClineProvider", () => {
 				apiKey: "sk-switched",
 			})
 			await ClineProvider["persistedViewStateWriteQueue"]
+		})
+
+		it("hands the console methods back to the rows that follow instead of leaving them silenced", async () => {
+			// Review thread 4774950092: the three rows above silence log, warn, error and info,
+			// and vi.clearAllMocks in this file's beforeEach only clears call history - a spy's
+			// silencing implementation stays installed. A row that runs after them therefore
+			// reads a console that never forwards to anything. This row is what such a row
+			// sees: the four methods are the very functions this describe captured before any
+			// spy ran, and none of them carries a mock.
+			for (const method of consoleMethodsUnderTest) {
+				expect(console[method]).toBe(originalConsole[method])
+				expect((console[method] as unknown as { mock?: unknown }).mock).toBeUndefined()
+			}
 		})
 
 		it("keeps a view on its own profile settings when a sibling view activates another profile", async () => {
