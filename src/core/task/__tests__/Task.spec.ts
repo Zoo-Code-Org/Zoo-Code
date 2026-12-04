@@ -618,8 +618,13 @@ describe("Cline", () => {
 	describe("request continuation", () => {
 		it("completes a top-level response without requiring a tool call", async () => {
 			const task = await createTaskWithManualRetries()
-			// Keep persistence completion deterministic while exercising the real task loop and completion handler.
-			const save = vi.fn(async () => true)
+			let finishAssistantSave!: (saved: boolean) => void
+			const assistantSave = new Promise<boolean>((resolve) => {
+				finishAssistantSave = resolve
+			})
+			const save = vi.fn(() =>
+				task.apiConversationHistory.at(-1)?.role === "assistant" ? assistantSave : Promise.resolve(true),
+			)
 			task["saveApiConversationHistory"] = save
 			task["saveClineMessages"] = vi.fn().mockResolvedValue(true)
 			const ask = vi
@@ -632,9 +637,11 @@ describe("Cline", () => {
 				.spyOn(task, "attemptApiRequest")
 				.mockImplementationOnce(() => stream([{ type: "text", text: "Task complete." }]))
 
-			await expect(
-				task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }]),
-			).resolves.toBe(true)
+			const completion = task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+			await vi.waitFor(() => expect(save.mock.results.some(({ value }) => value === assistantSave)).toBe(true))
+			expect(onCompleted).not.toHaveBeenCalled()
+			finishAssistantSave(true)
+			await expect(completion).resolves.toBe(true)
 
 			expect(attemptApiRequestSpy).toHaveBeenCalledOnce()
 			expect(ask).toHaveBeenCalledExactlyOnceWith("completion_result", "", false)

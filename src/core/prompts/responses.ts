@@ -62,16 +62,20 @@ export const formatResponse = {
 			suggestion: "Try to continue without this file, or ask the user to update the .rooignore file",
 		}),
 
-	noToolsUsed: () => {
+	noToolsUsed: (isDelegated: boolean) => {
 		const instructions = getToolInstructionsReminder()
+		const retry = isDelegated
+			? "Please retry with a tool call."
+			: "Please retry with a final answer or call a tool to continue."
+		const completion = isDelegated ? "use the attempt_completion tool" : "give the user a final answer"
 
-		return `[ERROR] The delegated task needs a tool call to continue. Please retry with a tool use.
+		return `[ERROR] This response did not complete the task. ${retry}
 
 ${instructions}
 
 # Next Steps
 
-If you have completed the user's task, use the attempt_completion tool.
+If you have completed the user's task, ${completion}.
 If you require additional information from the user, use the ask_followup_question tool.
 Otherwise, if you have not completed the task and do not need additional information, then proceed with the next step of the task.
 (This is an automated message, so do not respond to it conversationally.)`

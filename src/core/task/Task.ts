@@ -4019,7 +4019,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Completion approval ends the active loop.
 				break
 			} else {
-				nextUserContent = [{ type: "text", text: formatResponse.noToolsUsed() }]
+				nextUserContent = [{ type: "text", text: formatResponse.noToolsUsed(Boolean(this.parentTaskId)) }]
 			}
 		}
 	}
@@ -5297,7 +5297,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						// Use the task's locked protocol for consistent behavior
 						this.userMessageContent.push({
 							type: "text",
-							text: formatResponse.noToolsUsed(),
+							text: formatResponse.noToolsUsed(Boolean(this.parentTaskId)),
 						})
 					} else {
 						// Reset counter when tools are used successfully
