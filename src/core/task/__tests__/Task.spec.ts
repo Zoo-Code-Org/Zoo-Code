@@ -1,3 +1,4 @@
+import { formatResponse } from "../../prompts/responses"
 import { WebviewFocusTracker } from "../../webview/WebviewFocusTracker"
 // npx vitest core/task/__tests__/Task.spec.ts
 
@@ -616,36 +617,120 @@ describe("Cline", () => {
 	})
 
 	describe("request continuation", () => {
-		it("sends the no-tool-use reminder in a second request when the first response has no tool use", async () => {
+		it("completes a top-level response without requiring a tool call", async () => {
 			const task = await createTaskWithManualRetries()
-			let secondRequestHistory: ApiMessage[] | undefined
+			let finishAssistantSave!: (saved: boolean) => void
+			const assistantSave = new Promise<boolean>((resolve) => {
+				finishAssistantSave = resolve
+			})
+			const save = vi.fn(() =>
+				task.apiConversationHistory.at(-1)?.role === "assistant" ? assistantSave : Promise.resolve(true),
+			)
+			task["saveApiConversationHistory"] = save
+			task["saveClineMessages"] = vi.fn().mockResolvedValue(true)
+			const ask = vi
+				.spyOn(task, "ask")
+				.mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+			const onCompleted = vi.fn()
+			task.on(RooCodeEventName.TaskCompleted, onCompleted)
 
 			const attemptApiRequestSpy = vi
 				.spyOn(task, "attemptApiRequest")
-				.mockImplementationOnce(() => stream([{ type: "text", text: "no tool here" }]))
+				.mockImplementationOnce(() => stream([{ type: "text", text: "Task complete." }]))
+
+			const completion = task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+			await vi.waitFor(() => expect(save.mock.results.some(({ value }) => value === assistantSave)).toBe(true))
+			expect(onCompleted).not.toHaveBeenCalled()
+			finishAssistantSave(true)
+			await expect(completion).resolves.toBe(true)
+
+			expect(attemptApiRequestSpy).toHaveBeenCalledOnce()
+			expect(ask).toHaveBeenCalledExactlyOnceWith("completion_result", "", false)
+			expect(task.clineMessages.filter((message) => message.say === "completion_result")).toEqual([
+				expect.objectContaining({ text: "" }),
+			])
+			expect(task.apiConversationHistory).toContainEqual(
+				expect.objectContaining({ role: "assistant", content: [{ type: "text", text: "Task complete." }] }),
+			)
+			expect(save).toHaveBeenCalledBefore(onCompleted)
+			expect(onCompleted).toHaveBeenCalledOnce()
+		})
+		it.each([true, false])(
+			"continues after a plain response without completing (delegated=%s)",
+			async (delegated) => {
+				const parent = delegated ? await createTaskWithManualRetries() : undefined
+				const task = await createTaskWithManualRetries(parent)
+				task["saveApiConversationHistory"] = vi.fn().mockResolvedValue(true)
+				task["saveClineMessages"] = vi.fn().mockResolvedValue(true)
+				const feedback = "Please check the edge case."
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({
+					response: "messageResponse",
+					text: feedback,
+				} satisfies TaskAskResult)
+				const completed = vi.fn()
+				task.on(RooCodeEventName.TaskCompleted, completed)
+				let nextTurn: ApiMessage | undefined
+				const requests = vi
+					.spyOn(task, "attemptApiRequest")
+					.mockImplementationOnce(() => stream([{ type: "text", text: "Initial answer." }]))
+					.mockImplementationOnce(() => {
+						nextTurn = task.apiConversationHistory.at(-1)
+						task.requestAbort(false)
+						return stream([])
+					})
+
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+
+				expect(requests).toHaveBeenCalledTimes(2)
+				expect(completed).not.toHaveBeenCalled()
+				if (delegated) {
+					expect(ask.mock.calls.some(([type]) => type === "completion_result")).toBe(false)
+					expect(nextTurn?.content).toEqual(
+						expect.arrayContaining([{ type: "text", text: formatResponse.noToolsUsed(true) }]),
+					)
+				} else {
+					expect(ask).toHaveBeenCalledWith("completion_result", "", false)
+					expect(nextTurn?.content).toEqual(
+						expect.arrayContaining([
+							expect.objectContaining({ type: "text", text: expect.stringContaining(feedback) }),
+						]),
+					)
+				}
+			},
+		)
+		it("continues with the guard error after rejecting a plain response", async () => {
+			const task = await createTaskWithManualRetries()
+			task["saveApiConversationHistory"] = vi.fn().mockResolvedValue(true)
+			task["saveClineMessages"] = vi.fn().mockResolvedValue(true)
+			const completed = vi.fn()
+			task.on(RooCodeEventName.TaskCompleted, completed)
+			const ask = vi.spyOn(task, "ask")
+			let nextTurn: ApiMessage | undefined
+			const requests = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(async function* (): AsyncGenerator<ApiStreamChunk> {
+					yield { type: "text", text: "Initial answer." }
+					task.didToolFailInCurrentTurn = true
+				})
 				.mockImplementationOnce(() => {
-					secondRequestHistory = structuredClone(task.apiConversationHistory)
-					throw new Error("stop after continuation request")
+					nextTurn = task.apiConversationHistory.at(-1)
+					task.requestAbort(false)
+					return stream([])
 				})
 
 			await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
 
-			expect(attemptApiRequestSpy).toHaveBeenCalledTimes(2)
-			expect(secondRequestHistory).toMatchObject([
-				{
-					role: "user",
-					content: expect.arrayContaining([expect.objectContaining({ text: "original user request" })]),
-				},
-				{ role: "assistant", content: [{ type: "text", text: "no tool here" }] },
-				{
-					role: "user",
-					content: expect.arrayContaining([
-						expect.objectContaining({
-							text: expect.stringContaining("You did not use a tool in your previous response"),
-						}),
-					]),
-				},
-			])
+			expect(requests).toHaveBeenCalledTimes(2)
+			expect(completed).not.toHaveBeenCalled()
+			expect(ask.mock.calls.some(([type]) => type === "completion_result")).toBe(false)
+			expect(nextTurn?.content).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						type: "text",
+						text: expect.stringContaining("The tool execution failed"),
+					}),
+				]),
+			)
 		})
 	})
 
@@ -2622,6 +2707,12 @@ describe("Cline", () => {
 						},
 					)
 					const requests = realRequestsThenStop(task, 2)
+					const ask = task.ask.bind(task)
+					vi.spyOn(task, "ask").mockImplementation((...args) =>
+						args[0] === "completion_result"
+							? Promise.resolve({ response: "yesButtonClicked" })
+							: ask(...args),
+					)
 					vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
 					const say = vi.spyOn(task, "say")
 					vi.spyOn(console, "error").mockImplementation(() => {})
