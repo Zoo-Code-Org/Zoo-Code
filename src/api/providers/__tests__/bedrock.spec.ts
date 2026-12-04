@@ -109,12 +109,9 @@ describe("AwsBedrockHandler", () => {
 			handler["client"].send = vi
 				.fn()
 				.mockRejectedValue(new Error(`Invocation with on-demand throughput ${wording}`))
-			const consume = async () => {
-				for await (const chunk of handler.createMessage("system", [{ role: "user", content: "hello" }])) {
-					void chunk
-				}
-			}
-			await expect(consume()).rejects.toThrow("Try enabling cross-region inference in settings")
+			await expect(
+				collectStream(handler.createMessage("system", [{ role: "user", content: "hello" }])),
+			).rejects.toThrow("Try enabling cross-region inference in settings")
 		},
 	)
 
@@ -129,12 +126,7 @@ describe("AwsBedrockHandler", () => {
 		provider["client"].send = vi
 			.fn()
 			.mockRejectedValue(new Error("Invocation with on-demand throughput isn't supported"))
-		const consume = async () => {
-			for await (const chunk of provider.createMessage("system", [{ role: "user", content: "hello" }])) {
-				void chunk
-			}
-		}
-		const error = await consume().then(
+		const error = await collectStream(provider.createMessage("system", [{ role: "user", content: "hello" }])).then(
 			() => undefined,
 			(e: Error) => e,
 		)
@@ -1115,14 +1107,21 @@ describe("AwsBedrockHandler", () => {
 			expect(typeof model.info.supportsPromptCache).toBe("boolean")
 		})
 
-		it("selects the default model when no model ID is configured", () => {
-			const handler = new AwsBedrockHandler({ awsRegion: "us-east-1" })
+		it.each([
+			[false, bedrockDefaultModelId],
+			// The default model has no in-region support, so the routing must reach it too (#1667).
+			[true, `eu.${bedrockDefaultModelId}`],
+		] as const)(
+			"selects the default model when no model ID is configured (cross-region=%s)",
+			(awsUseCrossRegionInference, expectedId) => {
+				const handler = new AwsBedrockHandler({ awsRegion: "eu-west-3", awsUseCrossRegionInference })
 
-			const model = handler.getModel()
+				const model = handler.getModel()
 
-			expect(model.id).toBe(bedrockDefaultModelId)
-			expect(model.info.contextWindow).toBe(bedrockModels[bedrockDefaultModelId].contextWindow)
-		})
+				expect(model.id).toBe(expectedId)
+				expect(model.info.contextWindow).toBe(bedrockModels[bedrockDefaultModelId].contextWindow)
+			},
+		)
 
 		it("should return Claude Fable 5 model info", () => {
 			const handler = new AwsBedrockHandler({
