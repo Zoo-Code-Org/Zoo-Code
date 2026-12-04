@@ -22,7 +22,7 @@ vi.mock("@roo-code/telemetry", () => ({
 
 // Mock dependencies
 vi.mock("../../cache-manager")
-vi.mock("../../../core/ignore/RooIgnoreController", () => ({
+vi.mock("../../../../core/ignore/RooIgnoreController", () => ({
 	RooIgnoreController: vi.fn().mockImplementation(function () {
 		return {
 			validateAccess: vi.fn().mockReturnValue(true),

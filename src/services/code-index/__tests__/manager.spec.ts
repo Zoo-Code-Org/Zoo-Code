@@ -52,6 +52,7 @@ vi.mock("vscode", () => {
 					index: 0,
 				},
 			],
+			onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
 			createFileSystemWatcher: vi.fn().mockReturnValue({
 				onDidCreate: vi.fn().mockReturnValue({ dispose: vi.fn() }),
 				onDidChange: vi.fn().mockReturnValue({ dispose: vi.fn() }),
