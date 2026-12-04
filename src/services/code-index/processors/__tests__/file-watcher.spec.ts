@@ -2,6 +2,7 @@
 
 import * as vscode from "vscode"
 
+import { RooIgnoreController } from "../../../../core/ignore/RooIgnoreController"
 import { FileWatcher } from "../file-watcher"
 import { FilePreparation } from "../file-preparation"
 import { TelemetryService } from "@roo-code/telemetry"
@@ -189,6 +190,73 @@ describe("FileWatcher", () => {
 		vi.useRealTimers()
 	})
 
+	it("leaves initialization and disposal of a supplied ignore controller to its owner", async () => {
+		const ignoreController = new RooIgnoreController("/mock/workspace")
+		const watcher = new FileWatcher(
+			"/mock/workspace",
+			mockContext,
+			mockCacheManager,
+			mockEmbedder,
+			mockVectorStore,
+			mockIgnoreInstance,
+			ignoreController,
+		)
+
+		await watcher.initialize()
+		watcher.dispose()
+
+		expect(ignoreController.initialize).not.toHaveBeenCalled()
+		expect(ignoreController.dispose).not.toHaveBeenCalled()
+	})
+
+	it("does not process files when a watcher stops while the batch is deleting points", async () => {
+		let finishDeletion!: () => void
+		mockVectorStore.deletePointsByMultipleFilePaths.mockReturnValueOnce(
+			new Promise<void>((resolve) => {
+				finishDeletion = resolve
+			}),
+		)
+		const removed = vscode.Uri.file("/mock/workspace/src/removed.ts")
+		const added = vscode.Uri.file("/mock/workspace/src/added.ts")
+		const batch = fileWatcher["processBatch"](
+			new Map([
+				[removed.fsPath, { uri: removed, type: "delete" }],
+				[added.fsPath, { uri: added, type: "create" }],
+			]),
+		)
+		expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledOnce()
+		fileWatcher.dispose()
+		await fileWatcher.initialize()
+		finishDeletion()
+		await batch
+
+		expect(vscode.workspace.fs.readFile).not.toHaveBeenCalled()
+		expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+		expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+	})
+
+	it("does not start embedding a file whose parsing outlasts the watcher", async () => {
+		let finishParsing!: (blocks: Awaited<ReturnType<typeof codeParser.parseFile>>) => void
+		const parse = vi.mocked(codeParser.parseFile)
+		const blocks = await codeParser.parseFile("/mock/workspace/src/file.ts")
+		parse.mockClear()
+		parse.mockReturnValueOnce(
+			new Promise((resolve) => {
+				finishParsing = resolve
+			}),
+		)
+
+		const uri = vscode.Uri.file("/mock/workspace/src/file.ts")
+		const batch = fileWatcher["processBatch"](new Map([[uri.fsPath, { uri, type: "create" }]]))
+		await vi.waitFor(() => expect(parse).toHaveBeenCalledOnce())
+		fileWatcher.dispose()
+		finishParsing(blocks)
+		await batch
+
+		expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+		expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+	})
+
 	it("reuses constructor-created preparation for public processFile without writing points or cache", async () => {
 		const prepare = vi.spyOn(FilePreparation.prototype, "prepareFile")
 		try {
@@ -199,7 +267,7 @@ describe("FileWatcher", () => {
 			expect(preparation["dependencies"].ignoreController).toBe(fileWatcher["ignoreController"])
 			const path = "/mock/workspace/src/file.ts"
 			const result = await fileWatcher.processFile(path)
-			expect(prepare).toHaveBeenNthCalledWith(1, path)
+			expect(prepare).toHaveBeenNthCalledWith(1, path, expect.any(AbortSignal))
 			expect(result).toBe(await prepare.mock.results[0].value)
 			expect(result.status).toBe("processed_for_batching")
 			expect(result.pointsToUpsert).toHaveLength(1)
@@ -208,7 +276,7 @@ describe("FileWatcher", () => {
 			const secondPath = "/mock/workspace/src/second.ts"
 			const secondResult = await fileWatcher.processFile(secondPath)
 			expect(prepare).toHaveBeenCalledTimes(2)
-			expect(prepare).toHaveBeenNthCalledWith(2, secondPath)
+			expect(prepare).toHaveBeenNthCalledWith(2, secondPath, expect.any(AbortSignal))
 			expect(prepare.mock.contexts[0]).toBe(preparation)
 			expect(prepare.mock.contexts[1]).toBe(preparation)
 			expect(secondResult).toBe(await prepare.mock.results[1].value)

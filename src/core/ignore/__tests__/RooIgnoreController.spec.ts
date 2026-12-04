@@ -386,6 +386,12 @@ describe("RooIgnoreController", () => {
 	})
 
 	describe("validateAccess", () => {
+		it("denies access once the controller is disposed", () => {
+			controller.dispose()
+
+			expect(controller.validateAccess("public.txt")).toBe(false)
+		})
+
 		beforeEach(async () => {
 			// Setup .rooignore content
 			mockFileExists.mockResolvedValue(true)

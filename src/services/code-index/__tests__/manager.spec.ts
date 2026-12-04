@@ -1,5 +1,8 @@
+import fs from "fs/promises"
+import { RooIgnoreController } from "../../../core/ignore/RooIgnoreController"
 import { ContextProxy } from "../../../core/config/ContextProxy"
 import { makeExtensionContext } from "../../../test-utils/vscode"
+import { CacheManager } from "../cache-manager"
 import { CodeIndexManager } from "../manager"
 import { CodeIndexManagerRegistry } from "../code-index-manager-registry"
 import { CodeIndexServiceFactory } from "../service-factory"
@@ -491,6 +494,52 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			const disposeSecond = vi.spyOn(second, "dispose")
 			manager.dispose()
 			expect(disposeSecond).toHaveBeenCalledOnce()
+		})
+
+		it("publishes only the newest recreation when gitignore reads overlap", async () => {
+			let finishRead!: (content: string) => void
+			vi.mocked(fs.readFile).mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishRead = resolve
+				}),
+			)
+
+			const stale = manager["_recreateServices"]()
+			await expect(manager["_recreateServices"]()).resolves.toBe(true)
+			const currentController = manager["_rooIgnoreController"]
+			expect(currentController).toBeInstanceOf(RooIgnoreController)
+
+			finishRead("")
+			await expect(stale).resolves.toBe(false)
+			expect(mockServiceFactoryInstance.createServices).toHaveBeenCalledOnce()
+			expect(manager["_rooIgnoreController"]).toBe(currentController)
+		})
+
+		it("does not publish or start services when the manager closes during ignore initialization", async () => {
+			let finishInitialization!: () => void
+			const initialize = vi.spyOn(RooIgnoreController.prototype, "initialize").mockReturnValueOnce(
+				new Promise<void>((resolve) => {
+					finishInitialization = resolve
+				}),
+			)
+			const loadCache = vi.spyOn(CacheManager.prototype, "initialize").mockResolvedValueOnce(undefined)
+			const start = vi.spyOn(CodeIndexOrchestrator.prototype, "startIndexing")
+			try {
+				const initialization = manager.initialize(new ContextProxy(makeExtensionContext()))
+				await vi.waitFor(() => expect(initialize).toHaveBeenCalledOnce())
+				manager.dispose()
+				finishInitialization()
+
+				await expect(initialization).resolves.toEqual({ requiresRestart: false })
+				expect(mockServiceFactoryInstance.createServices).not.toHaveBeenCalled()
+				expect(manager["_rooIgnoreController"]).toBeUndefined()
+				expect(manager["_orchestrator"]).toBeUndefined()
+				expect(start).not.toHaveBeenCalled()
+			} finally {
+				initialize.mockRestore()
+				loadCache.mockRestore()
+				start.mockRestore()
+			}
 		})
 
 		it("should create indexing services without a startup embedder validation request", async () => {

@@ -1,5 +1,7 @@
 // npx vitest core/environment/__tests__/getEnvironmentDetails.spec.ts
 
+import os from "os"
+import path from "path"
 import pWaitFor from "p-wait-for"
 import delay from "delay"
 import type { Mock } from "vitest"
@@ -224,11 +226,14 @@ describe("getEnvironmentDetails", () => {
 	})
 
 	it("gives the full file budget to a project when Desktop is skipped", async () => {
+		const desktop = path.join(os.homedir(), "Desktop")
+		const { arePathsEqual: realArePathsEqual } =
+			await vi.importActual<typeof import("../../../utils/path")>("../../../utils/path")
+		vi.mocked(arePathsEqual).mockImplementation(realArePathsEqual)
 		Object.defineProperty(vscode.workspace, "workspaceFolders", {
 			configurable: true,
-			value: [{ uri: { fsPath: "/test/Desktop" } }, { uri: { fsPath: mockCwd } }],
+			value: [{ uri: { fsPath: desktop } }, { uri: { fsPath: mockCwd } }],
 		})
-		vi.mocked(arePathsEqual).mockImplementation((root) => root === "/test/Desktop")
 		mockProvider.getState.mockResolvedValue({ ...mockState, maxWorkspaceFiles: 1 })
 
 		const details = await getEnvironmentDetails(mockCline as Task, true)

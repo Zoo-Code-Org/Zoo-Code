@@ -26,6 +26,7 @@ export class RooIgnoreController {
 	private readonly failedRoots = new Map<string, number>()
 	private readonly latestLoad = new Map<string, object>()
 	private disposables: vscode.Disposable[] = []
+	private disposed = false
 	rooIgnoreContent: string | undefined
 
 	constructor(cwd: string) {
@@ -163,6 +164,7 @@ export class RooIgnoreController {
 	 * @returns true if file is accessible, false if ignored
 	 */
 	validateAccess(filePath: string): boolean {
+		if (this.disposed) return false
 		// Always allow access if .rooignore does not exist
 		if (this.rooIgnoreContent === undefined && this.otherRootIgnores.size === 0 && this.pendingRoots.size === 0) {
 			return true
@@ -211,6 +213,7 @@ export class RooIgnoreController {
 	 * @returns path of file that is being accessed if it is being accessed, undefined if command is allowed
 	 */
 	validateCommand(command: string): string | undefined {
+		if (this.disposed) return command
 		// Always allow if no .rooignore exists
 		if (this.rooIgnoreContent === undefined && this.otherRootIgnores.size === 0 && this.pendingRoots.size === 0) {
 			return undefined
@@ -281,6 +284,8 @@ export class RooIgnoreController {
 	 * Clean up resources when the controller is no longer needed
 	 */
 	dispose(): void {
+		if (this.disposed) return
+		this.disposed = true
 		this.disposables.forEach((d) => d.dispose())
 		this.disposables = []
 		for (const watchers of this.roots.values()) watchers.forEach((watcher) => watcher.dispose())
