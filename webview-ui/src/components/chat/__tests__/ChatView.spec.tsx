@@ -455,11 +455,18 @@ describe("ChatView - Tool Batching Tests", () => {
 
 	it("groups output reads across non-content rows but keeps assistant text as a boundary", async () => {
 		renderChatView()
-		const read = (ts: number, readEnd: number) => ({
+		const read = (ts: number, readEnd: number, searchPattern?: string) => ({
 			type: "say",
 			say: "tool",
 			ts,
-			text: JSON.stringify({ tool: "readCommandOutput", readStart: 0, readEnd, totalBytes: 12000 }),
+			text: JSON.stringify({
+				tool: "readCommandOutput",
+				readStart: 0,
+				readEnd,
+				totalBytes: 12000,
+				searchPattern,
+				matchCount: searchPattern ? 3 : undefined,
+			}),
 		})
 		mockPostMessage({
 			clineMessages: [
@@ -467,18 +474,34 @@ describe("ChatView - Tool Batching Tests", () => {
 				read(2, 5300),
 				{ type: "say", say: "api_req_started", ts: 3, text: "{}" },
 				{ type: "say", say: "text", ts: 4, text: " \n " },
-				read(5, 5400),
+				read(5, 5400, "warning"),
 				{ type: "say", say: "text", ts: 6, text: "Inspecting the output." },
 				read(7, 5500),
+				{ type: "say", say: "text", ts: 8, text: " ", images: ["data:image/png;base64,AA=="] },
+				read(9, 5600),
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: 10,
+					text: JSON.stringify({
+						cancelReason: "streaming_failed",
+						streamingFailedMessage: "connection lost",
+					}),
+				},
+				read(11, 5700),
 			],
 		})
 
 		await waitFor(() => {
 			const reads = mockVirtuosoState.lastData.filter((message) => message.say === "tool")
-			expect(reads).toHaveLength(2)
-			expect(JSON.parse(reads[0].text ?? "{}").batchCommandOutputReads).toHaveLength(2)
-			expect(mockVirtuosoState.lastData.some((message) => message.text === "Inspecting the output.")).toBe(true)
-			expect(reads[1].ts).toBe(7)
+			expect(reads.map(({ ts }) => ts)).toEqual([2, 7, 9, 11])
+			expect(JSON.parse(reads[0].text ?? "{}").batchCommandOutputReads).toEqual([
+				{ readStart: 0, readEnd: 5300, totalBytes: 12000 },
+				{ readStart: 0, readEnd: 5400, totalBytes: 12000, searchPattern: "warning", matchCount: 3 },
+			])
+			expect(
+				mockVirtuosoState.lastData.filter(({ ts }) => [2, 6, 7, 8, 9, 10, 11].includes(ts)).map(({ ts }) => ts),
+			).toEqual([2, 6, 7, 8, 9, 10, 11])
 		})
 	})
 

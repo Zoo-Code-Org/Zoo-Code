@@ -22,6 +22,7 @@ import { isBoundary, isIgnorableBetweenTargets } from "@src/utils/chatBatchingPr
 
 import type {
 	ClineAsk,
+	ClineApiReqInfo,
 	ClineSayTool,
 	ClineMessage,
 	ExtensionMessage,
@@ -33,6 +34,7 @@ import type {
 import { getCompletionCheckpoint, getSuggestionMode, hasUsableAnswer, isRetiredProvider } from "@roo-code/types"
 
 import { findLast } from "@roo/array"
+import { safeJsonParse } from "@roo/core"
 import {
 	applyEdit,
 	generatedSegments,
@@ -1396,7 +1398,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			},
 			isIgnorableBetweenTargets: (msg) =>
 				msg.type === "say" &&
-				(msg.say === "api_req_started" || (msg.say === "text" && !msg.text?.trim() && !msg.images?.length)),
+				((msg.say === "api_req_started" && !safeJsonParse<ClineApiReqInfo>(msg.text)?.streamingFailedMessage) ||
+					(msg.say === "text" && !msg.text?.trim() && !msg.images?.length)),
 			isBoundary,
 			synthesize: (batch) => {
 				const first = JSON.parse(batch[0].text || "{}") as ClineSayTool
