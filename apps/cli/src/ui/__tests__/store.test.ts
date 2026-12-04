@@ -4,6 +4,11 @@ import { RooCodeSettings } from "@roo-code/types"
 import type { TUIMessage } from "../types.js"
 import { useCLIStore } from "../store.js"
 
+afterEach(() => {
+	// Restore real timers even when an assertion inside a fake-timer test fails.
+	vi.useRealTimers()
+})
+
 describe("useCLIStore", () => {
 	beforeEach(() => {
 		// Reset store to initial state before each test
@@ -301,7 +306,6 @@ describe("useCLIStore", () => {
 			vi.advanceTimersByTime(1000)
 
 			expect(useCLIStore.getState().messages.some((m) => m.id === "1000")).toBe(false)
-			vi.useRealTimers()
 		})
 	})
 
