@@ -457,6 +457,79 @@ describe("LiteLLMHandler", () => {
 			},
 		)
 
+		// The selector's remaining domain: an explicit false flag must not
+		// override the GPT-5 naming branch or the Responses-capability branch
+		// (issue 1865 review 4674944430). Both builders, present and absent
+		// limits.
+		const overrideCases = [
+			{
+				name: "GPT-5 naming",
+				litellmModelId: "gpt-5",
+				record: { requiresMaxCompletionTokens: false },
+			},
+			{
+				name: "Responses capability",
+				litellmModelId: "gpt-6-sol",
+				record: { requiresResponsesApi: true, requiresMaxCompletionTokens: false },
+			},
+		] satisfies { name: string; litellmModelId: string; record: Partial<ModelInfo> }[]
+
+		it.each(
+			overrideCases.flatMap((c) =>
+				([false, true] as const).flatMap((useCompletePrompt) =>
+					([true, false] as const).map((maxTokensPresent) => ({
+						...c,
+						useCompletePrompt,
+						maxTokensPresent,
+					})),
+				),
+			),
+		)(
+			"keeps max_completion_tokens when an explicit false flag meets $name (completePrompt=$useCompletePrompt, maxTokens present=$maxTokensPresent) (issue 1865 review 4674944430)",
+			async ({ litellmModelId, record, useCompletePrompt, maxTokensPresent }) => {
+				const provider = new LiteLLMHandler({
+					...mockOptions,
+					litellmModelId,
+				})
+				const info: ModelInfo = {
+					...litellmDefaultModelInfo,
+					...record,
+					maxTokens: maxTokensPresent ? litellmDefaultModelInfo.maxTokens : undefined,
+				}
+				vi.mocked(getModels).mockResolvedValueOnce({ [litellmModelId]: info })
+
+				if (useCompletePrompt) {
+					mockCreate.mockResolvedValue({ choices: [{ message: { content: "Test response" } }] })
+					await provider.completePrompt("Test prompt")
+				} else {
+					mockCreate.mockReturnValue({
+						withResponse: vi.fn().mockResolvedValue({
+							data: asyncStreamFrom([
+								{
+									choices: [{ delta: { content: "Hello!" } }],
+									usage: { prompt_tokens: 10, completion_tokens: 5 },
+								},
+							]),
+						}),
+					})
+					await collectStream(
+						provider.createMessage("You are a helpful assistant", [
+							{ role: "user", content: "what model are you?" } as Anthropic.Messages.MessageParam,
+						]),
+					)
+				}
+
+				const createCall = mockCreate.mock.calls[0][0]
+				if (maxTokensPresent) {
+					expect(createCall.max_completion_tokens).toBe(litellmDefaultModelInfo.maxTokens)
+					expect(createCall.max_tokens).toBeUndefined()
+				} else {
+					expect(createCall.max_tokens).toBeUndefined()
+					expect(createCall.max_completion_tokens).toBeUndefined()
+				}
+			},
+		)
+
 		it("keeps max_tokens for a catalog alias routed to a non-OpenAI backend (issue 1865)", async () => {
 			const provider = new LiteLLMHandler({
 				...mockOptions,

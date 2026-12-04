@@ -10,6 +10,10 @@
 \* the legacy parameter, and an unbounded model sends neither.
 \* Expect: the fixed rule holds in all 16 states; NoRouted (the issue's bug)
 \* fails RoutedOpenAiGetsCompletion; InvertRouted fails NonOpenaiKeepsMaxTokens.
+\* Result: Fixed holds in all 16 states; NoRouted fails
+\* RoutedOpenAiGetsCompletion; InvertRouted fails NonOpenaiKeepsMaxTokens.
+\* Null result: the spec found no defect beyond the issue 1865 bug.
+\* Cost: TLC checks the three configs in about 5 seconds (measured 4.7 s).
 \* Replay: the alias tests in api/providers/__tests__/lite-llm.spec.ts and the
 \* derivation table in api/providers/fetchers/__tests__/litellm.spec.ts cover
 \* every variant in code. Not modeled: HTTP transport, token accounting, and
