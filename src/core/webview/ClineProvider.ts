@@ -2844,10 +2844,14 @@ export class ClineProvider
 			taskId: id,
 		})
 		try {
-			if (id !== this.getCurrentTask()?.taskId) {
-				// Non-current task.
+			const current = this.getCurrentTask()
+			if (id !== current?.taskId) {
 				const { historyItem } = await this.getTaskWithId(id)
-				await this.createTaskWithHistoryItem(historyItem) // Clears existing task.
+				await this.createTaskWithHistoryItem(historyItem)
+			} else if (current.abort || current.abandoned) {
+				// A failed cancellation lookup leaves the stopped task visible.
+				// A later history lookup can replace it once storage is available.
+				await this.restartTaskIfCurrent(current)
 			}
 
 			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })

@@ -427,7 +427,8 @@ describe("ClineProvider flicker-free cancel", () => {
 		await provider.dispose()
 	})
 
-	it("aborts immediately and skips rehydration if task storage cannot be read", async () => {
+	it("aborts immediately and reopens the task from history once storage recovers", async () => {
+		mockTask2.clineMessages = []
 		const cancelCurrentRequest = vi.fn(() => {})
 		mockTask1.cancelCurrentRequest = cancelCurrentRequest
 		seedRegistry(provider, mockTask1)
@@ -448,6 +449,12 @@ describe("ClineProvider flicker-free cancel", () => {
 
 		await expect(cancellation).resolves.toBeUndefined()
 		expect(rehydrate).not.toHaveBeenCalled()
+		expect(provider.getCurrentTask()).toBe(mockTask1)
+
+		await provider.showTaskWithId(mockTask1.taskId)
+
+		expect(provider.getCurrentTask()).toBe(mockTask2)
+		expect(provider["taskRegistry"].length).toBe(1)
 	})
 
 	it("should not remove current task from stack when rehydrating same taskId", async () => {
