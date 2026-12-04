@@ -1,6 +1,7 @@
 import { providerIdentifiers } from "@roo-code/types"
 import { RooCodeSettings } from "@roo-code/types"
 
+import type { TUIMessage } from "../types.js"
 import { useCLIStore } from "../store.js"
 
 describe("useCLIStore", () => {
@@ -248,6 +249,41 @@ describe("useCLIStore", () => {
 			// After processing, clear the flag
 			store().setIsResumingTask(false)
 			expect(store().isResumingTask).toBe(false)
+		})
+	})
+
+	describe("removeMessage", () => {
+		const box = (id: string, partial: boolean): TUIMessage =>
+			({
+				id,
+				role: "tool",
+				content: `output ${id}`,
+				toolName: "execute_command",
+				toolDisplayName: "bash",
+				originalType: "command_output",
+				partial,
+			}) satisfies TUIMessage
+
+		it("removes the message with the given id and leaves the rest", () => {
+			const { addMessage, removeMessage } = useCLIStore.getState()
+			useCLIStore.setState({ messages: [] })
+
+			addMessage(box("1000", true))
+			addMessage(box("2000", false))
+			removeMessage("1000")
+
+			const messages = useCLIStore.getState().messages
+			expect(messages.map((m) => m.id)).toStrictEqual(["2000"])
+		})
+
+		it("is a no-op when the id does not exist", () => {
+			const { addMessage, removeMessage } = useCLIStore.getState()
+			useCLIStore.setState({ messages: [] })
+
+			addMessage(box("1000", true))
+			removeMessage("9999")
+
+			expect(useCLIStore.getState().messages.map((m) => m.id)).toStrictEqual(["1000"])
 		})
 	})
 

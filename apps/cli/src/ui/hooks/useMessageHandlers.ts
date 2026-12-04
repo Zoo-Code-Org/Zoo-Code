@@ -31,6 +31,8 @@ export interface UseMessageHandlersReturn {
 export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions): UseMessageHandlersReturn {
 	const {
 		addMessage,
+		removeMessage,
+		updateMessage,
 		setPendingAsk,
 		setComplete,
 		setLoading,
@@ -53,6 +55,10 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 	// Track pending command for injecting into command_output toolData
 	const pendingCommandRef = useRef<string | null>(null)
 
+	// Track partial command_output boxes whose live box was replaced by a final
+	// frame, so a state replay of the same frame cannot resurrect them
+	const retiredCommandOutputIds = useRef<Set<string>>(new Set())
+
 	/**
 	 * Map extension "say" messages to TUI messages
 	 */
@@ -72,6 +78,38 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 			if (say === "user_feedback") {
 				seenMessageIds.current.add(messageId)
 				return
+			}
+
+			if (say === "command_output") {
+				if (retiredCommandOutputIds.current.has(messageId)) {
+					// This partial frame's live box was replaced by its final frame; a
+					// replay must not re-add it.
+					return
+				}
+
+				if (!partial) {
+					if (seenMessageIds.current.has(messageId)) {
+						// Same-ts fold: the extension replaced the tail partial message
+						// in place, so this final reuses its ts. Refresh the rendered
+						// box to the final content instead of leaving it streaming.
+						updateMessage(messageId, text || "", false)
+						return
+					}
+
+					// New-ts final: Task#say only folds the final into the tail
+					// partial message, so an interleaved message made the final
+					// arrive under a new ts. Drop the live partial box and retire
+					// its id so the command output renders once.
+					const messages = useCLIStore.getState().messages
+					for (let i = messages.length - 1; i >= 0; i--) {
+						const candidate = messages[i]
+						if (candidate && candidate.originalType === "command_output" && candidate.partial === true) {
+							retiredCommandOutputIds.current.add(candidate.id)
+							removeMessage(candidate.id)
+							break
+						}
+					}
+				}
 			}
 
 			// Skip first text message ONLY for new tasks, not resumed tasks
