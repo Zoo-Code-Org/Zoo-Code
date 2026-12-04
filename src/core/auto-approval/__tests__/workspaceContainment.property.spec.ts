@@ -169,4 +169,55 @@ describe("workspace containment invariants over every write input", () => {
 			}
 		},
 	)
+
+	describe("the pattern matcher requires every target to match", () => {
+		// `isWriteAllowedByPatterns` matches with `every` across the whole target
+		// list (PR 2816 round 2, thread r4797633120). A native-target write
+		// carries `notes.md` and `notes.png`, so only a pattern per target
+		// approves; a list that misses one candidate asks. Without the approve
+		// case, `every` could decay to `some` and the matrix would not notice:
+		// its approve invariant only checks that a pattern or consent exists.
+		const patternInput: Input = {
+			lexicalOutside: true,
+			realOutside: true,
+			nativeTarget: true,
+			allCandidatesChecked: true,
+			writtenOutside: true,
+			allowWrite: false,
+			allowOutsideWrite: false,
+			allowProtected: false,
+			protected: false,
+			patternMatched: true,
+		}
+		writeOracle(patternInput.realOutside)
+
+		it.each([
+			{ name: "a pattern per target approves", patterns: ["notes.md", "notes.png"], expected: "approve" },
+			{ name: "a pattern for one target asks", patterns: ["notes.md"], expected: "ask" },
+		])("with alwaysAllowWrite off and one target outside the workspace, $name", async ({ patterns, expected }) => {
+			const result = await checkAutoApproval({
+				state: {
+					...baseState,
+					alwaysAllowWrite: false,
+					alwaysAllowWriteOutsideWorkspace: false,
+					allowedWriteFiles: patterns,
+				},
+				cwd: CWD,
+				ask: "tool",
+				text: JSON.stringify({
+					tool: "editedExistingFile",
+					path: "notes.md",
+					isOutsideWorkspace: true,
+					isProtected: false,
+				}),
+				isProtected: false,
+				fileTargets: ["notes.md", "notes.png"].map((file): ApprovalFileTarget => ({
+					absolutePath: path.resolve(CWD, file),
+					isOutsideWorkspace: true,
+				})),
+			})
+
+			expect(result.decision).toBe(expected)
+		})
+	})
 })
