@@ -1951,3 +1951,90 @@ describe("OpenAiCodexHandler verbosity", () => {
 		},
 	)
 })
+
+describe("OpenAiCodexHandler.formatFullConversation image block gate", () => {
+	type CapturedPart = { type?: string; text?: string; image_url?: string }
+	type CapturedItem = { role?: string; content?: CapturedPart[] }
+
+	async function formatInput(messages: Anthropic.Messages.MessageParam[]): Promise<CapturedItem[]> {
+		const handler = new OpenAiCodexHandler({ apiModelId: "gpt-5.1-codex" })
+
+		vitest.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
+		vitest.spyOn(openAiCodexOAuthManager, "getAccountId").mockResolvedValue("acct_test")
+
+		const capturedInput: CapturedItem[] = []
+		;(handler as unknown as { client: unknown }).client = {
+			responses: {
+				create: vitest.fn().mockImplementation(async (body: unknown) => {
+					capturedInput.push(...((body as unknown as { input?: CapturedItem[] }).input ?? []))
+					return asyncStreamFrom([
+						{
+							type: "response.completed",
+							response: {
+								id: "r1",
+								status: "completed",
+								output: [],
+								usage: { input_tokens: 1, output_tokens: 1 },
+							},
+						},
+					])
+				}),
+			},
+		}
+
+		await collectStream(handler.createMessage("system", messages))
+		return capturedInput
+	}
+
+	const userWithImage = (source: Record<string, unknown>): Anthropic.Messages.MessageParam[] => [
+		{
+			role: "user",
+			content: [
+				{ type: "text", text: "Look at this:" },
+				{ type: "image", source } as unknown as Anthropic.Messages.ImageBlockParam,
+			],
+		},
+	]
+
+	const findUser = (input: CapturedItem[]): CapturedItem | undefined => input.find((item) => item.role === "user")
+
+	it.each(["image/jpeg", "image/gif", "image/webp"])("emits input_image for the safe type %s", async (mediaType) => {
+		const input = await formatInput(userWithImage({ type: "base64", media_type: mediaType, data: "Zm9vYg==" }))
+		expect(findUser(input)?.content).toContainEqual({
+			type: "input_image",
+			image_url: `data:${mediaType};base64,Zm9vYg==`,
+		})
+	})
+
+	it.each(["image/x-icon", "image/svg+xml", "image/bmp", "image/tiff", "image/avif"])(
+		"emits text metadata without image bytes for %s",
+		async (mediaType) => {
+			const input = await formatInput(
+				userWithImage({ type: "base64", media_type: mediaType, data: "aWNvLWJ5dGVz" }),
+			)
+			const content = findUser(input)?.content ?? []
+			expect(content).not.toContainEqual(expect.objectContaining({ type: "input_image" }))
+			const metadata = content.find((part) => part.type === "input_text" && part.text !== "Look at this:")
+			expect(metadata?.text).toContain(mediaType)
+			expect(metadata?.text).not.toContain("aWNvLWJ5dGVz")
+		},
+	)
+
+	it("emits text metadata for a malformed base64 payload with a safe media type", async () => {
+		const input = await formatInput(
+			userWithImage({ type: "base64", media_type: "image/png", data: "not base64!!" }),
+		)
+		const content = findUser(input)?.content ?? []
+		expect(content).not.toContainEqual(expect.objectContaining({ type: "input_image" }))
+		const metadata = content.find((part) => part.type === "input_text" && part.text !== "Look at this:")
+		expect(metadata?.text).toContain("malformed")
+		expect(metadata?.text).not.toContain("not base64!!")
+	})
+
+	it("never emits a remote URL for a URL-sourced image", async () => {
+		const input = await formatInput(userWithImage({ type: "url", url: "https://example.com/img.png" }))
+		const serialized = JSON.stringify(input)
+		expect(serialized).not.toContain("input_image")
+		expect(serialized).not.toContain("https://example.com")
+	})
+})
