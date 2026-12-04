@@ -547,7 +547,7 @@
 		},
 		"litellmMaxOutputTokens": {
 			"label": "Token đầu ra tối đa",
-			"description": "Ghi đè giới hạn đầu ra gửi kèm mỗi yêu cầu. Giá trị bằng hoặc vượt cửa sổ ngữ cảnh sẽ bị bỏ qua."
+			"description": "Ghi đè giới hạn đầu ra gửi kèm mỗi yêu cầu. Giá trị bằng hoặc vượt cửa sổ ngữ cảnh sẽ bị bỏ qua, và yêu cầu được gửi không kèm giới hạn đầu ra."
 		},
 		"litellmApiKey": "Khóa API LiteLLM",
 		"litellmBaseUrl": "URL cơ sở LiteLLM",

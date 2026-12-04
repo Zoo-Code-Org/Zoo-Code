@@ -139,6 +139,25 @@ describe("LiteLLM", () => {
 		expect(setApiConfigurationField).toHaveBeenCalledWith("modelMaxTokens", undefined)
 	})
 
+	it.each(["-1", "0", "1.5", "abc"])("rejects invalid max output token value %s", (value) => {
+		const setApiConfigurationField = vi.fn()
+		const queryClient = createTestQueryClient()
+
+		renderWithExtensionState(
+			<LiteLLM
+				apiConfiguration={{ apiProvider: providerIdentifiers.litellm }}
+				setApiConfigurationField={setApiConfigurationField}
+				organizationAllowList={organizationAllowList}
+			/>,
+			{ queryClient },
+		)
+
+		const input = screen.getByTestId("litellm-max-output-tokens") as HTMLInputElement
+		fireEvent.input(input, { target: { value } })
+
+		expect(setApiConfigurationField).toHaveBeenCalledWith("modelMaxTokens", undefined)
+	})
+
 	it("recognizes failed refresh responses for the canonical LiteLLM provider", () => {
 		const queryClient = createTestQueryClient()
 		renderWithExtensionState(

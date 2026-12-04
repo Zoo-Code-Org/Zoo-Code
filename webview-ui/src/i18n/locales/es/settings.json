@@ -549,7 +549,7 @@
 		},
 		"litellmMaxOutputTokens": {
 			"label": "Tokens de salida máximos",
-			"description": "Sustituye el límite de salida enviado con cada petición. Un valor igual o superior a la ventana de contexto se ignora."
+			"description": "Sustituye el límite de salida enviado con cada petición. Un valor igual o superior a la ventana de contexto se ignora, y la petición se envía sin límite de salida."
 		},
 		"litellmApiKey": "Clave API de LiteLLM",
 		"litellmBaseUrl": "URL base de LiteLLM",

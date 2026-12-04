@@ -621,7 +621,7 @@
 		},
 		"litellmMaxOutputTokens": {
 			"label": "Max output tokens",
-			"description": "Overrides the output limit sent with each request. A value at or above the model's context window is ignored."
+			"description": "Overrides the output limit sent with each request. A value at or above the model's context window is ignored, and the request carries no output cap."
 		},
 		"litellmApiKey": "LiteLLM API Key",
 		"litellmBaseUrl": "LiteLLM Base URL",

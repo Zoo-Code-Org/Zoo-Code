@@ -547,7 +547,7 @@
 		},
 		"litellmMaxOutputTokens": {
 			"label": "最大输出令牌数",
-			"description": "覆盖每个请求发送的输出上限。等于或超过上下文窗口的值会被忽略。"
+			"description": "覆盖每个请求发送的输出上限。等于或超过上下文窗口的值会被忽略，请求将不携带输出上限。"
 		},
 		"litellmApiKey": "LiteLLM API 密钥",
 		"litellmBaseUrl": "LiteLLM 基础 URL",

@@ -548,7 +548,7 @@
 		},
 		"litellmMaxOutputTokens": {
 			"label": "Maksimum çıktı tokeni",
-			"description": "Her istekle gönderilen çıktı sınırını değiştirir. Bağlam penceresine eşit veya ondan büyük bir değer yok sayılır."
+			"description": "Her istekle gönderilen çıktı sınırını değiştirir. Bağlam penceresine eşit veya ondan büyük bir değer yok sayılır ve istek çıktı sınırı olmadan gönderilir."
 		},
 		"litellmApiKey": "LiteLLM API Anahtarı",
 		"litellmBaseUrl": "LiteLLM Temel URL",

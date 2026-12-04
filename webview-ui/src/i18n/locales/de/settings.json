@@ -548,7 +548,7 @@
 		},
 		"litellmMaxOutputTokens": {
 			"label": "Maximale Ausgabe-Tokens",
-			"description": "Überschreibt das Ausgabelimit, das mit jeder Anfrage gesendet wird. Ein Wert ab der Größe des Kontextfensters wird ignoriert."
+			"description": "Überschreibt das Ausgabelimit, das mit jeder Anfrage gesendet wird. Ein Wert ab der Größe des Kontextfensters wird ignoriert, und die Anfrage enthält kein Ausgabelimit."
 		},
 		"litellmApiKey": "LiteLLM API-Schlüssel",
 		"litellmBaseUrl": "LiteLLM Basis-URL",

@@ -547,7 +547,7 @@
 		},
 		"litellmMaxOutputTokens": {
 			"label": "Token keluaran maksimum",
-			"description": "Mengganti batas keluaran yang dikirim dengan setiap permintaan. Nilai sama dengan atau di atas jendela konteks diabaikan."
+			"description": "Mengganti batas keluaran yang dikirim dengan setiap permintaan. Nilai sama dengan atau di atas jendela konteks diabaikan, dan permintaan dikirim tanpa batas keluaran."
 		},
 		"litellmApiKey": "LiteLLM API Key",
 		"litellmBaseUrl": "LiteLLM Base URL",

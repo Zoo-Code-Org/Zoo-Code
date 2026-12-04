@@ -550,7 +550,7 @@
 		},
 		"litellmMaxOutputTokens": {
 			"label": "Maksymalna liczba tokenów wyjściowych",
-			"description": "Zastępuje limit wyjściowy wysyłany z każdym żądaniem. Wartość równa lub większa od okna kontekstu jest ignorowana."
+			"description": "Zastępuje limit wyjściowy wysyłany z każdym żądaniem. Wartość równa lub większa od okna kontekstu jest ignorowana, a żądanie jest wysyłane bez limitu wyjściowego."
 		},
 		"litellmApiKey": "Klucz API LiteLLM",
 		"litellmBaseUrl": "URL bazowy LiteLLM",
