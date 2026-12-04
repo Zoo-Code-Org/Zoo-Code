@@ -296,6 +296,124 @@ describe("TaskHistoryStore", () => {
 
 			expect(store.get("removed-task")).toBeUndefined()
 		})
+
+		it("publishes a peer record to the readers after a scan without re-basing the save baseline", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "peer-updated", status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+
+			// A second extension host finishes the task: it rewrites this host's history file.
+			const taskFile = path.join(tmpDir, "tasks", "peer-updated", GlobalFileNames.historyItem)
+			const peerRecord = { ...mine, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(taskFile, JSON.stringify(peerRecord))
+
+			await store.reconcile()
+
+			// The readers ClineProvider uses for the history list now report the peer record.
+			const listed = store.getAll().find((item) => item.id === "peer-updated")
+			const scoped = store.getByWorkspace("/test/workspace").find((item) => item.id === "peer-updated")
+			expect(store.get("peer-updated")?.status).toBe("completed")
+			expect(store.get("peer-updated")?.completionResultSummary).toBe("done over there")
+			expect(listed?.status).toBe("completed")
+			expect(scoped?.status).toBe("completed")
+
+			// The save baseline is a separate view: it still holds this host's own record, which is
+			// what a save from a snapshot taken before the peer write diffs against.
+			expect(store["cache"].get("peer-updated")?.status).toBe("active")
+
+			// A write by this host is not shadowed by the peer view either.
+			await store.upsert({ ...mine, tokensOut: 999 })
+			expect(store.get("peer-updated")?.tokensOut).toBe(999)
+			expect(store["cache"].get("peer-updated")?.tokensOut).toBe(999)
+		})
+
+		it("drops the published record when a later scan finds the file equal to the baseline", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "peer-reverted", status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+
+			const taskFile = path.join(tmpDir, "tasks", "peer-reverted", GlobalFileNames.historyItem)
+			const peerRecord = { ...mine, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(taskFile, JSON.stringify(peerRecord))
+			await store.reconcile()
+			expect(store.get("peer-reverted")?.status).toBe("completed")
+
+			// The peer host rewrites the file back to this host's record. The next scan then finds the
+			// file equal to the baseline and retires the published view, so the readers fall back to
+			// this host's own record. The revert carries an explicit timestamp so the scan is not
+			// skipped by the per-file mtime guard.
+			const stamp = new Date(Date.now() + 5000)
+			await fs.writeFile(taskFile, JSON.stringify(store["cache"].get("peer-reverted")))
+			await fs.utimes(taskFile, stamp, stamp)
+			await store.reconcile()
+
+			expect(store.get("peer-reverted")?.status).toBe("active")
+			expect(store.get("peer-reverted")?.completionResultSummary).toBeUndefined()
+			expect(store.getAll().find((item) => item.id === "peer-reverted")?.status).toBe("active")
+		})
+
+		it("lets a forced refresh re-base the record a plain scan had only published", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "peer-forced", status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+
+			const taskFile = path.join(tmpDir, "tasks", "peer-forced", GlobalFileNames.historyItem)
+			const peerRecord = { ...mine, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(taskFile, JSON.stringify(peerRecord))
+
+			await store.reconcile()
+			expect(store.get("peer-forced")?.status).toBe("completed")
+			expect(store["cache"].get("peer-forced")?.status).toBe("active")
+
+			// A forced refresh is the caller asking for disk to become this host's view, so the
+			// divergent record goes to the baseline instead of joining the published view.
+			await store.reconcile({ forceRefresh: true })
+
+			expect(store.get("peer-forced")?.status).toBe("completed")
+			expect(store["cache"].get("peer-forced")?.status).toBe("completed")
+			expect(store["cache"].get("peer-forced")?.completionResultSummary).toBe("done over there")
+			expect(store.getAll().find((item) => item.id === "peer-forced")?.status).toBe("completed")
+		})
+
+		it("stops applying a published record to the list once this host writes its own", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "peer-list", status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+
+			const taskFile = path.join(tmpDir, "tasks", "peer-list", GlobalFileNames.historyItem)
+			const peerRecord = { ...mine, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(taskFile, JSON.stringify(peerRecord))
+			await store.reconcile()
+			expect(store.getAll().find((item) => item.id === "peer-list")?.status).toBe("completed")
+
+			// The published entry names this host's earlier record as its baseline. Once this host
+			// writes, that entry must not put the peer record back over the list.
+			await store.upsert({ ...mine, status: "active", tokensOut: 42 })
+
+			const listed = store.getAll().find((item) => item.id === "peer-list")
+			expect(listed?.status).toBe("active")
+			expect(listed?.tokensOut).toBe(42)
+			expect(store["cache"].get("peer-list")?.tokensOut).toBe(42)
+		})
+
+		it("stops answering a single read from a published record once this host writes its own", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "peer-read", status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+
+			const taskFile = path.join(tmpDir, "tasks", "peer-read", GlobalFileNames.historyItem)
+			const peerRecord = { ...mine, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(taskFile, JSON.stringify(peerRecord))
+			await store.reconcile()
+			expect(store.get("peer-read")?.status).toBe("completed")
+
+			// Same rule as the list: the published entry applies only while its baseline is still
+			// the record this host holds.
+			await store.upsert({ ...mine, status: "active", tokensOut: 42 })
+
+			expect(store.get("peer-read")?.status).toBe("active")
+			expect(store.get("peer-read")?.tokensOut).toBe(42)
+		})
 	})
 
 	describe("concurrent upsert() calls are serialized", () => {

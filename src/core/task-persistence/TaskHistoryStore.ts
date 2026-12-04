@@ -73,6 +73,13 @@ interface DelegationRepairIntent {
  */
 type AutoTitleDiskRead = { kind: "found"; item: HistoryItem } | { kind: "missing" } | { kind: "unreadable" }
 
+/**
+ * A record a reconciliation read from disk beside the record this host already held. `baseline`
+ * is the cache entry the read was taken beside, so the entry stops applying as soon as this host
+ * writes, evicts or re-bases its own record.
+ */
+type RefreshedRecord = { baseline: HistoryItem; item: HistoryItem }
+
 export interface TaskHistoryStoreOptions {
 	/**
 	 * Optional callback invoked inside the write lock after each mutation
@@ -86,6 +93,15 @@ export class TaskHistoryStore {
 	private readonly globalStoragePath: string
 	private readonly onWrite?: (items: HistoryItem[]) => Promise<void>
 	private cache: Map<string, HistoryItem> = new Map()
+	/**
+	 * What the last reconciliation read from disk for a task this host already held. A reader gets
+	 * this record while the entry still names the live cache entry, so a peer update reaches the
+	 * history readers after the fs.watch or periodic reconciliation without the scan moving the peer
+	 * record into `cache` - that entry is the baseline the next save from this host diffs against.
+	 * invalidate(), invalidateAll() and reconcile({ forceRefresh: true }) remain the ways a peer
+	 * record becomes this host's baseline.
+	 */
+	private refreshedRecords: Map<string, RefreshedRecord> = new Map()
 	private taskFileMtimes: Map<string, number> = new Map()
 	private writeLock: Promise<void> = Promise.resolve()
 	private fsWatcher: fsSync.FSWatcher | null = null
@@ -169,16 +185,27 @@ export class TaskHistoryStore {
 
 	/**
 	 * Get a single history item by task ID.
+	 *
+	 * After a reconciliation this is the record the scan read from disk, even though the scan left
+	 * this host's own record in `cache` as the save baseline; see `refreshedRecords`.
 	 */
 	get(taskId: string): HistoryItem | undefined {
-		return this.cache.get(taskId)
+		const refreshed = this.refreshedRecords.get(taskId)
+		return refreshed && refreshed.baseline === this.cache.get(taskId) ? refreshed.item : this.cache.get(taskId)
 	}
 
 	/**
 	 * Get all history items, sorted by timestamp descending (newest first).
+	 *
+	 * Reports the same view `get` does, so the history list `ClineProvider` posts is not held at a
+	 * record a peer host has already replaced.
 	 */
 	getAll(): HistoryItem[] {
-		return Array.from(this.cache.values()).sort((a, b) => b.ts - a.ts)
+		const items = new Map(this.cache)
+		for (const [taskId, refreshed] of this.refreshedRecords) {
+			if (refreshed.baseline === items.get(taskId)) items.set(taskId, refreshed.item)
+		}
+		return Array.from(items.values()).sort((a, b) => b.ts - a.ts)
 	}
 
 	/**
@@ -337,10 +364,10 @@ export class TaskHistoryStore {
 	 * - Tasks on disk but missing from cache: read and add
 	 * - Tasks in cache but missing from disk: remove
 	 *
-	 * - Tasks on disk whose record differs from one this host already holds: left alone.
-	 *   The cached record is the baseline this host's next save diffs against, so adopting a
-	 *   peer's whole record here would re-base it. `invalidate()` and
-	 *   `reconcile({ forceRefresh: true })` are the refresh paths for such a task.
+	 * - Tasks on disk whose record differs from one this host already holds: the record this host
+	 *   holds stays the save baseline, and the record this scan read becomes what `get()` and
+	 *   `getAll()` report, so a peer's completed status reaches the history readers without the scan
+	 *   re-basing the delta a later save from this host diffs against.
 	 */
 	async reconcile(options: { forceRefresh?: boolean } = {}): Promise<void> {
 		// Run through the write lock to prevent interleaving with upsert/delete
@@ -390,9 +417,19 @@ export class TaskHistoryStore {
 						// from disk, a task whose file is gone is evicted below, and a peer's field
 						// updates reach a record this host holds through invalidate(), through
 						// invalidateAll() followed by reconcile(), or through the forced refresh at
-						// startup. This scan does not silently re-base a baseline.
-						if (!deepEqual(previous, item) && (!previous || options.forceRefresh)) {
-							this.cache.set(taskId, item)
+						// startup. This scan does not silently re-base a baseline; it publishes what it read to the
+						// readers instead. A divergent record goes to refreshedRecords, which get() and getAll()
+						// report until this host writes, evicts or re-bases its own record - the entry names that
+						// baseline, so it stops applying the moment the cache entry is no longer the one it was read
+						// beside. A scan that finds the file equal to the baseline drops the entry again.
+						if (!deepEqual(previous, item)) {
+							if (previous && !options.forceRefresh) {
+								this.refreshedRecords.set(taskId, { baseline: previous, item })
+							} else {
+								this.cache.set(taskId, item)
+							}
+						} else {
+							this.refreshedRecords.delete(taskId)
 						}
 					}
 				} catch (error) {

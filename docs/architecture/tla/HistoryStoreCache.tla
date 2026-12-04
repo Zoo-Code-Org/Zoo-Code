@@ -42,22 +42,74 @@
 \* Agent time is not measured.
 \* Property test: src/core/task-persistence/__tests__/TaskHistoryStore.realConcurrency.spec.ts, the
 \* row "keeps this host's own record as the baseline when a reconciliation runs around it".
+\* Second change (PR 1321, review thread 4793464968): get() and getAll() read the host cache, so a
+\* reconcile that kept this host's record also kept the record it read away from every reader. A
+\* history reader then reported this host's field after the file already carried the peer field.
+\* Invariant PeerUpdateReachesReaders: after a reconcile read a peer field beside a record this host
+\* holds, a host read reports the peer field. The host read falls back to the cache only after this
+\* host saved, settled or re-based, which is the save baseline the next delta is measured against.
+\* Mode ReadersStayBlind: the scan keeps the cache, which is the baseline rule, but the readers keep
+\* reading the cache. That is the code before this change and the sabotage for the new invariant.
+\* Expect: Fixed holds PeerUpdateReachesReaders with the three older invariants. ReadersStayBlind
+\* fails PeerUpdateReachesReaders and holds the other three, which isolates the reader half from the
+\* baseline half. The three older sabotage modes keep their verdicts; RefreshEvicts now fails the new
+\* invariant too, because dropping the live entry leaves the reader view empty while scannedPeerField
+\* is set. SettleAdopts is not expected to touch the new invariant.
+\* Not modeled for this change: the mtime skip that decides when a scan re-reads, task ids, and the
+\* delete path that drops a reader view. One record and one reader view are enough to show the order.
+\* Result (second change): Fixed holds PeerUpdateReachesReaders with the three older invariants in 22
+\* states. ReadersStayBlind fails PeerUpdateReachesReaders in 6 states and holds the other three, so
+\* the counterexample is the reader half alone: HostSave, then PeerSave, then Reconcile. RefreshEvicts
+\* fails the new invariant in 7 states too: the scan drops the live entry, so a reader has nothing to
+\* report while the witness that a peer field was scanned is still set. That extra failure was not
+\* expected. RefreshAdopts and SettleAdopts hold the new invariant, as expected, because both publish
+\* what the scan read. check.sh runs the five configs: HistoryStoreCache.cfg passes and the four
+\* variants fail, and the script exits 0.
+\* The per-invariant state counts of the first change moved after the two new state variables joined
+\* the state: RefreshAdopts 17 to 18 (the stale-save count stayed 14), RefreshEvicts 18 to 20, 18 to 20
+\* and 25 to 27, and SettleAdopts 8 to 11 and 12 to 19. Every verdict stayed where the first change
+\* recorded it.
+\* Cost (second change): 30 TLC runs - 25 per-invariant runs over the five modes, four probe runs and
+\* four bisection runs while diagnosing a TLC quirk, then one check.sh run of the five configs. A
+\* per-invariant run takes 0.8 to 1.1 seconds and a five-config check.sh run 5.2 seconds, java start
+\* included; the eight diagnosis runs took 0.2 to 1.1 seconds each. TLC once reported "Successor state
+\* is not assigned" for an action that assigns a variable the empty tuple inside IF ... THEN ... ELSE;
+\* writing the two assignments inside the branches fixed it. That
+\* is a tool report, not a finding about the store. Agent time is not measured.
+\* Property test (second change): src/core/task-persistence/__tests__/TaskHistoryStore.spec.ts, five rows
+\* inside describe("reconcile()"). "publishes a peer record to the readers after a scan without
+\* re-basing the save baseline" is the trace above: the scan reads the peer record, the reader reports
+\* it, the cache does not. "drops the published record when a later scan finds the file equal to the
+\* baseline" covers the Reconcile-equal branch that clears the reader view. "lets a forced refresh
+\* re-base the record a plain scan had only published" covers the forced mode writing the baseline.
+\* "stops applying a published record to the list once this host writes its own" and "stops answering a
+\* single read from a published record once this host writes its own" cover the reader view stopping
+\* when the baseline object is gone. All five are red on the parent file and green here. Four sabotage
+\* runs pin them line by line: deleting the drop leaves a row red, dropping the forced-refresh test from
+\* the branch choice leaves one red, forcing the list guard reds one, and forcing the read guard reds
+\* two. The replay matches the model trace: the scan reads the peer record, the reader reports it, the
+\* cache does not.
+\* Review ratchet (second change): 1 covered, 1 added, 0 gap. PR 1321 thread 4793464968 is added:
+\* the first version of this spec had no reader view, so it could not express the finding. The
+\* baseline half of the same thread was covered by HostRecordIsItsOwnBaseline on the first version.
+
 
 CONSTANT Mode
 
-VARIABLE hostCache, disk, hostSnap, settled, saved
-vars == <<hostCache, disk, hostSnap, settled, saved>>
+VARIABLE hostCache, hostRead, scannedPeerField, disk, hostSnap, settled, saved
+vars == <<hostCache, hostRead, scannedPeerField, disk, hostSnap, settled, saved>>
 
 \* "own" is the value this host wrote. "peer" is the value the other host wrote. "none" is unset.
 FieldVals == {"own", "peer", "none"}
 Record == [field: FieldVals, title: FieldVals]
 NoRecord == <<>>
 
-TypeOK == /\ hostCache \in Record \cup {NoRecord} /\ disk \in Record \cup {NoRecord}
-          /\ hostSnap \in Record \cup {NoRecord} /\ settled \in BOOLEAN /\ saved \in BOOLEAN
+TypeOK == /\ hostCache \in Record \cup {NoRecord} /\ hostRead \in Record \cup {NoRecord}
+          /\ disk \in Record \cup {NoRecord} /\ hostSnap \in Record \cup {NoRecord}
+          /\ scannedPeerField \in BOOLEAN /\ settled \in BOOLEAN /\ saved \in BOOLEAN
 
-Init == /\ hostCache = NoRecord /\ disk = NoRecord /\ hostSnap = NoRecord
-        /\ settled = FALSE /\ saved = FALSE
+Init == /\ hostCache = NoRecord /\ hostRead = NoRecord /\ scannedPeerField = FALSE
+        /\ disk = NoRecord /\ hostSnap = NoRecord /\ settled = FALSE /\ saved = FALSE
 
 \* This host saves its own field value. Its cache and the snapshot it holds both read "own" after.
 HostSave ==
@@ -65,7 +117,8 @@ HostSave ==
     /\ disk' = [field |-> "own", title |-> "none"]
     /\ hostCache' = [field |-> "own", title |-> "none"]
     /\ hostSnap' = [field |-> "own", title |-> "none"]
-    /\ UNCHANGED <<settled, saved>>
+    /\ hostRead' = [field |-> "own", title |-> "none"]
+    /\ UNCHANGED <<settled, saved, scannedPeerField>>
 
 \* The other host saves its field value onto the same record. Its own cache is not a variable: only
 \* the shared file and this host's cache enter the invariants.
@@ -73,25 +126,37 @@ PeerSave ==
     /\ disk # NoRecord
     /\ disk.field # "peer"
     /\ disk' = [field |-> "peer", title |-> disk.title]
-    /\ UNCHANGED <<hostCache, hostSnap, settled, saved>>
+    /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved>>
 
 \* The other host sets the auto title. A settle by this host then reads it and skips its own write.
 PeerTitle ==
     /\ disk # NoRecord
     /\ disk.title # "peer"
     /\ disk' = [field |-> disk.field, title |-> "peer"]
-    /\ UNCHANGED <<hostCache, hostSnap, settled, saved>>
+    /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved>>
 
-\* A reconcile scans the task directory. It adopts a record this host lacks in every mode.
+\* A reconcile scans the task directory. It adopts a record this host lacks in every mode, and it
+\* publishes what it read to the reader view. ReadersStayBlind is the code before the second change:
+\* the cache keeps this host's record, and a reader still reads the cache.
 Reconcile ==
     /\ disk # NoRecord
     /\ (   /\ Mode = "RefreshAdopts"
            /\ hostCache' = disk
+           /\ hostRead' = disk
        \/ /\ Mode = "RefreshEvicts"
-           /\ hostCache' = IF hostCache # NoRecord THEN NoRecord ELSE disk
+           /\ IF hostCache # NoRecord
+                 THEN /\ hostCache' = NoRecord
+                      /\ hostRead' = NoRecord
+                 ELSE /\ hostCache' = disk
+                      /\ hostRead' = disk
+       \/ /\ Mode = "ReadersStayBlind"
+           /\ IF hostCache = NoRecord THEN hostCache' = disk ELSE UNCHANGED hostCache
+           /\ hostRead' = IF hostCache = NoRecord THEN disk ELSE hostCache
        \/ /\ (Mode = "Fixed" \/ Mode = "SettleAdopts")
            /\ IF hostCache = NoRecord THEN hostCache' = disk ELSE UNCHANGED hostCache
+           /\ hostRead' = disk
        )
+    /\ scannedPeerField' = IF disk.field = "peer" THEN TRUE ELSE scannedPeerField
     /\ UNCHANGED <<disk, hostSnap, settled, saved>>
 
 \* The settle path of setAutoTitleIfAbsent: the record carries a peer auto title, so this host skips
@@ -104,6 +169,8 @@ Settle ==
     /\ hostCache' = IF hostCache = NoRecord THEN disk
                        ELSE IF Mode = "SettleAdopts" THEN disk
                             ELSE [hostCache EXCEPT !.title = disk.title]
+    /\ hostRead' = hostCache'
+    /\ scannedPeerField' = FALSE
     /\ settled' = TRUE
     /\ UNCHANGED <<disk, hostSnap, saved>>
 
@@ -118,6 +185,8 @@ StaleSave ==
                   THEN [disk EXCEPT !.field = hostSnap.field]
                   ELSE disk
     /\ hostCache' = disk'
+    /\ hostRead' = disk'
+    /\ scannedPeerField' = FALSE
     /\ saved' = TRUE
     /\ UNCHANGED <<hostSnap, settled>>
 
@@ -135,5 +204,10 @@ PeerTitleCopiesIntoHost ==
 
 \* The consequence: saving the stale snapshot must not put this host's old value back on disk.
 PeerFieldSurvivesStaleSave == IF saved THEN disk # NoRecord /\ disk.field = "peer" ELSE TRUE
+
+\* The reader half of the second change: what the scan read must reach a host read, and it may fall
+\* back to this host's record only when this host saved or settled, which replaces the reader view.
+PeerUpdateReachesReaders ==
+    IF scannedPeerField THEN hostRead # NoRecord /\ hostRead.field = "peer" ELSE TRUE
 
 ====
