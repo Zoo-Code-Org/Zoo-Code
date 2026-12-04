@@ -82,7 +82,10 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 				return
 			}
 
-			if (seenMessageIds.current.has(messageId) && !partial) {
+			// A reasoning completion of a seen id must land: it flips the row
+			// out of the streaming view. Other already-seen finals are replay
+			// echoes and would strip enriched tool fields on upsert.
+			if (seenMessageIds.current.has(messageId) && !partial && say !== "reasoning") {
 				return
 			}
 
