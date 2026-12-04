@@ -682,9 +682,12 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	 * A payload that selects a profile by name and names no provider setting is a profile switch, not a settings
 	 * write. It goes through the activation path, which writes the selected profile's provider settings together
 	 * with its name; the name is taken out of the shared write so the store never carries the new name over
-	 * another profile's settings. A payload that names provider settings keeps the path it had: the shared write,
-	 * the view-local invalidation, and the profile record write. A selected name with no record rejects before
-	 * anything is written, with the message `setActiveProfile` uses.
+	 * another profile's settings. A payload that names provider settings keeps the path it
+	 * had: the shared write, the view-local invalidation, and the profile record write -
+	 * which lands on the profile the payload names, or, when the payload names no profile,
+	 * on the one the shared selection names, so that the record written and the profile in
+	 * force are never two different profiles. A selected name with no record rejects
+	 * before anything is written, with the message `setActiveProfile` uses.
 	 *
 	 * A per-view profile-pair clear is recovery for one view, not part of the shared save. When it
 	 * fails after the shared write landed, the record write, the mode mappings and the refresh still
@@ -695,8 +698,12 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		const values = withoutInvalidDisplaySettings(allValues, (key) =>
 			this.sidebarProvider.log(`[setConfiguration] Ignored an invalid value for ${key}`),
 		)
+		// Whether the payload names provider settings: it decides both halves of the profile
+		// question - whether a bare name is a selection or a stale field, and which record a
+		// settings payload belongs to.
+		const namesProviderSetting = PROVIDER_SETTINGS_KEYS.some((key) => key in values)
 		const selectedProfileName =
-			typeof values.currentApiConfigName === "string" && !PROVIDER_SETTINGS_KEYS.some((key) => key in values)
+			typeof values.currentApiConfigName === "string" && !namesProviderSetting
 				? values.currentApiConfigName
 				: undefined
 		if (selectedProfileName !== undefined && !this.getProfileEntry(selectedProfileName)) {
@@ -742,10 +749,35 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 				// block this catch removes.
 				pinClearFailure = error
 			}
-			await this.sidebarProvider.providerSettingsManager.saveConfig(
-				values.currentApiConfigName || "default",
-				values,
-			)
+			// Which record this write goes to. The payload names one - use it. A payload that
+			// names provider settings and no name must go to the profile the shared selection
+			// names: the invalidation above dropped the pair that used to mask the store, so
+			// that name is what this view and every other reader now follow, and writing under
+			// a name the payload never mentioned updates a record nothing is using while the
+			// record the selection names keeps the provider settings the payload just replaced
+			// in the shared store - a task that records that name reopens on the old provider.
+			// ClineProvider resolves the same way for the OpenRouter callback, where the record
+			// write takes the name from getState() (ClineProvider.ts). A payload that names
+			// neither a provider setting nor a profile is a display-only write: it must not move
+			// the target onto the selected profile, because saveConfig hands back only the
+			// secrets the payload never named, so a display payload reaching that record would
+			// drop the provider fields the record itself carried (ProviderSettingsManager.ts).
+			// Review row 4784331748 (Major, Data Integrity & Integration, created
+			// 2026-12-03T12:00:25Z) reports the first shape.
+			const payloadProfileName =
+				typeof values.currentApiConfigName === "string" && values.currentApiConfigName.length > 0
+					? values.currentApiConfigName
+					: undefined
+			// Consulted only when the payload carries no name of its own: a call that names
+			// the record it wants keeps the path it had, and never pays for a store read.
+			const storeProfileName =
+				payloadProfileName === undefined && namesProviderSetting
+					? this.sidebarProvider.contextProxy.getValue("currentApiConfigName")
+					: undefined
+			const profileRecordName =
+				payloadProfileName ??
+				(typeof storeProfileName === "string" && storeProfileName.length > 0 ? storeProfileName : "default")
+			await this.sidebarProvider.providerSettingsManager.saveConfig(profileRecordName, values)
 			committed.push("profile record")
 		}
 		if (values.modeApiConfigs) {
