@@ -135,6 +135,29 @@ export class AutoApprovalHandler {
 	}
 
 	/**
+	 * Read-only budget probe (PR 2340 review thread 4756204863): true when
+	 * issuing one more request would exceed the configured request-count or
+	 * cost limits. Mirrors the counting math of checkRequestLimit/checkCostLimit
+	 * — the slice since the last reset, the +1 for the request being checked, and
+	 * the cost epsilon — but records nothing and never asks, so callers such as
+	 * the idle-condense gate can decline silently without popping the
+	 * auto-approval prompt from the background.
+	 */
+	wouldExceedLimits(state: GlobalState | undefined, messages: ClineMessage[]): boolean {
+		const messagesAfterReset = messages.slice(this.lastResetMessageIndex)
+
+		const requestCount =
+			messagesAfterReset.filter((msg) => msg.type === "say" && msg.say === "api_req_started").length + 1
+		if (requestCount > (state?.allowedMaxRequests || Infinity)) {
+			return true
+		}
+
+		// Use epsilon for floating-point comparison to avoid precision issues
+		const EPSILON = 0.0001
+		return getApiMetrics(messagesAfterReset).totalCost > (state?.allowedMaxCost || Infinity) + EPSILON
+	}
+
+	/**
 	 * Reset the tracking (typically called when starting a new task)
 	 */
 	resetRequestCount(): void {

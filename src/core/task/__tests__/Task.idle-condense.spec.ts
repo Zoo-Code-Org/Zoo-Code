@@ -1,10 +1,12 @@
 // pnpm --dir src exec vitest run core/task/__tests__/Task.idle-condense.spec.ts
 import type { ClineAsk, ClineMessage, ModelInfo, TokenUsage } from "@roo-code/types"
 
+import { AutoApprovalHandler } from "../../auto-approval"
 import type { ContextManagementResult } from "../../context-management"
 import type { ApiMessage } from "../../task-persistence/apiMessages"
 
 import { Task } from "../Task"
+import { createRateLimitClock } from "../RateLimitClock"
 
 const MODEL_INFO: ModelInfo = {
 	contextWindow: 1_000,
@@ -25,6 +27,8 @@ type StateStub = Partial<{
 	profileIdleCondenseTimes: Record<string, number>
 	currentApiConfigName: string
 	listApiConfigMeta: Array<{ id: string; name: string }>
+	allowedMaxRequests: number
+	allowedMaxCost: number
 }>
 
 const baseState = (overrides: StateStub = {}): StateStub => ({
@@ -131,6 +135,11 @@ function buildTask({
 		value: { getModel: () => ({ id: "test-model" }) },
 	})
 	task["apiConfiguration"] = {}
+	// The idle gate probes the auto-approval budgets and the rate-limit clock,
+	// so mirror the constructor's real instances: fresh, with no recorded
+	// request and no spend, so they stay transparent unless a test arms them.
+	task["autoApprovalHandler"] = new AutoApprovalHandler()
+	task["rateLimitClock"] = createRateLimitClock()
 	const endApiWork = vi.fn()
 	if (realLease) {
 		// Restore the real lease on the instance and double only its two
@@ -265,6 +274,107 @@ describe("Task idle condensing — evaluateIdleCondense", () => {
 		const { task } = buildTask({ modelInfo: noWindow })
 
 		await expect(task["evaluateIdleCondense"]()).resolves.toBeUndefined()
+	})
+
+	// PR 2340 review thread 4756204863: the idle summary is a real provider
+	// request, so an exhausted auto-approval budget must decline it silently
+	// instead of spending past the cap the user limited to manual approval.
+	const withCompletedRequest = (task: Task, cost?: number) => {
+		task["clineMessages"].push({
+			ts: 2,
+			type: "say",
+			say: "api_req_started",
+			text: JSON.stringify(cost === undefined ? {} : { cost }),
+		} as ClineMessage)
+	}
+
+	test("declines the gate once the request budget is exhausted", async () => {
+		const { task } = buildTask({ state: baseState({ allowedMaxRequests: 1 }) })
+		withCompletedRequest(task)
+
+		await expect(task["evaluateIdleCondense"]()).resolves.toBeUndefined()
+	})
+
+	test("declines the gate once the cost budget is exhausted", async () => {
+		const { task } = buildTask({ state: baseState({ allowedMaxCost: 0.1 }) })
+		withCompletedRequest(task, 0.5)
+
+		await expect(task["evaluateIdleCondense"]()).resolves.toBeUndefined()
+	})
+
+	test("keeps the gate open while the budgets have room", async () => {
+		const { task } = buildTask({ state: baseState({ allowedMaxRequests: 10, allowedMaxCost: 5 }) })
+		withCompletedRequest(task, 0.5)
+
+		await expect(task["evaluateIdleCondense"]()).resolves.toBeDefined()
+	})
+})
+
+describe("Task idle condensing — provider rate limit for the summary request", () => {
+	beforeEach(() => {
+		vi.useFakeTimers()
+	})
+
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	test("passes immediately when no rate limit is configured", async () => {
+		const { task } = buildTask()
+
+		await expect(task["waitForRateLimitWindow"](new AbortController().signal)).resolves.toBe(true)
+	})
+
+	// Fixed clock: the double supplies the last-request stamp and performance
+	// is stubbed, so the window math is deterministic under fake timers
+	// regardless of whether they fake performance.now itself.
+	const clockWithLastRequest = (lastRequestTime: number) => ({
+		getLastRequestTime: () => lastRequestTime,
+		recordRequest: vi.fn(),
+	})
+
+	test("waits out the window since the last recorded request", async () => {
+		const { task } = buildTask()
+		Object.defineProperty(task, "apiConfiguration", { value: { rateLimitSeconds: 5 } })
+		vi.spyOn(performance, "now").mockReturnValue(1_000_000)
+		// Two seconds of the five-second window already elapsed.
+		task["rateLimitClock"] = clockWithLastRequest(998_000)
+
+		let settled = false
+		const waiting = task["waitForRateLimitWindow"](new AbortController().signal).then((ok) => {
+			settled = ok
+		})
+
+		await vi.advanceTimersByTimeAsync(2_999)
+		expect(settled).toBe(false)
+		await vi.advanceTimersByTimeAsync(1)
+		await waiting
+		expect(settled).toBe(true)
+	})
+
+	test("resolves false when the idle abort fires during the wait", async () => {
+		const { task } = buildTask()
+		Object.defineProperty(task, "apiConfiguration", { value: { rateLimitSeconds: 60 } })
+		vi.spyOn(performance, "now").mockReturnValue(1_000_000)
+		task["rateLimitClock"] = clockWithLastRequest(999_000)
+		const controller = new AbortController()
+
+		const waiting = task["waitForRateLimitWindow"](controller.signal)
+		await vi.advanceTimersByTimeAsync(1_000)
+		controller.abort()
+
+		await expect(waiting).resolves.toBe(false)
+	})
+
+	test("stamps the shared rate-limit clock before the summary runs", async () => {
+		const { task, condense } = buildTask()
+
+		await task["maybeStartIdleCondenseTimer"]()
+		await vi.advanceTimersByTimeAsync(30_000)
+
+		expect(condense).toHaveBeenCalledTimes(1)
+		// The next real request must now wait behind the summary.
+		expect(task["rateLimitClock"].getLastRequestTime()).toBeDefined()
 	})
 })
 

@@ -2992,6 +2992,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (!state?.idleCondenseContext || !state?.autoCondenseContext) {
 			return undefined
 		}
+		// PR 2340 review thread 4756204863: an idle condense sends a real
+		// summarization request, so it must not spend past a budget the user
+		// capped at manual approval. Decline silently: popping the auto-approval
+		// prompt from the background would be exactly the browsing-user surprise
+		// the exclusions in `hasPendingIdleEligibleAsk` avoid.
+		if (this.autoApprovalHandler.wouldExceedLimits(state, this.combineMessages(this.clineMessages.slice(1)))) {
+			return undefined
+		}
 
 		const { contextTokens } = this.getTokenUsage()
 		if (!contextTokens || contextTokens <= 0) {
@@ -3165,6 +3173,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.idleCondenseAbortController = abortController
 				let result: CondenseContextResult
 				try {
+					// PR 2340 review thread 4756204863: the summary is a real
+					// provider request, so the idle path obeys the configured
+					// rate limit like the request loop does — minus the countdown
+					// say, since a background pause needs no UX — and stamps the
+					// shared clock so the next real request waits for this one.
+					const rateLimitWindowCleared = await this.waitForRateLimitWindow(abortController.signal)
+					if (!rateLimitWindowCleared || this.abort || this.abandoned) {
+						return
+					}
+					this.rateLimitClock.recordRequest()
 					result = await this.condenseContextWithLease(async () => {
 						// Give the user the same in-progress cue a manual condense shows:
 						// the "Condensing context..." row with its busy icon. The chat box
@@ -3215,6 +3233,34 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		} catch (error) {
 			console.error("[Task#onIdleCondenseTimerFired] error:", error)
 		}
+	}
+
+	/**
+	 * Silent rate-limit pause for the idle summary: resolves true once the
+	 * `rateLimitSeconds` window since the last recorded request has elapsed, or
+	 * false when the signal aborts first. No countdown say — the task is idle.
+	 */
+	private waitForRateLimitWindow(signal: AbortSignal): Promise<boolean> {
+		const rateLimitSeconds = this.apiConfiguration?.rateLimitSeconds ?? 0
+		const lastRequestTime = this.rateLimitClock.getLastRequestTime()
+		if (rateLimitSeconds <= 0 || !lastRequestTime) {
+			return Promise.resolve(true)
+		}
+		const waitMs = Math.max(0, rateLimitSeconds * 1000 - (performance.now() - lastRequestTime))
+		if (waitMs <= 0) {
+			return Promise.resolve(true)
+		}
+		return new Promise<boolean>((resolve) => {
+			const timer = setTimeout(() => {
+				signal.removeEventListener("abort", onAbort)
+				resolve(true)
+			}, waitMs)
+			const onAbort = () => {
+				clearTimeout(timer)
+				resolve(false)
+			}
+			signal.addEventListener("abort", onAbort, { once: true })
+		})
 	}
 
 	/**
