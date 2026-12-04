@@ -42,6 +42,7 @@ import type { ApiHandlerOptions } from "../../../shared/api"
 import { MimoHandler } from "../mimo"
 import { convertToR1Format } from "../../transform/r1-format"
 import { sanitizeOpenAiCallId } from "../../../utils/tool-id"
+import { captureError } from "../../../test-utils/errors"
 
 // The wrapped error carries the HTTP status that Task.backoffAndAnnounce uses for its retry
 // header. Read it through a shape check rather than widening the error type.
@@ -903,7 +904,9 @@ describe("MimoHandler", () => {
 		it("should handle API errors with provider prefix", async () => {
 			mockCreate.mockRejectedValueOnce(Object.assign(new Error("401 Unauthorized"), { status: 401 }))
 
-			const failure = await handler.completePrompt("Test prompt").catch((error: unknown) => error)
+			// captureError requires an actual rejection: a resolving completePrompt is the contract
+			// violation this row exists to catch, not a failure to read.
+			const failure = await captureError(handler.completePrompt("Test prompt"))
 			// The prefix alone would pass on a wrapper that dropped the reason. Pin the text the SDK
 			// reported as well, and the status that Task.backoffAndAnnounce reads to pick a retry.
 			expect(failure).toBeInstanceOf(Error)
@@ -930,7 +933,7 @@ describe("MimoHandler", () => {
 		it("should propagate network errors with provider prefix", async () => {
 			mockCreate.mockRejectedValueOnce(new Error("ECONNREFUSED"))
 
-			const failure = await handler.completePrompt("Test prompt").catch((error: unknown) => error)
+			const failure = await captureError(handler.completePrompt("Test prompt"))
 			expect(failure).toBeInstanceOf(Error)
 			// Containment for the same reason as the row above: the doubled prefix is real output of this
 			// path and is left as its own question rather than pinned as the expected shape.
@@ -943,7 +946,7 @@ describe("MimoHandler", () => {
 		it("should propagate rate limit errors with provider prefix", async () => {
 			mockCreate.mockRejectedValueOnce(Object.assign(new Error("429 Too Many Requests"), { status: 429 }))
 
-			const failure = await handler.completePrompt("Test prompt").catch((error: unknown) => error)
+			const failure = await captureError(handler.completePrompt("Test prompt"))
 			expect(failure).toBeInstanceOf(Error)
 			expect((failure as Error).message).toContain("OpenAI completion error: 429 Too Many Requests")
 			// 429 is the status that decides the backoff, so it has to survive the wrap.
