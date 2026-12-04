@@ -4,8 +4,9 @@ import * as fs from "fs/promises"
 import { existsSync } from "fs"
 import * as yaml from "yaml"
 import { z } from "zod"
-import { safeWriteJson } from "../../utils/safeWriteJson"
+import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import type { MarketplaceItem, InstallMarketplaceItemOptions, McpParameter } from "@roo-code/types"
+import { getErrorCode } from "../../utils/errorCode"
 import { GlobalFileNames } from "../../shared/globalFileNames"
 import { ensureSettingsDirectoryExists } from "../../utils/globalContext"
 import type { CustomModesManager } from "../../core/config/CustomModesManager"
@@ -247,7 +248,7 @@ export class SimpleInstaller {
 						)
 					}
 					const latest = z
-						.object({ mcpServers: z.record(z.string(), z.unknown()).optional() })
+						.object({ mcpServers: z.record(z.string(), z.unknown()).nullish() })
 						.passthrough()
 						.parse(existing ?? {})
 					const updated = { ...latest, mcpServers: { ...latest.mcpServers, [serverName]: mcpData } }
@@ -321,32 +322,27 @@ export class SimpleInstaller {
 		const filePath = await this.getMcpFilePath(target)
 
 		try {
-			const existing = await fs.readFile(filePath, "utf-8")
-			const existingData = JSON.parse(existing)
-
-			if (existingData?.mcpServers) {
-				const serverName = item.id
-				delete existingData.mcpServers[serverName]
-
-				// Always write back the file, even if empty
-				await safeWriteJson(
-					filePath,
-					{},
-					{
-						prettyPrint: true,
-						merge: (existing) => {
-							const latest = z
-								.object({ mcpServers: z.record(z.string(), z.unknown()) })
-								.passthrough()
-								.parse(existing)
-							delete latest.mcpServers[serverName]
-							return latest
-						},
+			await fs.readFile(filePath, "utf-8")
+			await safeWriteJson(
+				filePath,
+				{},
+				{
+					prettyPrint: true,
+					merge: (existing) => {
+						const parsed = z
+							.object({ mcpServers: z.record(z.string(), z.unknown()).nullish() })
+							.passthrough()
+							.safeParse(existing)
+						if (!parsed.success) throw new Error("Invalid MCP settings structure")
+						const latest = parsed.data
+						if (!latest.mcpServers || !Object.hasOwn(latest.mcpServers, item.id)) return SKIP_JSON_WRITE
+						delete latest.mcpServers[item.id]
+						return latest
 					},
-				)
-			}
-		} catch {
-			// File doesn't exist or other error, nothing to remove
+				},
+			)
+		} catch (error: unknown) {
+			if (getErrorCode(error) !== "ENOENT") throw error
 		}
 	}
 

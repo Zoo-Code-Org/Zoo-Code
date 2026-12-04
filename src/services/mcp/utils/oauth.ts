@@ -70,6 +70,9 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 		// For issuer "https://example.com/auth/public"
 		//   → "https://example.com/.well-known/oauth-authorization-server/auth/public"
 		const parsed = new URL(authServers[0])
+		const loopbackHttp =
+			parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)
+		if ((parsed.protocol !== "https:" && !loopbackHttp) || parsed.username || parsed.password) return null
 		const base = `${parsed.protocol}//${parsed.host}`
 		const issuePath = parsed.pathname.replace(/\/$/, "") || ""
 		const discoveryUrl = `${base}/.well-known/oauth-authorization-server${issuePath}`
@@ -83,8 +86,10 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 		if (
 			typeof authServerMeta.issuer !== "string" ||
 			authServerMeta.issuer.replace(/\/+$/, "") !== authServers[0].replace(/\/+$/, "")
-		)
+		) {
+			console.warn("[MCP OAuth] Discovery issuer does not match the requested issuer")
 			return null
+		}
 		return { authServerMeta, resourceIndicator }
 	} catch {
 		return null

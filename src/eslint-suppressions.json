@@ -1239,11 +1239,6 @@
 			"count": 18
 		}
 	},
-	"services/mcp/__tests__/SecretStorageService.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
-		}
-	},
 	"services/mcp/utils/__tests__/oauth.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 9

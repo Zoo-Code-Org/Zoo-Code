@@ -49,7 +49,7 @@ import { McpOAuthFlow, type McpOAuthFlowOutcome } from "./McpOAuthFlow"
 import { McpOAuthClientProvider } from "./McpOAuthClientProvider"
 import { arePathsEqual, getWorkspacePath } from "../../utils/path"
 import { injectVariables } from "../../utils/config"
-import { safeWriteJson } from "../../utils/safeWriteJson"
+import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import { sanitizeMcpName, toolNamesMatch } from "../../utils/mcp-name"
 import { ToolRouter } from "../tools/ToolRouter"
 
@@ -210,7 +210,7 @@ export class McpHub {
 	isConnecting: boolean = false
 	private refCount: number = 0 // Reference counter for active clients
 	private configChangeDebounceTimers: Map<string, NodeJS.Timeout> = new Map()
-	private programmaticConfigs = new Map<string, unknown>()
+	private configOperations = new Map<"global" | "project", Promise<void>>()
 	private sanitizedNameRegistry: Map<string, string> = new Map()
 	private initializationPromise: Promise<void>
 	private secretStorage?: SecretStorageService
@@ -377,7 +377,27 @@ export class McpHub {
 		this.configChangeDebounceTimers.set(key, timer)
 	}
 
-	private async handleConfigFileChange(filePath: string, source: "global" | "project"): Promise<void> {
+	/**
+	 * Serializes watcher applies and local writes for each settings source.
+	 * A watcher holds this queue through connection setup. Same-source edits, disables,
+	 * and deletions wait for setup to finish or time out, so an older apply cannot restore them.
+	 */
+	private async withConfigOperation(source: "global" | "project", operation: () => Promise<void>): Promise<void> {
+		const previous = this.configOperations.get(source) ?? Promise.resolve()
+		const current = previous.catch(() => {}).then(operation)
+		this.configOperations.set(source, current)
+		try {
+			await current
+		} finally {
+			if (this.configOperations.get(source) === current) this.configOperations.delete(source)
+		}
+	}
+
+	private handleConfigFileChange(filePath: string, source: "global" | "project"): Promise<void> {
+		return this.withConfigOperation(source, () => this.applyConfigFileChange(filePath, source))
+	}
+
+	private async applyConfigFileChange(filePath: string, source: "global" | "project"): Promise<void> {
 		try {
 			const content = await fs.readFile(filePath, "utf-8")
 			let config: any
@@ -390,10 +410,6 @@ export class McpHub {
 				vscode.window.showErrorMessage(errorMessage)
 				return
 			}
-
-			const expected = this.programmaticConfigs.get(path.resolve(filePath))
-			if (expected && deepEqual(expected, config)) return
-			this.programmaticConfigs.delete(path.resolve(filePath))
 
 			const result = McpSettingsSchema.safeParse(config)
 
@@ -2156,6 +2172,14 @@ export class McpHub {
 		source: "global" | "project",
 		update: (current: Readonly<Record<string, unknown>>) => Record<string, unknown>,
 	): Promise<void> {
+		return this.withConfigOperation(source, () => this.applyServerConfigMutation(serverName, source, update))
+	}
+
+	private async applyServerConfigMutation(
+		serverName: string,
+		source: "global" | "project",
+		update: (current: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+	): Promise<void> {
 		const configPath = source === "project" ? await this.getProjectMcpPath() : await this.getMcpSettingsFilePath()
 		if (!configPath) throw new Error("Project MCP configuration file not found")
 		const normalizedPath = process.platform === "win32" ? configPath.replace(/\\/g, "/") : configPath
@@ -2165,7 +2189,6 @@ export class McpHub {
 			throw new Error("Settings file not accessible")
 		}
 
-		let savedConfig: unknown
 		let appliedUpdate: Record<string, unknown> = {}
 		await safeWriteJson(
 			normalizedPath,
@@ -2180,12 +2203,10 @@ export class McpHub {
 					if (!current) throw new Error(`Server ${serverName} not found in config`)
 					appliedUpdate = update(current)
 					config.mcpServers[serverName] = { ...current, ...appliedUpdate }
-					savedConfig = config
 					return config
 				},
 			},
 		)
-		this.programmaticConfigs.set(path.resolve(normalizedPath), savedConfig)
 		const connection = this.findConnection(serverName, source)
 		if (connection)
 			connection.server.config = JSON.stringify({
@@ -2216,7 +2237,12 @@ export class McpHub {
 		}
 	}
 
-	public async deleteServer(serverName: string, source?: "global" | "project"): Promise<void> {
+	public deleteServer(serverName: string, source?: "global" | "project"): Promise<void> {
+		const serverSource = this.findConnection(serverName, source)?.server.source ?? source ?? "global"
+		return this.withConfigOperation(serverSource, () => this.applyServerDeletion(serverName, source))
+	}
+
+	private async applyServerDeletion(serverName: string, source?: "global" | "project"): Promise<void> {
 		try {
 			// Find the connection to determine if it's a global or project server
 			const connection = this.findConnection(serverName, source)
@@ -2256,9 +2282,12 @@ export class McpHub {
 				{
 					prettyPrint: true,
 					merge: (existing) => {
-						const config = McpSettingsDocumentSchema.parse(existing)
-						servers = config.mcpServers ?? {}
+						const parsed = McpSettingsDocumentSchema.safeParse(existing)
+						if (!parsed.success) throw new Error("Invalid config structure")
+						const config = parsed.data
+						servers = config.mcpServers
 						deleted = Object.hasOwn(servers, serverName)
+						if (!deleted) return SKIP_JSON_WRITE
 						delete servers[serverName]
 						return { ...config, mcpServers: servers }
 					},
@@ -2527,7 +2556,6 @@ export class McpHub {
 
 		for (const flow of this.oauthFlows.values()) flow.finish("removed")
 		this.oauthTokenRetries.clear()
-		this.programmaticConfigs.clear()
 
 		this.removeAllFileWatchers()
 
