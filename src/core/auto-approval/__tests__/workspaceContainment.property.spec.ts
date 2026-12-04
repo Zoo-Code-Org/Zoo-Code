@@ -192,15 +192,18 @@ describe("workspace containment invariants over every write input", () => {
 		writeOracle(patternInput.realOutside)
 
 		it.each([
-			{ name: "a pattern per target approves", patterns: ["notes.md", "notes.png"], expected: "approve" },
-			{ name: "a pattern for one target asks", patterns: ["notes.md"], expected: "ask" },
-		])("with alwaysAllowWrite off and one target outside the workspace, $name", async ({ patterns, expected }) => {
+			{ name: "a pattern per target approves", files: ["notes.md", "notes.png"], expected: "approve" },
+			{ name: "a pattern for one target asks", files: ["notes.md"], expected: "ask" },
+		])("with alwaysAllowWrite off and one target outside the workspace, $name", async ({ files, expected }) => {
 			const result = await checkAutoApproval({
 				state: {
 					...baseState,
 					alwaysAllowWrite: false,
 					alwaysAllowWriteOutsideWorkspace: false,
-					allowedWriteFiles: patterns,
+					// A pattern equal to each target's own absolutePath matches under
+					// both platforms' path rules; a bare name or `**/` glob does not
+					// match the drive-absolute form `path.resolve` yields on Windows.
+					allowedWriteFiles: files.map((file) => path.resolve(CWD, file)),
 				},
 				cwd: CWD,
 				ask: "tool",
