@@ -17,7 +17,13 @@ const mockCreate = vi.fn()
 // Mock OpenAI module
 vi.mock("openai", () => ({
 	// Named export consumed by the provider for abort-error normalization
-	APIUserAbortError: class extends Error {},
+	APIUserAbortError: class extends Error {
+		// Faithful to the SDK class: the real error carries the abort message, and the
+		// timeout classification in handleOpenAIRequestError keys off it.
+		constructor(message = "Request was aborted.") {
+			super(message)
+		}
+	},
 	default: vi.fn(function () {
 		return {
 			chat: {
@@ -496,9 +502,10 @@ describe("BaseOpenAiCompatibleProvider", () => {
 				releaseSecond = resolve
 			})
 			// The second chunk is deferred: it only becomes available after the caller
-			// aborts, so the loop's next for-await pull is a suspension point only the
-			// top-of-loop break can decide on. Removing the break leaks "world"; removing
-			// the post-loop check ends the stream normally instead of rejecting.
+			// aborts, and its pull is started BEFORE the abort below, so the loop's next
+			// for-await pull is a suspension point only the top-of-loop break can decide
+			// on. Removing the break leaks "world"; removing the post-loop check ends the
+			// stream normally instead of rejecting.
 			mockCreate.mockImplementationOnce(() =>
 				(async function* () {
 					yield { choices: [{ delta: { content: "hello " } }] }
@@ -513,23 +520,32 @@ describe("BaseOpenAiCompatibleProvider", () => {
 
 			const first = await gen.next()
 			expect(first.value).toEqual({ type: "text", text: "hello " })
-
+			// Start the collection's first pull BEFORE the abort: the buffered frame is already
+			// in flight when the caller cancels, which is the interleaving the break must
+			// survive - the in-flight pull rejects with the contract, not a leaked chunk.
+			const leaked: unknown[] = []
+			const collected = (async () => {
+				for await (const chunk of gen) {
+					leaked.push(chunk)
+				}
+			})()
+			const pending = await Promise.race([
+				collected.then(
+					() => "settled",
+					() => "settled",
+				),
+				Promise.resolve("pending"),
+			])
+			expect(pending).toBe("pending")
 			controller.abort()
 			releaseSecond()
 
 			// Anything yielded after the abort is a leak: the deferred second chunk
-			// must not come through an aborted stream — only the top-of-loop break
-			// stops the loop from processing content pulled after the abort.
-			const leaked: string[] = []
-			const result = await captureError(
-				(async () => {
-					for await (const chunk of gen) {
-						if (chunk.type === "text") {
-							leaked.push(chunk.text)
-						}
-					}
-				})(),
-			)
+			// must not come through an aborted stream - only the top-of-loop break
+			// stops the loop from processing content pulled after the abort. Record
+			// every event, not just text: a non-text event leaking after the cancel
+			// would otherwise slip past a text-only filter.
+			const result = await captureError(collected)
 
 			expect(leaked).toEqual([])
 			expect(result.name).toBe("AbortError")
@@ -537,7 +553,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			expect(result.message.endsWith("aborted")).toBe(true)
 		})
 
-		it("should wrap a non-abort base_resp stream error with the provider prefix through the iteration wrapper", async () => {
+		it("should surface a non-abort base_resp stream error without double-prefixing the provider name", async () => {
 			mockCreate.mockImplementationOnce(() =>
 				asyncStreamFrom([
 					{
@@ -555,7 +571,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 				})(),
 			)
 
-			expect(result.message).toBe("TestProvider completion error: TestProvider API Error (1041): Invalid token")
+			expect(result.message).toBe("TestProvider API Error (1041): Invalid token")
 		})
 
 		it("should fall back to an Unknown error when a base_resp stream chunk has no status_msg", async () => {
@@ -576,7 +592,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 				})(),
 			)
 
-			expect(result.message).toBe("TestProvider completion error: TestProvider API Error (1041): Unknown error")
+			expect(result.message).toBe("TestProvider API Error (1041): Unknown error")
 		})
 
 		it("should ignore a zero base_resp status_code because 0 is a success sentinel", async () => {
@@ -626,7 +642,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 				})(),
 			)
 
-			expect(result.message).toBe("TestProvider completion error: TestProvider API Error (1001): bad token")
+			expect(result.message).toBe("TestProvider API Error (1001): bad token")
 		})
 
 		it("should fall back to Unknown error when a base_resp status_msg is an empty string", async () => {
@@ -1200,6 +1216,78 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 		expect(postAbort).toMatchObject([{ type: "usage", inputTokens: 3, outputTokens: 5 }])
 		expect(result.name).toBe("AbortError")
 		expect(result.message).toBe("The TestProvider request was aborted")
+	})
+
+	it("records usage from a frame buffered behind a cancellation", async () => {
+		// The usage-bearing frame is parked behind a gate when the caller cancels: the
+		// counters behind that frame are spent, so the final accounting yield must carry
+		// them even though the loop breaks before processing the frame.
+		let releaseSecond = () => {}
+		const secondGate = new Promise<void>((resolve) => {
+			releaseSecond = resolve
+		})
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield { choices: [{ delta: { content: "hello " } }] }
+				await secondGate
+				yield {
+					choices: [{ delta: {}, index: 0 }],
+					usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
+				}
+			})(),
+		)
+
+		const controller = new AbortController()
+		const gen = handler.createMessage("system prompt", [], {
+			taskId: "test-task",
+			abortSignal: controller.signal,
+		})
+		const first = await gen.next()
+		expect(first.value).toMatchObject({ type: "text", text: "hello " })
+
+		controller.abort()
+		releaseSecond()
+
+		const postAbort: unknown[] = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of gen) {
+					postAbort.push(chunk)
+				}
+			})(),
+		)
+
+		expect(postAbort).toHaveLength(1)
+		expect(postAbort).toMatchObject([{ type: "usage", inputTokens: 11, outputTokens: 7 }])
+		expect(result.name).toBe("AbortError")
+	})
+
+	it("rejects with the abort contract when cancellation lands at the last buffered yield", async () => {
+		// A single-chunk final() flush: the caller cancels while holding that last chunk, so
+		// the next pull must raise the contract error instead of ending the stream normally.
+		const controller = new AbortController()
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield { choices: [{ delta: { content: "<think>partial</thi" }, index: 0 }] }
+			})(),
+		)
+		const gen = handler.createMessage("system prompt", [], {
+			taskId: "test-task",
+			abortSignal: controller.signal,
+		})
+		const collected: Array<{ type: string }> = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of gen) {
+					collected.push(chunk)
+					if (collected.length === 2) {
+						controller.abort()
+					}
+				}
+			})(),
+		)
+		expect(collected.map((chunk) => chunk.type)).toEqual(["reasoning", "reasoning"])
+		expect(result.name).toBe("AbortError")
 	})
 
 	it("records the captured usage before an iterator error instead of bypassing it", async () => {

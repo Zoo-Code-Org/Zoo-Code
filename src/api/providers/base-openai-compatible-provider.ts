@@ -40,6 +40,12 @@ type OpenAiRequestConfig = {
 	timeout?: number
 }
 
+/**
+ * Provider-shaped envelope error (base_resp): the message already carries the provider
+ * name, so the stream-loop catch passes it through instead of re-prefixing it.
+ */
+class ProviderEnvelopeError extends Error {}
+
 export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 	extends BaseProvider
 	implements SingleCompletionHandler
@@ -184,6 +190,13 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 
 		try {
 			for await (const chunk of stream) {
+				// Record the counters a frame already returned before the abort check below:
+				// the tokens behind a buffered frame are spent whether or not the caller
+				// stopped before the loop got to process that frame. Optional chain keeps a
+				// null chunk failing at the choices access, not here.
+				if (chunk?.usage) {
+					lastUsage = chunk.usage
+				}
 				// Streaming-loop abort defense: the for-await above already pulled this
 				// chunk; the top-of-loop break stops *processing* (and yielding) buffered
 				// content that arrived after the caller's signal aborted.
@@ -205,7 +218,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 				const baseRespStatusCode = baseRespFields?.["status_code"]
 				const baseRespStatusMsg = baseRespFields?.["status_msg"]
 				if (baseRespStatusCode && baseRespStatusCode !== 0) {
-					throw new Error(
+					throw new ProviderEnvelopeError(
 						`${this.providerName} API Error (${baseRespStatusCode}): ${String(baseRespStatusMsg || "Unknown error")}`,
 					)
 				}
@@ -257,15 +270,16 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 					}
 					activeToolCallIds.clear()
 				}
-
-				if (chunk.usage) {
-					lastUsage = chunk.usage
-				}
 			}
 		} catch (error) {
 			// Normalize here, not after the usage yield: a caller that stops before the next pull must
-			// still see this failure instead of an AbortError from its own later stop.
-			streamError = handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
+			// still see this failure instead of an AbortError from its own later stop. The envelope
+			// error already carries the provider name, so it passes through unwrapped; re-prefixing
+			// it would double the name in every message below.
+			streamError =
+				error instanceof ProviderEnvelopeError
+					? error
+					: handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 			streamFailed = true
 		}
 
@@ -287,11 +301,15 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
 		}
 
-		// Process any remaining content. No cancellation re-check is needed here: the throw above
-		// already covers an aborted caller signal, and matcher.final() is a synchronous array, so
-		// no await exists between that check and this loop in which an abort could appear.
+		// Process any remaining content. TagMatcher.pop() empties the chunk buffer on every
+		// update, so final() yields at most one buffered chunk: the post-flush re-check below
+		// is the flush defense - a cancellation landing at that yield must still surface the
+		// abort contract instead of ending the stream normally on the next pull.
 		for (const processedChunk of matcher.final()) {
 			yield processedChunk
+		}
+		if (signal?.aborted) {
+			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
 		}
 	}
 
