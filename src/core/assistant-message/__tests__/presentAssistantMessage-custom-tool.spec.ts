@@ -90,6 +90,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 			},
 			providerRef: {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -188,6 +189,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 			// Provider says "orchestrator"; task was delegated to "architect".
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "orchestrator",
 						customModes: [],
@@ -482,6 +484,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 			// Mock MCP hub for use_mcp_tool
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -521,6 +524,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 			// poisoned with the enabled value so a live read would flip the gate.
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -569,6 +573,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 			// Disable experiment
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -602,6 +607,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -640,6 +646,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -723,6 +730,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -799,6 +807,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -842,6 +851,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -909,6 +919,7 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
