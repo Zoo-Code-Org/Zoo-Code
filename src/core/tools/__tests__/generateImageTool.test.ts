@@ -1,3 +1,4 @@
+import * as path from "path"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { generateImageTool } from "../GenerateImageTool"
 import { ToolUse } from "../../../shared/tools"
@@ -417,6 +418,50 @@ describe("generateImageTool", () => {
 			// The tool must stop before asking for approval or generating anything
 			expect(mockAskApproval).not.toHaveBeenCalled()
 			expect(OpenRouterHandler).not.toHaveBeenCalled()
+		})
+	})
+
+	describe("approval file targets", () => {
+		it("gates every suffix candidate for an extension-less path and writes the suffixed file", async () => {
+			const completeBlock: ToolUse = {
+				type: "tool_use",
+				name: "generate_image",
+				params: { prompt: "Generate a test image", path: "test-image" },
+				nativeArgs: { prompt: "Generate a test image", path: "test-image" },
+				partial: false,
+			}
+
+			const mockGenerateImage = vi.fn().mockResolvedValue({
+				success: true,
+				imageData: "data:image/jpeg;base64,fakebase64data",
+			})
+
+			vi.mocked(OpenRouterHandler).mockImplementation(function () {
+				// Double assertion: the tool under test only calls generateImage.
+				return { generateImage: mockGenerateImage } as unknown as OpenRouterHandler
+			})
+
+			await generateImageTool.handle(mockCline as Task, completeBlock as ToolUse<"generate_image">, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "test-tool-call-id",
+			})
+
+			// The provider picks the format after the approval, so the approval
+			// must name the bare path plus every suffixed candidate.
+			const context = mockAskApproval.mock.calls[0]?.[4] as
+				{ fileTargets?: readonly { absolutePath: string; isOutsideWorkspace: boolean }[] } | undefined
+			expect(context?.fileTargets?.map((target) => target.absolutePath)).toEqual([
+				path.resolve("/test/workspace", "test-image"),
+				path.resolve("/test/workspace", "test-image.png"),
+				path.resolve("/test/workspace", "test-image.jpg"),
+			])
+			expect(context?.fileTargets?.every((target) => target.isOutsideWorkspace === false)).toBe(true)
+			expect(vi.mocked(fs.writeFile)).toHaveBeenCalledWith(
+				path.resolve("/test/workspace", "test-image.jpg"),
+				expect.any(Buffer),
+			)
 		})
 	})
 })
