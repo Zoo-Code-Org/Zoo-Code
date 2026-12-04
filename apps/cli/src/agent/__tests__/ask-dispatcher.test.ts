@@ -282,4 +282,65 @@ describe("command approval display", () => {
 		})
 		expect(result).toEqual(answered)
 	})
+
+	// Issue 2835. Invariant of docs/architecture/tla/NonInteractiveAsk.tla: HandledImpliesAnswered.
+	// Every MCP payload shape a run can produce: a handled ask has an approval response sent.
+	it.each([
+		["use_mcp_tool", JSON.stringify({ type: "use_mcp_tool", serverName: "srv", toolName: "tool" })],
+		[
+			"access_mcp_resource",
+			JSON.stringify({ type: "access_mcp_resource", serverName: "srv", uri: "file:///a.md" }),
+		],
+		["malformed json", "{not json"],
+		["empty text", ""],
+	])("answers a use_mcp_server ask in non-interactive mode: %s", async (_name, text) => {
+		const { printed, sendMessage, result } = await run("use_mcp_server", text, () => {}, true)
+
+		expect(sendMessage).toHaveBeenCalledExactlyOnceWith(yes)
+		expect(result).toEqual(approved)
+		expect(printed).toContain("[mcp request]")
+	})
+
+	it("answers a use_mcp_server ask without prompting in non-interactive mode", async () => {
+		vi.spyOn(process.stdout, "write").mockReturnValue(true)
+		const promptManager = new PromptManager()
+		const prompt = vi.spyOn(promptManager, "promptForYesNo").mockResolvedValue(true)
+		const sendMessage = vi.fn()
+		const dispatcher = new AskDispatcher({
+			outputManager: new OutputManager(),
+			promptManager,
+			sendMessage,
+			nonInteractive: true,
+		})
+
+		const result = await dispatcher.handleAsk({
+			ts: 1,
+			type: "ask",
+			ask: "use_mcp_server",
+			text: JSON.stringify({ type: "use_mcp_tool", serverName: "srv", toolName: "tool" }),
+		})
+
+		expect(prompt).not.toHaveBeenCalled()
+		expect(sendMessage).toHaveBeenCalledExactlyOnceWith(yes)
+		expect(result).toEqual(approved)
+	})
+
+	// Issue 2835, secondary: the wire payload is camelCase (ClineAskUseMcpServer). The display
+	// showed "unknown" and an empty tool because the parse read only snake_case keys.
+	it.each([
+		[
+			"use_mcp_tool",
+			JSON.stringify({ type: "use_mcp_tool", serverName: "open-design", toolName: "create_project" }),
+			`\n[mcp request]\n  Server: "open-design"\n  Tool: "create_project"\n`,
+		],
+		[
+			"access_mcp_resource",
+			JSON.stringify({ type: "access_mcp_resource", serverName: "docs", uri: "file:///a.md" }),
+			`\n[mcp request]\n  Server: "docs"\n  Resource: "file:///a.md"\n`,
+		],
+	])("renders the names of a camelCase mcp payload: %s", async (_name, text, expected) => {
+		const { printed } = await run("use_mcp_server", text)
+
+		expect(printed).toBe(expected)
+	})
 })
