@@ -13,14 +13,19 @@
 \* the final frame both display - so the transcript shows duplicated blocks.
 \* A second failure: a final retires the WRONG command's live box (the
 \* background trace), swallowing another command's live output.
-\* Fixed sink: a final frame drops the newest live partial box OF ITS OWN
-\* command (identity correlation, size-independent), retires that box id (a
-\* retired id never renders again), and appends the final box once; the
-\* same-ts fold replaces the rendered box with the final frame (no streaming
-\* box survives final delivery); a seen final id never re-renders; a partial
-\* frame whose id already has a box updates it in place (content is an
-\* oracle). The runtime keeps a longest-prefix fallback for frames without an
-\* executionId (version skew); identity correlation is the modeled contract.
+\* A third failure: interleaved messages move the transcript tail, so
+\* Task#say creates SEVERAL partial ids for one execution; a final that
+\* retires only the newest match leaves the older partial ids rendered
+\* beside the final (duplicated output).
+\* Fixed sink: a final frame drops EVERY live partial box OF ITS OWN
+\* command (identity correlation, size-independent), retires all those box
+\* ids (a retired id never renders again), and appends the final box once;
+\* the same-ts fold replaces the rendered box with the final frame AND
+\* retires the execution's other partial ids (the folded box keeps its id);
+\* a seen final id never re-renders; a partial frame whose id already has a
+\* box updates it in place (content is an oracle). The runtime keeps a
+\* longest-prefix fallback for frames without an executionId (version skew);
+\* identity correlation is the modeled contract.
 \* Invariants:
 \*   NoPartialFinalPair   - no command shows both a partial box and a final box.
 \*   DeliveredFinalHasBox - every delivered final frame leaves a final-kind
@@ -37,21 +42,28 @@
 \*   PositionalDrop - the drop picks the NEWEST live partial box without the
 \*                   command identity check (the code before the review-2 fix).
 \*                   Fails NoForeignBoxDrop on the background trace.
+\*   SingleRetire  - the final drops only the newest same-command partial
+\*                   box and the fold leaves the execution's other partial
+\*                   ids alive (the code before the review-4 fix). Fails
+\*                   NoPartialFinalPair on the multi-partial traces.
 \* Expect before the run: base holds; each variant fails exactly its named
 \* invariant (the PositionalDrop cfg lists NoForeignBoxDrop first: the
 \* positional drop can also strand a delivered final on other traces, and TLC
 \* halts at the first violated invariant).
-\* Result: base holds in 232 distinct states. NoDrop fails NoPartialFinalPair
-\* on the live trace. NoRetire fails NoPartialFinalPair on the replay trace.
-\* NoFinalBox fails DeliveredFinalHasBox. PositionalDrop fails
-\* NoForeignBoxDrop on the background trace (final of command 1 retires the
-\* live box of command 2). Null result on the fixed sink: no invariant found
-\* a further defect.
+\* Result: base holds in 952 distinct states. NoDrop fails NoPartialFinalPair on the live trace. NoRetire
+\* fails NoPartialFinalPair on the replay trace. NoFinalBox fails
+\* DeliveredFinalHasBox. PositionalDrop fails NoForeignBoxDrop on the
+\* background trace (final of command 1 retires the live box of command 2).
+\* SingleRetire fails NoPartialFinalPair on the multi-partial traces (the
+\* older partial id survives beside the final). Null result on the fixed
+\* sink: no invariant found a further defect.
 \* Tests: apps/cli/src/ui/hooks/__tests__/useMessageHandlers.test.tsx - the
-\* property sweep mirrors the invariants over all 20 histories (sequential 16
-\* plus the 4 background orders); targeted traces cover executionId
-\* correlation under output truncation, command metadata preservation, the
-\* same-ts fold through addMessage, the debounce window and replays.
+\* property sweep mirrors the invariants over all 24 histories (sequential
+\* 16 plus the 4 background orders plus 4 multi-partial identity frames);
+\* targeted traces cover executionId correlation under output truncation,
+\* command metadata preservation, multi-partial retirement on both final
+\* paths, no-match finals, the same-ts fold through addMessage, the debounce
+\* window and replays.
 \* Review ratchet (PR 2842): round 1 - 2 added (identity-correlated drop +
 \* NoForeignBoxDrop), 1 covered (stale toolData on the fold is content-level),
 \* 1 gap (frame text not modeled). Round 3 - 2 added (the same-ts fold now
@@ -59,7 +71,13 @@
 \* final-kind box, from the review finding; the sink drop is identity-based,
 \* so the data-prefix machinery dissolved - the simplify pass removed it),
 \* 1 gap (the legacy longest-prefix fallback for frames without an
-\* executionId is unmodeled; it only covers version skew).
+\* executionId is unmodeled; it only covers version skew). Round 4 - 2 added
+\* (the input domain now admits several partial boxes per execution, and the
+\* fold branch retires the execution's other partial ids; from the CR
+\* finding on head 371ed2e9b, thread 44ll), 1 gap (without an executionId a
+\* same-execution older partial is indistinguishable from a foreign
+\* nested-content box, so the runtime fallback keeps the single
+\* longest-prefix match; unmodeled, version skew only).
 \* Not modeled: frame text, other say kinds, the webview, the JSON emitter
 \* path, aborts without a final, delivery-order interleaving across commands
 \* (the extension serializes command frames sequentially).
@@ -70,6 +88,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANT Cmds                  \* command executions, delivered in numeric order
 CONSTANT Histories             \* admissible frame histories (set in the MC module)
 CONSTANT FinalSink(_, _)       \* (transcript, finalFrame) -> [tr |-> ..., ret |-> ..., drop |-> ...]
+CONSTANT FoldSink(_, _, _)     \* (transcript, foldIdx, finalFrame) -> [tr |-> ..., ret |-> ..., drop |-> ...]
 CONSTANT RetireGuard(_, _)     \* (ts, retired): this frame's box was replaced
 CONSTANT SeenFinalGuard(_, _)  \* (ts, seen): this final id already rendered
 
@@ -77,13 +96,16 @@ VARIABLES pending, history, delivered, transcript, seen, retired, replays, dropp
 
 vars == <<pending, history, delivered, transcript, seen, retired, replays, dropped>>
 
-PartialTs(c) == c
-FinalTs(c, n) == IF n THEN c + 10 ELSE c
+\* Two partial frames per execution: an interleaved message moves the
+\* transcript tail, so Task#say creates a second partial id instead of
+\* updating the first box. k = 0 is the first chunk, k = 1 the second.
+PartialTs(c, k) == c * 10 + k
+FinalTs(c, n) == IF n THEN c * 10 + 5 ELSE c * 10 + 1
 
-PartialFrame(c) == [cmd |-> c, kind |-> "partial", ts |-> PartialTs(c)]
+PartialFrame(c, k) == [cmd |-> c, kind |-> "partial", ts |-> PartialTs(c, k)]
 FinalFrame(c, n) == [cmd |-> c, kind |-> "final", ts |-> FinalTs(c, n)]
 
-TsValues == (UNION { {PartialTs(c), FinalTs(c, TRUE), FinalTs(c, FALSE)} : c \in Cmds })
+TsValues == (UNION { {PartialTs(c, 0), PartialTs(c, 1), FinalTs(c, TRUE), FinalTs(c, FALSE)} : c \in Cmds })
 
 Frame == [cmd: Cmds, kind: {"partial", "final"}, ts: TsValues]
 DroppedPair == [boxCmd: Cmds, finalCmd: Cmds]
@@ -92,6 +114,13 @@ PartialIdxs(tr, c) == {i \in 1..Len(tr) : tr[i].cmd = c /\ tr[i].kind = "partial
 SameCommandPartialIdx(tr, c) ==
   IF PartialIdxs(tr, c) = {} THEN 0
   ELSE (CHOOSE i \in PartialIdxs(tr, c) : \A j \in PartialIdxs(tr, c) : j <= i)
+
+\* Every live partial box of command c: the ids a final of c must retire.
+RemovedTss(tr, c) == {tr[i].ts : i \in PartialIdxs(tr, c)}
+KeepIdxs(tr, c) == {i \in 1..Len(tr) : ~(tr[i].cmd = c /\ tr[i].kind = "partial")}
+JthKeepIdx(tr, c, j) ==
+  CHOOSE i \in KeepIdxs(tr, c) : Cardinality({m \in KeepIdxs(tr, c) : m < i}) = j - 1
+RemoveAllMatching(tr, c) == [j \in 1..Cardinality(KeepIdxs(tr, c)) |-> tr[JthKeepIdx(tr, c, j)]]
 
 \* The NEWEST live partial box overall - the sabotage's positional rule.
 NewestPartialIdx(tr) ==
@@ -131,10 +160,9 @@ Noop == [tr |-> transcript, seen |-> seen, ret |-> retired, drop |-> <<>>]
 StepFor(f) ==
   IF RetireGuard(f.ts, retired)
   THEN Noop
-  ELSE IF f.kind = "final" /\ SeenFinalGuard(f.ts, seen)
-  THEN LET idx == TsIdx(transcript, f.ts)
-       IN [tr |-> IF idx = 0 THEN transcript ELSE ReplaceAt(transcript, idx, f),
-           seen |-> seen, ret |-> retired, drop |-> <<>>]
+  ELSE IF f.kind = "final" /\ SeenFinalGuard(f.ts, seen) /\ TsIdx(transcript, f.ts) # 0
+  THEN LET s == FoldSink(transcript, TsIdx(transcript, f.ts), f)
+       IN [tr |-> s.tr, seen |-> seen, ret |-> retired \cup s.ret, drop |-> s.drop]
   ELSE IF f.kind = "final"
   THEN LET s == FinalSink(transcript, f)
        IN [tr |-> s.tr, seen |-> seen \cup {f.ts}, ret |-> retired \cup s.ret, drop |-> s.drop]

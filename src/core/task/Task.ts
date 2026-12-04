@@ -2891,6 +2891,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						text,
 						images,
 						partial,
+						progressStatus,
 						contextCondense,
 						contextTruncation,
 					})
@@ -2934,6 +2935,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						say: type,
 						text,
 						images,
+						progressStatus,
 						contextCondense,
 						contextTruncation,
 					})

@@ -101,6 +101,29 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 						preservedCommand = existing?.toolData?.command ?? pendingCommandRef.current ?? undefined
 						preservedExecutionId = executionId ?? existing?.toolData?.executionId
 						pendingCommandRef.current = null
+						// The fold keeps this box id (it becomes the final box), but
+						// older partial ids of the same execution must not survive
+						// beside the final: interleaved messages can create several
+						// partial boxes for one run. Identity frames retire them all;
+						// without an executionId a nested-content box is
+						// indistinguishable from a foreign live box, so nothing extra
+						// is retired (no correlation signal, no drop).
+						if (executionId) {
+							const staleBoxes = useCLIStore
+								.getState()
+								.messages.filter(
+									(m) =>
+										m.id !== messageId &&
+										m.originalType === "command_output" &&
+										m.partial === true &&
+										retiredCommandOutputIds.current.has(m.id) === false &&
+										m.toolData?.executionId === executionId,
+								)
+							for (const box of staleBoxes) {
+								retiredCommandOutputIds.current.add(box.id)
+								removeMessage(box.id)
+							}
+						}
 						addMessage({
 							id: messageId,
 							role: "tool",
@@ -141,9 +164,18 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 								retiredCommandOutputIds.current.has(m.id) === false,
 						)
 					let match: TUIMessage | undefined
+					// Every live box of this execution, not only the newest match:
+					// interleaved messages can create several partial ids for one
+					// run (Task#say folds the final into the tail partial only), and
+					// each of them must be retired with it. Without an executionId
+					// the longest prefix is the only signal; extra prefix matches
+					// can be a foreign command's live box, so only the best match
+					// retires.
+					const matches: TUIMessage[] = []
 					if (executionId) {
 						for (const box of partialBoxes) {
 							if (box.toolData?.executionId === executionId) {
+								matches.push(box)
 								// Keep the last match: the newest live box of this run.
 								match = box
 							}
@@ -158,12 +190,17 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 								match = box
 							}
 						}
+						if (match) {
+							matches.push(match)
+						}
+					}
+					for (const box of matches) {
+						retiredCommandOutputIds.current.add(box.id)
+						removeMessage(box.id)
 					}
 					if (match) {
-						retiredCommandOutputIds.current.add(match.id)
 						preservedCommand = match.toolData?.command ?? pendingCommandRef.current ?? undefined
 						preservedExecutionId = executionId ?? match.toolData?.executionId
-						removeMessage(match.id)
 					}
 				}
 			}

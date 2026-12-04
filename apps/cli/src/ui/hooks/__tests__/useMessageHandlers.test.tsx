@@ -59,7 +59,7 @@ const statePush = (msgs: ClineMessage[]): ExtensionMessage =>
 const commandOutputBoxes = (): ReturnType<typeof useCLIStore.getState>["messages"] =>
 	useCLIStore.getState().messages.filter((m) => m.originalType === "command_output")
 
-/** All 20 admissible frame histories: per command, optional partial + final ts. */
+/** All 24 admissible frame histories: per command, optional partial + final ts (plus multi-partial identity frames). */
 function buildHistories(): Array<{ name: string; frames: ClineMessage[] }> {
 	const histories: Array<{ name: string; frames: ClineMessage[] }> = []
 	// Sequential order: c1 partial, c1 final, c2 partial, c2 final.
@@ -98,6 +98,45 @@ function buildHistories(): Array<{ name: string; frames: ClineMessage[] }> {
 			})
 		}
 	}
+	// Identity frames (progressStatus.executionId) with MULTIPLE partial
+	// timestamps per execution: interleaved messages move the tail, so
+	// Task#say creates a new partial id per stream chunk. Every partial of
+	// an execution must retire with its final, on the new-ts path and on
+	// the same-ts fold.
+	const multiPartial = (base: number, exec: string, newTsFinal: boolean): ClineMessage[] => [
+		say(base, "out a", true, exec),
+		say(base + 2, "out ab", true, exec),
+		say(newTsFinal ? base + 4 : base + 2, "out abc", false, exec),
+	]
+	histories.push({
+		name: "seq multi-partial exec1 new-ts, exec2 new-ts",
+		frames: [...multiPartial(1000, "exec-1", true), ...multiPartial(2000, "exec-2", true)],
+	})
+	histories.push({
+		name: "interleaved multi-partial exec1/exec2 new-ts",
+		frames: [
+			say(1000, "out a", true, "exec-1"),
+			say(2000, "out a", true, "exec-2"),
+			say(1002, "out ab", true, "exec-1"),
+			say(2002, "out ab", true, "exec-2"),
+			say(1004, "out abc", false, "exec-1"),
+			say(2004, "out abc", false, "exec-2"),
+		],
+	})
+	histories.push({
+		name: "seq multi-partial exec1 fold, exec2 fold",
+		frames: [...multiPartial(1000, "exec-1", false), ...multiPartial(2000, "exec-2", false)],
+	})
+	histories.push({
+		name: "bg multi-partial exec1 new-ts, exec2 new-ts",
+		frames: [
+			say(1000, "out a", true, "exec-1"),
+			say(2000, "out a", true, "exec-2"),
+			say(1002, "out ab", true, "exec-1"),
+			say(1004, "out abc", false, "exec-1"),
+			say(2004, "out abc", false, "exec-2"),
+		],
+	})
 	return histories
 }
 
@@ -250,6 +289,53 @@ describe("useMessageHandlers command_output rendering", () => {
 		expect(boxes.map((m) => m.id).sort()).toStrictEqual(["1005", "2000"])
 		expect(boxes.find((m) => m.id === "2000")?.partial).toBe(true)
 		expect(boxes.find((m) => m.id === "2000")?.toolData?.executionId).toBe("exec-2")
+	})
+
+	it("retires every partial box of an execution when the new-ts final arrives", async () => {
+		const handler = await mountHandler()
+
+		// Interleaved messages move the transcript tail, so Task#say creates a
+		// new partial id for the same execution instead of updating the first
+		// box. The final must retire BOTH partial ids, not only the newest.
+		handler(updated(say(1000, "a", true, "exec-1")))
+		handler(updated(say(2000, "B out", true, "exec-2")))
+		handler(updated(say(1002, "ab", true, "exec-1")))
+		handler(updated(say(1004, "abc", false, "exec-1")))
+
+		const boxes = commandOutputBoxes()
+		expect(boxes.map((m) => m.id).sort()).toStrictEqual(["1004", "2000"])
+		expect(boxes.find((m) => m.id === "2000")?.partial).toBe(true)
+		expect(boxes.find((m) => m.id === "1004")?.partial).toBe(false)
+	})
+
+	it("retires every older partial box of an execution on a same-ts fold", async () => {
+		const handler = await mountHandler()
+
+		handler(updated(say(1000, "a", true, "exec-1")))
+		handler(updated(say(2000, "B out", true, "exec-2")))
+		handler(updated(say(1002, "ab", true, "exec-1")))
+		// The final folds into the tail partial's id (that box becomes the
+		// final); the older partial of the same execution must go with it.
+		handler(updated(say(1002, "abc", false, "exec-1")))
+
+		const boxes = commandOutputBoxes()
+		expect(boxes.map((m) => m.id).sort()).toStrictEqual(["1002", "2000"])
+		const folded = boxes.find((m) => m.id === "1002")
+		expect(folded?.partial).toBe(false)
+		expect(folded?.content).toBe("abc")
+	})
+
+	it("drops nothing when the final carries an executionId that matches no partial box", async () => {
+		const handler = await mountHandler()
+
+		// No correlation signal: a final whose executionId belongs to no live
+		// box must not eat a foreign partial.
+		handler(updated(say(1000, "A out", true, "exec-1")))
+		handler(updated(say(1005, "totally unrelated", false, "exec-9")))
+
+		const boxes = commandOutputBoxes()
+		expect(boxes.map((m) => m.id).sort()).toStrictEqual(["1000", "1005"])
+		expect(boxes.find((m) => m.id === "1000")?.partial).toBe(true)
 	})
 
 	it("preserves command metadata when the new-ts final replaces the matched box", async () => {
