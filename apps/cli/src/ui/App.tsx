@@ -162,7 +162,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 	const pendingScrollRef = useRef<{ scrollTop: number; maxScroll: number; isAtBottom: boolean } | null>(null)
 
 	// Toast notifications for ephemeral messages (e.g., mode changes).
-	const { currentToast, showInfo } = useToast()
+	const { currentToast, showInfo, showToast } = useToast()
 
 	const {
 		handleExtensionMessage,
@@ -234,6 +234,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 		mode,
 		sendToExtension,
 		showInfo,
+		showToast,
 		exit,
 		cleanup,
 		toggleFocus,

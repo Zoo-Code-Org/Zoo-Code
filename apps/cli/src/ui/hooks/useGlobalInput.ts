@@ -3,8 +3,11 @@ import { useInput } from "ink"
 import type { WebviewMessage } from "@roo-code/types"
 
 import { matchesGlobalSequence } from "@/lib/utils/input.js"
+import { copyTextToClipboard } from "@/lib/utils/clipboard.js"
+import { copyLastAssistantResponse } from "../utils/messages.js"
 
 import type { ModeResult } from "../components/autocomplete/index.js"
+import type { ToastType } from "./useToast.js"
 import { useUIStateStore } from "../stores/uiStateStore.js"
 import { useCLIStore } from "../store.js"
 
@@ -17,6 +20,7 @@ export interface UseGlobalInputOptions {
 	mode: string
 	sendToExtension: ((msg: WebviewMessage) => void) | null
 	showInfo: (msg: string, duration?: number) => void
+	showToast: (msg: string, type?: ToastType) => void
 	exit: () => void
 	cleanup: () => Promise<void>
 	toggleFocus: () => void
@@ -31,6 +35,7 @@ export interface UseGlobalInputOptions {
  * - Tab: Toggle focus between scroll area and input
  * - Ctrl+M: Cycle through available modes
  * - Ctrl+T: Toggle TODO list viewer
+ * - Ctrl+O: Copy the last assistant response to the clipboard
  * - Escape: Cancel task (when loading) or close TODO viewer
  */
 export function useGlobalInput({
@@ -42,12 +47,13 @@ export function useGlobalInput({
 	mode,
 	sendToExtension,
 	showInfo,
+	showToast,
 	exit,
 	cleanup,
 	toggleFocus,
 	closePicker,
 }: UseGlobalInputOptions): void {
-	const { isLoading, currentTodos } = useCLIStore()
+	const { isLoading, currentTodos, messages } = useCLIStore()
 	const {
 		showTodoViewer,
 		setShowTodoViewer,
@@ -117,6 +123,12 @@ export function useGlobalInput({
 				showInfo("No TODO list available", 2000)
 				setShowTodoViewer(false)
 			}
+			return
+		}
+
+		// Ctrl+O to copy the last assistant response to the clipboard
+		if (matchesGlobalSequence(input, key, "ctrl-o")) {
+			void copyLastAssistantResponse(messages, copyTextToClipboard, showToast)
 			return
 		}
 
