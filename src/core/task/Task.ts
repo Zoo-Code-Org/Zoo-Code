@@ -2739,7 +2739,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// let a future idle period condense again even if the last action condensed.
 		this.cancelIdleCondenseTimer()
 		// Invalidate any idle-condense evaluation already in flight: the user's
-		// update must not be summarized away by a condense started before it.
+		// update must not be summarized away by a condense started before it
+		// (PR 2340 review thread 4756204873). A summarization request that has
+		// already been issued is deliberately allowed to finish: the history
+		// barrier in `condenseContextWithLease` holds this response pending until
+		// the summary commits, so the user's update is applied after it rather
+		// than overwritten, and the cancel button (`cancelCurrentRequest`) is the
+		// explicit stop for an in-flight request.
 		this.idleCondenseActivitySeq++
 		this.lastActionWasCondense = false
 
