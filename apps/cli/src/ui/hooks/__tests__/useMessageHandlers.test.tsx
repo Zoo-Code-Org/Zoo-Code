@@ -56,6 +56,23 @@ describe("useMessageHandlers state wiring", () => {
 		expect(useCLIStore.getState().apiConfiguration).toBeNull()
 	})
 
+	it("keeps the stored apiConfiguration when a later state message omits it", () => {
+		render(<Probe />)
+		if (!handlers) {
+			throw new Error("probe did not render")
+		}
+
+		const config = {
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "claude-opus-4-6-profile",
+		} as ProviderSettings
+		handlers.handleExtensionMessage(buildStateMessage({ apiConfiguration: config, mode: "code" }))
+
+		handlers.handleExtensionMessage(buildStateMessage({ mode: "code" }))
+
+		expect(useCLIStore.getState().apiConfiguration).toBe(config)
+	})
+
 	it("keeps the current mode wiring working alongside the apiConfiguration", () => {
 		render(<Probe />)
 		if (!handlers) {
