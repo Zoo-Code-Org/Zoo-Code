@@ -183,6 +183,16 @@ const launchSuiteSnapshot = (() => {
 	}
 })()
 
+// Counts the calls a double received for one key. A value matcher cannot reject a
+// write outright: expect.anything() does not match undefined or null, so the count of
+// calls that name the key is the check that holds whatever value was passed, an unset
+// one included. The parameter is typed as unknown so a typed mock can be passed
+// without re-asserting its shape at each call site.
+const callsNaming = (setter: unknown, key: string): number => {
+	const { mock } = setter as { mock: { calls: unknown[][] } }
+	return mock.calls.filter((call: unknown[]) => call[0] === key).length
+}
+
 describe("webviewMessageHandler - Copilot authentication", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -3360,9 +3370,122 @@ describe("webviewMessageHandler - destructiveCommandGuardEnabled", () => {
 			},
 		})
 
-		expect(mockClineProvider.setValue).not.toHaveBeenCalledWith("viewStates", expect.anything())
-		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith("viewStates", expect.anything())
+		// The count of calls whose first argument is the key is what rejects the write
+		// outright: a value matcher cannot do it, because expect.anything() does not match
+		// undefined or null and a forwarded viewStates could carry either. The sibling key
+		// keeps its positive check: the payload still persists normally next door.
+		expect(callsNaming(mockClineProvider.setValue, "viewStates")).toBe(0)
+		expect(callsNaming(mockClineProvider.contextProxy.setValue, "viewStates")).toBe(0)
 		expect(mockClineProvider.setValue).toHaveBeenCalledWith("alwaysDenyUnapprovedCommands", true)
+	})
+
+	// The pending check the review path asks for: the row holds the write channel open,
+	// looks at storage while a write is still in flight, and only after releasing the
+	// gate looks at what reached storage. While the gate is held nothing has been
+	// written, so the stored viewStates map is still the one this row seeded - and the
+	// key has not been named on either setter either.
+	it("keeps the stored viewStates map untouched while the settings write is still in flight", async () => {
+		const storedState: Record<string, unknown> = {
+			viewStates: { "sidebar-pin": { currentApiConfigName: "pinned-profile" } },
+		}
+		const storedViewStates = { ...(storedState.viewStates as Record<string, unknown>) }
+		const storeDouble = vi.mocked(mockClineProvider.contextProxy.setValue)
+		const previousStoreImplementation = storeDouble.getMockImplementation()
+		// What a forwarded viewStates would have arrived as, recorded so the row can tell
+		// "the key was never named" from "it was named with an unset value".
+		const forwardedViewStates: unknown[] = []
+		let releaseStore = () => {}
+		const storeGate = new Promise<void>((resolve) => {
+			releaseStore = resolve
+		})
+		let writesReachedStore = 0
+		// The double stands in for the store the provider write delegates to: it counts the
+		// arrival, waits for the gate, and only then applies the write, so a read taken
+		// while the gate is held sees storage as it was before the call.
+		storeDouble.mockImplementation(async (key: string, value: unknown) => {
+			writesReachedStore++
+			await storeGate
+			if (key === "viewStates") {
+				forwardedViewStates.push(value)
+			}
+			storedState[key] = value
+		})
+		const handler = webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: {
+				viewStates: { injected: { mode: "architect" } },
+				alwaysDenyUnapprovedCommands: true,
+			},
+		})
+		try {
+			await vi.waitFor(() => expect(writesReachedStore).toBeGreaterThan(0), { timeout: 5000, interval: 25 })
+			expect(storedState.viewStates).toEqual(storedViewStates)
+			expect(callsNaming(mockClineProvider.setValue, "viewStates")).toBe(0)
+			expect(callsNaming(mockClineProvider.contextProxy.setValue, "viewStates")).toBe(0)
+			releaseStore()
+			await handler
+			// Released: the sibling setting landed, and the server-owned map is still the one
+			// this row seeded, with no forwarded value recorded at all.
+			expect(storedState.alwaysDenyUnapprovedCommands).toBe(true)
+			expect(storedState.viewStates).toEqual(storedViewStates)
+			expect(forwardedViewStates).toHaveLength(0)
+			expect(callsNaming(mockClineProvider.setValue, "viewStates")).toBe(0)
+			expect(callsNaming(mockClineProvider.contextProxy.setValue, "viewStates")).toBe(0)
+		} finally {
+			releaseStore()
+			await handler.catch(() => undefined)
+			// Put the implementation back into the double itself rather than relying on
+			// mockRestore or clearAllMocks: this double is a module-level vi.fn shared by every
+			// suite in the file, and clearing only wipes call history. The double arrived with
+			// no implementation at all - a call through it resolved to undefined - so the
+			// hand-back installs an immediately-resolved stub, which is what the row found.
+			if (previousStoreImplementation) {
+				storeDouble.mockImplementation(previousStoreImplementation)
+			} else {
+				storeDouble.mockResolvedValue(undefined)
+			}
+		}
+	})
+
+	// The hole the finding names: undefined does not match expect.anything(), so the
+	// matcher this row replaces could not have rejected the write even if the handler
+	// had forwarded it. The payload carries viewStates with no value at all - the
+	// shape that would clear the stored map - and the row shows both forms side by
+	// side: the matcher is green either way, the count is green only because the write
+	// never happened.
+	it("rejects a viewStates payload that carries no value, which expect.anything() cannot see", async () => {
+		const storedState: Record<string, unknown> = {
+			viewStates: { "sidebar-pin": { currentApiConfigName: "pinned-profile" } },
+		}
+		const storedViewStates = { ...(storedState.viewStates as Record<string, unknown>) }
+		const storeDouble = vi.mocked(mockClineProvider.contextProxy.setValue)
+		const previousStoreImplementation = storeDouble.getMockImplementation()
+		storeDouble.mockImplementation(async (key: string, value: unknown) => {
+			storedState[key] = value
+		})
+		try {
+			await webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { viewStates: undefined, alwaysDenyUnapprovedCommands: false },
+			})
+			// The matcher the row used before: green for a call it cannot see, so it is not a
+			// check that holds an unset value.
+			expect(mockClineProvider.setValue).not.toHaveBeenCalledWith("viewStates", expect.anything())
+			// The count: green only because no call named the key on either setter.
+			expect(callsNaming(mockClineProvider.setValue, "viewStates")).toBe(0)
+			expect(callsNaming(mockClineProvider.contextProxy.setValue, "viewStates")).toBe(0)
+			// And the consequence the matcher could not have caught: an unset value that reached
+			// the store would have replaced the map this row seeded, which this read would then
+			// fail on.
+			expect(storedState.viewStates).toEqual(storedViewStates)
+			expect(storedState.alwaysDenyUnapprovedCommands).toBe(false)
+		} finally {
+			if (previousStoreImplementation) {
+				storeDouble.mockImplementation(previousStoreImplementation)
+			} else {
+				storeDouble.mockResolvedValue(undefined)
+			}
+		}
 	})
 })
 
