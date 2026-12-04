@@ -56,8 +56,8 @@ import { AwsBedrockHandler } from "../bedrock"
 import { ConverseStreamCommand, BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime"
 import {
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
+	BEDROCK_GLOBAL_INFERENCE_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
-	bedrockDefaultModelId,
 	bedrockModels,
 	SERVICE_TIER_KEY,
 	ApiProviderError,
@@ -274,40 +274,101 @@ describe("AwsBedrockHandler", () => {
 			expect(modelInfo.info.maxTokens).toBe(4096)
 		})
 
-		it("should resolve amazon.ergo-1.0 to its own registry entry, not the default model", () => {
+		it("uses the published Ergo Global registry values", () => {
+			expect(bedrockModels["amazon.ergo-1.0"]).toMatchObject({
+				contextWindow: 1_000_000,
+				maxTokens: 131_072,
+				supportsImages: false,
+				supportsPromptCache: true,
+				inputPrice: 1,
+				outputPrice: 3,
+				cacheReadsPrice: 0.03,
+				cacheWritesPrice: 1.25,
+			})
+		})
+		it("offers Global inference for Ergo", () => {
+			expect(BEDROCK_GLOBAL_INFERENCE_MODEL_IDS).toContain("amazon.ergo-1.0")
+		})
+
+		it.each(["global", "us"])("preserves the Ergo %s inference-profile ARN in the request", async (profile) => {
+			const arn = `arn:aws:bedrock:us-east-1:123456789012:inference-profile/${profile}.amazon.ergo-1.0`
 			const ergoHandler = new AwsBedrockHandler({
-				apiModelId: "amazon.ergo-1.0",
+				awsCustomArn: arn,
+				awsRegion: "us-east-1",
 				awsAccessKey: "test-access-key",
 				awsSecretKey: "test-secret-key",
-				awsRegion: "us-east-1",
 			})
-
-			const modelInfo = ergoHandler.getModel()
-			expect(modelInfo.id).toBe("amazon.ergo-1.0")
-			expect(modelInfo.id).not.toBe(bedrockDefaultModelId)
-			expect(modelInfo.info).toMatchObject(bedrockModels["amazon.ergo-1.0"])
+			await ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next()
+			expect(mockConverseStreamCommand.mock.calls[0][0].modelId).toBe(arn)
+			expect(ergoHandler.getModel().info.contextWindow).toBe(1_000_000)
+			expect(ergoHandler.getModel().info).toMatchObject(
+				profile === "us"
+					? {
+							inputPrice: 1.1,
+							outputPrice: 3.3,
+							cacheReadsPrice: 0.033,
+							cacheWritesPrice: 1.375,
+						}
+					: { inputPrice: 1, outputPrice: 3, cacheReadsPrice: 0.03, cacheWritesPrice: 1.25 },
+			)
 		})
 
-		it("should resolve a custom foundation-model ARN for amazon.ergo-1.0 to its registry entry", () => {
-			const ergoArnHandler = new AwsBedrockHandler({
-				awsCustomArn: "arn:aws:bedrock:us-east-1:123456789012:foundation-model/amazon.ergo-1.0",
-				awsAccessKey: "test-access-key",
-				awsSecretKey: "test-secret-key",
-				awsRegion: "us-east-1",
+		it.each(
+			["us-east-1", "us-west-2", "eu-west-1", "ap-southeast-2", "ap-northeast-1", "ca-central-1"].flatMap(
+				(awsRegion) =>
+					[undefined, false, true].flatMap((awsUseGlobalInference) =>
+						[undefined, false, true].map((awsUseCrossRegionInference) => ({
+							awsRegion,
+							awsUseGlobalInference,
+							awsUseCrossRegionInference,
+						})),
+					),
+			),
+		)("sends a supported Ergo profile for %j", async (options) => {
+			const createHandler = () =>
+				new AwsBedrockHandler({
+					apiModelId: "amazon.ergo-1.0",
+					awsAccessKey: "test-access-key",
+					awsSecretKey: "test-secret-key",
+					...options,
+				})
+			const expectedProfile = options.awsUseGlobalInference
+				? "global"
+				: options.awsUseCrossRegionInference && options.awsRegion.startsWith("us-")
+					? "us"
+					: "reject"
+			const ergoHandler = createHandler()
+			if (expectedProfile === "reject") {
+				expect(ergoHandler.getModel().id).toBe("amazon.ergo-1.0")
+				await expect(
+					ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next(),
+				).rejects.toThrow("Amazon Ergo 1.0 requires Global inference or US cross-region inference.")
+				await expect(ergoHandler.completePrompt("Hello")).rejects.toThrow(
+					"Amazon Ergo 1.0 requires Global inference or US cross-region inference.",
+				)
+				expect(mockConverseStreamCommand).not.toHaveBeenCalled()
+				expect(ConverseCommand).not.toHaveBeenCalled()
+				expect(ergoHandler["client"].send).not.toHaveBeenCalled()
+				return
+			}
+			await ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next()
+			expect(mockConverseStreamCommand.mock.calls[0][0]).toMatchObject({
+				modelId: `${expectedProfile}.amazon.ergo-1.0`,
+				inferenceConfig: { maxTokens: expect.any(Number) },
 			})
-
-			const modelInfo = ergoArnHandler.getModel()
-			// A foundation-model ARN invokes the model it names, so the payload keeps the registry model ID.
-			expect(modelInfo.id).toBe("amazon.ergo-1.0")
-			expect(modelInfo.id).not.toBe(bedrockDefaultModelId)
-			expect(modelInfo.info).toMatchObject(bedrockModels["amazon.ergo-1.0"])
-		})
-
-		it("should resolve amazon.ergo-1.0 by ID through getModelById", () => {
-			const model = handler.getModelById("amazon.ergo-1.0")
-			expect(model.id).toBe("amazon.ergo-1.0")
-			expect(model.id).not.toBe(bedrockDefaultModelId)
-			expect(model.info).toMatchObject(bedrockModels["amazon.ergo-1.0"])
+			expect(mockConverseStreamCommand.mock.calls[0][0].inferenceConfig?.maxTokens).toBeGreaterThanOrEqual(8192)
+			await ergoHandler.completePrompt("Hello")
+			expect(vi.mocked(ConverseCommand).mock.calls[0][0].modelId).toBe(`${expectedProfile}.amazon.ergo-1.0`)
+			expect(ergoHandler.getModel().info).toMatchObject(
+				expectedProfile === "us"
+					? {
+							inputPrice: 1.1,
+							outputPrice: 3.3,
+							cacheReadsPrice: 0.033,
+							cacheWritesPrice: 1.375,
+						}
+					: { inputPrice: 1, outputPrice: 3, cacheReadsPrice: 0.03, cacheWritesPrice: 1.25 },
+			)
 		})
 	})
 

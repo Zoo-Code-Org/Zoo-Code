@@ -1025,7 +1025,8 @@
 		"modelNotAllowed": "モデル「{{model}}」はプロバイダー「{{provider}}」に対して組織によって許可されていません",
 		"profileInvalid": "このプロファイルには、組織によって許可されていないプロバイダーまたはモデルが含まれています",
 		"qwenCodeOauthPath": "有効なOAuth認証情報のパスを提供する必要があります",
-		"zooGatewaySignIn": "Zoo Gatewayを使用するにはZoo Codeにサインインしてください。"
+		"zooGatewaySignIn": "Zoo Gatewayを使用するにはZoo Codeにサインインしてください。",
+		"bedrockErgoInference": "Amazon Ergo 1.0 にはグローバル推論または米国内のクロスリージョン推論が必要です。グローバル推論を有効にするか、米国のリージョンを選択してクロスリージョン推論を有効にしてください。"
 	},
 	"placeholders": {
 		"apiKey": "API キーを入力...",

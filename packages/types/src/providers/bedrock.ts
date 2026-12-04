@@ -17,6 +17,24 @@ export const bedrockDefaultModelId: BedrockModelId = "anthropic.claude-sonnet-4-
 
 export const bedrockDefaultPromptRouterModelId: BedrockModelId = "anthropic.claude-3-sonnet-20240229-v1:0"
 
+// US inference prices per million tokens. The registry entry uses Global prices.
+export const BEDROCK_ERGO_US_PRICES = {
+	inputPrice: 1.1,
+	outputPrice: 3.3,
+	cacheReadsPrice: 0.033,
+	cacheWritesPrice: 1.375,
+} satisfies Partial<ModelInfo>
+
+export function getBedrockErgoInferenceProfile(options: {
+	awsUseGlobalInference?: boolean
+	awsUseCrossRegionInference?: boolean
+	awsRegion?: string
+}): "global" | "us" | undefined {
+	if (options.awsUseGlobalInference) return "global"
+	const prefix = AWS_INFERENCE_PROFILE_MAPPING.find(([region]) => options.awsRegion?.startsWith(region))?.[1]
+	return options.awsUseCrossRegionInference && prefix === "us." ? "us" : undefined
+}
+
 // March, 12 2025 - updated prices to match US-West-2 list price shown at
 // https://aws.amazon.com/bedrock/pricing, including older models that are part
 // of the default prompt routers AWS enabled for GA of the promot router
@@ -168,14 +186,14 @@ export const bedrockModels = {
 		cachableFields: ["system"],
 	},
 	"amazon.ergo-1.0": {
-		// No published Bedrock model card or pricing page yet, so the values below
-		// are conservative placeholders — verify against the AWS Bedrock console.
-		maxTokens: 4096,
-		contextWindow: 128_000,
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
 		supportsImages: false,
-		supportsPromptCache: false,
-		inputPrice: 0.035, // placeholder estimate, $ per million input tokens — verify against Bedrock console
-		outputPrice: 0.14, // placeholder estimate, $ per million output tokens — verify against Bedrock console
+		supportsPromptCache: true,
+		inputPrice: 1,
+		outputPrice: 3,
+		cacheReadsPrice: 0.03,
+		cacheWritesPrice: 1.25,
 		description: "Amazon Ergo 1.0",
 	},
 	"anthropic.claude-sonnet-4-20250514-v1:0": {
@@ -800,6 +818,7 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 // - Claude Haiku 5.5
 // - Claude Fable 5 and 5.1 (cross-region inference only — can only be used through an inference profile)
 export const BEDROCK_GLOBAL_INFERENCE_MODEL_IDS = [
+	"amazon.ergo-1.0",
 	"anthropic.claude-sonnet-4-20250514-v1:0",
 	"anthropic.claude-sonnet-4-5-20250929-v1:0",
 	"anthropic.claude-sonnet-4-6",

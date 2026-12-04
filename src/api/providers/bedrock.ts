@@ -24,6 +24,8 @@ import {
 	type BedrockServiceTier,
 	bedrockDefaultModelId,
 	bedrockModels,
+	BEDROCK_ERGO_US_PRICES,
+	getBedrockErgoInferenceProfile,
 	bedrockDefaultPromptRouterModelId,
 	BEDROCK_DEFAULT_TEMPERATURE,
 	BEDROCK_MAX_TOKENS,
@@ -430,6 +432,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		},
 	): ApiStream {
 		const modelConfig = this.getModel()
+		this.validateInferenceProfile(modelConfig.id)
 		const usePromptCache = Boolean(
 			(this.options.awsUsePromptCache ?? true) && this.supportsAwsPromptCache(modelConfig),
 		)
@@ -886,9 +889,18 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		}
 	}
 
+	private validateInferenceProfile(modelId: string): void {
+		if (modelId === "amazon.ergo-1.0") {
+			throw new Error(
+				"Amazon Ergo 1.0 requires Global inference or US cross-region inference. Enable Global inference, or select a US region and enable cross-region inference.",
+			)
+		}
+	}
+
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		try {
 			const modelConfig = this.getModel()
+			this.validateInferenceProfile(modelConfig.id)
 
 			const inferenceConfig: BedrockInferenceConfig = {
 				maxTokens: modelConfig.maxTokens || (modelConfig.info.maxTokens as number),
@@ -1274,7 +1286,13 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		} else {
 			//a model was selected from the drop down
 			modelConfig = this.getModelById(this.options.apiModelId as string)
+		}
 
+		// Ergo requires explicit consent to Global or US cross-region inference.
+		if (this.parseBaseModelId(modelConfig.id) === "amazon.ergo-1.0") {
+			const profile = getBedrockErgoInferenceProfile(this.options)
+			if (profile) modelConfig.id = `${profile}.amazon.ergo-1.0`
+		} else if (!this.options.awsCustomArn) {
 			// Apply Global Inference prefix if enabled and supported (takes precedence over cross-region)
 			const baseIdForGlobal = this.parseBaseModelId(modelConfig.id)
 			if (
@@ -1289,6 +1307,13 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				if (prefix) {
 					modelConfig.id = `${prefix}${modelConfig.id}`
 				}
+			}
+		}
+
+		if (modelConfig.id === "us.amazon.ergo-1.0" || modelConfig.id.endsWith("/us.amazon.ergo-1.0")) {
+			modelConfig.info = {
+				...modelConfig.info,
+				...BEDROCK_ERGO_US_PRICES,
 			}
 		}
 

@@ -1031,7 +1031,8 @@
 		"modelNotAllowed": "Le modèle '{{model}}' n'est pas autorisé pour le fournisseur '{{provider}}' par votre organisation",
 		"profileInvalid": "Ce profil contient un fournisseur ou un modèle qui n'est pas autorisé par votre organisation",
 		"qwenCodeOauthPath": "Tu dois fournir un chemin valide pour les identifiants OAuth",
-		"zooGatewaySignIn": "Connectez-vous à Zoo Code pour utiliser Zoo Gateway."
+		"zooGatewaySignIn": "Connectez-vous à Zoo Code pour utiliser Zoo Gateway.",
+		"bedrockErgoInference": "Amazon Ergo 1.0 nécessite une inférence globale ou une inférence interrégionale aux États-Unis. Activez l’inférence globale, ou sélectionnez une région des États-Unis et activez l’inférence interrégionale."
 	},
 	"placeholders": {
 		"apiKey": "Saisissez la clé API...",

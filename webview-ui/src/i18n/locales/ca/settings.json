@@ -1031,7 +1031,8 @@
 		"modelNotAllowed": "El model '{{model}}' no està permès per al proveïdor '{{provider}}' per la vostra organització",
 		"profileInvalid": "Aquest perfil conté un proveïdor o model que no està permès per la vostra organització",
 		"qwenCodeOauthPath": "Has de proporcionar una ruta vàlida de credencials OAuth",
-		"zooGatewaySignIn": "Inicia sessió a Zoo Code per utilitzar Zoo Gateway."
+		"zooGatewaySignIn": "Inicia sessió a Zoo Code per utilitzar Zoo Gateway.",
+		"bedrockErgoInference": "Amazon Ergo 1.0 requereix inferència global o inferència entre regions dels EUA. Activeu la inferència global, o seleccioneu una regió dels EUA i activeu la inferència entre regions."
 	},
 	"placeholders": {
 		"apiKey": "Introduïu la clau API...",

@@ -26,6 +26,70 @@ const t = ((key: string, options?: Record<string, string>) => {
 	return key
 }) as unknown as TFunction
 
+describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelErrors])(
+	"Ergo validation through %s",
+	(validate) => {
+		it.each(
+			["us-east-1", "eu-west-1", "us-gov-west-1"].flatMap((awsRegion) =>
+				[undefined, false, true].flatMap((awsUseGlobalInference) =>
+					[undefined, false, true].map((awsUseCrossRegionInference) => ({
+						awsRegion,
+						awsUseGlobalInference,
+						awsUseCrossRegionInference,
+					})),
+				),
+			),
+		)("checks routing before Save for %j", (options) => {
+			const expected =
+				options.awsUseGlobalInference ||
+				(options.awsUseCrossRegionInference && options.awsRegion === "us-east-1")
+					? undefined
+					: "settings:validation.bedrockErgoInference"
+			expect(
+				validate({ apiProvider: providerIdentifiers.bedrock, apiModelId: "amazon.ergo-1.0", ...options }, t),
+			).toBe(expected)
+		})
+		it.each(["global", "us"])("accepts an explicit %s profile ARN without toggles", (profile) => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "amazon.ergo-1.0",
+						awsRegion: "us-east-1",
+						awsCustomArn: `arn:aws:bedrock:us-east-1:123456789012:inference-profile/${profile}.amazon.ergo-1.0`,
+					},
+					t,
+				),
+			).toBeUndefined()
+		})
+		it.each([false, true])("validates a foundation-model alias with Global=%s", (awsUseGlobalInference) => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						awsRegion: "eu-west-1",
+						awsUseGlobalInference,
+						awsCustomArn: "arn:aws:bedrock:eu-west-1::foundation-model/amazon.ergo-1.0",
+					},
+					t,
+				),
+			).toBe(awsUseGlobalInference ? undefined : "settings:validation.bedrockErgoInference")
+		})
+		it("keeps other Bedrock models valid without profile toggles", () => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "amazon.nova-micro-v1:0",
+						awsRegion: "us-east-1",
+					},
+					t,
+				),
+			).toBeUndefined()
+		})
+	},
+)
+
 describe("Model Validation Functions", () => {
 	const mockRouterModels: RouterModels = {
 		openrouter: {

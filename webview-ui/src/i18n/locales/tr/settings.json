@@ -1028,7 +1028,8 @@
 		"modelNotAllowed": "Model '{{model}}' sağlayıcı '{{provider}}' için kuruluşunuz tarafından izin verilmiyor",
 		"profileInvalid": "Bu profil, kuruluşunuz tarafından izin verilmeyen bir sağlayıcı veya model içeriyor",
 		"qwenCodeOauthPath": "Geçerli bir OAuth kimlik bilgileri yolu sağlamalısınız",
-		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın."
+		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın.",
+		"bedrockErgoInference": "Amazon Ergo 1.0, Global çıkarım veya ABD bölgeleri arası çıkarım gerektirir. Global çıkarımı etkinleştirin ya da bir ABD bölgesi seçip bölgeler arası çıkarımı etkinleştirin."
 	},
 	"placeholders": {
 		"apiKey": "API anahtarını girin...",

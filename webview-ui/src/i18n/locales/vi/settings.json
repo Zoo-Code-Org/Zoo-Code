@@ -1025,7 +1025,8 @@
 		"modelNotAllowed": "Mô hình '{{model}}' không được phép cho nhà cung cấp '{{provider}}' bởi tổ chức của bạn",
 		"profileInvalid": "Hồ sơ này chứa một nhà cung cấp hoặc mô hình không được phép bởi tổ chức của bạn",
 		"qwenCodeOauthPath": "Bạn phải cung cấp đường dẫn thông tin xác thực OAuth hợp lệ",
-		"zooGatewaySignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Gateway."
+		"zooGatewaySignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Gateway.",
+		"bedrockErgoInference": "Amazon Ergo 1.0 yêu cầu suy luận toàn cầu hoặc suy luận liên vùng tại Hoa Kỳ. Bật suy luận toàn cầu, hoặc chọn một vùng tại Hoa Kỳ và bật suy luận liên vùng."
 	},
 	"placeholders": {
 		"apiKey": "Nhập khóa API...",

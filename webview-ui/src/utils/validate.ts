@@ -8,6 +8,9 @@ import {
 	parseOpenAiExtraBody,
 	providerIdentifiers,
 	githubCopilotLanguageModel,
+	getBedrockErgoInferenceProfile,
+	isBedrockFoundationModelArn,
+	resolveBedrockCustomArnBaseModelId,
 } from "@roo-code/types"
 
 type OpenAiExtraBodyParseResult = ReturnType<typeof parseOpenAiExtraBody>
@@ -103,11 +106,24 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
-		case providerIdentifiers.bedrock:
+		case providerIdentifiers.bedrock: {
 			if (!apiConfiguration.awsRegion) {
 				return t("settings:validation.awsRegion")
 			}
+			// Explicit profile ARNs carry their own routing choice.
+			const isFoundationModelArn = isBedrockFoundationModelArn(apiConfiguration.awsCustomArn)
+			const bedrockModelId = isFoundationModelArn
+				? resolveBedrockCustomArnBaseModelId(apiConfiguration.awsCustomArn, undefined)
+				: apiConfiguration.apiModelId
+			if (
+				(!apiConfiguration.awsCustomArn || isFoundationModelArn) &&
+				bedrockModelId === "amazon.ergo-1.0" &&
+				!getBedrockErgoInferenceProfile(apiConfiguration)
+			) {
+				return t("settings:validation.bedrockErgoInference")
+			}
 			break
+		}
 		case providerIdentifiers.vertex:
 			if (!apiConfiguration.vertexProjectId || !apiConfiguration.vertexRegion) {
 				return t("settings:validation.googleCloud")

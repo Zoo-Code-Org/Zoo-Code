@@ -1101,7 +1101,8 @@
 		"modelNotAllowed": "Model '{{model}}' is not allowed for provider '{{provider}}' by your organization",
 		"profileInvalid": "This profile contains a provider or model that is not allowed by your organization",
 		"qwenCodeOauthPath": "You must provide a valid OAuth credentials path.",
-		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway."
+		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway.",
+		"bedrockErgoInference": "Amazon Ergo 1.0 requires Global inference or US cross-region inference. Enable Global inference, or select a US region and enable cross-region inference."
 	},
 	"placeholders": {
 		"apiKey": "Enter API Key...",
