@@ -2665,6 +2665,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// and clobber the explicitly selected mode with the pre-switch value.
 					try {
 						await this.waitForModeInitialization()
+						// The task may have been cancelled or disposed while that initialization
+						// was pending. handleModeSwitch checks the provider's own mutation signal,
+						// not this task's cancellation state, so starting it here would persist a
+						// mode and activate a mode-linked profile for a task that is already gone,
+						// and the message below would be delivered against state no live run owns.
+						if (this.abort || this.abandoned) {
+							return
+						}
 						await provider.handleModeSwitch(mode, this)
 						// handleModeSwitch resolves without applying the switch for an
 						// unknown slug or an aborted/timed-out mutation; the task keeps

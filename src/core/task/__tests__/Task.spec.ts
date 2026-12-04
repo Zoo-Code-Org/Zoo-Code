@@ -5489,6 +5489,98 @@ describe("Cline", () => {
 				expect(await task.getTaskMode()).toBe("architect")
 			})
 
+			it("does not start the mode switch when a cancel lands while mode initialization is pending", async () => {
+				// submitUserMessage waits for the constructor-started initialization, and the provider's
+				// handler checks its own mutation signal rather than this task's cancellation state, so a
+				// cancel landing inside that wait has to be observed here: otherwise the resolved
+				// initialization starts a mode write and the mode-linked profile activation that follows it
+				// for a task the user already cancelled, and the cancelled message is delivered on top of it.
+				let releaseState: (state: ProviderState) => void = () => {}
+				const deferredState = new Promise<ProviderState>((resolve) => {
+					releaseState = resolve
+				})
+				vi.spyOn(mockProvider, "getState").mockImplementation(() => deferredState)
+				vi.spyOn(mockProvider, "handleModeSwitch").mockImplementation(async (mode, targetTask) => {
+					if (targetTask) {
+						getTaskTestAccess(targetTask)._taskMode = mode
+					}
+				})
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "initial task",
+					startTask: false,
+				})
+				const handleResponseSpy = vi.spyOn(task, "handleWebviewAskResponse").mockImplementation(() => {})
+
+				const submitted = task.submitUserMessage("cancelled while initializing", undefined, "architect")
+
+				// Flush microtasks: the switch is still behind the pending initialization.
+				for (let i = 0; i < 5; i++) {
+					await Promise.resolve()
+				}
+				expect(mockProvider.handleModeSwitch).not.toHaveBeenCalled()
+
+				// abortTask() raises exactly this latch, so a cancel landing while the initialization is
+				// pending is visible here the moment the await resolves.
+				task.requestAbort(false)
+
+				// The initialization settles with the provider's pre-switch mode.
+				releaseState(providerStateWith({ mode: "ask" }))
+				await submitted
+
+				expect(mockProvider.handleModeSwitch).not.toHaveBeenCalled()
+				expect(handleResponseSpy).not.toHaveBeenCalled()
+				// The initialization itself still completed: the guard ran after its awaits.
+				expect(await task.getTaskMode()).toBe("ask")
+				expect(task.abort).toBe(true)
+				expect(task.abandoned).toBe(false)
+			})
+
+			it("does not start the mode switch when the task is disposed while mode initialization is pending", async () => {
+				// Same wait and same handler, but the cancellation is a host teardown: dispose() raises the
+				// abort latch through requestDispose() and never sets abandoned, so this is the row that
+				// tells an abort-latch read from an abandoned-only read.
+				let releaseState: (state: ProviderState) => void = () => {}
+				const deferredState = new Promise<ProviderState>((resolve) => {
+					releaseState = resolve
+				})
+				vi.spyOn(mockProvider, "getState").mockImplementation(() => deferredState)
+				vi.spyOn(mockProvider, "handleModeSwitch").mockImplementation(async (mode, targetTask) => {
+					if (targetTask) {
+						getTaskTestAccess(targetTask)._taskMode = mode
+					}
+				})
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "initial task",
+					startTask: false,
+				})
+				const handleResponseSpy = vi.spyOn(task, "handleWebviewAskResponse").mockImplementation(() => {})
+
+				const submitted = task.submitUserMessage("disposed while initializing", undefined, "architect")
+
+				for (let i = 0; i < 5; i++) {
+					await Promise.resolve()
+				}
+				expect(mockProvider.handleModeSwitch).not.toHaveBeenCalled()
+
+				// A teardown lands while the initialization is still pending.
+				task.requestDispose()
+
+				releaseState(providerStateWith({ mode: "ask" }))
+				await submitted
+
+				expect(mockProvider.handleModeSwitch).not.toHaveBeenCalled()
+				expect(handleResponseSpy).not.toHaveBeenCalled()
+				expect(await task.getTaskMode()).toBe("ask")
+				// Disposal sets the abort latch and leaves abandoned alone: an abandoned-only guard would
+				// let this submission start its switch.
+				expect(task.abort).toBe(true)
+				expect(task.abandoned).toBe(false)
+			})
+
 			it("does not let a pending mode initialization clobber a provider-scoped mode write", async () => {
 				// The constructor-started initializeTaskMode() is still awaiting the provider
 				// state. A provider-scoped switch (e.g. selectTaskFollowupSuggestion) writes
