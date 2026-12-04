@@ -647,6 +647,58 @@ describe("OpenAiHandler", () => {
 			expect(callArgs.temperature).toBe(0)
 		})
 
+		// PR 2650 round 4 (edelauna review): the non-streaming branch of createMessage
+		// applies the same rule as the streaming branch — it never wrote the field before.
+		it.each([undefined, null])(
+			"non-streaming createMessage should omit temperature when custom temperature is %s",
+			async (modelTemperature) => {
+				// The default mock already answers a non-streaming request with a plain completion.
+				const nonStreamingHandler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled: false,
+					modelTemperature,
+				})
+				await collectStream(nonStreamingHandler.createMessage(systemPrompt, messages))
+				expect(mockCreate).toHaveBeenCalled()
+				expect("temperature" in mockCreate.mock.calls[0][0]).toBe(false)
+			},
+		)
+
+		it.each([0, 0.7])(
+			"non-streaming createMessage should send a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				const nonStreamingHandler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled: false,
+					modelTemperature,
+				})
+				await collectStream(nonStreamingHandler.createMessage(systemPrompt, messages))
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
+
+		it.each([true, false])(
+			"createMessage (streaming %s) should send the getModel() value 1.0, not the raw setting, for a reasoning-budget model",
+			async (openAiStreamingEnabled) => {
+				// model-params.ts forces 1.0 for a hybrid reasoning model; the raw
+				// setting must not bypass it (the bedrock.ts:520 finding, PR 2650).
+				const hybridHandler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled,
+					enableReasoningEffort: true,
+					modelTemperature: 0.3,
+					openAiCustomModelInfo: {
+						contextWindow: 128_000,
+						supportsPromptCache: false,
+						supportsReasoningBudget: true,
+					},
+				})
+				expect(hybridHandler.getModel().temperature).toBe(1)
+				await collectStream(hybridHandler.createMessage(systemPrompt, messages))
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(1)
+			},
+		)
+
 		it("should include max_tokens when includeMaxTokens is true", async () => {
 			const optionsWithMaxTokens: ApiHandlerOptions = {
 				...mockOptions,

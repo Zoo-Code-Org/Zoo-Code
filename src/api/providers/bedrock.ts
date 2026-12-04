@@ -510,10 +510,14 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		const inferenceConfig: BedrockInferenceConfig = {
 			maxTokens: modelConfig.maxTokens || (modelConfig.info.maxTokens as number),
 			// Claude 4.7+ (including 4.8) removed sampling parameters entirely —
-			// sending temperature causes a 400 error. #242: the non-adaptive path
-			// sends only the user's custom value and omits the key when unset so
-			// the service default applies.
-			...(isAdaptiveThinkingModel
+			// sending temperature causes a 400 error. A budget_tokens thinking
+			// request rejects a temperature change too (Anthropic: extended thinking
+			// is incompatible with temperature modifications), so thinkingEnabled
+			// omits the key as well; before PR 2650 this path sent the getModelParams
+			// result, which forces 1.0 for that case (review thread 4688025467).
+			// #242: otherwise the non-adaptive path sends only the user's custom value
+			// and omits the key when unset so the service default applies.
+			...(isAdaptiveThinkingModel || thinkingEnabled
 				? {}
 				: this.options.modelTemperature == null
 					? {}

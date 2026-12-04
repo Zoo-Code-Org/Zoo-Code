@@ -3,10 +3,10 @@
 \* off (modelTemperature is nullish). A number, zero included, is a custom value.
 \* Sinks: createStream in BaseOpenAiCompatibleProvider; createMessage and
 \* completePrompt in LiteLlmHandler, NativeOllamaHandler, OpenAiNativeHandler,
-\* MistralHandler, LmStudioHandler, VercelAiGatewayHandler,
-\* ZooGatewayHandler, KenariHandler, NanoGptHandler, FriendliHandler, ZaiHandler,
-\* GeminiHandler, and the two non-adaptive paths of AwsBedrockHandler. Each
-\* writes (or omits) one temperature field in the request body.
+\* MistralHandler, LmStudioHandler, VercelAiGatewayHandler, ZooGatewayHandler,
+\* KenariHandler, NanoGptHandler, FriendliHandler, ZaiHandler, GeminiHandler, and
+\* the two non-adaptive paths of AwsBedrockHandler. Each writes (or omits) one
+\* temperature field in the request body.
 \* Exception: a reasoning format that requires temperature (DeepSeek reasoner in
 \* openai.ts PR 247, ollama useR1Format) sends its default when no custom value is set.
 \* Review ratchet: PR 2650 round 1 (comment 4658152524) removed Bedrock from the
@@ -24,60 +24,126 @@
 \* the positive and capability-gate completePrompt arms are those tests. The
 \* supportsTemperature gates stay a recorded gap (Not modeled below), pinned by
 \* direct unit tests.
+\* Round 4 (edelauna review, thread 4688025467 on bedrock.ts and the review body
+\* "also address this in Openai, XAI, and deepseek"): two findings, two added.
+\* (a) The Bedrock omission line sent the raw setting while a budget_tokens
+\* thinking request was on. Before PR 2650 that path sent the getModelParams
+\* result, which forces 1.0 for a reasoning-budget model (model-params.ts; the
+\* in-tree note says Anthropic rejects a temperature change under extended
+\* thinking). Added: the thinking dimension and invariant I4. I2 and I3 now hold
+\* for a non-thinking request only. Decision: the thinking case omits the key
+\* (same shape as the adaptive branch and the DeepSeek thinking gate); it does
+\* not send 1.0, because the service fixes that value and an omitted key cannot
+\* be rejected. OpenAiHandler keeps the getModelParams route: a custom value is
+\* its getModel() result, which is the neutral value for a hybrid model.
+\* (b) OpenAiHandler, XAIHandler and DeepSeekHandler were not omission sinks.
+\* XAI and DeepSeek wrote the default (0) when the setting was nullish, and the
+\* non-streaming branch of OpenAiHandler.createMessage never wrote a custom
+\* value. Added: the provider dimension; I1, I2 and I3 range over each sink.
+\* Covered: 0. Added: 2. Gap: 1 (the supportsTemperature gates below).
 \* Failure: the user turns custom temperature off and a provider still writes a
-\* temperature field (often 0), or overwrites an explicit 0, or writes null.
+\* temperature field (often 0), or overwrites an explicit 0, or writes null; or a
+\* budget-thinking request carries a non-neutral temperature.
 \* Invariant: no temperature field when the value is nullish and the model is not a
-\* reasoner format. An explicit 0 and any custom number are sent unchanged.
-\* Expect: LegacyDefault, LegacyTruthy, NullPasses and BedrockRetainedDefault
-\* fail on unset or zero input. Fixed holds. The provider constants are oracles.
+\* reasoner format. An explicit 0 and any custom number are sent unchanged on a
+\* non-thinking request. A thinking request sends no temperature (Bedrock, DeepSeek)
+\* or the neutral value that getModelParams forces (OpenAiHandler), never the setting.
+\* Expect: LegacyDefault, LegacyTruthy, NullPasses, BedrockRetainedDefault,
+\* XaiRetainedDefault and DeepSeekRetainedDefault fail on unset or zero input;
+\* OpenAiDropsZero fails I2, OpenAiDropsCustom fails I3, RawUnderThinking fails
+\* I4. Fixed holds. The provider constants are oracles.
 \* BedrockRetainedDefault reproduces the pre-fix Bedrock shape (constructor
 \* clobber plus a non-adaptive send of the default) that round 2 removed.
-\* Cost: each TLC run takes less than 1 second. Agent work takes about 3 hours.
-\* Result: Fixed holds in 12 states. LegacyDefault, LegacyTruthy, NullPasses and
-\* BedrockRetainedDefault each fail in 7 states. No false alarm was retained.
-\* Gate: Fixed must pass. LegacyDefault, LegacyTruthy, NullPasses and
-\* BedrockRetainedDefault must fail.
+\* XaiRetainedDefault and DeepSeekRetainedDefault reproduce the round-4 pre-fix
+\* shapes: an unconditional send of the getModelParams default. OpenAiDropsZero
+\* and OpenAiDropsCustom reproduce the non-streaming branch that never wrote the
+\* field. RawUnderThinking reproduces the bedrock.ts:520 shape of round 2.
+\* Cost: each TLC run takes less than 1 second. Agent work takes about 3 hours
+\* per round.
+\* Result: Fixed holds in 54 states (27 reachable inputs). Every sabotage cfg
+\* fails the invariant named above. No false alarm was retained.
+\* Gate: Fixed must pass. LegacyDefault, LegacyTruthy, NullPasses,
+\* BedrockRetainedDefault, XaiRetainedDefault, DeepSeekRetainedDefault,
+\* OpenAiDropsZero, OpenAiDropsCustom and RawUnderThinking must fail.
 \* Property test: src/api/providers/__tests__/temperature-omission.spec.ts.
 \* Not modeled: supportsTemperature capability gates, Bedrock adaptive-thinking
-\* paths, maxTokens and message fields.
+\* paths, maxTokens and message fields. The thinking dimension models
+\* AwsBedrockHandler.createMessage only: its completePrompt sends no thinking
+\* field, so a custom value stays valid there. OpenAiHandler.completePrompt sends
+\* no temperature at all (I1 holds; I2 and I3 are a recorded gap for it).
 
 EXTENDS TLC
 CONSTANT Variant
 VARIABLES input, phase, sent
 
-Inputs == [setting : {"nullish", "zero", "custom"}, reasoner : BOOLEAN]
+Providers == {"bedrock", "openai", "xai", "deepseek"}
+Settings == {"nullish", "zero", "custom"}
 
-\* Assembly maps the source value to the field written into one request body.
-\* Fixed omits the field for a nullish value, except for a reasoner format.
-\* Each Variant models one unfixed assembly shape seen in the provider files.
-\* BedrockRetainedDefault is the pre-fix Bedrock shape: the constructor
-\* clobbered a nullish setting and the non-adaptive paths sent the default.
-AssembleValue(s, r) ==
-    IF Variant = "LegacyDefault" /\ s = "nullish" THEN "default"
-    ELSE IF Variant = "LegacyTruthy" /\ s \in {"nullish", "zero"} THEN "default"
-    ELSE IF Variant = "NullPasses" /\ s = "nullish" THEN "null"
-    ELSE IF Variant = "BedrockRetainedDefault" /\ s = "nullish" THEN "default"
-    ELSE IF r /\ s = "nullish" THEN "default"
+\* Reachable inputs. An R1 reasoner format is an OpenAI-compatible or DeepSeek
+\* model id, never a Bedrock or xAI model. A reasoning budget is a Bedrock
+\* budget_tokens request, an OpenAI-compatible hybrid model, or a DeepSeek V4
+\* thinking request; xAI has no such model. An R1 reasoner is not a budget model.
+Reachable(i) == (i.provider \in {"bedrock", "xai"} => ~i.reasoner)
+                /\ (i.provider = "xai" => ~i.thinking)
+                /\ (i.reasoner => ~i.thinking)
+
+Inputs == {i \in [setting : Settings, reasoner : BOOLEAN, thinking : BOOLEAN, provider : Providers] : Reachable(i)}
+
+\* The field written into one request body. "neutral" is the 1.0 that
+\* getModelParams forces for a reasoning-budget model.
+SentValues == {"absent", "null", "default", "zero", "custom", "neutral"}
+
+\* Fixed is the rule of round 4. A reasoner format keeps its default when the
+\* value is nullish. A thinking request omits the field (Bedrock, DeepSeek) or
+\* sends the neutral value (OpenAiHandler). Otherwise the setting is sent as is.
+FixedValue(s, r, t, p) ==
+    IF r /\ s = "nullish" THEN "default"
     ELSE IF s = "nullish" THEN "absent"
+    ELSE IF t /\ p = "openai" THEN "neutral"
+    ELSE IF t THEN "absent"
     ELSE s
+
+\* Each Variant models one unfixed assembly shape seen in the provider files.
+\* The legacy shapes and the retained-default shapes are scoped to a
+\* non-thinking request, so each fails only the invariant the header names.
+AssembleValue(s, r, t, p) ==
+    IF Variant = "LegacyDefault" /\ s = "nullish" /\ ~t THEN "default"
+    ELSE IF Variant = "LegacyTruthy" /\ s \in {"nullish", "zero"} /\ ~t THEN "default"
+    ELSE IF Variant = "NullPasses" /\ s = "nullish" /\ ~t THEN "null"
+    ELSE IF Variant = "BedrockRetainedDefault" /\ s = "nullish" /\ p = "bedrock"
+        THEN (IF t THEN "neutral" ELSE "default")
+    ELSE IF Variant = "XaiRetainedDefault" /\ s = "nullish" /\ p = "xai" THEN "default"
+    ELSE IF Variant = "DeepSeekRetainedDefault" /\ s = "nullish" /\ p = "deepseek" /\ ~t /\ ~r
+        THEN "default"
+    ELSE IF Variant = "OpenAiDropsZero" /\ s = "zero" /\ p = "openai" /\ ~t THEN "absent"
+    ELSE IF Variant = "OpenAiDropsCustom" /\ s = "custom" /\ p = "openai" /\ ~t THEN "absent"
+    ELSE IF Variant = "RawUnderThinking" /\ t /\ s \in {"zero", "custom"} THEN s
+    ELSE FixedValue(s, r, t, p)
 
 Init == /\ input \in Inputs
         /\ phase = "source"
         /\ sent = "absent"
 
 Assemble == /\ phase = "source"
-            /\ sent' = AssembleValue(input.setting, input.reasoner)
+            /\ sent' = AssembleValue(input.setting, input.reasoner, input.thinking, input.provider)
             /\ phase' = "assembled"
             /\ UNCHANGED input
 
 Next == Assemble
 Spec == Init /\ [][Next]_<<input, phase, sent>>
 
-\* I1: unset custom temperature sends no temperature field (F1, F3).
+TypeOK == /\ input \in Inputs
+          /\ phase \in {"source", "assembled"}
+          /\ sent \in SentValues
+
+\* I1: unset custom temperature sends no temperature field (F1, F3) in every sink.
 OmitWhenUnset == phase = "assembled" /\ input.setting = "nullish" /\ ~input.reasoner
                   => sent = "absent"
-\* I2: an explicit 0 is sent as 0 (F2).
-ExplicitZeroKept == phase = "assembled" /\ input.setting = "zero" => sent = "zero"
-\* I3: a custom number is sent unchanged.
-CustomKept == phase = "assembled" /\ input.setting = "custom" => sent = "custom"
+\* I2: an explicit 0 is sent as 0 on a non-thinking request (F2).
+ExplicitZeroKept == phase = "assembled" /\ input.setting = "zero" /\ ~input.thinking => sent = "zero"
+\* I3: a custom number is sent unchanged on a non-thinking request.
+CustomKept == phase = "assembled" /\ input.setting = "custom" /\ ~input.thinking => sent = "custom"
+\* I4: a budget-thinking request never carries the setting; it omits the field
+\* or sends the neutral value (round 4, thread 4688025467).
+ReasoningBudgetNeutral == phase = "assembled" /\ input.thinking => sent \in {"absent", "neutral"}
 ====

@@ -2039,16 +2039,17 @@ describe("AwsBedrockHandler", () => {
 			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
 		})
 
-		it("should still send temperature and budget_tokens thinking for older Claude Opus 4.6", async () => {
+		it("should send budget_tokens thinking and omit temperature for older Claude Opus 4.6", async () => {
 			// Regression guard: the adaptive-thinking branch must NOT activate for 4.6 or earlier.
+			// PR 2650 round 4 (thread 4688025467): budget_tokens thinking rejects a
+			// temperature change, so the request omits the key even when a custom
+			// value is set; before PR 2650 this path sent the getModelParams 1.0.
 			const opus46Handler = new AwsBedrockHandler({
 				apiModelId: "anthropic.claude-opus-4-6-v1",
 				awsAccessKey: "test-access-key",
 				awsSecretKey: "test-secret-key",
 				awsRegion: "us-east-1",
 				enableReasoningEffort: true,
-				// #242: only an explicit custom temperature reaches the request;
-				// an unset value omits the key (covered in temperature-omission.spec.ts).
 				modelTemperature: 0.5,
 			})
 
@@ -2061,8 +2062,8 @@ describe("AwsBedrockHandler", () => {
 			// 4.6 still uses the budget_tokens-based thinking format.
 			expect(commandArg.additionalModelRequestFields?.thinking?.type).toBe("enabled")
 			expect(commandArg.additionalModelRequestFields?.thinking?.budget_tokens).toBeGreaterThan(0)
-			// 4.6 still accepts temperature; the custom value flows unchanged.
-			expect(commandArg.inferenceConfig?.temperature).toBe(0.5)
+			// Thinking on: no temperature key at all (not the raw 0.5, not a forced 1.0).
+			expect("temperature" in (commandArg.inferenceConfig ?? {})).toBe(false)
 		})
 
 		it("should detect adaptive-thinking models via cross-region inference prefix (us.anthropic.claude-opus-4-8)", async () => {
@@ -2215,18 +2216,18 @@ describe("AwsBedrockHandler", () => {
 				})
 			})
 
-			it("keeps budget thinking and temperature for a Sonnet 4.5 base model", async () => {
+			it("keeps budget thinking and omits temperature for a Sonnet 4.5 base model", async () => {
 				const input = await sendFirstRequest(
 					createCustomArnHandler({
 						awsCustomArnBaseModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0",
 						enableReasoningEffort: true,
-						// #242: only an explicit custom temperature reaches the request.
+						// PR 2650 round 4: a custom value is omitted while thinking is on.
 						modelTemperature: 0.5,
 					}),
 				)
 
 				expect(input).toMatchObject({ additionalModelRequestFields: { thinking: { type: "enabled" } } })
-				expect(input.inferenceConfig?.temperature).toBe(0.5)
+				expect("temperature" in (input.inferenceConfig ?? {})).toBe(false)
 			})
 
 			it("sends no Anthropic fields for a non-Anthropic base model", async () => {
