@@ -276,8 +276,8 @@ describe("Task idle condensing — evaluateIdleCondense", () => {
 		await expect(task["evaluateIdleCondense"]()).resolves.toBeUndefined()
 	})
 
-	// PR 2340 review thread 4756204863: the idle summary is a real provider
-	// request, so an exhausted auto-approval budget must decline it silently
+	// The idle summary is a real provider request, so an exhausted
+	// auto-approval budget must decline it silently
 	// instead of spending past the cap the user limited to manual approval.
 	const withCompletedRequest = (task: Task, cost?: number) => {
 		task["clineMessages"].push({
@@ -524,7 +524,7 @@ describe("Task idle condensing — arming the timer", () => {
 	})
 
 	// The eligible set is the follow-up ask plus the idle asks minus the
-	// exclusions below (PR 2340 review thread 4756204843).
+	// exclusions below.
 	test.each(["followup", "completion_result", "api_req_failed", "mistake_limit_reached"] as const)(
 		"arms while a %s ask is pending",
 		async (ask) => {
@@ -537,8 +537,8 @@ describe("Task idle condensing — arming the timer", () => {
 		},
 	)
 
-	// PR 2340 review thread 4756204843: resume prompts fire merely from opening
-	// an old task, so a browsing user would pay for a summary and get a changed
+	// Resume prompts fire merely from opening an old task, so a browsing user
+	// would pay for a summary and get a changed
 	// history. auto_approval_max_req_reached suspends the request loop mid-turn,
 	// the same pending-history risk class as the tool/command approvals.
 	test.each(["resume_task", "resume_completed_task", "auto_approval_max_req_reached"] as const)(
@@ -612,8 +612,8 @@ describe("Task idle condensing — arming the timer", () => {
 		await resolveAsk(task, askPromise)
 	})
 
-	// PR 2340 review thread 4756204843: the status-transition hooks arm on the
-	// resumable and idle categories, so the excluded asks must cross their
+	// The status-transition hooks arm on the resumable and idle categories,
+	// so the excluded asks must cross their
 	// transition without scheduling — the ask types stay in their status
 	// categories, only idle condensing opts out.
 	test("a pending resume_task ask crosses the resumable transition without scheduling idle condensing", async () => {
@@ -1398,7 +1398,7 @@ describe("Task idle condensing — re-arm after API work discards the timer", ()
 	test.each([
 		["an approval ask", () => "command" as ClineAsk],
 		["a partial follow-up ask", () => "followup" as ClineAsk],
-		// PR 2340 review thread 4756204843: excluded asks never (re-)arm.
+		// Excluded asks never (re-)arm.
 		["a resume_task ask", () => "resume_task" as ClineAsk],
 		["an auto-approval budget ask", () => "auto_approval_max_req_reached" as ClineAsk],
 	])("does not re-arm when the stream ends with %s", async (_label, pickAsk) => {

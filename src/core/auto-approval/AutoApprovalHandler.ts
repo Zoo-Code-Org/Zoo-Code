@@ -135,8 +135,8 @@ export class AutoApprovalHandler {
 	}
 
 	/**
-	 * Read-only budget probe (PR 2340 review thread 4756204863): true when
-	 * issuing one more request would exceed the configured request-count or
+	 * Read-only budget probe: true when issuing one more request would exceed
+	 * the configured request-count or
 	 * cost limits. Mirrors the counting math of checkRequestLimit/checkCostLimit
 	 * — the slice since the last reset, the +1 for the request being checked, and
 	 * the cost epsilon — but records nothing and never asks, so callers such as

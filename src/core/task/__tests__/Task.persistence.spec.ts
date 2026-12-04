@@ -2528,8 +2528,8 @@ describe("Task persistence", () => {
 			expect(mockSaveTaskMessages).not.toHaveBeenCalled()
 		})
 
-		// Regression (PR 2340 review thread 4756204824): an idle condense at the
-		// completion prompt appends a condense_context (or condense_context_error)
+		// Regression: an idle condense at the completion prompt appends a
+		// condense_context (or condense_context_error)
 		// say after the completion_result ask. The resume lookup must skip those
 		// rows and still prompt resume_completed_task; otherwise the trailing
 		// condense row, which carries no `ask`, demotes the prompt to resume_task.

@@ -321,7 +321,7 @@ type IdleCondenseGate = {
 
 /**
  * Asks that are otherwise idle-state or resumable but must not arm idle
- * condensing (PR 2340 review thread 4756204843):
+ * condensing:
  * - `resume_task`/`resume_completed_task` fire merely from opening an old
  *   task, so a user who only browses would pay for a summary and get a
  *   changed history; once they resume, the next ask re-arms with real
@@ -1757,7 +1757,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// summary that a later (merging) write could partially persist or a
 			// restart could lose. Skip the restore when the revision moved past the
 			// hydrate bump: a newer change landed during the retry window and the
-			// rollback would overwrite it (PR 2340 review thread 4756204803).
+			// rollback would overwrite it.
 			if (this.apiHistoryRevision === revisionBeforeHydrate + 1) {
 				this.apiConversationHistory = previousHistory
 				this.lastActionWasCondense = previousCondenseFlag
@@ -2735,17 +2735,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	) {
 		// Clear any pending auto-approval timeout when user responds
 		this.cancelAutoApprovalTimeout()
-		// The user is engaging with the task: stop any pending idle condense, and
-		// let a future idle period condense again even if the last action condensed.
+		// The user is engaging with the task: stop any pending (not started) idle condense.
+		// If the condense is already in progress, the user's message will be queued.
+		// If they want to skip it, they can use the "stop" button.
 		this.cancelIdleCondenseTimer()
-		// Invalidate any idle-condense evaluation already in flight: the user's
-		// update must not be summarized away by a condense started before it
-		// (PR 2340 review thread 4756204873). A summarization request that has
-		// already been issued is deliberately allowed to finish: the history
-		// barrier in `condenseContextWithLease` holds this response pending until
-		// the summary commits, so the user's update is applied after it rather
-		// than overwritten, and the cancel button (`cancelCurrentRequest`) is the
-		// explicit stop for an in-flight request.
 		this.idleCondenseActivitySeq++
 		this.lastActionWasCondense = false
 
@@ -2965,8 +2958,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const apiConfigName = (await this.getTaskApiConfigName()) ?? state?.currentApiConfigName
 		const findId = (name?: string) =>
 			name === undefined ? undefined : state?.listApiConfigMeta?.find((profile) => profile.name === name)?.id
-		// PR 2340 review thread 4756204812: the task's own name first, then the
-		// provider's current name (covers a deleted task profile), then "default".
+		// The task's own name first, then the provider's current name (covers a
+		// deleted task profile), then "default".
 		return findId(apiConfigName) ?? findId(state?.currentApiConfigName) ?? "default"
 	}
 
@@ -2998,8 +2991,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (!state?.idleCondenseContext || !state?.autoCondenseContext) {
 			return undefined
 		}
-		// PR 2340 review thread 4756204863: an idle condense sends a real
-		// summarization request, so it must not spend past a budget the user
+		// An idle condense sends a real summarization request, so it must not spend
+		// past a budget the user
 		// capped at manual approval. Decline silently: popping the auto-approval
 		// prompt from the background would be exactly the browsing-user surprise
 		// the exclusions in `hasPendingIdleEligibleAsk` avoid.
@@ -3179,9 +3172,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.idleCondenseAbortController = abortController
 				let result: CondenseContextResult
 				try {
-					// PR 2340 review thread 4756204863: the summary is a real
-					// provider request, so the idle path obeys the configured
-					// rate limit like the request loop does — minus the countdown
+					// The summary is a real provider request, so the idle path obeys
+					// the configured rate limit like the request loop does — minus the countdown
 					// say, since a background pause needs no UX — and stamps the
 					// shared clock so the next real request waits for this one.
 					const rateLimitWindowCleared = await this.waitForRateLimitWindow(abortController.signal)
@@ -4207,8 +4199,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				return
 			}
 
-			// PR 2340 review thread 4756204824: an idle condense at the completion
-			// prompt appends condense_context/condense_context_error says after the
+			// An idle condense at the completion prompt appends
+			// condense_context/condense_context_error says after the
 			// completion_result ask, so the lookup must skip them or it settles on
 			// the condense row (no `ask`) and prompts resume_task for a task that
 			// ended in a completion_result. Could be multiple resume tasks.

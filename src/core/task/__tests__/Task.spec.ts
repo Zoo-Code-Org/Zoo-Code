@@ -3589,8 +3589,8 @@ describe("Cline", () => {
 			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore)
 		})
 
-		// Regression (PR 2340 review thread 4756204812): when the task's saved
-		// provider profile was deleted, the lookup must fall back to the
+		// Regression: when the task's saved provider profile was deleted, the
+		// lookup must fall back to the
 		// provider's current profile, not to "default". A 55k/128k context (~43%)
 		// sits above the provider profile's 40% threshold but below the unrelated
 		// "default" profile's 90%, so whether the request condenses reveals which
@@ -6406,8 +6406,8 @@ describe("Cline", () => {
 		})
 
 		it("skips the durable-overwrite rollback when a rewind lands during the retry window", async () => {
-			// PR 2340 review thread 4756204803: every save attempt fails, and a
-			// rewind lands while the loop backs off. The rollback must not restore
+			// Every save attempt fails, and a rewind lands while the loop backs
+			// off. The rollback must not restore
 			// the pre-condense snapshot over the newer rewound history.
 			const task = new Task({
 				provider: mockProvider,
