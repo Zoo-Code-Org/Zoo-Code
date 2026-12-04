@@ -5,6 +5,54 @@ import type { ClineMessage } from "@roo-code/types"
 import { consolidateCommands, COMMAND_OUTPUT_STRING } from "../consolidateCommands.js"
 
 describe("consolidateCommands", () => {
+	it("keeps empty output optional and discards output with no matching request", () => {
+		const orphanCommand: ClineMessage = { ts: 1, type: "say", say: "command_output", text: "orphan" }
+		const orphanResponse: ClineMessage = { ts: 2, type: "say", say: "mcp_server_response", text: "orphan" }
+		const command: ClineMessage = { ts: 3, type: "ask", ask: "command" }
+		const request: ClineMessage = { ts: 4, type: "ask", ask: "use_mcp_server", text: '{"server":"example"}' }
+
+		expect(
+			consolidateCommands([
+				orphanCommand,
+				orphanResponse,
+				command,
+				request,
+				{ ts: 5, type: "say", say: "command_output" },
+				{ ts: 6, type: "ask", ask: "command_output", text: "one" },
+				{ ts: 7, type: "ask", ask: "command_output", text: "one" },
+				{ ts: 8, type: "say", say: "command_output", text: "one" },
+				{ ts: 9, type: "say", say: "mcp_server_response" },
+			]),
+		).toEqual([
+			{ ...command, text: "\nOutput:one\none" },
+			{ ...request, text: '{"server":"example","response":""}' },
+		])
+	})
+
+	it("finishes previous commands and MCP requests before starting the next ones", () => {
+		const first: ClineMessage = { ts: 1, type: "ask", ask: "use_mcp_server", text: '{"server":"first"}' }
+		const second = { ...first, ts: 3, text: '{"server":"second"}' }
+		const command: ClineMessage = { ts: 5, type: "ask", ask: "command", text: "run" }
+		const secondCommand = { ...command, ts: 7 }
+
+		expect(
+			consolidateCommands([
+				first,
+				{ ts: 2, type: "say", say: "mcp_server_response", text: "A" },
+				second,
+				{ ts: 4, type: "say", say: "mcp_server_response", text: "B" },
+				command,
+				{ ts: 6, type: "say", say: "command_output", text: "C" },
+				secondCommand,
+			]),
+		).toEqual([
+			{ ...first, text: '{"server":"first","response":"A"}' },
+			{ ...second, text: '{"server":"second","response":"B"}' },
+			{ ...command, text: "run\nOutput:C" },
+			secondCommand,
+		])
+	})
+
 	it("invalidates cached text when MCP responses and command output shrink", () => {
 		const command: ClineMessage = { ts: 1, type: "ask", ask: "command", text: "run" }
 		const request: ClineMessage = { ts: 2, type: "ask", ask: "use_mcp_server", text: '{"server":"test"}' }
