@@ -148,7 +148,10 @@ describe("parseMentions - folder mention inline budget", () => {
 		// The truncated notebook gets recovery guidance without an offset: the
 		// shown lines are extraction coordinates, and read_file slices raw
 		// lines, which for a notebook are not the same numbering.
-		expect(block.content).toContain("folder inline budget: showing 250 of")
+		// The total is exact: addLineNumbers' terminal newline makes the raw
+		// split count 451, but the extraction renders 450 numbered lines, and
+		// the notice reports rendered lines (PR #2680 round 6).
+		expect(block.content).toContain("folder inline budget: showing 250 of 450 lines.")
 		expect(block.content).toContain("Use the read_file tool on 'web/data.ipynb' to read it directly.")
 		expect(block.content).not.toContain("offset=")
 	})
@@ -405,6 +408,25 @@ describe("parseMentions - folder mention inline budget", () => {
 		expect(block.content).not.toContain("folder inline budget")
 		expect(block.content).not.toContain("not inlined")
 		expect(block.content).not.toContain("offset=")
+	})
+
+	it("keeps a real blank line at the extraction limit with the exact total", async () => {
+		const dir = await makeFolder(cwd, "blankcut")
+		// 3000 real lines, the last one the reader returns is blank, and the
+		// file has no terminal newline: the cut line is a real line, not the
+		// phantom a terminal newline makes.
+		const lines = Array.from({ length: 3000 }, (_, k) => (k === 1999 ? "" : `CUT_LINE_${k + 1}`))
+		await fs.writeFile(path.join(dir, "big.txt"), lines.join("\n"), "utf8")
+
+		const result = await parseMentions("@/blankcut/", cwd, undefined, allowAllController())
+		const block = result.contentBlocks[0]
+
+		// The extraction cut lands on the blank line 2000. Nothing may be
+		// removed there: the notice keeps the file's true line count and the
+		// continuation offset follows the shown lines (PR #2680 round 6).
+		expect(block.content).toContain(
+			"[folder inline budget: showing 250 of 3000 lines. Use the read_file tool on 'blankcut/big.txt' with offset=251 to read more.]",
+		)
 	})
 
 	it("names a partial-take continuation offset other than the per-file cap", async () => {

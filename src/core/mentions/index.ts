@@ -44,22 +44,41 @@ function folderInlineRecoveryHint(slice: FolderInlineFileSlice): string {
 }
 
 /**
- * Drops the phantom trailing line the plain-text reader renders for a file
- * that ends with a newline: it numbers that empty split element as a real
- * line, so a file whose line count equals the per-file cap looked one line
- * longer and got a false truncation notice with an offset past its end. For
- * a plain file the final rendered line is number-only only when it is that
- * artifact, so nothing real is removed. Extractable formats can end in a
- * real blank numbered line; dropping it costs one blank tail line at most.
+ * Normalizes the line totals an extraction reports before the ledger and
+ * the notice read them (PR #2680 round 6).
+ *
+ * Extractable formats render through addLineNumbers, which ends the content
+ * with a newline. That empty split element is not a rendered line: the
+ * totals count the body. A blank numbered tail line is dropped with the
+ * body's last segment; it costs one blank line at most.
+ *
+ * Plain text renders without a final newline. A number-only final line is
+ * the reader's phantom line from the file's terminal newline only when the
+ * whole file was read: a truncated read ends on a real line, which stays
+ * even when it is blank, so the notice keeps the true line count.
  */
-function withoutTrailingPhantomLine(result: ExtractTextResult): ExtractTextResult {
-	const body = result.content.endsWith("\n") ? result.content.slice(0, -1) : result.content
-	const lastNewline = body.lastIndexOf("\n")
-	const lastLine = lastNewline === -1 ? body : body.slice(lastNewline + 1)
+function normalizeExtractedTotals(result: ExtractTextResult): ExtractTextResult {
+	if (result.content.endsWith("\n")) {
+		if (result.wasTruncated) {
+			return result
+		}
+		const body = result.content.slice(0, -1)
+		const lastNewline = body.lastIndexOf("\n")
+		const lastLine = lastNewline === -1 ? body : body.slice(lastNewline + 1)
+		const dropsBlankTail = /^\s*\d+ \| ?$/.test(lastLine)
+		const content = dropsBlankTail ? (lastNewline === -1 ? "" : body.slice(0, lastNewline + 1)) : result.content
+		const rendered = content === "" ? 0 : content.slice(0, -1).split("\n").length
+		return { ...result, content, totalLines: rendered, returnedLines: rendered }
+	}
+	if (result.wasTruncated) {
+		return result
+	}
+	const lastNewline = result.content.lastIndexOf("\n")
+	const lastLine = lastNewline === -1 ? result.content : result.content.slice(lastNewline + 1)
 	if (!/^\s*\d+ \| ?$/.test(lastLine)) {
 		return result
 	}
-	const content = lastNewline === -1 ? "" : body.slice(0, lastNewline + 1)
+	const content = lastNewline === -1 ? "" : result.content.slice(0, lastNewline + 1)
 	return {
 		...result,
 		content,
@@ -413,7 +432,7 @@ async function getFileOrFolderContentWithMetadata(
 								inlineInputs.push({ relPath, extracted: null })
 							} else {
 								const result = await extractTextFromFileWithMetadata(absoluteFilePath)
-								const extracted = withoutTrailingPhantomLine(result)
+								const extracted = normalizeExtractedTotals(result)
 								inlineInputs.push({
 									relPath,
 									extracted: {
