@@ -1,0 +1,103 @@
+import * as fs from "node:fs/promises"
+import * as path from "node:path"
+import { randomUUID } from "node:crypto"
+import { withFileLock } from "../../utils/fileLock"
+
+import { getErrorCode } from "../../utils/errorCode"
+
+const pending = new Map<string, Set<Promise<string>>>()
+const shortName = /^output-([1-9]\d*)\.txt$/
+const legacyName = /^cmd-\d+\.txt$/
+
+export function artifactFileName(id: string): string | undefined {
+	if (legacyName.test(id) || shortName.test(id)) return id
+	if (/^output-[1-9]\d*$/.test(id)) return `${id}.txt`
+	return undefined
+}
+
+/** Reserve a short, task-local name atomically, without replacing another output. */
+export function registerCommandOutput(
+	outputDir: string,
+	source: { file: string } | { content: string },
+): Promise<string> {
+	const directory = path.resolve(outputDir)
+	const operations = pending.get(directory) ?? new Set<Promise<string>>()
+	const previous = Array.from(operations).at(-1)
+	const operation = (async () => {
+		await fs.mkdir(directory, { recursive: true })
+		const temporary = path.join(directory, `.output-${randomUUID()}.tmp`)
+		try {
+			if ("content" in source) {
+				await fs.writeFile(temporary, source.content, { flag: "wx" })
+			} else {
+				try {
+					await fs.link(source.file, temporary)
+				} catch (error) {
+					if (!["ENOTSUP", "EPERM", "EXDEV"].includes(getErrorCode(error) ?? "")) throw error
+					await fs.copyFile(source.file, temporary)
+				}
+			}
+			// The final name becomes visible only after the entire write succeeds.
+			await previous?.catch(() => {})
+			return await withFileLock(path.join(directory, ".output-registration"), async () => {
+				const files = await fs.readdir(directory)
+				const next = files.reduce((max, file) => Math.max(max, Number(shortName.exec(file)?.[1] ?? 0)), 0) + 1
+				if (!Number.isSafeInteger(next)) throw new Error("Command output reference range exhausted")
+				const id = `output-${next}`
+				await fs.rename(temporary, path.join(directory, `${id}.txt`))
+				return id
+			})
+		} finally {
+			await fs
+				.rm(temporary, { force: true })
+				.catch((error) => console.error("Failed to clean up staged command output:", error))
+		}
+	})()
+	pending.set(directory, operations)
+	operations.add(operation)
+	const release = () => {
+		operations.delete(operation)
+		if (operations.size === 0) pending.delete(directory)
+	}
+	void operation.then(release, release)
+	return operation
+}
+
+/** Disposal drains pending registrations; saved output belongs to the task directory, not the live Task. */
+export async function flushArtifactRegistrations(outputDir: string): Promise<void> {
+	const directory = path.resolve(outputDir)
+	while (pending.has(directory)) {
+		const operations = pending.get(directory)
+		if (!operations) break
+		const results = await Promise.allSettled(operations)
+		const failure = results.find((result) => result.status === "rejected")
+		if (failure?.status === "rejected") throw failure.reason
+	}
+}
+
+export async function listCommandOutputs(outputDir: string): Promise<string[]> {
+	try {
+		const files = await fs.readdir(outputDir)
+		const artifacts = await Promise.all(
+			files
+				.filter((file) => shortName.test(file) || legacyName.test(file))
+				.map(async (file) => {
+					try {
+						const stats = await fs.stat(path.join(outputDir, file))
+						if (!stats.isFile()) return undefined
+						return { file, modified: stats.mtimeMs }
+					} catch (error) {
+						if (getErrorCode(error) !== "ENOENT") throw error
+						return undefined
+					}
+				}),
+		)
+		return artifacts
+			.filter((artifact) => artifact !== undefined)
+			.sort((a, b) => a.modified - b.modified || a.file.localeCompare(b.file, "en", { numeric: true }))
+			.map(({ file }) => (shortName.test(file) ? file.slice(0, -4) : file))
+	} catch (error) {
+		if (getErrorCode(error) === "ENOENT") return []
+		throw error
+	}
+}
