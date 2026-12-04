@@ -15,6 +15,7 @@ import { filterNonAnthropicBlocks } from "../transform/anthropic-filter"
 
 import { BaseProvider } from "./base-provider"
 import { bridgeExternalAbortSignal, hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
+import { assertModelResolved } from "./utils/model-resolution"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { calculateApiCostAnthropic } from "../../shared/cost"
 import { convertOpenAIToolsToAnthropic } from "../../core/prompts/tools/native-tools/converters"
@@ -88,6 +89,7 @@ export class MiniMaxHandler extends BaseProvider implements SingleCompletionHand
 	): ApiStream {
 		const cacheControl: CacheControlEphemeral = { type: "ephemeral" }
 		const { id: modelId, info, maxTokens, temperature } = this.getModel()
+		this.validateModelResolution()
 		this.lastThoughtSignature = undefined
 
 		// Bridge the external abort signal from request metadata into a per-request
@@ -310,6 +312,15 @@ export class MiniMaxHandler extends BaseProvider implements SingleCompletionHand
 		})
 	}
 
+	/**
+	 * Stops the request when an explicitly selected model ID is not in the
+	 * MiniMax model list. A missing selection still resolves the default model.
+	 */
+	private validateModelResolution(): void {
+		const requestedModelId = this.options.apiModelId
+		assertModelResolved("MiniMax", requestedModelId, !requestedModelId || requestedModelId in minimaxModels)
+	}
+
 	getModel() {
 		const modelId = this.options.apiModelId
 		const id = modelId && modelId in minimaxModels ? (modelId as MinimaxModelId) : minimaxDefaultModelId
@@ -331,6 +342,7 @@ export class MiniMaxHandler extends BaseProvider implements SingleCompletionHand
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions) {
+		this.validateModelResolution()
 		const { id: model, temperature } = this.getModel()
 
 		// Build request options with abortSignal and/or timeout handling

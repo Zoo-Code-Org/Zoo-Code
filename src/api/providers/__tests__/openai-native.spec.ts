@@ -17,6 +17,7 @@ import {
 	ApiProviderError,
 	OpenAiServiceTier,
 	SERVICE_TIER_KEY,
+	openAiNativeDefaultModelId,
 	openAiNativeModels,
 	serviceTiers,
 } from "@roo-code/types"
@@ -4423,5 +4424,79 @@ describe("GPT-5 streaming event coverage (additional)", () => {
 				image_url: "data:image/png;base64,abc123",
 			})
 		})
+	})
+})
+
+describe("OpenAiNativeHandler model resolution", () => {
+	const systemPrompt = "You are a helpful assistant."
+	const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hello!" }]
+
+	beforeEach(() => {
+		mockResponsesCreate.mockReset()
+		deleteGlobalFetch()
+	})
+
+	afterEach(() => {
+		deleteGlobalFetch()
+	})
+
+	it("stops createMessage with an error that names the provider and requested model ID", async () => {
+		const handler = new OpenAiNativeHandler({
+			apiModelId: "not-a-real-openai-model",
+			openAiNativeApiKey: "test-api-key",
+		})
+
+		await expect(collectStream(handler.createMessage(systemPrompt, messages))).rejects.toThrow(
+			'OpenAI Native: the selected model "not-a-real-openai-model" is not in the model registry',
+		)
+
+		expect(mockResponsesCreate).not.toHaveBeenCalled()
+	})
+
+	it("stops completePrompt with the same error when the selected model is not in the model list", async () => {
+		const handler = new OpenAiNativeHandler({
+			apiModelId: "not-a-real-openai-model",
+			openAiNativeApiKey: "test-api-key",
+		})
+
+		await expect(handler.completePrompt("Test prompt")).rejects.toThrow(
+			'OpenAI Native: the selected model "not-a-real-openai-model" is not in the model registry',
+		)
+
+		expect(mockResponsesCreate).not.toHaveBeenCalled()
+	})
+
+	it("resolves the provider default when no model was selected", async () => {
+		const handler = new OpenAiNativeHandler({ openAiNativeApiKey: "test-api-key" })
+		mockResponsesCreate.mockResolvedValue({
+			output: [{ type: "message", content: [{ type: "output_text", text: "done" }] }],
+		})
+
+		const result = await handler.completePrompt("Test prompt")
+
+		expect(result).toBe("done")
+		expect(mockResponsesCreate).toHaveBeenCalledWith(
+			expectRequestObjectContaining({ model: openAiNativeDefaultModelId }),
+			expect.any(Object),
+		)
+	})
+
+	it("keeps the deployment-name flow working when the selected model is not in the model list", async () => {
+		const handler = new OpenAiNativeHandler({
+			apiModelId: "not-a-real-openai-model",
+			openAiNativeApiKey: "test-api-key",
+			openAiNativeDeploymentName: "my-deployment",
+		})
+		mockResponsesCreate.mockResolvedValue({
+			output: [{ type: "message", content: [{ type: "output_text", text: "done" }] }],
+		})
+
+		const result = await handler.completePrompt("Test prompt")
+
+		expect(result).toBe("done")
+		expect(mockResponsesCreate).toHaveBeenCalledWith(
+			expectRequestObjectContaining({ model: "my-deployment" }),
+			expect.any(Object),
+		)
 	})
 })
