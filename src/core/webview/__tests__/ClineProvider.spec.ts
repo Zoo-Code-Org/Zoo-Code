@@ -4993,6 +4993,107 @@ describe("ClineProvider", () => {
 			await provider.dispose()
 		})
 
+		it("keeps a mode saved during the re-resolve lookup instead of the mode the load read", async () => {
+			// The re-resolve lookup is a second await, and it starts after the mutation
+			// reconciliation, so a field saved while it is pending is reconciled once too few:
+			// the final assignment replaces the live pin with the mode this load read even
+			// though the durable store already holds the newer one. The generation check cannot
+			// see a field mutation, so only a second pass can.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("reresolve-mode-view")
+			// A previous session pinned a profile and a mode for this view.
+			await provider.contextProxy.setValue("viewStates", {
+				"reresolve-mode-view": { currentApiConfigName: "persisted-profile", mode: "code", updatedAt: 1 },
+			})
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider, { lookups: 2 })
+
+			const loading = provider["loadViewState"]()
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+			// The pin moves while the first lookup is stalled, so the load re-resolves for
+			// the name the view actually holds.
+			await provider.saveViewState("currentApiConfigName", "switched-profile")
+			resolveProfile({
+				name: "persisted-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-x",
+			})
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(2))
+
+			// The mode is saved while the second lookup is pending: a completed mutation,
+			// so it outranks the mode this load read.
+			await provider.saveViewState("mode", "architect")
+			resolveProfile({
+				name: "switched-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-y",
+			})
+			await loading
+
+			expect(provider["viewLocalState"].mode).toBe("architect")
+			// The durable store holds the newer mode, so the buffer must agree with it:
+			// a load that replaced the live pin here would leave the view showing a mode
+			// no save chose.
+			const stored = (await provider.contextProxy.getValue("viewStates")) as
+				Record<string, { mode?: string }> | undefined
+			expect(stored?.["reresolve-mode-view"]?.mode).toBe("architect")
+
+			await provider.dispose()
+		})
+
+		it("discards the settings the re-resolve lookup resolved when the pin moves again during it", async () => {
+			// The second lookup resolves settings for the name the buffer held at the first
+			// reconciliation. A pin that moves again while it is pending must not be paired with
+			// those settings: the view would show one profile's credentials under another
+			// profile's name. Dropping them leaves the view on the shared selection, which is
+			// what the unresolved-name branch already does.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			await provider["setViewStateId"]("reresolve-move-view")
+			await provider.contextProxy.setValue("viewStates", {
+				"reresolve-move-view": { currentApiConfigName: "persisted-profile", updatedAt: 1 },
+			})
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider, { lookups: 2 })
+
+			const loading = provider["loadViewState"]()
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+			await provider.saveViewState("currentApiConfigName", "switched-profile")
+			resolveProfile({
+				name: "persisted-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-x",
+			})
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(2))
+			expect(getProfileSpy).toHaveBeenNthCalledWith(2, { name: "switched-profile" })
+
+			// The pin moves again while the second lookup is pending.
+			await provider.saveViewState("currentApiConfigName", "moved-again-profile")
+			resolveProfile({
+				name: "switched-profile",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-y",
+			})
+			await loading
+
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("moved-again-profile")
+			// Settings resolved for the name the buffer no longer holds must not be paired
+			// with it, so the view keeps following the shared selection instead.
+			expect(provider["viewLocalState"]).not.toHaveProperty("apiConfiguration")
+			expect(provider["viewLocalState"]).not.toHaveProperty("mode")
+
+			await provider.dispose()
+		})
+
 		it("rejects a second lookup in the harness default mode instead of stranding it", async () => {
 			// Pins the shared harness's original semantics: without an explicit lookups option a
 			// second getProfile fails with the same wording instead of hanging the row.
@@ -5316,6 +5417,9 @@ describe("ClineProvider", () => {
 			// The re-key write is the other rollback path. Both launches are issued before the
 			// queued write settles, so the older registration fails while the newer one
 			// already owns the view: its rollback must not take the newer id with it.
+			// The order is the write queue's: the older re-key's rejection settles first and
+			// the newer re-key runs after it, so the newer registration's read is the
+			// last word. A queue that settled the other way would not exercise this path.
 			const contextProxy = new ContextProxy(mockContext)
 			const provider = new ClineProvider(
 				mockContext,

@@ -1611,8 +1611,10 @@ export class ClineProvider
 	/**
 	 * Loads non-secret persisted selections from the registered viewStates map.
 	 * Missing entries are intentionally left unset so getState() falls back to shared ContextProxy values.
-	 * Fields mutated while the async profile lookup is in flight are reapplied on top of the
-	 * loaded state, field by field, so in-flight user selections are not clobbered by the load.
+	 * Fields mutated while either async profile lookup is in flight are reapplied on top of
+	 * the loaded state, field by field, so in-flight user selections are not clobbered by the
+	 * load; settings resolved for a pin that moved again during the re-resolve lookup are
+	 * dropped rather than paired with it.
 	 * @returns true when the load ran or had nothing to load, false when a read failed and the
 	 * persistence error was swallowed here (the caller must then restore the id it registered,
 	 * while that registration still owns it).
@@ -1691,58 +1693,12 @@ export class ClineProvider
 			// #1562 seam: superseded is not failed. A newer registration owns the id now, so
 			// this load counts as delivered and the caller keeps the id that newer call set.
 
-			// Reapply the buffer fields that changed while the load was in flight,
-			// tracking the change instead of testing against undefined: a field cleared
-			// during the load window must stay cleared (the loaded value must not
-			// resurrect it), and a field written to a new value must win over it.
-			// Untouched fields keep the persisted values authoritative, and the
-			// pre-load buffer is never merged wholesale so stale temporary-id state
-			// cannot override the stable persisted state.
+			// Reapply the buffer fields that changed while the load was in flight. The same
+			// pass runs again after the re-resolve lookup below, so a mutation that completes
+			// during that second await is not lost.
 			const postLoadBuffer = this.viewLocalState
 			const mergedState: Partial<ExtensionState> = { ...loadedState }
-
-			if (!Object.is(preLoadBuffer.mode, postLoadBuffer.mode)) {
-				if (postLoadBuffer.mode === undefined) {
-					delete mergedState.mode
-				} else {
-					mergedState.mode = postLoadBuffer.mode
-				}
-			}
-
-			if (!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName)) {
-				if (postLoadBuffer.currentApiConfigName === undefined) {
-					delete mergedState.currentApiConfigName
-				} else {
-					mergedState.currentApiConfigName = postLoadBuffer.currentApiConfigName
-				}
-			}
-
-			if (!Object.is(preLoadBuffer.apiConfiguration, postLoadBuffer.apiConfiguration)) {
-				if (postLoadBuffer.apiConfiguration === undefined) {
-					delete mergedState.apiConfiguration
-				} else {
-					mergedState.apiConfiguration = postLoadBuffer.apiConfiguration
-				}
-			}
-			// A mutation recorded inside the load window that left the buffer holding the value
-			// it already held - a clear of an unset field, or a write of the same value - is
-			// invisible to the buffer comparison above, yet it is still a completed mutation
-			// and outranks the persisted values this read. Drop the loaded field in that case.
-			if (this.viewLocalStateMutatedFields.has("mode") && postLoadBuffer.mode === undefined) {
-				delete mergedState.mode
-			}
-			if (
-				this.viewLocalStateMutatedFields.has("currentApiConfigName") &&
-				postLoadBuffer.currentApiConfigName === undefined
-			) {
-				delete mergedState.currentApiConfigName
-			}
-			if (
-				this.viewLocalStateMutatedFields.has("apiConfiguration") &&
-				postLoadBuffer.apiConfiguration === undefined
-			) {
-				delete mergedState.apiConfiguration
-			}
+			this.reapplyMutatedFields(mergedState, preLoadBuffer, postLoadBuffer)
 
 			// The profile name can move during the load window: the settings above were resolved for the
 			// name the persisted record pinned, so when a different name was reapplied mid-load (a
@@ -1784,6 +1740,15 @@ export class ClineProvider
 					this.log(`[loadViewState] Discarding stale state for superseded view id ${loadedForViewId}`)
 					return true
 				}
+				// A mutation that completes during the re-resolve lookup is past the pass above:
+				// reconcile the buffer again, and drop the settings this lookup resolved for a
+				// name the buffer no longer holds rather than pairing them with a different
+				// profile's name. The generation check above cannot see a field mutation, so
+				// this pass is the only one that can.
+				if (!Object.is(reappliedProfileName, this.viewLocalState.currentApiConfigName)) {
+					delete mergedState.apiConfiguration
+				}
+				this.reapplyMutatedFields(mergedState, preLoadBuffer, this.viewLocalState)
 			}
 
 			this.viewLocalState = mergedState
@@ -1794,6 +1759,62 @@ export class ClineProvider
 				`[loadViewState] Error loading state for viewId ${this.viewId}: ${error instanceof Error ? error.message : String(error)}`,
 			)
 			return false
+		}
+	}
+
+	/**
+	 * Reapplies the buffer fields that changed while the load was in flight, tracking the
+	 * change instead of testing against undefined: a field cleared during the load window
+	 * must stay cleared (the loaded value must not resurrect it), and a field written to a
+	 * new value must win over it. Untouched fields keep the persisted values authoritative,
+	 * and the pre-load buffer is never merged wholesale so stale temporary-id state cannot
+	 * override the stable persisted state.
+	 * Called after each profile lookup: a mutation that completes during the re-resolve
+	 * lookup is past the first pass, so the pass runs again once that lookup settles.
+	 */
+	private reapplyMutatedFields(
+		mergedState: Partial<ExtensionState>,
+		preLoadBuffer: Partial<ExtensionState>,
+		postLoadBuffer: Partial<ExtensionState>,
+	): void {
+		if (!Object.is(preLoadBuffer.mode, postLoadBuffer.mode)) {
+			if (postLoadBuffer.mode === undefined) {
+				delete mergedState.mode
+			} else {
+				mergedState.mode = postLoadBuffer.mode
+			}
+		}
+
+		if (!Object.is(preLoadBuffer.currentApiConfigName, postLoadBuffer.currentApiConfigName)) {
+			if (postLoadBuffer.currentApiConfigName === undefined) {
+				delete mergedState.currentApiConfigName
+			} else {
+				mergedState.currentApiConfigName = postLoadBuffer.currentApiConfigName
+			}
+		}
+
+		if (!Object.is(preLoadBuffer.apiConfiguration, postLoadBuffer.apiConfiguration)) {
+			if (postLoadBuffer.apiConfiguration === undefined) {
+				delete mergedState.apiConfiguration
+			} else {
+				mergedState.apiConfiguration = postLoadBuffer.apiConfiguration
+			}
+		}
+		// A mutation recorded inside the load window that left the buffer holding the value
+		// it already held - a clear of an unset field, or a write of the same value - is
+		// invisible to the buffer comparison above, yet it is still a completed mutation
+		// and outranks the persisted values this read. Drop the loaded field in that case.
+		if (this.viewLocalStateMutatedFields.has("mode") && postLoadBuffer.mode === undefined) {
+			delete mergedState.mode
+		}
+		if (
+			this.viewLocalStateMutatedFields.has("currentApiConfigName") &&
+			postLoadBuffer.currentApiConfigName === undefined
+		) {
+			delete mergedState.currentApiConfigName
+		}
+		if (this.viewLocalStateMutatedFields.has("apiConfiguration") && postLoadBuffer.apiConfiguration === undefined) {
+			delete mergedState.apiConfiguration
 		}
 	}
 
