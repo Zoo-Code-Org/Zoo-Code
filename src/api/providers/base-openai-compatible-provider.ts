@@ -44,7 +44,6 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 	implements SingleCompletionHandler
 {
 	protected readonly providerName: string
-	protected readonly baseURL: string
 	protected readonly defaultTemperature: number
 	protected readonly defaultProviderModelId: ModelName
 	protected readonly providerModels: Record<ModelName, ModelInfo>
@@ -64,7 +63,6 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		super()
 
 		this.providerName = providerName
-		this.baseURL = baseURL
 		this.defaultProviderModelId = defaultProviderModelId
 		this.providerModels = providerModels
 		this.defaultTemperature = defaultTemperature ?? 0
