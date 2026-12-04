@@ -4594,16 +4594,24 @@ describe("DiffViewProvider", () => {
 				}),
 			})
 
-			// The cancellation lands inside the guarded publish. The implementation has to be
+			// The cancellation lands inside the guarded publish. Teardown now waits for that publish
+			// to settle, so the row starts the cancellation instead of awaiting it: awaiting a teardown
+			// that is itself waiting on this publish would hang here. The implementation has to be
 			// restored afterwards: clearAllMocks() drops call records but keeps queued
 			// implementations, and a leaked publish would cancel every later save in this file.
+			let cancellation: Promise<void> | undefined
 			vi.mocked(safeWriteText).mockImplementation(async () => {
-				await diffViewProvider.revertChanges()
+				cancellation = diffViewProvider.revertChanges()
 			})
 
 			let result: Awaited<ReturnType<DiffViewProvider["saveChanges"]>> | undefined
 			try {
 				result = await diffViewProvider.saveChanges(false)
+				// The cancellation waited for the publish, found it committed, and left the published
+				// bytes alone: nothing rolled originalContent back into the buffer.
+				await expect(cancellation ?? Promise.resolve()).rejects.toThrow(
+					"revertChanges: a cancellation arrived after the guarded publish had committed.",
+				)
 			} finally {
 				vi.mocked(safeWriteText).mockReset()
 				vi.mocked(safeWriteText).mockResolvedValue(undefined)
@@ -4614,12 +4622,86 @@ describe("DiffViewProvider", () => {
 				userEdits: undefined,
 				finalContent: undefined,
 			})
-			// Exactly one teardown ran - the cancellation's - and the save added no cleanup of its
-			// own on top of it.
-			expect(applyEdit).toHaveBeenCalledTimes(1)
+			// Exactly one teardown ran - the save's post-publish pass, which the cancellation joined -
+			// and only that pass touched the document.
+			expect(applyEdit).not.toHaveBeenCalled()
 			// Only this provider's tab is touched, by either caller.
 			expect(new Set(closedTabs).size).toBe(1)
 			expect(restorePreviewTabs).toHaveBeenCalledTimes(1)
+		})
+
+		// The commit is the rename inside the guarded publish, but the save only records it once the
+		// publish has returned. A cancellation that reached teardown in between saw an unrecorded
+		// committedPublish, and the create branch deleted the file the publish had already put on
+		// disk without ever telling the caller the write had landed.
+		it("revertChanges() waits for a guarded publish that is still in flight instead of unlinking its file", async () => {
+			const { closedTabs } = installDiffTabSpy(mockTargetPath)
+			diffViewProvider["closeFileTab"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["restorePreviewTabs"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["relPath"] = "mock-target-file.ts"
+			diffViewProvider["editType"] = "create"
+			diffViewProvider["originalContent"] = ""
+			diffViewProvider["newContent"] = "content"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({
+					uri: makeUri(mockTargetPath),
+					getText: vi.fn().mockReturnValue("content"),
+					isDirty: false,
+					save: vi.fn().mockResolvedValue(undefined),
+				}),
+			})
+			const unlink = vi.mocked(fs.unlink)
+			unlink.mockClear()
+			let release!: () => void
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			let cancellation: Promise<void> | undefined
+
+			// The cancellation arrives while the publish is still awaiting: the guard has run its
+			// checks and the publish is held here, so the save has not returned from it yet. The
+			// teardown is started rather than awaited - it waits for this publish to settle, and
+			// awaiting it from inside the publish it waits on would hang the row.
+			vi.mocked(safeWriteText).mockImplementation(() => {
+				cancellation = diffViewProvider.revertChanges()
+				return gate
+			})
+
+			let result: Awaited<ReturnType<DiffViewProvider["saveChanges"]>> | undefined
+			try {
+				const save = diffViewProvider.saveChanges(false, 0, "create")
+				while (vi.mocked(safeWriteText).mock.calls.length === 0) {
+					await new Promise((resolve) => setImmediate(resolve))
+				}
+				await new Promise((resolve) => setImmediate(resolve))
+				// The publish has not settled, so a teardown that had already decided for itself would
+				// have run the unlink by now: every await between it and the unlink is mocked as an
+				// already-resolved promise, and those drain before the next turn.
+				expect(unlink).not.toHaveBeenCalled()
+
+				// The publish commits.
+				release()
+				result = await save
+				// Nothing removed the published file: not while the publish was in flight, not after it.
+				expect(unlink).not.toHaveBeenCalled()
+				await expect(cancellation ?? Promise.resolve()).rejects.toThrow(
+					"revertChanges: a cancellation arrived after the guarded publish had committed.",
+				)
+			} finally {
+				// Restore the publish mock: a queued gate would hang every later save in this file.
+				release()
+				vi.mocked(safeWriteText).mockReset()
+				vi.mocked(safeWriteText).mockResolvedValue(undefined)
+			}
+
+			expect(result).toEqual({
+				newProblemsMessage: undefined,
+				userEdits: undefined,
+				finalContent: undefined,
+			})
+			// The publish's own tail did the tab work once; the cancellation added no second pass
+			// over the same session.
+			expect(new Set(closedTabs).size).toBe(1)
 		})
 
 		it("saveChanges() serializes its post-publish cleanup with a revertChanges() that lands during it", async () => {

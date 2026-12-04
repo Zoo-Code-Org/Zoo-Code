@@ -80,6 +80,15 @@ export class DiffViewProvider {
 	private relPath?: string
 	private teardownInFlight: Promise<void> | undefined
 	/**
+	 * The guarded publish the current save has awaiting, if any. The commit is the rename
+	 * inside that publish, but the session records it only once the publish has returned, so
+	 * a cancellation that reaches revertChanges() in between reads "nothing committed" for
+	 * content that is already on disk. Teardown waits for this promise and decides against the
+	 * publish's outcome instead of unlinking or overwriting a committed file; it is cleared
+	 * when the awaited publish settles, so a later teardown never waits on a finished write.
+	 */
+	private publishInFlight: Promise<unknown> | undefined
+	/**
 	 * A cancellation (revertChanges) that arrived while another pass already owned this
 	 * session. The owning pass reads it when its cleanup returns, so a save does not run
 	 * diagnostics or read provider state that a cancellation is closing underneath it.
@@ -768,11 +777,25 @@ export class DiffViewProvider {
 					saveTask.observationRegistry.forget(absolutePath)
 				}
 			}
-			await guardedWrite(saveTask, this.relPath, encodedContent, writeKind, undefined, {
+			const publish = guardedWrite(saveTask, this.relPath, encodedContent, writeKind, undefined, {
 				approvedOutsideWorkspace: approvedOutsideWorkspace === true,
 				approvedCanonicalTarget,
 				additionalRoots: this.additionalWorkspaceRoots(),
 			})
+			// Tracked while it is awaited, not only after it returns: the commit is the rename
+			// inside the publish, and a cancellation that reaches revertChanges() before this call
+			// returns has to wait for that outcome rather than guess it from a field that is not
+			// filled in yet.
+			this.publishInFlight = publish
+			try {
+				await publish
+			} finally {
+				// Identity-checked: a retry that started a newer publish must not have its record
+				// cleared by this (older) save settling.
+				if (this.publishInFlight === publish) {
+					this.publishInFlight = undefined
+				}
+			}
 			// From here the session holds a committed write. A cancellation arriving after this
 			// point reverts the session, not the publish - see revertChanges.
 			this.committedPublish = { path: absolutePath, content: editedContent }
@@ -1167,12 +1190,30 @@ export class DiffViewProvider {
 		this.disposeActiveEditorListener()
 		this.cancelDeferredScroll()
 
+		// The publish this save has awaiting has either already run its commit rename or is going
+		// to fail without having written anything; only its outcome says which, and committedPublish
+		// is not filled in until the publish returns. Deciding now would read "nothing committed" for
+		// content that is already on disk and let the branches below unlink or overwrite it. Wait for
+		// the outcome, then re-read the session: the publish's own tail may have closed it while this
+		// teardown waited.
+		const publish = this.publishInFlight
+		if (publish !== undefined) {
+			// The publish reports its own failure to the save that submitted it; this teardown only
+			// needs the state it settled in.
+			await publish.catch(() => undefined)
+			if (!this.relPath || !this.activeDiffEditor) {
+				return
+			}
+		}
+
 		// A publish that already committed is not undone by a cancellation. The modify branch below
 		// would put originalContent back through an unguarded document.save() - the one writer left
 		// using the call the comment above saveChanges says every other path avoids - and the create
 		// branch would unlink a file the save had just published, which also discards whatever a
 		// third party built on it. Same name for the same state as the no-diff path uses: the commit
 		// is the point of no return, and the caller that asked for the undo is told so.
+		// Read after the wait above: the gate has to describe the publish's outcome, not the state
+		// this teardown started in.
 		const committedAfterPublish =
 			this.committedPublish !== undefined && arePathsEqual(this.committedPublish.path, absolutePath)
 		const committedContent = this.committedPublish?.content
