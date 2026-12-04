@@ -44,6 +44,7 @@ import { buildToolRequirements, type RequestPolicySnapshot } from "../prompts/to
 import { codebaseSearchTool } from "../tools/CodebaseSearchTool"
 
 import { formatResponse } from "../prompts/responses"
+import { expandFeedbackMentions } from "../mentions/processUserContentMentions"
 import { sanitizeToolUseId } from "../../utils/tool-id"
 
 /**
@@ -87,6 +88,22 @@ export function toTelemetryToolName(
  * API response pattern, where content arrives incrementally and needs to be processed
  * as it becomes available.
  */
+
+/**
+ * A denied ask's feedback gets the same mention expansion a message box
+ * gets: a slash command typed into the box must not reach the model raw
+ * (#1047). The command bodies land appended after the JSON, as a message
+ * box gets them.
+ */
+async function deniedFeedbackWithMentions(text: string, cline: Task): Promise<string> {
+	const expanded = await expandFeedbackMentions(text, {
+		cwd: cline.cwd,
+		fileContextTracker: cline.fileContextTracker,
+		rooIgnoreController: cline.rooIgnoreController,
+	})
+	const appended = expanded.appendedContent ? `\n\n${expanded.appendedContent}` : ""
+	return `${formatResponse.toolDeniedWithFeedback(expanded.text)}${appended}`
+}
 
 export async function presentAssistantMessage(cline: Task, policySnapshot: RequestPolicySnapshot) {
 	if (cline.abort) {
@@ -285,7 +302,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 
 					if (text) {
 						await cline.say("user_feedback", text, images)
-						pushToolResult(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
+						pushToolResult(formatResponse.toolResult(await deniedFeedbackWithMentions(text, cline), images))
 					} else {
 						pushToolResult(formatResponse.toolDenied())
 					}
@@ -692,7 +709,10 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						await cline.say("user_feedback", text ?? "", images)
 					}
 					if (text || images?.length) {
-						pushToolResult(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
+						const deniedText = text
+							? await deniedFeedbackWithMentions(text, cline)
+							: formatResponse.toolDeniedWithFeedback(text)
+						pushToolResult(formatResponse.toolResult(deniedText, images))
 					} else {
 						pushToolResult(formatResponse.toolDenied())
 					}
