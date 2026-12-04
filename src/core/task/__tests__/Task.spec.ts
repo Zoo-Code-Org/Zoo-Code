@@ -34,6 +34,7 @@ import { SYSTEM_PROMPT } from "../../prompts/system"
 import { createRateLimitClock } from "../RateLimitClock"
 import { summarizeConversation } from "../../condense"
 import { getEnvironmentDetails } from "../../environment/getEnvironmentDetails"
+import { formatEnvironmentBlock } from "../../environment/environmentSnapshots"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { ApiStreamChunk } from "../../../api/transform/stream"
 import { ThoughtSignatureReader, applyThoughtSignatures } from "../../../api/providers/utils/thought-signature"
@@ -73,6 +74,7 @@ type TaskTestAccess = {
 	addToClineMessages: (message: import("@roo-code/types").ClineMessage) => Promise<void>
 	updateClineMessage: (message: import("@roo-code/types").ClineMessage) => Promise<void>
 	saveClineMessages: () => Promise<boolean>
+	saveApiConversationHistory: () => Promise<boolean>
 	safeEnsureModelFetched: () => Promise<ModelInfo>
 	backoffAndAnnounce: (retryAttempt: number, error: unknown) => Promise<void>
 	requestPolicySnapshot?: RequestPolicySnapshot
@@ -7754,7 +7756,7 @@ describe("Cline", () => {
 			expect(saySpy).not.toHaveBeenCalled()
 		})
 
-		it("stops manual condensation when the task is aborted while environment details are pending", async () => {
+		it("does not drain environment observations during manual condensation", async () => {
 			// Gathering the summary inputs suspends twice before the
 			// summarization request: a cancellation landing while the
 			// environment-details collector is pending must stop condenseContext
@@ -7775,30 +7777,13 @@ describe("Cline", () => {
 			]
 			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
 			vi.spyOn(task, "say").mockResolvedValue(undefined)
-			const overwriteSpy = vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
-			// Suspend inside the collector so the abort lands while the
-			// summarization request cannot have started yet.
-			let releaseEnvDetails!: (value: string) => void
-			const envDetailsGate = new Promise<string>((resolve) => {
-				releaseEnvDetails = resolve
-			})
-			vi.mocked(getEnvironmentDetails).mockReturnValueOnce(envDetailsGate)
-			// The summarizeConversation module mock is never cleared, so pin the
-			// call count this condense starts from.
-			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
-			// Same for the environment-details module mock: waiting on a count
-			// delta proves THIS condense reached the collector before the abort.
 			const envCallsBefore = vi.mocked(getEnvironmentDetails).mock.calls.length
+			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
 
-			const condensing = task.condenseContext()
-			await vi.waitFor(() => expect(vi.mocked(getEnvironmentDetails).mock.calls.length).toBe(envCallsBefore + 1))
-			const cancelling = task.abortTask()
-			releaseEnvDetails("")
-			await condensing
-			await cancelling
+			await task.condenseContext()
 
-			expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore)
-			expect(overwriteSpy).not.toHaveBeenCalled()
+			expect(vi.mocked(getEnvironmentDetails).mock.calls.length).toBe(envCallsBefore)
+			expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore + 1)
 		})
 
 		it("stops manual condensation when the task is aborted while the files-read collector is pending", async () => {
@@ -8551,6 +8536,59 @@ describe("Cline", () => {
 			expect(saySpy).toHaveBeenCalledOnce()
 			expect(saySpy).toHaveBeenCalledWith("text", "new task", undefined)
 			expect(initiateTaskLoopSpy).toHaveBeenCalledOnce()
+		})
+	})
+
+	describe("delegated parent environment refresh", () => {
+		it("keeps the tool result and legacy output while projecting only the fresh snapshots", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "parent",
+				startTask: false,
+			})
+			const text = (text: string) => ({ type: "text" as const, text })
+			const oldState = text(formatEnvironmentBlock("current_environment", "stale mode"))
+			const legacy = text(
+				"<environment_details>\n# Actively Running Terminals\noriginal output\n</environment_details>",
+			)
+			const toolResult = { type: "tool_result" as const, tool_use_id: "child", content: "child finished" }
+			const user: ApiMessage = { role: "user", content: [toolResult, oldState, legacy] }
+			task.apiConversationHistory = [
+				{ role: "user", content: "Delegate a task" },
+				{ role: "assistant", content: [{ type: "tool_use", id: "child", name: "new_task", input: {} }] },
+				user,
+			]
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith())
+			const current = formatEnvironmentBlock("current_environment", "refreshed mode")
+			const workspace = formatEnvironmentBlock("workspace_snapshot", "workspace files")
+			const output = formatEnvironmentBlock("environment_observations", "new output")
+			vi.mocked(getEnvironmentDetails).mockImplementationOnce(async (_task, _includeFiles, options) => {
+				expect(_includeFiles).toBe(true)
+				options?.collectAdditionalBlocks?.([workspace, output])
+				return current
+			})
+			const taskAccess = getTaskTestAccess(task)
+			const save = vi.spyOn(taskAccess, "saveApiConversationHistory").mockResolvedValue(true)
+			const loop = vi.spyOn(taskAccess, "initiateTaskLoop").mockResolvedValue(undefined)
+
+			await task.resumeAfterDelegation()
+
+			expect(save).toHaveBeenCalledOnce()
+			expect(loop).toHaveBeenCalledExactlyOnceWith([])
+			expect(user.content).toEqual([toolResult, oldState, legacy, text(current), text(workspace), text(output)])
+			const taskModel = task.api.getModel().info
+			vi.spyOn(taskAccess, "getSystemPrompt").mockResolvedValue("instructions")
+			const createMessage = vi
+				.spyOn(task.api, "createMessage")
+				.mockReturnValue(asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "ok" }]))
+			const request = task.attemptApiRequest(0, { requestModelInfo: taskModel })
+			await expect(request.next()).resolves.toMatchObject({ value: { type: "text", text: "ok" }, done: false })
+			await request.return(undefined)
+
+			const sent = requireDefined(createMessage.mock.calls.at(-1))[1]
+			expect(sent.at(-1)?.content).toEqual([toolResult, legacy, text(current), text(workspace), text(output)])
+			expect(user.content).toContain(oldState)
 		})
 	})
 

@@ -1,4 +1,5 @@
 import type { ApiMessage } from "../../task-persistence"
+import { formatEnvironmentBlock } from "../../environment/environmentSnapshots"
 import { projectEnvironmentHistory } from "../projectEnvironmentHistory"
 
 const text = (value: string) => ({ type: "text" as const, text: value })
@@ -56,6 +57,33 @@ more terminal output
 		const latest: ApiMessage = { role: "user", content: [current("new state")] }
 
 		expect(projectEnvironmentHistory([older, assistant, latest])).toEqual([assistant, latest])
+	})
+
+	it("keeps the most recent workspace listing independently of current state", () => {
+		const oldWorkspace = text(formatEnvironmentBlock("workspace_snapshot", "old file listing"))
+		const newWorkspace = text(formatEnvironmentBlock("workspace_snapshot", "new file listing"))
+		const first: ApiMessage = { role: "user", content: [text("first"), oldWorkspace, current("old state")] }
+		const second: ApiMessage = { role: "user", content: [text("second"), newWorkspace, current("new state")] }
+		const last: ApiMessage = { role: "user", content: [current("latest")] }
+
+		const projected = projectEnvironmentHistory([first, second, last])
+
+		expect(projected.map(({ content }) => content)).toEqual([
+			[text("first")],
+			[text("second"), newWorkspace],
+			last.content,
+		])
+		expect(first.content).toContain(oldWorkspace)
+	})
+
+	it("keeps only the last snapshot of each kind within a single message", () => {
+		const earlier = current("earlier state")
+		const final = current("final state")
+		const observations = text("important terminal output")
+		const message: ApiMessage = { role: "user", content: [earlier, observations, earlier, final] }
+
+		expect(projectEnvironmentHistory([message])).toEqual([{ ...message, content: [observations, final] }])
+		expect(message.content).toEqual([earlier, observations, earlier, final])
 	})
 
 	it("returns history untouched when no structured state is present", () => {

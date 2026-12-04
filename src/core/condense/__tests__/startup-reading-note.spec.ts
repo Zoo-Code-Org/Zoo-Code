@@ -12,6 +12,8 @@ import { convertToOpenAiMessages } from "../../../api/transform/openai-format"
 import { convertAnthropicMessageToGemini } from "../../../api/transform/gemini-format"
 import { convertToVsCodeLmMessages } from "../../../api/transform/vscode-lm-format"
 import { manageContext } from "../../context-management"
+import { formatEnvironmentBlock } from "../../environment/environmentSnapshots"
+import { projectEnvironmentHistory } from "../../task/projectEnvironmentHistory"
 import { readApiMessages, saveApiMessages, type ApiMessage } from "../../task-persistence/apiMessages"
 import { getEffectiveApiHistory, STARTUP_READING_NOTE, summarizeConversation } from "../index"
 
@@ -149,6 +151,42 @@ describe("startup-reading note", () => {
 			expect(provider.createMessage.mock.calls[0][2]).toBeUndefined()
 		},
 	)
+
+	it("projects old snapshots out of the summary request and keeps generated snapshots replaceable", async () => {
+		const text = (text: string) => ({ type: "text" as const, text })
+		const oldState = formatEnvironmentBlock("current_environment", "old mode")
+		const recentState = formatEnvironmentBlock("current_environment", "recent mode")
+		const freshState = formatEnvironmentBlock("current_environment", "state after summary")
+		const workspace = formatEnvironmentBlock("workspace_snapshot", "workspace files")
+		const observations = formatEnvironmentBlock("environment_observations", "unique output")
+		const messages: ApiMessage[] = [
+			{ role: "user", content: [text("First request"), text(oldState), text(observations)] },
+			{ role: "assistant", content: "Progress" },
+			{ role: "user", content: [text("Next step"), text(recentState)] },
+		]
+		const provider = createProvider()
+
+		const result = await summarizeConversation({
+			messages,
+			apiHandler: provider.apiHandler,
+			systemPrompt: "instructions",
+			taskId: "environment-state",
+			isAutomaticTrigger: true,
+			environmentDetails: [recentState, workspace],
+		})
+
+		expect(result.error).toBeUndefined()
+		const request = JSON.stringify(provider.createMessage.mock.calls[0][1])
+		expect(request).not.toContain("old mode")
+		expect(request).toContain("recent mode")
+		expect(request).toContain("unique output")
+		expect(messages[0].content).toContainEqual(text(oldState))
+		const summary = getEffectiveApiHistory(result.messages)[0]
+		expect(summary.content).toEqual(expect.arrayContaining([text(recentState), text(workspace)]))
+		const projected = projectEnvironmentHistory([summary, { role: "user", content: [text(freshState)] }])
+		expect(projected[0].content).not.toContainEqual(text(recentState))
+		expect(projected[0].content).toContainEqual(text(workspace))
+	})
 
 	it("creates the note without file reads or tool execution", async () => {
 		const readFile = vi.mocked(fileSystem.readFile)

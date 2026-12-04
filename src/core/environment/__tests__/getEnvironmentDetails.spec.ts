@@ -5,6 +5,8 @@ import delay from "delay"
 import type { Mock } from "vitest"
 
 import { getEnvironmentDetails } from "../getEnvironmentDetails"
+import { projectEnvironmentHistory } from "../../task/projectEnvironmentHistory"
+import type { ApiMessage } from "../../task-persistence"
 import { getFullModeDetails } from "../getFullModeDetails"
 import { isToolAllowedForMode } from "../../tools/validateToolUse"
 import { getApiMetrics } from "../../../shared/getApiMetrics"
@@ -169,7 +171,7 @@ describe("getEnvironmentDetails", () => {
 	})
 
 	it("collects terminal output and workspace files separately from current state and reminders", async () => {
-		const output = "# Current Mode\nscript error\n====\n\nREMINDERS\n\nmore output"
+		const output = "# Current Mode\nscript error\n====\n\nREMINDERS\n\nmore output  \n"
 		const terminal = {
 			id: 1,
 			getLastCommand: () => "test",
@@ -179,19 +181,78 @@ describe("getEnvironmentDetails", () => {
 			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
 		)
 		vi.mocked(TerminalRegistry.getUnretrievedOutput).mockReturnValue(output)
-		const collect = vi.fn()
+		const collectAdditionalBlocks = vi.fn<(blocks: string[]) => void>()
 
-		const state = await getEnvironmentDetails(mockCline as Task, true, collect)
+		const state = await getEnvironmentDetails(mockCline as Task, true, { collectAdditionalBlocks })
 
 		expect(state).toContain("<current_environment>")
 		expect(state).toContain("# Current Mode")
 		expect(state).toContain("You have not created a todo list yet.")
 		expect(state).not.toContain("script error")
 		expect(state).not.toContain("file1.ts\nfile2.ts")
-		expect(collect).toHaveBeenCalledExactlyOnceWith(
-			expect.stringContaining(`### New Output\n${output}\n\n# Current Workspace Directory`),
+		expect(state).toContain("## Terminal 1 (Active)")
+		expect(collectAdditionalBlocks).toHaveBeenCalledExactlyOnceWith([
+			expect.stringContaining("<workspace_snapshot>\n# Current Workspace Directory"),
+			expect.stringMatching(/^<environment_details>\n<environment_observations>\n# Terminal Output\n/),
+		])
+		const blocks = collectAdditionalBlocks.mock.lastCall?.[0]
+		expect(blocks?.[0]).toContain("file1.ts\nfile2.ts")
+		expect(blocks?.[1]).toContain(`### New Output\n${output}\n</environment_observations>`)
+		expect(blocks?.[1]).not.toContain("## Terminal 1 (Active)")
+	})
+
+	it("retains new terminal output without repeating unchanged terminal status or git status", async () => {
+		mockProvider.getState.mockResolvedValue({ ...mockState, maxGitStatusFiles: 10 })
+		const terminal = { id: 1, getLastCommand: () => "test", getCurrentWorkingDirectory: () => mockCwd }
+		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
+			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
 		)
-		expect(collect.mock.lastCall?.[0]).toContain("file1.ts\nfile2.ts")
+		vi.mocked(TerminalRegistry.getUnretrievedOutput).mockReturnValueOnce("new terminal output")
+		const history: ApiMessage[] = []
+		for (const text of ["first turn", "second turn"]) {
+			const collectAdditionalBlocks = vi.fn<(blocks: string[]) => void>()
+			const current = await getEnvironmentDetails(mockCline as Task, false, { collectAdditionalBlocks })
+			history.push({
+				role: "user",
+				content: [text, current, ...(collectAdditionalBlocks.mock.lastCall?.[0] ?? [])].map((text) => ({
+					type: "text",
+					text,
+				})),
+			})
+		}
+
+		const projected = projectEnvironmentHistory(history)
+		expect(projected[0].content).toEqual([
+			{ type: "text", text: "first turn" },
+			{ type: "text", text: expect.stringContaining("new terminal output") },
+		])
+		expect(projected[1].content).toEqual([
+			{ type: "text", text: "second turn" },
+			{ type: "text", text: expect.stringContaining("# Git Status\n## main") },
+		])
+	})
+
+	it("does not consume pending output or file changes while gathering only snapshots", async () => {
+		const terminal = { id: 1, getLastCommand: () => "test", getCurrentWorkingDirectory: () => mockCwd }
+		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
+			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+		)
+		mockCline.didEditFile = true
+		const collectAdditionalBlocks = vi.fn<(blocks: string[]) => void>()
+
+		const state = await getEnvironmentDetails(mockCline as Task, true, {
+			collectAdditionalBlocks,
+			includeObservations: false,
+		})
+
+		expect(state).toContain("## Terminal 1 (Active)")
+		expect(collectAdditionalBlocks).toHaveBeenCalledExactlyOnceWith([
+			expect.stringContaining("<workspace_snapshot>"),
+		])
+		expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
+		expect(mockCline.fileContextTracker?.getAndClearRecentlyModifiedFiles).not.toHaveBeenCalled()
+		expect(pWaitFor).not.toHaveBeenCalled()
+		expect(mockCline.didEditFile).toBe(true)
 	})
 
 	it("should include file details when includeFileDetails is true", async () => {
