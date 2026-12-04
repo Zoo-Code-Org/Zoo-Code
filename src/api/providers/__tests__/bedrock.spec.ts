@@ -76,6 +76,7 @@ import { makeCreateMessageMetadata } from "../../../test-utils/api"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import type { ApiStreamChunk } from "../../transform/stream"
+import { REASONING_ONLY_PLACEHOLDER } from "../../transform/bedrock-converse-format"
 import { OutputTokenLimitError } from "../utils/output-token-limit-error"
 
 // Get access to the mocked functions
@@ -181,6 +182,45 @@ describe("AwsBedrockHandler", () => {
 			)
 		},
 	)
+
+	it.each([
+		["anthropic.claude-sonnet-4-5-20250929-v1:0", false],
+		["minimax.minimax-m2", true],
+	] as const)("replays stored thinking to %s only when the model preserves reasoning", async (apiModelId, kept) => {
+		const provider = new AwsBedrockHandler({ apiModelId, awsRegion: "us-east-1" })
+		provider["client"].send = vi.fn().mockResolvedValue({ stream: asyncStreamFrom([]) })
+		// A MiniMax-signed thinking block survives a mid-task switch to Bedrock.
+		const history = [
+			{ role: "user", content: "hello" },
+			{
+				role: "assistant",
+				content: [
+					{ type: "thinking", thinking: "Signed by MiniMax.", signature: "minimax-signature" },
+					{ type: "text", text: "Done." },
+					{ type: "tool_use", id: "t1", name: "read_file", input: {} },
+				],
+			},
+			{ role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+		] as Anthropic.Messages.MessageParam[]
+		await collectStream(provider.createMessage("system", history))
+		const [{ messages }] = mockConverseStreamCommand.mock.lastCall!
+		expect(messages?.[1].content).toStrictEqual([
+			...(kept ? [{ reasoningContent: { reasoningText: { text: "Signed by MiniMax." } } }] : []),
+			{ text: "Done." },
+			{ toolUse: { toolUseId: "t1", name: "read_file", input: {} } },
+		])
+	})
+
+	it("drops stored reasoning when no model info is given", () => {
+		const provider = new AwsBedrockHandler({ apiModelId: "minimax.minimax-m2", awsRegion: "us-east-1" })
+		const history = [
+			{ role: "assistant", content: [{ type: "reasoning", text: "Plan.", summary: [] }] },
+		] as unknown as Anthropic.Messages.MessageParam[]
+
+		const { messages } = provider["convertToBedrockConverseMessages"](history)
+
+		expect(messages[0].content).toStrictEqual([{ text: REASONING_ONLY_PLACEHOLDER }])
+	})
 
 	describe("getModel", () => {
 		it("should return the correct model info for a standard model", () => {

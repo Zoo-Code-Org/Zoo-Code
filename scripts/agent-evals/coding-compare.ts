@@ -472,7 +472,9 @@ const OUTCOMES: Record<CodingRunOutcome, true> = {
 
 // JSON writes NaN as null, and arithmetic reads null as zero. Only an absent
 // duration means "not measured". Complete cost accounting needs an estimate.
-function assertReportMetrics(metrics: Record<string, unknown>): void {
+function assertReportMetrics(
+	metrics: Record<string, unknown>,
+): asserts metrics is Record<string, unknown> & { outcome: { outcome: CodingRunOutcome; reason: string } } {
 	const { durationMs, cost, outcome } = metrics
 	if (durationMs !== undefined && !isAmount(durationMs)) throw new Error("side result run has invalid durationMs")
 	const estimated = isObject(cost) ? cost["estimated"] : undefined
@@ -533,7 +535,7 @@ export function validateSideResultFile(
 	for (const run of runs) {
 		if (typeof run !== "object" || run === null) throw new Error("side result run is not an object")
 		const metrics = (run as Record<string, unknown>)["metrics"]
-		if (typeof metrics !== "object" || metrics === null) throw new Error("side result run lacks metrics")
+		if (!isObject(metrics)) throw new Error("side result run lacks metrics")
 		const key = JSON.stringify([run.fixtureName, run.repIndex])
 		if (!expected.delete(key)) throw new Error("side result has an unexpected or duplicate repetition key")
 		if (
@@ -542,7 +544,11 @@ export function validateSideResultFile(
 		) {
 			throw new Error("side result run and metrics keys differ")
 		}
-		assertReportMetrics(metrics as Record<string, unknown>)
+		assertReportMetrics(metrics)
+		// EvalComparisonInputs.OutcomesAgree: summary and comparison share this rule.
+		if (!isObject(run.outcome) || run.outcome["outcome"] !== metrics.outcome.outcome) {
+			throw new Error("side result run and metric outcomes differ")
+		}
 	}
 	if (expected.size) throw new Error("side result is missing expected repetitions")
 	return parsed as SideResultFile
