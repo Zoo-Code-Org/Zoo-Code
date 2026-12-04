@@ -2528,6 +2528,90 @@ describe("Task persistence", () => {
 			expect(mockSaveTaskMessages).not.toHaveBeenCalled()
 		})
 
+		// Regression (PR 2340 review thread 4756204824): an idle condense at the
+		// completion prompt appends a condense_context (or condense_context_error)
+		// say after the completion_result ask. The resume lookup must skip those
+		// rows and still prompt resume_completed_task; otherwise the trailing
+		// condense row, which carries no `ask`, demotes the prompt to resume_task.
+		it.each(["condense_context", "condense_context_error"] as const)(
+			"prompts resume_completed_task when an idle condense %s lands after completion_result",
+			async (trailingSay) => {
+				mockReadTaskMessages.mockResolvedValue([
+					{ ts: 1, type: "say", say: "text", text: "Original task" },
+					{ ts: 2, type: "ask", ask: "completion_result", text: "All done" },
+					{ ts: 3, type: "say", say: trailingSay, text: JSON.stringify({}) },
+				])
+				mockReadApiMessages.mockResolvedValue([
+					{ role: "user", content: [{ type: "text", text: "Original task" }] },
+				])
+
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					historyItem: {
+						id: `idle-condense-${trailingSay}-reopen`,
+						number: 1,
+						ts: 3,
+						task: "Original task",
+						status: "completed",
+						tokensIn: 10,
+						tokensOut: 5,
+						totalCost: 0.001,
+					},
+					initialStatus: "completed",
+					startTask: false,
+				})
+				const askTypes: string[] = []
+				vi.spyOn(task, "ask").mockImplementation(async (type) => {
+					askTypes.push(type)
+					throw new Error("stop after hydration")
+				})
+
+				await expect(getTaskPersistenceAccess(task).resumeTaskFromHistory()).rejects.toThrow(
+					"stop after hydration",
+				)
+				expect(askTypes).toEqual(["resume_completed_task"])
+			},
+		)
+
+		// Accept path: skipping condense rows must not demote an unfinished task
+		// whose trailing condense follows an ask other than completion_result.
+		it("prompts resume_task when an idle condense follows a non-completion ask", async () => {
+			mockReadTaskMessages.mockResolvedValue([
+				{ ts: 1, type: "say", say: "text", text: "Original task" },
+				{ ts: 2, type: "ask", ask: "followup", text: "Need input" },
+				{ ts: 3, type: "say", say: "condense_context", text: JSON.stringify({}) },
+			])
+			mockReadApiMessages.mockResolvedValue([
+				{ role: "user", content: [{ type: "text", text: "Original task" }] },
+			])
+
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: {
+					id: "idle-condense-followup-reopen",
+					number: 1,
+					ts: 3,
+					task: "Original task",
+					tokensIn: 10,
+					tokensOut: 5,
+					totalCost: 0.001,
+				},
+				startTask: false,
+			})
+			const askTypes: string[] = []
+			vi.spyOn(task, "ask").mockImplementation(async (type) => {
+				askTypes.push(type)
+				throw new Error("stop after hydration")
+			})
+
+			await expect(getTaskPersistenceAccess(task).resumeTaskFromHistory()).rejects.toThrow("stop after hydration")
+			// initialStatus is not "completed" and the skipped-condense last ask is
+			// "followup", so the plain resume prompt is correct.
+			expect(askTypes).toEqual(["resume_task"])
+		})
+
 		it("stops before hydrating either history when the task is evicted during the API read", async () => {
 			const apiMessagesDeferred =
 				createDeferred<Array<{ role: "user"; content: Array<{ type: "text"; text: string }> }>>()

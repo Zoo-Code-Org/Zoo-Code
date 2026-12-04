@@ -4135,10 +4135,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				return
 			}
 
+			// PR 2340 review thread 4756204824: an idle condense at the completion
+			// prompt appends condense_context/condense_context_error says after the
+			// completion_result ask, so the lookup must skip them or it settles on
+			// the condense row (no `ask`) and prompts resume_task for a task that
+			// ended in a completion_result. Could be multiple resume tasks.
 			const lastClineMessage = this.clineMessages
 				.slice()
 				.reverse()
-				.find((m) => !(m.ask === "resume_task" || m.ask === "resume_completed_task")) // Could be multiple resume tasks.
+				.find(
+					(m) =>
+						!(m.ask === "resume_task" || m.ask === "resume_completed_task") &&
+						!(m.say === "condense_context" || m.say === "condense_context_error"),
+				)
 
 			let askType: ClineAsk
 			if (this.initialStatus === "completed" || lastClineMessage?.ask === "completion_result") {
