@@ -18,14 +18,21 @@
 \* over-eager expansion that eats non-command text.
 \* Expected before the run: Raw fails NoRawKnownCommand and BodiesFollow.
 \* DropUnknown fails UnknownPreserved. The base cfg holds.
+\* Bodies follow the expansion pass: only an expanded feedback carries
+\* body blocks, so Raw pushes none (PR 2852 round 1, thread on L71).
 \* Result, MaxLen 2: base holds in 25 states. Raw fails NoRawKnownCommand
-\* (12 states, the issue 1047 trace; BodiesFollow falls with it). DropUnknown
-\* fails UnknownPreserved (8 states). Each variant violates its named
-\* invariant first. Null result beyond the modeled failure: TLC found no
-\* other counterexample. Code evidence: the two sink tests fail on the
-\* pre-fix presenter and pass on the fixed one.
+\* (12 states, the issue 1047 trace) and BodiesFollow (violated on the
+\* same trace; 12 states generated). DropUnknown fails UnknownPreserved
+\* (8 states). Each variant violates its named invariant first. Null
+\* result beyond the modeled failure: TLC found no other counterexample.
+\* Code evidence: the sink tests fail on the pre-fix presenter and pass
+\* on the fixed one.
 \* Config: MaxLen 2, 3 tokens. TLC runs in seconds; agent time not measured.
-\* Review: 0 covered, 0 added, 0 gap (first version, issue 1047).
+\* Review: 3 covered, 1 added, 1 gap (PR 2852 round 1). Added: bodies
+\* follow the expansion pass. Covered: skill tokens, the settings
+\* pass-through and the pending lookup do not move the modeled ordering;
+\* expansion stays inside Deny. Gap: test-double fidelity lives outside
+\* the model.
 
 EXTENDS Naturals, Sequences
 
@@ -68,7 +75,11 @@ Dropped(s) == [i \in 1..Len(s) |-> IF s[i] \in NonKnownToks THEN Ref ELSE s[i]]
 
 Text(s) == IF DropUnknown = "Drop" THEN Dropped(Expanded(s)) ELSE Expanded(s)
 
-Pushed(s) == [kind |-> "pushed", txt |-> Text(s), bod |-> Rng(s) \cap Known]
+\* Body blocks follow the expansion pass: only an expanded feedback
+\* carries them. Raw pushes no body.
+Bodies(s) == IF Expand = "On" THEN (Rng(s) \cap Known) ELSE {}
+
+Pushed(s) == [kind |-> "pushed", txt |-> Text(s), bod |-> Bodies(s)]
 
 Init ==
     /\ fb = <<>>

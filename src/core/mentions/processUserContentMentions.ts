@@ -113,6 +113,9 @@ export async function expandFeedbackMentions(
 		cwd: string
 		fileContextTracker?: FileContextTracker
 		rooIgnoreController?: RooIgnoreController
+		showRooIgnoredFiles?: boolean
+		includeDiagnosticMessages?: boolean
+		maxDiagnosticMessages?: number
 		skillsManager?: SkillLookup
 		currentMode?: string
 	},
@@ -122,9 +125,9 @@ export async function expandFeedbackMentions(
 		deps.cwd,
 		deps.fileContextTracker,
 		deps.rooIgnoreController,
-		false,
-		true,
-		50,
+		deps.showRooIgnoredFiles ?? false,
+		deps.includeDiagnosticMessages ?? true,
+		deps.maxDiagnosticMessages ?? 50,
 		deps.skillsManager,
 		deps.currentMode ?? "code",
 	)

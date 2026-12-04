@@ -93,13 +93,22 @@ export function toTelemetryToolName(
  * A denied ask's feedback gets the same mention expansion a message box
  * gets: a slash command typed into the box must not reach the model raw
  * (#1047). The command bodies land appended after the JSON, as a message
- * box gets them.
+ * box gets them. Skills resolve through the task's skills manager, and the
+ * diagnostic/ignored-file settings come from provider state, exactly as
+ * userInputContent reads them (#2852 review round 1).
  */
 async function deniedFeedbackWithMentions(text: string, cline: Task): Promise<string> {
+	const provider = cline.providerRef.deref()
+	const state = provider ? await provider.getState() : undefined
 	const expanded = await expandFeedbackMentions(text, {
 		cwd: cline.cwd,
 		fileContextTracker: cline.fileContextTracker,
 		rooIgnoreController: cline.rooIgnoreController,
+		showRooIgnoredFiles: state?.showRooIgnoredFiles ?? false,
+		includeDiagnosticMessages: state?.includeDiagnosticMessages ?? true,
+		maxDiagnosticMessages: state?.maxDiagnosticMessages ?? 50,
+		skillsManager: provider?.getSkillsManager(),
+		currentMode: await cline.getTaskMode(),
 	})
 	const appended = expanded.appendedContent ? `\n\n${expanded.appendedContent}` : ""
 	return `${formatResponse.toolDeniedWithFeedback(expanded.text)}${appended}`

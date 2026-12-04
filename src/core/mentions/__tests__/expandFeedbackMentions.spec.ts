@@ -4,6 +4,19 @@ import { describe, it, expect, beforeEach, vi } from "vitest"
 
 import { expandFeedbackMentions } from "../processUserContentMentions"
 import { getCommand } from "../../../services/command/commands"
+import type { parseMentions } from "../index"
+
+type ParseMentionsFn = typeof parseMentions
+
+vi.mock("../index", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../index")>()
+	const parseMentions: ParseMentionsFn = (...args: Parameters<ParseMentionsFn>) => {
+		const override = (globalThis as unknown as { __feedbackParseOverride?: ParseMentionsFn })
+			.__feedbackParseOverride
+		return override ? override(...args) : actual.parseMentions(...args)
+	}
+	return { ...actual, parseMentions }
+})
 
 vi.mock("vscode", () => ({
 	window: {
@@ -45,6 +58,45 @@ describe("expandFeedbackMentions", () => {
 		expect(result.appendedContent).toContain("CMD-BODY-MARKER")
 	})
 
+	it("does not complete expansion while command lookup is pending", async () => {
+		// Hold getCommand on a deferred promise so the pending window is real.
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		vi.mocked(getCommand).mockImplementationOnce((_cwd, name) =>
+			gate.then(() =>
+				name === "cmd"
+					? {
+							name: "cmd",
+							content: "CMD-BODY-MARKER",
+							source: "project" as const,
+							filePath: "/test/.zoo/commands/cmd.md",
+						}
+					: undefined,
+			),
+		)
+
+		let done = false
+		const pending = expand("/cmd\ncontinue the work").then((result) => {
+			done = true
+			return result
+		})
+
+		// Let the expansion reach the command lookup.
+		await new Promise((resolve) => setTimeout(resolve, 0))
+		expect(getCommand).toHaveBeenCalledWith("/test", "cmd")
+
+		// The lookup is in flight: expansion must not be complete yet.
+		expect(done).toBe(false)
+
+		release()
+		const result = await pending
+		expect(done).toBe(true)
+		expect(result.text).toBe("Command 'cmd' (see below for command content)\ncontinue the work")
+		expect(result.appendedContent).toContain("CMD-BODY-MARKER")
+	})
+
 	it("leaves an unknown command token raw", async () => {
 		const result = await expand("/nope-cmd please note this")
 
@@ -62,6 +114,36 @@ describe("expandFeedbackMentions", () => {
 	it("resolves commands against the task cwd", async () => {
 		await expand("/cmd")
 		expect(vi.mocked(getCommand)).toHaveBeenCalledWith("/test", "cmd")
+	})
+
+	it("forwards the diagnostic and ignored-file settings to parseMentions", async () => {
+		// Pin parseMentions through the shared slot; every other test keeps the real pass.
+		const parseMentions = vi.fn<ParseMentionsFn>().mockResolvedValue({ text: "expanded", contentBlocks: [] })
+		// One cast hop: the override slot lives on globalThis for the hoisted factory.
+		const slot = globalThis as unknown as { __feedbackParseOverride?: ParseMentionsFn }
+		slot.__feedbackParseOverride = parseMentions
+		try {
+			await expandFeedbackMentions("/cmd @problems", {
+				cwd: "/test",
+				showRooIgnoredFiles: true,
+				includeDiagnosticMessages: false,
+				maxDiagnosticMessages: 7,
+			})
+		} finally {
+			delete slot.__feedbackParseOverride
+		}
+
+		expect(parseMentions).toHaveBeenCalledWith(
+			"/cmd @problems",
+			"/test",
+			undefined,
+			undefined,
+			true,
+			false,
+			7,
+			undefined,
+			"code",
+		)
 	})
 
 	it("property: a known command never survives raw and unknown text survives", async () => {

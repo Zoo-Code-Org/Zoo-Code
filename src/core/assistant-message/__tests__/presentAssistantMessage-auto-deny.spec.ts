@@ -89,6 +89,7 @@ interface MockTask {
 	providerRef: {
 		deref: () => {
 			getState: ReturnType<typeof vi.fn>
+			getSkillsManager?: () => undefined
 			getMcpHub?: () => { findServerNameBySanitizedName: (name: string) => string | undefined }
 		}
 	}
@@ -129,6 +130,7 @@ function buildMockTask(): MockTask {
 					mode: "code",
 					customModes: [],
 				}),
+				getSkillsManager: () => undefined,
 			}),
 		},
 		say: vi.fn().mockResolvedValue(undefined),
@@ -369,6 +371,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		mockTask.providerRef = {
 			deref: () => ({
 				getState: vi.fn().mockResolvedValue({ mode: "code", customModes: [] }),
+				getSkillsManager: () => undefined,
 				getMcpHub: () => ({ findServerNameBySanitizedName: () => undefined }),
 			}),
 		}
@@ -429,6 +432,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		mockTask.providerRef = {
 			deref: () => ({
 				getState: vi.fn().mockResolvedValue({ mode: "code", customModes: [] }),
+				getSkillsManager: () => undefined,
 				getMcpHub: () => ({ findServerNameBySanitizedName: () => undefined }),
 			}),
 		}
@@ -542,6 +546,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		mockTask.providerRef = {
 			deref: () => ({
 				getState: vi.fn().mockResolvedValue({ mode: "code", customModes: [] }),
+				getSkillsManager: () => undefined,
 				getMcpHub: () => ({ findServerNameBySanitizedName: () => undefined }),
 			}),
 		}
@@ -582,6 +587,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		mockTask.providerRef = {
 			deref: () => ({
 				getState: vi.fn().mockResolvedValue({ mode: "code", customModes: [] }),
+				getSkillsManager: () => undefined,
 				getMcpHub: () => ({ findServerNameBySanitizedName: () => undefined }),
 			}),
 		}
@@ -643,6 +649,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		mockTask.providerRef = {
 			deref: () => ({
 				getState: vi.fn().mockResolvedValue({ mode: "code", customModes: [] }),
+				getSkillsManager: () => undefined,
 				getMcpHub: () => ({ findServerNameBySanitizedName: () => undefined }),
 			}),
 		}

@@ -122,6 +122,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			},
 			providerRef: {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						// Poisoned: disagrees with baseSnapshot, so a live
@@ -345,6 +346,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 		it("records exactly one attempt once the MCP tool's own validation passes", async () => {
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -391,6 +393,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -434,6 +437,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			}
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({ mode: "code" }),
 					getMcpHub: () => mockHub,
 				}),
@@ -502,6 +506,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			}
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({ mode: "code" }),
 					getMcpHub: () => mockHub,
 				}),
@@ -558,6 +563,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			// per streamed chunk for the same tool_use_id.
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -647,6 +653,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			// getModel() read.
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -689,6 +696,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			// still recorded.
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -760,6 +768,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			// Provider says "orchestrator"; task was delegated to "architect".
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "orchestrator",
 						// Poisoned: a live read would pass these customModes
@@ -796,6 +805,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			// deliberately reports a different mode than the task's.
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "orchestrator",
 						customModes: [],
@@ -853,6 +863,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			// Live state allows use_mcp_tool (empty list); the snapshot disables it.
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({ mode: "code", customModes: [], disabledTools: [] }),
 					getMcpHub: () => mockHub,
 				}),
@@ -912,6 +923,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			// allows it. Only the snapshot may decide.
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],
@@ -959,6 +971,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			})
 			mockTask.providerRef = {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState,
 					getMcpHub: () => ({
 						findServerNameBySanitizedName: () => "my_server",

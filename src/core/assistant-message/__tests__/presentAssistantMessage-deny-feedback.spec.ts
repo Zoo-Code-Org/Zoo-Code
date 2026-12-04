@@ -8,6 +8,22 @@ import { validateToolUse } from "../../tools/validateToolUse"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
 import type { Task } from "../../task/Task"
 import type { FileContextTracker } from "../../context-tracking/FileContextTracker"
+import { getCommand } from "../../../services/command/commands"
+import type { parseMentions } from "../../mentions/index"
+
+type ParseMentionsFn = typeof parseMentions
+
+// Single shared slot so one test can pin parseMentions while every other test
+// keeps the real expansion pass. The hoisted factory below reads it lazily.
+vi.mock("../../mentions/index", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../mentions/index")>()
+	const parseMentions: ParseMentionsFn = (...args: Parameters<ParseMentionsFn>) => {
+		const override = (globalThis as unknown as { __feedbackParseOverride?: ParseMentionsFn })
+			.__feedbackParseOverride
+		return override ? override(...args) : actual.parseMentions(...args)
+	}
+	return { ...actual, parseMentions }
+})
 
 // The presenter validates against this frozen request snapshot; the mocked
 // validateToolUse never reads policy fields.
@@ -99,6 +115,7 @@ interface MockTask {
 		deref: () => {
 			getState: ReturnType<typeof vi.fn>
 			getMcpHub: () => undefined
+			getSkillsManager: ReturnType<typeof vi.fn>
 		}
 	}
 	say: ReturnType<typeof vi.fn>
@@ -108,6 +125,17 @@ interface MockTask {
 }
 
 function buildMockTask(): MockTask {
+	const mockProvider = {
+		getState: vi.fn().mockResolvedValue({
+			mode: "code",
+			customModes: [],
+			showRooIgnoredFiles: false,
+			includeDiagnosticMessages: true,
+			maxDiagnosticMessages: 50,
+		}),
+		getMcpHub: vi.fn(() => undefined),
+		getSkillsManager: vi.fn((): unknown => undefined),
+	}
 	const mockTask: MockTask = {
 		taskId: "test-task-id",
 		instanceId: "test-instance",
@@ -136,13 +164,7 @@ function buildMockTask(): MockTask {
 			check: vi.fn().mockReturnValue({ allowExecution: true }),
 		},
 		providerRef: {
-			deref: () => ({
-				getState: vi.fn().mockResolvedValue({
-					mode: "code",
-					customModes: [],
-				}),
-				getMcpHub: vi.fn(() => undefined),
-			}),
+			deref: () => mockProvider,
 		},
 		say: vi.fn().mockResolvedValue(undefined),
 		ask: vi.fn().mockResolvedValue({ response: "yesButtonClicked" }),
@@ -150,15 +172,10 @@ function buildMockTask(): MockTask {
 		getTaskMode: vi.fn().mockResolvedValue("code"),
 	}
 
-	// Mirror the real Task: collect tool results into userMessageContent, one per
-	// tool_use_id, so assertions can inspect the exact payloads the model receives.
+	// Record every push. The double must not copy production's duplicate
+	// removal: if the presenter pushed two results for one tool call, that
+	// has to surface here so assertions can pin exactly one (#2852 round 1).
 	mockTask.pushToolResultToUserContent = vi.fn().mockImplementation((toolResult: Anthropic.ToolResultBlockParam) => {
-		const existingResult = mockTask.userMessageContent.find(
-			(block) => block.type === "tool_result" && block.tool_use_id === toolResult.tool_use_id,
-		)
-		if (existingResult) {
-			return false
-		}
 		mockTask.userMessageContent.push(toolResult)
 		return true
 	})
@@ -226,6 +243,11 @@ describe("presentAssistantMessage - deny feedback expansion (#1047)", () => {
 		await presentAssistantMessage(asTask(mockTask), baseSnapshot)
 
 		expect(mockTask.userMessageContent).toHaveLength(1)
+		// The presenter emits exactly one result for the tool call.
+		const pushedResults = mockTask.userMessageContent.filter(
+			(block) => block.type === "tool_result" && block.tool_use_id === "call_exec",
+		)
+		expect(pushedResults).toHaveLength(1)
 		const content = mockTask.userMessageContent[0].content as string
 
 		// The feedback JSON keeps its shape; the raw token is gone.
@@ -253,6 +275,10 @@ describe("presentAssistantMessage - deny feedback expansion (#1047)", () => {
 		await presentAssistantMessage(asTask(mockTask), baseSnapshot)
 
 		expect(mockTask.userMessageContent).toHaveLength(1)
+		const pushedResults = mockTask.userMessageContent.filter(
+			(block) => block.type === "tool_result" && block.tool_use_id === "call_mcp",
+		)
+		expect(pushedResults).toHaveLength(1)
 		const content = mockTask.userMessageContent[0].content as string
 		expect(content).not.toContain("/handoff")
 		expect(content).toContain("Command 'handoff' (see below for command content)")
@@ -270,6 +296,103 @@ describe("presentAssistantMessage - deny feedback expansion (#1047)", () => {
 		expect(content).toContain("/not-a-command")
 		expect(content).toContain("note")
 		expect(content).not.toContain("<command name=")
+	})
+
+	it("pushes no tool result while the command lookup is pending", async () => {
+		// Hold getCommand on a deferred promise so the pending window is real.
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		vi.mocked(getCommand).mockImplementationOnce(() =>
+			gate.then(() => ({
+				name: "handoff",
+				content: "HANDOFF-COMMAND-BODY",
+				source: "project" as const,
+				filePath: "/test/.zoo/commands/handoff.md",
+			})),
+		)
+
+		mockTask.assistantMessageContent = [executeCommandBlock]
+		mockTask.ask.mockResolvedValueOnce({ response: "noButtonClicked", text: "/handoff please" })
+
+		const run = presentAssistantMessage(asTask(mockTask), baseSnapshot)
+		// Let the presenter reach the pending lookup.
+		await new Promise((resolve) => setTimeout(resolve, 0))
+
+		expect(getCommand).toHaveBeenCalledWith("/test", "handoff")
+		expect(mockTask.userMessageContent).toHaveLength(0)
+
+		release()
+		await run
+
+		expect(mockTask.userMessageContent).toHaveLength(1)
+		const content = mockTask.userMessageContent[0].content as string
+		expect(content).toContain("Command 'handoff' (see below for command content)")
+		expect(content).toContain("HANDOFF-COMMAND-BODY")
+	})
+
+	it("expands a skill slash command in deny feedback too", async () => {
+		mockTask.providerRef.deref().getSkillsManager.mockReturnValueOnce({
+			getSkillContent: vi.fn().mockResolvedValue({
+				name: "review-skill",
+				description: "Review the current changes",
+				path: "/test/skills/review-skill/SKILL.md",
+				source: "global",
+				instructions: "REVIEW-SKILL-INSTRUCTIONS-MARKER",
+			}),
+		})
+		mockTask.assistantMessageContent = [executeCommandBlock]
+		mockTask.ask.mockResolvedValueOnce({
+			response: "noButtonClicked",
+			text: "/review-skill please check the diff",
+		})
+
+		await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+
+		const content = mockTask.userMessageContent[0].content as string
+		expect(content).not.toContain("/review-skill")
+		expect(content).toContain("Command 'review-skill' (see below for command content)")
+		expect(content).toContain("Skill: review-skill")
+		expect(content).toContain("REVIEW-SKILL-INSTRUCTIONS-MARKER")
+		expect(content).toContain("please check the diff")
+	})
+
+	it("reads the diagnostic and ignored-file settings from provider state for deny feedback", async () => {
+		// Pin parseMentions through the shared slot; every other test keeps the real pass.
+		const parseMentions = vi.fn<ParseMentionsFn>().mockResolvedValue({ text: "expanded text", contentBlocks: [] })
+		// One cast hop: the override slot lives on globalThis for the hoisted factory.
+		const slot = globalThis as unknown as { __feedbackParseOverride?: ParseMentionsFn }
+		slot.__feedbackParseOverride = parseMentions
+		mockTask.assistantMessageContent = [executeCommandBlock]
+		mockTask.providerRef.deref().getState.mockResolvedValue({
+			mode: "code",
+			customModes: [],
+			showRooIgnoredFiles: true,
+			includeDiagnosticMessages: false,
+			maxDiagnosticMessages: 7,
+		})
+		mockTask.ask.mockResolvedValueOnce({ response: "noButtonClicked", text: "user feedback text" })
+
+		try {
+			await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+		} finally {
+			delete slot.__feedbackParseOverride
+		}
+
+		expect(parseMentions).toHaveBeenCalledWith(
+			"user feedback text",
+			"/test",
+			mockTask.fileContextTracker,
+			undefined,
+			true,
+			false,
+			7,
+			undefined,
+			"code",
+		)
+		const content = mockTask.userMessageContent[0].content as string
+		expect(content).toContain("expanded text")
 	})
 
 	it("denies without feedback unchanged", async () => {
