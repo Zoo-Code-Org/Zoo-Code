@@ -89,8 +89,10 @@ describe("ReadCommandOutputTool", () => {
 
 	it("lists saved outputs without opening a file", async () => {
 		vi.mocked(listCommandOutputs).mockResolvedValueOnce(["output-1", "output-2"])
+		mockTask.consecutiveMistakeCount = 2
 
 		await tool.execute({ artifact_id: "list" }, mockTask, mockCallbacks)
+		expect(mockTask.consecutiveMistakeCount).toBe(0)
 
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("output-2"))
 		expect(fs.open).not.toHaveBeenCalled()
@@ -122,6 +124,18 @@ describe("ReadCommandOutputTool", () => {
 		)
 	})
 
+	it("opens a newer legacy fallback as the latest artifact", async () => {
+		vi.mocked(listCommandOutputs).mockResolvedValueOnce(["output-1", "cmd-456.txt"])
+		mockFileHandle.read.mockResolvedValue({ bytesRead: 0 })
+
+		await tool.execute({ artifact_id: "latest" }, mockTask, mockCallbacks)
+
+		expect(fs.open).toHaveBeenCalledWith(
+			path.join(globalStoragePath, "tasks", taskId, "command-output", "cmd-456.txt"),
+			"r",
+		)
+	})
+
 	it("suggests available IDs when a reference cannot be opened", async () => {
 		vi.mocked(fs.access).mockRejectedValueOnce(new Error("Missing file"))
 		vi.mocked(listCommandOutputs).mockResolvedValueOnce(["output-4"])
@@ -144,16 +158,20 @@ describe("ReadCommandOutputTool", () => {
 		expect(fs.open).not.toHaveBeenCalled()
 	})
 
-	it.each([{ offset: 1.5 }, { limit: 0 }, { limit: -1 }, { limit: Number.MAX_SAFE_INTEGER + 1 }])(
-		"rejects invalid byte arguments %j before I/O",
-		async (args) => {
-			await tool.execute({ artifact_id: "output-1", ...args }, mockTask, mockCallbacks)
+	it.each([
+		{ offset: 1.5 },
+		{ limit: 0 },
+		{ limit: -1 },
+		{ limit: Number.MAX_SAFE_INTEGER + 1 },
+		{ artifact_id: "list", offset: -1 },
+	])("rejects invalid byte arguments %j before I/O", async (args) => {
+		await tool.execute({ artifact_id: "output-1", ...args }, mockTask, mockCallbacks)
 
-			expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("positive integer"))
-			expect(mockTask.recordToolError).toHaveBeenCalledWith("read_command_output")
-			expect(fs.access).not.toHaveBeenCalled()
-		},
-	)
+		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("positive integer"))
+		expect(mockTask.recordToolError).toHaveBeenCalledWith("read_command_output")
+		expect(fs.access).not.toHaveBeenCalled()
+		expect(fs.open).not.toHaveBeenCalled()
+	})
 
 	describe("Basic read functionality", () => {
 		it("should read artifact file correctly", async () => {

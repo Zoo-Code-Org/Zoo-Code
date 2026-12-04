@@ -31,7 +31,7 @@ describe("task command output references", () => {
 		for (const [i, id] of ids.entries()) {
 			expect(await fs.readFile(path.join(directory, `${id}.txt`), "utf8")).toBe(`result ${i}`)
 		}
-		expect((await listCommandOutputs(directory)).at(-1)).toBe("output-12")
+		expect(new Set(await listCommandOutputs(directory))).toEqual(new Set(ids))
 	})
 
 	it("keeps legacy files readable and references stable across fresh registrations", async () => {
@@ -50,7 +50,12 @@ describe("task command output references", () => {
 		await fs.writeFile(path.join(directory, "output-10.txt"), "tenth")
 		await fs.writeFile(path.join(directory, "output-2.txt"), "second short output")
 		await fs.writeFile(path.join(directory, "notes.txt"), "unrelated")
-		expect(await listCommandOutputs(directory)).toEqual(["cmd-123.txt", "cmd-456.txt", "output-2", "output-10"])
+		const order = ["cmd-123.txt", "output-2.txt", "output-10.txt", "cmd-456.txt"]
+		for (const [index, file] of order.entries()) {
+			const time = new Date(1_700_000_000_000 + index * 1000)
+			await fs.utimes(path.join(directory, file), time, time)
+		}
+		expect(await listCommandOutputs(directory)).toEqual(["cmd-123.txt", "output-2", "output-10", "cmd-456.txt"])
 		expect(await listCommandOutputs(path.join(directory, "missing"))).toEqual([])
 	})
 

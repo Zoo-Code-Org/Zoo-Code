@@ -153,6 +153,7 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 			const outputDir = path.join(taskDir, "command-output")
 			if (artifact_id === "list") {
 				const outputs = await listCommandOutputs(outputDir)
+				task.consecutiveMistakeCount = 0
 				pushToolResult(this.formatAvailableOutputs(outputs, offset))
 				return
 			}

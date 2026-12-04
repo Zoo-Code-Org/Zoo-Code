@@ -78,11 +78,24 @@ export async function flushArtifactRegistrations(outputDir: string): Promise<voi
 export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 	try {
 		const files = await fs.readdir(outputDir)
-		const short = files
-			.filter((file) => shortName.test(file))
-			.sort((a, b) => Number(shortName.exec(a)?.[1]) - Number(shortName.exec(b)?.[1]))
-		const legacy = files.filter((file) => legacyName.test(file)).sort()
-		return [...legacy, ...short.map((file) => file.slice(0, -4))]
+		const artifacts = await Promise.all(
+			files
+				.filter((file) => shortName.test(file) || legacyName.test(file))
+				.map(async (file) => {
+					try {
+						const stats = await fs.stat(path.join(outputDir, file))
+						if (!stats.isFile()) return undefined
+						return { file, modified: stats.mtimeMs }
+					} catch (error) {
+						if (getErrorCode(error) !== "ENOENT") throw error
+						return undefined
+					}
+				}),
+		)
+		return artifacts
+			.filter((artifact) => artifact !== undefined)
+			.sort((a, b) => a.modified - b.modified || a.file.localeCompare(b.file, "en", { numeric: true }))
+			.map(({ file }) => (shortName.test(file) ? file.slice(0, -4) : file))
 	} catch (error) {
 		if (getErrorCode(error) === "ENOENT") return []
 		throw error
