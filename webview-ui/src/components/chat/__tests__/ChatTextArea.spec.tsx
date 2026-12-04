@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react"
+import { useState, type ComponentProps } from "react"
 import { providerIdentifiers } from "@roo-code/types"
 import { defaultModeSlug } from "@roo/modes"
 
@@ -103,6 +103,16 @@ describe("ChatTextArea", () => {
 		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
 		expect(first).not.toHaveBeenCalled()
 		expect(latest).toHaveBeenCalledTimes(1)
+	})
+
+	it("cancels editing on Escape after composition ends", () => {
+		const cancel = vi.fn()
+		render(<ChatTextArea {...defaultProps} isEditMode onCancel={cancel} />)
+		const textarea = screen.getByRole("textbox")
+		fireEvent.keyDown(textarea, { key: "Escape", isComposing: true })
+		expect(cancel).not.toHaveBeenCalled()
+		fireEvent.keyDown(textarea, { key: "Escape" })
+		expect(cancel).toHaveBeenCalledTimes(1)
 	})
 
 	it.each([false, true])("only autofocuses the mounted input when this document has focus=%s", (hasFocus) => {
@@ -1164,6 +1174,31 @@ describe("ChatTextArea", () => {
 				cwd: "/test/workspace",
 				commands: mockCommands,
 			})
+		})
+
+		it("moves through slash menu entries and inserts a command without sending", () => {
+			const send = vi.fn()
+			function Composer() {
+				const [inputValue, setInputValue] = useState("")
+				return (
+					<ChatTextArea
+						{...defaultProps}
+						inputValue={inputValue}
+						setInputValue={setInputValue}
+						onSend={send}
+					/>
+				)
+			}
+			render(<Composer />)
+			const textarea = screen.getByRole("textbox")
+			fireEvent.change(textarea, { target: { value: "/" } })
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestCommands" })
+			expect(screen.getByText("Deploy the application")).toBeInTheDocument()
+			fireEvent.keyDown(textarea, { key: "ArrowDown" })
+			fireEvent.keyDown(textarea, { key: "ArrowUp" })
+			fireEvent.keyDown(textarea, { key: "Enter" })
+			expect(textarea).toHaveValue("/setup ")
+			expect(send).not.toHaveBeenCalled()
 		})
 
 		it("should highlight valid slash commands", () => {
