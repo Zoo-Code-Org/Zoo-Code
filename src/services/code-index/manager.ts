@@ -22,6 +22,7 @@ export class CodeIndexManager {
 	private readonly _stateManager: CodeIndexStateManager
 	private _serviceFactory: CodeIndexServiceFactory | undefined
 	private _orchestrator: CodeIndexOrchestrator | undefined
+	private _rooIgnoreController?: RooIgnoreController
 	private _searchService: CodeIndexSearchService | undefined
 	private _cacheManager: CacheManager | undefined
 	private _sembleProvider: SembleProvider | undefined
@@ -288,6 +289,7 @@ export class CodeIndexManager {
 			// This ensures a clean slate even if state update failed
 			this._configManager = undefined
 			this._serviceFactory = undefined
+			this.disposeIgnoreController()
 			this._orchestrator = undefined
 			this._searchService = undefined
 			this._sembleProvider = undefined
@@ -302,11 +304,17 @@ export class CodeIndexManager {
 	 */
 	public dispose(): void {
 		this.stopIndexing()
+		this.disposeIgnoreController()
 		if (this._sembleProvider) {
 			this._sembleProvider.dispose()
 			this._sembleProvider = undefined
 		}
 		this._stateManager.dispose()
+	}
+
+	private disposeIgnoreController(): void {
+		this._rooIgnoreController?.dispose()
+		this._rooIgnoreController = undefined
 	}
 
 	/**
@@ -358,6 +366,7 @@ export class CodeIndexManager {
 		if (this._orchestrator) {
 			this.stopWatcher()
 		}
+		this.disposeIgnoreController()
 		// Dispose existing semble provider if switching away
 		if (this._sembleProvider) {
 			this._sembleProvider.dispose()
@@ -407,37 +416,43 @@ export class CodeIndexManager {
 
 		// Create RooIgnoreController instance
 		const rooIgnoreController = new RooIgnoreController(workspacePath)
-		await rooIgnoreController.initialize()
+		this._rooIgnoreController = rooIgnoreController
+		try {
+			await rooIgnoreController.initialize()
 
-		// (Re)Create shared service instances
-		const { embedder, vectorStore, scanner, fileWatcher } = this._serviceFactory.createServices(
-			this.context,
-			this._cacheManager!,
-			ignoreInstance,
-			rooIgnoreController,
-		)
+			// (Re)Create shared service instances
+			const { embedder, vectorStore, scanner, fileWatcher } = this._serviceFactory.createServices(
+				this.context,
+				this._cacheManager!,
+				ignoreInstance,
+				rooIgnoreController,
+			)
 
-		// (Re)Initialize orchestrator
-		this._orchestrator = new CodeIndexOrchestrator(
-			this._configManager!,
-			this._stateManager,
-			this.workspacePath,
-			this._cacheManager!,
-			vectorStore,
-			scanner,
-			fileWatcher,
-		)
+			// (Re)Initialize orchestrator
+			this._orchestrator = new CodeIndexOrchestrator(
+				this._configManager!,
+				this._stateManager,
+				this.workspacePath,
+				this._cacheManager!,
+				vectorStore,
+				scanner,
+				fileWatcher,
+			)
 
-		// (Re)Initialize search service
-		this._searchService = new CodeIndexSearchService(
-			this._configManager!,
-			this._stateManager,
-			embedder,
-			vectorStore,
-		)
+			// (Re)Initialize search service
+			this._searchService = new CodeIndexSearchService(
+				this._configManager!,
+				this._stateManager,
+				embedder,
+				vectorStore,
+			)
 
-		// Clear any error state after successful recreation
-		this._stateManager.setSystemState("Standby", "")
+			// Clear any error state after successful recreation
+			this._stateManager.setSystemState("Standby", "")
+		} catch (error) {
+			if (this._rooIgnoreController === rooIgnoreController) this.disposeIgnoreController()
+			throw error
+		}
 	}
 
 	/**

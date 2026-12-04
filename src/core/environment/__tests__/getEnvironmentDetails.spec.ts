@@ -223,6 +223,20 @@ describe("getEnvironmentDetails", () => {
 		}
 	})
 
+	it("gives the full file budget to a project when Desktop is skipped", async () => {
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ uri: { fsPath: "/test/Desktop" } }, { uri: { fsPath: mockCwd } }],
+		})
+		vi.mocked(arePathsEqual).mockImplementation((root) => root === "/test/Desktop")
+		mockProvider.getState.mockResolvedValue({ ...mockState, maxWorkspaceFiles: 1 })
+
+		const details = await getEnvironmentDetails(mockCline as Task, true)
+
+		expect(listFiles).toHaveBeenCalledExactlyOnceWith(mockCwd, true, 1)
+		expect(details).toContain("Desktop files not shown automatically")
+	})
+
 	it("waits for ignore rules before checking the workspace", async () => {
 		let finish!: () => void
 		const ignoreRulesReady = new Promise<void>((resolve) => {

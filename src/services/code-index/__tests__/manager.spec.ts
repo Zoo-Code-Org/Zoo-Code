@@ -477,6 +477,22 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			;(manager as any)._configManager = mockConfigManager
 		})
 
+		it("disposes ignore controllers when services are recreated or the manager closes", async () => {
+			await manager["_recreateServices"]()
+			const first = manager["_rooIgnoreController"]
+			if (!first) throw new Error("Expected a configured ignore controller")
+			const disposeFirst = vi.spyOn(first, "dispose")
+
+			await manager["_recreateServices"]()
+
+			expect(disposeFirst).toHaveBeenCalledOnce()
+			const second = manager["_rooIgnoreController"]
+			if (!second || first === second) throw new Error("Expected a fresh ignore controller")
+			const disposeSecond = vi.spyOn(second, "dispose")
+			manager.dispose()
+			expect(disposeSecond).toHaveBeenCalledOnce()
+		})
+
 		it("should create indexing services without a startup embedder validation request", async () => {
 			mockServiceFactoryInstance.validateEmbedder.mockResolvedValue({
 				valid: false,
@@ -500,6 +516,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 
 			// Act & Assert - should throw the error
 			await expect((manager as any)._recreateServices()).rejects.toThrow("Invalid configuration")
+			expect(manager["_rooIgnoreController"]).toBeUndefined()
 
 			// Should not attempt validation if embedder creation fails
 			expect(mockServiceFactoryInstance.validateEmbedder).not.toHaveBeenCalled()

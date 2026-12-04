@@ -225,18 +225,22 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		const workspaceRoots = roots.length > 0 ? roots : [cline.cwd]
 		const maxFiles = maxWorkspaceFiles ?? 200
 		const { showRooIgnoredFiles = false } = state ?? {}
+		const desktop = path.join(os.homedir(), "Desktop")
+		const rootsToList = workspaceRoots.map((root) => !arePathsEqual(root, desktop))
+		const listedRootCount = rootsToList.filter(Boolean).length
+		let listedIndex = 0
 		for (const [index, root] of workspaceRoots.entries()) {
 			details +=
 				workspaceRoots.length === 1
 					? `\n\n# Current Workspace Directory (${root.toPosix()}) Files\n`
 					: `\n\n# Workspace Root ${index + 1} (${root.toPosix()}) Files\n`
-			if (arePathsEqual(root, path.join(os.homedir(), "Desktop"))) {
+			if (!rootsToList[index]) {
 				// Don't access Desktop automatically; it can trigger a permission popup.
 				details += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
 				continue
 			}
-			const quota =
-				Math.floor(maxFiles / workspaceRoots.length) + (index < maxFiles % workspaceRoots.length ? 1 : 0)
+			const quota = Math.floor(maxFiles / listedRootCount) + (listedIndex < maxFiles % listedRootCount ? 1 : 0)
+			listedIndex++
 			if (quota === 0) {
 				details +=
 					"(Workspace files context disabled or omitted by the shared file budget. Use list_files to explore if needed.)"

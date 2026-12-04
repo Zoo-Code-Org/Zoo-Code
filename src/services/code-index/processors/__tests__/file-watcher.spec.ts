@@ -25,7 +25,9 @@ vi.mock("../../cache-manager")
 vi.mock("../../../../core/ignore/RooIgnoreController", () => ({
 	RooIgnoreController: vi.fn().mockImplementation(function () {
 		return {
+			initialize: vi.fn().mockResolvedValue(undefined),
 			validateAccess: vi.fn().mockReturnValue(true),
+			dispose: vi.fn(),
 		}
 	}),
 }))
@@ -636,6 +638,8 @@ describe("FileWatcher", () => {
 			fileWatcher.dispose()
 
 			expect(mockWatcher.dispose).toHaveBeenCalled()
+			expect(fileWatcher["ignoreController"].initialize).toHaveBeenCalledOnce()
+			expect(fileWatcher["ignoreController"].dispose).toHaveBeenCalledOnce()
 		})
 	})
 })

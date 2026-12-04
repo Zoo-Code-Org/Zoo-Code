@@ -180,6 +180,48 @@ describe("RooIgnoreController", () => {
 			}
 		})
 
+		it("checks a secondary root for absolute terminal paths while pending and after rules load", async () => {
+			const root = path.resolve("/workspace/secondary")
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: root } }],
+			})
+			mockFileExists.mockImplementation(async (file) => file.startsWith(root))
+			mockReadFile.mockResolvedValue("private/")
+			const multiRoot = new RooIgnoreController(TEST_CWD)
+			try {
+				const publicFile = path.join(root, "public.txt")
+				const privateFile = path.join(root, "private", "key.txt")
+				expect(multiRoot.validateCommand(`cat ${publicFile}`)).toBe(publicFile)
+				await multiRoot.initialize()
+				expect(multiRoot.validateCommand(`cat ${privateFile}`)).toBe(privateFile)
+				expect(multiRoot.validateCommand(`cat ${publicFile}`)).toBeUndefined()
+			} finally {
+				multiRoot.dispose()
+				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+			}
+		})
+
+		it("enforces an enclosing root's rules for a nested workspace", async () => {
+			const root = path.resolve(TEST_CWD)
+			const nested = path.join(root, "nested")
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: nested } }],
+			})
+			mockFileExists.mockImplementation(async (file) => path.resolve(file) === path.join(root, ".rooignore"))
+			mockReadFile.mockResolvedValue("nested/private/")
+			const multiRoot = new RooIgnoreController(TEST_CWD)
+			try {
+				await multiRoot.initialize()
+				expect(multiRoot.validateAccess(path.join(nested, "private", "key.txt"))).toBe(false)
+				expect(multiRoot.validateAccess(path.join(nested, "public.txt"))).toBe(true)
+			} finally {
+				multiRoot.dispose()
+				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+			}
+		})
+
 		it("applies each open root's .rooignore to that root", async () => {
 			Object.defineProperty(vscode.workspace, "workspaceFolders", {
 				configurable: true,
@@ -597,6 +639,12 @@ describe("RooIgnoreController", () => {
 	})
 
 	describe("dispose", () => {
+		it("disposes the workspace listener and root watcher", () => {
+			const listener = vi.mocked(vscode.workspace.onDidChangeWorkspaceFolders).mock.results[0].value
+			controller.dispose()
+			expect(listener.dispose).toHaveBeenCalledOnce()
+			expect(mockWatcher.dispose).toHaveBeenCalledOnce()
+		})
 		/**
 		 * Tests proper cleanup of resources
 		 */

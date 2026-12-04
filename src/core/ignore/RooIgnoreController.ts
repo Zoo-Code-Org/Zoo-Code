@@ -175,36 +175,30 @@ export class RooIgnoreController {
 
 			// The target is canonical. Compare canonical roots too, or a workspace
 			// opened through a symlink would bypass its own ignore rules.
-			const root = Array.from(this.roots.keys())
-				.map((root) => {
-					try {
-						return { root, canonical: fsSync.realpathSync(root) }
-					} catch {
-						return { root, canonical: root }
-					}
-				})
-				.sort((a, b) => b.canonical.length - a.canonical.length)
-				.find((candidate) => {
-					const relative = path.relative(candidate.canonical, realPath)
-					return (
-						relative === "" ||
-						(relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
-					)
-				})
-			if (!root) return true
-			if (this.pendingRoots.has(root.root)) {
-				const retryAfter = this.failedRoots.get(root.root)
-				if (retryAfter !== undefined && Date.now() >= retryAfter) {
-					this.failedRoots.set(root.root, Infinity)
-					void this.loadRooIgnore(root.root)
+			for (const root of this.roots.keys()) {
+				let canonical = root
+				try {
+					canonical = fsSync.realpathSync(root)
+				} catch {
+					// A root can disappear before the workspace change event arrives.
 				}
-				return false
+				const relative = path.relative(canonical, realPath)
+				if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue
+				if (this.pendingRoots.has(root)) {
+					const retryAfter = this.failedRoots.get(root)
+					if (retryAfter !== undefined && Date.now() >= retryAfter) {
+						this.failedRoots.set(root, Infinity)
+						void this.loadRooIgnore(root)
+					}
+					return false
+				}
+				const rule =
+					root === this.cwd
+						? this.rooIgnoreContent !== undefined && this.ignoreInstance
+						: this.otherRootIgnores.get(root)?.instance
+				if (relative && rule && rule.ignores(relative.toPosix())) return false
 			}
-			const rule =
-				root.root === this.cwd
-					? this.rooIgnoreContent !== undefined && this.ignoreInstance
-					: this.otherRootIgnores.get(root.root)?.instance
-			return rule ? !rule.ignores(path.relative(root.canonical, realPath).toPosix()) : true
+			return true
 		} catch {
 			// Allow access to files outside cwd or on errors (backward compatibility)
 			return true
@@ -249,12 +243,8 @@ export class RooIgnoreController {
 			// Check each argument that could be a file path
 			for (let i = 1; i < parts.length; i++) {
 				const arg = parts[i]
-				// Skip command flags/options (both Unix and PowerShell style)
-				if (arg.startsWith("-") || arg.startsWith("/")) {
-					continue
-				}
-				// Ignore PowerShell parameter names
-				if (arg.includes(":")) {
+				// Keep absolute paths, including drive letters and POSIX paths.
+				if (arg.startsWith("-") || (arg.includes(":") && !path.isAbsolute(arg))) {
 					continue
 				}
 				// Validate file access
