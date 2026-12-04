@@ -59,8 +59,8 @@
 \* RecordFollowsSelection at depth 2 (5 distinct) on the scenario the row names: store C
 \* in force over a view pinned to A, then a nameless provider-settings write leaves the
 \* name in force at C while the record written is the one named "default". ResolveDisplay
-\* violates DisplayOnlyKeepsFallbackRecord at depth 2 (10 distinct): the same store C,
-\* and a write that named no provider setting replaces C's record. Each of the five
+\* violates DisplayOnlyKeepsFallbackRecord at depth 2 (11 distinct): the same store C,
+\* and a write that named no provider setting replaces C's record. Each of the six
 \* invariants fails in some variant, so none of them is vacuous.
 \* Replay: the OldNameOnly trace is row A's scenario. The pre-fix code measured the same
 \* shape: name B with provider openai (scratch log cellC-mech-probe5.log, row Mech1552
@@ -71,13 +71,23 @@
 \* "writes the record of the profile the shared selection names when the payload names
 \* only provider settings" is red on the parent blob (scratch log cellL-cornerB2.log) and
 \* green on the fix (cellL-cornerC2.log), and it reads the record store, not a call list.
-\* Cost: the largest run is 757 states generated / 54 distinct; every config finishes in
+\* The ReplaceOmittedFields trace is row C's scenario: store C in force over a view pinned
+\* to A, then the credential-only settings write that names one field of the record.
+\* Cost: the largest run is 841 states generated / 60 distinct; every config finishes in
 \* about one second of wall clock (java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC
 \* -config ProfileSelectionSettings.cfg ProfileSelectionSettings). Agent time is not
 \* measured.
 \* Review ratchet (PR 1552, thread 4784335507): added (the three invariants of row A
 \* come from that row); covered (none: no spec of this subsystem existed here before);
 \* gap (the record wipe and the mode mapping, which this model does not express).
+\* Review ratchet (PR 1552, thread 4795553796): added (PartialWriteKeepsUnmentionedFields,
+\* recordFields, payloadNames, the RecordFieldsAfter rule and the ReplaceOmittedFields
+\* variant); covered (the field retention this row names - "the fields a record keeps when
+\* a payload replaces it", which thread 4784331748's ratchet left as a gap - is now a model
+\* dimension, and the credential-only update has a spec row of its own in
+\* extension/__tests__/api-configuration.spec.ts); gap (the secret hand-back, the record
+\* wipe, the mode mapping, the task rebuild, write failure and rollback, all still left to
+\* ProviderSettingsManager's own tests).
 \* Review ratchet (PR 1552, thread 4784331748): covered (none of the 294 .tla files in
 \* this folder owned which record a settings write targets - a grep for saveConfig,
 \* recordName, record target and upsertProviderProfile found only RequestyConsent.tla,
@@ -95,7 +105,9 @@ CONSTANTS Names,              \* Profiles that have a record.
           SplitActivation,    \* TRUE: a name step and a settings step.
           RerouteExplicit,    \* TRUE: a payload settings write applies the record.
           DefaultTarget,      \* TRUE: a nameless settings payload writes the fallback record.
-          ResolveDisplay      \* TRUE: even a display-only write retargets its record.
+          ResolveDisplay,     \* TRUE: even a display-only write retargets its record.
+          ReplaceOmittedFields  \* TRUE: a record write replaces the record and drops the fields
+                                \* the payload never named, as the code before the fix did.
 
 ASSUME Names # {}
 
@@ -106,7 +118,9 @@ VARIABLES storeName,          \* The name in the shared store.
           payloadFor,         \* The profile whose payload settings the code claims in force.
           recordName,         \* The name whose record the last record write replaced.
           lastRecordKind,     \* "none", "settings" or "display": what that write carried.
-          phase               \* "idle": every write is whole. "split": between two steps.
+          phase,              \* "idle": every write is whole. "split": between two steps.
+          recordFields,       \* The fields the record the last write targeted holds.
+          payloadNames        \* The fields the payload the last write carried named.
 
 NoName == "noName"
 
@@ -117,12 +131,23 @@ RecordNames == Names \cup {DefaultName}
 
 Kinds == {"record", "payload"}
 
+\* The fields a record carries: one non-secret field the caller may or may not name, and a
+\* secret. A credential-only update - the payload row 4795553796 names - carries only the
+\* secret, so the model asks what a record write leaves of the field it never named.
+Model == "model"
+
+Credential == "credential"
+
+Fields == {Model, Credential}
+
+NonSecret == {Model}
+
 \* A settings value says which profile it belongs to and whether a payload carried it.
 Settings == Names \times Kinds
 
 NoSettings == <<NoName, "record">>
 
-vars == <<storeName, storeSettings, viewName, viewSettings, payloadFor, recordName, lastRecordKind, phase>>
+vars == <<storeName, storeSettings, viewName, viewSettings, payloadFor, recordName, lastRecordKind, phase, recordFields, payloadNames>>
 
 TypeOK ==
   /\ storeName \in Names
@@ -133,6 +158,8 @@ TypeOK ==
   /\ recordName \in RecordNames \cup {NoName}
   /\ lastRecordKind \in {"none", "activation", "settings", "display"}
   /\ phase \in {"idle", "split"}
+  /\ recordFields \in SUBSET Fields
+  /\ payloadNames \in SUBSET Fields
 
 \* What a reader sees: the pin wins over the shared store, as getState does.
 effName == IF viewName # NoName THEN viewName ELSE storeName
@@ -151,6 +178,8 @@ Init ==
   /\ recordName = NoName
   /\ lastRecordKind = "none"
   /\ phase = "idle"
+  /\ recordFields = Fields
+  /\ payloadNames = Fields
 
 \* A payload that names a profile and no provider setting. The fix applies the
 \* selected record with its name in one write; the old code wrote the name alone.
@@ -159,9 +188,18 @@ Init ==
 \* record applied, under the same name, so a selection never claims settings from one profile while
 \* a record of another name did the work. "activation" keeps it out of Invariant 4, which is about
 \* the record write a settings payload performs.
+\* What a record write leaves of the record it targeted. A write that names every field leaves
+\* every field. A partial write names what it changes: the fixed contract keeps the fields it
+\* never named, and ReplaceOmittedFields is the code before that fix, where the write replaces
+\* the record and the fields it never named are gone.
+RecordFieldsAfter(named) ==
+  IF ReplaceOmittedFields THEN named ELSE named \cup (recordFields \ named)
+
 RecordAppliedForSelection(n) ==
   /\ recordName' = n
   /\ lastRecordKind' = "activation"
+  /\ recordFields' = Fields
+  /\ payloadNames' = Fields
 
 SelectNameOnly(n) ==
   /\ n \in Names
@@ -199,6 +237,8 @@ ApplySelectedRecord ==
   /\ phase' = "idle"
   /\ recordName' = storeName
   /\ lastRecordKind' = "activation"
+  /\ recordFields' = Fields
+  /\ payloadNames' = Fields
   /\ UNCHANGED <<storeName, payloadFor>>
 
 \* A payload that names provider settings for a profile: the settings travel with it,
@@ -216,6 +256,8 @@ SelectExplicitSettings(n) ==
   /\ payloadFor' = n
   /\ recordName' = n
   /\ lastRecordKind' = "settings"
+  /\ payloadNames' = Fields
+  /\ recordFields' = RecordFieldsAfter(Fields)
   /\ phase' = phase
 
 \* Another view activates a profile. The store changes; a view pinned to that profile
@@ -233,6 +275,8 @@ SiblingSelectRecord(n) ==
   /\ phase' = phase
   /\ UNCHANGED recordName
   /\ lastRecordKind' = "none"
+  /\ recordFields' = Fields
+  /\ payloadNames' = Fields
 
 \* A write that names no profile setting and no name changes neither selection, yet it still
 \* writes a record: the fixed code keeps that target on the built-in name, while ResolveDisplay
@@ -246,6 +290,9 @@ DisplayOnlyWrite ==
        ELSE /\ recordName' = DefaultName
              /\ lastRecordKind' = "display"
   /\ UNCHANGED <<storeName, storeSettings, viewName, viewSettings, payloadFor, phase>>
+  \* A display-only write claims no field retention of its own: Invariant 6 reads the settings
+  \* writes and this one is not one, so the record it targets keeps what it held.
+  /\ UNCHANGED <<recordFields, payloadNames>>
 
 \* A name with no record rejects and writes nothing (the setActiveProfile contract).
 RejectUnknown(n) ==
@@ -264,6 +311,8 @@ SettingsWithoutName ==
        THEN /\ recordName' = DefaultName
        ELSE /\ recordName' = storeName
   /\ lastRecordKind' = "settings"
+  /\ payloadNames' = {Credential}
+  /\ recordFields' = RecordFieldsAfter({Credential})
   /\ storeSettings' = <<storeName, "payload">>
   /\ viewName' = NoName
   /\ viewSettings' = NoSettings
@@ -307,5 +356,15 @@ RecordFollowsSelection ==
 \* the profile in force replaces that profile from a payload that named no provider setting.
 DisplayOnlyKeepsFallbackRecord ==
   lastRecordKind = "display" => recordName = DefaultName
+
+\* Invariant 6 (PR 1552, review row 4795553796, Major, Data Integrity & Integration, created
+\* 2026-12-04T05:02:12Z). A settings payload names the fields it changes and leaves the rest of
+\* the record alone, so the record it writes keeps the fields it never named. ReplaceOmittedFields
+\* is the code before that fix, and the shape row 4784331748's retarget made reachable: a
+\* credential-only update wrote the selected profile's record and dropped the model field it
+\* stored, where before the retarget the same payload wrote the built-in record and left the
+\* selected profile alone.
+PartialWriteKeepsUnmentionedFields ==
+  lastRecordKind = "settings" => (NonSecret \ payloadNames) \subseteq recordFields
 
 ====
