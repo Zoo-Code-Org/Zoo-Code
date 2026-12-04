@@ -26,6 +26,7 @@ import {
 
 import { BaseProvider } from "./base-provider"
 import { bridgeExternalAbortSignal, hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
+import { assertModelResolved } from "./utils/model-resolution"
 import { NOT_PROVIDED } from "./constants"
 import { logVertexCredentialFallback, parseVertexJsonCredentials } from "./utils/vertex-credentials"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
@@ -80,6 +81,7 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
 		const { id, info, temperature, maxTokens, reasoning: thinking, betas } = this.getModel()
+		this.validateModelResolution()
 
 		const { supportsPromptCache } = info
 
@@ -261,6 +263,15 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 		}
 	}
 
+	/**
+	 * Stops the request when an explicitly selected model ID is not in the
+	 * Vertex model list. A missing selection still resolves the default model.
+	 */
+	private validateModelResolution(): void {
+		const requestedModelId = this.options.apiModelId
+		assertModelResolved("Anthropic Vertex", requestedModelId, !requestedModelId || requestedModelId in vertexModels)
+	}
+
 	getModel() {
 		const modelId = this.options.apiModelId
 		const id = modelId && modelId in vertexModels ? (modelId as VertexModelId) : vertexDefaultModelId
@@ -327,6 +338,7 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions) {
+		this.validateModelResolution()
 		try {
 			const {
 				id,
