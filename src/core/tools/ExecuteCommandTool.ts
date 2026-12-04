@@ -731,8 +731,15 @@ function formatExitStatus(exitDetails: ExitCodeDetails | undefined): string {
 		return "Exit code: <undefined, notify user>"
 	}
 
+	// Issue 833: the model must know when the kill was user-initiated, so it
+	// does not misread the signal as an OOM kill or a crash.
+	let status = ""
+	if (exitDetails.aborted) {
+		status += "The user aborted this command before completion. "
+	}
+
 	if (exitDetails.signalName) {
-		let status = `Process terminated by signal ${exitDetails.signalName}`
+		status += `Process terminated by signal ${exitDetails.signalName}`
 		if (exitDetails.coreDumpPossible) {
 			status += " - core dump possible"
 		}
@@ -740,16 +747,17 @@ function formatExitStatus(exitDetails: ExitCodeDetails | undefined): string {
 	}
 
 	if (exitDetails.exitCode === undefined) {
-		return "Exit code: <undefined, notify user>"
+		return status + "Exit code: <undefined, notify user>"
 	}
 
-	let status = ""
 	if (exitDetails.exitCode !== 0) {
 		status += "Command execution was not successful, inspect the cause and adjust as needed.\n"
 	}
 	status += `Exit code: ${exitDetails.exitCode}`
 	return status
 }
+
+export { formatExitStatus }
 
 /**
  * Format persisted output result for tool response when output was truncated

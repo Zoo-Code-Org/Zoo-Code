@@ -12,7 +12,7 @@ import { ToolUse, AskApproval, HandleError, PushToolResult } from "../../../shar
 import { unescapeHtmlEntities } from "../../../utils/text-normalization"
 import { Terminal } from "../../../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
-import type { RooTerminalCallbacks, RooTerminalProcess } from "../../../integrations/terminal/types"
+import type { ExitCodeDetails, RooTerminalCallbacks, RooTerminalProcess } from "../../../integrations/terminal/types"
 
 // Mock dependencies
 vitest.mock("execa", () => ({
@@ -1252,6 +1252,92 @@ describe("executeCommandTool", () => {
 
 			expect(mockPushToolResult).toHaveBeenCalled()
 			expect(mockPushToolResult.mock.calls[0][0]).toContain("still running")
+		})
+	})
+	describe("user abort result framing (issue 833)", () => {
+		const setupAbortTerminal = async (details: ExitCodeDetails) => {
+			const { TerminalRegistry } = await import("../../../integrations/terminal/TerminalRegistry")
+			;(TerminalRegistry.getOrCreateTerminal as ReturnType<typeof vitest.fn>).mockImplementation(async () => ({
+				runCommand: vitest.fn((_cmd: string, callbacks: RooTerminalCallbacks) => {
+					const proc = Promise.resolve()
+					callbacks?.onShellExecutionComplete?.(details, proc as unknown as RooTerminalProcess)
+					void callbacks.onCompleted?.("", proc as unknown as RooTerminalProcess)
+					return Object.assign(proc, { continue: () => {}, abort: () => {} })
+				}),
+				getCurrentWorkingDirectory: vitest.fn().mockReturnValue("/test/workspace"),
+			}))
+		}
+
+		const runTool = () =>
+			executeCommandTool.handle(mockCline as unknown as Task, mockToolUse, {
+				askApproval: mockAskApproval as unknown as AskApproval,
+				handleError: mockHandleError as unknown as HandleError,
+				pushToolResult: mockPushToolResult as unknown as PushToolResult,
+				toolCallId: "test-tool-call-id",
+			})
+
+		it("names the user abort when the command was aborted", async () => {
+			await setupAbortTerminal({ exitCode: undefined, signalName: "SIGKILL", aborted: true })
+			await runTool()
+			expect(mockPushToolResult).toHaveBeenCalled()
+			const result = mockPushToolResult.mock.calls[0][0] as string
+			expect(result).toContain("The user aborted this command before completion.")
+			expect(result).toContain("Process terminated by signal SIGKILL")
+		})
+
+		it("does not claim a user abort when an external kill stops the command", async () => {
+			await setupAbortTerminal({ exitCode: undefined, signalName: "SIGKILL" })
+			await runTool()
+			expect(mockPushToolResult).toHaveBeenCalled()
+			const result = mockPushToolResult.mock.calls[0][0] as string
+			expect(result).toContain("Process terminated by signal SIGKILL")
+			expect(result).not.toContain("The user aborted this command")
+		})
+
+		// Property over the reachable ExitCodeDetails domain (the shapes the
+		// providers emit): the framing names the user abort exactly when the
+		// flag is set, and the exit statement survives in every branch.
+		const domain: [string, ExitCodeDetails | undefined][] = [
+			["no details", undefined],
+			["undefined exit code", { exitCode: undefined }],
+			["successful exit", { exitCode: 0 }],
+			["failed exit", { exitCode: 1 }],
+			["signal kill", { exitCode: undefined, signalName: "SIGKILL" }],
+			["signal core dump", { exitCode: undefined, signalName: "SIGSEGV", coreDumpPossible: true }],
+		]
+
+		it.each(domain)("keeps no user abort in the %s framing", (_name, details) => {
+			const status = executeCommandModule.formatExitStatus(details)
+			expect(status).not.toContain("The user aborted this command")
+		})
+
+		it.each(domain)(
+			"names the user abort and keeps the exit statement in the aborted %s framing",
+			(_name, details) => {
+				const status = executeCommandModule.formatExitStatus(
+					details === undefined ? { exitCode: undefined, aborted: true } : { ...details, aborted: true },
+				)
+				expect(status).toContain("The user aborted this command before completion.")
+			},
+		)
+
+		it.each([
+			[
+				"signal kill",
+				{ exitCode: undefined, signalName: "SIGKILL", aborted: true },
+				"Process terminated by signal SIGKILL",
+			],
+			[
+				"signal core dump",
+				{ exitCode: undefined, signalName: "SIGSEGV", coreDumpPossible: true, aborted: true },
+				"Process terminated by signal SIGSEGV - core dump possible",
+			],
+			["successful exit", { exitCode: 0, aborted: true }, "Exit code: 0"],
+			["failed exit", { exitCode: 1, aborted: true }, "Exit code: 1"],
+			["undefined exit code", { exitCode: undefined, aborted: true }, "Exit code: <undefined, notify user>"],
+		])("keeps the %s exit statement under the abort marker", (_name, details, exitStatement) => {
+			const status = executeCommandModule.formatExitStatus(details)
+			expect(status).toContain(exitStatement)
 		})
 	})
 })
