@@ -75,12 +75,16 @@ describe("assembleFolderInline - budget math", () => {
 		},
 	])("budget ledger slices: $name", ({ files, budget, wantShown, wantTotal, wantSkipped, wantTruncated }) => {
 		const result = assembleFolderInline(files, budget)
+		const shownTotal = result.included.reduce((sum, slice) => sum + slice.shownLines, 0)
+
+		// The ledger result carries exactly the included and skipped verdicts.
+		expect([...Object.keys(result)].sort()).toStrictEqual(["included", "skipped"])
 
 		expect(result.included.map((slice) => slice.shownLines)).toStrictEqual(wantShown)
-		expect(result.totalShownLines).toBe(wantTotal)
+		expect(shownTotal).toBe(wantTotal)
 		expect(result.skipped).toStrictEqual(wantSkipped)
 		expect(result.included.map((slice) => slice.wasTruncated)).toStrictEqual(wantTruncated)
-		expect(result.totalShownLines).toBeLessThanOrEqual(budget.totalLines)
+		expect(shownTotal).toBeLessThanOrEqual(budget.totalLines)
 	})
 })
 
@@ -100,7 +104,7 @@ describe("assembleFolderInline - character budget", () => {
 		// budget instead of dumping the oversized line into the block.
 		expect(result.included).toStrictEqual([])
 		expect(result.skipped).toStrictEqual([{ relPath: "big.ipynb", reason: "budget" }])
-		expect(result.totalShownLines).toBe(0)
+		expect(result.included.reduce((sum, slice) => sum + slice.shownLines, 0)).toBe(0)
 	})
 
 	it("keeps the complete lines that fit and reports the character cut", () => {
@@ -120,6 +124,39 @@ describe("assembleFolderInline - character budget", () => {
 		expect(slice.wasTruncated).toBe(true)
 	})
 
+	it("renders content of exactly perFileChars in full and cuts one char over on the last complete line", () => {
+		// 9 lines of 99 chars + newline, then a 100-char last line with no
+		// trailing newline: 9 * 100 + 100 === 1000 === perFileChars. The last
+		// line must not end in "\n": the cut path keeps text up to the final
+		// newline, so a trailing newline would mask an off-by-one at the cap.
+		const fitting = `${"x".repeat(99)}\n`.repeat(9)
+		const atCap = `${fitting}${"y".repeat(100)}`
+		expect(atCap).toHaveLength(1000)
+
+		const exact = assembleFolderInline([raw("at-cap.md", atCap)], {
+			perFileLines: 40,
+			totalLines: 100,
+			perFileChars: 1000,
+			totalChars: 100_000,
+		})
+		expect(exact.included[0].content).toStrictEqual(atCap)
+		expect(exact.included[0].wasTruncated).toStrictEqual(false)
+		expect(exact.included[0].shownLines).toStrictEqual(10)
+
+		// One character over the cap with the same shape: the cut lands on the
+		// last complete line, so the final line is dropped whole.
+		const overCap = `${fitting}${"y".repeat(101)}`
+		const cut = assembleFolderInline([raw("over-cap.md", overCap)], {
+			perFileLines: 40,
+			totalLines: 100,
+			perFileChars: 1000,
+			totalChars: 100_000,
+		})
+		expect(cut.included[0].content).toStrictEqual(fitting)
+		expect(cut.included[0].wasTruncated).toStrictEqual(true)
+		expect(cut.included[0].shownLines).toStrictEqual(9)
+	})
+
 	it("stops a later file at the total character budget", () => {
 		const files = [raw("big.txt", "head\nxxxx\n"), readable("small.txt", 10)]
 		const result = assembleFolderInline(files, {
@@ -135,6 +172,28 @@ describe("assembleFolderInline - character budget", () => {
 		expect(result.included.map((slice) => slice.relPath)).toStrictEqual(["big.txt"])
 		expect(result.included[0].content).toBe("head\n")
 		expect(result.skipped).toStrictEqual([{ relPath: "small.txt", reason: "budget" }])
+	})
+
+	it("passes unterminated content through unchanged when it fits the budget", () => {
+		const result = assembleFolderInline([raw("a.txt", "alpha\nbeta")], {
+			perFileLines: 40,
+			totalLines: 100,
+			perFileChars: 10_000,
+			totalChars: 100_000,
+		})
+		expect(result.included[0].content).toBe("alpha\nbeta")
+		expect(result.included[0].wasTruncated).toBe(false)
+	})
+
+	it("ends a cut slice with exactly one newline", () => {
+		const result = assembleFolderInline([raw("a.txt", "one\ntwo\nthree\nfour")], {
+			perFileLines: 40,
+			totalLines: 100,
+			perFileChars: 9,
+			totalChars: 100_000,
+		})
+		expect(result.included[0].content).toBe("one\ntwo\n")
+		expect(result.included[0].shownLines).toBe(2)
 	})
 
 	it("charges only the bounded content against the budgets", () => {
@@ -153,6 +212,20 @@ describe("assembleFolderInline - character budget", () => {
 		expect(result.included[0].content.length).toBeLessThanOrEqual(1000)
 		expect(result.included[0].wasTruncated).toBe(true)
 		expect(result.included[1].shownLines).toBe(100)
+	})
+
+	it("charges shown lines, not take, so the total line cap binds after a char cut", () => {
+		// cut.txt takes 3 lines but the character cap keeps only 2. If the
+		// budget charged take, last.txt would see remainingLines 4 and the
+		// shown lines would be [2, 5, 4] instead of [2, 5, 5].
+		const files = [raw("cut.txt", `a\nb\n${"x".repeat(5000)}\n`), readable("mid.txt", 5), readable("last.txt", 5)]
+		const result = assembleFolderInline(files, {
+			perFileLines: 5,
+			totalLines: 12,
+			perFileChars: 300,
+			totalChars: 1000,
+		})
+		expect(result.included.map((slice) => slice.shownLines)).toStrictEqual([2, 5, 5])
 	})
 })
 
@@ -174,16 +247,30 @@ describe("assembleFolderInline - invariant properties", () => {
 			const files = counts.map((count, i) => readable(`${i}.txt`, count))
 			const result = assembleFolderInline(files, { perFileLines, totalLines, perFileChars, totalChars })
 
-			expect(result.totalShownLines).toBeLessThanOrEqual(totalLines)
+			const shownTotal = result.included.reduce((sum, slice) => sum + slice.shownLines, 0)
+			expect(shownTotal).toBeLessThanOrEqual(totalLines)
 			let totalCharsShown = 0
 			result.included.forEach((slice, i) => {
 				expect(slice.shownLines).toBeLessThanOrEqual(perFileLines)
 				expect(slice.content.length).toBeLessThanOrEqual(perFileChars)
 				// Every shown line is a line the file actually has.
 				expect(slice.shownLines).toBeLessThanOrEqual(counts[i])
+				// The charge is whole lines: the shown characters are exactly
+				// the characters of the first shownLines lines.
+				const expectedContent =
+					slice.shownLines === 0
+						? ""
+						: `${Array.from({ length: slice.shownLines }, (_, k) => `x${k + 1}`).join("\n")}\n`
+				expect(slice.content).toBe(expectedContent)
+				// A file not shown in full carries the note flag for the caller.
+				if (slice.shownLines < counts[i]) {
+					expect(slice.wasTruncated).toBe(true)
+				}
 				totalCharsShown += slice.content.length
 			})
 			expect(totalCharsShown).toBeLessThanOrEqual(totalChars)
+			// Every readable file is either included or skipped with a reason.
+			expect(result.included.length + result.skipped.length).toBe(counts.length)
 		},
 	)
 
@@ -195,8 +282,37 @@ describe("assembleFolderInline - invariant properties", () => {
 
 		expect(result.included).toHaveLength(1)
 		expect(result.included[0].shownLines).toBe(DEFAULT_FOLDER_INLINE_BUDGET.perFileLines)
-		expect(result.included[0].content).not.toContain("x2501")
-		expect(result.totalShownLines).toBe(DEFAULT_FOLDER_INLINE_BUDGET.perFileLines)
+		// Boundary pins: x250 is the last kept line, x251 the first dropped one.
+		// Newline-anchored: plain "x251" would also prefix-match "x2510".
+		expect(result.included[0].content).toContain("x250\n")
+		expect(result.included[0].content).not.toContain("x251\n")
+	})
+
+	it("pins the default character budgets with long-line files", () => {
+		const longLines = (relPath: string, lineCount: number, lineLength: number): FolderInlineFileInput => {
+			const line = "x".repeat(lineLength)
+			const content = `${Array.from({ length: lineCount }, () => line).join("\n")}\n`
+			return { relPath, extracted: { content, totalLines: lineCount, returnedLines: lineCount } }
+		}
+		// Three 9_999-char lines per file: the default perFileChars (25_000)
+		// keeps exactly 2 of them.
+		const wide = (relPath: string): FolderInlineFileInput => longLines(relPath, 3, 9_999)
+		// Four wide files use 80_000 chars, so the default totalChars (100_000)
+		// leaves 20_000: only 4 of the last file's 10 lines fit, though
+		// perFileChars alone would keep 5.
+		const result = assembleFolderInline([
+			wide("w1.txt"),
+			wide("w2.txt"),
+			wide("w3.txt"),
+			wide("w4.txt"),
+			longLines("w5.txt", 10, 4_444),
+		])
+
+		expect(result.included.map((file) => file.shownLines)).toStrictEqual([2, 2, 2, 2, 4])
+		expect(result.included.map((file) => file.content.length)).toStrictEqual([
+			20_000, 20_000, 20_000, 20_000, 17_780,
+		])
+		expect(result.included.reduce((sum, file) => sum + file.content.length, 0)).toBe(97_780)
 	})
 
 	it("skips unreadable files with a reason and keeps the order", () => {

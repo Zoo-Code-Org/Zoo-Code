@@ -18,7 +18,10 @@
 
 /** One candidate file with its already-extracted text (or null when unreadable). */
 export interface FolderInlineFileInput {
-	/** Path as the model sees it, relative to the mention (posix separators). */
+	/**
+	 * Path as the model sees it, relative to the workspace root (posix
+	 * separators). The caller joins the mention path with the entry name.
+	 */
 	relPath: string
 	/** Extracted text, or null when the file could not be read. */
 	extracted: {
@@ -72,37 +75,41 @@ export interface FolderInlineFileSlice {
 export interface FolderInlineLedgerResult {
 	included: FolderInlineFileSlice[]
 	skipped: { relPath: string; reason: FolderInlineSkipReason }[]
-	/** Sum of shown lines; never above the total budget. */
-	totalShownLines: number
 }
 
 /**
  * Counts the rendered lines of a content string. A trailing newline does not
  * start a new line, matching how readers count file lines.
  */
-function countRenderedLines(content: string): number {
-	if (content === "") {
-		return 0
-	}
+/**
+ * Splits rendered content into lines and drops the trailing empty string a
+ * final newline makes, so "a" and "a\n" count and slice the same.
+ */
+function splitRenderedLines(content: string): string[] {
 	const lines = content.split("\n")
 	if (lines[lines.length - 1] === "") {
 		lines.pop()
 	}
-	return lines.length
+	return lines
+}
+
+function countRenderedLines(content: string): number {
+	if (content === "") {
+		return 0
+	}
+	return splitRenderedLines(content).length
 }
 
 /**
- * Keeps the first `take` rendered lines of `content`. The result is always
- * newline-terminated when non-empty, so slices of different files join cleanly.
+ * Keeps the first `take` rendered lines of `content`. A cut slice ends with
+ * exactly one newline. When no cut happens, `content` passes through
+ * unchanged and may have no final newline; the caller separates slices.
  */
 function sliceRenderedLines(content: string, take: number): string {
 	if (take <= 0) {
 		return ""
 	}
-	const lines = content.split("\n")
-	if (lines[lines.length - 1] === "") {
-		lines.pop()
-	}
+	const lines = splitRenderedLines(content)
 	if (lines.length <= take) {
 		return content
 	}
@@ -175,12 +182,12 @@ export function assembleFolderInline(
 		}
 
 		const take = Math.min(available, budget.perFileLines, remainingLines)
-		const rawSlice = take > 0 ? sliceRenderedLines(file.extracted.content, take) : ""
+		const rawSlice = sliceRenderedLines(file.extracted.content, take)
 		const charCap = Math.min(budget.perFileChars, remainingChars)
 		const bounded = capRenderedChars(rawSlice, charCap)
 		const shownLines = countRenderedLines(bounded)
 
-		if (take <= 0 || shownLines <= 0) {
+		if (shownLines <= 0) {
 			// The line or the character share leaves no complete line to show.
 			// No budget is consumed; the pointer note keeps the file readable.
 			skipped.push({ relPath: file.relPath, reason: "budget" })
@@ -200,6 +207,5 @@ export function assembleFolderInline(
 		remainingChars -= bounded.length
 	}
 
-	const totalShownLines = included.reduce((sum, slice) => sum + slice.shownLines, 0)
-	return { included, skipped, totalShownLines }
+	return { included, skipped }
 }

@@ -48,6 +48,12 @@
 \* breaks ChargeConsistentInv alone. NoPerFile breaks PerFileCapInv with the
 \* total line cap still holding. NoCharCap breaks both character invariants
 \* with the line caps still holding. NoPointer breaks SkippedReadable.
+\* The alone and still-holding claims rest on the cfg pins: each sabotage
+\* lifts only the cap it names and keeps the other caps and the pins low,
+\* so exactly the named invariant fails (NoPerFile.cfg, for example, pins
+\* PinPerFile=2 with PerFileCap=4 and PinTotal=12). The expected result of
+\* each run is the block above; the actual result with state counts is the
+\* Result block below.
 \* Oracle: Lines[i], the extracted line count of file i, and PrefixChars[i],
 \* the characters of the first j complete lines of file i for each j. The
 \* per-line character layout is extraction's business, so TLC tries every
@@ -67,7 +73,9 @@
 \* still holding (961 states). NoCharCap breaks CharPerFileCapInv with the
 \* line caps still holding (578 states). NoPointer breaks SkippedReadable
 \* (578 states). Property tests in
-\* core/mentions/__tests__/folderInlineBudget.spec.ts pin the same sentences.
+\* core/mentions/__tests__/folderInlineBudget.spec.ts pin the four cap
+\* sentences only. The charge and note sentences are pinned by the sabotage
+\* cfgs above and by unit tests in the same spec file.
 \* Review (PR 2680 round 5): 1 added (the complete-line prefix charge: the
 \* PrefixChars oracle replaces the flat Chars oracle, ChargeConsistentInv,
 \* and the PartialCharge sabotage; thread on FolderInlineBudget.tla:118).
@@ -76,10 +84,19 @@
 \* file, so the line pins held even when FixedStep dropped the line caps;
 \* the caps are MaxChars=4, PerFileCharsCap=3, TotalCharsCap=5 with pins at
 \* the cap values; thread on FolderInlineBudget.cfg:10).
-\* Totals over rounds 4-6: 2 covered, 4 added, 1 gap (the read_file guidance
+\* Review (PR 2680 round 7): 1 added (the property tests now pin the charge
+\* sentence and the note sentence, and this header names what they pin;
+\* thread on FolderInlineBudget.tla:70); 1 covered (the cfg-pin causality
+\* note above; thread on FolderInlineBudget.tla:50). The other lane findings
+\* (default pin test, charge-line test, character-cap boundary, slice
+\* contract) need no new sentence: the cap and charge invariants already
+\* express them, so their proofs stay in the unit tests.
+\* Totals over rounds 4-7: 3 covered, 5 added, 2 gap (the read_file guidance
 \* format is below the model's abstraction; the ledger carries no path or
 \* format, so the plain-offset versus extracted-format rule is pinned by
-\* unit tests in folder-mention.spec.ts).
+\* unit tests in folder-mention.spec.ts; the slice-termination contract of
+\* sliceRenderedLines is likewise below the model, pinned by unit tests in
+\* folderInlineBudget.spec.ts).
 EXTENDS Naturals
 
 CONSTANTS
