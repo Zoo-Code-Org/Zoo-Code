@@ -6,17 +6,27 @@ EXTENDS Naturals
 \*   The provider rotated the refresh token, so that pair is the only copy of it.
 \* Failure 2: a sign-out that lands during a refresh still lets that refresh write its pair.
 \* Invariants: IssuedPairKept (failure 1), SignOutWins (failure 2).
-\* Expected before any run: both invariants hold in the model. The sabotage variant fails in 2 states.
+\* Expected before any run: both invariants hold in the main model. The sabotage variant violates
+\*   IssuedPairKept: a last-waiter detach during the answer ends the refresh with saved = "old".
+\* Actual (manual state-space check, TLC unrunnable): main model 26 states hold both invariants;
+\*   the variant violates IssuedPairKept in 1 state (saved = "old"), SignOutWins holds.
 \* Run status: TLC was NOT run for this file. The machine that wrote it has no Java and no TLA+ jar,
 \*   so ./check.sh could not be executed. Run it before merging: TLA_JAR=<jar> ./check.sh KimiOAuthRefresh
-\* Cost: 7 actions, 1 constant, 6 variables. The state space is small; expect under a second.
+\* Cost: 8 actions, 1 constant, 6 variables. The state space is small; expect under a second.
 \* Not modeled: the device-flow polling, the request deadline, and the write chain ordering of two
 \*   concurrent saves. Those are covered by the unit rows in __tests__/oauth.spec.ts.
 \* Review: written after the change. It is not an independent first pass.
+\* Review ratchet (PR #2803): 4 findings; 4 added, 0 covered, 0 gap. Invariants unchanged (2).
+\*   Qvbt: Start requires saved /= "absent" - no refresh starts after a sign-out removed the pair.
+\*   Qxqg: Join fires in posted, answered and storing while waiters < 2 - a caller joins after the
+\*   last waiter left and while the body or the store is pending.
+\*   Qvb3: Store split into StoreStart and StoreComplete; a sign-out can land between them and the
+\*   post-store ownership check rolls the write back.
+\*   Qxqj: the sabotage branch leaves saved unchanged; the variant still violates IssuedPairKept.
 
 CONSTANT Sabotage   \* TRUE runs the sabotage variant: a detach during the answer drops the pair
 
-VARIABLE phase      \* "idle", "posted", "answered", "done"
+VARIABLE phase      \* "idle", "posted", "answered", "storing", "done"
 VARIABLE waiters    \* 0..2 callers enrolled in the one shared refresh
 VARIABLE saved      \* "old", "new", or "absent": the persisted pair
 VARIABLE signedOut  \* TRUE after a sign-out
@@ -26,7 +36,7 @@ VARIABLE captured   \* the generation the running refresh captured
 vars == <<phase, waiters, saved, signedOut, gen, captured>>
 
 TypeOK ==
-    /\ phase \in {"idle", "posted", "answered", "done"}
+    /\ phase \in {"idle", "posted", "answered", "storing", "done"}
     /\ waiters \in 0..2
     /\ saved \in {"old", "new", "absent"}
     /\ signedOut \in BOOLEAN
@@ -41,18 +51,20 @@ Init ==
     /\ gen = 0
     /\ captured = 0
 
-\* A caller starts the shared refresh and captures the generation it will write under.
+\* A caller starts the shared refresh and captures the generation it will write under. A sign-out
+\* removes the pair, so a refresh cannot start after it.
 Start ==
     /\ phase = "idle"
+    /\ saved /= "absent"
     /\ phase' = "posted"
     /\ captured' = gen
     /\ waiters' = 1
     /\ UNCHANGED <<saved, signedOut, gen>>
 
-\* A second caller joins the same shared POST while another is still enrolled.
+\* A caller joins the shared refresh while it is active, including after the last waiter left and
+\* while the response body or the store is pending.
 Join ==
-    /\ phase = "posted"
-    /\ waiters >= 1
+    /\ phase \in {"posted", "answered", "storing"}
     /\ waiters < 2
     /\ waiters' = waiters + 1
     /\ UNCHANGED <<phase, saved, signedOut, gen, captured>>
@@ -70,17 +82,25 @@ Detach ==
     /\ waiters' = waiters - 1
     /\ IF Sabotage /\ waiters = 1 /\ phase = "answered"
        THEN /\ phase' = "done"
-            /\ saved' = "old"
-            /\ UNCHANGED <<signedOut, gen, captured>>
+            /\ UNCHANGED <<saved, signedOut, gen, captured>>
        ELSE UNCHANGED <<phase, saved, signedOut, gen, captured>>
 
-\* The write runs under the ownership check: the captured generation must still be current.
-Store ==
+\* The write begins under the ownership check: the captured generation must still be current.
+StoreStart ==
     /\ phase = "answered"
     /\ captured = gen
     /\ ~signedOut
+    /\ phase' = "storing"
+    /\ UNCHANGED <<waiters, saved, signedOut, gen, captured>>
+
+\* The store completed. The post-store ownership check decides: a sign-out that landed while the
+\* store was pending rolls the write back; a still-current write installs the pair.
+StoreComplete ==
+    /\ phase = "storing"
     /\ phase' = "done"
-    /\ saved' = "new"
+    /\ IF ~signedOut /\ captured = gen
+       THEN saved' = "new"
+       ELSE saved' = "absent"
     /\ UNCHANGED <<waiters, signedOut, gen, captured>>
 
 \* A refresh can settle without a write only when a sign-out already took the credentials.
@@ -99,7 +119,7 @@ SignOut ==
     /\ saved' = "absent"
     /\ UNCHANGED <<phase, waiters, captured>>
 
-Next == Start \/ Join \/ Answer \/ Detach \/ Store \/ Settle \/ SignOut
+Next == Start \/ Join \/ Answer \/ Detach \/ StoreStart \/ StoreComplete \/ Settle \/ SignOut
 
 Spec == Init /\ [][Next]_vars
 

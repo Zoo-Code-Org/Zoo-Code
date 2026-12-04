@@ -80,9 +80,10 @@ function createOAuthAbortError(cause?: unknown): Error {
 	return error
 }
 
-/** A form POST whose cancellation contract outlives the response headers: `settle` detaches the
- * caller's abort forwarder once the body is consumed, so an abort during a body read cancels the
- * underlying response too. An abort detaches the forwarder by itself ({ once: true }). */
+/** A form POST whose cancellation contract outlives the response headers: once headers arrive the
+ * caller's abort forwarder is detached, so a caller abort cannot cancel a body read. Only the
+ * request deadline can, and it stays active until body processing completes and `settle` clears it.
+ * The forwarder removes itself when it fires ({ once: true }). */
 interface CancellingPost {
 	response: Response
 	settle: () => void
@@ -275,6 +276,10 @@ export class KimiCodeOAuthManager {
 	private async loadCredentials(): Promise<KimiCodeCredentials | null> {
 		if (this.credentials) return this.credentials
 		const stored = await this.context?.secrets.get(KIMI_CODE_CREDENTIALS_KEY)
+		// A sign-in can install a pair while this read is pending. The in-memory pair and its
+		// generation are installed together, so the stored value must not replace it: re-check the
+		// cache before the pair and the generation the refresh captures can diverge.
+		if (this.credentials) return this.credentials
 		if (!stored) return null
 		try {
 			this.credentials = credentialsSchema.parse(JSON.parse(stored))
@@ -308,9 +313,15 @@ export class KimiCodeOAuthManager {
 			await this.context.secrets.store(KIMI_CODE_CREDENTIALS_KEY, serialized)
 		} catch (error) {
 			// The server already rotated the pair, so a failed store must not discard it: it stays in
-			// memory, the next request keeps working, and the next save retries the store.
-			this.credentials = credentials
-			this.state = { status: "authenticated" }
+			// memory, the next request keeps working, and the next save retries the store. The install
+			// keeps the write's ownership (a cancelled sign-in must not re-install what its delete
+			// removes) and advances the generation like the successful store below, so a delayed
+			// invalid_grant from an older refresh cannot clear the pair now in memory.
+			if (isCurrent()) {
+				this.credentialsGeneration++
+				this.credentials = credentials
+				this.state = { status: "authenticated" }
+			}
 			throw error
 		}
 		if (!isCurrent()) {
@@ -376,7 +387,9 @@ export class KimiCodeOAuthManager {
 		// throwIfAborted never runs because prepareRequest already threw. A caller that arrives
 		// mid-sign-out has no token to be served either: starting a refresh would duplicate the one the
 		// sign-out is draining and could re-install what its delete removes.
-		if (signal?.aborted) throw createOAuthAbortError()
+		// The credential read is an await point: keep the caller's reason here too, like the
+		// refresh-wait cancellation path below.
+		if (signal?.aborted) throw createOAuthAbortError(signal.reason)
 		// The fence is read before the cached answer: during sign-out the cached pair is still in
 		// memory while its delete is queued, so serving it would hand out a token being removed.
 		if (this.clearFenceCount > 0) return null
@@ -384,10 +397,7 @@ export class KimiCodeOAuthManager {
 		if (!forceRefresh && Date.now() < credentials.expiresAt - TOKEN_EXPIRY_BUFFER_MS) {
 			return credentials.accessToken
 		}
-		// A pending refresh whose controller was already aborted can never settle successfully:
-		// start a replacement even if the old promise has not run its finally yet. A refresh that
-		// is committing its own write is the exception - it still settles with that write's token.
-		if (!this.refreshPromise || (this.refreshController?.signal.aborted && !this.refreshCommitting)) {
+		if (!this.refreshPromise) {
 			this.startRefresh(credentials)
 		}
 		return this.awaitRefresh(signal)

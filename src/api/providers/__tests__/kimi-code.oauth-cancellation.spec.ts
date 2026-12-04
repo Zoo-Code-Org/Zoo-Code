@@ -1,16 +1,12 @@
 import { clearAllMocks } from "../../../test-utils/reset"
 import { makeCreateMessageMetadata } from "../../../test-utils/api"
 
-const { mockGetModels, mockGetKimiCodeModels } = vi.hoisted(() => ({
-	mockGetModels: vi.fn(),
+const { mockGetKimiCodeModels } = vi.hoisted(() => ({
 	mockGetKimiCodeModels: vi.fn(),
 }))
 
-vi.mock("../fetchers/modelCache", () => ({
-	getModels: mockGetModels,
-	refreshModels: mockGetModels,
-}))
-
+// getModels() stays real: the auth-scoped cache route (no persistence, no single-flight) is
+// exercised end to end, and the mocked catalog service is the only network boundary.
 vi.mock("../fetchers/kimi-code", () => ({
 	getKimiCodeModels: mockGetKimiCodeModels,
 }))
@@ -23,8 +19,7 @@ const KIMI_CODE_CREDENTIALS_KEY = "kimi-code-oauth-credentials"
 describe("KimiCodeHandler OAuth cancellation", () => {
 	beforeEach(() => {
 		clearAllMocks()
-		mockGetModels.mockRejectedValue(new Error("offline"))
-		mockGetKimiCodeModels.mockResolvedValue({})
+		mockGetKimiCodeModels.mockResolvedValue({ "test-model": { maxTokens: 1000 } })
 		// The OAuth manager is a singleton: a pair cached by one attempt would let the next one skip the
 		// token POST, so every attempt starts from an empty cache.
 		kimiCodeOAuthManager["credentials"] = null
