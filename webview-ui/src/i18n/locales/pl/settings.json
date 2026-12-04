@@ -548,6 +548,10 @@
 			"off": "Wyłączone",
 			"description": "Wysyłaj wcześniejsze rozumowanie z powrotem do modelu jako zwykły tekst. Automatycznie korzysta z wykrytych właściwości modelu; Włączone zawsze wysyła; Wyłączone nigdy nie wysyła. Nie włącza generowania rozumowania ani nie ukrywa go na czacie."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "Maksymalna liczba tokenów wyjściowych",
+			"description": "Zastępuje limit wyjściowy wysyłany z każdym żądaniem. Wartość równa lub większa od okna kontekstu jest ignorowana."
+		},
 		"litellmApiKey": "Klucz API LiteLLM",
 		"litellmBaseUrl": "URL bazowy LiteLLM",
 		"awsCredentials": "Poświadczenia AWS",

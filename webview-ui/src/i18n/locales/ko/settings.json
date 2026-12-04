@@ -545,6 +545,10 @@
 			"off": "끄기",
 			"description": "이전 추론을 일반 텍스트로 모델에 다시 보냅니다. 자동은 모델 감지 결과를 따르고, 켜기는 항상 보내며, 끄기는 보내지 않습니다. 추론 생성을 활성화하거나 채팅에서 추론을 숨기는 설정은 아닙니다."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "최대 출력 토큰",
+			"description": "각 요청에 함께 보내는 출력 한도를 대체합니다. 컨텍스트 창과 같거나 큰 값은 무시됩니다."
+		},
 		"litellmApiKey": "LiteLLM API 키",
 		"litellmBaseUrl": "LiteLLM 기본 URL",
 		"awsCredentials": "AWS 자격 증명",

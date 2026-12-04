@@ -545,6 +545,10 @@
 			"off": "Nonaktif",
 			"description": "Kirim penalaran sebelumnya dalam teks biasa kembali ke model. Otomatis mengikuti deteksi model; Aktif selalu mengirim; Nonaktif tidak pernah mengirim. Tidak mengaktifkan pembuatan penalaran atau menyembunyikan penalaran di chat."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "Token keluaran maksimum",
+			"description": "Mengganti batas keluaran yang dikirim dengan setiap permintaan. Nilai sama dengan atau di atas jendela konteks diabaikan."
+		},
 		"litellmApiKey": "LiteLLM API Key",
 		"litellmBaseUrl": "LiteLLM Base URL",
 		"awsCredentials": "AWS Credentials",

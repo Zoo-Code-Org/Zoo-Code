@@ -547,6 +547,10 @@
 			"off": "Desactivado",
 			"description": "Vuelve a enviar al modelo el razonamiento anterior en texto sin formato. Automático sigue la detección del modelo; Activado lo envía siempre; Desactivado nunca lo envía. No activa la generación de razonamiento ni lo oculta en el chat."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "Tokens de salida máximos",
+			"description": "Sustituye el límite de salida enviado con cada petición. Un valor igual o superior a la ventana de contexto se ignora."
+		},
 		"litellmApiKey": "Clave API de LiteLLM",
 		"litellmBaseUrl": "URL base de LiteLLM",
 		"awsCredentials": "Credenciales de AWS",
