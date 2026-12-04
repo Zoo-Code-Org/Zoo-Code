@@ -2926,8 +2926,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * Resolve the profile id for this task's own provider profile. Delegated or
 	 * reopened tasks keep a task-local profile that may differ from the
 	 * provider's current profile, so profile-scoped overrides must be selected
-	 * for the task, not the global selection. Falls back to the provider's
-	 * current profile, then to "default".
+	 * for the task, not the global selection. When the task's saved profile no
+	 * longer exists (it was deleted), fall back to the provider's current
+	 * profile before "default", so overrides follow the profile actually in
+	 * use rather than an unrelated "default" profile entry.
 	 */
 	private async getTaskProfileId(
 		state:
@@ -2938,7 +2940,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			| undefined,
 	): Promise<string> {
 		const apiConfigName = (await this.getTaskApiConfigName()) ?? state?.currentApiConfigName
-		return state?.listApiConfigMeta?.find((profile) => profile.name === apiConfigName)?.id ?? "default"
+		const findId = (name?: string) =>
+			name === undefined ? undefined : state?.listApiConfigMeta?.find((profile) => profile.name === name)?.id
+		// PR 2340 review thread 4756204812: the task's own name first, then the
+		// provider's current name (covers a deleted task profile), then "default".
+		return findId(apiConfigName) ?? findId(state?.currentApiConfigName) ?? "default"
 	}
 
 	/**

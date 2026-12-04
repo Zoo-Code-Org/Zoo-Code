@@ -3589,6 +3589,68 @@ describe("Cline", () => {
 			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore)
 		})
 
+		// Regression (PR 2340 review thread 4756204812): when the task's saved
+		// provider profile was deleted, the lookup must fall back to the
+		// provider's current profile, not to "default". A 55k/128k context (~43%)
+		// sits above the provider profile's 40% threshold but below the unrelated
+		// "default" profile's 90%, so whether the request condenses reveals which
+		// fallback the lookup took.
+		it("falls back to the provider's current profile threshold when the task's saved profile was deleted", async () => {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({
+					mode: "code",
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 0,
+					autoCondenseContext: true,
+					autoCondenseContextPercent: 100,
+					profileThresholds: { "profile-global": 40, default: 90 },
+					currentApiConfigName: "global-profile",
+					listApiConfigMeta: [{ id: "profile-global", name: "global-profile" }],
+				}),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			await task.getTaskMode()
+			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 55_000,
+			})
+			vi.spyOn(task.api, "getModel").mockReturnValue({
+				id: mockApiConfig.apiModelId!,
+				info: {
+					supportsImages: false,
+					supportsPromptCache: true,
+					contextWindow: 128_000,
+					maxTokens: 4096,
+					inputPrice: 0.3,
+					outputPrice: 1.5,
+				} as ModelInfo,
+			})
+			task.apiConversationHistory = [
+				{ role: "user", content: [{ type: "text", text: "test message" }], ts: Date.now() },
+			]
+			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			const stream = (async function* () {
+				yield { type: "text", text: "response" } as ApiStreamChunk
+			})()
+			vi.spyOn(task.api, "createMessage").mockReturnValue(stream)
+			// The task remembers a profile name that is no longer in the profile list.
+			task["taskApiConfigReady"] = Promise.resolve()
+			task["_taskApiConfigName"] = "deleted-profile"
+
+			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+			await task.attemptApiRequest(0).next()
+
+			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore + 1)
+		})
+
 		it("condenses with an undefined state snapshot when the provider is gone", async () => {
 			const task = new Task({
 				provider: mockProvider,
