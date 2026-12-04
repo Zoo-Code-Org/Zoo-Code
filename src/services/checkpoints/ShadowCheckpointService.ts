@@ -406,7 +406,11 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 			}
 
 			const start = Date.now()
-			await this.git.clean("f", ["-d", "-f"])
+			// Safety binding: restore deletes only files this task's checkpoints recorded.
+			// git reset --hard removes tracked files that the target commit does not hold.
+			// A blind `git clean -f -d -f` here also deleted files no checkpoint ever
+			// recorded — user files and command output — destroying work that restore
+			// could not restore, so it must never run (issue #861).
 			await this.git.reset(["--hard", commitHash])
 
 			// Remove all checkpoints after the specified commitHash.

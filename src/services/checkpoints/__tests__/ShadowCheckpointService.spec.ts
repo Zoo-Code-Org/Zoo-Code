@@ -393,7 +393,7 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				},
 			)
 
-			it("still restores normally to a valid commit", async () => {
+			it("restores tracked files and keeps files no checkpoint recorded", async () => {
 				await fs.writeFile(testFile, "Checkpointed content")
 				const commit = await service.saveCheckpoint("Valid checkpoint")
 				expect(commit?.commit).toBeTruthy()
@@ -408,8 +408,41 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 
 				await service.restoreCheckpoint(commit!.commit)
 				expect(await fs.readFile(testFile, "utf-8")).toBe("Checkpointed content")
+				// Tracked after the checkpoint, absent from it: restore removes it.
 				await expect(fs.readFile(laterTrackedFile, "utf-8")).rejects.toThrow()
-				await expect(fs.readFile(unsavedFile, "utf-8")).rejects.toThrow()
+				// Never recorded by any checkpoint: restore must keep it.
+				expect(await fs.readFile(unsavedFile, "utf-8")).toBe("Never checkpointed")
+			})
+
+			it("restores to an earlier checkpoint without deleting files no checkpoint recorded", async () => {
+				// Prompt A edits the tracked file, then a checkpoint records it.
+				await fs.writeFile(testFile, "Prompt A change")
+				const commitA = await service.saveCheckpoint("After prompt A")
+				expect(commitA?.commit).toBeTruthy()
+
+				// Prompt B adds a tracked file, then a checkpoint records it.
+				const taskBFile = path.join(service.workspaceDir, "prompt-b.txt")
+				await fs.writeFile(taskBFile, "Prompt B file")
+				const commitB = await service.saveCheckpoint("After prompt B")
+				expect(commitB?.commit).toBeTruthy()
+
+				// User files appear after the last checkpoint save. No checkpoint
+				// records them, so restore cannot bring them back once deleted.
+				const userFile = path.join(service.workspaceDir, "user-notes.txt")
+				await fs.writeFile(userFile, "User work after the last checkpoint")
+				const userDir = path.join(service.workspaceDir, "GeneratedAssets")
+				await fs.mkdir(userDir)
+				const userNested = path.join(userDir, "scene.txt")
+				await fs.writeFile(userNested, "Generated content")
+
+				await service.restoreCheckpoint(commitA!.commit)
+
+				// Recorded state reverts: prompt B's file is removed, prompt A's edit is kept.
+				await expect(fs.readFile(taskBFile, "utf-8")).rejects.toThrow()
+				expect(await fs.readFile(testFile, "utf-8")).toBe("Prompt A change")
+				// Unrecorded files survive the restore.
+				expect(await fs.readFile(userFile, "utf-8")).toBe("User work after the last checkpoint")
+				expect(await fs.readFile(userNested, "utf-8")).toBe("Generated content")
 			})
 
 			it("does not modify the workspace when a saved checkpoint's commit object was removed", async () => {
