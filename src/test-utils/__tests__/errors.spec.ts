@@ -23,6 +23,20 @@ describe("error capture utility", () => {
 		expect(captured.message).toContain("unstringifiable rejection")
 	})
 
+	it("captures a rejection whose every conversion throws", async () => {
+		const hostile = Object.create(null)
+		Object.defineProperty(hostile, Symbol.toStringTag, {
+			get() {
+				throw new Error("tag failed")
+			},
+		})
+
+		const captured = await captureError(Promise.reject(hostile))
+
+		expect(captured).toBeInstanceOf(Error)
+		expect(captured.message).toBe("unstringifiable rejection")
+	})
+
 	it("rejects when the operation resolves, because resolving violates the contract", async () => {
 		await expect(captureError(Promise.resolve("value"))).rejects.toThrow("Expected the operation to reject")
 	})
