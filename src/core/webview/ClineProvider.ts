@@ -139,7 +139,9 @@ import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
 import { CustomModesManager } from "../config/CustomModesManager"
 import {
 	readCommandListScopes,
+	readLiveGlobalCommandList,
 	resolveEffectiveCommandLists,
+	sanitizeCommandList,
 	workspaceCommandListsEnabled,
 } from "../auto-approval/commandScope"
 import { PendingActionSettlementError, Task } from "../task/Task"
@@ -3629,9 +3631,27 @@ export class ClineProvider
 		// (`getCustomModes`, `getAllowList`) sit between that snapshot and this
 		// point, and these layers feed `checkAutoApproval`. A save landing during
 		// either await would otherwise mix a pre-save global layer with a
-		// post-save workspace layer.
-		const allowScopes = readCommandListScopes("allowedCommands", this.contextProxy.getValue("allowedCommands"))
-		const denyScopes = readCommandListScopes("deniedCommands", this.contextProxy.getValue("deniedCommands"))
+		// post-save workspace layer. The global layer is read live, through the
+		// same helper enforcement calls, so the dialog displays and stamps the
+		// layer a decision reads; a copy-sourced display would show a list that
+		// enforcement no longer uses.
+		const allowLive = readLiveGlobalCommandList("allowedCommands", this.contextProxy.getValue("allowedCommands"))
+		const denyLive = readLiveGlobalCommandList("deniedCommands", this.contextProxy.getValue("deniedCommands"))
+		const allowScopes = readCommandListScopes("allowedCommands", allowLive)
+		const denyScopes = readCommandListScopes("deniedCommands", denyLive)
+		// The posted baseline is the set the save reads as displayed for the global
+		// layer, so it covers the live layer the dialog shows plus any copy entry
+		// the live layer has dropped. Naming the dropped entry is what lets its
+		// absence from the submission read as a user deletion; without it the save
+		// treats the entry as never shown and writes it back into settings the user
+		// already cleared. An entry neither layer holds stays out, so a writer's
+		// post-display addition is carried rather than deleted.
+		const allowBaseline = [
+			...new Set([...allowScopes.global, ...sanitizeCommandList(this.contextProxy.getValue("allowedCommands"))]),
+		]
+		const denyBaseline = [
+			...new Set([...denyScopes.global, ...sanitizeCommandList(this.contextProxy.getValue("deniedCommands"))]),
+		]
 		const effectiveCommandLists = resolveEffectiveCommandLists(allowScopes, denyScopes, gateEnabled)
 
 		// Return the same structure as before.
@@ -3668,10 +3688,11 @@ export class ClineProvider
 			allowedCommands: effectiveCommandLists.allowed,
 			deniedCommands: effectiveCommandLists.denied,
 			workspaceCommandListsEnabled: gateEnabled,
-			// Raw global layers, before workspace composition. Enforcement
+			// Raw global layers, before workspace composition, plus any copy entry
+			// the live layer dropped: the baseline a save deletes from. Enforcement
 			// re-composes them against each task's folder.
-			globalAllowedCommands: allowScopes.global,
-			globalDeniedCommands: denyScopes.global,
+			globalAllowedCommands: allowBaseline,
+			globalDeniedCommands: denyBaseline,
 			soundEnabled: stateValues.soundEnabled ?? false,
 			ttsEnabled: stateValues.ttsEnabled ?? false,
 			ttsSpeed: stateValues.ttsSpeed ?? 1.0,

@@ -4420,8 +4420,11 @@ describe("ClineProvider", () => {
 			await provider.contextProxy.setValue("deniedCommands", ["curl"])
 			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
 			const inspect = vi.fn()
+			// The user layer the copy stands for. A double that omits `globalValue` reports
+			// an absent layer, and an absent allow layer is a deletion, not this copy.
 			inspect.mockImplementation((key: string) => ({
 				key,
+				globalValue: key === "allowedCommands" ? ["git"] : ["curl"],
 				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
 			}))
 			config.inspect = inspect
@@ -4445,6 +4448,7 @@ describe("ClineProvider", () => {
 			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
 			config.inspect = vi.fn().mockImplementation((key: string) => ({
 				key,
+				globalValue: key === "allowedCommands" ? ["git"] : ["curl"],
 				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
 			}))
 			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
@@ -4458,6 +4462,61 @@ describe("ClineProvider", () => {
 			expect(state.globalDeniedCommands).toEqual(["curl"])
 			expect(state.globalAllowedCommands).not.toEqual(state.allowedCommands)
 			expect(state.globalDeniedCommands).not.toEqual(state.deniedCommands)
+		})
+
+		test("getStateToPostToWebview reads the user layer that enforcement reads, not the stored copy", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			// The copy was seeded at activation and the user has since edited both lists,
+			// so a view composed from the copy would show entries enforcement no longer uses.
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "allowedCommands" ? ["echo"] : ["rm -rf"],
+				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
+			}))
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// The raw baseline fields name every entry either layer held: the live layer the
+			// dialog showed, plus the copy entry it dropped. The save deletes from this set,
+			// so omitting "git" reads as a user deletion rather than an entry never shown.
+			expect(state.globalAllowedCommands).toEqual(["echo", "git"])
+			expect(state.globalDeniedCommands).toEqual(["rm -rf", "curl"])
+			// The display carries the live layer alone, composed with the workspace entries,
+			// so the stale copy entry stays out of what the user sees.
+			expect(state.allowedCommands).toEqual(["echo", "docker"])
+			expect(state.deniedCommands).toEqual(["rm -rf", "pnpm"])
+			// The raw and composed fields still differ, so a composed pair cannot pass as raw.
+			expect(state.globalAllowedCommands).not.toEqual(state.allowedCommands)
+		})
+
+		test("getStateToPostToWebview posts a baseline the save can delete a user-deleted entry from", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			// The copy was seeded at activation with a customized list, so it does not equal
+			// the shipped default. The user has since deleted the key from settings.json.
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: false })
+			const shippedDefault = ["git log", "git diff", "git show"]
+			config.inspect = vi
+				.fn()
+				.mockImplementation((key: string) =>
+					key === "allowedCommands"
+						? { key, globalValue: undefined, defaultValue: shippedDefault }
+						: undefined,
+				)
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// The baseline names the copy entry the live layer dropped. The save deletes a
+			// displayed entry the configuration does not hold and the shipped default does
+			// not name, so omitting it is a user deletion rather than an entry to carry back.
+			expect(state.globalAllowedCommands).toEqual(["git"])
+			// The dialog shows what enforcement reads: the live layer, which is empty here.
+			expect(state.allowedCommands).toEqual([])
 		})
 
 		test("getStateToPostToWebview posts empty raw global lists when only the workspace layer is set", async () => {
