@@ -434,6 +434,17 @@ export class ClineProvider
 	private taskHistoryStoreInitialized = false
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
+	/**
+	 * Each provider-profile mutation still pending on this view: the queue tail its callback joined
+	 * at, and the other views that callback has begun to wait on. A cross-view commit chains on the
+	 * join point of a pending mutation that is itself waiting on the committing view: the tail behind
+	 * it cannot advance until that commit lands, so chaining on the tail would have two views each
+	 * waiting on a queue the other one is holding.
+	 */
+	private readonly pendingProfileMutationWaits = new Set<{
+		joinPoint: Promise<void>
+		waitingOn: Set<ClineProvider>
+	}>()
 	private historyTaskCreationQueue = Promise.resolve()
 
 	private runDelegationTransition<T>(parentTaskId: string, fn: () => Promise<T>): Promise<T> {
@@ -454,7 +465,7 @@ export class ClineProvider
 	 */
 	private enqueueProviderProfileMutationTracked<T>(
 		fn: (signal: AbortSignal) => Promise<T>,
-		options: { runToCompletion?: boolean } = {},
+		options: { runToCompletion?: boolean; chainOn?: Promise<void> } = {},
 	): { result: Promise<T>; settled: Promise<void> } {
 		const controller = new AbortController()
 		let started = false
@@ -475,8 +486,15 @@ export class ClineProvider
 			started = true
 			return fn(controller.signal)
 		}
+		// The tail this mutation joins at, and the point it actually chains on: a cross-view commit that
+		// must run ahead of a parked mutation chains on that mutation's join point instead, and records
+		// itself here so a later commit from the parked view can be ordered the same way.
+		const tailAtJoin = this.providerProfileMutationQueue
+		const chainFrom = options.chainOn ?? tailAtJoin
+		const pendingWait = { joinPoint: chainFrom, waitingOn: new Set<ClineProvider>() }
+		this.pendingProfileMutationWaits.add(pendingWait)
 		// Run fn after either outcome so a rejected mutation never poisons the queue.
-		const run = this.providerProfileMutationQueue.then(startQueuedMutation, startQueuedMutation)
+		const run = chainFrom.then(startQueuedMutation, startQueuedMutation)
 		const callerResult = this.withProviderProfileMutationTimeout(run, () => {
 			if (options.runToCompletion) {
 				this.log("Provider profile mutation timed out; waiting for it to finish before the next mutation")
@@ -510,10 +528,20 @@ export class ClineProvider
 		// Advance from the timeout-bounded result. Each fn checks its AbortSignal before
 		// writing state, so advancing the queue on timeout cannot produce stale overwrites; a
 		// callback cancelled before it started settles at once instead of holding the queue.
-		this.providerProfileMutationQueue = (options.runToCompletion ? run : callerResult).then(
+		const queueAdvance = options.runToCompletion ? run : callerResult
+		// A mutation that chained ahead of a parked one must not let work queued later overtake it: the
+		// queue advances once this mutation and the tail it skipped have both settled.
+		this.providerProfileMutationQueue = (
+			chainFrom === tailAtJoin ? queueAdvance : Promise.allSettled([queueAdvance, tailAtJoin])
+		).then(
 			() => undefined,
 			() => undefined,
 		)
+		// This mutation can no longer hold another view's commit: its record leaves the set once the
+		// queue has moved past it.
+		void this.providerProfileMutationQueue.then(() => {
+			this.pendingProfileMutationWaits.delete(pendingWait)
+		})
 
 		return {
 			result: callerResult,
@@ -530,9 +558,38 @@ export class ClineProvider
 	 */
 	private enqueueProviderProfileMutation<T>(
 		fn: (signal: AbortSignal) => Promise<T>,
-		options: { runToCompletion?: boolean } = {},
+		options: { runToCompletion?: boolean; chainOn?: Promise<void> } = {},
 	): Promise<T> {
 		return this.enqueueProviderProfileMutationTracked(fn, options).result
+	}
+
+	/**
+	 * Record that the mutation this view is running has begun waiting on the sibling's mutation queue, so
+	 * that queue can place a commit from this view ahead of the mutation which cannot finish until the
+	 * commit lands. Only the earliest record can be the running one: anything queued behind it has not
+	 * started, so it cannot have begun to wait on another view yet.
+	 */
+	private markProfileMutationWaitingOn(instance: ClineProvider): void {
+		for (const pending of this.pendingProfileMutationWaits) {
+			pending.waitingOn.add(instance)
+			return
+		}
+	}
+
+	/**
+	 * Where a commit issued by the committing view chains on this view's queue: the tail, unless this view
+	 * has a mutation parked waiting on that view - then the tail that mutation joined at, which is
+	 * reachable while it is parked. Work queued later still lands behind the parked mutation, because the
+	 * queue advances on both.
+	 */
+	private providerProfileMutationChainPointFor(committedBy: ClineProvider): Promise<void> {
+		for (const pending of this.pendingProfileMutationWaits) {
+			if (pending.waitingOn.has(committedBy)) {
+				return pending.joinPoint
+			}
+		}
+
+		return this.providerProfileMutationQueue
 	}
 
 	/**
@@ -4898,6 +4955,15 @@ export class ClineProvider
 					return
 				}
 
+				// Record the wait before the snapshot read, not at the await: two views switching at the
+				// same moment each reach this point while the other's mutation is still in flight, and a
+				// commit that chains on the sibling's tail only jumps when the sibling has already recorded
+				// that it is waiting on this view. Recording the intention here is what lets both installs
+				// land before either shared write. A sibling whose read then rejects leaves this mark, and
+				// that route fails the mutation before any shared write, so nothing is reordered behind it.
+				if (instance !== this) {
+					this.markProfileMutationWaitingOn(instance)
+				}
 				try {
 					// The record carries no name - the profile name is the lookup key - so this strips
 					// only the write revision. The rest of the record, its id included, is the payload
@@ -4938,17 +5004,20 @@ export class ClineProvider
 						}
 						return
 					}
-					await instance["enqueueProviderProfileMutation"](async () => {
-						if (
-							instance.pinnedProfileName !== pinName ||
-							instance.viewLocalState.apiConfiguration !== undefined ||
-							!(await recordStillMatchesSnapshot())
-						) {
-							return
-						}
-						await instance._saveViewLocalStateFromMutation({ apiConfiguration: settings })
-						await instance.postStateToWebview()
-					})
+					await instance["enqueueProviderProfileMutation"](
+						async () => {
+							if (
+								instance.pinnedProfileName !== pinName ||
+								instance.viewLocalState.apiConfiguration !== undefined ||
+								!(await recordStillMatchesSnapshot())
+							) {
+								return
+							}
+							await instance._saveViewLocalStateFromMutation({ apiConfiguration: settings })
+							await instance.postStateToWebview()
+						},
+						{ chainOn: instance["providerProfileMutationChainPointFor"](this) },
+					)
 				} catch (error) {
 					// A pin naming a deleted profile is tolerated: the deletion path re-points that
 					// view itself, and one stale view must not block every later activation. Any

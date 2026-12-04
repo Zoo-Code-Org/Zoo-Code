@@ -7988,6 +7988,416 @@ describe("ClineProvider", () => {
 			}
 		})
 
+		it("activates the profile in both windows when two views switch to it at the same time", async () => {
+			// Two windows select the same profile at the same moment: each activation runs inside its own
+			// view's mutation queue (ClineProvider.ts:5006), and before its shared write it snapshots every
+			// sibling pinned to another profile (ClineProvider.ts:5078) by committing that snapshot through the
+			// sibling's own queue (ClineProvider.ts:4941). A queued callback starts only after the tail it joined
+			// at (ClineProvider.ts:479), so each view waits on a tail that sits behind the mutation this view is
+			// blocking: neither snapshot commits, neither activation reaches its shared write, and nothing
+			// settles until a mutation timeout abandons one side. Outcomes are recorded instead of awaited, and
+			// the clock is pumped only while both are still pending, so a completion here is progress the two
+			// queues made on their own - the 30-second timeout the mutual wait would need is never reached.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const sidebar = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const editor = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const alphaSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "alpha-key" }
+			const betaSettings = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "beta-key" }
+			const gammaSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "gamma-key" }
+			// Each pinned profile's stored record, as the snapshot read and its commit-time re-check see it:
+			// the install payload is one of these minus the write revision the helper strips.
+			const alphaRecord = { id: "alpha-id", ...alphaSettings, recordRevision: 1 }
+			const betaRecord = { id: "beta-id", ...betaSettings, recordRevision: 2 }
+			const gammaRecord = { id: "gamma-id", ...gammaSettings, recordRevision: 3 }
+			const alphaSnapshot = { id: "alpha-id", ...alphaSettings }
+			const betaSnapshot = { id: "beta-id", ...betaSettings }
+			const entries: ProviderSettingsEntry[] = [
+				{ name: "alpha-profile", id: "alpha-id", apiProvider: providerIdentifiers.anthropic },
+				{ name: "beta-profile", id: "beta-id", apiProvider: providerIdentifiers.openrouter },
+				{ name: "gamma-profile", id: "gamma-id", apiProvider: providerIdentifiers.anthropic },
+			]
+			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+			type RecordedWrite = {
+				apiConfiguration: ExtensionState["apiConfiguration"] | undefined
+				currentApiConfigName: RooCodeSettings["currentApiConfigName"] | undefined
+			}
+			const sidebarWrites: RecordedWrite[] = []
+			const editorWrites: RecordedWrite[] = []
+			// Direct private access: the view-local save is private, and the row has to see every write each
+			// queue serves, in arrival order, to tell the other view's snapshot install from this view's own
+			// shared write.
+			const recordWrites = (view: ClineProvider, sink: RecordedWrite[]): (() => void) => {
+				const real = view["_saveViewLocalStateFromMutation"].bind(view)
+				view["_saveViewLocalStateFromMutation"] = async (values, options) => {
+					sink.push({
+						apiConfiguration: values.apiConfiguration,
+						currentApiConfigName: values.currentApiConfigName,
+					})
+					await real(values, options)
+				}
+				return () => {
+					view["_saveViewLocalStateFromMutation"] = real
+				}
+			}
+			const restoreSidebarSave = recordWrites(sidebar, sidebarWrites)
+			const restoreEditorSave = recordWrites(editor, editorWrites)
+			let sidebarOutcome = "pending"
+			let editorOutcome = "pending"
+			let sidebarActivation: Promise<void> | undefined
+			let editorActivation: Promise<void> | undefined
+			vi.useFakeTimers()
+			try {
+				await sidebar["setViewStateId"]("mutual-switch-sidebar-view")
+				await editor["setViewStateId"]("mutual-switch-editor-view")
+				// The pin the snapshot filter reads is the view-local buffer: each window is pinned to a profile
+				// that is neither the one both windows are switching to nor the other window's pin, and neither
+				// has an overlay of its own yet, which is exactly the state that puts a sibling read on the path.
+				sidebar["viewLocalState"] = { currentApiConfigName: "alpha-profile" }
+				editor["viewLocalState"] = { currentApiConfigName: "beta-profile" }
+				instancesSpy.mockReturnValue([sidebar, editor])
+				for (const view of [sidebar, editor]) {
+					const manager = view.providerSettingsManager
+					vi.spyOn(manager, "listConfig").mockResolvedValue(entries)
+					vi.spyOn(manager, "activateProfile").mockResolvedValue({ name: "gamma-profile", ...gammaRecord })
+					vi.spyOn(manager, "readProfileRecordState").mockImplementation(async (name: string) =>
+						name === "alpha-profile" ? alphaRecord : name === "beta-profile" ? betaRecord : gammaRecord,
+					)
+					vi.spyOn(manager, "setModeConfig").mockResolvedValue(undefined)
+					vi.spyOn(view, "postStateToWebview").mockResolvedValue(undefined)
+					// The state read only feeds the per-mode default the activation writes after the shared
+					// selection: a stable mode keeps the row aimed at the two queues rather than at state building.
+					view["getState"] = vi.fn().mockResolvedValue({ mode: "act" })
+				}
+				sidebarActivation = sidebar.activateProviderProfile({ name: "gamma-profile" })
+				editorActivation = editor.activateProviderProfile({ name: "gamma-profile" })
+				sidebarActivation.then(
+					() => {
+						sidebarOutcome = "done"
+					},
+					(error: unknown) => {
+						sidebarOutcome = "rejected: " + (error instanceof Error ? error.message : String(error))
+					},
+				)
+				editorActivation.then(
+					() => {
+						editorOutcome = "done"
+					},
+					(error: unknown) => {
+						editorOutcome = "rejected: " + (error instanceof Error ? error.message : String(error))
+					},
+				)
+				let pumped = 0
+				while (pumped < 200 && (sidebarOutcome === "pending" || editorOutcome === "pending")) {
+					pumped++
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				expect(sidebarOutcome).toBe("done")
+				expect(editorOutcome).toBe("done")
+				// Progress must come from the queues, not from the mutation timeout: the pump cap below is far
+				// short of that timeout, and no timer is ever run to.
+				expect(pumped).toBeLessThan(200)
+				expect(mockOutputChannel.appendLine).not.toHaveBeenCalledWith(
+					expect.stringContaining("Provider profile mutation timed out"),
+				)
+				// The first view-local settings write each queue served was the other view's snapshot install: the
+				// sidebar's activation installed the editor's pinned profile settings into the editor, and the
+				// editor's did the same for the sidebar. Without both installs the shared write below would have
+				// replaced one window's provider settings under the other window's pin.
+				expect(sidebarWrites[0]?.apiConfiguration).toEqual(alphaSnapshot)
+				expect(editorWrites[0]?.apiConfiguration).toEqual(betaSnapshot)
+				// Both activations then reached their own shared write: each cleared its own overlay, and both
+				// windows stand on the activated profile in the shared selection and in their own pins.
+				expect(sidebarWrites.some((write) => write.apiConfiguration === undefined)).toBe(true)
+				expect(editorWrites.some((write) => write.apiConfiguration === undefined)).toBe(true)
+				expect(sidebar.contextProxy.getValue("currentApiConfigName")).toBe("gamma-profile")
+				expect(editor.contextProxy.getValue("currentApiConfigName")).toBe("gamma-profile")
+				expect(sidebar["viewLocalState"].currentApiConfigName).toBe("gamma-profile")
+				expect(editor["viewLocalState"].currentApiConfigName).toBe("gamma-profile")
+			} finally {
+				instancesSpy.mockRestore()
+				restoreSidebarSave()
+				restoreEditorSave()
+				// Run the clock past both mutations' timeouts before restoring it: a mutual wait leaves both
+				// mutations parked, and disposing over a parked queue would hang the teardown instead of reporting
+				// the assertion that failed. A completed mutation has already cleared its own timer, so this costs
+				// a passing run nothing.
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await sidebarActivation?.catch(() => {})
+				await editorActivation?.catch(() => {})
+				vi.useRealTimers()
+				await ClineProvider["persistedViewStateWriteQueue"]
+				await sidebar.dispose()
+				await editor.dispose()
+			}
+		})
+
+		it("orders a later selection behind the activation a cross-view commit jumped over", async () => {
+			// The chain that runs a cross-view commit ahead of a parked mutation must not also let work that
+			// joins that queue afterwards slip past the mutation it jumped over: the queue advances on both the
+			// point it chained on and the tail it skipped (ClineProvider.ts:534). Here the sidebar's activation
+			// parks on the editor's queue, a third window's snapshot commit jumps over that parked activation,
+			// and a second sidebar selection joins behind it. The parked activation has to reach its shared
+			// write first: if the queue advanced on the jump alone, the later selection would start the moment
+			// the jump landed and the window's shared selection would end on the profile it gave up on. Outcomes
+			// are recorded instead of awaited, the clock is pumped only while work is pending, and no mutation
+			// timeout is ever run to.
+			vi.spyOn(console, "log").mockImplementation(() => {})
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const sidebar = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const editor = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const tertiary = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"editor",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const alphaSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "alpha-key" }
+			const betaSettings = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "beta-key" }
+			const gammaSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "gamma-key" }
+			const deltaSettings = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "delta-key" }
+			// Stored records as the snapshot read and its commit-time re-check see them, plus the same records
+			// keyed by name for the activations themselves, whose doubles below are the landing markers.
+			const alphaRecord = { id: "alpha-id", ...alphaSettings, recordRevision: 1 }
+			const betaRecord = { id: "beta-id", ...betaSettings, recordRevision: 2 }
+			const gammaRecord = { id: "gamma-id", ...gammaSettings, recordRevision: 3 }
+			const deltaRecord = { id: "delta-id", ...deltaSettings, recordRevision: 4 }
+			const alphaSnapshot = { id: "alpha-id", ...alphaSettings }
+			const recordsByName = {
+				"alpha-profile": alphaRecord,
+				"beta-profile": betaRecord,
+				"gamma-profile": gammaRecord,
+				"delta-profile": deltaRecord,
+			}
+			const entries: ProviderSettingsEntry[] = [
+				{ name: "alpha-profile", id: "alpha-id", apiProvider: providerIdentifiers.anthropic },
+				{ name: "beta-profile", id: "beta-id", apiProvider: providerIdentifiers.openrouter },
+				{ name: "gamma-profile", id: "gamma-id", apiProvider: providerIdentifiers.anthropic },
+				{ name: "delta-profile", id: "delta-id", apiProvider: providerIdentifiers.openrouter },
+			]
+			const instancesSpy = vi.spyOn(ClineProvider, "getAllInstances")
+			const sidebarWrites: (ExtensionState["apiConfiguration"] | undefined)[] = []
+			const tertiaryWrites: (ExtensionState["apiConfiguration"] | undefined)[] = []
+			// Direct private access: the row has to watch view-local saves, because the tertiary window's
+			// first one is the parked activation's snapshot commit landing, and the sidebar's first one is the
+			// foreign commit landing while that activation is still parked - neither can come from the view
+			// itself while its own activation has not reached its shared write.
+			const recordWrites = (
+				view: ClineProvider,
+				sink: (ExtensionState["apiConfiguration"] | undefined)[],
+			): (() => void) => {
+				const real = view["_saveViewLocalStateFromMutation"].bind(view)
+				view["_saveViewLocalStateFromMutation"] = async (values, options) => {
+					sink.push(values.apiConfiguration)
+					await real(values, options)
+				}
+				return () => {
+					view["_saveViewLocalStateFromMutation"] = real
+				}
+			}
+			const restoreSidebarWrites = recordWrites(sidebar, sidebarWrites)
+			const restoreTertiaryWrites = recordWrites(tertiary, tertiaryWrites)
+			// A window's own activation lands - reaches its shared write - when its manager commits it, so the
+			// order these doubles resolve in is the order the queued mutations reached their shared writes. The
+			// editor holds its queue open on a gate this row releases by hand, which is what keeps the
+			// sidebar's activation parked for as long as the ordering has to be observed.
+			const sidebarLandings: string[] = []
+			let releaseEditor: (() => void) | undefined
+			const editorGate = new Promise<void>((resolve) => {
+				releaseEditor = resolve
+			})
+			for (const view of [sidebar, editor, tertiary]) {
+				const manager = view.providerSettingsManager
+				vi.spyOn(manager, "listConfig").mockResolvedValue(entries)
+				vi.spyOn(manager, "readProfileRecordState").mockImplementation(
+					async (name: string) => recordsByName[name as keyof typeof recordsByName] ?? gammaRecord,
+				)
+				vi.spyOn(manager, "setModeConfig").mockResolvedValue(undefined)
+				vi.spyOn(view, "postStateToWebview").mockResolvedValue(undefined)
+				// The state read only feeds the per-mode default the activation writes after the shared selection.
+				view["getState"] = vi.fn().mockResolvedValue({ mode: "act" })
+			}
+			vi.spyOn(sidebar.providerSettingsManager, "activateProfile").mockImplementation(async (params) => {
+				const activatedName = "name" in params ? params.name : params.id
+				sidebarLandings.push(activatedName)
+				return {
+					name: activatedName,
+					...(recordsByName[activatedName as keyof typeof recordsByName] ?? gammaRecord),
+				}
+			})
+			vi.spyOn(editor.providerSettingsManager, "activateProfile").mockImplementation(async () => {
+				await editorGate
+				return { name: "alpha-profile", ...alphaRecord }
+			})
+			vi.spyOn(tertiary.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "gamma-profile",
+				...gammaRecord,
+			})
+			const outcomeOf = () => ({ value: "pending" })
+			const editorOutcome = outcomeOf()
+			const sidebarOutcome = outcomeOf()
+			const tertiaryOutcome = outcomeOf()
+			const followUpOutcome = outcomeOf()
+			let editorActivation: Promise<void> | undefined
+			let sidebarActivation: Promise<void> | undefined
+			let tertiaryActivation: Promise<void> | undefined
+			let followUpActivation: Promise<void> | undefined
+			// Outcomes are recorded rather than awaited: a mutation parked on a queue this row controls has to
+			// stay observable as pending while the ordering is being set up.
+			const recordOutcome = (activation: Promise<void>, outcome: { value: string }) => {
+				activation.then(
+					() => {
+						outcome.value = "done"
+					},
+					(error: unknown) => {
+						outcome.value = "rejected: " + (error instanceof Error ? error.message : String(error))
+					},
+				)
+			}
+			const pumpWhile = async (limit: number, whilePending: () => boolean) => {
+				let pumped = 0
+				while (pumped < limit && whilePending()) {
+					pumped++
+					await vi.advanceTimersByTimeAsync(0)
+				}
+				return pumped
+			}
+			vi.useFakeTimers()
+			try {
+				await sidebar["setViewStateId"]("jumped-order-sidebar-view")
+				await editor["setViewStateId"]("jumped-order-editor-view")
+				await tertiary["setViewStateId"]("jumped-order-tertiary-view")
+				// Pins exactly as the snapshot filter reads them. Both the sidebar and the tertiary window are
+				// pinned to alpha, the profile the editor is switching to, so the editor's own activation puts no
+				// read on either of their queues and records no wait on them - which is why the sidebar's own
+				// activation, whose snapshot does reach both of them, has nothing to chain ahead of. The editor is
+				// pinned to beta, so it is in scope for both of their snapshots.
+				sidebar["viewLocalState"] = { currentApiConfigName: "alpha-profile" }
+				editor["viewLocalState"] = { currentApiConfigName: "beta-profile" }
+				tertiary["viewLocalState"] = { currentApiConfigName: "alpha-profile" }
+				instancesSpy.mockReturnValue([sidebar, editor, tertiary])
+				// The editor selects the profile the other two windows are pinned to, and holds its queue open
+				// inside the manager.
+				editorActivation = editor.activateProviderProfile({ name: "alpha-profile" })
+				recordOutcome(editorActivation, editorOutcome)
+				// The sidebar then selects gamma. Its snapshot commit to the editor joins behind that held
+				// mutation - the editor never recorded a wait on the sidebar - so this activation parks there,
+				// while its commit to the tertiary window lands at once.
+				sidebarActivation = sidebar.activateProviderProfile({ name: "gamma-profile" })
+				recordOutcome(sidebarActivation, sidebarOutcome)
+				const parkPumps = await pumpWhile(60, () => tertiaryWrites.length < 1)
+				expect(parkPumps).toBeLessThan(60)
+				// The tertiary window's first view-local settings write is the sidebar's snapshot install: the
+				// sidebar's activation has therefore run its snapshot, recorded the waits it has, and is now
+				// queued behind the editor's held mutation - parked, and holding its own queue open.
+				expect(tertiaryWrites[0]).toEqual(alphaSnapshot)
+				expect(editorOutcome.value).toBe("pending")
+				expect(sidebarOutcome.value).toBe("pending")
+				expect(sidebarLandings).toEqual([])
+				// A third window switches to gamma as well. Its snapshot commit reaches the sidebar, whose parked
+				// activation has recorded that it waits on this window, so the commit chains on that activation's
+				// join point instead of the sidebar's tail - and lands while the activation is still parked.
+				tertiaryActivation = tertiary.activateProviderProfile({ name: "gamma-profile" })
+				recordOutcome(tertiaryActivation, tertiaryOutcome)
+				const jumpPumps = await pumpWhile(60, () => sidebarWrites.length < 1)
+				expect(jumpPumps).toBeLessThan(60)
+				expect(sidebarWrites[0]).toEqual(alphaSnapshot)
+				expect(sidebarOutcome.value).toBe("pending")
+				expect(sidebarLandings).toEqual([])
+				// Both other windows now stand on delta, so the sidebar's next selection carries no sibling read
+				// of its own: it only joins the sidebar's queue, and it is the work that has to stay behind the
+				// mutation already queued there.
+				editor["viewLocalState"] = { currentApiConfigName: "delta-profile" }
+				tertiary["viewLocalState"] = { currentApiConfigName: "delta-profile" }
+				followUpActivation = sidebar.activateProviderProfile({ name: "delta-profile" })
+				recordOutcome(followUpActivation, followUpOutcome)
+				// A bounded pump is the point here: with the editor still held, nothing on the sidebar's queue may
+				// advance, so this loop is expected to run its ticks out rather than exit early.
+				await pumpWhile(60, () => sidebarOutcome.value === "pending" && followUpOutcome.value === "pending")
+				expect(sidebarOutcome.value).toBe("pending")
+				expect(followUpOutcome.value).toBe("pending")
+				// Release the editor: its mutation advances, the parked activation's commit lands behind it, that
+				// activation reaches its shared write, and only then does the selection queued behind it run.
+				releaseEditor?.()
+				const releasePumps = await pumpWhile(
+					200,
+					() =>
+						editorOutcome.value !== "done" ||
+						sidebarOutcome.value !== "done" ||
+						tertiaryOutcome.value !== "done" ||
+						followUpOutcome.value !== "done",
+				)
+				expect(releasePumps).toBeLessThan(200)
+				expect(editorOutcome.value).toBe("done")
+				expect(sidebarOutcome.value).toBe("done")
+				expect(tertiaryOutcome.value).toBe("done")
+				expect(followUpOutcome.value).toBe("done")
+				expect(mockOutputChannel.appendLine).not.toHaveBeenCalledWith(
+					expect.stringContaining("Provider profile mutation timed out"),
+				)
+				// The heart of the row: the activation the cross-view commit jumped over reached its shared write
+				// first, and the selection that joined the queue afterwards reached its own second. Letting the
+				// queue advance on the jump alone starts the later selection the moment the commit lands, and the
+				// two land in the other order.
+				const parkedFirst = sidebarLandings.indexOf("gamma-profile")
+				const joinedAfter = sidebarLandings.indexOf("delta-profile")
+				expect(parkedFirst).toBeGreaterThanOrEqual(0)
+				expect(joinedAfter).toBeGreaterThanOrEqual(0)
+				expect(parkedFirst).toBeLessThan(joinedAfter)
+				// And the shared selection ends on the window's last choice, not on the profile the parked
+				// activation carried: a queue that let the later mutation overtake would leave that abandoned
+				// profile active.
+				expect(sidebar.contextProxy.getValue("currentApiConfigName")).toBe("delta-profile")
+				expect(sidebar["viewLocalState"].currentApiConfigName).toBe("delta-profile")
+			} finally {
+				instancesSpy.mockRestore()
+				restoreSidebarWrites()
+				restoreTertiaryWrites()
+				releaseEditor?.()
+				// Run the clock past every mutation's timeout before restoring it: a failure here can leave a
+				// mutation parked on the editor's gate, and disposing over a parked queue would hang the teardown
+				// instead of reporting the assertion that failed. A completed mutation has already cleared its own
+				// timer, so this costs a passing run nothing.
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await editorActivation?.catch(() => {})
+				await sidebarActivation?.catch(() => {})
+				await tertiaryActivation?.catch(() => {})
+				await followUpActivation?.catch(() => {})
+				vi.useRealTimers()
+				await ClineProvider["persistedViewStateWriteQueue"]
+				await sidebar.dispose()
+				await editor.dispose()
+				await tertiary.dispose()
+			}
+		})
+
 		it("does not re-pin a sibling whose queued re-pin had not started when the deletion timed out", async () => {
 			// Defensive: the doubles in this suite can leave console writes pending at worker teardown.
 			vi.spyOn(console, "log").mockImplementation(() => {})
