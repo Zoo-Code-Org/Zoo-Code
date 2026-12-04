@@ -6,7 +6,8 @@
 		"cancel": "Annuler",
 		"select": "Sélectionner",
 		"add": "Ajouter un en-tête",
-		"remove": "Supprimer"
+		"remove": "Supprimer",
+		"milliseconds": "{{value}} ms"
 	},
 	"search": {
 		"placeholder": "Rechercher les paramètres...",
@@ -77,10 +78,13 @@
 			"summaryCopied": "{{copied}} sur {{total}} fichiers copiés",
 			"detailFailed": "Démarre une nouvelle tentative d'importation pour réessayer.",
 			"detailTasksImported_one": "{{count}} sur {{total}} historique de tâche importé.",
+			"detailTasksImported_many": "{{count}} sur {{total}} historiques de tâches importés.",
 			"detailTasksImported_other": "{{count}} sur {{total}} historiques de tâches importés.",
 			"detailPreparing": "Préparation de l'importation de l'historique Roo Code.",
 			"progressAriaLabel": "Progression de l'importation de l'historique Roo Code"
-		}
+		},
+		"version": "Version : {{version}}",
+		"versionWithCommit": "Version : {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "Gérez vos commandes slash pour exécuter rapidement des flux de travail et des actions personnalisées. <DocsLink>En savoir plus</DocsLink>",
@@ -388,12 +392,6 @@
 		"getOpencodeGoApiKey": "Obtenir la clé API Opencode Go",
 		"kenariApiKey": "Clé API Kenari",
 		"getKenariApiKey": "Obtenir la clé API Kenari",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "Clé API IO Intelligence",
-			"getApiKey": "Obtenir une clé API IO Intelligence",
-			"model": "Modèle"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "Clé API NanoGPT",
@@ -446,6 +444,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Utiliser une URL de base personnalisée",
+		"useCustomDeploymentName": "Utiliser un nom de déploiement personnalisé",
+		"openAiNativeDeploymentName": "Nom de déploiement",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Envoyé comme modèle dans les requêtes API à la place du modèle sélectionné. Utilisez-le lorsque votre point de terminaison adresse les modèles par nom de déploiement, comme Azure AI Foundry. Les capacités et les tarifs proviennent toujours du modèle sélectionné.",
 		"useReasoning": "Activer le raisonnement",
 		"customHeaders": "En-têtes personnalisés",
 		"headerName": "Nom de l'en-tête",
@@ -526,6 +528,8 @@
 		"openAiBaseUrl": "URL de base",
 		"openAiStrictToolSchemas": "Schémas d'outils stricts (strict: true)",
 		"openAiStrictToolSchemasDescription": "Envoie strict: true avec les schémas d'outils pour activer le respect strict du schéma. Désactivez pour utiliser l'appel d'outils non strict.",
+		"openAiUseResponsesApi": "Utiliser l’API Responses",
+		"openAiUseResponsesApiDescription": "Envoie les requêtes à /responses au lieu de /chat/completions. Requis pour certains modèles de raisonnement sur les points de terminaison compatibles OpenAI. Le raisonnement et les outils restent activés.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Nom du déploiement Azure",
 		"azureOpenAiDeploymentNameDescription": "Saisissez le nom du déploiement défini dans Azure AI Studio, et non le nom du modèle sous-jacent.",
@@ -536,6 +540,13 @@
 		"codestralBaseUrlDesc": "Définir une URL alternative pour le modèle Codestral.",
 		"xaiApiKey": "Clé API xAI",
 		"getXaiApiKey": "Obtenir la clé API xAI",
+		"litellmPreserveReasoning": {
+			"label": "Renvoyer le raisonnement au modèle",
+			"auto": "Automatique",
+			"on": "Activé",
+			"off": "Désactivé",
+			"description": "Renvoie au modèle le raisonnement précédent en texte brut. Automatique suit la détection du modèle ; Activé le renvoie toujours ; Désactivé ne le renvoie jamais. N'active pas la génération de raisonnement et ne masque pas le raisonnement dans le chat."
+		},
 		"litellmApiKey": "Clé API LiteLLM",
 		"litellmBaseUrl": "URL de base LiteLLM",
 		"awsCredentials": "Identifiants AWS",
@@ -702,6 +713,17 @@
 			"signInDescription": "Connectez-vous pour utiliser Zoo Gateway avec votre compte",
 			"authenticated": "Authentifié",
 			"authenticatedAs": "Authentifié en tant que {{name}}"
+		},
+		"awsAuthMethod": "Méthode d'authentification",
+		"qwenCode": {
+			"oauthPathLabel": "Chemin des identifiants OAuth",
+			"oauthPathDescription": "Chemin vers ton fichier d'identifiants OAuth Qwen. Si tu le laisses vide, {{defaultPath}} est utilisé.",
+			"description": "Qwen Code est une API basée sur OAuth qui nécessite une authentification via le client officiel Qwen. Tu dois d'abord configurer les identifiants OAuth.",
+			"gettingStarted": "Pour commencer :",
+			"step1": "1. Installe le client officiel Qwen",
+			"step2": "2. Authentifie-toi avec ton compte",
+			"step3": "3. Les identifiants OAuth seront enregistrés automatiquement",
+			"setupInstructions": "Instructions de configuration"
 		}
 	},
 	"checkpoints": {
@@ -933,7 +955,12 @@
 			"refreshing": "Actualisation...",
 			"refreshSuccess": "Outils actualisés avec succès",
 			"refreshError": "Échec de l'actualisation des outils",
-			"toolParameters": "Paramètres"
+			"toolParameters": "Paramètres",
+			"required": "requis"
+		},
+		"DYNAMIC_THINKING_EFFORT": {
+			"name": "Effort de réflexion dynamique",
+			"description": "Prépare l'outil set_thinking_effort pour une prise en charge ultérieure : ce réglage ne stocke que la préférence, le comportement par requête arrivera dans un travail ultérieur. (expérimental)"
 		}
 	},
 	"temperature": {
@@ -964,10 +991,18 @@
 		"useAzure": "Utiliser Azure",
 		"azureApiVersion": "Définir la version de l'API Azure",
 		"gemini": {
-			"freeRequests": "* Gratuit jusqu'à {{count}} requêtes par minute. Après cela, la facturation dépend de la taille du prompt.",
+			"freeRequests_one": "* Gratuit jusqu'à {{count}} requête par minute. Après cela, la facturation dépend de la taille du prompt.",
+			"freeRequests_many": "* Gratuit jusqu'à {{count}} requêtes par minute. Après cela, la facturation dépend de la taille du prompt.",
+			"freeRequests_other": "* Gratuit jusqu'à {{count}} requêtes par minute. Après cela, la facturation dépend de la taille du prompt.",
 			"pricingDetails": "Pour plus d'informations, voir les détails de tarification.",
 			"billingEstimate": "* La facturation est une estimation - le coût exact dépend de la taille du prompt."
-		}
+		},
+		"tokensValue_one": "{{count, number}} token",
+		"tokensValue_many": "{{count, number}} de tokens",
+		"tokensValue_other": "{{count, number}} tokens",
+		"pricePerMillionTokens": "{{price}} / 1M de tokens",
+		"showMore": "Plus",
+		"showLess": "Moins"
 	},
 	"modelPicker": {
 		"automaticFetch": "L'extension récupère automatiquement la liste la plus récente des modèles disponibles sur <serviceLink>{{serviceName}}</serviceLink>. Si vous ne savez pas quel modèle choisir, Zoo Code fonctionne mieux avec <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Vous pouvez également rechercher \"free\" pour les options gratuites actuellement disponibles.",
@@ -1013,7 +1048,9 @@
 		"modelNotAllowed": "Le modèle '{{model}}' n'est pas autorisé pour le fournisseur '{{provider}}' par votre organisation",
 		"profileInvalid": "Ce profil contient un fournisseur ou un modèle qui n'est pas autorisé par votre organisation",
 		"qwenCodeOauthPath": "Tu dois fournir un chemin valide pour les identifiants OAuth",
-		"zooGatewaySignIn": "Connectez-vous à Zoo Code pour utiliser Zoo Gateway."
+		"zooGatewaySignIn": "Connectez-vous à Zoo Code pour utiliser Zoo Gateway.",
+		"bedrockErgoArnInference": "Pour Amazon Ergo 1.0, activez « {{globalOption}} » ou utilisez un ARN dans une région des États-Unis avec « {{crossRegionOption}} ».",
+		"bedrockErgoInference": "Pour Amazon Ergo 1.0, activez « {{globalOption}} », ou choisissez une région des États-Unis avec « {{crossRegionOption}} »."
 	},
 	"placeholders": {
 		"apiKey": "Saisissez la clé API...",
@@ -1032,7 +1069,8 @@
 			"inputPrice": "ex. 0.0001",
 			"outputPrice": "ex. 0.0002",
 			"cacheWritePrice": "ex. 0.00005"
-		}
+		},
+		"defaultValue": "Par défaut : {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "Par défaut : http://localhost:11434",
@@ -1061,7 +1099,9 @@
 			"input": "Entrée",
 			"output": "Sortie",
 			"cacheReads": "Lectures du cache"
-		}
+		},
+		"label": "Niveau de service",
+		"tooltip": "Pour un traitement plus rapide des requêtes API, essaie le niveau de service à traitement prioritaire. Pour des prix plus bas avec une latence plus élevée, essaie le niveau de traitement flex."
 	},
 	"ui": {
 		"collapseThinking": {
@@ -1135,5 +1175,41 @@
 			"descriptionTooLong": "La description doit contenir au maximum 1024 caractères"
 		},
 		"footer": "Créez vos propres skills avec le mode Skill Writer, disponible dans le <MarketplaceLink>Modes Marketplace</MarketplaceLink>."
+	},
+	"language": {
+		"description": "Langue et affichage de la date et de l'heure.",
+		"languageTitle": "Langue",
+		"displayLanguage": "Langue d'affichage",
+		"displayLanguageDescription": "Langue de l'interface de Zoo Code.",
+		"dateTimeTitle": "Date et heure",
+		"timeFormat": {
+			"label": "Format de l'heure",
+			"description": "Auto suit votre langue d'affichage.",
+			"options": {
+				"auto": "Auto",
+				"12h": "12 heures",
+				"24h": "24 heures"
+			}
+		},
+		"dateFormat": {
+			"label": "Format de la date",
+			"example": "p. ex. {{example}}",
+			"options": {
+				"auto": "Auto",
+				"mdy": "MM/JJ/AAAA",
+				"dmy": "JJ/MM/AAAA",
+				"ymd": "AAAA-MM-JJ"
+			}
+		},
+		"relativeTimes": {
+			"label": "Afficher les durées relatives (« il y a 5 min ») dans l'historique des tâches"
+		},
+		"preview": {
+			"title": "Aperçu",
+			"chat": "Message du chat",
+			"history": "Historique des tâches",
+			"relative": "il y a 5 min",
+			"hover": "(survol : {{value}})"
+		}
 	}
 }

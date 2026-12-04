@@ -45,11 +45,13 @@ Zoo Code rozwija fundament stworzony przez Roo Code i stale rozszerza go o:
 - **Bardziej niezawodne workflow terminala i edycji** — poprawki przedwczesnego kończenia poleceń terminala, race condition stanu zadań, zarządzania kontekstem, edycji diff i użycia narzędzi właściwych dla providerów.
 - **Większą kontrolę nad workspace** — zarządzanie regułami, ograniczenia MCP dla poszczególnych trybów, kontrolę ścieżek multi-root, opcje reasoning modeli i akcje przeglądu zmian po ukończeniu.
 
-## Nowości w v3.94.0
+## Nowości w Zoo Code v3.98.2
 
-- ✨ **Szersza obsługa modeli i dostawców:** Używaj Claude Haiku 5.5 przez Anthropic, wysyłaj obrazy do zgodnych modeli VS Code LM, dostrajaj temperaturę dla modeli OpenCode Go Responses i anuluj żądania w czysty sposób u większej liczby dostawców.
-- 🔐 **Bardziej elastyczne MCP OAuth:** Skonfiguruj statyczne ustawienia klienta OAuth, użyj niestandardowych ścieżek callback, odkrywaj szczegóły uwierzytelniania z nagłówka `WWW-Authenticate` i zobacz błędy callback przed ponowną próbą.
-- 🧭 **Płynniejsze czaty i długie sesje:** Zmieniaj nazwy zadań w historii, przeciągaj pliki do czatu bez przytrzymywania Shift, zmniejszaj ilość pamięci zachowywanej podczas długich sesji i utrzymuj stabilne linki podzadań oraz zastąpione widoki webview.
+- 💫Wypróbuj Zoo Pass z nieograniczonym GLM-5.3-Flash za darmo do 1 grudnia z dowolną kwotą na koncie Zoo Gateway.
+  [https://zoocode.dev/pass](https://zoocode.dev/pass)
+- 🔌 Modele: Korzystaj z Gemini 3.8 Flash i nowych modeli Gemini 4 Carbon, Hydrogen i Neon. Ustaw poziomy myślenia xhigh dla Gemini.
+- 🌐 API Responses: Włącz obsługę API Responses dla dostawców zgodnych z OpenAI. Rozumowanie z użyciem narzędzi działa w punktach końcowych, które tego wymagają.
+- 🔧 Poprawki: Żądania Gemini w Vertex nie kończą się już na turze modelu. Podpisy myśli Gemini pozostają nienaruszone przez LiteLLM. Zadania Ollama kondensują na skonfigurowanym limicie kontekstu.
 
 ## Co Zoo Code może zrobić dla CIEBIE?
 

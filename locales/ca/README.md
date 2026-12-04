@@ -47,11 +47,13 @@ Zoo Code parteix de la base creada per Roo Code i continua ampliant-la amb:
 - **Fluxos de terminal i edició més fiables** — correccions per a la finalització prematura del terminal, les condicions de cursa en l'estat de les tasques, la gestió del context, l'edició de diff i l'ús d'eines específiques de cada proveïdor.
 - **Més control sobre el teu espai de treball** — gestió de regles, restriccions MCP per mode, controls de rutes multiarrel, opcions de raonament dels models i accions per revisar els canvis en completar una tasca.
 
-## Novetats a la v3.94.0
+## Novetats de Zoo Code v3.98.2
 
-- ✨ **Compatibilitat més àmplia amb models i proveïdors:** Utilitza Claude Haiku 5.5 mitjançant Anthropic, envia imatges a models VS Code LM compatibles, ajusta la temperatura per als models OpenCode Go Responses i cancel·la sol·licituds de forma neta a més proveïdors.
-- 🔐 **MCP OAuth més flexible:** Configura opcions estàtiques de client OAuth, usa rutes de callback personalitzades, descobreix detalls d'autenticació de `WWW-Authenticate` i veu els errors de callback abans de tornar-ho a provar.
-- 🧭 **Xats i sessions llargues més fluides:** Reanomena tasques a l'historial, arrossega fitxers al xat sense mantenir premut Shift, redueix la memòria que es conserva durant les sessions llargues i mantén estables els enllaços de subtasques i els webviews substituïts.
+- 💫Prova Zoo Pass amb GLM-5.3-Flash il·limitat de franc fins a l'1 de desembre amb qualsevol saldo al teu compte de Zoo Gateway.
+  [https://zoocode.dev/pass](https://zoocode.dev/pass)
+- 🔌 Models: Utilitza Gemini 3.8 Flash i els nous models Gemini 4 Carbon, Hydrogen i Neon. Configura els nivells de pensament xhigh a Gemini.
+- 🌐 API de Responses: Activa la compatibilitat amb l'API de Responses per a proveïdors compatibles amb OpenAI. El raonament amb ús d'eines funciona en punts finals que la requereixen.
+- 🔧 Correccions: Les peticions de Gemini a Vertex ja no acaben amb un torn del model. Les signatures de pensament de Gemini es mantenen intactes amb LiteLLM. Les tasques d'Ollama es condensen al límit de context configurat.
 
 ## Què pot fer Zoo Code per TU?
 

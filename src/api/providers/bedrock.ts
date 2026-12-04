@@ -24,6 +24,9 @@ import {
 	type BedrockServiceTier,
 	bedrockDefaultModelId,
 	bedrockModels,
+	getBedrockModelInfoWithPrices,
+	resolveBedrockErgoRoute,
+	type BedrockErgoRoute,
 	bedrockDefaultPromptRouterModelId,
 	BEDROCK_DEFAULT_TEMPERATURE,
 	BEDROCK_MAX_TOKENS,
@@ -83,6 +86,7 @@ interface BedrockAdditionalModelFields {
 				display?: "summarized" | "none"
 		  }
 		| { type: "disabled" }
+		| { type: "between_tools" }
 	output_config?: {
 		// Claude 4.7+ effort levels: "low" | "medium" | "high" | "xhigh" | "max"
 		effort: string
@@ -430,6 +434,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	): ApiStream {
 		this.assertCustomArnProvided()
 		const modelConfig = this.getModel()
+		this.validateInferenceProfile(modelConfig.ergoRoute)
 		const usePromptCache = Boolean(
 			(this.options.awsUsePromptCache ?? true) && this.supportsAwsPromptCache(modelConfig),
 		)
@@ -495,6 +500,12 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				modelId: modelConfig.id,
 				thinking: additionalModelRequestFields?.thinking,
 			})
+		} else if (baseModelId === "anthropic.claude-sonnet-5-5") {
+			// Sonnet 5.5 requires between_tools at high effort or below for this selection.
+			additionalModelRequestFields = {
+				thinking: { type: "between_tools" },
+				output_config: { effort: "high" },
+			}
 		} else if ((BEDROCK_THINKING_DISABLE_MODEL_IDS as readonly string[]).includes(baseModelId)) {
 			// Omitting thinking enables it by default on these models. Adaptive-only
 			// models (Fable 5/5.1, Opus 5.5) reject "disabled", so they keep the omit behavior.
@@ -880,11 +891,23 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		}
 	}
 
+	private validateInferenceProfile(ergoRoute?: BedrockErgoRoute): void {
+		if (ergoRoute && !ergoRoute.valid) {
+			throw new Error(
+				this.options.awsCustomArn
+					? // Labels: en/settings.json providers.awsGlobalInference and providers.awsCrossRegion.
+						'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or an ARN in a US region with "Use cross-region inference".'
+					: // Labels: en/settings.json providers.awsGlobalInference and providers.awsCrossRegion.
+						'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or a US region with "Use cross-region inference".',
+			)
+		}
+	}
+
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		this.assertCustomArnProvided()
+		const modelConfig = this.getModel()
+		this.validateInferenceProfile(modelConfig.ergoRoute)
 		try {
-			const modelConfig = this.getModel()
-
 			const inferenceConfig: BedrockInferenceConfig = {
 				maxTokens: modelConfig.maxTokens || (modelConfig.info.maxTokens as number),
 				// Claude 4.7+ (including 4.8) removed sampling parameters entirely —
@@ -986,7 +1009,9 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		conversationId?: string, // Optional conversation ID to track cache points across messages
 	): { system: SystemContentBlock[]; messages: Message[] } {
 		// First convert messages using shared converter for proper image handling
-		const convertedMessages = sharedConverter(anthropicMessages as Anthropic.Messages.MessageParam[])
+		const convertedMessages = sharedConverter(anthropicMessages as Anthropic.Messages.MessageParam[], {
+			preserveReasoning: modelInfo?.preserveReasoning === true,
+		})
 
 		// If prompt caching is disabled, return the converted messages directly
 		if (!usePromptCache) {
@@ -1246,6 +1271,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	}
 
 	override getModel(): {
+		ergoRoute?: BedrockErgoRoute
 		id: BedrockModelId | string
 		info: ModelInfo
 		maxTokens?: number
@@ -1253,6 +1279,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		reasoning?: any
 		reasoningBudget?: number
 	} {
+		const ergoRoute = resolveBedrockErgoRoute(this.options)
 		if (this.costModelConfig?.id?.trim().length > 0) {
 			// Get model params for cost model config
 			const params = getModelParams({
@@ -1262,7 +1289,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				settings: this.options,
 				defaultTemperature: BEDROCK_DEFAULT_TEMPERATURE,
 			})
-			return { ...this.costModelConfig, ...params }
+			return { ...this.costModelConfig, ...params, ergoRoute }
 		}
 
 		let modelConfig = undefined
@@ -1278,7 +1305,11 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		} else {
 			//a model was selected from the drop down
 			modelConfig = this.getModelById(this.options.apiModelId as string)
+		}
 
+		if (ergoRoute) {
+			modelConfig.id = ergoRoute.requestId
+		} else if (!this.options.awsCustomArn) {
 			modelConfig.id = getBedrockInferenceModelId(
 				modelConfig.id,
 				this.options.awsRegion,
@@ -1286,6 +1317,8 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				this.options.awsUseGlobalInference,
 			)
 		}
+
+		modelConfig.info = getBedrockModelInfoWithPrices(modelConfig.info, ergoRoute)
 
 		// Check if 1M context is enabled for supported Claude 4 models
 		// getCapabilityModelId handles cross-region prefixes and custom ARNs
@@ -1341,14 +1374,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		}
 
 		// Don't override maxTokens/contextWindow here; handled in getModelById (and includes user overrides)
-		return { ...modelConfig, ...params } as {
-			id: BedrockModelId | string
-			info: ModelInfo
-			maxTokens?: number
-			temperature?: number
-			reasoning?: any
-			reasoningBudget?: number
-		}
+		return { ...modelConfig, ...params, ergoRoute }
 	}
 
 	/************************************************************************************
@@ -1446,18 +1472,6 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	 *     AMAZON REGIONS
 	 *
 	 *************************************************************************************/
-
-	private static getPrefixForRegion(region: string): string | undefined {
-		// Use AWS recommended inference profile prefixes
-		// Array is pre-sorted by pattern length (descending) to ensure more specific patterns match first
-		for (const [regionPattern, inferenceProfile] of AWS_INFERENCE_PROFILE_MAPPING) {
-			if (region.startsWith(regionPattern)) {
-				return inferenceProfile
-			}
-		}
-
-		return undefined
-	}
 
 	private static isSystemInferenceProfile(prefix: string): boolean {
 		// Check if the prefix is defined in AWS_INFERENCE_PROFILE_MAPPING

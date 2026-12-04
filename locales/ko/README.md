@@ -45,11 +45,13 @@ Zoo Code는 Roo Code가 만든 기반 위에서 다음 기능을 더하며 계�
 - **더 안정적인 터미널 및 편집 워크플로우** — 터미널 조기 완료, 작업 상태 경합, 컨텍스트 관리, diff 편집, 프로바이더별 도구 사용 문제를 수정.
 - **워크스페이스를 더 세밀하게 제어** — 규칙 관리, 모드별 MCP 제한, 멀티 루트 경로 제어, 모델 reasoning 옵션, 완료 시 변경 사항 검토 작업을 제공.
 
-## v3.94.0의 새로운 기능
+## Zoo Code v3.98.2의 새로운 기능
 
-- ✨ **더 넓어진 모델 및 공급자 지원:** Anthropic을 통해 Claude Haiku 5.5를 사용하고, 호환되는 VS Code LM 모델에 이미지를 보내고, OpenCode Go Responses 모델의 temperature를 조정하고, 더 많은 공급자에서 요청을 깔끔하게 취소하세요.
-- 🔐 **더 유연한 MCP OAuth:** 정적 OAuth 클라이언트 설정을 구성하고, 사용자 지정 콜백 경로를 사용하고, `WWW-Authenticate`에서 인증 세부 정보를 확인하고, 재시도 전에 콜백 실패를 확인하세요.
-- 🧭 **더 원활한 채팅과 긴 세션:** 기록에서 작업 이름을 바꾸고, Shift를 누르지 않고도 파일을 채팅으로 드래그하고, 긴 세션 동안 유지되는 메모리를 줄이고, 하위 작업 링크와 교체된 웹뷰를 안정적으로 유지하세요.
+- 💫Zoo Gateway 계정에 금액에 관계없이 잔액이 있으면 12월 1일까지 GLM-5.3-Flash를 무제한으로 사용하는 Zoo Pass를 무료로 체험할 수 있습니다.
+  [https://zoocode.dev/pass](https://zoocode.dev/pass)
+- 🔌 모델: Gemini 3.8 Flash와 새로운 Gemini 4 Carbon, Hydrogen, Neon 모델을 사용하세요. Gemini에서 xhigh 사고 수준을 설정할 수 있습니다.
+- 🌐 Responses API: OpenAI Compatible 제공업체에서 Responses API 지원을 사용할 수 있습니다. 도구 사용이 포함된 추론이 이를 요구하는 엔드포인트에서도 작동합니다.
+- 🔧 수정: Vertex Gemini 요청이 더 이상 모델 턴으로 끝나지 않습니다. LiteLLM을 통해서도 Gemini 사고 서명이 손상되지 않습니다. Ollama 작업이 설정된 컨텍스트 한도에서 압축됩니다.
 
 ## Zoo Code가 당신을 위해 무엇을 할 수 있을까요?
 

@@ -6,6 +6,8 @@ import {
 	type RouterModels,
 	anthropicModels,
 	bedrockModels,
+	getBedrockModelInfoWithPrices,
+	resolveBedrockErgoRoute,
 	deepSeekModels,
 	moonshotModels,
 	minimaxModels,
@@ -17,6 +19,7 @@ import {
 	vertexModels,
 	xaiModels,
 	vscodeLlmModels,
+	getVscodeLlmModelInfo,
 	vscodeLlmDefaultModelId,
 	openAiCodexModels,
 	sambaNovaModels,
@@ -30,7 +33,6 @@ import {
 	lMStudioDefaultModelInfo,
 	opencodeGoDefaultModelInfo,
 	kenariDefaultModelInfo,
-	ioIntelligenceDefaultModelInfo,
 	nanoGptDefaultModelInfo,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_DEFAULT_CONTEXT,
@@ -126,19 +128,21 @@ export const useSelectedModel = (apiConfiguration: ProviderSettings) => {
 	const needLmStudio = typeof lmStudioModelId !== "undefined"
 	const needOllama = typeof ollamaModelId !== "undefined"
 
-	// LiteLLM and IO Intelligence may legitimately have no entry in the router
-	// payload (partial listing, failed fetch, renamed deployment) even though
-	// the configured ID is a valid selection, so they only need the fetch to
-	// settle. Other dynamic providers require a populated provider entry
-	// before the selection is resolved.
+	// LiteLLM may legitimately have no entry in the router payload (partial
+	// listing, failed fetch, renamed deployment) even though the configured ID
+	// is a valid selection, so it only needs the fetch to settle. Other
+	// dynamic providers require a populated provider entry before the
+	// selection is resolved.
 	const hasValidRouterData =
 		needRouterModels && dynamicProvider
-			? dynamicProvider === providerIdentifiers.litellm || dynamicProvider === providerIdentifiers.ioIntelligence
-				? !routerModels.isLoading
-				: routerModels.data &&
-					routerModels.data[dynamicProvider] !== undefined &&
-					typeof routerModels.data[dynamicProvider] === "object" &&
-					!routerModels.isLoading
+			? dynamicProvider === providerIdentifiers.friendli
+				? true // static friendliModels cover the window before /v1/models data arrives
+				: dynamicProvider === providerIdentifiers.litellm
+					? !routerModels.isLoading
+					: routerModels.data &&
+						routerModels.data[dynamicProvider] !== undefined &&
+						typeof routerModels.data[dynamicProvider] === "object" &&
+						!routerModels.isLoading
 			: true
 
 	const isReady =
@@ -279,6 +283,7 @@ function getSelectedModel({
 			return getStaticCatalogModel(apiConfiguration.apiModelId, basetenModels, defaultModelId)
 		case providerIdentifiers.bedrock: {
 			const id = apiConfiguration.apiModelId ?? defaultModelId
+			const ergoRoute = resolveBedrockErgoRoute(apiConfiguration)
 
 			// A custom ARN takes the capabilities of the model it points to; "Other" mirrors the provider fallback.
 			if (id === "custom-arn") {
@@ -298,7 +303,7 @@ function getSelectedModel({
 					}
 				}
 
-				const baseInfo: ModelInfo = bedrockModels[customArnBaseModelId]
+				const baseInfo = getBedrockModelInfoWithPrices(bedrockModels[customArnBaseModelId], ergoRoute)
 				// Mirror the provider: the 1M context beta switches to the first pricing tier.
 				const use1MContext =
 					(BEDROCK_1M_CONTEXT_MODEL_IDS as readonly string[]).includes(customArnBaseModelId) &&
@@ -322,7 +327,8 @@ function getSelectedModel({
 				return { id, info: customArnInfo }
 			}
 
-			const baseInfo = bedrockModels[id as keyof typeof bedrockModels]
+			const registryInfo = bedrockModels[id as keyof typeof bedrockModels]
+			const baseInfo = registryInfo ? getBedrockModelInfoWithPrices(registryInfo, ergoRoute) : undefined
 
 			// Apply 1M context for supported Claude 4 models when enabled
 			if (BEDROCK_1M_CONTEXT_MODEL_IDS.includes(id as any) && apiConfiguration.awsBedrock1MContext && baseInfo) {
@@ -481,21 +487,25 @@ function getSelectedModel({
 		}
 		case providerIdentifiers.vscodeLm: {
 			const selector = apiConfiguration.vsCodeLmModelSelector
-			const matches = vsCodeLmModels?.filter((model) =>
-				(["id", "vendor", "family", "version"] as const).every(
-					(key) => selector?.[key] === undefined || model[key] === selector[key],
-				),
-			)
+			// An id match is live; its family and vendor must override the selector's.
+			const matches = selector?.id
+				? vsCodeLmModels?.filter((model) => model.id === selector.id)
+				: vsCodeLmModels?.filter((model) =>
+						(["vendor", "family", "version"] as const).every(
+							(key) => selector?.[key] === undefined || model[key] === selector[key],
+						),
+					)
 			// The host selects its first match; a separate listing cannot establish that order.
 			const reported = matches?.length === 1 ? matches[0] : undefined
 			const id = apiConfiguration.vsCodeLmModelSelector
 				? `${apiConfiguration.vsCodeLmModelSelector.vendor}/${apiConfiguration.vsCodeLmModelSelector.family}`
 				: vscodeLlmDefaultModelId
-			const modelFamily = apiConfiguration.vsCodeLmModelSelector?.family ?? vscodeLlmDefaultModelId
-			// On a family miss, fall back to the default model entry, not openAiModelInfoSaneDefaults
+			// Use the default row on a family miss, not openAiModelInfoSaneDefaults
 			// (whose 128K contextWindow would diverge from the gate and skew the bar).
-			const listedModel =
-				vscodeLlmModels[modelFamily as keyof typeof vscodeLlmModels] ?? vscodeLlmModels[vscodeLlmDefaultModelId]
+			const listedModel = getVscodeLlmModelInfo(
+				reported?.family ?? selector?.family,
+				reported?.vendor ?? selector?.vendor,
+			)
 			// Set contextWindow = maxInputTokens so the UI bar shares one source of truth with the gate,
 			// whose primary window is getCondenseContextWindow() (static-table maxInputTokens); this
 			// info.contextWindow is only the gate's fallback.
@@ -512,8 +522,14 @@ function getSelectedModel({
 		case providerIdentifiers.fireworks:
 			return getStaticCatalogModel(apiConfiguration.apiModelId, fireworksModels, defaultModelId)
 		case providerIdentifiers.friendli: {
-			const id = apiConfiguration.apiModelId ?? defaultModelId
-			const info = friendliModels[id as keyof typeof friendliModels]
+			const id = apiConfiguration.apiModelId || defaultModelId
+			// Mirror the backend getModel(): own-property reads only (an ID such as "toString" must
+			// not resolve to an inherited member), and sane defaults when neither catalog has the ID.
+			const fetched = routerModels.friendli
+			const info =
+				(fetched && Object.hasOwn(fetched, id) ? fetched[id] : undefined) ??
+				(Object.hasOwn(friendliModels, id) ? friendliModels[id as keyof typeof friendliModels] : undefined) ??
+				openAiModelInfoSaneDefaults
 			return { id, info }
 		}
 		case providerIdentifiers.poe: {
@@ -562,15 +578,6 @@ function getSelectedModel({
 			const info = routerModels[providerIdentifiers.kenari]?.[id] ?? kenariDefaultModelInfo
 			return { id, info }
 		}
-		case providerIdentifiers.ioIntelligence: {
-			// A configured id is the user's explicit selection (ModelPicker's
-			// "Use custom model" path stores ids absent from the fetched catalog)
-			// and the handler sends requests with it, so keep it instead of
-			// displaying a default model that requests do not use.
-			const id = apiConfiguration.ioIntelligenceModelId || defaultModelId
-			const info = routerModels[providerIdentifiers.ioIntelligence]?.[id] ?? ioIntelligenceDefaultModelInfo
-			return { id, info }
-		}
 		case providerIdentifiers.nanogpt: {
 			const id = getValidatedModelId(
 				apiConfiguration.nanoGptModelId,
@@ -590,7 +597,6 @@ function getSelectedModel({
 			return { id, info }
 		}
 		case providerIdentifiers.anthropic:
-		case providerIdentifiers.geminiCli:
 		case providerIdentifiers.fakeAi: {
 			const id = apiConfiguration.apiModelId ?? defaultModelId
 			const baseInfo = anthropicModels[id as keyof typeof anthropicModels]

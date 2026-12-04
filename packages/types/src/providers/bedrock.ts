@@ -29,6 +29,70 @@ export const bedrockDefaultModelId: BedrockModelId = "anthropic.claude-sonnet-4-
 
 export const bedrockDefaultPromptRouterModelId: BedrockModelId = "anthropic.claude-3-sonnet-20240229-v1:0"
 
+// US inference prices per million tokens. The registry entry uses Global prices.
+export const BEDROCK_ERGO_US_PRICES = {
+	inputPrice: 1.1,
+	outputPrice: 3.3,
+	cacheReadsPrice: 0.033,
+	cacheWritesPrice: 1.375,
+} satisfies Partial<ModelInfo>
+
+export function getBedrockInferenceRegionPrefix(region?: string): string | undefined {
+	return AWS_INFERENCE_PROFILE_MAPPING.find(([pattern]) => region?.startsWith(pattern))?.[1]
+}
+
+export type BedrockErgoRoute = {
+	kind: "alias" | "profile" | "opaque"
+	region: string | undefined
+	requestId: string
+	profile: "global" | "us" | undefined
+	valid: boolean
+}
+
+// Save, requests, and prices use the same route. An opaque ARN does not identify its target profile.
+export function resolveBedrockErgoRoute(options: {
+	apiModelId?: string
+	awsCustomArn?: string
+	awsCustomArnBaseModelId?: string
+	awsRegion?: string
+	awsUseGlobalInference?: boolean
+	awsUseCrossRegionInference?: boolean
+}): BedrockErgoRoute | undefined {
+	const arn = options.awsCustomArn
+	const modelId = arn ? resolveBedrockCustomArnBaseModelId(arn, options.awsCustomArnBaseModelId) : options.apiModelId
+	if (modelId !== "amazon.ergo-1.0") return undefined
+
+	const parts = arn?.split(":")
+	const region = parts?.[3] || options.awsRegion
+	if (!arn || isBedrockFoundationModelArn(arn)) {
+		const profile = options.awsUseGlobalInference
+			? "global"
+			: options.awsUseCrossRegionInference && getBedrockInferenceRegionPrefix(region) === "us."
+				? "us"
+				: undefined
+		return {
+			kind: "alias",
+			region,
+			profile,
+			valid: !!profile,
+			requestId: profile ? `${profile}.amazon.ergo-1.0` : "amazon.ergo-1.0",
+		}
+	}
+
+	const [resourceType, resourceId] = parts?.slice(5).join(":").split("/") ?? []
+	const kind = resourceType === "inference-profile" ? "profile" : "opaque"
+	const prefix = kind === "profile" ? resourceId?.split(".")[0] : undefined
+	const profile = prefix === "us" || prefix === "global" ? prefix : undefined
+	return { kind, region, profile, valid: true, requestId: arn }
+}
+
+// Regional prices are estimates only when an opaque ARN does not expose its target profile.
+export function getBedrockModelInfoWithPrices(info: ModelInfo, route?: BedrockErgoRoute): ModelInfo {
+	const useUsPrices =
+		route?.profile === "us" || (route?.kind === "opaque" && getBedrockInferenceRegionPrefix(route.region) === "us.")
+	return useUsPrices ? { ...info, ...BEDROCK_ERGO_US_PRICES } : info
+}
+
 // March, 12 2025 - updated prices to match US-West-2 list price shown at
 // https://aws.amazon.com/bedrock/pricing, including older models that are part
 // of the default prompt routers AWS enabled for GA of the promot router
@@ -95,6 +159,26 @@ export const bedrockModels = {
 		description:
 			"Claude Sonnet 5 is the best combination of speed and intelligence, optimized for coding, tool use, and agentic workflows.",
 	},
+	"anthropic.claude-sonnet-5-5": {
+		maxTokens: 128_000,
+		supportsMaxTokens: true,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheWritesPrice: 2.5,
+		cacheWritesPrice1h: 4,
+		cacheReadsPrice: 0.1,
+		minTokensPerCachePoint: 512,
+		maxCachePoints: 4,
+		cachableFields: ["system", "messages", "tools"],
+		description: "Claude Sonnet 5.5 is the best combination of speed and intelligence for everyday tasks.",
+	},
 	"amazon.nova-pro-v1:0": {
 		maxTokens: 5000,
 		contextWindow: 300_000,
@@ -158,6 +242,21 @@ export const bedrockModels = {
 		minTokensPerCachePoint: 1,
 		maxCachePoints: 1,
 		cachableFields: ["system"],
+	},
+	"amazon.ergo-1.0": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: false,
+		supportsPromptCache: true,
+		inputPrice: 1,
+		outputPrice: 3,
+		cacheReadsPrice: 0.03,
+		cacheWritesPrice: 1.25,
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+		minTokensPerCachePoint: 1024,
+		maxCachePoints: 4,
+		cachableFields: ["system", "tools"],
+		description: "Amazon Ergo 1.0",
 	},
 	"anthropic.claude-sonnet-4-20250514-v1:0": {
 		maxTokens: 8192,
@@ -766,11 +865,13 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 ] as const
 
 // Amazon Bedrock models that support Global Inference profiles
-// As of Nov 2025, AWS supports Global Inference for:
+// AWS supports Global Inference for:
+// - Amazon Ergo 1.0
 // - Claude Sonnet 4
 // - Claude Sonnet 4.5
 // - Claude Sonnet 4.6
 // - Claude Sonnet 5
+// - Claude Sonnet 5.5
 // - Claude Haiku 4.5
 // - Claude Opus 4.5
 // - Claude Opus 4.6
@@ -780,10 +881,12 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 // - Claude Haiku 5.5
 // - Claude Fable 5 and 5.1 (cross-region inference only — can only be used through an inference profile)
 export const BEDROCK_GLOBAL_INFERENCE_MODEL_IDS = [
+	"amazon.ergo-1.0",
 	"anthropic.claude-sonnet-4-20250514-v1:0",
 	"anthropic.claude-sonnet-4-5-20250929-v1:0",
 	"anthropic.claude-sonnet-4-6",
 	"anthropic.claude-sonnet-5",
+	"anthropic.claude-sonnet-5-5",
 	"anthropic.claude-haiku-4-5-20251001-v1:0",
 	"anthropic.claude-opus-4-5-20251101-v1:0",
 	"anthropic.claude-opus-4-6-v1",

@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Weet je zeker dat je alle status en geheime opslag in de extensie wilt resetten? Dit kan niet ongedaan worden gemaakt.",
-		"delete_config_profile": "Weet je zeker dat je dit configuratieprofiel wilt verwijderen?"
+		"delete_config_profile": "Weet je zeker dat je dit configuratieprofiel wilt verwijderen?",
+		"requesty_deep_link": "Requesty-referenties vanuit een externe link activeren?",
+		"requesty_deep_link_detail": "Dit vervangt de actieve provider. Toekomstige verzoeken kunnen je gespreks- en werkruimte-inhoud verzenden naar:\n{{url}}\n\nGa alleen verder als je deze referenties hebt aangevraagd en deze bestemming vertrouwt."
 	},
 	"errors": {
 		"invalid_data_uri": "Ongeldig data-URI-formaat",
@@ -50,6 +52,8 @@
 		"mistake_limit_guidance": "Dit kan duiden op een fout in het denkproces van het model of het onvermogen om een tool correct te gebruiken, wat kan worden verminderd met gebruikersbegeleiding (bijv. \"Probeer de taak op te delen in kleinere stappen\").",
 		"violated_organization_allowlist": "Taak uitvoeren mislukt: het huidige profiel is niet compatibel met de instellingen van uw organisatie",
 		"condense_failed": "Comprimeren van context mislukt",
+		"condense_failed_with_reason": "Comprimeren van context mislukt: {{reason}}",
+		"condense_task_unavailable": "De geselecteerde taak is niet meer beschikbaar",
 		"condense_not_enough_messages": "Niet genoeg berichten om context te comprimeren",
 		"condensed_recently": "Context is recent gecomprimeerd; deze poging wordt overgeslagen",
 		"condense_handler_invalid": "API-handler voor het comprimeren van context is ongeldig",
@@ -148,7 +152,8 @@
 		}
 	},
 	"answers": {
-		"yes": "Ja"
+		"yes": "Ja",
+		"activate_requesty": "Requesty activeren"
 	},
 	"buttons": {
 		"learn_more": "Meer informatie"

@@ -47,11 +47,13 @@ Zoo Code s'appuie sur les fondations créées par Roo Code et continue de les en
 - **Des workflows de terminal et d'édition plus fiables** — correctifs pour les fins prématurées de commandes dans le terminal, les conditions de concurrence liées à l'état des tâches, la gestion du contexte, l'édition de diff et l'utilisation d'outils propres aux providers.
 - **Davantage de contrôle sur ton espace de travail** — gestion des règles, restrictions MCP par mode, contrôle des chemins multi-root, options de raisonnement des modèles et actions de vérification des modifications à la fin d'une tâche.
 
-## Nouveautés de la v3.94.0
+## Nouveautés de Zoo Code v3.98.2
 
-- ✨ **Prise en charge plus large des modèles et fournisseurs :** Utilise Claude Haiku 5.5 via Anthropic, envoie des images aux modèles VS Code LM compatibles, ajuste la température pour les modèles OpenCode Go Responses et annule les requêtes proprement chez plus de fournisseurs.
-- 🔐 **MCP OAuth plus flexible :** Configure des paramètres statiques de client OAuth, utilise des chemins de callback personnalisés, découvre les détails d'authentification dans `WWW-Authenticate` et vois les échecs de callback avant de réessayer.
-- 🧭 **Chats et longues sessions plus fluides :** Renomme les tâches dans l'historique, glisse des fichiers dans le chat sans maintenir Shift, réduis la mémoire conservée pendant les longues sessions et garde stables les liens de sous-tâches et les webviews remplacés.
+- 💫Découvre Zoo Pass avec GLM-5.3-Flash illimité gratuitement jusqu'au 1er décembre avec n'importe quel solde sur ton compte Zoo Gateway.
+  [https://zoocode.dev/pass](https://zoocode.dev/pass)
+- 🔌 Modèles : Utilise Gemini 3.8 Flash et les nouveaux modèles Gemini 4 Carbon, Hydrogen et Neon. Définis le niveau de pensée xhigh sur Gemini.
+- 🌐 API Responses : Active la prise en charge de l'API Responses pour les fournisseurs compatibles OpenAI. Le raisonnement avec utilisation d'outils fonctionne sur les points de terminaison qui l'exigent.
+- 🔧 Corrections : Les requêtes Gemini sur Vertex ne se terminent plus par un tour du modèle. Les signatures de pensée Gemini restent intactes via LiteLLM. Les tâches Ollama se condensent à la limite de contexte configurée.
 
 ## Que peut faire Zoo Code pour VOUS ?
 

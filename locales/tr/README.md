@@ -47,11 +47,13 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## v3.94.0'daki Yenilikler
+## Zoo Code v3.98.2'deki yenilikler
 
-- ✨ **Daha geniş model ve sağlayıcı desteği:** Claude Haiku 5.5'i Anthropic üzerinden kullan, uyumlu VS Code LM modellerine görsel gönder, OpenCode Go Responses modelleri için temperature değerini ayarla ve istekleri daha fazla sağlayıcıda temiz şekilde iptal et.
-- 🔐 **Daha esnek MCP OAuth:** Statik OAuth istemci ayarlarını yapılandır, özel geri çağırma yolları kullan, kimlik doğrulama ayrıntılarını `WWW-Authenticate` üzerinden keşfet ve yeniden denemeden önce geri çağırma hatalarını gör.
-- 🧭 **Daha akıcı sohbetler ve uzun oturumlar:** Geçmişteki görevleri yeniden adlandır, dosyaları Shift tuşuna basmadan sohbete sürükle, uzun oturumlarda tutulan belleği azalt ve alt görev bağlantılarını ve değiştirilen webview'ları stabil tut.
+- 💫Zoo Gateway hesabındaki herhangi bir tutarla 1 Aralık'a kadar sınırsız GLM-5.3-Flash sunan Zoo Pass'i ücretsiz dene.
+  [https://zoocode.dev/pass](https://zoocode.dev/pass)
+- 🔌 Modeller: Gemini 3.8 Flash ve yeni Gemini 4 Carbon, Hydrogen ve Neon modellerini kullan. Gemini için xhigh düşünme düzeylerini ayarla.
+- 🌐 Responses API: OpenAI Compatible sağlayıcılar için Responses API desteğini aç. Araç kullanımıyla akıl yürütme, bu API'yi gerektiren uç noktalarda çalışır.
+- 🔧 Düzeltmeler: Vertex Gemini istekleri artık bir model turuyla bitmiyor. Gemini düşünme imzaları LiteLLM üzerinden bozulmadan kalıyor. Ollama görevleri yapılandırılan bağlam sınırında yoğunlaşıyor.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 

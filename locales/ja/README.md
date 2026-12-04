@@ -46,11 +46,13 @@ Zoo Code は Roo Code が築いた基盤を引き継ぎ、次の機能で拡張�
 - **より信頼性の高いターミナルと編集ワークフロー** — ターミナルの早期完了、タスク状態の競合、コンテキスト管理、diff 編集、プロバイダー固有のツール利用に関する問題を修正。
 - **ワークスペースをより細かく制御** — ルール管理、モードごとの MCP 制限、マルチルートのパス制御、モデルの reasoning オプション、完了時の変更レビュー操作を追加。
 
-## v3.94.0 の新機能
+## Zoo Code v3.98.2 の新機能
 
-- ✨ **さらに広がるモデルとプロバイダーのサポート:** Anthropic 経由で Claude Haiku 5.5 を使用し、対応する VS Code LM モデルに画像を送信し、OpenCode Go Responses モデルの temperature を調整し、より多くのプロバイダーでリクエストをクリーンにキャンセルできます。
-- 🔐 **より柔軟な MCP OAuth:** 静的な OAuth クライアント設定を構成し、カスタムコールバックパスを使用し、`WWW-Authenticate` から認証の詳細を取得し、再試行前にコールバックの失敗を確認できます。
-- 🧭 **よりスムーズなチャットと長時間セッション:** 履歴でタスク名を変更し、Shift を押さずにファイルをチャットにドラッグし、長時間セッション中に保持されるメモリを削減し、サブタスクのリンクと置き換えられた webview を安定して維持できます。
+- 💫Zoo Gateway アカウントに任意の金額の残高があれば、12月1日まで GLM-5.3-Flash を無制限で利用できる Zoo Pass を無料でプレビューできます。
+  [https://zoocode.dev/pass](https://zoocode.dev/pass)
+- 🔌 モデル：Gemini 3.8 Flash と新モデルの Gemini 4 Carbon、Hydrogen、Neon を利用できます。Gemini で xhigh の思考レベルを設定できます。
+- 🌐 Responses API：OpenAI Compatible プロバイダーで Responses API のサポートを有効にできます。ツール使用を伴う推論が、それを必須とするエンドポイントでも動作します。
+- 🔧 修正：Vertex の Gemini リクエストがモデルターンで終わらなくなりました。LiteLLM 経由でも Gemini の thought_signature は壊れません。Ollama のタスクは設定されたコンテキスト上限で圧縮されます。
 
 ## Zoo Codeがあなたのためにできること
 

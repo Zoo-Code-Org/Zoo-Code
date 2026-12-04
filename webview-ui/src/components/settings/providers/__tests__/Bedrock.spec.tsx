@@ -230,6 +230,42 @@ describe("Bedrock Component", () => {
 		},
 	)
 
+	it.each([
+		["foundation-model/amazon.ergo-1.0", true],
+		["foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0", false],
+		["inference-profile/us.amazon.ergo-1.0", false],
+		["application-inference-profile/opaque", false],
+		["prompt-router/opaque", false],
+	] as const)("shows Global inference for ARN %s: %s", (resource, visible) => {
+		render(
+			<Bedrock
+				apiConfiguration={{
+					apiModelId: "custom-arn",
+					awsCustomArn: `arn:aws:bedrock:us-east-1:123456789012:${resource}`,
+					awsCustomArnBaseModelId: "amazon.ergo-1.0",
+				}}
+				setApiConfigurationField={mockSetApiConfigurationField}
+			/>,
+		)
+		const checkbox = screen.queryByTestId("checkbox-input-settings:providers.awsglobalinference")
+		if (visible) {
+			expect(checkbox).toBeInTheDocument()
+			fireEvent.click(checkbox!)
+			expect(mockSetApiConfigurationField).toHaveBeenCalledWith("awsUseGlobalInference", true)
+		} else {
+			expect(checkbox).not.toBeInTheDocument()
+		}
+	})
+
+	it.each([
+		["amazon.ergo-1.0", true],
+		["anthropic.claude-sonnet-4-5-20250929-v1:0", true],
+		["amazon.nova-micro-v1:0", false],
+	] as const)("keeps Global capability for model %s: %s", (apiModelId, visible) => {
+		render(<Bedrock apiConfiguration={{ apiModelId }} setApiConfigurationField={mockSetApiConfigurationField} />)
+		expect(!!screen.queryByTestId("checkbox-input-settings:providers.awsglobalinference")).toBe(visible)
+	})
+
 	it("should show text field when VPC endpoint checkbox is checked", () => {
 		// Initial render with checkbox unchecked
 		const apiConfiguration: Partial<ProviderSettings> = {

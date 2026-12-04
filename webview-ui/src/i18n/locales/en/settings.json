@@ -6,7 +6,8 @@
 		"cancel": "Cancel",
 		"select": "Select",
 		"add": "Add Header",
-		"remove": "Remove"
+		"remove": "Remove",
+		"milliseconds": "{{value}}ms"
 	},
 	"header": {
 		"title": "Settings",
@@ -80,7 +81,9 @@
 			"detailTasksImported_other": "Imported {{count}} of {{total}} task histories.",
 			"detailPreparing": "Preparing Roo Code history import.",
 			"progressAriaLabel": "Roo history import progress"
-		}
+		},
+		"version": "Version: {{version}}",
+		"versionWithCommit": "Version: {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "Slash commands are shortcuts for reusable workflows and actions to be used on demand (like creating a PR, running a set of tasks, etc). <DocsLink>Learn more</DocsLink>",
@@ -461,12 +464,6 @@
 		"getOpencodeGoApiKey": "Get Opencode Go API Key",
 		"kenariApiKey": "Kenari API Key",
 		"getKenariApiKey": "Get Kenari API Key",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "IO Intelligence API Key",
-			"getApiKey": "Get IO Intelligence API Key",
-			"model": "Model"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "NanoGPT API Key",
@@ -519,6 +516,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Use custom base URL",
+		"useCustomDeploymentName": "Use custom deployment name",
+		"openAiNativeDeploymentName": "Deployment name",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Sent as the model in API requests instead of the selected model. Use it when your endpoint addresses models by deployment name, such as Azure AI Foundry. Capabilities and pricing still come from the selected model.",
 		"useReasoning": "Enable reasoning",
 		"customHeaders": "Custom Headers",
 		"headerName": "Header name",
@@ -599,6 +600,8 @@
 		"openAiBaseUrl": "Base URL",
 		"openAiStrictToolSchemas": "Strict tool schemas (strict: true)",
 		"openAiStrictToolSchemasDescription": "Send strict: true with tool schemas to enable strict schema adherence. Disable to use non-strict tool calling.",
+		"openAiUseResponsesApi": "Use Responses API",
+		"openAiUseResponsesApiDescription": "Send requests to the Responses API (/responses) instead of Chat Completions (/chat/completions). Enable this for endpoints that require the Responses API to combine reasoning (reasoning_effort) with tool use, such as Azure OpenAI deployments of GPT-6.1 Terra.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Azure deployment name",
 		"azureOpenAiDeploymentNameDescription": "Enter the deployment name from Azure AI Studio, not the underlying model name.",
@@ -609,6 +612,13 @@
 		"codestralBaseUrlDesc": "Set an alternative URL for the Codestral model.",
 		"xaiApiKey": "xAI API Key",
 		"getXaiApiKey": "Get xAI API Key",
+		"litellmPreserveReasoning": {
+			"label": "Send reasoning back to the model",
+			"auto": "Auto",
+			"on": "On",
+			"off": "Off",
+			"description": "Send earlier plain-text reasoning back to the model. Auto follows model detection; On always sends; Off never sends. Does not enable reasoning generation or hide reasoning in chat."
+		},
 		"litellmApiKey": "LiteLLM API Key",
 		"litellmBaseUrl": "LiteLLM Base URL",
 		"awsCredentials": "AWS Credentials",
@@ -775,7 +785,18 @@
 			"low": "Low",
 			"description": "Controls how detailed the model's responses are. Low verbosity produces concise answers, while high verbosity provides thorough explanations."
 		},
-		"setReasoningLevel": "Enable Reasoning Effort"
+		"setReasoningLevel": "Enable Reasoning Effort",
+		"awsAuthMethod": "Authentication Method",
+		"qwenCode": {
+			"oauthPathLabel": "OAuth Credentials Path",
+			"oauthPathDescription": "Path to your Qwen OAuth credentials file. Defaults to {{defaultPath}} if left empty.",
+			"description": "Qwen Code is an OAuth-based API that requires authentication through the official Qwen client. You'll need to set up OAuth credentials first.",
+			"gettingStarted": "To get started:",
+			"step1": "1. Install the official Qwen client",
+			"step2": "2. Authenticate using your account",
+			"step3": "3. OAuth credentials will be stored automatically",
+			"setupInstructions": "Setup Instructions"
+		}
 	},
 	"checkpoints": {
 		"timeout": {
@@ -1006,7 +1027,12 @@
 			"refreshing": "Refreshing...",
 			"refreshSuccess": "Tools refreshed successfully",
 			"refreshError": "Failed to refresh tools",
-			"toolParameters": "Parameters"
+			"toolParameters": "Parameters",
+			"required": "required"
+		},
+		"DYNAMIC_THINKING_EFFORT": {
+			"name": "Dynamic thinking effort",
+			"description": "Prepares the set_thinking_effort tool for later support: this setting stores the preference only, and the tool's per-request behavior arrives in follow-up work. (experimental)"
 		}
 	},
 	"temperature": {
@@ -1037,10 +1063,16 @@
 		"useAzure": "Use Azure",
 		"azureApiVersion": "Set Azure API version",
 		"gemini": {
-			"freeRequests": "* Free up to {{count}} requests per minute. After that, billing depends on prompt size.",
+			"freeRequests_one": "* Free up to {{count}} request per minute. After that, billing depends on prompt size.",
+			"freeRequests_other": "* Free up to {{count}} requests per minute. After that, billing depends on prompt size.",
 			"pricingDetails": "For more info, see pricing details.",
 			"billingEstimate": "* Billing is an estimate - exact cost depends on prompt size."
-		}
+		},
+		"tokensValue_one": "{{count, number}} token",
+		"tokensValue_other": "{{count, number}} tokens",
+		"pricePerMillionTokens": "{{price}} / 1M tokens",
+		"showMore": "More",
+		"showLess": "Less"
 	},
 	"modelPicker": {
 		"automaticFetch": "The extension automatically fetches the latest list of models available on <serviceLink>{{serviceName}}</serviceLink>. If you're unsure which model to choose, Zoo Code works best with <defaultModelLink>{{defaultModelId}}</defaultModelLink>. You can also try searching \"free\" for no-cost options currently available.",
@@ -1086,7 +1118,9 @@
 		"modelNotAllowed": "Model '{{model}}' is not allowed for provider '{{provider}}' by your organization",
 		"profileInvalid": "This profile contains a provider or model that is not allowed by your organization",
 		"qwenCodeOauthPath": "You must provide a valid OAuth credentials path.",
-		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway."
+		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway.",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or an ARN in a US region with \"{{crossRegionOption}}\".",
+		"bedrockErgoInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or a US region with \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Enter API Key...",
@@ -1105,7 +1139,8 @@
 			"inputPrice": "e.g. 0.0001",
 			"outputPrice": "e.g. 0.0002",
 			"cacheWritePrice": "e.g. 0.00005"
-		}
+		},
+		"defaultValue": "Default: {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "Default: http://localhost:11434",
@@ -1134,6 +1169,44 @@
 			"input": "Input",
 			"output": "Output",
 			"cacheReads": "Cache reads"
+		},
+		"label": "Service tier",
+		"tooltip": "For faster processing of API requests, try the priority processing service tier. For lower prices with higher latency, try the flex processing tier."
+	},
+	"language": {
+		"description": "Language and date/time display.",
+		"languageTitle": "Language",
+		"displayLanguage": "Display language",
+		"displayLanguageDescription": "Language for Zoo Code's interface.",
+		"dateTimeTitle": "Date & time",
+		"timeFormat": {
+			"label": "Time format",
+			"description": "Auto follows your display language.",
+			"options": {
+				"auto": "Auto",
+				"12h": "12-hour",
+				"24h": "24-hour"
+			}
+		},
+		"dateFormat": {
+			"label": "Date format",
+			"example": "e.g. {{example}}",
+			"options": {
+				"auto": "Auto",
+				"mdy": "MM/DD/YYYY",
+				"dmy": "DD/MM/YYYY",
+				"ymd": "YYYY-MM-DD"
+			}
+		},
+		"relativeTimes": {
+			"label": "Show relative times (\"5 min ago\") in task history"
+		},
+		"preview": {
+			"title": "Preview",
+			"chat": "Chat message",
+			"history": "Task history",
+			"relative": "5 min ago",
+			"hover": "(hover: {{value}})"
 		}
 	}
 }
