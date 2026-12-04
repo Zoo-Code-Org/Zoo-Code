@@ -39,7 +39,7 @@ import { getModelParams } from "../transform/model-params"
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
-import { handleOpenAIError, handleOpenAIRequestError } from "./utils/error-handler"
+import { handleOpenAIError, handleOpenAIRequestError, hasNumericHttpStatus } from "./utils/error-handler"
 import { applyThoughtSignatures, thoughtSignatureOrigin, ThoughtSignatureReader } from "./utils/thought-signature"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import {
@@ -376,8 +376,15 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
 			}
 
+			// Process any remaining content. TagMatcher.pop() empties the chunk buffer on every
+			// update, so final() yields at most one buffered chunk: the post-flush re-check below
+			// is the flush defense - a cancellation landing at that yield must still surface the
+			// abort contract instead of ending the stream normally on the next pull.
 			for (const chunk of matcher.final()) {
 				yield chunk
+			}
+			if (signal?.aborted) {
+				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
 			}
 		} else {
 			let requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
@@ -621,7 +628,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
 				let response
 				try {
-					response = await this.client.responses.create(
+					const create = this.client.responses.create(
 						{ ...body, stream: false },
 						{
 							...(requestSignal ? { signal: requestSignal } : {}),
@@ -630,6 +637,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 								: {}),
 						},
 					)
+					// The SDK sleeps between retries without observing the merged signal: race the call so
+					// a deadline still settles the prompt while a 429 backoff is pending (chat-path parity).
+					response = requestSignal
+						? await rejectOnAbort(create, requestSignal, this.providerName)
+						: await create
 				} catch (error) {
 					// Only an abort or a deadline is normalized here. A native abort raised while the
 					// Responses body is read reaches the caller as the provider's contract error, as the
@@ -701,6 +713,12 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				// The request-site handler already turned this into the contract error and chained
 				// the underlying failure as its cause. Re-wrapping it here would drop that cause, so
 				// name, message and cause are preserved exactly as they arrive.
+				throw error
+			}
+			// A terminal HTTP failure keeps its own identity even when the caller stopped in the
+			// same tick: the abort fallback below would mask a 401/429 as AbortError, and the
+			// caller loses the top-level status Task.backoffAndAnnounce reads to pick a retry.
+			if (hasNumericHttpStatus(error)) {
 				throw error
 			}
 			// A raw SDK abort (name APIUserAbortError) or a signal that aborted mid-flight still
