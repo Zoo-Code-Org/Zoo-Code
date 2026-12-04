@@ -24,6 +24,7 @@ vitest.mock("ps-tree", () => ({
 }))
 
 import { execa } from "execa"
+import psTree from "ps-tree"
 import { ExecaTerminalProcess } from "../ExecaTerminalProcess"
 import * as shellUtils from "../../../utils/shell"
 import { BaseTerminal } from "../BaseTerminal"
@@ -268,6 +269,60 @@ describe("ExecaTerminalProcess", () => {
 			expect(getShellSpy).toHaveBeenCalledTimes(1)
 			expect(capturedShellOption().shell).not.toBe(true)
 			expect(capturedShellOption().shell).toBe("/opt/custom/fish")
+		})
+	})
+
+	describe("pid reporting (#2813)", () => {
+		/**
+		 * ps-tree resolves about 100 ms after spawn. The pid handed to the
+		 * interface must be the refined (real command) pid, not the wrapper
+		 * shell pid that the subprocess reports first.
+		 */
+		type PsRow = { COMMAND: string; PPID: string; PID: string; STAT: string }
+
+		const psRow = (pid: string, ppid: string): PsRow => ({
+			COMMAND: `sleep ${pid}`,
+			PPID: ppid,
+			PID: pid,
+			STAT: "S",
+		})
+
+		const mockPsTree = (rows: PsRow[], error: boolean) => {
+			vi.mocked(psTree).mockImplementation(
+				(_: number, cb: (error: Error | null, children: readonly PsRow[]) => void) =>
+					cb(error ? new Error("ps failed") : null, rows),
+			)
+		}
+
+		beforeEach(() => {
+			// Deterministic shell so the spawn path does not depend on the host.
+			vi.spyOn(shellUtils, "getShell").mockReturnValue("/bin/bash")
+		})
+
+		it("reports the actual command pid to the interface, not the wrapper shell pid", async () => {
+			mockPsTree([psRow("54321", String(mockPid))], false)
+
+			await terminalProcess.run("sleep 5")
+
+			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.anything(), 54321)
+		})
+
+		it.each([
+			{ case: "one child process", rows: [psRow("54321", String(mockPid))], error: false, expectedPid: 54321 },
+			{
+				case: "several child processes",
+				rows: [psRow("54321", String(mockPid)), psRow("54322", String(mockPid))],
+				error: false,
+				expectedPid: 54321,
+			},
+			{ case: "no child process (shell replaced itself)", rows: [], error: false, expectedPid: mockPid },
+			{ case: "a ps-tree error", rows: [], error: true, expectedPid: mockPid },
+		])("reports the refined pid to the interface for $case", async ({ rows, error, expectedPid }) => {
+			mockPsTree(rows, error)
+
+			await terminalProcess.run("sleep 5")
+
+			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.anything(), expectedPid)
 		})
 	})
 })

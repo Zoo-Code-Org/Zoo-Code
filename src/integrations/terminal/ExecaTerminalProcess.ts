@@ -85,6 +85,12 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				}
 			})()
 
+			// The interface shows this pid (#2813): wait for the ps-tree refinement
+			// so the emission carries the real command pid, not the wrapper shell pid.
+			if (this.pidUpdatePromise) {
+				await this.pidUpdatePromise
+			}
+
 			this.terminal.setActiveStream(stream, this.pid)
 
 			for await (const line of stream) {
