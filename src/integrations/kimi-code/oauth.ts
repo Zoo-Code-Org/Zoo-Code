@@ -75,7 +75,7 @@ class KimiCodeOAuthError extends Error {
 /** The request deadline's own failure, typed so a timeout is distinguishable from a
  * cancellation without reading its message. The name follows the timeout contract the
  * repository already uses for provider timeouts (abort-signal.ts classifies a signal whose
- * reason is named "TimeoutError", and openai.ts:700 treats that name as a timeout rather
+ * reason is named "TimeoutError", and openai.ts:754 treats that name as a timeout rather
  * than a user cancellation); the message is the string the deadline already raised as a
  * plain Error, so nothing that prints it sees new text. */
 class KimiCodeOAuthTimeoutError extends Error {

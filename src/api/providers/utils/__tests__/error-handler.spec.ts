@@ -495,10 +495,12 @@ describe("handleOpenAIRequestError (abort awareness)", () => {
 		// way the providers merge: mergeAbortSignals is AbortSignal.any([caller, timeout]) (abort-signal.ts:67),
 		// reached from mergeAbortSignalAndTimeout (abort-signal.ts:52) and from
 		// config-builder/request-config-builder.ts:94 - the composition that produces the requestSignal handed
-		// to the guard at base-openai-compatible-provider.ts:344 and openai.ts:617. The timeout signal is
+		// to the classifier call in completePrompt (base-openai-compatible-provider.ts:383) and to the abort
+		// guards in openai.ts completePrompt (openai.ts:678 for the Responses branch, openai.ts:742 for the
+		// Chat Completions branch). The timeout signal is
 		// already aborted when the merge is built, so "the deadline fired first" is a property of the fixture
 		// and not a race; the caller then stops its own controller, and the aggregate keeps the TimeoutError
-		// reason. Only the !abortSignal?.aborted term at error-handler.ts:186 can route this call to the abort
+		// reason. Only the !abortSignal?.aborted term at error-handler.ts:192 can route this call to the abort
 		// contract, so this row is what pins "the caller's stop wins" for a genuine merged signal.
 		const caller = new AbortController()
 		const timedOut = AbortSignal.abort(new DOMException("The operation was aborted", "TimeoutError"))
@@ -507,7 +509,7 @@ describe("handleOpenAIRequestError (abort awareness)", () => {
 
 		// These three assertions are the premise the classification rests on. A merged signal that stopped
 		// carrying a TimeoutError reason would make isTimeoutAbort false, and the fall-through at
-		// error-handler.ts:196-201 would then answer AbortError for the wrong reason - this row would stay
+		// error-handler.ts:202-207 would then answer AbortError for the wrong reason - this row would stay
 		// green while the guard meant nothing.
 		expect(requestSignal.aborted, "the merge is already aborted by the timeout").toBe(true)
 		expect((requestSignal.reason as { name?: string } | undefined)?.name).toBe("TimeoutError")
