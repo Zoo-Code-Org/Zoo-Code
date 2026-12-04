@@ -7489,27 +7489,154 @@ describe("ClineProvider", () => {
 			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
 			const first = provider.activateProviderProfile({ name: "first-profile" })
 			const second = provider.activateProviderProfile({ name: "second-profile" })
-			await vi.waitFor(() => expect(firstStarted).toBe(true))
+			// The two rejection handlers are attached before the start check below (review thread
+			// 4784331632): when that check fails this row bails out, and both callers' 30 s
+			// rejections must already have somewhere to land by then, or they surface in whichever
+			// row runs next.
 			const firstResult = expect(first).rejects.toThrow("Provider profile mutation timed out")
 			const secondResult = expect(second).rejects.toThrow("Provider profile mutation timed out")
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
-			releaseFirst()
-			await firstResult
-			await secondResult
-			await provider["providerProfileMutationQueue"].catch(() => undefined)
-			// Only the running activation read state and wrote the manager; the queued-out one never started.
-			expect(stateRead).toHaveBeenCalledTimes(1)
-			expect(managerActivate).toHaveBeenCalledTimes(1)
-			// The queued-out activation attempted no manager write of its own: the only attempt names
-			// the profile that actually ran, and only that activation posted state.
-			expect(
-				managerActivate.mock.calls.map((call: unknown[]) => String((call[0] as { name?: string }).name)),
-			).toEqual(["first-profile"])
-			expect(posted).toHaveBeenCalledTimes(1)
-			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "second-profile")
-			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("first-profile")
-			vi.useRealTimers()
-			await provider.dispose()
+			try {
+				await vi.waitFor(() => expect(firstStarted).toBe(true))
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				releaseFirst()
+				await firstResult
+				await secondResult
+				await provider["providerProfileMutationQueue"].catch(() => undefined)
+				// Only the running activation read state and wrote the manager; the queued-out one never started.
+				expect(stateRead).toHaveBeenCalledTimes(1)
+				expect(managerActivate).toHaveBeenCalledTimes(1)
+				// The queued-out activation attempted no manager write of its own: the only attempt names
+				// the profile that actually ran, and only that activation posted state.
+				expect(
+					managerActivate.mock.calls.map((call: unknown[]) => String((call[0] as { name?: string }).name)),
+				).toEqual(["first-profile"])
+				expect(posted).toHaveBeenCalledTimes(1)
+				expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("first-profile")
+			} finally {
+				// Review thread 4784331632: each of these four used to be skipped the moment the row
+				// bailed out, which left the queue owned by an activation that would never settle, the
+				// timer mode still fake for every row after this one, and this provider still
+				// registered. The advance lets the queued-out activation reach its own bound, the drain
+				// is the same wait the success path above already used, and dispose takes this provider
+				// out of the registry the later rows count on. The two rows below drive that bail-out
+				// path on purpose and read what it leaves behind.
+				releaseFirst()
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await provider["providerProfileMutationQueue"].catch(() => undefined)
+				vi.useRealTimers()
+				await provider.dispose()
+			}
+		})
+		// Review thread 4784331632: the two rows below drive the failure path of the row above on
+		// purpose, and the row after the bail-out reads what it left behind. This describe installs
+		// no beforeEach or afterEach of its own, so nothing else would put the timer mode, the queue
+		// this provider last owned, or the registered provider back.
+		let failurePathProvider: ClineProvider | null = null
+
+		it("bails out of an activation whose start check fails, holding a queue it never drains", async () => {
+			// Review thread 4784331632. A mutation that never settles stands in front of the queue,
+			// so the start check below cannot pass and the row leaves before any cleanup step - the
+			// path the finding names. The caller's rejection handler is attached before the check,
+			// the way the row above now does, so the 30 s rejection has somewhere to land even though
+			// this row walks away first.
+			vi.useFakeTimers()
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			failurePathProvider = provider
+			await provider.contextProxy.setValue("currentApiConfigName", "old-profile")
+			let releaseActivation!: () => void
+			const activationHold = new Promise<void>((resolve) => {
+				releaseActivation = resolve
+			})
+			const started: string[] = []
+			provider["providerSettingsManager"].activateProfile = vi.fn(async () => {
+				started.push("first-profile")
+				await activationHold
+				return { name: "first-profile", id: "first-id", apiProvider: providerIdentifiers.anthropic }
+			})
+			provider["providerSettingsManager"].getProfile = vi.fn(async () => ({
+				name: "first-profile",
+				id: "first-id",
+				apiProvider: providerIdentifiers.anthropic,
+			}))
+			provider["providerSettingsManager"].listConfig = vi.fn(async () => [])
+			provider["providerSettingsManager"].getModeConfigId = vi.fn(async () => "old-mode-id")
+			provider["providerSettingsManager"].setModeConfig = vi.fn(async () => undefined)
+			provider["postStateToWebview"] = vi.fn(async () => undefined)
+			let releaseBlocker!: () => void
+			const blocker = new Promise<void>((resolve) => {
+				releaseBlocker = resolve
+			})
+			void provider["enqueueProviderProfileMutation"](async () => {
+				await blocker
+			})
+			const activation = provider.activateProviderProfile({ name: "first-profile" })
+			const callerResult = expect(activation).rejects.toThrow("Provider profile mutation timed out")
+			try {
+				let startCheckFailed = false
+				try {
+					await vi.waitFor(() => expect(started).toEqual(["first-profile"]), { timeout: 1000, interval: 50 })
+				} catch {
+					startCheckFailed = true
+				}
+				expect(startCheckFailed).toBe(true)
+				// The bail-out really was the early one: the activation never began, so nothing that
+				// would have followed it ran either.
+				expect(started).toEqual([])
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("old-profile")
+				// What the bail-out still owes, checked here rather than trusted: fake timers are the
+				// ones in force, and the queue is still owned by the mutation in front of the activation.
+				expect(vi.isFakeTimers()).toBe(true)
+			} finally {
+				// The four steps the finding names, in the order the queue needs them: let the
+				// caller's bound expire while the mutation in front still holds the queue, so the
+				// activation behind it starts already timed-out and writes nothing; take the caller's
+				// rejection through the handler attached above; let the queue drain; then put the timer
+				// mode and this provider back the way the rows that follow expect them.
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1000)
+				await callerResult
+				releaseBlocker()
+				releaseActivation()
+				await provider["providerProfileMutationQueue"].catch(() => undefined)
+				vi.useRealTimers()
+				await provider.dispose()
+			}
+		})
+
+		it("leaves real timers, a drained queue and a disposed provider after that bail-out", async () => {
+			// Review thread 4784331632: this is the row that has to live with whatever the bail-out
+			// above skipped. It reads the timer mode, the queue the failed provider last owned and
+			// whether that provider was disposed - all of them the residue of the other row, none of
+			// them this row's own bookkeeping.
+			const provider = failurePathProvider
+			if (!provider) {
+				throw new Error("the bail-out row above recorded no provider to inspect")
+			}
+			try {
+				expect(vi.isFakeTimers()).toBe(false)
+				const queueState = await Promise.race([
+					provider["providerProfileMutationQueue"].then(
+						() => "drained",
+						() => "drained",
+					),
+					new Promise<string>((resolve) => {
+						setTimeout(() => resolve("still held"), 250)
+					}),
+				])
+				expect(queueState).toBe("drained")
+				expect(provider["_disposed"]).toBe(true)
+			} finally {
+				failurePathProvider = null
+				// Restoring the timer mode here is not this row's cleanup: it bounds the damage the
+				// row above would do to every row after it if the bail-out skipped its finally.
+				vi.useRealTimers()
+			}
 		})
 
 		it("compensates the mode mapping when the mapping write is the one that fails", async () => {
