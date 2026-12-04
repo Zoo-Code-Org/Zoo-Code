@@ -31,6 +31,7 @@ export interface UseMessageHandlersReturn {
 export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions): UseMessageHandlersReturn {
 	const {
 		addMessage,
+		updateMessage,
 		setPendingAsk,
 		setComplete,
 		setLoading,
@@ -83,6 +84,9 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 			}
 
 			if (seenMessageIds.current.has(messageId) && !partial) {
+				// Final version of an already-streamed message: correct the stored
+				// copy in place instead of dropping it (the partial streamed first).
+				updateMessage(messageId, text, false)
 				return
 			}
 
@@ -118,7 +122,7 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 				toolData,
 			})
 		},
-		[addMessage],
+		[addMessage, updateMessage],
 	)
 
 	/**
