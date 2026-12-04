@@ -60,8 +60,16 @@ interface RunRecord {
 	snapshot: SubagentRunSnapshot
 	runnerRef: { current?: SubagentRunner }
 	promise: Promise<SubagentToolOutcome>
-	/** Settles the promise the parent batch awaits. */
+	/** Settles the promise the cancel paths await. */
 	resolve: (outcome: SubagentToolOutcome) => void
+	/** Kept after settlement so the parent can poll the final result. */
+	outcome?: SubagentToolOutcome
+	/**
+	 * Set when the run promise settles. A cancelled running child is marked
+	 * terminal in its snapshot immediately, but its last save still runs; the
+	 * group must not finalize until the promise itself settles.
+	 */
+	settled?: boolean
 	parentTask: Task
 }
 
@@ -70,6 +78,12 @@ interface GroupRecord {
 	parentTaskId: string
 	startedAt: number
 	completedAt?: number
+	/**
+	 * Set when the parent turn registered every spawn of its batch. The group
+	 * must not finalize before then, or a later spawn would join a completed
+	 * group and its result would never be persisted.
+	 */
+	sealed?: boolean
 	order: string[]
 	runs: Map<string, RunRecord>
 	emitTimer?: ReturnType<typeof setTimeout>
@@ -149,9 +163,9 @@ export class SubagentManager {
 	}
 
 	/**
-	 * Starts a run and returns the promise the parent batch awaits. The call is
-	 * synchronous on purpose: the presenter must keep dispatching sibling
-	 * spawns while a slot is busy.
+	 * Starts a run and returns its settlement promise. The call is synchronous
+	 * on purpose: the presenter keeps dispatching sibling spawns, and the run
+	 * continues in the background after the spawn tool result is returned.
 	 */
 	spawn(params: SpawnSubagentParams): Promise<SubagentToolOutcome> {
 		const { parentTask, definition, request, runId, groupId, toolUseId } = params
@@ -160,7 +174,7 @@ export class SubagentManager {
 		// runs that share one would overwrite each other, so reject the reuse
 		// instead of merging the records.
 		if (this.runToGroup.has(runId)) {
-			return Promise.reject(new Error(`Duplicate subagent run id: ${runId}`))
+			throw new Error(`Duplicate subagent run id: ${runId}`)
 		}
 
 		const group = this.getOrCreateGroup(groupId, parentTask.taskId)
@@ -207,10 +221,53 @@ export class SubagentManager {
 		// The record must exist before execution starts so a queued cancellation
 		// can settle the promise without waiting for a concurrency slot.
 		void this.execute({ params, group, snapshot, runnerRef }).then((outcome) => {
+			record.outcome = outcome
+			record.settled = true
 			record.resolve(outcome)
+			this.settleGroup(group)
 		})
 
 		return promise
+	}
+
+	/**
+	 * Returns the current snapshot and, once the run has settled, its final
+	 * outcome. Scoped to the owning parent so one task cannot read another
+	 * task's runs. The record stays reachable until the parent clears its state.
+	 */
+	getRunResult(
+		runId: string,
+		parentTaskId: string,
+	): { snapshot: SubagentRunSnapshot; outcome?: SubagentToolOutcome } | undefined {
+		const groupId = this.runToGroup.get(runId)
+		const group = groupId ? this.groups.get(groupId) : undefined
+
+		if (!group || group.parentTaskId !== parentTaskId) {
+			return undefined
+		}
+
+		const run = group.runs.get(runId)
+
+		if (!run) {
+			return undefined
+		}
+
+		return { snapshot: run.snapshot, outcome: run.outcome }
+	}
+
+	/**
+	 * Finalizes a group after the parent turn registered every spawn it made.
+	 * Children keep running; the group finalizes when its last run settles.
+	 */
+	async sealGroup(groupId: string): Promise<void> {
+		const group = this.groups.get(groupId)
+
+		if (!group) {
+			return
+		}
+
+		group.sealed = true
+		await this.completeGroupIfDone(group)
 	}
 
 	/** Cancels one run. A queued run resolves without starting. */
@@ -230,8 +287,14 @@ export class SubagentManager {
 			run.runnerRef.current.requestCancel()
 		} else {
 			// Still queued behind a slot or the write lock: settle now instead of
-			// making the parent batch wait for an unrelated run to release it.
-			run.resolve(this.buildCancelledOutcome(run.snapshot, run.snapshot.runId, run.snapshot.agentName))
+			// leaving the record active until an unrelated run releases it.
+			const outcome = this.buildCancelledOutcome(run.snapshot, run.snapshot.runId, run.snapshot.agentName)
+			run.outcome = outcome
+			run.settled = true
+			run.resolve(outcome)
+			if (group) {
+				this.settleGroup(group)
+			}
 		}
 
 		if (group) {
@@ -259,6 +322,9 @@ export class SubagentManager {
 				continue
 			}
 
+			// The parent is leaving; every spawn it will make is already known.
+			group.sealed = true
+
 			for (const run of [...group.runs.values()]) {
 				// The promise is awaited for every run in the scope, not only for the
 				// ones this call cancelled: a run cancelled earlier (from the live
@@ -276,18 +342,6 @@ export class SubagentManager {
 		await Promise.allSettled(settlements)
 
 		for (const group of affected) {
-			await this.completeGroupIfDone(group)
-		}
-	}
-
-	/**
-	 * Settles a group after the parent turn has collected every spawn result.
-	 * Called by `Task#runSubagentBatch`, which is the only point that knows all
-	 * spawns of the turn are registered.
-	 */
-	async finalizeGroup(groupId: string): Promise<void> {
-		const group = this.groups.get(groupId)
-		if (group) {
 			await this.completeGroupIfDone(group)
 		}
 	}
@@ -459,6 +513,24 @@ export class SubagentManager {
 		}
 	}
 
+	/**
+	 * Finalizes a sealed group as soon as its last run settles. A run that ends
+	 * before the turn is sealed leaves the writes to the later seal.
+	 */
+	private settleGroup(group: GroupRecord): void {
+		if (!group.sealed) {
+			return
+		}
+
+		void this.completeGroupIfDone(group).catch((error) => {
+			this.options.log?.(
+				`[subagent] failed to finalize group ${group.groupId}: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			)
+		})
+	}
+
 	private async completeGroupIfDone(group: GroupRecord): Promise<void> {
 		// A finalizer already in flight owns the writes for this group; a second
 		// caller waits for it rather than returning early on `completedAt`.
@@ -467,17 +539,21 @@ export class SubagentManager {
 			return
 		}
 
-		if (this.disposed || group.removed || group.completedAt) {
+		if (this.disposed || group.removed || group.completedAt || !group.sealed) {
 			return
 		}
 
-		const runs = group.order
-			.map((runId) => group.runs.get(runId)?.snapshot)
-			.filter((snapshot): snapshot is SubagentRunSnapshot => !!snapshot)
+		const records = group.order
+			.map((runId) => group.runs.get(runId))
+			.filter((record): record is RunRecord => !!record)
 
-		if (runs.length === 0 || runs.some((snapshot) => !isTerminal(snapshot.status))) {
+		// A cancelled running child shows a terminal snapshot at once, but its
+		// promise settles only after the last save. Finalize on settlement.
+		if (records.length === 0 || records.some((record) => !record.settled)) {
 			return
 		}
+
+		const runs = records.map((record) => record.snapshot)
 
 		group.completedAt = Date.now()
 		this.scheduleEmit(group)

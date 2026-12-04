@@ -160,6 +160,7 @@ export type NativeToolArgs = {
 		model?: string
 		isolation?: "none" | "worktree"
 	}
+	get_subagent_result: { run_id: string }
 	run_slash_command: { command: string; args?: string }
 	skill: { skill: string; args?: string }
 	search_files: { path: string; regex: string; file_pattern?: string | null }
@@ -240,7 +241,7 @@ export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
 		tools: ["use_mcp_tool", "access_mcp_resource"],
 	},
 	modes: {
-		tools: ["switch_mode", "new_task", "spawn_subagent"],
+		tools: ["switch_mode", "new_task", "spawn_subagent", "get_subagent_result"],
 		alwaysAvailable: true,
 	},
 }
@@ -255,6 +256,7 @@ export const ALWAYS_AVAILABLE_TOOLS: ToolName[] = [
 	"run_slash_command",
 	"skill",
 	"spawn_subagent",
+	"get_subagent_result",
 ] as const
 
 /**

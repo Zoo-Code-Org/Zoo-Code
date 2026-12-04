@@ -16,7 +16,7 @@ const spawnSubagent: OpenAI.Chat.ChatCompletionTool = {
 		// the model to invent a value for optional fields (and often to emit an
 		// empty argument object instead). Same rationale as `read_command_output`.
 		description:
-			"Delegate an isolated investigation or implementation to a subagent. The subagent works in its own context and returns only a final summary; its tool output never enters this conversation. Call this tool multiple times in one response to run agents in parallel. Do not use it for work you can finish with a single read or edit. Only the agent, description and prompt arguments are required; model and isolation are optional.",
+			"Start a subagent in the background. This call returns immediately with a run_id; the subagent works in its own context and its tool output never enters this conversation. Use get_subagent_result with the run_id to read its status and final summary. Continue other work while it runs. Call this tool multiple times in one response to run agents in parallel. Do not use it for work you can finish with a single read or edit. Only the agent, description and prompt arguments are required; model and isolation are optional.",
 		parameters: {
 			type: "object",
 			properties: {

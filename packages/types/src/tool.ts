@@ -46,6 +46,7 @@ export const toolNames = [
 	"skill",
 	"generate_image",
 	"spawn_subagent",
+	"get_subagent_result",
 	"custom_tool",
 	"invalid_tool_call",
 ] as const

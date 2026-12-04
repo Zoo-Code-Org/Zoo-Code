@@ -1,15 +1,12 @@
 // npx vitest run core/task/__tests__/Task.subagent.spec.ts
 
-import { Anthropic } from "@anthropic-ai/sdk"
 import { TelemetryService } from "@roo-code/telemetry"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 import type { SubagentDefinition, SubagentRunSnapshot } from "@roo-code/types"
 
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
-import type { AssistantMessageContent } from "../../assistant-message/types"
 import type { ClineProvider } from "../../webview/ClineProvider"
 import { Task } from "../Task"
-import type { SubagentToolOutcome } from "../../subagents/types"
 
 vi.mock("../../../i18n", () => ({ t: (key: string) => key }))
 vi.mock("../../ignore/RooIgnoreController")
@@ -23,24 +20,26 @@ const definition: SubagentDefinition = {
 }
 
 function makeProvider(stateOverride: Record<string, unknown> = {}) {
-	const finalizeGroup = vi.fn(async () => undefined)
+	const sealGroup = vi.fn(async () => undefined)
+	const cancelAllForParent = vi.fn(async () => undefined)
+	const clearStateForParent = vi.fn()
 
 	const provider = {
 		log: vi.fn(),
 		context: makeExtensionContext({ globalStorageUri: makeUri("/mock/global-storage") }),
 		getState: vi.fn(async () => ({ mode: "code", currentApiConfigName: "default", ...stateOverride })),
-		getSubagentManager: () => ({ finalizeGroup }),
+		getSubagentManager: () => ({ sealGroup, cancelAllForParent, clearStateForParent }),
 		postMessageToWebview: vi.fn(async () => undefined),
 		postStateToWebviewThrottled: vi.fn(async () => undefined),
 		updateTaskHistory: vi.fn(async () => undefined),
 		taskHistoryStore: { get: vi.fn(() => undefined) },
 	}
 
-	return { provider, finalizeGroup }
+	return { provider, sealGroup, cancelAllForParent, clearStateForParent }
 }
 
 function makeTask({ headless = false, state = {} }: { headless?: boolean; state?: Record<string, unknown> } = {}) {
-	const { provider, finalizeGroup } = makeProvider(state)
+	const { provider, sealGroup, cancelAllForParent, clearStateForParent } = makeProvider(state)
 
 	const task = new Task({
 		provider: provider as unknown as ClineProvider,
@@ -51,150 +50,54 @@ function makeTask({ headless = false, state = {} }: { headless?: boolean; state?
 		...(headless ? { subagent: { runId: "child-1", groupId: "group-1", definition }, maxTurns: 5 } : {}),
 	})
 
-	return { task, provider, finalizeGroup }
+	return { task, provider, sealGroup, cancelAllForParent, clearStateForParent }
 }
 
-const outcome = (runId: string, overrides: Partial<SubagentToolOutcome> = {}): SubagentToolOutcome => ({
-	runId,
-	agentName: "explore",
-	status: "completed",
-	summary: `${runId} summary`,
-	filesRead: [],
-	filesModified: [],
-	toolCallCount: 1,
-	tokenUsage: { input: 10, output: 5 },
-	...overrides,
-})
-
-const toolResults = (task: Task) =>
-	task.userMessageContent.filter((block): block is Anthropic.ToolResultBlockParam => block.type === "tool_result")
-
-describe("Task subagent batch", () => {
+describe("Task subagent group", () => {
 	beforeEach(() => {
 		if (!TelemetryService.hasInstance()) {
 			TelemetryService.createInstance([])
 		}
 	})
 
-	it("pushes one tool_result per spawn in call order, regardless of completion order", async () => {
-		const { task, finalizeGroup } = makeTask()
+	it("seals the group without waiting for the children", () => {
+		const { task, sealGroup } = makeTask()
 		const groupId = task.getSubagentGroupId("tool-1")
-		const toolResultsBefore = toolResults(task).length
 
-		let resolveFirst!: (value: SubagentToolOutcome) => void
-		let resolveSecond!: (value: SubagentToolOutcome) => void
+		task.sealSubagentGroup()
 
-		task.registerSubagentCall(
-			"tool-1",
-			new Promise<SubagentToolOutcome>((resolve) => {
-				resolveFirst = resolve
-			}),
-		)
-		task.registerSubagentCall(
-			"tool-2",
-			new Promise<SubagentToolOutcome>((resolve) => {
-				resolveSecond = resolve
-			}),
-		)
-
-		expect(task.hasQueuedSubagentBatch()).toBe(true)
-
-		const batch = task.runSubagentBatch({ immediate: true })
-		resolveSecond(outcome("run-2", { summary: "second finished" }))
-		resolveFirst(outcome("run-1", { summary: "first finished" }))
-		await batch
-
-		const results = toolResults(task).slice(toolResultsBefore)
-
-		expect(results.map((result) => result.tool_use_id)).toEqual(["tool-1", "tool-2"])
-		expect(results[0].content).toContain("first finished")
-		expect(results[1].content).toContain("second finished")
-		expect(task.hasQueuedSubagentBatch()).toBe(false)
-		expect(task.userMessageContentReady).toBe(true)
+		expect(sealGroup).toHaveBeenCalledWith(groupId)
 		expect(task["currentSubagentGroupId"]).toBeUndefined()
-		expect(finalizeGroup).toHaveBeenCalledWith(groupId)
 	})
 
-	it("keeps parent context isolated: only the structured summary reaches the parent turn", async () => {
-		const { task } = makeTask()
-		const clineMessagesBefore = task.clineMessages.length
-		const apiHistoryBefore = [...task.apiConversationHistory]
+	it("seals a group once and ignores a later seal", () => {
+		const { task, sealGroup } = makeTask()
 
-		task.registerSubagentCall("tool-1", Promise.resolve(outcome("run-1")))
+		task.getSubagentGroupId("tool-1")
+		task.sealSubagentGroup()
+		task.sealSubagentGroup()
 
-		await task.runSubagentBatch({ immediate: true })
-
-		const results = toolResults(task)
-
-		expect(results).toHaveLength(1)
-		expect(results[0].content).toContain('Subagent "explore" completed')
-		expect(results[0].content).toContain("run-1 summary")
-		expect(task.clineMessages).toHaveLength(clineMessagesBefore)
-		expect(task.apiConversationHistory).toEqual(apiHistoryBefore)
+		expect(sealGroup).toHaveBeenCalledTimes(1)
 	})
 
-	it("marks a failed run as a tool error and survives a rejected promise", async () => {
-		const { task } = makeTask()
+	it("stops every child before completion or delegation", async () => {
+		const { task, cancelAllForParent, clearStateForParent } = makeTask()
 
-		task.registerSubagentCall(
-			"tool-1",
-			Promise.reject(new Error("runner exploded")) as Promise<SubagentToolOutcome>,
-		)
-		task.registerSubagentCall(
-			"tool-2",
-			Promise.resolve(outcome("run-2", { status: "failed", error: "no completion", summary: "" })),
-		)
+		await task.stopBackgroundSubagents()
 
-		await task.runSubagentBatch({ immediate: true })
-
-		const [rejected, failed] = toolResults(task)
-
-		expect(rejected).toMatchObject({ tool_use_id: "tool-1", is_error: true })
-		expect(rejected.content).toContain("runner exploded")
-		expect(failed).toMatchObject({ tool_use_id: "tool-2", is_error: true })
+		expect(cancelAllForParent).toHaveBeenCalledWith(task.taskId)
+		expect(clearStateForParent).toHaveBeenCalledWith(task.taskId)
 	})
 
-	it("waits for the assistant turn to finish presenting before settling", async () => {
-		const { task } = makeTask()
-		let settled = false
+	it("forgets the pending group when background subagents stop", async () => {
+		const { task, sealGroup } = makeTask()
+		task.getSubagentGroupId("tool-1")
 
-		task.registerSubagentCall("tool-1", Promise.resolve(outcome("run-1")))
+		await task.stopBackgroundSubagents()
+		task.sealSubagentGroup()
 
-		const batch = task.runSubagentBatch().then(() => {
-			settled = true
-		})
-
-		await new Promise((resolve) => setTimeout(resolve, 5))
-		expect(settled).toBe(false)
-
-		task.didCompleteReadingStream = true
-		task.currentStreamingContentIndex = task.assistantMessageContent.length
-		await batch
-
-		expect(settled).toBe(true)
-		expect(task.userMessageContentReady).toBe(true)
-	})
-
-	it("releases the turn when a spawn request produced no run", async () => {
-		const { task, finalizeGroup } = makeTask()
-
-		task.assistantMessageContent = [
-			{
-				type: "tool_use",
-				id: "tool-1",
-				name: "spawn_subagent",
-				params: {},
-				partial: false,
-			} as AssistantMessageContent,
-		]
-		task.didCompleteReadingStream = true
-		task.currentStreamingContentIndex = 1
-
-		await task.runSubagentBatch()
-
-		expect(task.userMessageContentReady).toBe(true)
-		expect(toolResults(task)).toHaveLength(0)
-		expect(finalizeGroup).not.toHaveBeenCalled()
+		expect(sealGroup).not.toHaveBeenCalled()
+		expect(task["currentSubagentGroupId"]).toBeUndefined()
 	})
 })
 

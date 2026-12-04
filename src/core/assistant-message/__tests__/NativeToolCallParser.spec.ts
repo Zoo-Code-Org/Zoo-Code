@@ -70,6 +70,34 @@ describe("NativeToolCallParser", () => {
 			})
 		})
 
+		describe("get_subagent_result tool", () => {
+			it("should parse run_id into typed nativeArgs", () => {
+				const toolCall = {
+					id: "toolu_result",
+					name: "get_subagent_result" as const,
+					arguments: JSON.stringify({ run_id: "run-123" }),
+				}
+
+				const result = NativeToolCallParser.parseToolCall(toolCall)
+
+				expect(result).not.toBeNull()
+				expect(result?.type).toBe("tool_use")
+				if (result?.type === "tool_use") {
+					expect(result.nativeArgs).toEqual({ run_id: "run-123" })
+				}
+			})
+
+			it("should fail (return null) without run_id", () => {
+				const toolCall = {
+					id: "toolu_result2",
+					name: "get_subagent_result" as const,
+					arguments: JSON.stringify({}),
+				}
+
+				expect(NativeToolCallParser.parseToolCall(toolCall)).toBeNull()
+			})
+		})
+
 		describe("read_file tool", () => {
 			it("should parse minimal single-file read_file args", () => {
 				const toolCall = {

@@ -26,6 +26,7 @@ const ALL_TOOLS = [
 	tool("write_to_file"),
 	tool("execute_command"),
 	tool("spawn_subagent"),
+	tool("get_subagent_result"),
 	tool("resume_subagent"),
 	tool("new_task"),
 	tool("ask_followup_question"),
@@ -38,7 +39,7 @@ describe("filterToolsForSubagent", () => {
 		const names = toolNames(
 			filterToolsForSubagent(ALL_TOOLS, {
 				...baseDefinition,
-				tools: ["spawn_subagent", "new_task", "read_file"],
+				tools: ["spawn_subagent", "get_subagent_result", "new_task", "read_file"],
 			}),
 		)
 

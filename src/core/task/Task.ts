@@ -151,9 +151,8 @@ import { detachOnAbort } from "../../api/providers/utils/abort-signal"
 import { getApiRequestTimeout } from "../../api/providers/utils/timeout-config"
 import { shouldAddUserMessageToHistory } from "./messageCounting"
 import { type TaskExecutionContext } from "./providerHandoff"
-import type { SubagentTaskContext, SubagentToolOutcome } from "../subagents/types"
+import type { SubagentTaskContext } from "../subagents/types"
 import type { SubagentRunSnapshot } from "@roo-code/types"
-import { formatSubagentOutcome } from "../subagents/formatSubagentResult"
 import { filterToolsForSubagent, filterAllowedFunctionNamesForSubagent } from "../subagents/toolFilter"
 import { SUBAGENT_TOOL_PROTOCOL } from "../subagents/prompt"
 import { abort, abortReason, initialRunState, type Ask, type RunEvent, type RunState } from "./run-state/runState"
@@ -364,9 +363,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	subagentTerminalError?: string
 	/** Final `attempt_completion` result of a headless run. */
 	subagentSummary?: string
-	private subagentBatch?: {
-		calls: Array<{ toolUseId: string; promise: Promise<SubagentToolOutcome> }>
-	}
 	/** First spawn tool call of the current turn; all spawns of a turn share it. */
 	private currentSubagentGroupId?: string
 
@@ -703,22 +699,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return true
 	}
 
-	/**
-	 * Registers a `spawn_subagent` call with the current turn's batch. The
-	 * presenter keeps the tool_result open; `runSubagentBatch` fills it once the
-	 * turn's presentation is complete, so parallel children never interleave
-	 * their results into the parent conversation.
-	 */
-	public registerSubagentCall(toolUseId: string, promise: Promise<SubagentToolOutcome>): void {
-		this.subagentBatch ??= { calls: [] }
-		this.subagentBatch.calls.push({ toolUseId, promise })
-	}
-
-	/** True while a spawn batch still owes tool_results to the current turn. */
-	public hasQueuedSubagentBatch(): boolean {
-		return (this.subagentBatch?.calls.length ?? 0) > 0
-	}
-
 	/** True when the current assistant message asked for at least one spawn. */
 	private hasSubagentSpawnToolUse(): boolean {
 		return this.assistantMessageContent.some(
@@ -728,8 +708,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	/**
 	 * Returns the group id shared by every spawn of this turn. The first spawn's
-	 * tool_use id is the group id, which makes the batch id stable across
-	 * reloads without extra persistence.
+	 * run id is the group id, which makes the group stable across reloads
+	 * without extra persistence.
 	 */
 	public getSubagentGroupId(toolUseId: string): string {
 		this.currentSubagentGroupId ??= toolUseId
@@ -737,90 +717,45 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	/**
-	 * True when the assistant turn has finished streaming and every block has
-	 * been presented. The subagent flush waits for this so a late spawn block
-	 * cannot join the batch after results were already pushed.
+	 * Marks the current turn's spawn group complete. The children keep running
+	 * in the background; the manager persists the group once its last run
+	 * settles. Sealing does not wait, so the parent can make its next request.
 	 */
-	private isAssistantTurnFullyPresented(): boolean {
-		if (!this.didCompleteReadingStream || this.dispatchState !== DispatchState.IDLE) {
-			return false
+	public sealSubagentGroup(): void {
+		const groupId = this.currentSubagentGroupId
+		this.currentSubagentGroupId = undefined
+
+		if (!groupId) {
+			return
 		}
 
-		if (this.currentStreamingContentIndex < this.assistantMessageContent.length) {
-			return false
+		const manager = this.providerRef.deref()?.getSubagentManager?.()
+
+		if (!manager) {
+			return
 		}
 
-		return this.assistantMessageContent.every((block) => !block.partial)
+		void manager.sealGroup(groupId).catch((error) => {
+			console.error(`[Task#sealSubagentGroup] failed to seal ${groupId}:`, error)
+		})
 	}
 
 	/**
-	 * Awaits every queued subagent and pushes one ordered tool_result per call.
-	 *
-	 * Results keep call order rather than completion order so the parent sees a
-	 * deterministic transcript. Cancellation is a normal terminal outcome: the
-	 * runner resolves with a `cancelled` snapshot, never rejects.
+	 * Stops every headless child before the parent completes or delegates. A
+	 * task that has left the active turn cannot collect background results, so
+	 * the runs end with it instead of outliving it.
 	 */
-	public async runSubagentBatch(options: { immediate?: boolean } = {}): Promise<void> {
-		const requested = this.hasQueuedSubagentBatch() || this.hasSubagentSpawnToolUse()
-
-		if (!requested) {
-			return
-		}
-
-		if (!options.immediate) {
-			await pWaitFor(() => this.isAssistantTurnFullyPresented() || this.abort || this.abandoned)
-		}
-
-		if (this.abort || this.abandoned) {
-			return
-		}
-
-		const batch = this.subagentBatch
-
-		// Presentation can finish without a batch when every spawn was rejected
-		// before it registered (disabled tool, unknown agent, bad params). The
-		// presenter's ready latch then needs this turn to release it instead.
-		if (!batch) {
-			this.userMessageContentReady = true
-			return
-		}
-
-		this.subagentBatch = undefined
-		const groupId = this.currentSubagentGroupId
-
-		for (const call of batch.calls) {
-			let outcome: SubagentToolOutcome
-
-			try {
-				outcome = await call.promise
-			} catch (error) {
-				outcome = {
-					runId: call.toolUseId,
-					agentName: "unknown",
-					status: "failed",
-					summary: "",
-					error: error instanceof Error ? error.message : String(error),
-					filesRead: [],
-					filesModified: [],
-					toolCallCount: 0,
-					tokenUsage: { input: 0, output: 0 },
-				}
-			}
-
-			this.pushToolResultToUserContent({
-				type: "tool_result",
-				tool_use_id: sanitizeToolUseId(call.toolUseId),
-				content: formatSubagentOutcome(outcome),
-				...(outcome.status === "failed" ? { is_error: true } : {}),
-			})
-		}
-
+	public async stopBackgroundSubagents(): Promise<void> {
 		this.currentSubagentGroupId = undefined
-		this.userMessageContentReady = true
 
-		if (groupId) {
-			await this.providerRef.deref()?.getSubagentManager?.()?.finalizeGroup(groupId)
+		const manager = this.providerRef.deref()?.getSubagentManager?.()
+
+		if (!manager) {
+			return
 		}
+
+		await manager.cancelAllForParent(this.taskId)
+		manager.clearStateForParent(this.taskId)
 	}
 
 	/**
@@ -5600,13 +5535,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				}
 
 				if (hasTextContent || hasToolUses) {
-					// A spawn request owns the rest of this turn: wait for the
-					// presentation to finish and the children to settle, then push
-					// their results in call order before the next request.
-					if (this.hasQueuedSubagentBatch() || this.hasSubagentSpawnToolUse()) {
-						await this.runSubagentBatch()
-					}
-
 					// NOTE: This comment is here for future reference - this was a
 					// workaround for `userMessageContent` not getting set to true.
 					// It was due to it not recursively calling for partial blocks
@@ -5635,6 +5563,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						throw new Error(
 							`[RooCode#recursivelyMakeRooRequests] task ${this.taskId}.${this.instanceId} aborted`,
 						)
+					}
+
+					// Seal the turn's spawn group after every tool block has executed.
+					// Sealing earlier races the presenter: the stream can end before
+					// the first spawn registers its group. The children keep running;
+					// the parent polls with get_subagent_result on a later turn.
+					if (this.hasSubagentSpawnToolUse()) {
+						this.sealSubagentGroup()
 					}
 
 					// A headless run accepts its own completion in `ask`; end the

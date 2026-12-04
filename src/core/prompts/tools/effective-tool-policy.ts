@@ -354,11 +354,12 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 		allowedToolNames.delete("use_mcp_tool")
 	}
 
-	// 10b. Drop spawn_subagent unless the feature is enabled. A disabledTools
-	//      entry can also remove it (step 9), but the feature flag is the
-	//      primary gate for every mode, including custom modes.
+	// 10b. Drop the subagent tools unless the feature is enabled. A
+	//      disabledTools entry can remove them too (step 9), but the feature
+	//      flag is the primary gate for every mode, including custom modes.
 	if (subagentsEnabled !== true) {
 		allowedToolNames.delete("spawn_subagent")
+		allowedToolNames.delete("get_subagent_result")
 	}
 
 	// 11. Protocol guarantee: re-add every protocol tool that the effective

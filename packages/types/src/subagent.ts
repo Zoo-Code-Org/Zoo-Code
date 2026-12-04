@@ -211,6 +211,7 @@ export const MAX_SUBAGENT_MAX_TURNS = 100
  */
 export const SUBAGENT_FORBIDDEN_TOOLS = [
 	"spawn_subagent",
+	"get_subagent_result",
 	"resume_subagent",
 	"new_task",
 	"ask_followup_question",

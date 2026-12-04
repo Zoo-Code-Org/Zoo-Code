@@ -36,6 +36,7 @@ import { switchModeTool } from "../tools/SwitchModeTool"
 import { attemptCompletionTool, AttemptCompletionCallbacks } from "../tools/AttemptCompletionTool"
 import { newTaskTool } from "../tools/NewTaskTool"
 import { subagentTool } from "../tools/SubagentTool"
+import { getSubagentResultTool } from "../tools/GetSubagentResultTool"
 import { updateTodoListTool } from "../tools/UpdateTodoListTool"
 import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
@@ -47,14 +48,6 @@ import { codebaseSearchTool } from "../tools/CodebaseSearchTool"
 
 import { formatResponse } from "../prompts/responses"
 import { sanitizeToolUseId } from "../../utils/tool-id"
-
-/**
- * True when a `spawn_subagent` batch still owes tool_results for this turn.
- * Test doubles that model only the presentation surface omit the method.
- */
-function hasQueuedSubagentBatch(cline: Task): boolean {
-	return typeof cline.hasQueuedSubagentBatch === "function" && cline.hasQueuedSubagentBatch()
-}
 
 /**
  * Maps a raw, potentially model-controlled tool name to a safe analytics key.
@@ -1059,11 +1052,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "new_task":
-					// A new_task ends this task. Collect every in-flight subagent
-					// first so its result reaches the conversation before delegation.
-					if (hasQueuedSubagentBatch(cline)) {
-						await cline.runSubagentBatch({ immediate: true })
-					}
+					// A new_task ends this task. Stop every background child first;
+					// the parent leaves the stack and cannot collect their results.
+					await cline.stopBackgroundSubagents()
 					await checkpointSaveAndMark(cline)
 					await newTaskTool.handle(cline, block as ToolUse<"new_task">, {
 						askApproval,
@@ -1074,6 +1065,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					break
 				case "spawn_subagent":
 					await subagentTool.handle(cline, block as ToolUse<"spawn_subagent">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "get_subagent_result":
+					await getSubagentResultTool.handle(cline, block as ToolUse<"get_subagent_result">, {
 						askApproval,
 						handleError,
 						pushToolResult,
@@ -1208,12 +1207,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			// true when out of bounds. This gracefully allows the stream to
 			// continue on and all potential content blocks be presented.
 			// Last block is complete and it is finished executing
-			// A queued subagent batch keeps the turn open: its tool_results are
-			// pushed in call order by `runSubagentBatch`, which owns the ready
-			// latch for that turn.
-			if (!hasQueuedSubagentBatch(cline)) {
-				cline.userMessageContentReady = true // Will allow `pWaitFor` to continue.
-			}
+			// A spawn tool result is pushed synchronously while it executes, so
+			// the turn can become ready even while the child keeps running.
+			cline.userMessageContentReady = true // Will allow `pWaitFor` to continue.
 		}
 
 		// Call next block if it exists (if not then read stream will call it
@@ -1229,7 +1225,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 		} else {
 			// CRITICAL FIX: If we're out of bounds and the stream is complete, set userMessageContentReady
 			// This handles the case where assistantMessageContent is empty or becomes empty after processing
-			if (cline.didCompleteReadingStream && !hasQueuedSubagentBatch(cline)) {
+			if (cline.didCompleteReadingStream) {
 				cline.userMessageContentReady = true
 			}
 		}

@@ -37,7 +37,6 @@ function makeHarness({ nested = false, enabled = true }: { nested?: boolean; ena
 	const pushToolResult = vi.fn()
 	const handleError = vi.fn()
 	const say = vi.fn(async () => undefined)
-	const registerSubagentCall = vi.fn()
 	const sayAndCreateMissingParamError = vi.fn(async () => "missing parameter")
 
 	// Mirrors `Task#getSubagentGroupId`: the first spawn of a turn names the group.
@@ -53,7 +52,6 @@ function makeHarness({ nested = false, enabled = true }: { nested?: boolean; ena
 			}),
 		},
 		getSubagentGroupId: vi.fn((toolUseId: string) => (groupId ??= toolUseId)),
-		registerSubagentCall,
 		say,
 		consecutiveMistakeCount: 0,
 		recordToolError: vi.fn(),
@@ -87,14 +85,13 @@ function makeHarness({ nested = false, enabled = true }: { nested?: boolean; ena
 		callbacks,
 		callbacksFor,
 		pushToolResult,
-		registerSubagentCall,
 		say,
 		sayAndCreateMissingParamError,
 	}
 }
 
 describe("SubagentTool", () => {
-	it("starts a run, registers the promise and shows the spawn row without a tool result", async () => {
+	it("starts a background run, shows the spawn row and returns the run id immediately", async () => {
 		const harness = makeHarness()
 
 		await subagentTool.handle(
@@ -117,9 +114,41 @@ describe("SubagentTool", () => {
 			groupId: expect.stringMatching(/^tool-1-/),
 			toolUseId: "tool-1",
 		})
-		expect(harness.registerSubagentCall).toHaveBeenCalledWith("tool-1", expect.any(Promise))
 		expect(harness.say).toHaveBeenCalledWith("tool", expect.stringContaining('"tool":"spawnSubagent"'))
-		expect(harness.pushToolResult).not.toHaveBeenCalled()
+		expect(harness.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("started in the background"))
+		expect(harness.pushToolResult).toHaveBeenCalledWith(
+			expect.stringContaining("Call get_subagent_result with run_id"),
+		)
+	})
+
+	it("returns the run id without waiting for a run that never settles", async () => {
+		const harness = makeHarness()
+		harness.manager.spawn.mockImplementationOnce(() => new Promise<SubagentToolOutcome>(() => {}))
+
+		await subagentTool.handle(
+			harness.task,
+			harness.block({ agent: "explore", description: "Find auth", prompt: "Locate auth" }),
+			harness.callbacks,
+		)
+
+		expect(harness.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("started in the background"))
+		expect(harness.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("run_id:"))
+	})
+
+	it("reports a spawn that the manager refuses before it starts", async () => {
+		const harness = makeHarness()
+		harness.manager.spawn.mockImplementationOnce(() => {
+			throw new Error("Duplicate subagent run id: tool-1")
+		})
+
+		await subagentTool.handle(
+			harness.task,
+			harness.block({ agent: "explore", description: "Find auth", prompt: "Locate auth" }),
+			harness.callbacks,
+		)
+
+		expect(harness.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Duplicate subagent run id"))
+		expect(harness.say).not.toHaveBeenCalled()
 	})
 
 	it("shows one group row for a parallel batch instead of a row per spawn", async () => {
@@ -129,7 +158,7 @@ describe("SubagentTool", () => {
 		await subagentTool.handle(harness.task, harness.block(args, "tool-1"), harness.callbacksFor("tool-1"))
 		await subagentTool.handle(harness.task, harness.block(args, "tool-2"), harness.callbacksFor("tool-2"))
 
-		expect(harness.registerSubagentCall).toHaveBeenCalledTimes(2)
+		expect(harness.pushToolResult).toHaveBeenCalledTimes(2)
 		expect(harness.say).toHaveBeenCalledTimes(1)
 		expect(harness.manager.spawn).toHaveBeenLastCalledWith(
 			expect.objectContaining({
@@ -194,7 +223,6 @@ describe("SubagentTool", () => {
 		)
 
 		expect(harness.manager.spawn).not.toHaveBeenCalled()
-		expect(harness.registerSubagentCall).not.toHaveBeenCalled()
 		expect(harness.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Subagents are disabled"))
 	})
 

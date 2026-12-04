@@ -154,11 +154,53 @@ describe("SubagentManager", () => {
 		])
 	})
 
+	it("keeps the settled outcome available to the owning parent", async () => {
+		const run = spawn()
+		await flush()
+
+		expect(manager.getRunResult("run-1", "parent-1")).toMatchObject({
+			snapshot: expect.objectContaining({ runId: "run-1", status: "running" }),
+		})
+		expect(manager.getRunResult("run-1", "parent-1")?.outcome).toBeUndefined()
+
+		factory.runs[0].resolve(outcome("run-1"))
+		await run
+
+		const result = manager.getRunResult("run-1", "parent-1")
+
+		expect(result?.snapshot).toMatchObject({ runId: "run-1", status: "completed" })
+		expect(result?.outcome).toMatchObject({ runId: "run-1", summary: "run-1 summary" })
+	})
+
+	it("hides a run from a different parent task", async () => {
+		const run = spawn()
+		await flush()
+		factory.runs[0].resolve(outcome("run-1"))
+		await run
+
+		expect(manager.getRunResult("run-1", "parent-2")).toBeUndefined()
+		expect(manager.getRunResult("missing-run", "parent-1")).toBeUndefined()
+	})
+
+	it("does not finalize a group before its turn is sealed", async () => {
+		const run = spawn()
+		await flush()
+		factory.runs[0].resolve(outcome("run-1"))
+		await run
+		await flush()
+
+		expect(parentTask.updateSubagentGroupMessage).not.toHaveBeenCalled()
+
+		await manager.sealGroup("group-1")
+
+		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
+	})
+
 	it("rejects a second run that reuses a run id", async () => {
 		const first = spawn({ runId: "run-dup" })
 		await flush()
 
-		await expect(spawn({ runId: "run-dup" })).rejects.toThrow("Duplicate subagent run id: run-dup")
+		expect(() => spawn({ runId: "run-dup" })).toThrow("Duplicate subagent run id: run-dup")
 		expect(factory.runs).toHaveLength(1)
 
 		factory.runs[0].resolve(outcome("run-dup"))
@@ -325,14 +367,14 @@ describe("SubagentManager", () => {
 		factory.runs[0].resolve(outcome("run-1"))
 		await run
 
-		const first = manager.finalizeGroup("group-1")
+		const first = manager.sealGroup("group-1")
 		await flush()
 		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
 
 		// A second caller (a delete reaching the same group) must not return
 		// while the leader write is still in flight.
 		let secondSettled = false
-		const second = manager.finalizeGroup("group-1").then(() => {
+		const second = manager.sealGroup("group-1").then(() => {
 			secondSettled = true
 		})
 		await flush()
@@ -354,7 +396,7 @@ describe("SubagentManager", () => {
 		factory.runs[0].resolve(outcome("run-1"))
 		await run
 
-		await expect(manager.finalizeGroup("group-1")).resolves.toBeUndefined()
+		await expect(manager.sealGroup("group-1")).resolves.toBeUndefined()
 
 		expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk full"))
 		expect(provider.taskHistoryStore.atomicReadAndUpdate).toHaveBeenCalledTimes(1)
@@ -369,7 +411,7 @@ describe("SubagentManager", () => {
 		factory.runs[1].resolve(outcome("run-2", { status: "failed", error: "boom" }))
 		await Promise.all([first, second])
 
-		await manager.finalizeGroup("group-1")
+		await manager.sealGroup("group-1")
 		await flush()
 
 		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
@@ -381,7 +423,7 @@ describe("SubagentManager", () => {
 		expect(provider.taskHistoryStore.atomicReadAndUpdate).toHaveBeenCalledTimes(2)
 		expect(provider.taskHistoryStore.atomicReadAndUpdate).toHaveBeenCalledWith("run-1", expect.any(Function))
 
-		await manager.finalizeGroup("group-1")
+		await manager.sealGroup("group-1")
 		expect(parentTask.updateSubagentGroupMessage).toHaveBeenCalledTimes(1)
 	})
 
@@ -393,7 +435,7 @@ describe("SubagentManager", () => {
 		factory.runs[0].resolve(outcome("run-1"))
 		await run
 
-		await manager.finalizeGroup("group-1")
+		await manager.sealGroup("group-1")
 
 		expect(provider.taskHistoryStore.atomicReadAndUpdate).not.toHaveBeenCalled()
 	})
@@ -406,7 +448,7 @@ describe("SubagentManager", () => {
 		factory.runs[0].resolve(outcome("run-1"))
 		await run
 
-		await expect(manager.finalizeGroup("group-1")).resolves.toBeUndefined()
+		await expect(manager.sealGroup("group-1")).resolves.toBeUndefined()
 		expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("store locked"))
 	})
 
@@ -414,7 +456,7 @@ describe("SubagentManager", () => {
 		const first = spawn()
 		await flush()
 
-		await manager.finalizeGroup("group-1")
+		await manager.sealGroup("group-1")
 		expect(parentTask.updateSubagentGroupMessage).not.toHaveBeenCalled()
 
 		factory.runs[0].resolve(outcome("run-1"))
@@ -478,7 +520,7 @@ describe("SubagentManager", () => {
 
 		// Finalizing the removed group writes no history metadata and no leader
 		// message, so a deleted parent leaves nothing behind.
-		await manager.finalizeGroup("group-1")
+		await manager.sealGroup("group-1")
 		expect(parentTask.updateSubagentGroupMessage).not.toHaveBeenCalled()
 		expect(provider.taskHistoryStore.atomicReadAndUpdate).not.toHaveBeenCalled()
 

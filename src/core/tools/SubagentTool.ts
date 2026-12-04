@@ -1,6 +1,6 @@
 import crypto from "crypto"
 
-import type { SubagentSpawnRequest } from "../subagents/types"
+import type { SubagentSpawnRequest, SubagentToolOutcome } from "../subagents/types"
 import type { SpawnSubagentParams as ManagerSpawnParams } from "../subagents/SubagentManager"
 
 import { Task } from "../task/Task"
@@ -18,11 +18,11 @@ interface SpawnSubagentToolParams {
 }
 
 /**
- * `spawn_subagent` starts one headless child and returns immediately.
+ * `spawn_subagent` starts one headless child in the background and returns
+ * immediately with the run id.
  *
- * The parent's tool_result stays open until `Task#runSubagentBatch` collects
- * every spawn of the turn, so the child's output never enters this
- * conversation directly.
+ * The child's output never enters this conversation directly. The parent reads
+ * the final result later with `get_subagent_result`.
  */
 export class SubagentTool extends BaseTool<"spawn_subagent"> {
 	readonly name = "spawn_subagent" as const
@@ -100,8 +100,22 @@ export class SubagentTool extends BaseTool<"spawn_subagent"> {
 			toolUseId: toolCallId,
 		}
 
-		const promise = manager.spawn(spawnParams)
-		task.registerSubagentCall(toolCallId, promise)
+		let promise: Promise<SubagentToolOutcome>
+
+		try {
+			promise = manager.spawn(spawnParams)
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error)
+			pushToolResult(formatResponse.toolError(message))
+			return
+		}
+
+		// The parent never awaits the run. Keep a rejection observer so a
+		// failure that escapes the manager cannot become an unhandled rejection.
+		void promise.catch((error) => {
+			provider.log?.(`[subagent] run ${runId} failed: ${error instanceof Error ? error.message : String(error)}`)
+		})
+
 		task.consecutiveMistakeCount = 0
 
 		// Only the leader row renders, and it renders the whole group card.
@@ -119,6 +133,14 @@ export class SubagentTool extends BaseTool<"spawn_subagent"> {
 				}),
 			)
 		}
+
+		pushToolResult(
+			[
+				`Subagent "${definition.name}" started in the background (run_id: ${runId}).`,
+				"Its tool output stays out of this conversation.",
+				`Call get_subagent_result with run_id "${runId}" to read its status and final summary.`,
+			].join("\n"),
+		)
 	}
 
 	override async handlePartial(_task: Task, _block: ToolUse<"spawn_subagent">): Promise<void> {

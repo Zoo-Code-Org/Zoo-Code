@@ -23,6 +23,7 @@ function policyFor(
 		todoListEnabled: boolean
 		codeIndexManager: CodeIndexManager
 		allowedMcpServers: string[]
+		subagentsEnabled: boolean
 	}> = {},
 ): EffectiveToolPolicy {
 	const customMode: ModeConfig = {
@@ -58,6 +59,16 @@ function enabledCodeIndexManager(): CodeIndexManager {
 function modelInfo(partial?: Partial<ModelInfo>): ModelInfo {
 	return { contextWindow: 100_000, supportsPromptCache: true, ...partial }
 }
+
+it("keeps the subagent tools together behind the feature flag", () => {
+	const off = policyFor(["read"], { subagentsEnabled: false })
+	expect(off.tools.has("spawn_subagent")).toBe(false)
+	expect(off.tools.has("get_subagent_result")).toBe(false)
+
+	const on = policyFor(["read"], { subagentsEnabled: true })
+	expect(on.tools.has("spawn_subagent")).toBe(true)
+	expect(on.tools.has("get_subagent_result")).toBe(true)
+})
 
 describe("resolveEffectiveToolPolicy - groups", () => {
 	it("grants read-group tools for a read mode", () => {

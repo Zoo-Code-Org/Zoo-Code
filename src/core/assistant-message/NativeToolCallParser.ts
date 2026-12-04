@@ -1103,6 +1103,14 @@ export class NativeToolCallParser {
 					}
 					break
 
+				case "get_subagent_result":
+					if (args.run_id !== undefined) {
+						nativeArgs = {
+							run_id: args.run_id,
+						} as NativeArgsFor<TName>
+					}
+					break
+
 				default:
 					if (customToolRegistry.has(resolvedName)) {
 						nativeArgs = args as NativeArgsFor<TName>
