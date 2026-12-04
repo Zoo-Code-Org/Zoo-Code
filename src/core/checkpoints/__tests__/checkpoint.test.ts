@@ -262,17 +262,27 @@ describe("Checkpoint functionality", () => {
 				text: "Message 3",
 			}
 			const retainedApi = mockTask.apiConversationHistory.slice(0, 2)
-			mockCheckpointService.restoreCheckpoint.mockImplementationOnce(async () => {
-				mockTask.apiConversationHistory.push({ ...mockTask.apiConversationHistory[2], ts: 5 })
+			let finishRestore!: () => void
+			const restorePending = new Promise<void>((resolve) => {
+				finishRestore = resolve
 			})
+			mockCheckpointService.restoreCheckpoint.mockReturnValueOnce(restorePending)
 
-			await checkpointRestore(mockTask, {
+			const restoration = checkpointRestore(mockTask, {
 				ts: 3,
 				messageId: "selected",
 				commitHash: RESTORE_HASH,
 				mode: "restore",
 				operation: "delete",
 			})
+
+			await vi.waitFor(() => expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH))
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+
+			mockTask.apiConversationHistory.push({ ...mockTask.apiConversationHistory[2], ts: 5 })
+			finishRestore()
+			await restoration
 
 			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledExactlyOnceWith(RESTORE_HASH)
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith(retainedApi)
