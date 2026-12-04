@@ -34,13 +34,14 @@ async function mountHandler(): Promise<Handler> {
 	return captured
 }
 
-const say = (ts: number, text: string, partial: boolean): ClineMessage =>
+const say = (ts: number, text: string, partial: boolean, executionId?: string): ClineMessage =>
 	({
 		ts,
 		type: "say",
 		say: "command_output",
 		text,
 		partial,
+		progressStatus: executionId ? { executionId } : undefined,
 	}) satisfies ClineMessage
 
 const updated = (msg: ClineMessage): ExtensionMessage =>
@@ -231,8 +232,43 @@ describe("useMessageHandlers command_output rendering", () => {
 		handler(updated(say(1005, "totally unrelated", false)))
 
 		const boxes = commandOutputBoxes()
-		expect(boxes.map((m) => m.id)).toStrictEqual(["1000", "1005"])
+		expect(boxes.map((m) => m.id).sort()).toStrictEqual(["1000", "1005"])
 		expect(boxes.find((m) => m.id === "1000")?.partial).toBe(true)
+	})
+
+	it("retires by executionId even when truncation breaks the text prefix", async () => {
+		const handler = await mountHandler()
+
+		// Large-output shape: the finalized text is head + omission marker +
+		// tail, so it is neither a prefix-superset of the partial nor textually
+		// comparable. The executionId still correlates the frames exactly.
+		handler(updated(say(1000, "A output line 1\nA output line 2\n...long stream", true, "exec-1")))
+		handler(updated(say(2000, "B output", true, "exec-2")))
+		handler(updated(say(1005, "A output line 1\n...[output truncated]...last lines", false, "exec-1")))
+
+		const boxes = commandOutputBoxes()
+		expect(boxes.map((m) => m.id).sort()).toStrictEqual(["1005", "2000"])
+		expect(boxes.find((m) => m.id === "2000")?.partial).toBe(true)
+		expect(boxes.find((m) => m.id === "2000")?.toolData?.executionId).toBe("exec-2")
+	})
+
+	it("preserves command metadata when the new-ts final replaces the matched box", async () => {
+		const handler = await mountHandler()
+
+		// The ask consumes pendingCommandRef into the partial's toolData; the
+		// final arrives after the ref was cleared and must still carry "pwd".
+		handler({
+			type: "messageUpdated",
+			clineMessage: { ts: 900, type: "ask", ask: "command", text: "pwd", partial: false },
+		} satisfies ExtensionMessage)
+		handler(updated(say(1000, "pwd output start", true, "exec-pwd")))
+		handler(updated(say(1005, "pwd output start\npwd output done", false, "exec-pwd")))
+
+		const boxes = commandOutputBoxes()
+		expect(boxes).toHaveLength(1)
+		expect(boxes[0]?.id).toBe("1005")
+		expect(boxes[0]?.toolData?.command).toBe("pwd")
+		expect(boxes[0]?.toolData?.output).toContain("pwd output done")
 	})
 
 	it("flush cannot overwrite a same-ts fold with a debounced partial", async () => {

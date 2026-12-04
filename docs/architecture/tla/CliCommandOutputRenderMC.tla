@@ -25,30 +25,26 @@ NoRetireGuard(ts, r) == FALSE
 FixedSeenFinalGuard(ts, s) == ts \in s
 
 FixedFinalSink(tr, f) ==
-  LET idx == PrefixMatchIdx(tr, f)
+  LET idx == SameCommandPartialIdx(tr, f.cmd)
   IN [tr |-> Append(IF idx = 0 THEN tr ELSE RemoveAt(tr, idx), f),
       ret |-> IF idx = 0 THEN {} ELSE {tr[idx].ts},
-      drop |-> IF idx = 0 THEN <<>> ELSE <<[boxData |-> tr[idx].data, finalData |-> f.data]>>]
+      drop |-> IF idx = 0 THEN <<>> ELSE <<[boxCmd |-> tr[idx].cmd, finalCmd |-> f.cmd]>>]
 
 NoDropSink(tr, f) == [tr |-> Append(tr, f), ret |-> {}, drop |-> <<>>]
 
 NoFinalBoxSink(tr, f) ==
-  LET idx == PrefixMatchIdx(tr, f)
+  LET idx == SameCommandPartialIdx(tr, f.cmd)
   IN [tr |-> IF idx = 0 THEN tr ELSE RemoveAt(tr, idx),
       ret |-> IF idx = 0 THEN {} ELSE {tr[idx].ts},
-      drop |-> IF idx = 0 THEN <<>> ELSE <<[boxData |-> tr[idx].data, finalData |-> f.data]>>]
+      drop |-> IF idx = 0 THEN <<>> ELSE <<[boxCmd |-> tr[idx].cmd, finalCmd |-> f.cmd]>>]
 
 \* The code before the review-2 fix: drop the NEWEST live partial box overall
-\* (no command correlation), regardless of data prefix.
-NewestPartialIdx(tr) ==
-  IF {i \in 1..Len(tr) : tr[i].kind = "partial"} = {} THEN 0
-  ELSE (CHOOSE i \in {i \in 1..Len(tr) : tr[i].kind = "partial"} :
-        \A j \in {j \in 1..Len(tr) : tr[j].kind = "partial"} : j <= i)
-
+\* (no command identity check), regardless of which command the final belongs
+\* to.
 PositionalDropSink(tr, f) ==
   LET idx == NewestPartialIdx(tr)
   IN [tr |-> Append(IF idx = 0 THEN tr ELSE RemoveAt(tr, idx), f),
       ret |-> IF idx = 0 THEN {} ELSE {tr[idx].ts},
-      drop |-> IF idx = 0 THEN <<>> ELSE <<[boxData |-> tr[idx].data, finalData |-> f.data]>>]
+      drop |-> IF idx = 0 THEN <<>> ELSE <<[boxCmd |-> tr[idx].cmd, finalCmd |-> f.cmd]>>]
 
 ====

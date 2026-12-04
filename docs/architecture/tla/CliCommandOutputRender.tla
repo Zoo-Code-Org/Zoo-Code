@@ -2,31 +2,31 @@
 \* Models the CLI transcript sink for command_output frames:
 \* apps/cli/src/ui/hooks/useMessageHandlers.ts handleSayMessage -> useCLIStore addMessage.
 \* Source: say frames from the extension host. A command streams one or more
-\* partial frames, then one finalized frame. Task#say folds the final into the
-\* tail partial only, so when another message moved the tail the final arrives
-\* under a NEW ts and the two frame ids differ. A state snapshot replays the
-\* full history later. A backgrounded command's final can arrive after the
-\* NEXT command's partial (agent-timeout background transition).
-\* Sink: the rendered box list in the store transcript. Each frame carries a
-\* data payload; the producer contract makes a partial's data a PREFIX of its
-\* own final's data (OutputManager.streamContent deltas rely on the same
-\* property). Frame data stands in for text content.
+\* partial frames, then one finalized frame. Frames carry the command identity
+\* (progressStatus.executionId); the model's cmd field is that identity.
+\* Task#say folds the final into the tail partial only, so when another
+\* message moved the tail the final arrives under a NEW ts. A backgrounded
+\* command's final can arrive after the NEXT command's partial. A state
+\* snapshot replays the full history later.
+\* Sink: the rendered box list in the store transcript.
 \* Failure: a command's output renders twice - the partial streaming frame and
 \* the final frame both display - so the transcript shows duplicated blocks.
 \* A second failure: a final retires the WRONG command's live box (the
 \* background trace), swallowing another command's live output.
-\* Fixed sink: a final frame drops the live partial box whose data is the
-\* LONGEST prefix of the final's data (ties keep the earliest box), retires
-\* that box id (a retired id never renders again), and appends the final box
-\* once; no prefix match means no drop; a seen final id never renders again;
-\* a partial frame whose id already has a box updates it in place (content is
-\* an oracle).
+\* Fixed sink: a final frame drops the newest live partial box OF ITS OWN
+\* command (identity correlation, size-independent), retires that box id (a
+\* retired id never renders again), and appends the final box once; the
+\* same-ts fold replaces the rendered box with the final frame (no streaming
+\* box survives final delivery); a seen final id never re-renders; a partial
+\* frame whose id already has a box updates it in place (content is an
+\* oracle). The runtime keeps a longest-prefix fallback for frames without an
+\* executionId (version skew); identity correlation is the modeled contract.
 \* Invariants:
 \*   NoPartialFinalPair   - no command shows both a partial box and a final box.
-\*   DeliveredFinalHasBox - every delivered final frame leaves a box for its
-\*                          command (the fix must not swallow finals).
-\*   NoForeignBoxDrop     - every box a final removed was a data prefix of
-\*                          that final (never a foreign live box).
+\*   DeliveredFinalHasBox - every delivered final frame leaves a final-kind
+\*                          box for its command (no streaming box survives).
+\*   NoForeignBoxDrop     - every box a final removed belonged to that final's
+\*                          command (never a foreign live box).
 \* Variants (operators in CliCommandOutputRenderMC.tla):
 \*   NoDrop        - the final appends without dropping the live partial box.
 \*                   The code before the first fix. Fails NoPartialFinalPair.
@@ -34,8 +34,8 @@
 \*                   replaced partial box. Fails NoPartialFinalPair (replay).
 \*   NoFinalBox    - the final box append is suppressed; the drop stays. An
 \*                   over-aggressive fix. Fails DeliveredFinalHasBox.
-\*   PositionalDrop - the drop picks the NEWEST live partial instead of the
-\*                   longest prefix match (the code before the review-2 fix).
+\*   PositionalDrop - the drop picks the NEWEST live partial box without the
+\*                   command identity check (the code before the review-2 fix).
 \*                   Fails NoForeignBoxDrop on the background trace.
 \* Expect before the run: base holds; each variant fails exactly its named
 \* invariant (the PositionalDrop cfg lists NoForeignBoxDrop first: the
@@ -49,15 +49,17 @@
 \* a further defect.
 \* Tests: apps/cli/src/ui/hooks/__tests__/useMessageHandlers.test.tsx - the
 \* property sweep mirrors the invariants over all 20 histories (sequential 16
-\* plus the 4 background orders); the 4 review-2 tests fail on the positional
-\* code (5 pre-fix failures with the fold and store cases).
-\* The code's same-ts fold replaces the box through addMessage (fresh
-\* toolData, debounced update dropped); the model sees only box presence, so
-\* it stays a Noop.
-\* Review ratchet (PR 2842): 2 added (prefix-correlated drop + NoForeignBoxDrop
-\* from the two Major findings), 1 covered (stale toolData on the fold is
-\* content-level; box-presence invariants already expressed it), 1 gap (frame
-\* text itself is not modeled; data stands in for it).
+\* plus the 4 background orders); targeted traces cover executionId
+\* correlation under output truncation, command metadata preservation, the
+\* same-ts fold through addMessage, the debounce window and replays.
+\* Review ratchet (PR 2842): round 1 - 2 added (identity-correlated drop +
+\* NoForeignBoxDrop), 1 covered (stale toolData on the fold is content-level),
+\* 1 gap (frame text not modeled). Round 3 - 2 added (the same-ts fold now
+\* replaces the box in the model and DeliveredFinalHasBox requires a
+\* final-kind box, from the review finding; the sink drop is identity-based,
+\* so the data-prefix machinery dissolved - the simplify pass removed it),
+\* 1 gap (the legacy longest-prefix fallback for frames without an
+\* executionId is unmodeled; it only covers version skew).
 \* Not modeled: frame text, other say kinds, the webview, the JSON emitter
 \* path, aborts without a final, delivery-order interleaving across commands
 \* (the extension serializes command frames sequentially).
@@ -78,38 +80,31 @@ vars == <<pending, history, delivered, transcript, seen, retired, replays, dropp
 PartialTs(c) == c
 FinalTs(c, n) == IF n THEN c + 10 ELSE c
 
-\* data payloads: a partial's data is a prefix of its own final's data.
-PartialData(c) == <<c>>
-FinalData(c, n) == <<c, IF n THEN 1 ELSE 0>>
-DataDomain == UNION { {PartialData(c), FinalData(c, TRUE), FinalData(c, FALSE)} : c \in Cmds }
-
-PartialFrame(c) == [cmd |-> c, kind |-> "partial", ts |-> PartialTs(c), data |-> PartialData(c)]
-FinalFrame(c, n) == [cmd |-> c, kind |-> "final", ts |-> FinalTs(c, n), data |-> FinalData(c, n)]
+PartialFrame(c) == [cmd |-> c, kind |-> "partial", ts |-> PartialTs(c)]
+FinalFrame(c, n) == [cmd |-> c, kind |-> "final", ts |-> FinalTs(c, n)]
 
 TsValues == (UNION { {PartialTs(c), FinalTs(c, TRUE), FinalTs(c, FALSE)} : c \in Cmds })
 
-Frame == [cmd: Cmds, kind: {"partial", "final"}, ts: TsValues, data: DataDomain]
-DroppedPair == [boxData: DataDomain, finalData: DataDomain]
-
-Prefix(s, t) == /\ Len(s) <= Len(t)
-                /\ \A k \in 1..Len(s) : s[k] = t[k]
+Frame == [cmd: Cmds, kind: {"partial", "final"}, ts: TsValues]
+DroppedPair == [boxCmd: Cmds, finalCmd: Cmds]
 
 PartialIdxs(tr, c) == {i \in 1..Len(tr) : tr[i].cmd = c /\ tr[i].kind = "partial"}
-LivePartialIdx(tr, c) ==
+SameCommandPartialIdx(tr, c) ==
   IF PartialIdxs(tr, c) = {} THEN 0
   ELSE (CHOOSE i \in PartialIdxs(tr, c) : \A j \in PartialIdxs(tr, c) : j <= i)
 
-\* The longest data-prefix match among live partial boxes; ties keep the
-\* earliest box. 0 when no live partial data prefixes the final's data.
-PrefixCandidates(tr, f) == {i \in 1..Len(tr) : tr[i].kind = "partial" /\ Prefix(tr[i].data, f.data)}
-PrefixMatchIdx(tr, f) ==
-  IF PrefixCandidates(tr, f) = {} THEN 0
-  ELSE LET lens == {Len(tr[i].data) : i \in PrefixCandidates(tr, f)}
-           best == (CHOOSE m \in lens : \A n \in lens : n <= m)
-       IN (CHOOSE i \in {i \in PrefixCandidates(tr, f) : Len(tr[i].data) = best} :
-            \A j \in {j \in PrefixCandidates(tr, f) : Len(tr[j].data) = best} : i <= j)
+\* The NEWEST live partial box overall - the sabotage's positional rule.
+NewestPartialIdx(tr) ==
+  IF {i \in 1..Len(tr) : tr[i].kind = "partial"} = {} THEN 0
+  ELSE (CHOOSE i \in {i \in 1..Len(tr) : tr[i].kind = "partial"} :
+        \A j \in {j \in 1..Len(tr) : tr[j].kind = "partial"} : j <= i)
+
+TsIdx(tr, t) ==
+  IF {i \in 1..Len(tr) : tr[i].ts = t} = {} THEN 0
+  ELSE (CHOOSE i \in {i \in 1..Len(tr) : tr[i].ts = t} : TRUE)
 
 RemoveAt(tr, i) == [j \in 1..(Len(tr) - 1) |-> IF j < i THEN tr[j] ELSE tr[j + 1]]
+ReplaceAt(tr, i, v) == [j \in 1..Len(tr) |-> IF j = i THEN v ELSE tr[j]]
 
 TypeOK ==
   /\ history \in Histories
@@ -137,7 +132,9 @@ StepFor(f) ==
   IF RetireGuard(f.ts, retired)
   THEN Noop
   ELSE IF f.kind = "final" /\ SeenFinalGuard(f.ts, seen)
-  THEN Noop
+  THEN LET idx == TsIdx(transcript, f.ts)
+       IN [tr |-> IF idx = 0 THEN transcript ELSE ReplaceAt(transcript, idx, f),
+           seen |-> seen, ret |-> retired, drop |-> <<>>]
   ELSE IF f.kind = "final"
   THEN LET s == FinalSink(transcript, f)
        IN [tr |-> s.tr, seen |-> seen \cup {f.ts}, ret |-> retired \cup s.ret, drop |-> s.drop]
@@ -182,9 +179,10 @@ NoPartialFinalPair ==
 DeliveredFinalHasBox ==
   \A i \in 1..Len(delivered) :
     delivered[i].kind = "final" =>
-      \E j \in 1..Len(transcript) : transcript[j].cmd = delivered[i].cmd
+      \E j \in 1..Len(transcript) :
+        transcript[j].cmd = delivered[i].cmd /\ transcript[j].kind = "final"
 
 NoForeignBoxDrop ==
-  \A i \in 1..Len(dropped) : Prefix(dropped[i].boxData, dropped[i].finalData)
+  \A i \in 1..Len(dropped) : dropped[i].boxCmd = dropped[i].finalCmd
 
 ====

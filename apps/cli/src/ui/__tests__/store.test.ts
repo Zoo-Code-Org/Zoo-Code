@@ -299,13 +299,23 @@ describe("useCLIStore", () => {
 			addMessage(box("1000", true))
 			// Same-id partial update queues a debounced flush entry.
 			addMessage(box("1000", true))
+			// A different id's queued work must keep flushing.
+			addMessage(box("2000", true))
+			addMessage({ ...box("2000", true), content: "second partial 2000" })
 			removeMessage("1000")
+			// Re-add "1000" as final content: only the queue delete stops the
+			// stale flush from overwriting it when the timer fires.
+			addMessage({ ...box("1000", false), content: "final state" })
 
-			// Advance past the debounce window: the flush must not resurrect
-			// content for the removed id.
+			// Advance past the debounce window.
 			vi.advanceTimersByTime(1000)
 
-			expect(useCLIStore.getState().messages.some((m) => m.id === "1000")).toBe(false)
+			const messages = useCLIStore.getState().messages
+			const readded = messages.find((m) => m.id === "1000")
+			expect(readded?.content).toBe("final state")
+			expect(readded?.partial).toBe(false)
+			// The unrelated queued update for "2000" still flushed.
+			expect(messages.find((m) => m.id === "2000")?.content).toBe("second partial 2000")
 		})
 	})
 

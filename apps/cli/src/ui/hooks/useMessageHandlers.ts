@@ -62,9 +62,12 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 	 * Map extension "say" messages to TUI messages
 	 */
 	const handleSayMessage = useCallback(
-		(ts: number, say: ClineSay, text: string, partial: boolean) => {
+		(ts: number, say: ClineSay, text: string, partial: boolean, executionId?: string) => {
 			const messageId = ts.toString()
 			const isResuming = useCLIStore.getState().isResumingTask
+			// Command metadata preserved from the live box this final supersedes.
+			let preservedCommand: string | undefined
+			let preservedExecutionId: string | undefined
 
 			if (say === "checkpoint_saved") {
 				return
@@ -95,6 +98,9 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 						// drops any still-debounced partial update for this id, so
 						// the flush cannot restore stale partial content.
 						const existing = useCLIStore.getState().messages.find((m) => m.id === messageId)
+						preservedCommand = existing?.toolData?.command ?? pendingCommandRef.current ?? undefined
+						preservedExecutionId = executionId ?? existing?.toolData?.executionId
+						pendingCommandRef.current = null
 						addMessage({
 							id: messageId,
 							role: "tool",
@@ -106,8 +112,9 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 							partial: false,
 							toolData: {
 								tool: "execute_command",
-								command: existing?.toolData?.command,
+								command: preservedCommand,
 								output: text,
+								executionId: preservedExecutionId,
 							},
 						})
 						return
@@ -116,14 +123,14 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 					// New-ts final: Task#say only folds the final into the tail
 					// partial message, so an interleaved message made the final
 					// arrive under a new ts. Correlate the live partial box to this
-					// final by content: the producer contract guarantees a partial
-					// is a prefix of its own final (OutputManager.streamContent's
-					// delta logic relies on the same property). Positional
+					// final. Frames carry an executionId (progressStatus), which is
+					// exact and size-independent: compressed output truncation can
+					// break text prefix relations for large outputs, and positional
 					// newest-partial matching retires the wrong box when a
 					// backgrounded command's final lands after the next command
-					// started. Ties on length keep the earlier box: the likelier
-					// ancestor of the final. No match means no correlation signal,
-					// so nothing is dropped.
+					// started. Frames without an executionId (older hosts) fall
+					// back to the longest content prefix; no match means no
+					// correlation signal, so nothing is dropped.
 					const finalText = text || ""
 					const partialBoxes = useCLIStore
 						.getState()
@@ -131,20 +138,31 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 							(m) =>
 								m.originalType === "command_output" &&
 								m.partial === true &&
-								m.content.length > 0 &&
 								retiredCommandOutputIds.current.has(m.id) === false,
 						)
-					let match: (typeof partialBoxes)[number] | undefined
-					for (const box of partialBoxes) {
-						if (
-							finalText.startsWith(box.content) &&
-							(!match || box.content.length > match.content.length)
-						) {
-							match = box
+					let match: TUIMessage | undefined
+					if (executionId) {
+						for (const box of partialBoxes) {
+							if (box.toolData?.executionId === executionId) {
+								// Keep the last match: the newest live box of this run.
+								match = box
+							}
+						}
+					} else {
+						for (const box of partialBoxes) {
+							if (
+								box.content.length > 0 &&
+								finalText.startsWith(box.content) &&
+								(!match || box.content.length > match.content.length)
+							) {
+								match = box
+							}
 						}
 					}
 					if (match) {
 						retiredCommandOutputIds.current.add(match.id)
+						preservedCommand = match.toolData?.command ?? pendingCommandRef.current ?? undefined
+						preservedExecutionId = executionId ?? match.toolData?.executionId
 						removeMessage(match.id)
 					}
 				}
@@ -174,7 +192,12 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 				toolDisplayName = "bash"
 				toolDisplayOutput = text
 				const trackedCommand = pendingCommandRef.current
-				toolData = { tool: "execute_command", command: trackedCommand || undefined, output: text }
+				toolData = {
+					tool: "execute_command",
+					command: preservedCommand ?? (trackedCommand || undefined),
+					output: text,
+					executionId: preservedExecutionId ?? executionId,
+				}
 				pendingCommandRef.current = null
 			} else if (say === "reasoning") {
 				role = "thinking"
@@ -410,7 +433,7 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 						const partial = clineMsg.partial || false
 
 						if (type === "say" && say) {
-							handleSayMessage(ts, say, text, partial)
+							handleSayMessage(ts, say, text, partial, clineMsg.progressStatus?.executionId)
 						} else if (type === "ask" && ask) {
 							handleAskMessage(ts, ask, text, partial)
 						}
@@ -448,7 +471,7 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 				const partial = clineMessage.partial || false
 
 				if (type === "say" && say) {
-					handleSayMessage(ts, say, text, partial)
+					handleSayMessage(ts, say, text, partial, clineMessage.progressStatus?.executionId)
 				} else if (type === "ask" && ask) {
 					handleAskMessage(ts, ask, text, partial)
 				}
