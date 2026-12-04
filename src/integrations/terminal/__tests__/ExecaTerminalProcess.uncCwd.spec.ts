@@ -123,9 +123,10 @@ describe("ExecaTerminalProcess UNC cwd guard (#2811)", () => {
 		} finally {
 			outputGate.block = false
 			outputGate.release()
+			// Join run() on both success and failure so the command output is
+			// consumed and the terminal cleaned up before the test ends.
+			await runPromise
 		}
-
-		await runPromise
 
 		const output = proc["fullOutput"]
 		expect(output).toContain("dir output")
