@@ -250,10 +250,13 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		// Mock providerSettingsManager. saveConfig repoints the CURRENT getProfile mock at
 		// the record it wrote: the real manager reads back the stored record, and
 		// persistProviderProfile builds its activation writes from that read-back.
-		const currentGetProfile = () => provider["providerSettingsManager"].getProfile as ReturnType<typeof vi.fn>
+		// Typed double: `vi.mocked` gives the seam the real `getProfile` signature, so both its
+		// mock methods and a direct call through it are typed. The property holds the object literal
+		// installed below at call time, so this reads the double the rows are running against.
+		const currentGetProfile = () => vi.mocked(provider["providerSettingsManager"].getProfile)
 		;(provider as any).providerSettingsManager = {
 			runExclusiveAcrossInstances: runManagerSectionInline,
-			saveConfig: vi.fn().mockImplementation(async (name: string, config: Record<string, unknown>) => {
+			saveConfig: vi.fn().mockImplementation(async (name: string, config: ProviderSettings) => {
 				currentGetProfile().mockResolvedValue({ name, id: "test-id", ...config })
 				return "test-id"
 			}),

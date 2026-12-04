@@ -1465,11 +1465,24 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 			// and says why.
 			let overlaySettingsForSavedProfile: ProviderSettings | undefined
 			let replaySkipped: string | undefined
-			if (replayPlan.kind === "settings") {
+			// Every write to the plan above happens inside a callback this catch block awaits: the
+			// compensation section and, on the route where a compensation write itself failed, the
+			// confirmation that follows it. Both had to settle before this line, so the plan this reads
+			// is whatever those callbacks left in it. TypeScript does not fold a callback's assignments
+			// into the outer scope's flow analysis, so at this use site the variable still carries only
+			// the initializer's `{ kind: "skip" }`, and the compile context read the two branches below
+			// as unreachable and their fields as properties of `never`. The alias is annotated with the
+			// union the awaited callbacks actually leave behind, which is what the branches below test.
+			// A function body reads a captured mutable variable at its declared type rather than at the
+			// caller's flow narrowing, so this call is where the union the awaited callbacks left in the
+			// variable is restored for the reads below.
+			const planCarriedByAwaitedCallbacks = (): OverlayReplayPlan => replayPlan
+			const plannedReplay = planCarriedByAwaitedCallbacks()
+			if (plannedReplay.kind === "settings") {
 				try {
 					const verified = await manager.readProfileRecordState(savedProfileName)
 					const verifiedRevision = verified.recordRevision ?? DEFAULT_PROFILE_RECORD_REVISION
-					if (verified.id === replayPlan.id && verifiedRevision === replayPlan.revision) {
+					if (verified.id === plannedReplay.id && verifiedRevision === plannedReplay.revision) {
 						overlaySettingsForSavedProfile = settingsOfRecord(verified)
 					} else {
 						replaySkipped =
@@ -1478,9 +1491,9 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 							"' / " +
 							String(verifiedRevision) +
 							"', not" +
-							String(replayPlan.id) +
+							String(plannedReplay.id) +
 							"' / " +
-							String(replayPlan.revision) +
+							String(plannedReplay.revision) +
 							"' this call" +
 							" planned for"
 					}
@@ -1490,7 +1503,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI, RooC
 						(rereadError instanceof Error ? rereadError.message : String(rereadError)) +
 						")"
 				}
-			} else if (replayPlan.kind === "absent") {
+			} else if (plannedReplay.kind === "absent") {
 				try {
 					if (await manager.hasConfig(savedProfileName)) {
 						replaySkipped = "another view recreated the profile after this call deleted it"
