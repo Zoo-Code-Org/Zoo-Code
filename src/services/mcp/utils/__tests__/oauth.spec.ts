@@ -33,6 +33,22 @@ describe("fetchOAuthAuthServerMetadata", () => {
 		global.fetch = originalFetch
 	})
 
+	// Invariant: McpOAuthRefreshToken.BoundEndpoint. Discovery cannot claim another issuer.
+	it.each([
+		["https://auth.example.com", "https://other.example.com", false],
+		["https://auth.example.com/realm/", "https://auth.example.com/realm", true],
+		["https://auth.example.com/realm", "https://auth.example.com/realm/", true],
+		["https://auth.example.com/realm", undefined, false],
+	])("binds discovery %s to issuer %s", async (advertised, issuer, accepted) => {
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
+			resource: "https://example.com/mcp",
+			authorization_servers: [advertised],
+		})
+		mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ issuer }) })
+		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
+		expect(result !== null).toBe(accepted)
+	})
+
 	it("returns null when resource metadata has no authorization_servers", async () => {
 		;(discoverOAuthProtectedResourceMetadata as any).mockResolvedValue({
 			resource: "https://example.com/",

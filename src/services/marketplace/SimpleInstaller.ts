@@ -1,7 +1,10 @@
 import * as vscode from "vscode"
 import * as path from "path"
 import * as fs from "fs/promises"
+import { existsSync } from "fs"
 import * as yaml from "yaml"
+import { z } from "zod"
+import { safeWriteJson } from "../../utils/safeWriteJson"
 import type { MarketplaceItem, InstallMarketplaceItemOptions, McpParameter } from "@roo-code/types"
 import { GlobalFileNames } from "../../shared/globalFileNames"
 import { ensureSettingsDirectoryExists } from "../../utils/globalContext"
@@ -226,43 +229,33 @@ export class SimpleInstaller {
 		const filePath = await this.getMcpFilePath(target)
 		const mcpData = JSON.parse(contentToUse)
 
-		// Read existing file or create new structure
-		let existingData: any = { mcpServers: {} }
-		try {
-			const existing = await fs.readFile(filePath, "utf-8")
-			existingData = JSON.parse(existing) || { mcpServers: {} }
-		} catch (error: any) {
-			if (error.code === "ENOENT") {
-				// File doesn't exist, use default structure
-				existingData = { mcpServers: {} }
-			} else if (error instanceof SyntaxError) {
-				// JSON parsing error - don't overwrite the file!
-				const fileName = target === "project" ? ".roo/mcp.json" : "mcp-settings.json"
-				throw new Error(
-					`Cannot install MCP server: The ${fileName} file contains invalid JSON. ` +
-						`Please fix the syntax errors in the file before installing new servers.`,
-				)
-			} else {
-				// Other unexpected errors - re-throw
-				throw error
-			}
-		}
-
-		// Ensure mcpServers object exists
-		if (!existingData.mcpServers) {
-			existingData.mcpServers = {}
-		}
-
-		// Use the item id as the server name
 		const serverName = item.id
+		let jsonContent = ""
 
-		// Add or update the single server
-		existingData.mcpServers[serverName] = mcpData
-
-		// Write back to file
-		await fs.mkdir(path.dirname(filePath), { recursive: true })
-		const jsonContent = JSON.stringify(existingData, null, 2)
-		await fs.writeFile(filePath, jsonContent, "utf-8")
+		// Read the latest settings under the same lock as the write.
+		await safeWriteJson(
+			filePath,
+			{},
+			{
+				prettyPrint: true,
+				merge: (existing) => {
+					if (existing === null && existsSync(filePath)) {
+						const fileName = target === "project" ? ".roo/mcp.json" : "mcp-settings.json"
+						throw new Error(
+							`Cannot install MCP server: The ${fileName} file contains invalid JSON. ` +
+								"Please fix the syntax errors in the file before installing new servers.",
+						)
+					}
+					const latest = z
+						.object({ mcpServers: z.record(z.string(), z.unknown()).optional() })
+						.passthrough()
+						.parse(existing ?? {})
+					const updated = { ...latest, mcpServers: { ...latest.mcpServers, [serverName]: mcpData } }
+					jsonContent = JSON.stringify(updated, null, 2)
+					return updated
+				},
+			},
+		)
 
 		// Calculate approximate line number where the new server was added
 		let line: number | undefined
@@ -336,7 +329,21 @@ export class SimpleInstaller {
 				delete existingData.mcpServers[serverName]
 
 				// Always write back the file, even if empty
-				await fs.writeFile(filePath, JSON.stringify(existingData, null, 2), "utf-8")
+				await safeWriteJson(
+					filePath,
+					{},
+					{
+						prettyPrint: true,
+						merge: (existing) => {
+							const latest = z
+								.object({ mcpServers: z.record(z.string(), z.unknown()) })
+								.passthrough()
+								.parse(existing)
+							delete latest.mcpServers[serverName]
+							return latest
+						},
+					},
+				)
 			}
 		} catch {
 			// File doesn't exist or other error, nothing to remove

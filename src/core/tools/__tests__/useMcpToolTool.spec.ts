@@ -309,6 +309,12 @@ describe("useMcpToolTool", () => {
 				undefined,
 				expect.any(Function),
 			)
+			const isAborted: unknown = callToolMock.mock.calls[0][4]
+			if (typeof isAborted !== "function") throw new Error("Missing task abort callback")
+			for (const aborted of [false, true, false]) {
+				Object.defineProperty(mockTask, "abort", { value: aborted, configurable: true })
+				expect(isAborted()).toBe(aborted)
+			}
 			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
 			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "Browser session started", [])
 		})
@@ -712,6 +718,12 @@ describe("useMcpToolTool", () => {
 				undefined,
 				expect.any(Function),
 			)
+			const isAborted: unknown = callToolMock.mock.calls[0][4]
+			if (typeof isAborted !== "function") throw new Error("Missing task abort callback")
+			for (const aborted of [false, true, false]) {
+				Object.defineProperty(mockTask, "abort", { value: aborted, configurable: true })
+				expect(isAborted()).toBe(aborted)
+			}
 		})
 	})
 

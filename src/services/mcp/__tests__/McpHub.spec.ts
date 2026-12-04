@@ -1516,7 +1516,7 @@ describe("McpHub", () => {
 				type: "connected",
 				server: {
 					name: "test-server",
-					config: "test-server-config",
+					config: JSON.stringify(mockConfig.mcpServers["test-server"]),
 					status: "connected",
 					source: "global",
 				},
@@ -1564,7 +1564,7 @@ describe("McpHub", () => {
 				type: "connected",
 				server: {
 					name: "test-server",
-					config: "test-server-config",
+					config: JSON.stringify(mockConfig.mcpServers["test-server"]),
 					status: "connected",
 					source: "global",
 				},
@@ -1611,7 +1611,7 @@ describe("McpHub", () => {
 				type: "connected",
 				server: {
 					name: "test-server",
-					config: "test-server-config",
+					config: JSON.stringify(mockConfig.mcpServers["test-server"]),
 					status: "connected",
 					source: "global",
 				},

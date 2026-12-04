@@ -79,7 +79,12 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 			signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
 		})
 		if (!response.ok) return null
-		const authServerMeta = (await response.json()) as Record<string, any>
+		const authServerMeta = (await response.json()) as Record<string, unknown>
+		if (
+			typeof authServerMeta.issuer !== "string" ||
+			authServerMeta.issuer.replace(/\/+$/, "") !== authServers[0].replace(/\/+$/, "")
+		)
+			return null
 		return { authServerMeta, resourceIndicator }
 	} catch {
 		return null

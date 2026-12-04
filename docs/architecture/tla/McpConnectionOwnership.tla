@@ -29,6 +29,9 @@ EXTENDS Naturals
 \* The second PR #2762 review (#21, #52) removed the timeout reconnect path and the unused CheckClosing.
 \* Simplification: stopOAuthReconnect runs only for a cancel, as a flow cleanup. Model unchanged.
 \* Gap: the rediscovery reconnect has no flow. The integration spec covers its removal check.
+\* Review #2762 finding #9: covered. connectionKey retains the name and source at every writer.
+\* The helper extraction changes no ownership transition. This model does not parse string keys.
+\* Null result: source isolation tests and the fixed and sabotage configurations still pass.
 CONSTANTS DetachBeforeClose, PreserveReplacement, GuardSetup, KeepStoppedRow
 \* registered = 3 is a disconnected row with an error and an enabled retry action.
 VARIABLES registered, closing, staleAccess, replacementLost, permit, setup, latePublish, recoveryRequired

@@ -1196,7 +1196,7 @@
 	},
 	"services/marketplace/SimpleInstaller.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 7
+			"count": 5
 		}
 	},
 	"services/marketplace/__tests__/MarketplaceManager.spec.ts": {
@@ -1216,7 +1216,7 @@
 	},
 	"services/mcp/McpHub.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 7
+			"count": 6
 		}
 	},
 	"services/mcp/McpOAuthClientProvider.ts": {
@@ -1256,7 +1256,7 @@
 	},
 	"services/mcp/utils/oauth.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 2
+			"count": 1
 		}
 	},
 	"services/mdm/__tests__/MdmService.spec.ts": {

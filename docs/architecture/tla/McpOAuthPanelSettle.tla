@@ -12,6 +12,9 @@
 \* Result: Fixed holds in 4 states. SilentFail fails at 4, DropRow at 4, LateFinish at 7.
 \* Replay: both reconnect failures and the late second 401 fail on the old code and pass on the fix.
 \* Cost: one agent; three variables, no new dependency.
+\* Review #2762 finding #11: gap. Toast approval is outside this row model.
+\* Real HTTP tests now cover Authenticate, dismiss with cancel, and approval timeout.
+\* Cost: one agent; three table cases. The fixed and sabotage models remain unchanged.
 CONSTANTS NotifyOnFail, KeepRow, FinishBeforeNotify
 VARIABLES row, panel, flow
 vars == <<row, panel, flow>>

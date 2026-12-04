@@ -147,3 +147,119 @@ describe("MCP server toggle and restart", () => {
 		expect(await harness.saved()).toEqual({})
 	})
 })
+
+// Invariants: McpSettingsWriters.KeepToggle, NoPhantom, CurrentTimeout, ObserveEdit.
+describe("MCP settings writer properties", () => {
+	it.each(["delete", "tool"])("keeps a toggle that commits before the %s writer lock", async (writer) => {
+		const harness = await startHub()
+		try {
+			const before = await harness.saved()
+			before.local.disabled = false
+			before.local.customField = "keep"
+			before.sibling = { command: "node", disabled: true }
+			await writeFile(harness.settings, JSON.stringify({ mcpServers: before }))
+			await harness.hub.updateServerConnections(before, "global")
+			const write = vi.mocked(safeWriteJson).getMockImplementation()!
+			vi.mocked(safeWriteJson).mockImplementationOnce(async (...args) => {
+				const latest = await harness.saved()
+				latest.local.disabled = true
+				await writeFile(harness.settings, JSON.stringify({ mcpServers: latest }))
+				await write(...args)
+			})
+			if (writer === "delete") await harness.hub.deleteServer("sibling", "global")
+			else await harness.hub.toggleToolAlwaysAllow("local", "global", "example", true)
+			expect((await harness.saved()).local).toMatchObject({ disabled: true, customField: "keep" })
+		} finally {
+			await harness.close()
+		}
+	})
+
+	it.each([true, false])("does not create a missing server for tool add=%s", async (add) => {
+		const harness = await startHub()
+		try {
+			await writeFile(harness.settings, JSON.stringify({ mcpServers: {} }))
+			await expect(harness.hub.toggleToolAlwaysAllow("local", "global", "example", add)).rejects.toThrow(
+				"not found in config",
+			)
+			expect(await harness.saved()).toEqual({})
+		} finally {
+			await harness.close()
+		}
+	})
+
+	it.each([30, 120])("updates the runtime timeout to %s", async (timeout) => {
+		const harness = await startHub()
+		try {
+			await harness.hub.updateServerTimeout("local", timeout, "global")
+			expect(JSON.parse(harness.hub.connections[0].server.config).timeout).toBe(timeout)
+			expect((await harness.saved()).local.timeout).toBe(timeout)
+		} finally {
+			await harness.close()
+		}
+	})
+
+	it.each(["alwaysAllow", "disabledTools"])("merges concurrent %s edits from the locked value", async (listName) => {
+		const harness = await startHub()
+		try {
+			const edit = (tool: string) =>
+				listName === "alwaysAllow"
+					? harness.hub.toggleToolAlwaysAllow("local", "global", tool, true)
+					: harness.hub.toggleToolEnabledForPrompt("local", "global", tool, false)
+			await Promise.all([edit("first"), edit("second")])
+			expect((await harness.saved()).local[listName]).toEqual(expect.arrayContaining(["first", "second"]))
+			expect(JSON.parse(harness.hub.connections[0].server.config)[listName]).toEqual(
+				expect.arrayContaining(["first", "second"]),
+			)
+		} finally {
+			await harness.close()
+		}
+	})
+
+	it("does not reload its own completed settings write", async () => {
+		const harness = await startHub()
+		try {
+			await harness.hub.updateServerTimeout("local", 120, "global")
+			const update = vi.spyOn(harness.hub, "updateServerConnections")
+			await harness.hub["handleConfigFileChange"](harness.settings, "global")
+			expect(update).not.toHaveBeenCalled()
+		} finally {
+			await harness.close()
+		}
+	})
+
+	it("processes an external edit immediately after a settings write", async () => {
+		const harness = await startHub()
+		try {
+			await harness.hub.updateServerTimeout("local", 120, "global")
+			const update = vi.spyOn(harness.hub, "updateServerConnections")
+			const config = await harness.saved()
+			config.local.timeout = 90
+			await writeFile(harness.settings, JSON.stringify({ mcpServers: config }))
+			harness.hub["debounceConfigChange"](harness.settings, "global")
+			await vi.waitFor(
+				() =>
+					expect(update).toHaveBeenCalledWith(
+						expect.objectContaining({ local: expect.objectContaining({ timeout: 90 }) }),
+						"global",
+					),
+				{ timeout: 2000 },
+			)
+		} finally {
+			await harness.close()
+		}
+	})
+})
+
+// McpConnectionOwnership keeps separate removal revisions for each name and source.
+it.each(["local", "local:project", "local:global"])("keeps removal sources separate for %s", async (name) => {
+	const harness = await startHub()
+	try {
+		await harness.hub.deleteConnection(name, "global")
+		const globalRevision = harness.hub["connectionRemovals"].get(`${name}:global`)
+		await harness.hub.deleteConnection(name, "project")
+		expect(harness.hub["connectionRemovals"].get(`${name}:global`)).toBe(globalRevision)
+		expect(harness.hub["connectionRemovals"].get(`${name}:project`)).toBe(1)
+	} finally {
+		await harness.close()
+	}
+})
