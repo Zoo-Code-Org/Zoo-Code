@@ -932,6 +932,12 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 	// nesting level of runExclusiveAcrossInstances callbacks, and readDepths records the depth
 	// at every listConfig read this suite performs.
 	const lockTrace = { depth: 0, readDepths: [] as number[] }
+	// The row that repairs a retained task installs callbacks on the module-level
+	// saveViewState and postStateToWebview doubles. The sequence it records lives in this
+	// describe's array instead of a row-local one so that a later row can call the two
+	// doubles and show whether the callbacks are still installed: this suite resets call
+	// history, not implementations, and its afterEach restores six other members.
+	const repairLaunchOrder: string[] = []
 
 	const double = mockClineProvider as LaunchProviderFixture
 
@@ -1723,9 +1729,11 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 			taskId: "task-1",
 			taskApiConfigName: "view-local-profile",
 		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
-		const order: string[] = []
-		// Asserted through the locals: the finally below puts the provider properties back to undefined,
-		// so the doubles are named before they are installed.
+		// The sequence lives in the describe's array, not a row-local one: the probe row below
+		// calls the two shared doubles, and a callback left installed by this row still writes
+		// into it.
+		const order = repairLaunchOrder
+		order.length = 0
 		const rebuild = vi.fn(() => {
 			order.push("handler")
 		})
@@ -1734,10 +1742,16 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 		})
 		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
 		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
-		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {
+		const saveViewStateMock = vi.mocked(mockClineProvider.saveViewState)
+		const postStateMock = vi.mocked(mockClineProvider.postStateToWebview)
+		// Capture what each double did before this row so the finally below can put it back:
+		// an implementation installed on a module-level mock outlives the row that installed it.
+		const previousSaveViewState = saveViewStateMock.getMockImplementation()
+		const previousPostState = postStateMock.getMockImplementation()
+		saveViewStateMock.mockImplementation(async () => {
 			order.push("save")
 		})
-		vi.mocked(mockClineProvider.postStateToWebview).mockImplementation(async () => {
+		postStateMock.mockImplementation(async () => {
 			order.push("post")
 		})
 		try {
@@ -1750,6 +1764,18 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 			// The launch suite clears mock calls between rows but not implementations, so the task double
 			// installed above is put back at the module-level default (no task) here.
 			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+			// The same rule covers the two shared mocks this row instrumented: call history is
+			// cleared elsewhere, and these implementations only ever go back through this finally.
+			if (previousSaveViewState) {
+				saveViewStateMock.mockImplementation(previousSaveViewState)
+			} else {
+				saveViewStateMock.mockImplementation(async () => undefined)
+			}
+			if (previousPostState) {
+				postStateMock.mockImplementation(previousPostState)
+			} else {
+				postStateMock.mockImplementation(async () => undefined)
+			}
 		}
 
 		// The handler is rebuilt with the same record the pin write carried, forced because the profile
@@ -1767,6 +1793,16 @@ describe("webviewMessageHandler - webviewDidLaunch", () => {
 		// Launch posts an initial state before this repair runs, so the sequence is named in full: the
 		// task repair sits between the pin write and the state post that carries it.
 		expect(order).toEqual(["post", "save", "handler", "sticky", "post"])
+	})
+
+	it("leaves the two launch doubles as it found them for the rows that follow", async () => {
+		// Review thread 4774698242: this row calls the module-level doubles directly. If the
+		// row above left its callbacks installed, these calls write into its sequence, because
+		// the suite clears call history only and its afterEach restores six other members.
+		repairLaunchOrder.length = 0
+		await mockClineProvider.saveViewState("apiConfiguration", undefined)
+		await mockClineProvider.postStateToWebview()
+		expect(repairLaunchOrder).toEqual([])
 	})
 
 	it("leaves a retained task that follows a different profile alone", async () => {
@@ -3000,6 +3036,12 @@ describe("webviewMessageHandler - updateSettings profile pin", () => {
 			.providerSettingsManager,
 	}
 
+	// The name-only row below installs callbacks on the module-level saveViewState and
+	// setValue doubles, and the afterEach just below restores those properties' identities -
+	// the same mock objects - not their implementations. The sequence therefore lives in
+	// this describe's array so a later row can tell whether the callbacks are still
+	// installed (review thread 4746968624).
+	const pinWriteOrder: string[] = []
 	afterEach(() => {
 		const view = mockClineProvider as unknown as Record<string, unknown>
 		view.saveViewState = originals.saveViewState
@@ -3023,11 +3065,20 @@ describe("webviewMessageHandler - updateSettings profile pin", () => {
 				openRouterModelId: "model-b",
 			}),
 		}
-		const order: string[] = []
-		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async (...args: unknown[]) => {
+		// The sequence lives in the describe's array so the probe row below can see a callback
+		// this row leaves behind on the shared doubles.
+		const order = pinWriteOrder
+		order.length = 0
+		const saveViewStateMock = vi.mocked(mockClineProvider.saveViewState)
+		const setValueMock = vi.mocked(mockClineProvider.setValue)
+		// What each double did before this row, so the finally below restores it: the default
+		// setValue forwards to the context proxy, and the row after this one depends on that.
+		const previousSaveViewState = saveViewStateMock.getMockImplementation()
+		const previousSetValue = setValueMock.getMockImplementation()
+		saveViewStateMock.mockImplementation(async (...args: unknown[]) => {
 			order.push(`seed:${String(args[0])}`)
 		})
-		vi.mocked(mockClineProvider.setValue).mockImplementation(async (key: string, value: unknown) => {
+		setValueMock.mockImplementation(async (key: string, value: unknown) => {
 			order.push(`write:${key}`)
 			await mockClineProvider.contextProxy.setValue(
 				key as keyof RooCodeSettings,
@@ -3035,10 +3086,26 @@ describe("webviewMessageHandler - updateSettings profile pin", () => {
 			)
 		})
 
-		await webviewMessageHandler(mockClineProvider, {
-			type: "updateSettings",
-			updatedSettings: { currentApiConfigName: "profile-b" },
-		})
+		try {
+			await webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { currentApiConfigName: "profile-b" },
+			})
+		} finally {
+			// Both callbacks belong to this row. The suite afterEach below puts the two properties
+			// back, and they are the same mock objects, so the implementations have to be put
+			// back here as well.
+			if (previousSaveViewState) {
+				saveViewStateMock.mockImplementation(previousSaveViewState)
+			} else {
+				saveViewStateMock.mockImplementation(async () => undefined)
+			}
+			if (previousSetValue) {
+				setValueMock.mockImplementation(previousSetValue)
+			} else {
+				setValueMock.mockImplementation(async () => undefined)
+			}
+		}
 
 		// The selected record is read, and what reaches the overlay is the record without its
 		// name - the shape loadViewState and the launch repair already seed with.
@@ -3051,6 +3118,18 @@ describe("webviewMessageHandler - updateSettings profile pin", () => {
 		// Order is the finding: a pin that lands before its settings do leaves the view naming one
 		// profile while running another.
 		expect(order).toEqual(["seed:apiConfiguration", "write:currentApiConfigName"])
+	})
+
+	it("leaves the pin-write doubles forwarding for the row that follows", async () => {
+		// Review thread 4746968624: the suite afterEach restores the two properties, but they
+		// are the same mock objects, so a mockImplementation left here survives into the next
+		// row. Calling the doubles below shows it: the stale callbacks write into the earlier
+		// row's sequence instead of forwarding setValue to the context proxy.
+		pinWriteOrder.length = 0
+		await mockClineProvider.saveViewState("apiConfiguration", undefined)
+		await mockClineProvider.setValue("currentApiConfigName", "profile-c")
+		expect(pinWriteOrder).toEqual([])
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenLastCalledWith("currentApiConfigName", "profile-c")
 	})
 
 	it("keeps the pin and its settings on the previous profile when the selected record cannot be read", async () => {
