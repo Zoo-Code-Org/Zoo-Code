@@ -247,7 +247,17 @@ export function isUncPath(p: string): boolean {
  * importing the vscode-dependent Terminal module (issue #2811).
  */
 export function isCmdExeShellPath(shellPath: string): boolean {
-	return /[/\\]cmd\.exe$/i.test(shellPath)
+	return /(^|[/\\])cmd\.exe$/i.test(shellPath)
+}
+
+/**
+ * A local (non-UNC) directory on Windows: the root of the drive Node itself
+ * runs from. cmd.exe cannot retain a UNC directory, so a UNC TEMP must not be
+ * the spawn fallback either (issue #2811).
+ */
+function localWin32FallbackDir(): string {
+	const driveRoot = path.parse(process.execPath).root
+	return isUncPath(driveRoot) ? "C:\\Windows" : driveRoot
 }
 
 /**
@@ -269,11 +279,16 @@ export function resolveExecaSpawnCwd(
 		return { cwd, notice: undefined }
 	}
 
+	// TEMP can itself be a UNC path on Windows; cmd.exe cannot retain that
+	// directory either, so the fallback must be a local directory. The notice
+	// names the directory the command actually runs in.
+	const effectiveCwd = isUncPath(fallbackCwd) ? localWin32FallbackDir() : fallbackCwd
+
 	return {
-		cwd: fallbackCwd,
+		cwd: effectiveCwd,
 		notice:
 			`[Zoo Code] The working directory ${cwd} is a UNC path, which cmd.exe cannot use as ` +
-			`its current directory. The command runs in ${fallbackCwd} instead; use full UNC paths ` +
+			`its current directory. The command runs in ${effectiveCwd} instead; use full UNC paths ` +
 			`for workspace files, or switch the terminal profile to PowerShell or Git Bash.\n`,
 	}
 }

@@ -7,12 +7,22 @@
 
 const mockPid = 12345
 
+// Gate shared with the execa mock: when armed, the raw command output waits
+// until the test releases it, so the notice can be checked while run() is
+// still pending (the notice must not wait for command completion).
+const outputGate: { block: boolean; release: () => void } = { block: false, release: () => {} }
+
 vitest.mock("execa", () => {
 	const execa = vitest.fn(function (_options: Record<string, unknown>) {
 		return (_template: TemplateStringsArray, ..._args: unknown[]) => ({
 			pid: mockPid,
 			iterable: (_opts: Record<string, unknown>) =>
 				(async function* () {
+					if (outputGate.block) {
+						await new Promise<void>((resolve) => {
+							outputGate.release = resolve
+						})
+					}
 					yield "dir output\n"
 				})(),
 			kill: vitest.fn(),
@@ -75,6 +85,8 @@ describe("ExecaTerminalProcess UNC cwd guard (#2811)", () => {
 	afterEach(() => {
 		Object.defineProperty(process, "platform", { value: originalPlatform })
 		BaseTerminal.setExecaShellPath(undefined)
+		outputGate.block = false
+		outputGate.release()
 		clearAllMocks()
 	})
 
@@ -95,8 +107,34 @@ describe("ExecaTerminalProcess UNC cwd guard (#2811)", () => {
 		expect(output.indexOf("UNC")!).toBeLessThan(output.indexOf("dir output")!)
 	})
 
+	it("delivers the notice while the command output is still pending", async () => {
+		outputGate.block = true
+		const proc = makeTerminalProcess(UNC_CWD)
+
+		const runPromise = proc.run("dir")
+
+		try {
+			// The notice must reach the process output before the command ends,
+			// not after the raw output was consumed.
+			await vi.waitFor(() => {
+				expect(proc["fullOutput"]).toContain("UNC")
+			})
+			expect(proc["fullOutput"]).not.toContain("dir output")
+		} finally {
+			outputGate.block = false
+			outputGate.release()
+		}
+
+		await runPromise
+
+		const output = proc["fullOutput"]
+		expect(output).toContain("dir output")
+		expect(output.indexOf("UNC")!).toBeLessThan(output.indexOf("dir output")!)
+	})
+
 	it.each([
 		[CMD_SHELL, UNC_CWD, true],
+		["cmd.exe", UNC_CWD, true],
 		[CMD_SHELL, DRIVE_CWD, false],
 		[PWSH_SHELL, UNC_CWD, false],
 		[BASH_SHELL, UNC_CWD, false],

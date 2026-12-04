@@ -34,6 +34,8 @@ describe("isCmdExeShellPath", () => {
 		["C:\\Windows\\System32\\cmd.exe", true],
 		["C:\\Windows\\System32\\CMD.EXE", true],
 		["D:/tools/cmd.exe", true],
+		["cmd.exe", true],
+		["CMD.EXE", true],
 		[PWSH_SHELL, false],
 		["cmd", false],
 		["C:\\Windows\\System32\\cmdhost.exe", false],
@@ -45,6 +47,7 @@ describe("isCmdExeShellPath", () => {
 describe("resolveExecaSpawnCwd", () => {
 	it.each([
 		["win32", CMD_SHELL, UNC_CWD, FALLBACK, true],
+		["win32", "cmd.exe", UNC_CWD, FALLBACK, true],
 		["win32", CMD_SHELL, DRIVE_CWD, FALLBACK, false],
 		["win32", PWSH_SHELL, UNC_CWD, FALLBACK, false],
 		["darwin", CMD_SHELL, UNC_CWD, FALLBACK, false],
@@ -76,5 +79,16 @@ describe("resolveExecaSpawnCwd", () => {
 		} finally {
 			Object.defineProperty(process, "platform", { value: originalPlatform })
 		}
+	})
+
+	it("replaces a UNC temp fallback with a local directory and names it in the notice", () => {
+		const UNC_FALLBACK = "\\\\server\\scratch"
+
+		const plan = resolveExecaSpawnCwd(CMD_SHELL, UNC_CWD, "win32", UNC_FALLBACK)
+
+		expect(isUncPath(plan.cwd)).toBe(false)
+		expect(plan.cwd).not.toBe(UNC_FALLBACK)
+		expect(plan.notice).toContain(UNC_CWD)
+		expect(plan.notice).toContain(String(plan.cwd))
 	})
 })
