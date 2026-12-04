@@ -8,7 +8,14 @@ function rejectionText(error: unknown): string {
 	try {
 		return String(error)
 	} catch {
-		return `${Object.prototype.toString.call(error)} (unstringifiable rejection)`
+		try {
+			return `${Object.prototype.toString.call(error)} (unstringifiable rejection)`
+		} catch {
+			// Object.prototype.toString reads Symbol.toStringTag, and a throwing getter
+			// propagates: fall back to fixed text so the conversion never becomes the
+			// failure captureError exists to capture.
+			return "unstringifiable rejection"
+		}
 	}
 }
 
