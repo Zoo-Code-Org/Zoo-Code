@@ -8878,10 +8878,12 @@ describe("ClineProvider", () => {
 			const writeQueueGate = new Promise<void>((resolve) => {
 				releaseWriteQueue = resolve
 			})
+			const originalWriteQueue = ClineProvider["persistedViewStateWriteQueue"]
 			ClineProvider["persistedViewStateWriteQueue"] = writeQueueGate
+			let activation: Promise<string | undefined> | undefined = undefined
 
 			try {
-				const activation = provider.upsertProviderProfile(
+				activation = provider.upsertProviderProfile(
 					"late-profile",
 					{ apiProvider: providerIdentifiers.anthropic },
 					true,
@@ -8898,17 +8900,131 @@ describe("ClineProvider", () => {
 				releaseModeConfig()
 				releaseWriteQueue()
 				expect(await activation).toBe("late-id")
+				// Once every write of the group has landed, name and settings arrive together.
+				const settledState = await provider.getState({ includeTaskHistory: false })
+				expect(settledState.currentApiConfigName).toBe("late-profile")
+				expect(settledState.apiConfiguration).toEqual({ apiProvider: providerIdentifiers.anthropic })
 			} finally {
 				releaseModeConfig()
 				releaseWriteQueue()
-				ClineProvider["persistedViewStateWriteQueue"] = Promise.resolve()
+				// Review thread 4784335318: release, then drain, then hand the queue back - the
+				// way the finding asks - rather than replacing the static queue with a resolved
+				// promise while this activation is still running. The activation outcome is taken
+				// here so a rejection on the bail-out path belongs to this row; the awaited queue
+				// is the durable write that chained behind the gate; and dispose runs in the same
+				// finally so a failed assertion cannot leave this provider registered. The two rows
+				// below drive that failed-assertion path on purpose and read what it hands back.
+				if (activation) {
+					await activation.catch(() => undefined)
+				}
+				await ClineProvider["persistedViewStateWriteQueue"].catch(() => undefined)
+				ClineProvider["persistedViewStateWriteQueue"] = originalWriteQueue
+				await provider.dispose()
 			}
+		})
+		// Review thread 4784335318: the two rows below drive the failed-pending-assertion path
+		// of the row above, and the row after it reads what such a bail-out hands to the rest of
+		// the file. The durable viewStates queue is a static this file only ever awaits - this is
+		// the one row that swaps it - so its identity is the residue to look at, and the describe
+		// installs no hooks that would restore anything here.
+		let lateWriteResidue: { provider: ClineProvider; queue: Promise<void> } | null = null
 
-			// Once every write of the group has landed, name and settings arrive together.
-			const settledState = await provider.getState({ includeTaskHistory: false })
-			expect(settledState.currentApiConfigName).toBe("late-profile")
-			expect(settledState.apiConfiguration).toEqual({ apiProvider: providerIdentifiers.anthropic })
-			await provider.dispose()
+		it("bails out of the pending-state assertion while the durable write is still queued", async () => {
+			// Review thread 4784335318. Same two gates and the same swapped queue as the row above;
+			// here the pending-state assertion is the one that fails, so the row leaves before it
+			// ever awaits the activation. What the bail-out does with the static queue and this
+			// provider is what the row after this one has to live with.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const priorSettings = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "pinned-key" }
+			await provider.saveViewState("currentApiConfigName", "pinned-profile")
+			await provider.saveViewState("apiConfiguration", priorSettings)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("late-id")
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "late-profile",
+				id: "late-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "pinned-profile", id: "pinned-id", apiProvider: providerIdentifiers.openrouter },
+				{ name: "late-profile", id: "late-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			let releaseModeConfig = () => {}
+			const modeConfigGate = new Promise<void>((resolve) => {
+				releaseModeConfig = resolve
+			})
+			const heldModeConfig = vi.spyOn(provider.providerSettingsManager, "setModeConfig")
+			heldModeConfig.mockImplementation(() => modeConfigGate)
+			let releaseWriteQueue = () => {}
+			const writeQueueGate = new Promise<void>((resolve) => {
+				releaseWriteQueue = resolve
+			})
+			const originalWriteQueue = ClineProvider["persistedViewStateWriteQueue"]
+			lateWriteResidue = { provider, queue: originalWriteQueue }
+			ClineProvider["persistedViewStateWriteQueue"] = writeQueueGate
+			let activation: Promise<string | undefined> | undefined = undefined
+			try {
+				activation = provider.upsertProviderProfile(
+					"late-profile",
+					{ apiProvider: providerIdentifiers.anthropic },
+					true,
+				)
+				await vi.waitFor(() => expect(heldModeConfig).toHaveBeenCalled(), { timeout: 5000, interval: 25 })
+				const pendingState = await provider.getState({ includeTaskHistory: false })
+				let injectedFailure = false
+				try {
+					// The injection this row exists for. The pin write is still queued behind the
+					// gate, so the pending read names the pinned profile; asserting the name the
+					// activation is about to write is a pending-state assertion failing, which is
+					// the path the finding says skips the wait for the activation.
+					expect(pendingState.currentApiConfigName).toBe("late-profile")
+				} catch {
+					injectedFailure = true
+				}
+				expect(injectedFailure).toBe(true)
+				expect(pendingState.currentApiConfigName).toBe("pinned-profile")
+				expect(pendingState.apiConfiguration).toEqual(priorSettings)
+			} finally {
+				releaseModeConfig()
+				releaseWriteQueue()
+				// Drain instead of replace, the way the finding asks: take whatever the activation
+				// ends up reporting (its rejection would otherwise belong to whichever row runs
+				// next), wait for the durable write that chained behind the gate this row held,
+				// hand back the queue object the rest of the file is still waiting on rather than a
+				// fresh resolved promise, and only then dispose - so a bail-out cannot leave the
+				// provider registered behind an activation that is still running.
+				if (activation) {
+					await activation.catch(() => undefined)
+				}
+				await ClineProvider["persistedViewStateWriteQueue"].catch(() => undefined)
+				ClineProvider["persistedViewStateWriteQueue"] = originalWriteQueue
+				await provider.dispose()
+			}
+		})
+
+		it("hands back the queue the file was already waiting on, with the provider disposed", async () => {
+			// Review thread 4784335318: the durable viewStates queue is static, and every other row
+			// in this file only awaits it. The row above swapped it for a gate it held; if it hands
+			// back a brand new resolved promise instead of the chain it took, the rows after it
+			// start their writes while that activation is still running. This row checks the
+			// identity of what came back and that the provider was actually disposed.
+			const residue = lateWriteResidue
+			if (!residue) {
+				throw new Error("the bail-out row above recorded no queue to compare against")
+			}
+			try {
+				expect(ClineProvider["persistedViewStateWriteQueue"]).toBe(residue.queue)
+				expect(residue.provider["_disposed"]).toBe(true)
+				await residue.queue
+			} finally {
+				lateWriteResidue = null
+			}
 		})
 
 		it("does not fill a pinned profile's omitted keys from the shared profile", async () => {
