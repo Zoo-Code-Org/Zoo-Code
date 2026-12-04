@@ -1311,6 +1311,117 @@ describe("ProviderSettingsManager", () => {
 				openRouterModelId: "openai/gpt-4.1",
 			})
 		})
+
+		// The partial provider-settings write API.setConfiguration makes for a payload that names
+		// provider settings and no profile (row 4795553796): the caller changes what it names and
+		// leaves the rest of the record alone, so the save keeps the fields it never named.
+		it("keeps the fields a partial save never named when the caller says the payload is partial", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.anthropic,
+							id: "default-id",
+							apiModelId: "claude-sonnet-4",
+							apiKey: "stored-key",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			await providerSettingsManager.saveConfig("default", { apiKey: "new-key" }, { preserveOmittedFields: true })
+
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+			const storedProfiles = JSON.parse(serializedProfiles)
+
+			// The field the payload named is the payload value, the fields it never named are the
+			// record's, and the id stays the stored record's.
+			expect(storedProfiles.apiConfigs.default.apiKey).toBe("new-key")
+			expect(storedProfiles.apiConfigs.default.apiModelId).toBe("claude-sonnet-4")
+			expect(storedProfiles.apiConfigs.default.apiProvider).toBe(providerIdentifiers.anthropic)
+			expect(storedProfiles.apiConfigs.default.id).toBe("default-id")
+
+			await expect(providerSettingsManager.getProfile({ name: "default" })).resolves.toMatchObject({
+				apiKey: "new-key",
+				apiModelId: "claude-sonnet-4",
+			})
+		})
+
+		// A partial save is partial about what it changes, not about what it overrides: a field the
+		// payload names takes the payload value, and the kept fields sit underneath it.
+		it("takes the payload value for a field a partial save names and keeps the rest", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.anthropic,
+							id: "default-id",
+							apiModelId: "claude-sonnet-4",
+							apiKey: "stored-key",
+							modelMaxTokens: 4096,
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			await providerSettingsManager.saveConfig(
+				"default",
+				{ apiProvider: providerIdentifiers.anthropic, apiModelId: "claude-opus-4-1", modelMaxTokens: 8192 },
+				{ preserveOmittedFields: true },
+			)
+
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+			const storedProfiles = JSON.parse(serializedProfiles)
+
+			expect(storedProfiles.apiConfigs.default.apiModelId).toBe("claude-opus-4-1")
+			expect(storedProfiles.apiConfigs.default.modelMaxTokens).toBe(8192)
+			expect(storedProfiles.apiConfigs.default.apiKey).toBe("stored-key")
+			expect(storedProfiles.apiConfigs.default.id).toBe("default-id")
+		})
+
+		// A compensation path hands back the exact record it captured, so it keeps nothing: asking
+		// for both at once must not let the partial-write contract resurrect a field the rollback
+		// is meant to drop.
+		it("keeps no field when a save asks for the exact record it was given", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: {
+						default: {
+							apiProvider: providerIdentifiers.openrouter,
+							id: "default-id",
+							openRouterApiKey: "added-by-the-failed-save",
+							openRouterBaseUrl: "https://stored.example/v1",
+							openRouterModelId: "openai/gpt-4.1",
+						},
+					},
+					modeApiConfigs: {},
+				}),
+			)
+
+			await providerSettingsManager.saveConfig(
+				"default",
+				{
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "openai/gpt-4.1",
+				},
+				{ replaceSecrets: true, preserveOmittedFields: true },
+			)
+
+			const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+			mockSecrets.get.mockResolvedValue(serializedProfiles)
+			const storedProfiles = JSON.parse(serializedProfiles)
+
+			expect(storedProfiles.apiConfigs.default.openRouterApiKey).toBeUndefined()
+			expect(storedProfiles.apiConfigs.default.openRouterBaseUrl).toBeUndefined()
+			expect(storedProfiles.apiConfigs.default.openRouterModelId).toBe("openai/gpt-4.1")
+		})
 	})
 
 	describe("DeleteConfig", () => {
