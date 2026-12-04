@@ -39,15 +39,13 @@ import { getModelParams } from "../transform/model-params"
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
-import { handleOpenAIError, handleOpenAIRequestError } from "./utils/error-handler"
+import { handleOpenAIError, handleOpenAIRequestError, throwIfCancelled } from "./utils/error-handler"
 import { applyThoughtSignatures, thoughtSignatureOrigin, ThoughtSignatureReader } from "./utils/thought-signature"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import {
 	bridgeExternalAbortSignal,
 	createAbortError,
 	isRequestAborted,
-	hasUsableTimeout,
-	toSdkTimeoutMs,
 	mergeAbortSignalAndTimeout,
 	throwIfAborted,
 	rejectOnAbort,
@@ -297,7 +295,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			try {
 				stream = await this.client.chat.completions.create(
 					requestOptions,
-					this.buildChatRequestConfig(isAzureAiInference, callerBridge.signal),
+					this.buildRequestConfig(isAzureAiInference, callerBridge.signal),
 				)
 			} catch (error) {
 				callerBridge.dispose()
@@ -386,9 +384,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// Post-loop abort defense: a signal that aborted while the loop was running must
 			// surface the Task.ts abort contract instead of letting the stream end normally
 			// with the buffered matcher content below.
-			if (signal?.aborted) {
-				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-			}
+			throwIfCancelled(this.providerName, signal)
 
 			for (const chunk of matcher.final()) {
 				yield chunk
@@ -417,23 +413,12 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// response is fully read by the time create() resolves, so releasing in the finally below
 			// covers success, failure, and a stop that lands while the response body is in flight; the
 			// content yields after it are guarded by the caller's own signal, not by this one.
-			const callerBridge = bridgeExternalAbortSignal(metadata?.abortSignal)
-			let response
-			try {
-				response = await this.client.chat.completions.create(
-					requestOptions,
-					this.buildChatRequestConfig(this._isAzureAiInference(modelUrl), callerBridge.signal),
-				)
-			} catch (error) {
-				throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
-			} finally {
-				callerBridge.dispose()
-			}
+			const response = await this.chatWithBridge(requestOptions, metadata?.abortSignal, isAzureAiInference)
 
 			// A cancellation that lands while the response is in flight must not be reported as
 			// completed work: the arrived text and tool calls are discarded and the abort contract
 			// is raised instead, so Task.ts never sees content the caller already cancelled.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 
 			const message = response.choices?.[0]?.message
 			signatureReader.update(message?.tool_calls)
@@ -442,7 +427,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				for (const toolCall of message.tool_calls) {
 					if (toolCall.type === "function") {
 						// A yield suspends this generator: the caller can cancel before the next piece of content.
-						this.throwIfRequestAborted(signal)
+						throwIfCancelled(this.providerName, signal)
 						yield {
 							type: "tool_call",
 							id: toolCall.id,
@@ -454,14 +439,14 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			// A yield suspends this generator: the caller can cancel before the next piece of content.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 			yield {
 				type: "text",
 				text: message?.content || "",
 			}
 
 			// A cancellation after the last content chunk must not be reported as usage metrics.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 			yield this.processUsageMetrics(response.usage, modelInfo)
 		}
 	}
@@ -648,12 +633,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				try {
 					response = await this.client.responses.create(
 						{ ...body, stream: false },
-						{
-							...(requestSignal ? { signal: requestSignal } : {}),
-							...(hasUsableTimeout(options?.timeoutMs)
-								? { timeout: toSdkTimeoutMs(options.timeoutMs) }
-								: {}),
-						},
+						this.buildRequestConfig(false, requestSignal, getRequestTimeoutMs(options?.timeoutMs)),
 					)
 				} catch (error) {
 					// Only an abort or a deadline is normalized here. A native abort raised while the
@@ -675,14 +655,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				// here, because a timeout must stay the timeout contract. The check sits after the
 				// success assertion so a payload that reports its own failure keeps that verdict rather
 				// than being masked by a stop landing in the same turn.
-				if (options?.abortSignal?.aborted) {
-					throw handleOpenAIRequestError(
-						createAbortError(this.providerName),
-						this.providerName,
-						options.abortSignal,
-						requestSignal,
-					)
-				}
+				throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
 
 				return response.output
 					.flatMap((item) =>
@@ -715,38 +688,26 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// bridge is disposed in the finally below, which runs on completion, on failure and when the
 			// abort race settles the call first.
 			const callerBridge = bridgeExternalAbortSignal(options?.abortSignal)
-			const requestConfig = this.buildCompletePromptRequestConfig(
+			const requestSignal = mergeAbortSignalAndTimeout(callerBridge.signal, options?.timeoutMs)
+			const requestConfig = this.buildRequestConfig(
 				isAzureAiInference,
-				options,
-				callerBridge.signal,
+				requestSignal,
+				getRequestTimeoutMs(options?.timeoutMs),
 			)
 			try {
 				const create = this.client.chat.completions.create(requestOptions, requestConfig)
 				// The SDK sleeps between retries and does not observe the merged signal: race the call so
 				// a deadline still settles the prompt while a 429 backoff is pending.
-				const requestSignal = requestConfig.signal as AbortSignal | undefined
 				response = requestSignal ? await rejectOnAbort(create, requestSignal, this.providerName) : await create
 			} catch (error) {
-				throw handleOpenAIRequestError(
-					error,
-					this.providerName,
-					options?.abortSignal,
-					requestConfig.signal ?? undefined,
-				)
+				throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
 			} finally {
 				callerBridge.dispose()
 			}
 
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the answer is discarded and the abort contract is raised instead.
-			if (options?.abortSignal?.aborted) {
-				throw handleOpenAIRequestError(
-					createAbortError(this.providerName),
-					this.providerName,
-					options.abortSignal,
-					requestConfig.signal ?? undefined,
-				)
-			}
+			throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
 
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
@@ -778,42 +739,51 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 	}
 
 	/**
-	 * Builds the per-request OpenAI SDK options for a chat completions create
-	 * (createMessage paths): the Azure AI Inference path when applicable, plus the
-	 * request-local signal the caller bridges each route issues its request on. The
+	 * Builds the per-request OpenAI SDK options: the Azure AI Inference path for the
+	 * chat completions routes when applicable, plus the request-local signal each route
+	 * issues its request on and, for completePrompt, the per-request SDK timeout. The
 	 * caller's own signal is never handed over: the SDK keeps one abort listener per
 	 * attempt and does not remove it when the call settles, and a task reuses one
-	 * controller across requests.
+	 * controller across requests. CompletePromptOptions is not ApiHandlerCreateMessage-
+	 * Metadata (required taskId), so the merged abort/timeout signal and the timeout (a
+	 * positive timeoutMs overrides the client-level default) go through setOption here
+	 * too; the builder skips both when the caller supplied neither, which is how the
+	 * routes end up with no per-request options at all.
 	 */
-	private buildChatRequestConfig(isAzureAiInference: boolean, requestSignal?: AbortSignal): OpenAI.RequestOptions {
+	private buildRequestConfig(
+		isAzureAiInference: boolean,
+		requestSignal?: AbortSignal,
+		requestTimeout?: number,
+	): OpenAI.RequestOptions {
 		return (
 			new RequestConfigBuilder<OpenAiRequestConfig>()
 				.setOption("path", isAzureAiInference ? OPENAI_AZURE_AI_INFERENCE_PATH : undefined)
 				.setOption("signal", requestSignal)
+				.setOption("timeout", requestTimeout)
 				.build() ?? {}
 		)
 	}
 
 	/**
-	 * Builds the per-request options for completePrompt. CompletePromptOptions
-	 * is not ApiHandlerCreateMessageMetadata (required taskId), so the merged
-	 * abort/timeout signal and the per-request SDK timeout (a positive timeoutMs
-	 * overrides the client-level default) go through setOption instead of
-	 * setAbortSignal.
+	 * Issue a non-streaming chat completions request on a request-local bridge, normalize
+	 * its failures against the caller's signal, and release the bridge whichever path the
+	 * request took: the two non-streaming routes built exactly this wiring, so they share it.
+	 * The bridge, not the caller's signal, is what the SDK receives; see buildRequestConfig.
 	 */
-	private buildCompletePromptRequestConfig(
+	private async chatWithBridge(
+		requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+		callerSignal: AbortSignal | undefined,
 		isAzureAiInference: boolean,
-		options?: CompletePromptOptions,
-		callerSignal?: AbortSignal,
-	): OpenAI.RequestOptions {
-		const requestTimeout = getRequestTimeoutMs(options?.timeoutMs)
-		return (
-			new RequestConfigBuilder<OpenAiRequestConfig>()
-				.setOption("path", isAzureAiInference ? OPENAI_AZURE_AI_INFERENCE_PATH : undefined)
-				.setOption("signal", mergeAbortSignalAndTimeout(callerSignal, options?.timeoutMs))
-				.setOption("timeout", requestTimeout)
-				.build() ?? {}
-		)
+	): Promise<OpenAI.Chat.Completions.ChatCompletion> {
+		const callerBridge = bridgeExternalAbortSignal(callerSignal)
+		try {
+			const requestConfig = this.buildRequestConfig(isAzureAiInference, callerBridge.signal)
+			return await this.client.chat.completions.create(requestOptions, requestConfig)
+		} catch (error) {
+			throw handleOpenAIRequestError(error, this.providerName, callerSignal)
+		} finally {
+			callerBridge.dispose()
+		}
 	}
 
 	private async *handleO3FamilyMessage(
@@ -865,7 +835,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			try {
 				stream = await this.client.chat.completions.create(
 					requestOptions,
-					this.buildChatRequestConfig(methodIsAzureAiInference, callerBridge.signal),
+					this.buildRequestConfig(methodIsAzureAiInference, callerBridge.signal),
 				)
 			} catch (error) {
 				callerBridge.dispose()
@@ -885,9 +855,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// Post-loop abort defense: a signal that aborted while the loop was running
 			// must surface the Task.ts abort contract instead of letting the stream end
 			// normally with the buffered content it may have pulled.
-			if (signal?.aborted) {
-				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-			}
+			throwIfCancelled(this.providerName, signal)
 		} else {
 			let requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
 				model: modelId,
@@ -914,30 +882,19 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 			// Request-local signal for the reason the streaming branch above states, released in the
 			// finally because a non-streaming response is fully read when create() resolves.
-			const callerBridge = bridgeExternalAbortSignal(metadata?.abortSignal)
-			let response
-			try {
-				response = await this.client.chat.completions.create(
-					requestOptions,
-					this.buildChatRequestConfig(methodIsAzureAiInference, callerBridge.signal),
-				)
-			} catch (error) {
-				throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
-			} finally {
-				callerBridge.dispose()
-			}
+			const response = await this.chatWithBridge(requestOptions, metadata?.abortSignal, methodIsAzureAiInference)
 
 			// A cancellation that lands while the response is in flight must not be reported as
 			// completed work: the arrived text and tool calls are discarded and the abort contract
 			// is raised instead, so Task.ts never sees content the caller already cancelled.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 
 			const message = response.choices?.[0]?.message
 			if (message?.tool_calls) {
 				for (const toolCall of message.tool_calls) {
 					if (toolCall.type === "function") {
 						// A yield suspends this generator: the caller can cancel before the next piece of content.
-						this.throwIfRequestAborted(signal)
+						throwIfCancelled(this.providerName, signal)
 						yield {
 							type: "tool_call",
 							id: toolCall.id,
@@ -949,27 +906,14 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			// A yield suspends this generator: the caller can cancel before the next piece of content.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 			yield {
 				type: "text",
 				text: message?.content || "",
 			}
 			// A cancellation after the last content chunk must not be reported as usage metrics.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 			yield this.processUsageMetrics(response.usage)
-		}
-	}
-
-	/**
-	 * Raise the normalized abort contract for this provider when the caller has cancelled.
-	 *
-	 * A `yield` suspends this generator, so the caller can cancel between yields. Each piece of
-	 * content a non-streaming response hands over is therefore re-checked before it is yielded, not
-	 * only the first piece after the response arrives.
-	 */
-	private throwIfRequestAborted(signal?: AbortSignal): void {
-		if (signal?.aborted) {
-			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
 		}
 	}
 

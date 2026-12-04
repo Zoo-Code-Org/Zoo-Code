@@ -6,7 +6,7 @@ import { type ModelInfo, openAiModelInfoSaneDefaults } from "@roo-code/types"
 import { type ApiHandlerOptions, getModelMaxOutputTokens } from "../../shared/api"
 import { TagMatcher } from "../../utils/tag-matcher"
 import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
-import { handleOpenAIRequestError } from "./utils/error-handler"
+import { handleOpenAIRequestError, throwIfCancelled } from "./utils/error-handler"
 import { convertToOpenAiMessages } from "../transform/openai-format"
 
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
@@ -17,7 +17,6 @@ import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import {
 	bridgeExternalAbortSignal,
-	createAbortError,
 	mergeAbortSignalAndTimeout,
 	rejectOnAbort,
 	throwIfAborted,
@@ -138,9 +137,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// would carry one more retained listener for every request that completed. Disposal runs
 		// on each completion path below.
 		const abortBridge = bridgeExternalAbortSignal(metadata?.abortSignal)
-		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>()
-			.setOption("signal", abortBridge.signal)
-			.build()
+		const requestConfig = this.buildRequestConfig(abortBridge.signal)
 		// Request creation can reject before the stream exists. Some subclasses return the
 		// SDK promise without awaiting it (e.g. FriendliHandler.createStream), so their own
 		// catch cannot fire; normalize creation-time failures here so an abort during request
@@ -291,9 +288,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// Post-loop abort defense: a signal that aborted while the loop was running must
 		// surface the Task.ts abort contract instead of letting the stream end normally
 		// with the matcher.final() content below.
-		if (signal?.aborted) {
-			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-		}
+		throwIfCancelled(this.providerName, signal)
 
 		// Process any remaining content. No cancellation re-check is needed here: the throw above
 		// already covers an aborted caller signal, and matcher.final() is a synchronous array, so
@@ -323,6 +318,20 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		}
 	}
 
+	/**
+	 * The per-request SDK options for the abort wiring: the bridge's signal, plus the
+	 * per-request SDK timeout when the caller supplied one. Both routes build the same
+	 * object, and subclasses reuse it so a request never hands the SDK the caller's own
+	 * signal. The builder omits every option given as undefined, so a request with
+	 * neither stays option-less and build() yields undefined.
+	 */
+	protected buildRequestConfig(signal?: AbortSignal, timeout?: number): OpenAiRequestConfig | undefined {
+		return new RequestConfigBuilder<OpenAiRequestConfig>()
+			.setOption("signal", signal)
+			.setOption("timeout", timeout)
+			.build()
+	}
+
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		throwIfAborted(options?.abortSignal)
 
@@ -343,30 +352,19 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// timeoutMs <= 0 as "no explicit timeout". The per-request timeout is
 		// forwarded as well: without it the SDK falls back to the client-level
 		// default, which can still expire before a larger per-request timeoutMs.
-		const requestTimeout = getRequestTimeoutMs(options?.timeoutMs)
 		// Bridged rather than handed over directly: see the note in createMessage. The timeout
 		// still merges in beside the bridge, so a deadline stays classifiable as a timeout while
 		// the caller stays free of the SDK's per-request listener.
 		const abortBridge = bridgeExternalAbortSignal(options?.abortSignal)
 		const requestSignal = mergeAbortSignalAndTimeout(abortBridge.signal, options?.timeoutMs)
-		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>()
-			.setOption("signal", requestSignal)
-			.setOption("timeout", requestTimeout)
-			.build()
+		const requestConfig = this.buildRequestConfig(requestSignal, getRequestTimeoutMs(options?.timeoutMs))
 
 		try {
 			const response = await this.client.chat.completions.create(params, requestConfig)
 
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the response is discarded and the abort contract is raised instead.
-			if (options?.abortSignal?.aborted) {
-				throw handleOpenAIRequestError(
-					createAbortError(this.providerName),
-					this.providerName,
-					options.abortSignal,
-					requestSignal,
-				)
-			}
+			throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
 
 			// Check for provider-specific error responses (e.g., MiniMax base_resp)
 			const responseAny = response as any

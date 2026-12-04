@@ -16,11 +16,9 @@ import { convertToZAiFormat } from "../transform/zai-format"
 import type { ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { BaseOpenAiCompatibleProvider } from "./base-openai-compatible-provider"
 import { NOT_PROVIDED } from "./constants"
-import { handleOpenAIRequestError } from "./utils/error-handler"
-import { RequestConfigBuilder } from "./config-builder/request-config-builder"
+import { handleOpenAIRequestError, throwIfCancelled } from "./utils/error-handler"
 import {
 	bridgeExternalAbortSignal,
-	createAbortError,
 	mergeAbortSignalAndTimeout,
 	rejectOnAbort,
 	throwIfAborted,
@@ -34,13 +32,6 @@ import { getRequestTimeoutMs } from "./utils/request-timeout"
 type ZAiChatCompletionParams = Omit<OpenAI.Chat.ChatCompletionCreateParams, "reasoning_effort"> & {
 	thinking?: { type: "enabled" | "disabled"; clear_thinking?: boolean }
 	reasoning_effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-}
-
-/** Subset of OpenAI.RequestOptions built per request for the abort-signal wiring. */
-type OpenAiRequestConfig = {
-	signal?: AbortSignal
-	/** Per-request SDK timeout; a positive timeoutMs overrides the client default. */
-	timeout?: number
 }
 
 /**
@@ -193,10 +184,7 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 		// it gets a per-request bridge instead of the caller's long-lived controller.
 		const bridge = bridgeExternalAbortSignal(options?.abortSignal)
 		const requestSignal = mergeAbortSignalAndTimeout(bridge.signal, options?.timeoutMs)
-		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>()
-			.setOption("signal", requestSignal)
-			.setOption("timeout", getRequestTimeoutMs(options?.timeoutMs))
-			.build()
+		const requestConfig = this.buildRequestConfig(requestSignal, getRequestTimeoutMs(options?.timeoutMs))
 
 		try {
 			// The SDK waits out a 429 backoff without checking the signal, so the await is raced with it.
@@ -211,14 +199,7 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 			// A cancellation that lands while the GLM request is in flight must not be reported as a
 			// completed prompt: the arrived content is discarded and the abort contract is raised
 			// instead, which is the behaviour the base provider already has for every other model.
-			if (options?.abortSignal?.aborted) {
-				throw handleOpenAIRequestError(
-					createAbortError(this.providerName),
-					this.providerName,
-					options.abortSignal,
-					requestSignal,
-				)
-			}
+			throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
 
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
