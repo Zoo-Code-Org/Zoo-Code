@@ -733,6 +733,31 @@ describe("ExtensionHost", () => {
 			expect(initialSettings.enableReasoningEffort).toBeUndefined()
 			expect(initialSettings.reasoningEffort).toBeUndefined()
 		})
+
+		it("should omit the provider block when no provider is set", () => {
+			const host = new ExtensionHost({
+				mode: "code",
+				model: "test-model",
+				workspacePath: "/test/workspace",
+				extensionPath: "/test/extension",
+				ephemeral: false,
+				debug: false,
+				exitOnComplete: false,
+			})
+
+			const initialSettings = getPrivate<Record<string, unknown>>(host, "initialSettings")
+			expect(Object.hasOwn(initialSettings, "apiProvider")).toBe(false)
+			expect(Object.hasOwn(initialSettings, "apiKey")).toBe(false)
+			expect(Object.hasOwn(initialSettings, "apiModelId")).toBe(false)
+		})
+
+		it("should keep the provider block when a provider is set", () => {
+			const host = createTestHost({ provider: providerIdentifiers.anthropic, apiKey: "test-key" })
+
+			const initialSettings = getPrivate<Record<string, unknown>>(host, "initialSettings")
+			expect(initialSettings.apiProvider).toBe(providerIdentifiers.anthropic)
+			expect(initialSettings.apiKey).toBe("test-key")
+		})
 	})
 
 	describe("ephemeral mode", () => {
