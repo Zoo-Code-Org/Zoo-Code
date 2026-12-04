@@ -17,9 +17,13 @@ function receive(message: ExtensionMessage) {
 }
 
 describe("incremental transcript integration", () => {
-	afterEach(() => vi.restoreAllMocks())
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+	})
 
 	it("negotiates support, appends, recovers a gap and rejects background updates", () => {
+		vi.useFakeTimers()
 		const post = vi.spyOn(vscode, "postMessage")
 		render(
 			<ExtensionStateContextProvider>
@@ -46,12 +50,29 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
 		receive({
 			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 3 },
+			clineMessagesDelta: { taskId: "a", baseSeq: 2, baseLength: 2, length: 2, updates: [] },
+		})
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
+		receive({
+			type: "state",
 			state: { currentTaskId: "a", clineMessagesSeq: 4 },
-			clineMessagesDelta: { taskId: "a", baseSeq: 3, baseLength: 2, length: 2, updates: [] },
+			clineMessagesDelta: { taskId: "a", baseSeq: 4, baseLength: 2, length: 2, updates: [] },
 		})
 		expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
 		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
+		post.mockClear()
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 2, clineMessages: [first] } })
+		act(() => {
+			vi.advanceTimersByTime(5000)
+		})
+		expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
 		receive({ type: "state", state: { currentTaskId: "b", clineMessagesSeq: 5, clineMessages: [second] } })
+		post.mockClear()
+		act(() => {
+			vi.advanceTimersByTime(5000)
+		})
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
 		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [first] } })
 		expect(screen.getByTestId("transcript").textContent).toBe("b:second")
 	})

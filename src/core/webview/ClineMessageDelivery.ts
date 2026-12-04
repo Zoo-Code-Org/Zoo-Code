@@ -6,14 +6,21 @@ import { omitOriginalContent } from "./stripOriginalContent"
 export class ClineMessageDelivery {
 	private previous?: { taskId: string; seq: number; fingerprints: string[] }
 	private lastSeq = -1
+	private lastHistorySeq = -1
 
 	prepare(
 		state: Pick<ExtensionState, "clineMessages"> & Partial<ExtensionState>,
 		forceFull = false,
 	): ExtensionMessage | undefined {
-		const { clineMessages, currentTaskId, clineMessagesSeq } = state
+		const { clineMessages, currentTaskId, clineMessagesSeq, taskHistory } = state
 		if (clineMessagesSeq !== undefined) {
-			if (clineMessagesSeq <= this.lastSeq) return undefined
+			const hasNewHistory = taskHistory !== undefined && clineMessagesSeq > this.lastHistorySeq
+			if (hasNewHistory) this.lastHistorySeq = clineMessagesSeq
+			if (clineMessagesSeq <= this.lastSeq) {
+				// Transcript-only posts can finish ahead of a full state post. Keep
+				// the task history from the full post without replacing the transcript.
+				return hasNewHistory ? { type: "taskHistoryUpdated", taskHistory } : undefined
+			}
 			this.lastSeq = clineMessagesSeq
 		}
 		if (!clineMessages) {

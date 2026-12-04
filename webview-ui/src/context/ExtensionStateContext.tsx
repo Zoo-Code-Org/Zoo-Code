@@ -471,7 +471,10 @@ export const ExtensionStateContextProvider: React.FC<{
 					}
 					setState((prevState) => ({
 						...mergeExtensionState(prevState, newState),
-						clineMessagesSyncNeeded: newState.clineMessages ? false : prevState.clineMessagesSyncNeeded,
+						clineMessagesSyncNeeded:
+							newState.clineMessages !== undefined && !staleMessages
+								? false
+								: prevState.clineMessagesSyncNeeded,
 					}))
 					setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
 					setDidHydrateState(true)
@@ -536,6 +539,7 @@ export const ExtensionStateContextProvider: React.FC<{
 					break
 				}
 				case "messageUpdated": {
+					if (message.clineMessageTaskId && message.clineMessageTaskId !== currentTaskIdRef.current) break
 					const clineMessage = message.clineMessage!
 					const messageIndex = findLastIndex(messagesRef.current, (item) => item.ts === clineMessage.ts)
 					if (messageIndex === -1) {

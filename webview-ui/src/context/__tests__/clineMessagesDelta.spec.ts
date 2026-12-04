@@ -28,6 +28,8 @@ describe("transcript delta application", () => {
 		{ baseSeq: 2 },
 		{ baseLength: 2 },
 		{ length: 0 },
+		{ length: 2.5 },
+		{ updates: [{ index: 0.5, message: second }, ...delta.updates] },
 		{ updates: [] },
 		{ updates: [{ index: 3, message: second }] },
 		{ updates: [{ index: -1, message: second }, ...delta.updates] },

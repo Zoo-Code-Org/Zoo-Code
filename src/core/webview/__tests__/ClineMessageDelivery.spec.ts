@@ -1,4 +1,4 @@
-import type { ClineMessage } from "@roo-code/types"
+import type { ClineMessage, HistoryItem } from "@roo-code/types"
 import { ClineMessageDelivery } from "../ClineMessageDelivery"
 
 const message = (ts: number, text = "hello"): ClineMessage => ({ ts, type: "say", say: "text", text })
@@ -54,6 +54,19 @@ describe("incremental transcript delivery", () => {
 		expect(result?.clineMessagesDelta?.baseSeq).toBe(2)
 	})
 
+	it("delivers history from a reordered full state without rolling back the transcript", () => {
+		const delivery = new ClineMessageDelivery()
+		const state = { currentTaskId: "task", clineMessagesSeq: 4, clineMessages: [message(1)] }
+		const taskHistory: HistoryItem[] = []
+		delivery.prepare(state)
+		expect(delivery.prepare({ ...state, clineMessagesSeq: 3, clineMessages: [], taskHistory }, true)).toEqual({
+			type: "taskHistoryUpdated",
+			taskHistory,
+		})
+		expect(delivery.prepare({ ...state, clineMessagesSeq: 2, taskHistory }, true)).toBeUndefined()
+		expect(delivery.prepare({ ...state, clineMessagesSeq: 5 })?.clineMessagesDelta?.baseSeq).toBe(4)
+	})
+
 	it("fully syncs on task switches, shrinking history and explicit recovery", () => {
 		const delivery = new ClineMessageDelivery()
 		const state = { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [message(1), message(2)] }
@@ -65,8 +78,10 @@ describe("incremental transcript delivery", () => {
 			delivery.prepare({ ...state, currentTaskId: "b", clineMessagesSeq: 3, clineMessages: [message(1)] })
 				?.clineMessagesDelta,
 		).toBeUndefined()
-		expect(delivery.prepare({ ...state, clineMessagesSeq: 4 }, true)?.state?.clineMessages).toEqual(
-			state.clineMessages,
-		)
+		const sameTask = { currentTaskId: "b", clineMessagesSeq: 4, clineMessages: [message(1)] }
+		expect(delivery.prepare(sameTask)?.clineMessagesDelta?.updates).toEqual([])
+		const recovered = delivery.prepare({ ...sameTask, clineMessagesSeq: 5 }, true)
+		expect(recovered?.state?.clineMessages).toEqual(sameTask.clineMessages)
+		expect(recovered?.clineMessagesDelta).toBeUndefined()
 	})
 })
