@@ -722,6 +722,42 @@ describe("OpenRouterHandler", () => {
 				expect(cacheControlsIn(requestBody(mockCreate))).toHaveLength(0)
 			})
 
+			it("caches via a specific-provider endpoint record when the id is absent from the catalog (#2502)", async () => {
+				// A pinned upstream provider resolves ModelInfo from its endpoint
+				// record, so the capability branch must fire through the endpoint
+				// fallback: the id is absent from the parent catalog AND from the
+				// prompt-caching set, so only the endpoint record can decide.
+				vitest.mocked(getModels).mockResolvedValueOnce({})
+				mockGetModelEndpoints.mockResolvedValue({
+					anthropic: {
+						maxTokens: 32_000,
+						contextWindow: 200_000,
+						supportsImages: true,
+						supportsPromptCache: true,
+						inputPrice: 5,
+						outputPrice: 25,
+						cacheWritesPrice: 18.75,
+						cacheReadsPrice: 0.5,
+					},
+				})
+				const handler = new OpenRouterHandler(
+					makeApiHandlerOptions({
+						...mockOptions,
+						openRouterModelId: "anthropic/claude-opus-9.9",
+						openRouterSpecificProvider: providerIdentifiers.anthropic,
+					}),
+				)
+
+				const mockCreate = vitest.fn().mockResolvedValue(mockStreamWithUsage())
+				stubChatCreate(mockCreate)
+
+				await collectStream(
+					handler.createMessage("test system prompt", [{ role: "user", content: "test message" }]),
+				)
+
+				expect(cacheControlsIn(requestBody(mockCreate)).length).toBeGreaterThan(0)
+			})
+
 			it("emits no ttl key when the knob is unset", async () => {
 				const handler = new OpenRouterHandler(
 					makeApiHandlerOptions({ ...mockOptions, openRouterModelId: "anthropic/claude-sonnet-4" }),
