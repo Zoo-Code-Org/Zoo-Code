@@ -109,10 +109,22 @@ describe("ChatTextArea", () => {
 		const cancel = vi.fn()
 		render(<ChatTextArea {...defaultProps} isEditMode onCancel={cancel} />)
 		const textarea = screen.getByRole("textbox")
-		fireEvent.keyDown(textarea, { key: "Escape", isComposing: true })
+		expect(fireEvent.keyDown(textarea, { key: "Escape", isComposing: true })).toBe(true)
 		expect(cancel).not.toHaveBeenCalled()
-		fireEvent.keyDown(textarea, { key: "Escape" })
+		expect(fireEvent.keyDown(textarea, { key: "Escape" })).toBe(false)
 		expect(cancel).toHaveBeenCalledTimes(1)
+	})
+
+	it("leaves Escape alone outside edit mode", () => {
+		const cancel = vi.fn()
+		render(<ChatTextArea {...defaultProps} onCancel={cancel} />)
+		expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" })).toBe(true)
+		expect(cancel).not.toHaveBeenCalled()
+	})
+
+	it("handles Escape in edit mode without an onCancel callback", () => {
+		render(<ChatTextArea {...defaultProps} isEditMode />)
+		expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" })).toBe(false)
 	})
 
 	it.each([false, true])("only autofocuses the mounted input when this document has focus=%s", (hasFocus) => {
