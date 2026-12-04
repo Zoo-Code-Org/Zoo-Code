@@ -5950,6 +5950,166 @@ describe("Cline", () => {
 		})
 	})
 
+	describe("say progressStatus persistence", () => {
+		beforeEach(() => {
+			vi.useFakeTimers()
+		})
+
+		afterEach(() => {
+			vi.useRealTimers()
+		})
+
+		const sayCommandOutput = (
+			task: Task,
+			text: string,
+			partial: boolean,
+			executionId = "exec-42",
+		): Promise<undefined> =>
+			task.say(
+				"command_output",
+				text,
+				undefined,
+				partial,
+				undefined,
+				{ executionId },
+				{
+					isNonInteractive: true,
+				},
+			)
+
+		const commandOutputMessages = (task: Task): ClineMessage[] =>
+			task.clineMessages.filter((message) => message.say === "command_output")
+
+		it("persists progressStatus when say creates a new partial message", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+
+			await sayCommandOutput(task, "streaming", true)
+
+			// First partial for the type: the creation branch, not the update.
+			const created = commandOutputMessages(task)
+			expect(created).toHaveLength(1)
+			expect(created[0]?.partial).toBe(true)
+			expect(created[0]?.progressStatus?.executionId).toBe("exec-42")
+		})
+
+		it("persists progressStatus when an interleaved message forces a second partial creation", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+
+			await sayCommandOutput(task, "first", true)
+			// A different say kind moves the transcript tail, so the next
+			// partial cannot fold into the first and must be created anew.
+			await task.say("text", "interleaved", undefined, true)
+			await sayCommandOutput(task, "second", true)
+
+			const created = commandOutputMessages(task)
+			expect(created.map((message) => message.text)).toEqual(["first", "second"])
+			expect(created.every((message) => message.progressStatus?.executionId === "exec-42")).toBe(true)
+		})
+
+		it("persists progressStatus when say creates a new final message", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+
+			await sayCommandOutput(task, "streaming", true)
+			await task.say("text", "interleaved", undefined, true)
+			// The tail is no longer the partial, so the final is created as a
+			// new message instead of folding in place.
+			await sayCommandOutput(task, "done", false)
+
+			const created = commandOutputMessages(task)
+			expect(created).toHaveLength(2)
+			const finalMessage = created.at(-1)
+			// The creation branch does not set the partial flag (undefined =
+			// complete); the discriminating claim is the persisted progressStatus.
+			expect(finalMessage?.partial).not.toBe(true)
+			expect(finalMessage?.progressStatus?.executionId).toBe("exec-42")
+		})
+
+		it("keeps progressStatus on updates to an existing partial message", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+
+			await sayCommandOutput(task, "streaming", true)
+			await sayCommandOutput(task, "streaming more", true)
+
+			const messages = commandOutputMessages(task)
+			// The update path mutates the tail message in place: still one
+			// message, and the executionId must survive it.
+			expect(messages).toHaveLength(1)
+			expect(messages[0]?.text).toBe("streaming more")
+			expect(messages[0]?.progressStatus?.executionId).toBe("exec-42")
+		})
+
+		it("does not fold a final into another execution's tail partial", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+
+			// Command B is streaming (its partial is the transcript tail) when
+			// backgrounded command A's final arrives. The fold must not
+			// overwrite B's live box with A's output: A's final is created as
+			// its own message, and B's partial keeps its text and identity.
+			await sayCommandOutput(task, "B streaming", true, "exec-B")
+			await sayCommandOutput(task, "A done", false, "exec-A")
+
+			const messages = commandOutputMessages(task)
+			expect(messages).toHaveLength(2)
+			const bPartial = messages.find((message) => message.progressStatus?.executionId === "exec-B")
+			expect(bPartial?.partial).toBe(true)
+			expect(bPartial?.text).toBe("B streaming")
+			const aFinal = messages.find((message) => message.progressStatus?.executionId === "exec-A")
+			expect(aFinal?.partial).not.toBe(true)
+			expect(aFinal?.text).toBe("A done")
+		})
+
+		it("does not fold a partial into another execution's tail partial", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+
+			// Command B is streaming when command A starts streaming: A's
+			// partial frames must not land in B's box. Both commands keep
+			// their own streaming box, and later frames still fold into
+			// their own box.
+			await sayCommandOutput(task, "B streaming", true, "exec-B")
+			await sayCommandOutput(task, "A streaming", true, "exec-A")
+			await sayCommandOutput(task, "A streaming more", true, "exec-A")
+
+			const messages = commandOutputMessages(task)
+			expect(messages).toHaveLength(2)
+			const bPartial = messages.find((message) => message.progressStatus?.executionId === "exec-B")
+			expect(bPartial?.partial).toBe(true)
+			expect(bPartial?.text).toBe("B streaming")
+			const aPartial = messages.find((message) => message.progressStatus?.executionId === "exec-A")
+			expect(aPartial?.partial).toBe(true)
+			expect(aPartial?.text).toBe("A streaming more")
+		})
+	})
+
 	describe("abortTask", () => {
 		it("should set abort flag and emit TaskAborted event", async () => {
 			const task = new Task({

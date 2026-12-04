@@ -2866,7 +2866,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const lastMessage = this.clineMessages.at(-1)
 
 			const isUpdatingPreviousPartial =
-				lastMessage && lastMessage.partial && lastMessage.type === "say" && lastMessage.say === type
+				lastMessage &&
+				lastMessage.partial &&
+				lastMessage.type === "say" &&
+				lastMessage.say === type &&
+				// A different execution's final must not fold into this tail
+				// partial: the fold would overwrite another command's live
+				// output under its timestamp. Without identities on both sides
+				// (older hosts) the type match is the only signal, so fold.
+				(!progressStatus ||
+					!lastMessage.progressStatus ||
+					lastMessage.progressStatus.executionId === progressStatus.executionId)
 
 			if (partial) {
 				if (isUpdatingPreviousPartial) {
@@ -2891,6 +2901,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						text,
 						images,
 						partial,
+						progressStatus,
 						contextCondense,
 						contextTruncation,
 					})
@@ -2934,6 +2945,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						say: type,
 						text,
 						images,
+						progressStatus,
 						contextCondense,
 						contextTruncation,
 					})
