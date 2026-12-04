@@ -17,8 +17,8 @@ vi.mock("@roo-code/telemetry", () => ({
 	TelemetryService: { instance: { captureDiffApplicationError: vi.fn() } },
 }))
 
-vi.mock("fs/promises", () => ({
-	default: {
+vi.mock("fs/promises", () => {
+	const doubles = {
 		readFile: vi.fn(),
 		// ApplyDiffTool stats around its own read to capture the version token its guarded publish
 		// consumes, so the fs double has to carry a stat. Rejecting keeps the fixture honest about
@@ -26,8 +26,42 @@ vi.mock("fs/promises", () => ({
 		stat: vi
 			.fn()
 			.mockRejectedValue(Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })),
-	},
-}))
+		// Thread 4558320078: a read now runs through one open handle, so the module has to answer
+		// that call too. installHandleDouble below arms it with a handle that defers to the doubles
+		// in this object; they are named once so the module's default export (which apply_diff
+		// imports) and its named "open" (which the read primitive imports) are the same mock.
+		open: vi.fn(),
+	}
+	return { default: doubles, ...doubles }
+})
+// The read primitive imports "open" by name and apply_diff reaches the module through its
+// default export; both spellings are the same mock, because the factory spreads one doubles
+// object. Reached through this narrow view because the doubles answer with the shapes this spec
+// makes up, which the static module type does not declare.
+const handleDoubles = fs as unknown as {
+	readFile: (target: string, options?: unknown) => Promise<unknown>
+	stat: (target: string, options?: unknown) => Promise<unknown>
+	open: ReturnType<typeof vi.fn>
+}
+
+/**
+ * The handle a read runs through, doubled as the file its path names at the moment of the
+ * open: its stat and its readFile are this file's stat and readFile doubles, called with the
+ * path the open resolved, so a row that re-arms either one still decides what a read sees.
+ */
+function handleDoubleFor(target: string) {
+	return {
+		stat: () => handleDoubles.stat(target),
+		readFile: (options?: { encoding?: "utf-8" }) => handleDoubles.readFile(target, options?.encoding ?? "utf-8"),
+		close: () => Promise.resolve(),
+	}
+}
+
+function installHandleDouble() {
+	handleDoubles.open.mockImplementation((target: unknown) => Promise.resolve(handleDoubleFor(String(target))))
+}
+
+installHandleDouble()
 
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn().mockResolvedValue(true),
@@ -100,6 +134,12 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 						experiments: { preventFocusDisruption },
 					}),
 				}),
+			},
+			// The merged tool consults the observation registry during its pre-save authorization,
+			// so the double has to carry it. No row below asserts on it.
+			observationRegistry: {
+				get: vi.fn().mockReturnValue(undefined),
+				observe: vi.fn(),
 			},
 			diffStrategy: {
 				getName: () => "test",

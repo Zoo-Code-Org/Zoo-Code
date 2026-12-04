@@ -1,10 +1,12 @@
 import * as fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
+import * as fsSync from "fs"
 
 import { acquireFileLock } from "../fileLock"
 import { setPersistenceTraceSink } from "../../core/task-persistence/persistenceTrace"
 import { recoverInterruptedReplacement, deleteJsonFile, recoverMissingJsonFile } from "../jsonFileRecovery"
+import { LockKeyWalkIncompleteError, resolveLockKey } from "../../services/file-safety/safeWriteText"
 import { readFileWithMissingRetry } from "../../core/task-persistence/readFileWithMissingRetry"
 
 vi.mock("fs/promises", async () => {
@@ -152,6 +154,255 @@ describe("reader recovery", () => {
 		await expect(fs.access(backup)).resolves.toBeUndefined()
 	})
 
+	// The three rows below put resolveLockKey's fail-closed rule in front of a caller rather than
+	// asserting it at the function: this file's own delete, which computes the key before it takes
+	// the lock and so is the operation that either refuses or proceeds on a key nobody agreed to.
+	// The link geometry they need - a referent that is not there, a readlink that is refused, a
+	// chain that never answers - is supplied by spies, because this lane cannot build a file symlink
+	// for real (fs.symlink answers EPERM here, and the alias rows above say so). Everything else
+	// runs on the real filesystem: the lock machinery, the canonicalization inside the walk, and
+	// the files the rows assert on.
+	it("refuses the delete when the filesystem will not say what the path refers to", async () => {
+		await fs.writeFile(target, JSON.stringify({ committed: true }))
+		// This spec's unlink double is a vi.fn shared across rows and afterEach restores spies without
+		// resetting vi.fn history, so the row clears it before asking whether the delete touched a file.
+		vi.mocked(fs.unlink).mockClear()
+		const refusal = Object.assign(new Error("EACCES: permission denied, realpath '" + target + "'"), {
+			code: "EACCES",
+		})
+		const realpathSpy = vi.spyOn(fs, "realpath").mockRejectedValueOnce(refusal)
+		try {
+			await expect(deleteJsonFile(target)).rejects.toBe(refusal)
+			// The refusal was the first question the resolution asked, and it is the error the caller
+			// receives rather than a wrapped one, so a caller that logs the code still sees EACCES.
+			// A restored spy keeps no call history, so the count is read while it is installed.
+			expect(realpathSpy).toHaveBeenCalledTimes(1)
+		} finally {
+			realpathSpy.mockRestore()
+		}
+		// The key is computed before the lock is taken, so the delete stops before it starts instead
+		// of locking a key derived from the caller's own spelling. Nothing was unlinked.
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(JSON.parse(await fs.readFile(target, "utf8"))).toEqual({ committed: true })
+		expect(JSON.parse(await fs.readFile(backup, "utf8"))).toEqual({ committed: true })
+	})
+
+	it("refuses the delete when reading the link itself is refused", async () => {
+		await fs.writeFile(target, JSON.stringify({ committed: true }))
+		const enoent = Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+		vi.mocked(fs.unlink).mockClear()
+		// The referent is not there - the window a peer's commit rename opens - so the resolution
+		// falls to the walk, and the walk's first readlink is refused. The refusal used to be read as
+		// "not a link", which ends the walk and hands back whatever spelling it reached.
+		const linkStats = Object.assign(Object.create(fsSync.Stats.prototype) as fsSync.Stats, {
+			isSymbolicLink: () => true,
+		})
+		const refusal = Object.assign(new Error("EACCES: permission denied, readlink '" + target + "'"), {
+			code: "EACCES",
+		})
+		const realpathSpy = vi.spyOn(fs, "realpath").mockRejectedValueOnce(enoent)
+		const lstatSpy = vi.spyOn(fs, "lstat").mockResolvedValueOnce(linkStats)
+		const readlinkSpy = vi.spyOn(fs, "readlink").mockRejectedValueOnce(refusal)
+		try {
+			await expect(deleteJsonFile(target)).rejects.toBe(refusal)
+			// One readlink, and it is the one that was refused: the walk stopped because the filesystem
+			// refused to answer, not because it decided the answer was "not a link". Read while the
+			// spy is still installed - restoring it clears the call history.
+			expect(readlinkSpy).toHaveBeenCalledTimes(1)
+		} finally {
+			readlinkSpy.mockRestore()
+			lstatSpy.mockRestore()
+			realpathSpy.mockRestore()
+		}
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(JSON.parse(await fs.readFile(target, "utf8"))).toEqual({ committed: true })
+	})
+
+	it("refuses the delete when the link chain stops at the walk's depth bound", async () => {
+		await fs.writeFile(target, JSON.stringify({ committed: true }))
+		const enoent = Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+		const linkStats = Object.assign(Object.create(fsSync.Stats.prototype) as fsSync.Stats, {
+			isSymbolicLink: () => true,
+		})
+		vi.mocked(fs.unlink).mockClear()
+		const realpathSpy = vi.spyOn(fs, "realpath").mockRejectedValueOnce(enoent)
+		const lstatSpy = vi.spyOn(fs, "lstat").mockResolvedValueOnce(linkStats)
+		const readlinkSpy = vi.spyOn(fs, "readlink").mockImplementation(async () => "alias.json")
+		let failure: unknown
+		try {
+			failure = await deleteJsonFile(target).then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+			// Eight links answered and none of them was an answer. The count is the seam running: a
+			// shorter count would mean the row never reached the bound it names. Read before the
+			// restores below, which clear the spy's call history.
+			expect(readlinkSpy).toHaveBeenCalledTimes(8)
+		} finally {
+			readlinkSpy.mockRestore()
+			lstatSpy.mockRestore()
+			realpathSpy.mockRestore()
+		}
+		expect(failure).toBeInstanceOf(LockKeyWalkIncompleteError)
+		if (!(failure instanceof LockKeyWalkIncompleteError)) {
+			throw new Error("the depth bound must reject, not resolve :: " + String(failure))
+		}
+		expect(failure.bound).toBe(8)
+		expect(failure.absoluteFilePath).toBe(path.resolve(target))
+		expect(path.basename(failure.lastKey)).toBe("alias.json")
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(JSON.parse(await fs.readFile(target, "utf8"))).toEqual({ committed: true })
+	})
+
+	// The three rows below need a file symlink. `fs.symlink` on a file answers EPERM on the Windows
+	// lane, which has neither privilege nor Developer Mode, and no other Windows spelling carries the
+	// meaning: a hard link has no referent for resolveLockKey to follow, and a junction links
+	// directories. So these run on the non-Windows lanes - executed there by the ubuntu coverage run,
+	// not verified locally - and the claim they pin is a POSIX claim about what an alias delete does.
+	const itPosix = it.runIf(process.platform !== "win32")
+
+	itPosix("contends with the writer holding the referent lock when asked for through an alias", async () => {
+		const alias = path.join(dir, "history_item_alias.json")
+		await fs.writeFile(target, JSON.stringify({ committed: true }))
+		await fs.symlink(target, alias)
+		// The row is only about the key. If the two spellings did not resolve to the same lock, the
+		// delete below would be contending for a name no writer ever takes, and the refusal would
+		// prove nothing about the alignment.
+		expect(await resolveLockKey(alias)).toBe(await resolveLockKey(target))
+		const release = await acquireFileLock(target)
+		try {
+			await expect(deleteJsonFile(alias)).rejects.toMatchObject({ code: "ELOCKED" })
+			// Refused, so it touched nothing: not the referent, and not the backup beside it.
+			expect(JSON.parse(await fs.readFile(target, "utf8"))).toEqual({ committed: true })
+			expect(JSON.parse(await fs.readFile(backup, "utf8"))).toEqual({ committed: true })
+			expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true)
+		} finally {
+			await release()
+		}
+		// Once the writer is gone the same call goes through, and it removes the referent.
+		await deleteJsonFile(alias)
+		await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	itPosix("removes the referent an alias names, leaving the link standing and unreadable", async () => {
+		const alias = path.join(dir, "history_item_alias.json")
+		await fs.writeFile(target, JSON.stringify({ committed: true }))
+		await fs.symlink(target, alias)
+		await deleteJsonFile(alias)
+		// This is what the alignment costs, and it is a change from unlinking the name the caller
+		// passed: the spelling the caller asked about is still there, and reading through it now
+		// answers ENOENT because what it pointed at is gone. The leftover prefixes come from the
+		// referent's basename too, so the backup is removed under either spelling.
+		expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true)
+		await expect(fs.stat(alias)).rejects.toMatchObject({ code: "ENOENT" })
+		await expect(fs.readFile(alias, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+		await expect(fs.access(backup)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	itPosix("asks the referent-side delete for the same lock it asked for before", async () => {
+		const alias = path.join(dir, "history_item_alias.json")
+		await fs.writeFile(target, JSON.stringify({ committed: true }))
+		await fs.symlink(target, alias)
+		// Asked for by the referent's own name nothing here is new: that delete already contended
+		// with the referent lock, because its key was always the referent. The alignment is only
+		// visible from the alias side, which is why the row asserts both halves - the contention that
+		// was already there, and the outcome that is unchanged by the change.
+		const release = await acquireFileLock(target)
+		try {
+			await expect(deleteJsonFile(target)).rejects.toMatchObject({ code: "ELOCKED" })
+			expect(JSON.parse(await fs.readFile(target, "utf8"))).toEqual({ committed: true })
+		} finally {
+			await release()
+		}
+		await deleteJsonFile(target)
+		await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" })
+		expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true)
+		await expect(fs.readFile(alias, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	// The alias half of the delete: a leftover named after the spelling the caller passed is a file some
+	// earlier writer left beside the referent, and once the referent is gone nothing will ever read it
+	// again - recovery is keyed to the referent's spelling too, so that copy sits outside both passes.
+	// It used to survive the delete, which is the leftover the review asks about. The link geometry is
+	// handed over by a realpath spy for the same reason the three rows above hand over theirs
+	// (fs.symlink on a file answers EPERM on the Windows lane); the files, the sweep and the assertions
+	// all run on the real filesystem, and the real-link twin runs in
+	// safeWriteJson.epermFallback.spec.ts.
+	it("sweeps the leftover named for the caller's spelling before unlinking the referent", async () => {
+		const alias = path.join(dir, "history_item_alias.json")
+		const aliasBackup = path.join(dir, ".history_item_alias.json.bak_stale.tmp")
+		await fs.writeFile(target, JSON.stringify({ committed: true }))
+		await fs.writeFile(aliasBackup, JSON.stringify({ stale: true }))
+		const actualFs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const unlinked: string[] = []
+		vi.mocked(fs.unlink).mockClear()
+		vi.mocked(fs.unlink).mockImplementation(async (unlinkPath: Parameters<typeof fs.unlink>[0]) => {
+			unlinked.push(String(unlinkPath))
+			await actualFs.unlink(unlinkPath)
+		})
+		const realpathSpy = vi.spyOn(fs, "realpath").mockResolvedValueOnce(path.resolve(target))
+		try {
+			await deleteJsonFile(alias)
+		} finally {
+			realpathSpy.mockRestore()
+			vi.mocked(fs.unlink).mockRestore()
+		}
+		// Both spellings' leftovers go, and they go ahead of the unlink: a referent that is already
+		// gone leaves a later pass facing the backups alone, which is the order the delete promise kept.
+		const names = unlinked.map((unlinkedPath: string) => path.basename(unlinkedPath))
+		expect(names).toContain(".history_item_alias.json.bak_stale.tmp")
+		expect(names).toContain(".history_item.json.bak_1_saved.tmp")
+		expect(names[names.length - 1]).toBe("history_item.json")
+		expect(names.indexOf(".history_item_alias.json.bak_stale.tmp")).toBeLessThan(names.length - 1)
+		expect(fsSync.existsSync(aliasBackup)).toBe(false)
+		expect(fsSync.existsSync(backup)).toBe(false)
+		expect(fsSync.existsSync(target)).toBe(false)
+	})
+
+	// The sweep has to look in the directory the caller's spelling sits in, not only the referent's:
+	// a link can live beside one file and name another, and a writer that published through it named
+	// its backups after it, in that directory. The row supplies the link through the seam the rows
+	// above use; both directories are real.
+	it("sweeps a leftover in the directory the caller's spelling sits in", async () => {
+		const otherDir = await fs.mkdtemp(path.join(os.tmpdir(), "json-recovery-alias-dir-"))
+		const alias = path.join(otherDir, "history_item_alias.json")
+		const aliasBackup = path.join(otherDir, ".history_item_alias.json.bak_stale.tmp")
+		try {
+			await fs.writeFile(target, JSON.stringify({ committed: true }))
+			await fs.writeFile(aliasBackup, JSON.stringify({ stale: true }))
+			const realpathSpy = vi.spyOn(fs, "realpath").mockResolvedValueOnce(path.resolve(target))
+			try {
+				await deleteJsonFile(alias)
+			} finally {
+				realpathSpy.mockRestore()
+			}
+			expect(fsSync.existsSync(aliasBackup)).toBe(false)
+			expect(fsSync.existsSync(backup)).toBe(false)
+			expect(fsSync.existsSync(target)).toBe(false)
+		} finally {
+			await fs.rm(otherDir, { recursive: true, force: true })
+		}
+	})
+	// The other half of the same trade, written down so that a change to either pass has to answer
+	// it: recovery still aims only at the referent's spelling. An alias-named copy is not a candidate
+	// to restore, and that is what keeps a deliberately deleted referent from being resurrected by a
+	// backup only the alias name remembers.
+	it("keeps an alias-named backup out of the recovery pass", async () => {
+		const alias = path.join(dir, "history_item_alias.json")
+		const aliasBackup = path.join(dir, ".history_item_alias.json.bak_stale.tmp")
+		await fs.rm(backup)
+		await fs.writeFile(aliasBackup, JSON.stringify({ stale: true }))
+		const realpathSpy = vi.spyOn(fs, "realpath").mockResolvedValueOnce(path.resolve(target))
+		let outcome: string
+		try {
+			outcome = "RECOVERED-" + String(await recoverMissingJsonFile(alias, { waitForStaleLock: false }))
+		} finally {
+			realpathSpy.mockRestore()
+		}
+		expect(outcome).toBe("RECOVERED-false")
+		expect(fsSync.existsSync(aliasBackup)).toBe(true)
+		expect(fsSync.existsSync(target)).toBe(false)
+	})
 	it("does not create a missing task directory", async () => {
 		await fs.rm(dir, { recursive: true })
 		await expect(recoverMissingJsonFile(target)).resolves.toBe(false)
