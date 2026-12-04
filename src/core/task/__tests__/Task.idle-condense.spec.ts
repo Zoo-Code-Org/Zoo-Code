@@ -63,25 +63,35 @@ function buildTask({
 	modelInfo = MODEL_INFO,
 	isCurrentTask = true,
 	providerExists = true,
+	realLease = false,
 }: {
 	state?: StateStub
 	contextTokens?: number
 	modelInfo?: ModelInfo
 	isCurrentTask?: boolean
 	providerExists?: boolean
+	// Keep the real condenseContextWithLease (instead of replacing it with the
+	// stub) and control condensing one level down, at the summarization call.
+	realLease?: boolean
 } = {}) {
 	const task = Object.create(Task.prototype) as Task
 
 	// Context window is 1_000, so contextTokens 600 => 60% full.
-	// Mirrors condenseContextWithLease: the idle caller passes an
-	// onLeaseAcquired callback (it posts the in-progress cue and re-checks
-	// staleness), and a false verdict aborts before any summarization.
-	const condense = vi.fn(async (onLeaseAcquired?: () => Promise<boolean>): Promise<CondenseStubResult> => {
-		if (onLeaseAcquired && !(await onLeaseAcquired())) {
-			return { condensed: false, prevContextTokens: contextTokens }
-		}
-		return { condensed: true, newContextTokens: 100, prevContextTokens: contextTokens }
-	})
+	// The default harness replaces condenseContextWithLease with this stub so
+	// scheduler tests observe condense calls; `realLease: true` tasks keep the
+	// real lease and control condensing at the summarize boundary instead.
+	const condense = vi.fn(async (): Promise<CondenseStubResult> => ({
+		condensed: true,
+		newContextTokens: 100,
+		prevContextTokens: contextTokens,
+	}))
+	// The summarization boundary the real lease calls: every real-lease test
+	// controls (and spies on) the condense outcome here.
+	const summarize = vi.fn(async (): Promise<CondenseStubResult> => ({
+		condensed: true,
+		newContextTokens: 100,
+		prevContextTokens: contextTokens,
+	}))
 
 	const postMessageToWebview = vi.fn(async (_message: { type: string; text?: string }) => {})
 	const getState = vi.fn(async () => state)
@@ -121,25 +131,24 @@ function buildTask({
 		value: { getModel: () => ({ id: "test-model" }) },
 	})
 	task["apiConfiguration"] = {}
-	task["condenseContextWithLease"] = condense
+	const endApiWork = vi.fn()
+	if (realLease) {
+		// Restore the real lease on the instance and double only its two
+		// collaborators: the API-work claim and the summarization call.
+		task["condenseContextWithLease"] = Task.prototype["condenseContextWithLease"].bind(task)
+		task["beginApiWork"] = vi.fn(() => endApiWork)
+		task["condenseContextWithActiveApi"] = summarize
+	} else {
+		task["condenseContextWithLease"] = condense
+	}
 
-	return { task, getState, getCurrentTask, condense, postMessageToWebview }
+	return { task, getState, getCurrentTask, condense, summarize, endApiWork, postMessageToWebview }
 }
 
 // Ordered webview message types the idle condense emits for the in-progress cue.
 const postedCueTypes = (postMessageToWebview: {
 	mock: { calls: Array<[{ type: string; text?: string }]> }
 }): string[] => postMessageToWebview.mock.calls.map(([message]) => message.type)
-
-// Lease stub override: honors the onLeaseAcquired gate before returning `result`.
-const leaseGated =
-	(result: CondenseStubResult) =>
-	async (onLeaseAcquired?: () => Promise<boolean>): Promise<CondenseStubResult> => {
-		if (onLeaseAcquired && !(await onLeaseAcquired())) {
-			return { condensed: false, prevContextTokens: 600 }
-		}
-		return result
-	}
 
 describe("Task idle condensing — evaluateIdleCondense", () => {
 	test("builds the gate and clamps the idle threshold to the main threshold", async () => {
@@ -581,17 +590,19 @@ describe("Task idle condensing — timer expiry", () => {
 	})
 
 	test("condenses once the idle wait elapses and then stops", async () => {
-		const { task, condense, postMessageToWebview } = buildTask()
+		const { task, summarize, endApiWork, postMessageToWebview } = buildTask({ realLease: true })
 
 		await task["maybeStartIdleCondenseTimer"]()
 
 		await vi.advanceTimersByTimeAsync(29_999)
-		expect(condense).not.toHaveBeenCalled()
+		expect(summarize).not.toHaveBeenCalled()
 		expect(postMessageToWebview).not.toHaveBeenCalled()
 
 		await vi.advanceTimersByTimeAsync(1)
 		// A condense was the last action: the timer is never re-armed.
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
+		// The real lease claimed and released the API-work lease around it.
+		expect(endApiWork).toHaveBeenCalledTimes(1)
 		expect(vi.getTimerCount()).toBe(0)
 		// Same in-progress cue as a manual condense, in order, for this task.
 		expect(postedCueTypes(postMessageToWebview)).toEqual([
@@ -602,63 +613,66 @@ describe("Task idle condensing — timer expiry", () => {
 	})
 
 	test("does not re-arm after a condense even when still above the idle threshold", async () => {
-		const { task, condense } = buildTask()
-		condense.mockResolvedValue({ condensed: true, newContextTokens: 600, prevContextTokens: 600 })
+		const { task, summarize } = buildTask({ realLease: true })
+		summarize.mockResolvedValue({ condensed: true, newContextTokens: 600, prevContextTokens: 600 })
 
 		await task["maybeStartIdleCondenseTimer"]()
 		await vi.advanceTimersByTimeAsync(30_000)
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 		expect(vi.getTimerCount()).toBe(0)
 
 		await vi.advanceTimersByTimeAsync(60_000)
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 	})
 
 	test("does not condense when work started while the countdown ran", async () => {
-		const { task, condense, postMessageToWebview } = buildTask()
+		const { task, summarize, postMessageToWebview } = buildTask({ realLease: true })
 
 		await task["maybeStartIdleCondenseTimer"]()
 		task["activeApiWork"] = 1
 		await vi.advanceTimersByTimeAsync(30_000)
 
-		expect(condense).not.toHaveBeenCalled()
+		expect(summarize).not.toHaveBeenCalled()
 		expect(vi.getTimerCount()).toBe(0)
 		expect(postMessageToWebview).not.toHaveBeenCalled()
 	})
 
 	test("re-checks the gate at expiry and skips condensing when disabled meanwhile", async () => {
-		const { task, condense, getState, postMessageToWebview } = buildTask()
+		const { task, summarize, getState, postMessageToWebview } = buildTask({ realLease: true })
 
 		await task["maybeStartIdleCondenseTimer"]()
 		getState.mockResolvedValue(baseState({ idleCondenseContext: false }))
 		await vi.advanceTimersByTimeAsync(30_000)
 
-		expect(condense).not.toHaveBeenCalled()
+		expect(summarize).not.toHaveBeenCalled()
 		expect(postMessageToWebview).not.toHaveBeenCalled()
 	})
 
 	test("a zero idle wait fires immediately but never spins a second condense", async () => {
-		const { task, condense } = buildTask({ state: baseState({ idleCondenseTimeInSeconds: 0 }) })
-		condense.mockResolvedValue({ condensed: true, newContextTokens: 600, prevContextTokens: 600 })
+		const { task, summarize } = buildTask({
+			state: baseState({ idleCondenseTimeInSeconds: 0 }),
+			realLease: true,
+		})
+		summarize.mockResolvedValue({ condensed: true, newContextTokens: 600, prevContextTokens: 600 })
 
 		await task["maybeStartIdleCondenseTimer"]()
 		await vi.advanceTimersByTimeAsync(0)
 
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 		// No re-arm at all after a condense, so a zero-wait setting cannot spin.
 		await vi.advanceTimersByTimeAsync(60_000)
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 		expect(vi.getTimerCount()).toBe(0)
 	})
 
 	test("a condense that did not shrink the context does not re-arm", async () => {
-		const { task, condense, postMessageToWebview } = buildTask()
-		condense.mockImplementation(leaseGated({ condensed: false, prevContextTokens: 600, error: "summarize failed" }))
+		const { task, summarize, postMessageToWebview } = buildTask({ realLease: true })
+		summarize.mockResolvedValue({ condensed: false, prevContextTokens: 600, error: "summarize failed" })
 
 		await task["maybeStartIdleCondenseTimer"]()
 		await vi.advanceTimersByTimeAsync(30_000)
 
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 		expect(vi.getTimerCount()).toBe(0)
 		// The cue still opens and closes even when the condense failed.
 		expect(postedCueTypes(postMessageToWebview)).toEqual([
@@ -668,20 +682,15 @@ describe("Task idle condensing — timer expiry", () => {
 	})
 
 	test("a condense that throws still closes the in-progress cue", async () => {
-		const { task, condense, postMessageToWebview } = buildTask()
-		condense.mockImplementation(async (onLeaseAcquired?: () => Promise<boolean>) => {
-			if (onLeaseAcquired && !(await onLeaseAcquired())) {
-				return { condensed: false, prevContextTokens: 600 }
-			}
-			throw new Error("summarize exploded")
-		})
+		const { task, summarize, postMessageToWebview } = buildTask({ realLease: true })
+		summarize.mockRejectedValue(new Error("summarize exploded"))
 		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
 
 		try {
 			await task["maybeStartIdleCondenseTimer"]()
 			await vi.advanceTimersByTimeAsync(30_000)
 
-			expect(condense).toHaveBeenCalledTimes(1)
+			expect(summarize).toHaveBeenCalledTimes(1)
 			expect(postedCueTypes(postMessageToWebview)).toEqual([
 				"condenseTaskContextStarted",
 				"condenseTaskContextResponse",
@@ -693,12 +702,9 @@ describe("Task idle condensing — timer expiry", () => {
 	})
 
 	test("an in-flight condense blocks a second expiry pass", async () => {
-		const { task, condense, postMessageToWebview } = buildTask()
+		const { task, summarize, postMessageToWebview } = buildTask({ realLease: true })
 		let release: (result: CondenseStubResult) => void = () => {}
-		condense.mockImplementation(async (onLeaseAcquired?: () => Promise<boolean>) => {
-			if (onLeaseAcquired && !(await onLeaseAcquired())) {
-				return { condensed: false, prevContextTokens: 600 }
-			}
+		summarize.mockImplementation(() => {
 			return new Promise<CondenseStubResult>((resolve) => {
 				release = resolve
 			})
@@ -706,12 +712,12 @@ describe("Task idle condensing — timer expiry", () => {
 
 		await task["maybeStartIdleCondenseTimer"]()
 		await vi.advanceTimersByTimeAsync(30_000)
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 		expect(task["idleCondenseInFlight"]).toBe(true)
 
 		// A manual expiry attempt while the condense is still running must bail.
 		await task["onIdleCondenseTimerFired"]()
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 		// Only the first pass has opened the cue so far.
 		expect(postedCueTypes(postMessageToWebview)).toEqual(["condenseTaskContextStarted"])
 
@@ -728,21 +734,17 @@ describe("Task idle condensing — timer expiry", () => {
 		// The idle path runs without the request loop, so its summarization call
 		// has no request-scoped controller: the expiry run hands the lease a
 		// task-owned signal, and `cancelCurrentRequest` (user cancel or disposal)
-		// aborts the in-flight HTTP call through it.
-		const { task } = buildTask()
+		// aborts the in-flight HTTP call through it. With the real lease the
+		// signal forwarding itself is under test, not a re-implementation.
+		const { task, summarize } = buildTask({ realLease: true })
 		let summarySignal: AbortSignal | undefined
 		let release: (result: CondenseStubResult) => void = () => {}
-		task["condenseContextWithLease"] = vi.fn(
-			async (onLeaseAcquired?: () => Promise<boolean>, signal?: AbortSignal): Promise<CondenseStubResult> => {
-				summarySignal = signal
-				if (onLeaseAcquired && !(await onLeaseAcquired())) {
-					return { condensed: false, prevContextTokens: 600 }
-				}
-				return new Promise<CondenseStubResult>((resolve) => {
-					release = resolve
-				})
-			},
-		)
+		summarize.mockImplementation(async (signal?: AbortSignal) => {
+			summarySignal = signal
+			return new Promise<CondenseStubResult>((resolve) => {
+				release = resolve
+			})
+		})
 
 		await task["maybeStartIdleCondenseTimer"]()
 		await vi.advanceTimersByTimeAsync(30_000)
@@ -762,8 +764,9 @@ describe("Task idle condensing — timer expiry", () => {
 	})
 
 	test("an idle wait beyond the maximum timer delay waits the full duration", async () => {
-		const { task, condense } = buildTask({
+		const { task, summarize } = buildTask({
 			state: baseState({ idleCondenseTimeInSeconds: 2_147_484 }),
+			realLease: true,
 		})
 		// Node silently clamps setTimeout delays above 2,147,483,647 ms to
 		// 1 ms, so a raw delay for 2,147,484 s would condense a task that just
@@ -781,12 +784,12 @@ describe("Task idle condensing — timer expiry", () => {
 			expect(scheduledDelays()).toEqual([2_147_483_647])
 
 			await vi.advanceTimersByTimeAsync(2_147_483_647)
-			expect(condense).not.toHaveBeenCalled()
+			expect(summarize).not.toHaveBeenCalled()
 			// The remainder is 2,147,484,000 - 2,147,483,647 = 353 ms.
 			expect(scheduledDelays()).toEqual([2_147_483_647, 353])
 
 			await vi.advanceTimersByTimeAsync(353)
-			expect(condense).toHaveBeenCalledTimes(1)
+			expect(summarize).toHaveBeenCalledTimes(1)
 		} finally {
 			setTimeoutSpy.mockRestore()
 		}
@@ -806,7 +809,7 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 	// next one so the expiry's re-evaluation stalls mid-flight, modelling
 	// activity landing while the async gate evaluation is still running.
 	function buildPendingGateTask() {
-		const built = buildTask()
+		const built = buildTask({ realLease: true })
 		// Object.create skips constructor field initialisers; the discarded
 		// evaluation must never touch this flag, so mirror the default.
 		built.task["idleCondenseInFlight"] = false
@@ -834,7 +837,7 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 	}
 
 	test("an answer landing during the gate evaluation cancels the condense", async () => {
-		const { task, condense, settleGate, postMessageToWebview } = buildPendingGateTask()
+		const { task, summarize, settleGate, postMessageToWebview } = buildPendingGateTask()
 		task["checkpointSave"] = vi.fn(async () => {})
 
 		await expireIntoPendingGate(task)
@@ -845,13 +848,13 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 		await vi.advanceTimersByTimeAsync(0)
 
 		// The stale evaluation was discarded: no condense, no in-progress cue.
-		expect(condense).not.toHaveBeenCalled()
+		expect(summarize).not.toHaveBeenCalled()
 		expect(postMessageToWebview).not.toHaveBeenCalled()
 		expect(task["idleCondenseInFlight"]).toBe(false)
 	})
 
 	test("work starting during the gate evaluation cancels the condense", async () => {
-		const { task, condense, settleGate, postMessageToWebview } = buildPendingGateTask()
+		const { task, summarize, settleGate, postMessageToWebview } = buildPendingGateTask()
 
 		await expireIntoPendingGate(task)
 
@@ -860,13 +863,13 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 		settleGate()
 		await vi.advanceTimersByTimeAsync(0)
 
-		expect(condense).not.toHaveBeenCalled()
+		expect(summarize).not.toHaveBeenCalled()
 		expect(postMessageToWebview).not.toHaveBeenCalled()
 		expect(task["idleCondenseInFlight"]).toBe(false)
 	})
 
 	test("condenses normally when no activity lands during the gate evaluation", async () => {
-		const { task, condense, settleGate } = buildPendingGateTask()
+		const { task, summarize, settleGate } = buildPendingGateTask()
 
 		await expireIntoPendingGate(task)
 
@@ -874,7 +877,7 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 		settleGate()
 		await vi.advanceTimersByTimeAsync(0)
 
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 	})
 
 	// A typing signal arrives after the countdown expired but while its
@@ -882,7 +885,7 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 	// expiry-evaluating flag the reset would silently no-op and the stale
 	// evaluation would condense over the conversation being edited.
 	test("typing during the gate evaluation discards it and restarts the countdown", async () => {
-		const { task, condense, settleGate, postMessageToWebview } = buildPendingGateTask()
+		const { task, summarize, settleGate, postMessageToWebview } = buildPendingGateTask()
 
 		await expireIntoPendingGate(task)
 		expect(task["idleCondenseExpiryEvaluating"]).toBe(true)
@@ -893,7 +896,7 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 		await vi.advanceTimersByTimeAsync(0)
 
 		// The stale evaluation was discarded: no condense, no in-progress cue.
-		expect(condense).not.toHaveBeenCalled()
+		expect(summarize).not.toHaveBeenCalled()
 		expect(postMessageToWebview).not.toHaveBeenCalled()
 		// A fresh countdown replaced it, and the evaluation flag was cleared.
 		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
@@ -901,14 +904,14 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 
 		// The restarted countdown runs the condense normally.
 		await vi.advanceTimersByTimeAsync(30_000)
-		expect(condense).toHaveBeenCalledTimes(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
 	})
 
 	// A settings save during the expiry evaluation means the evaluation
 	// measured against pre-save settings: it must be discarded, and the
 	// re-armed evaluation must apply the newly saved thresholds instead.
 	test("a settings save during the gate evaluation discards it and re-arms", async () => {
-		const { task, condense, settleGate, postMessageToWebview } = buildPendingGateTask()
+		const { task, summarize, settleGate, postMessageToWebview } = buildPendingGateTask()
 
 		await expireIntoPendingGate(task)
 
@@ -917,7 +920,7 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 		await vi.advanceTimersByTimeAsync(0)
 
 		// The pre-save evaluation was discarded: no condense, no cue.
-		expect(condense).not.toHaveBeenCalled()
+		expect(summarize).not.toHaveBeenCalled()
 		expect(postMessageToWebview).not.toHaveBeenCalled()
 		// The post-save evaluation armed a fresh countdown.
 		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
@@ -980,24 +983,9 @@ describe("Task idle condensing — activity invalidates a pending arming evaluat
 })
 
 describe("Task idle condensing — last-action-was-a-condense suppression", () => {
-	// Uses the real condenseContextWithLease (the harness stub replaces it) by
-	// restoring the prototype method on the instance and doubling the lease's
-	// two collaborators.
-	function buildLeaseTask(condensed: boolean) {
-		const { task } = buildTask()
-		task["condenseContextWithLease"] = Task.prototype["condenseContextWithLease"].bind(task)
-		const endApiWork = vi.fn()
-		task["beginApiWork"] = vi.fn(() => endApiWork)
-		task["condenseContextWithActiveApi"] = vi.fn(async () => ({
-			condensed,
-			newContextTokens: condensed ? 100 : undefined,
-			prevContextTokens: 600,
-		}))
-		return { task, endApiWork }
-	}
-
 	test("a successful lease condense marks the condense as the last action", async () => {
-		const { task, endApiWork } = buildLeaseTask(true)
+		const { task, summarize, endApiWork } = buildTask({ realLease: true })
+		summarize.mockResolvedValue({ condensed: true, newContextTokens: 100, prevContextTokens: 600 })
 
 		await task["condenseContextWithLease"]()
 
@@ -1006,7 +994,8 @@ describe("Task idle condensing — last-action-was-a-condense suppression", () =
 	})
 
 	test("a failed lease condense does not mark the last action", async () => {
-		const { task } = buildLeaseTask(false)
+		const { task, summarize } = buildTask({ realLease: true })
+		summarize.mockResolvedValue({ condensed: false, prevContextTokens: 600 })
 
 		await task["condenseContextWithLease"]()
 
@@ -1051,16 +1040,15 @@ describe("Task idle condensing — last-action-was-a-condense suppression", () =
 	test("a successful expiry condense suppresses arming until a prompt clears the flag", async () => {
 		vi.useFakeTimers()
 		try {
-			const { task, condense } = buildTask()
-			// The harness stubs the lease, so mirror the flag the real lease sets.
-			condense.mockImplementation(async () => {
-				task["lastActionWasCondense"] = true
-				return { condensed: true, newContextTokens: 600, prevContextTokens: 600 }
-			})
+			// The real lease runs end to end: the suppression flag is set by
+			// production code, not mirrored by the test double.
+			const { task, summarize } = buildTask({ realLease: true })
+			summarize.mockResolvedValue({ condensed: true, newContextTokens: 600, prevContextTokens: 600 })
 
 			await task["maybeStartIdleCondenseTimer"]()
 			await vi.advanceTimersByTimeAsync(30_000)
-			expect(condense).toHaveBeenCalledTimes(1)
+			expect(summarize).toHaveBeenCalledTimes(1)
+			expect(task["lastActionWasCondense"]).toBe(true)
 			expect(vi.getTimerCount()).toBe(0)
 
 			// Idle again after the condense: the gate stays closed.
