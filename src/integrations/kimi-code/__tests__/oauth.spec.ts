@@ -202,8 +202,11 @@ describe("KimiCodeOAuthManager", () => {
 		const pending = captureError(refreshKimiCodeAccessToken(credentials))
 		await vi.advanceTimersByTimeAsync(0)
 		expect(postSignal?.aborted, "the headers arrived and the body is still pending").toBe(false)
-
-		await vi.advanceTimersByTimeAsync(30_000)
+		// The signal must still be live just before the deadline: advancing straight from 0 to 30,000 ms
+		// cannot tell a live signal from one already aborted when the headers arrived.
+		await vi.advanceTimersByTimeAsync(29_999)
+		expect(postSignal?.aborted, "the body is still live just before the deadline").toBe(false)
+		await vi.advanceTimersByTimeAsync(1)
 		// The caller receives the deadline's own failure, not a native AbortError wrapper.
 		expect((await pending).message).toBe("Kimi Code OAuth request timed out")
 		expect(postSignal?.aborted, "the deadline reached the pending body").toBe(true)
@@ -575,20 +578,60 @@ describe("KimiCodeOAuthManager", () => {
 		})
 		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 200 }))
 		const controller = new AbortController()
+		const reason = new Error("cancelled by the caller")
 		const pending = manager.getAccessToken(false, controller.signal)
-		controller.abort()
+		controller.abort(reason)
 		releaseRead()
 
 		// The answer must be the cancellation. Answering null here surfaces as the sign-in error inside
 		// resolveAccessToken, and the provider never reaches its post-preparation throwIfAborted
 		// because prepareRequest already threw.
-		await expect(pending).rejects.toMatchObject({
+		const error = await captureError(pending)
+		expect(error).toMatchObject({
 			name: "AbortError",
 			message: "The Kimi Code OAuth request was aborted",
 		})
+		// The credential-read guard keeps the caller's reason, like the refresh-wait cancellation path.
+		expect(error.cause).toBe(reason)
 		expect(fetchSpy).not.toHaveBeenCalled()
 		expect(context.secrets.store).not.toHaveBeenCalled()
 		expect(context.secrets.delete).not.toHaveBeenCalled()
+	})
+
+	it("does not replace a pair installed while the stored read is pending", async () => {
+		// The credential read is an await point: a sign-in can install a pair (with its generation)
+		// while the stored read is pending. The in-memory pair must win, so the refresh captures the
+		// newer pair instead of the stale stored one.
+		const key = "kimi-code-oauth-credentials"
+		const initial = JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 })
+		const { context, values } = createContext()
+		values.set(key, initial)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		// The read carries the stored pair from the time it was issued, like a slow SecretStorage read.
+		let releaseGet!: () => void
+		vi.mocked(context.secrets.get).mockImplementation(
+			() =>
+				new Promise<string | undefined>((resolve) => {
+					releaseGet = () => resolve(initial)
+				}),
+		)
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
+		const pending = manager.getAccessToken(false)
+		await vi.waitFor(() => expect(context.secrets.get).toHaveBeenCalled())
+		// A sign-in installs the fresh pair while the stored read is still pending.
+		await manager["saveCredentials"](
+			{
+				type: "kimi-code",
+				accessToken: "fresh",
+				refreshToken: "fresh-refresh",
+				expiresAt: Date.now() + 3_600_000,
+			},
+			() => true,
+		)
+		releaseGet()
+		await expect(pending).resolves.toBe("fresh")
+		expect(fetchSpy, "the newer pair is served from memory").not.toHaveBeenCalled()
 	})
 
 	it("lets one caller cancel its wait without aborting a shared refresh another waiter needs", async () => {
@@ -788,7 +831,7 @@ describe("KimiCodeOAuthManager", () => {
 		await expect(result).rejects.toMatchObject({ name: "AbortError" })
 	})
 
-	it("a sign-in that completes inside a parked sign-out delete leaves no credentials behind", async () => {
+	it("a sign-in that completes inside a parked sign-out delete keeps the fresh pair", async () => {
 		const { context, values } = createContext()
 		const key = "kimi-code-oauth-credentials"
 		values.set(
@@ -812,6 +855,7 @@ describe("KimiCodeOAuthManager", () => {
 		const store = vi.mocked(context.secrets.store)
 		const remove = vi.mocked(context.secrets.delete)
 		store.mockImplementation(async (k: string, v: string) => {
+			order.push("store:start")
 			// The host runs both secret operations through one sequencer, so this store cannot pass the
 			// sign-out's pending delete: it waits for it here, the way it does in the extension host.
 			await deleteGate
@@ -863,11 +907,17 @@ describe("KimiCodeOAuthManager", () => {
 					{ status: 200 },
 				),
 			)
+		// The token poll sleeps for the endpoint's interval, so the clock is taken over before the
+		// poll starts and then advanced: the write is reached deterministically instead of by
+		// wall-clock luck.
+		vi.useFakeTimers()
 		await manager.startAuthorization()
 		const signIn = manager.waitForAuthorization()
-		// The sign-in's write is queued behind the sign-out's pending delete, so it cannot land yet.
-		await new Promise((resolve) => setTimeout(resolve, 0))
-		expect(order, "the token write waits for the pending delete").toEqual(["delete:start"])
+		await vi.advanceTimersByTimeAsync(1_000)
+		await vi.advanceTimersByTimeAsync(1)
+		// The sign-in's write is queued behind the sign-out's pending delete: it has started and
+		// cannot land until the delete is released.
+		expect(order, "the token write waits for the pending delete").toEqual(["delete:start", "store:start"])
 
 		releaseDelete()
 		const signedIn = await signIn
@@ -875,7 +925,7 @@ describe("KimiCodeOAuthManager", () => {
 
 		expect(signedIn.accessToken).toBe("fresh")
 		// The host's order: the delete runs first, then the write the sign-in queued behind it.
-		expect(order).toEqual(["delete:start", "delete:end", "store"])
+		expect(order).toEqual(["delete:start", "store:start", "delete:end", "store"])
 		expect(store).toHaveBeenCalledWith(key, JSON.stringify(signedIn))
 		expect(remove).toHaveBeenCalledTimes(1)
 		expect(values.get(key), "the sign-in's pair survives the earlier delete").toContain("fresh-refresh")
@@ -920,9 +970,24 @@ describe("KimiCodeOAuthManager", () => {
 		await new Promise((resolve) => setImmediate(resolve))
 		expect(releases.length, "both sign-outs reached their own delete").toBe(2)
 
+		// The fixture still supplies credentials while both sign-outs are parked: a token request in
+		// this window is served the fence, not the cached pair, and starts no POST. Without the fence
+		// the cached pair is expired, so the row would pass on a refresh instead.
+		const fetchSpy = vi.spyOn(globalThis, "fetch")
+		expect(await manager.getAccessToken(), "the fence serves no token mid sign-out").toBeNull()
+		expect(fetchSpy, "the fence blocks the refresh start").not.toHaveBeenCalled()
+
 		releases[0]?.()
 		await first
 		expect(manager["clearFenceCount"], "the second sign-out still holds the fence").toBe(1)
+		// The fixture is re-supplied so this check stays a fence check: the second sign-out is still
+		// inside its delete, and the fence must still serve null with no POST.
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		expect(await manager.getAccessToken(), "the fence holds until the last sign-out finishes").toBeNull()
+		expect(fetchSpy, "the fence still blocks the refresh start").not.toHaveBeenCalled()
 
 		releases[1]?.()
 		await second
@@ -1228,90 +1293,6 @@ describe("KimiCodeOAuthManager", () => {
 		await expect(pending).rejects.toMatchObject({ code: "invalid_grant" })
 	})
 
-	it("never aborts a replacement refresh on behalf of a waiter enrolled in the previous one", async () => {
-		const { context, values } = createContext()
-		values.set(
-			"kimi-code-oauth-credentials",
-			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
-		)
-		const manager = new KimiCodeOAuthManager()
-		manager.initialize(context)
-		// Store calls are recorded in order so the test can tell the replacement's write from the one
-		// the late response writes after it.
-		const storedWrites: string[] = []
-		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
-			storedWrites.push(value)
-			values.set(storedKey, value)
-		})
-		let resolveFirst!: (response: Response) => void
-		let resolveSecond!: (response: Response) => void
-		let firstSignal: AbortSignal | undefined
-		let secondSignal: AbortSignal | undefined
-		let posts = 0
-		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
-			posts++
-			const signal = (init as RequestInit)?.signal as AbortSignal
-			if (posts === 1) {
-				firstSignal = signal
-				return new Promise<Response>((resolve) => {
-					resolveFirst = resolve
-				})
-			}
-			secondSignal = signal
-			return new Promise<Response>((resolve) => {
-				resolveSecond = resolve
-			})
-		})
-		const leaving = new AbortController()
-		const leavingWaiter = manager.getAccessToken(false, leaving.signal)
-		await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledOnce())
-		// The promise this caller joined, captured before a replacement can replace it.
-		const firstRefresh = manager["refreshPromise"]
-		const staying = new AbortController()
-		const stayingWaiter = manager.getAccessToken(false, staying.signal)
-		// Both callers must be enrolled in the shared POST before anybody leaves it, so the enrollment
-		// is not racing the abort.
-		await vi.waitFor(() => expect(manager["refreshWaiters"]?.size).toBe(2))
-		// One waiter detaching while another still needs the shared POST must not cancel that POST.
-		leaving.abort()
-		await expect(leavingWaiter).rejects.toMatchObject({ name: "AbortError" })
-		expect(firstSignal?.aborted).toBe(false)
-		// The POST this waiter enrolled in then dies on its own lifecycle, and a replacement takes
-		// its place before the remaining waiter detaches. That waiter must cancel the POST it joined,
-		// which is already dead, and leave the replacement it never enrolled in alone.
-		manager["refreshController"]?.abort()
-		const replacement = manager.getAccessToken(false)
-		await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
-		staying.abort()
-		await expect(stayingWaiter).rejects.toMatchObject({ name: "AbortError" })
-		expect(firstSignal?.aborted).toBe(true)
-		expect(secondSignal?.aborted).toBe(false)
-		resolveSecond(
-			new Response(JSON.stringify({ access_token: "new", refresh_token: "rotated", expires_in: 3600 }), {
-				status: 200,
-			}),
-		)
-		await expect(replacement).resolves.toBe("new")
-		// The stalled POST the cancelled waiters were enrolled in resolves last, with a controller
-		// that no longer owns the refresh state, so its save must not install over the replacement's.
-		resolveFirst(
-			new Response(JSON.stringify({ access_token: "late", refresh_token: "rotated", expires_in: 3600 }), {
-				status: 200,
-			}),
-		)
-		// The replaced refresh settles without a token: its pair arrived after a replacement took the
-		// refresh state, so the save is refused and nothing is written.
-		await expect(firstRefresh).resolves.toBeNull()
-		// It no longer owns the refresh state, so it refuses the write before storing: the replacement is
-		// the only credential write in this test, and the late token never reaches storage.
-		expect(storedWrites).toHaveLength(1)
-		expect(storedWrites[0]).toContain("new")
-		expect(values.get("kimi-code-oauth-credentials")).toContain("new")
-		expect(values.get("kimi-code-oauth-credentials")).not.toContain("late")
-		expect(context.secrets.delete).not.toHaveBeenCalled()
-		expect(manager.getState().status).toBe("authenticated")
-	})
-
 	it("keeps the credentials a cancelled waiter was storing when it detached", async () => {
 		const key = "kimi-code-oauth-credentials"
 		const { context, values } = createContext()
@@ -1450,7 +1431,9 @@ describe("KimiCodeOAuthManager", () => {
 
 		releaseStore()
 		await expect(signInWrite).resolves.toBe(true)
-		await staleRefresh
+		// The stale verdict settles as null: its clear was a no-op, so the caller sees the shared
+		// refresh settle without a token rather than a thrown error.
+		await expect(staleRefresh).resolves.toBeNull()
 		await vi.waitFor(() => expect(manager.getState().status).toBe("authenticated"))
 
 		// The sign-in's pair survives: the queued clear re-read the generation and skipped.
@@ -1482,10 +1465,11 @@ describe("KimiCodeOAuthManager", () => {
 		expect(context.secrets.delete).not.toHaveBeenCalled()
 	})
 
-	it("keeps a replacement refresh's commit marker when the replaced refresh answers last", async () => {
-		// A refresh whose waiters all left is replaced. Its answer can still arrive after the
-		// replacement started storing; that late answer must not touch the replacement's marker, or
-		// the replacement's next ownership check would read "cancelled" and roll back its write.
+	it("does not install a pair in memory when the failed store's write lost ownership", async () => {
+		// The failed-store fallback keeps the rotated pair in memory, but only for a write that still
+		// owns the credentials: a write that lost ownership must not re-install the pair its own
+		// delete would remove. The write passes the entry check, ownership is lost while the store
+		// is pending, and the store then fails - the catch must not re-install.
 		const key = "kimi-code-oauth-credentials"
 		const { context, values } = createContext()
 		values.set(
@@ -1494,55 +1478,47 @@ describe("KimiCodeOAuthManager", () => {
 		)
 		const manager = new KimiCodeOAuthManager()
 		manager.initialize(context)
-		let releaseStore: () => void = () => {}
-		const storeGate = new Promise<void>((resolve) => {
-			releaseStore = resolve
+		let current = true
+		vi.mocked(context.secrets.store).mockImplementation(async () => {
+			current = false
+			throw new Error("disk full")
 		})
-		const stored: string[] = []
-		vi.mocked(context.secrets.store).mockImplementation(async (storedKey, value) => {
-			stored.push(value)
-			// The write lands, then the manager's post-store ownership check parks here.
-			values.set(storedKey, value)
-			await storeGate
-		})
-		let resolveFirst!: (response: Response) => void
-		let posts = 0
-		vi.spyOn(globalThis, "fetch").mockImplementation(() => {
-			posts++
-			if (posts === 1) {
-				return new Promise<Response>((resolve) => {
-					resolveFirst = resolve
-				})
-			}
-			return Promise.resolve(rotatedTokenResponse())
-		})
+		const superseded = manager["saveCredentials"](
+			{ type: "kimi-code", accessToken: "late", refreshToken: "late-refresh", expiresAt: Date.now() + 3_600_000 },
+			() => current,
+		)
+		await expect(superseded).rejects.toThrow("disk full")
+		expect(manager["credentials"], "the superseded pair is not installed").toBeNull()
+		expect(manager.getState().status).not.toBe("authenticated")
+	})
 
-		const leaving = new AbortController()
-		const leavingWaiter = manager.getAccessToken(false, leaving.signal)
-		await vi.waitFor(() => expect(posts).toBe(1))
-		const replacedRefresh = manager["refreshPromise"]
-		// Its only waiter detaches, and the POST itself dies before it answers, so a replacement starts.
-		leaving.abort()
-		await expect(leavingWaiter).rejects.toMatchObject({ name: "AbortError" })
-		manager["refreshController"]?.abort()
-		const staying = new AbortController()
-		const stayingWaiter = manager.getAccessToken(false, staying.signal)
-		await vi.waitFor(() => expect(stored).toHaveLength(1))
-		expect(manager["refreshCommitting"]).toBe(manager["refreshController"])
-
-		// The replaced refresh answers last: it is not current, so it neither marks nor stores.
-		resolveFirst(rotatedTokenResponse())
-		await expect(replacedRefresh).resolves.toBeNull()
-		expect(manager["refreshCommitting"]).toBe(manager["refreshController"])
-
-		// The replacement's own waiter now cancels mid-store: its write must survive.
-		staying.abort()
-		await expect(stayingWaiter).rejects.toMatchObject({ name: "AbortError" })
-		releaseStore()
-		await vi.waitFor(() => expect(manager.getState().status).toBe("authenticated"))
-		expect(values.get(key)).toContain("rotated-refresh")
-		expect(stored).toHaveLength(1)
-		expect(context.secrets.delete).not.toHaveBeenCalled()
+	it("advances the generation when a failed store installs a current pair in memory", async () => {
+		// The server already rotated the pair, so a failed store keeps it in memory - under a new
+		// generation, like the successful store: a delayed invalid_grant from an older refresh that
+		// captured the old generation must not clear the pair now in memory.
+		const key = "kimi-code-oauth-credentials"
+		const { context, values } = createContext()
+		values.set(
+			key,
+			JSON.stringify({ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 }),
+		)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		vi.mocked(context.secrets.store).mockRejectedValue(new Error("disk full"))
+		const before = manager["credentialsGeneration"]
+		await expect(
+			manager["saveCredentials"](
+				{
+					type: "kimi-code",
+					accessToken: "rotated",
+					refreshToken: "rotated-refresh",
+					expiresAt: Date.now() + 3_600_000,
+				},
+				() => true,
+			),
+		).rejects.toThrow("disk full")
+		expect(manager["credentials"]).toMatchObject({ accessToken: "rotated" })
+		expect(manager["credentialsGeneration"], "the in-memory install advances the generation").toBe(before + 1)
 	})
 
 	it("keeps the newer pair when a stale refresh store lands last", async () => {
@@ -1653,7 +1629,13 @@ describe("KimiCodeOAuthManager", () => {
 			reads++
 			// 1: loadCredentials, 2: the rollback's first read (this save's own value), 3: the re-read.
 			if (reads === 1) return initial
-			return reads === 2 ? written : "newer-credentials"
+			if (reads === 2) {
+				// A newer value replaces this save's own write between the two rollback reads: the
+				// backing store must actually hold it, not just the mock's answer.
+				values.set(key, "newer-credentials")
+				return written
+			}
+			return values.get(key)
 		})
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
 
@@ -1665,5 +1647,6 @@ describe("KimiCodeOAuthManager", () => {
 
 		expect(reads).toBe(3)
 		expect(context.secrets.delete).not.toHaveBeenCalled()
+		expect(values.get(key), "the replacement written between the reads survives").toBe("newer-credentials")
 	})
 })
