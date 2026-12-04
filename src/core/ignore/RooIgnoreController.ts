@@ -4,6 +4,8 @@ import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
+import delay from "delay"
+import { getErrorCode } from "../../utils/errorCode"
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
@@ -92,7 +94,23 @@ export class RooIgnoreController {
 		try {
 			const instance = ignore()
 			const ignorePath = path.join(root, ".rooignore")
-			const content = (await fileExistsAtPath(ignorePath)) ? await fs.readFile(ignorePath, "utf8") : undefined
+			let content: string | undefined
+			if (await fileExistsAtPath(ignorePath)) {
+				try {
+					content = await fs.readFile(ignorePath, "utf8")
+				} catch (error) {
+					if (!this.pendingRoots.has(root) || this.latestLoad.get(root) !== load) throw error
+					// A newly opened root may be temporarily unavailable. Keep it blocked
+					// until a retry, or a later watcher event, loads a definitive result.
+					await delay(100)
+					if (this.latestLoad.get(root) !== load) return
+					try {
+						content = await fs.readFile(ignorePath, "utf8")
+					} catch (retryError) {
+						if (getErrorCode(retryError) !== "ENOENT") throw retryError
+					}
+				}
+			}
 			// Folder changes and watcher notifications can supersede a read while it is in flight.
 			if (this.latestLoad.get(root) !== load) return
 			if (content !== undefined) instance.add(content).add(".rooignore")
@@ -106,7 +124,9 @@ export class RooIgnoreController {
 			}
 			this.pendingRoots.delete(root)
 		} catch (error) {
-			console.error("Unexpected error loading .rooignore:", error)
+			if (this.latestLoad.get(root) === load) {
+				console.error("Unexpected error loading .rooignore:", error)
+			}
 		}
 	}
 

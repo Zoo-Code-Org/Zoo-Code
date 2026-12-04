@@ -233,6 +233,25 @@ describe("RooIgnoreController", () => {
 		/**
 		 * Tests error handling during initialization
 		 */
+		it("holds a root closed while retrying a failed initial ignore read", async () => {
+			mockFileExists.mockResolvedValue(true)
+			let completeRead!: (data: string) => void
+			const retryRead = new Promise<string>((resolve) => {
+				completeRead = resolve
+			})
+			mockReadFile.mockRejectedValueOnce(new Error("Temporarily unavailable")).mockReturnValueOnce(retryRead)
+			const initialization = controller.initialize()
+
+			await vi.waitFor(() => expect(mockReadFile).toHaveBeenCalledTimes(2))
+			expect(controller.validateAccess("public.txt")).toBe(false)
+			completeRead("private/")
+			await initialization
+
+			expect(mockReadFile).toHaveBeenCalledTimes(2)
+			expect(controller.validateAccess("public.txt")).toBe(true)
+			expect(controller.validateAccess("private/file.txt")).toBe(false)
+		})
+
 		it("should handle errors when loading .rooignore", async () => {
 			// Setup mocks to simulate error
 			mockFileExists.mockResolvedValue(true)
@@ -246,6 +265,7 @@ describe("RooIgnoreController", () => {
 
 			// Verify error was logged
 			expect(consoleSpy).toHaveBeenCalledWith("Unexpected error loading .rooignore:", expect.any(Error))
+			expect(controller.validateAccess("public.txt")).toBe(false)
 
 			// Cleanup
 			consoleSpy.mockRestore()
