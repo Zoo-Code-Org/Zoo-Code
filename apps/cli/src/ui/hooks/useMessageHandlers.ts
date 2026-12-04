@@ -32,7 +32,6 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 	const {
 		addMessage,
 		removeMessage,
-		updateMessage,
 		setPendingAsk,
 		setComplete,
 		setLoading,
@@ -90,24 +89,63 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 				if (!partial) {
 					if (seenMessageIds.current.has(messageId)) {
 						// Same-ts fold: the extension replaced the tail partial message
-						// in place, so this final reuses its ts. Refresh the rendered
-						// box to the final content instead of leaving it streaming.
-						updateMessage(messageId, text || "", false)
+						// in place, so this final reuses its ts. Replace the rendered
+						// box through addMessage: it swaps in the full final fields
+						// (CommandTool renders toolData.output, not content) and
+						// drops any still-debounced partial update for this id, so
+						// the flush cannot restore stale partial content.
+						const existing = useCLIStore.getState().messages.find((m) => m.id === messageId)
+						addMessage({
+							id: messageId,
+							role: "tool",
+							content: text || "",
+							toolName: "execute_command",
+							toolDisplayName: "bash",
+							toolDisplayOutput: text,
+							originalType: say,
+							partial: false,
+							toolData: {
+								tool: "execute_command",
+								command: existing?.toolData?.command,
+								output: text,
+							},
+						})
 						return
 					}
 
 					// New-ts final: Task#say only folds the final into the tail
 					// partial message, so an interleaved message made the final
-					// arrive under a new ts. Drop the live partial box and retire
-					// its id so the command output renders once.
-					const messages = useCLIStore.getState().messages
-					for (let i = messages.length - 1; i >= 0; i--) {
-						const candidate = messages[i]
-						if (candidate && candidate.originalType === "command_output" && candidate.partial === true) {
-							retiredCommandOutputIds.current.add(candidate.id)
-							removeMessage(candidate.id)
-							break
+					// arrive under a new ts. Correlate the live partial box to this
+					// final by content: the producer contract guarantees a partial
+					// is a prefix of its own final (OutputManager.streamContent's
+					// delta logic relies on the same property). Positional
+					// newest-partial matching retires the wrong box when a
+					// backgrounded command's final lands after the next command
+					// started. Ties on length keep the earlier box: the likelier
+					// ancestor of the final. No match means no correlation signal,
+					// so nothing is dropped.
+					const finalText = text || ""
+					const partialBoxes = useCLIStore
+						.getState()
+						.messages.filter(
+							(m) =>
+								m.originalType === "command_output" &&
+								m.partial === true &&
+								m.content.length > 0 &&
+								retiredCommandOutputIds.current.has(m.id) === false,
+						)
+					let match: (typeof partialBoxes)[number] | undefined
+					for (const box of partialBoxes) {
+						if (
+							finalText.startsWith(box.content) &&
+							(!match || box.content.length > match.content.length)
+						) {
+							match = box
 						}
+					}
+					if (match) {
+						retiredCommandOutputIds.current.add(match.id)
+						removeMessage(match.id)
 					}
 				}
 			}

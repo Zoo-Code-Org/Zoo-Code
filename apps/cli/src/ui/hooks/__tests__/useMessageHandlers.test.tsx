@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render } from "ink-testing-library"
 import type { ClineMessage, ExtensionMessage } from "@roo-code/types"
 
@@ -58,26 +58,43 @@ const statePush = (msgs: ClineMessage[]): ExtensionMessage =>
 const commandOutputBoxes = (): ReturnType<typeof useCLIStore.getState>["messages"] =>
 	useCLIStore.getState().messages.filter((m) => m.originalType === "command_output")
 
-/** All 16 admissible frame histories: per command, optional partial + final ts. */
+/** All 20 admissible frame histories: per command, optional partial + final ts. */
 function buildHistories(): Array<{ name: string; frames: ClineMessage[] }> {
 	const histories: Array<{ name: string; frames: ClineMessage[] }> = []
+	// Sequential order: c1 partial, c1 final, c2 partial, c2 final.
 	for (const withPartial1 of [true, false]) {
 		for (const newTs1 of [true, false]) {
 			for (const withPartial2 of [true, false]) {
 				for (const newTs2 of [true, false]) {
 					const frames: ClineMessage[] = []
 					if (withPartial1) {
-						frames.push(say(1000, "cmd1 stream", true))
+						frames.push(say(1000, "cmd1 out", true))
 					}
-					frames.push(say(newTs1 ? 1010 : 1000, "cmd1 done", false))
+					frames.push(say(newTs1 ? 1010 : 1000, "cmd1 out done", false))
 					if (withPartial2) {
-						frames.push(say(2000, "cmd2 stream", true))
+						frames.push(say(2000, "cmd2 out", true))
 					}
-					frames.push(say(newTs2 ? 2010 : 2000, "cmd2 done", false))
-					const name = `cmd1 ${withPartial1 ? "partial" : "no-partial"}/${newTs1 ? "new-ts" : "same-ts"}, cmd2 ${withPartial2 ? "partial" : "no-partial"}/${newTs2 ? "new-ts" : "same-ts"}`
+					frames.push(say(newTs2 ? 2010 : 2000, "cmd2 out done", false))
+					const name = `seq cmd1 ${withPartial1 ? "partial" : "no-partial"}/${newTs1 ? "new-ts" : "same-ts"}, cmd2 ${withPartial2 ? "partial" : "no-partial"}/${newTs2 ? "new-ts" : "same-ts"}`
 					histories.push({ name, frames })
 				}
 			}
+		}
+	}
+	// Background order: c1 partial, c2 partial (c1 keeps running in background),
+	// then c1 final under a new ts, then c2 final.
+	for (const newTs1 of [true, false]) {
+		for (const newTs2 of [true, false]) {
+			const frames: ClineMessage[] = [
+				say(1000, "cmd1 out", true),
+				say(2000, "cmd2 out", true),
+				say(newTs1 ? 1010 : 1000, "cmd1 out done", false),
+				say(newTs2 ? 2010 : 2000, "cmd2 out done", false),
+			]
+			histories.push({
+				name: `bg cmd1 ${newTs1 ? "new-ts" : "same-ts"}, cmd2 ${newTs2 ? "new-ts" : "same-ts"}`,
+				frames,
+			})
 		}
 	}
 	return histories
@@ -89,6 +106,7 @@ describe("useMessageHandlers command_output rendering", () => {
 	})
 
 	afterEach(() => {
+		vi.useRealTimers()
 		for (const instance of instances) {
 			instance.unmount()
 		}
@@ -119,17 +137,32 @@ describe("useMessageHandlers command_output rendering", () => {
 		const handler = await mountHandler()
 
 		handler(updated(say(1000, "streaming...", true)))
-		handler(updated(say(1005, "complete output", false)))
+		handler(updated(say(1005, "streaming... done", false)))
 		expect(commandOutputBoxes()).toHaveLength(1)
 
 		// A full state snapshot re-delivers every historical frame, including the
 		// replaced partial.
-		handler(statePush([say(1000, "streaming...", true), say(1005, "complete output", false)]))
+		handler(statePush([say(1000, "streaming...", true), say(1005, "streaming... done", false)]))
 
 		const boxes = commandOutputBoxes()
 		expect(boxes).toHaveLength(1)
 		expect(boxes[0]?.id).toBe("1005")
 		expect(boxes[0]?.partial).toBe(false)
+	})
+
+	it("replaces the folded box through addMessage so toolData carries the final output", async () => {
+		const handler = await mountHandler()
+
+		handler(updated(say(1000, "streaming...", true)))
+		handler(updated(say(1000, "streaming... done", false)))
+
+		const boxes = commandOutputBoxes()
+		expect(boxes).toHaveLength(1)
+		expect(boxes[0]?.partial).toBe(false)
+		expect(boxes[0]?.content).toBe("streaming... done")
+		// CommandTool renders toolData.output before content; the fold must
+		// swap in the final output, not keep the last partial text.
+		expect(boxes[0]?.toolData?.output).toBe("streaming... done")
 	})
 
 	it("renders the final once when it reuses the partial's ts", async () => {
@@ -149,23 +182,88 @@ describe("useMessageHandlers command_output rendering", () => {
 
 		// Command 1 completes through the same-ts fold; its box must survive
 		// command 2's new-ts final.
-		handler(updated(say(1000, "cmd1 stream", true)))
-		handler(updated(say(1000, "cmd1 done", false)))
-		handler(updated(say(2000, "cmd2 stream", true)))
-		handler(updated(say(2005, "cmd2 done", false)))
+		handler(updated(say(1000, "cmd1 out", true)))
+		handler(updated(say(1000, "cmd1 out done", false)))
+		handler(updated(say(2000, "cmd2 out", true)))
+		handler(updated(say(2005, "cmd2 out done", false)))
 
 		const boxes = commandOutputBoxes()
 		expect(boxes.map((m) => m.id)).toStrictEqual(["1000", "2005"])
 		expect(boxes.map((m) => m.partial)).toStrictEqual([false, false])
 	})
 
+	it("does not eat the next command's live box when a backgrounded command's final arrives", async () => {
+		const handler = await mountHandler()
+
+		// Background trace: command 1 times out to background, command 2 starts
+		// streaming, then command 1's final lands under a new ts. The final must
+		// retire its own partial (content prefix), not the newest box.
+		handler(updated(say(1000, "cmd1 out", true)))
+		handler(updated(say(2000, "cmd2 out", true)))
+		handler(updated(say(1005, "cmd1 out done", false)))
+
+		const boxes = commandOutputBoxes()
+		// Arrival order puts the final after B's box; membership is the claim.
+		expect(boxes.map((m) => m.id).sort()).toStrictEqual(["1005", "2000"])
+		expect(boxes.find((m) => m.id === "2000")?.partial).toBe(true)
+		expect(boxes.find((m) => m.id === "1000")).toBeUndefined()
+	})
+
+	it("prefers the longest content prefix when several partial boxes match the final", async () => {
+		const handler = await mountHandler()
+
+		// Both partials prefix-match command 2's final; the longest (and latest
+		// command's) wins, and command 1's distinct box survives.
+		handler(updated(say(1000, "shared", true)))
+		handler(updated(say(2000, "shared plus", true)))
+		handler(updated(say(2005, "shared plus done", false)))
+
+		const boxes = commandOutputBoxes()
+		expect(boxes.map((m) => m.id)).toStrictEqual(["1000", "2005"])
+		expect(boxes.find((m) => m.id === "1000")?.partial).toBe(true)
+	})
+
+	it("drops nothing when no partial content prefixes the final", async () => {
+		const handler = await mountHandler()
+
+		// No correlation signal: the final must not eat a foreign live box.
+		handler(updated(say(1000, "cmd1 out", true)))
+		handler(updated(say(1005, "totally unrelated", false)))
+
+		const boxes = commandOutputBoxes()
+		expect(boxes.map((m) => m.id)).toStrictEqual(["1000", "1005"])
+		expect(boxes.find((m) => m.id === "1000")?.partial).toBe(true)
+	})
+
+	it("flush cannot overwrite a same-ts fold with a debounced partial", async () => {
+		const handler = await mountHandler()
+		vi.useFakeTimers()
+
+		handler(updated(say(1000, "x out", true)))
+		// Second partial for the same id queues a debounced stream update.
+		handler(updated(say(1000, "x out more", true)))
+		// Final lands inside the 150ms debounce window.
+		handler(updated(say(1000, "x out done", false)))
+		expect(commandOutputBoxes()[0]?.content).toBe("x out done")
+
+		// Advance past the debounce window: the stale queued partial must not
+		// resurrect its content or flip the box back to streaming.
+		await vi.advanceTimersByTimeAsync(1000)
+
+		const boxes = commandOutputBoxes()
+		expect(boxes).toHaveLength(1)
+		expect(boxes[0]?.content).toBe("x out done")
+		expect(boxes[0]?.partial).toBe(false)
+		expect(boxes[0]?.toolData?.output).toBe("x out done")
+	})
+
 	it("renders exactly one final box per command across sequential commands", async () => {
 		const handler = await mountHandler()
 
-		handler(updated(say(1000, "cmd1 stream", true)))
-		handler(updated(say(1005, "cmd1 done", false)))
-		handler(updated(say(2000, "cmd2 stream", true)))
-		handler(updated(say(2005, "cmd2 done", false)))
+		handler(updated(say(1000, "cmd1 out", true)))
+		handler(updated(say(1005, "cmd1 out done", false)))
+		handler(updated(say(2000, "cmd2 out", true)))
+		handler(updated(say(2005, "cmd2 out done", false)))
 
 		const boxes = commandOutputBoxes()
 		expect(boxes.map((m) => m.id)).toStrictEqual(["1005", "2005"])

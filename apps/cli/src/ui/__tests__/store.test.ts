@@ -285,6 +285,24 @@ describe("useCLIStore", () => {
 
 			expect(useCLIStore.getState().messages.map((m) => m.id)).toStrictEqual(["1000"])
 		})
+
+		it("drops any debounced stream update queued for the removed id", () => {
+			const { addMessage, removeMessage } = useCLIStore.getState()
+			useCLIStore.setState({ messages: [] })
+			vi.useFakeTimers()
+
+			addMessage(box("1000", true))
+			// Same-id partial update queues a debounced flush entry.
+			addMessage(box("1000", true))
+			removeMessage("1000")
+
+			// Advance past the debounce window: the flush must not resurrect
+			// content for the removed id.
+			vi.advanceTimersByTime(1000)
+
+			expect(useCLIStore.getState().messages.some((m) => m.id === "1000")).toBe(false)
+			vi.useRealTimers()
+		})
 	})
 
 	describe("difference between reset and resetForTaskSwitch", () => {
