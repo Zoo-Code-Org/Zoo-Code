@@ -4104,7 +4104,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				currentUserContent.push(...(await currentItem.pendingContent))
 			}
 
-			const environmentDetails = await getEnvironmentDetails(this, currentIncludeFileDetails)
+			let environmentObservations: string | undefined
+			const environmentDetails = await getEnvironmentDetails(this, currentIncludeFileDetails, (observations) => {
+				environmentObservations = observations
+			})
 
 			// Remove any existing environment_details blocks before adding fresh ones.
 			// This prevents duplicate environment details when resuming tasks,
@@ -4126,6 +4129,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Add environment details as its own text block, separate from tool
 			// results.
 			const finalUserContent = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
+			if (environmentObservations) finalUserContent.push({ type: "text", text: environmentObservations })
 			// Retries reuse the saved turn. Empty content can resume a turn already in history.
 			const isEmptyUserContent = currentUserContent.length === 0
 			const shouldAddUserMessage = shouldAddUserMessageToHistory({

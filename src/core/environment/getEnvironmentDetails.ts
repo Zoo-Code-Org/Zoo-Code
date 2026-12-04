@@ -18,8 +18,17 @@ import { Task } from "../task/Task"
 import { formatReminderSection } from "./reminder"
 import { getFullModeDetails } from "./getFullModeDetails"
 
-export async function getEnvironmentDetails(cline: Task, includeFileDetails: boolean = false) {
+export async function getEnvironmentDetails(
+	cline: Task,
+	includeFileDetails = false,
+	collectObservations?: (text: string) => void,
+) {
 	let details = ""
+	let observations = ""
+	const appendObservation = (section: string) => {
+		if (collectObservations) observations += section
+		else details += section
+	}
 
 	const clineProvider = cline.providerRef.deref()
 	const state = await clineProvider?.getState()
@@ -159,15 +168,14 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	const recentlyModifiedFiles = cline.fileContextTracker.getAndClearRecentlyModifiedFiles()
 
 	if (recentlyModifiedFiles.length > 0) {
-		details +=
-			"\n\n# Recently Modified Files\nThese files have been modified since you last accessed them (file was just edited so you may need to re-read it before editing):"
-		for (const filePath of recentlyModifiedFiles) {
-			details += `\n${filePath}`
-		}
+		appendObservation(
+			"\n\n# Recently Modified Files\nThese files have been modified since you last accessed them (file was just edited so you may need to re-read it before editing):\n" +
+				recentlyModifiedFiles.join("\n"),
+		)
 	}
 
 	if (terminalDetails) {
-		details += terminalDetails
+		appendObservation(terminalDetails)
 	}
 
 	// Get settings for time and cost display
@@ -189,7 +197,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	if (maxGitStatusFiles > 0) {
 		const gitStatus = await getGitStatus(cline.cwd, maxGitStatusFiles)
 		if (gitStatus) {
-			details += `\n\n# Git Status\n${gitStatus}`
+			appendObservation(`\n\n# Git Status\n${gitStatus}`)
 		}
 	}
 
@@ -220,19 +228,19 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	details += `<model>${modelId}</model>\n`
 
 	if (includeFileDetails) {
-		details += `\n\n# Current Workspace Directory (${cline.cwd.toPosix()}) Files\n`
+		let workspaceDetails = `\n\n# Current Workspace Directory (${cline.cwd.toPosix()}) Files\n`
 		const isDesktop = arePathsEqual(cline.cwd, path.join(os.homedir(), "Desktop"))
 
 		if (isDesktop) {
 			// Don't want to immediately access desktop since it would show
 			// permission popup.
-			details += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
+			workspaceDetails += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
 		} else {
 			const maxFiles = maxWorkspaceFiles ?? 200
 
 			// Early return for limit of 0
 			if (maxFiles === 0) {
-				details += "(Workspace files context disabled. Use list_files to explore if needed.)"
+				workspaceDetails += "(Workspace files context disabled. Use list_files to explore if needed.)"
 			} else {
 				try {
 					const [files, didHitLimit] = await listFiles(cline.cwd, true, maxFiles)
@@ -246,12 +254,13 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 						showRooIgnoredFiles,
 					)
 
-					details += result
+					workspaceDetails += result
 				} catch (error) {
-					details += `(File listing unavailable: ${error instanceof Error ? error.message : String(error)})`
+					workspaceDetails += `(File listing unavailable: ${error instanceof Error ? error.message : String(error)})`
 				}
 			}
 		}
+		appendObservation(workspaceDetails)
 	}
 
 	const todoListEnabled =
@@ -259,5 +268,11 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 			? state.apiConfiguration.todoListEnabled
 			: true
 	const reminderSection = todoListEnabled ? formatReminderSection(cline.todoList) : ""
-	return `<environment_details>\n${details.trim()}\n${reminderSection}\n</environment_details>`
+	const current = `${details.trim()}\n${reminderSection}`
+	if (collectObservations) {
+		if (observations)
+			collectObservations(`<environment_observations>\n${observations.trim()}\n</environment_observations>`)
+		return `<environment_details>\n<current_environment>\n${current}\n</current_environment>\n</environment_details>`
+	}
+	return `<environment_details>\n${current}\n</environment_details>`
 }

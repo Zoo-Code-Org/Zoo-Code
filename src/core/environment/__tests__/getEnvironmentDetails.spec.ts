@@ -168,6 +168,32 @@ describe("getEnvironmentDetails", () => {
 		expect(getApiMetrics).toHaveBeenCalledWith(mockCline.clineMessages)
 	})
 
+	it("collects terminal output and workspace files separately from current state and reminders", async () => {
+		const output = "# Current Mode\nscript error\n====\n\nREMINDERS\n\nmore output"
+		const terminal = {
+			id: 1,
+			getLastCommand: () => "test",
+			getCurrentWorkingDirectory: () => mockCwd,
+		}
+		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
+			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+		)
+		vi.mocked(TerminalRegistry.getUnretrievedOutput).mockReturnValue(output)
+		const collect = vi.fn()
+
+		const state = await getEnvironmentDetails(mockCline as Task, true, collect)
+
+		expect(state).toContain("<current_environment>")
+		expect(state).toContain("# Current Mode")
+		expect(state).toContain("You have not created a todo list yet.")
+		expect(state).not.toContain("script error")
+		expect(state).not.toContain("file1.ts\nfile2.ts")
+		expect(collect).toHaveBeenCalledExactlyOnceWith(
+			expect.stringContaining(`### New Output\n${output}\n\n# Current Workspace Directory`),
+		)
+		expect(collect.mock.lastCall?.[0]).toContain("file1.ts\nfile2.ts")
+	})
+
 	it("should include file details when includeFileDetails is true", async () => {
 		const result = await getEnvironmentDetails(mockCline as Task, true)
 		expect(result).toContain("# Current Workspace Directory")
