@@ -7,15 +7,33 @@ import { openRouterDefaultModelId, providerIdentifiers } from "@roo-code/types"
 
 import { readWorkspaceTaskSessions } from "@/lib/task-history/index.js"
 
-import { listModels, listSessions, parseFormat } from "../list.js"
+import { listModes, listModels, listSessions, parseFormat } from "../list.js"
 
-const extensionHostMock = vi.hoisted(() => ({
-	activate: vi.fn(async () => undefined),
-	dispose: vi.fn(async () => undefined),
-	options: [] as unknown[],
-	responses: [] as unknown[],
-	sendToExtension: vi.fn(),
-}))
+const extensionHostMock = vi.hoisted(() => {
+	// The modes a real extension host reports for `requestModes`: an ephemeral
+	// host gets a fresh temp globalStorage, so the CustomModesManager reads no
+	// custom modes there; a persistent host reads the user's modes file.
+	const builtInModes = [
+		{ slug: "architect", name: "Architect" },
+		{ slug: "code", name: "Code" },
+		{ slug: "ask", name: "Ask" },
+		{ slug: "debug", name: "Debug" },
+		{ slug: "orchestrator", name: "Orchestrator" },
+	]
+	const customModes = [{ slug: "reviewer", name: "Reviewer" }]
+	const modesForStorage = (ephemeral: boolean) => (ephemeral ? builtInModes : [...builtInModes, ...customModes])
+
+	return {
+		activate: vi.fn(async () => undefined),
+		dispose: vi.fn(async () => undefined),
+		options: [] as unknown[],
+		responses: [] as unknown[],
+		sendToExtension: vi.fn(),
+		modesFromStorage: false,
+		modesForStorage,
+		customModes,
+	}
+})
 
 vi.mock("@/agent/index.js", () => ({
 	ExtensionHost: class extends EventEmitter {
@@ -24,8 +42,11 @@ vi.mock("@/agent/index.js", () => ({
 			on: vi.fn(() => () => undefined),
 		}
 
+		capturedOptions: unknown
+
 		constructor(options: unknown) {
 			super()
+			this.capturedOptions = options
 			extensionHostMock.options.push(options)
 		}
 
@@ -34,6 +55,16 @@ vi.mock("@/agent/index.js", () => ({
 
 		sendToExtension(message: unknown): void {
 			extensionHostMock.sendToExtension(message)
+
+			if (extensionHostMock.modesFromStorage && (message as { type?: string }).type === "requestModes") {
+				const ephemeral = (this.capturedOptions as { ephemeral?: boolean } | undefined)?.ephemeral !== false
+				this.emit("extensionWebviewMessage", {
+					type: "modes",
+					modes: extensionHostMock.modesForStorage(ephemeral),
+				})
+				return
+			}
+
 			for (const response of extensionHostMock.responses) {
 				this.emit("extensionWebviewMessage", response)
 			}
@@ -159,6 +190,79 @@ describe("listModels", () => {
 		)
 
 		expect(JSON.parse(output)).toEqual({ models: {} })
+	})
+})
+
+describe("listModes", () => {
+	let tempDir: string
+	let workspacePath: string
+	let extensionPath: string
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		extensionHostMock.options.length = 0
+		extensionHostMock.responses.length = 0
+		extensionHostMock.modesFromStorage = true
+
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "roo-list-modes-test-"))
+		workspacePath = path.join(tempDir, "workspace")
+		extensionPath = path.join(tempDir, "extension")
+		fs.mkdirSync(workspacePath)
+		fs.mkdirSync(extensionPath)
+		fs.writeFileSync(path.join(extensionPath, "extension.js"), "")
+	})
+
+	afterEach(() => {
+		extensionHostMock.modesFromStorage = false
+		fs.rmSync(tempDir, { recursive: true, force: true })
+		vi.restoreAllMocks()
+	})
+
+	const captureStdout = async (fn: () => Promise<void>): Promise<string> => {
+		const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true)
+
+		try {
+			await fn()
+			return stdoutSpy.mock.calls.map(([chunk]) => String(chunk)).join("")
+		} finally {
+			stdoutSpy.mockRestore()
+		}
+	}
+
+	it("binds the host to persistent storage and lists loaded custom modes", async () => {
+		const output = await captureStdout(() =>
+			listModes({ format: "json", workspace: workspacePath, extension: extensionPath }),
+		)
+
+		expect(extensionHostMock.options).toEqual([
+			expect.objectContaining({
+				mode: "code",
+				workspacePath,
+				extensionPath,
+				ephemeral: false,
+				disableOutput: true,
+			}),
+		])
+		expect(extensionHostMock.sendToExtension).toHaveBeenCalledWith({ type: "requestModes" })
+		expect(extensionHostMock.dispose).toHaveBeenCalledOnce()
+
+		const listing = JSON.parse(output)
+		const slugs = listing.modes.map((mode: { slug: string }) => mode.slug)
+		expect(slugs).toContain("reviewer")
+		expect(slugs).toEqual(expect.arrayContaining(["code", "architect", "ask", "debug", "orchestrator"]))
+	})
+
+	it("lists modes as tab-delimited text with the custom mode included", async () => {
+		const output = await captureStdout(() =>
+			listModes({ format: "text", workspace: workspacePath, extension: extensionPath }),
+		)
+
+		const lines = output.trim().split("\n")
+		expect(lines).toEqual(
+			extensionHostMock
+				.modesForStorage(false)
+				.map((mode: { slug: string; name: string }) => `${mode.slug}\t${mode.name}`),
+		)
 	})
 })
 
