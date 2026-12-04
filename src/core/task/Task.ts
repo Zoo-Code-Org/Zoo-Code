@@ -1705,6 +1705,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private async overwriteApiConversationHistoryDurable(newHistory: ApiMessage[]): Promise<boolean> {
 		const previousHistory = this.apiConversationHistory
 		const previousCondenseFlag = this.lastActionWasCondense
+		// hydrate bumps the revision by exactly one. A revision past that at
+		// rollback time means a rewind or append landed during the retry window:
+		// that newer history must not be restored over by the pre-condense snapshot.
+		const revisionBeforeHydrate = this.apiHistoryRevision
 
 		this.hydrateApiConversationHistory(newHistory)
 
@@ -1734,10 +1738,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// The replacement never became durable (or the attempt was aborted):
 			// roll the in-memory history back so the task does not keep an unsaved
 			// summary that a later (merging) write could partially persist or a
-			// restart could lose.
-			this.apiConversationHistory = previousHistory
-			this.lastActionWasCondense = previousCondenseFlag
-			this.apiHistoryRevision++
+			// restart could lose. Skip the restore when the revision moved past the
+			// hydrate bump: a newer change landed during the retry window and the
+			// rollback would overwrite it (PR 2340 review thread 4756204803).
+			if (this.apiHistoryRevision === revisionBeforeHydrate + 1) {
+				this.apiConversationHistory = previousHistory
+				this.lastActionWasCondense = previousCondenseFlag
+				this.apiHistoryRevision++
+			}
 		}
 		return durable
 	}

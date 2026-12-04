@@ -6343,6 +6343,45 @@ describe("Cline", () => {
 			}
 		})
 
+		it("skips the durable-overwrite rollback when a rewind lands during the retry window", async () => {
+			// PR 2340 review thread 4756204803: every save attempt fails, and a
+			// rewind lands while the loop backs off. The rollback must not restore
+			// the pre-condense snapshot over the newer rewound history.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const replacement: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "condensed summary" }], ts: 1 },
+			]
+			const rewoundHistory: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "kept after rewind" }], ts: 2 },
+			]
+
+			vi.useFakeTimers()
+			try {
+				const saveSpy = vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(false)
+				const overwriting = getTaskTestAccess(task).overwriteApiConversationHistoryDurable(replacement)
+
+				// Park in the first backoff, then land the rewind during the retry window.
+				await vi.advanceTimersByTimeAsync(0)
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				await task.overwriteApiConversationHistory(rewoundHistory, false)
+				const afterRewind = task["apiConversationHistory"]
+
+				// Run every remaining backoff: all saves fail, so the call ends not durable.
+				await vi.advanceTimersByTimeAsync(100 + 500 + 1500)
+				await expect(overwriting).resolves.toBe(false)
+
+				// The newer rewound history survives: the stale rollback was skipped.
+				expect(task["apiConversationHistory"]).toBe(afterRewind)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
 		it("flushes pending state before TaskAborted and disposal while queue state is intact", async () => {
 			const task = new Task({
 				provider: mockProvider,
