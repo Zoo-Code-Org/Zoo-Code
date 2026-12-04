@@ -23,6 +23,7 @@ import {
 	createInitialExtensionState,
 } from "../ExtensionStateContext"
 import { StringCache } from "@/utils/stringCache"
+import { vscode } from "@/utils/vscode"
 
 const TestComponent = () => {
 	const {
@@ -1140,4 +1141,125 @@ describe("mergeExtensionState", () => {
 			expect(result.clineMessagesSeq).toBe(1)
 		})
 	})
+})
+
+function Transcript() {
+	const { clineMessages, currentTaskId } = useExtensionState()
+	return (
+		<div data-testid="transcript">
+			{currentTaskId}:{clineMessages.map((message) => message.text).join("|")}
+		</div>
+	)
+}
+
+function receive(message: ExtensionMessage) {
+	act(() => window.dispatchEvent(new MessageEvent("message", { data: message })))
+}
+
+describe("incremental transcript integration", () => {
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+	})
+
+	it("negotiates support, appends, recovers a gap and rejects background updates", () => {
+		vi.useFakeTimers()
+		const post = vi.spyOn(vscode, "postMessage")
+		render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		expect(post).toHaveBeenCalledWith({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+		const first = { ts: 1, type: "say" as const, say: "text" as const, text: "first" }
+		const second = { ...first, ts: 2, text: "second" }
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [first] } })
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 2 },
+			clineMessagesDelta: {
+				taskId: "a",
+				baseSeq: 1,
+				baseLength: 1,
+				length: 2,
+				updates: [{ index: 1, message: second }],
+			},
+		})
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
+		receive({ type: "messageUpdated", clineMessageTaskId: "b", clineMessage: { ...first, text: "background" } })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 3 },
+			clineMessagesDelta: { taskId: "a", baseSeq: 2, baseLength: 2, length: 2, updates: [] },
+		})
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
+
+		const updated = { ...second, text: "updated" }
+		receive({ type: "messageUpdated", clineMessageTaskId: "a", clineMessage: updated })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|updated")
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 2 },
+			clineMessagesDelta: {
+				taskId: "a",
+				baseSeq: 3,
+				baseLength: 2,
+				length: 2,
+				updates: [{ index: 1, message: second }],
+			},
+		})
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|updated")
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 4 },
+			clineMessagesDelta: { taskId: "a", baseSeq: 4, baseLength: 2, length: 2, updates: [] },
+		})
+		expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|updated")
+		post.mockClear()
+		receive({ type: "state", state: { currentTaskId: "a", soundEnabled: true } })
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 2, clineMessages: [first] } })
+		act(() => {
+			vi.advanceTimersByTime(5000)
+		})
+		expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		receive({ type: "state", state: { currentTaskId: "b", clineMessagesSeq: 5, clineMessages: [second] } })
+		post.mockClear()
+		act(() => {
+			vi.advanceTimersByTime(5000)
+		})
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [first] } })
+		expect(screen.getByTestId("transcript").textContent).toBe("b:second")
+	})
+
+	it.each([{ currentTaskId: "other", clineMessagesSeq: 2 }, { currentTaskId: "task" }])(
+		"requests a snapshot when the delta envelope is invalid (%j)",
+		(state) => {
+			vi.useFakeTimers()
+			const post = vi.spyOn(vscode, "postMessage")
+			render(
+				<ExtensionStateContextProvider>
+					<Transcript />
+				</ExtensionStateContextProvider>,
+			)
+			const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+			receive({ type: "state", state: { currentTaskId: "task", clineMessagesSeq: 1, clineMessages: [first] } })
+			receive({
+				type: "state",
+				state,
+				clineMessagesDelta: {
+					taskId: "task",
+					baseSeq: 1,
+					baseLength: 1,
+					length: 2,
+					updates: [{ index: 1, message: { ...first, ts: 2, text: "second" } }],
+				},
+			})
+			expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+			expect(screen.getByTestId("transcript").textContent).toBe("task:first")
+		},
+	)
 })
