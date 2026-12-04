@@ -320,6 +320,23 @@ type IdleCondenseGate = {
 }
 
 /**
+ * Asks that are otherwise idle-state or resumable but must not arm idle
+ * condensing (PR 2340 review thread 4756204843):
+ * - `resume_task`/`resume_completed_task` fire merely from opening an old
+ *   task, so a user who only browses would pay for a summary and get a
+ *   changed history; once they resume, the next ask re-arms with real
+ *   engagement signal.
+ * - `auto_approval_max_req_reached` suspends the request loop mid-turn
+ *   awaiting a resume-the-same-request decision, the same pending-history
+ *   risk class as the excluded command/tool/MCP approval asks.
+ */
+const idleCondenseExcludedAsks: readonly ClineAsk[] = [
+	"resume_task",
+	"resume_completed_task",
+	"auto_approval_max_req_reached",
+]
+
+/**
  * Result of an idle-condense arming pass. Only a throw (e.g. a transient
  * provider `getState` rejection) is a `failed` outcome worth retrying;
  * `declined` means a gate intentionally kept this task from condensing.
@@ -3202,11 +3219,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	/**
 	 * True while the task waits on an ask idle condensing may act on: no
-	 * response has arrived and the last ask message is a complete follow-up,
-	 * idle, or resumable ask at the current `lastMessageTs`. Command, tool and
-	 * MCP approval asks are excluded — they wait mid-request, and replacing
-	 * the history around a pending approval could drop its context — as are
-	 * partial asks and any ask the user has already answered.
+	 * response has arrived and the last ask message is a complete follow-up or
+	 * idle ask at the current `lastMessageTs`. Command, tool and MCP approval
+	 * asks are excluded — they wait mid-request, and replacing the history
+	 * around a pending approval could drop its context — as are partial asks
+	 * and any ask the user has already answered, plus the asks in
+	 * `idleCondenseExcludedAsks`.
 	 */
 	private hasPendingIdleEligibleAsk(): boolean {
 		if (this.askResponse !== undefined) {
@@ -3217,13 +3235,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			return false
 		}
 		// A protected ask (e.g. a protected history-resume) must not be condensed
-		// around; reject it before considering the ask type. Ordinary, unprotected
-		// history-resume asks stay eligible.
+		// around; reject it before considering the ask type.
 		if (lastAsk.isProtected) {
 			return false
 		}
 		const ask = lastAsk.ask
-		return ask !== undefined && (ask === "followup" || isIdleAsk(ask) || isResumableAsk(ask))
+		if (ask === undefined || idleCondenseExcludedAsks.includes(ask)) {
+			return false
+		}
+		return ask === "followup" || isIdleAsk(ask)
 	}
 
 	public approveAsk({ text, images }: { text?: string; images?: string[] } = {}) {

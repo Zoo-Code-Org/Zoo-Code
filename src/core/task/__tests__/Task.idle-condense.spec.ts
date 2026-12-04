@@ -413,9 +413,9 @@ describe("Task idle condensing — arming the timer", () => {
 		expect(vi.getTimerCount()).toBe(0)
 	})
 
-	// The eligible set mirrors the ask categories that arm on a status
-	// transition: follow-up plus the idle and resumable asks.
-	test.each(["followup", "completion_result", "resume_task"] as const)(
+	// The eligible set is the follow-up ask plus the idle asks minus the
+	// exclusions below (PR 2340 review thread 4756204843).
+	test.each(["followup", "completion_result", "api_req_failed", "mistake_limit_reached"] as const)(
 		"arms while a %s ask is pending",
 		async (ask) => {
 			const { task } = buildTask()
@@ -424,6 +424,22 @@ describe("Task idle condensing — arming the timer", () => {
 			await task["maybeStartIdleCondenseTimer"]()
 
 			expect(vi.getTimerCount()).toBe(1)
+		},
+	)
+
+	// PR 2340 review thread 4756204843: resume prompts fire merely from opening
+	// an old task, so a browsing user would pay for a summary and get a changed
+	// history. auto_approval_max_req_reached suspends the request loop mid-turn,
+	// the same pending-history risk class as the tool/command approvals.
+	test.each(["resume_task", "resume_completed_task", "auto_approval_max_req_reached"] as const)(
+		"does not arm while a %s ask is pending",
+		async (ask) => {
+			const { task } = buildTask()
+			task["clineMessages"] = [{ ts: PENDING_ASK_TS, type: "ask", ask } as ClineMessage]
+
+			await task["maybeStartIdleCondenseTimer"]()
+
+			expect(vi.getTimerCount()).toBe(0)
 		},
 	)
 
@@ -486,11 +502,24 @@ describe("Task idle condensing — arming the timer", () => {
 		await resolveAsk(task, askPromise)
 	})
 
-	test("a pending resume_task ask schedules idle condensing on the resumable transition", async () => {
+	// PR 2340 review thread 4756204843: the status-transition hooks arm on the
+	// resumable and idle categories, so the excluded asks must cross their
+	// transition without scheduling — the ask types stay in their status
+	// categories, only idle condensing opts out.
+	test("a pending resume_task ask crosses the resumable transition without scheduling idle condensing", async () => {
 		const { task, askPromise } = await startAskAcrossStatusTransition("resume_task")
 
 		expect(task["resumableAsk"]).toBeDefined()
-		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
+
+		await resolveAsk(task, askPromise)
+	})
+
+	test("a pending auto_approval_max_req_reached ask crosses the idle transition without scheduling idle condensing", async () => {
+		const { task, askPromise } = await startAskAcrossStatusTransition("auto_approval_max_req_reached")
+
+		expect(task["idleAsk"]).toBeDefined()
+		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
 
 		await resolveAsk(task, askPromise)
 	})
@@ -1259,6 +1288,9 @@ describe("Task idle condensing — re-arm after API work discards the timer", ()
 	test.each([
 		["an approval ask", () => "command" as ClineAsk],
 		["a partial follow-up ask", () => "followup" as ClineAsk],
+		// PR 2340 review thread 4756204843: excluded asks never (re-)arm.
+		["a resume_task ask", () => "resume_task" as ClineAsk],
+		["an auto-approval budget ask", () => "auto_approval_max_req_reached" as ClineAsk],
 	])("does not re-arm when the stream ends with %s", async (_label, pickAsk) => {
 		const ask = pickAsk()
 		const { task, condense } = buildApiWorkTask(ask)
@@ -1278,9 +1310,9 @@ describe("Task idle condensing — re-arm after API work discards the timer", ()
 		expect(condense).not.toHaveBeenCalled()
 	})
 
-	// The idle-eligible set (idle and resumable asks) re-arms too: they wait
-	// on the user just like a follow-up, so a discarded timer must return.
-	test.each(["completion_result", "resume_task"] as const)(
+	// The idle-eligible set re-arms too: these wait on the user just like a
+	// follow-up, so a discarded timer must return.
+	test.each(["completion_result"] as const)(
 		"re-arms the timer when the last request finishes with a %s ask still pending",
 		async (ask) => {
 			const { task, condense } = buildApiWorkTask(ask)
