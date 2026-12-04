@@ -1370,6 +1370,13 @@ export class ClineProvider
 	})
 
 	/**
+	 * The registration whose load has not finished, or undefined once it has. A launch that
+	 * names the id under registration - or names no usable id at all - joins on this promise
+	 * instead of settling viewStateReadiness while the persisted read is still open.
+	 */
+	private viewStateRegistration: Promise<void> | undefined
+
+	/**
 	 * True once dispose has started. Dispose resolves viewStateReadiness to release
 	 * waiters, so API-driven flows awaiting readiness must consult this flag to tell a real
 	 * readiness apart from a teardown: a disposed provider must never create a task.
@@ -1398,6 +1405,21 @@ export class ClineProvider
 
 		const normalizedViewStateId = viewStateId.trim().replace(/[^A-Za-z0-9_-]/g, "_")
 
+		// A launch that names the id this view is already registering, or names no usable id
+		// at all, must not settle readiness while that registration's load is still open: an
+		// API-driven task waiting on viewStateReadiness would start against the shared
+		// defaults instead of this view's own persisted mode and profile. Join the
+		// registration instead. It settles readiness in its own finally, whether the load
+		// lands or rolls the id back, so joining can never leave a waiter hanging.
+		const pendingRegistration = this.viewStateRegistration
+		if (pendingRegistration && (!normalizedViewStateId || normalizedViewStateId === this.viewStateId)) {
+			// The launch that started the registration reports its failure to its own
+			// caller; this one takes the ordering only, so launch handling still runs after
+			// a load that threw or rolled the id back.
+			await pendingRegistration.catch(() => undefined)
+			return
+		}
+
 		if (
 			!normalizedViewStateId ||
 			normalizedViewStateId === this.viewStateId ||
@@ -1406,9 +1428,9 @@ export class ClineProvider
 			normalizedViewStateId === "__proto__"
 		) {
 			// No stable id will be registered for this view (no usable id in the launch
-			// message, or this exact id was already registered): the view falls back to
-			// shared state, and API-driven task creation must not time out waiting on a
-			// view state that never registers. Resolve now; the promise is idempotent.
+			// message, or this exact id is registered and its load is over): the view falls
+			// back to shared state, and API-driven task creation must not time out waiting
+			// on a view state that never registers. Resolve now; the promise is idempotent.
 			this.viewStateReadinessResolve()
 			return
 		}
@@ -1446,23 +1468,46 @@ export class ClineProvider
 
 		this.viewStateId = normalizedViewStateId
 
+		// The registration in flight is what a repeat launch joins on. Only the call that
+		// started it clears the marker, so a newer registration never loses its pending
+		// status when an older one finishes first.
+		const registration = this.registerAndLoadViewState(normalizedViewStateId, previousViewStateId)
+		this.viewStateRegistration = registration
+		try {
+			await registration
+		} finally {
+			if (this.viewStateRegistration === registration) {
+				this.viewStateRegistration = undefined
+			}
+		}
+	}
+
+	/**
+	 * The body of a view-state registration: re-key the durable entry written under the
+	 * temporary pre-launch id, then load the persisted selections the registered id owns.
+	 * The id rolls back when the load did not deliver or the write threw, so a later launch
+	 * retries the registration instead of the repeat-launch guard treating the failed id as
+	 * already handled. Readiness settles in the finally, so a waiter never proceeds on an id
+	 * that is not registered.
+	 */
+	private async registerAndLoadViewState(normalizedViewStateId: string, previousViewStateId: string): Promise<void> {
 		try {
 			// Re-key any durable entry written under the temporary pre-launch id before
 			// loading, so the load sees the view's own pre-registration selections.
-			await this.rekeyPersistedViewStateEntry(this.viewStateId)
+			await this.rekeyPersistedViewStateEntry(normalizedViewStateId)
 
 			// loadViewState logs and swallows its own read failures, so a false return is the
 			// only signal that the load did not happen: roll the id back here too, or a retry
-			// with the same id would early-return on the guard above and the view would never
-			// reload its pinned mode/profile.
+			// with the same id would early-return on the repeat-launch guard and the view
+			// would never reload its pinned mode/profile.
 			if (!(await this.loadViewState())) {
 				this.viewStateId = previousViewStateId
 			}
 		} catch (error) {
 			// A persistence failure must not leave the provider holding an id that was
 			// never registered: restore the previous id so a later launch retries the
-			// registration and the load instead of the guard above early-returning for
-			// the failed id.
+			// registration and the load instead of the repeat-launch guard early-returning
+			// for the failed id.
 			this.viewStateId = previousViewStateId
 			throw error
 		} finally {

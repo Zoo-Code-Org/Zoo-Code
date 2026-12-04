@@ -5367,6 +5367,95 @@ describe("ClineProvider", () => {
 
 			await provider.dispose()
 		})
+
+		it("keeps viewStateReadiness pending when the same view id is registered again mid-load", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+			await provider.saveViewState("currentApiConfigName", "cfg-a")
+
+			const readinessOutcome = provider.viewStateReadiness.then(
+				() => "settled",
+				() => "rejected",
+			)
+
+			const firstRegistration = provider["setViewStateId"]("repeat-launch-view")
+			// The first registration is mid-load: the pinned profile lookup it awaits has
+			// not answered yet.
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+
+			// A webview reload resends the same view id while that read is still open.
+			const secondRegistration = provider["setViewStateId"]("repeat-launch-view")
+
+			// Joining the pending registration is what keeps an API-driven waiter out of
+			// shared mode: readiness must still be unsettled while the profile read is
+			// pending. A second call that settles readiness itself answers this race with
+			// "settled", which is the behavior a reload used to get.
+			const settledWhileLoading = await Promise.race([
+				readinessOutcome,
+				new Promise<string>((resolve) => setImmediate(() => resolve("pending"))),
+			])
+			expect(settledWhileLoading).toBe("pending")
+			// The join waits for the load that is already running instead of starting a
+			// second one that would strand this capacity-1 double.
+			expect(getProfileSpy).toHaveBeenCalledTimes(1)
+
+			resolveProfile({ name: "cfg-a" })
+			await firstRegistration
+			await secondRegistration
+
+			expect(provider["viewStateId"]).toBe("repeat-launch-view")
+			expect(provider["viewLocalState"].currentApiConfigName).toBe("cfg-a")
+			expect(await readinessOutcome).toBe("settled")
+
+			await provider.dispose()
+		})
+
+		it("keeps viewStateReadiness pending when a blank view id arrives mid-registration", async () => {
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const { getProfile: getProfileSpy, resolveProfile } = stallProviderSettingsProfile(provider)
+			await provider.saveViewState("currentApiConfigName", "cfg-a")
+
+			const readinessOutcome = provider.viewStateReadiness.then(
+				() => "settled",
+				() => "rejected",
+			)
+
+			const registration = provider["setViewStateId"]("blank-midload-view")
+			await vi.waitFor(() => expect(getProfileSpy).toHaveBeenCalledTimes(1))
+
+			// A relaunch that normalizes to no id registers nothing, but the id this view is
+			// already registering is still loading. Waiting is the safe answer; the view must
+			// keep the id the running registration set, not fall back to shared state early.
+			const blankLaunch = provider["setViewStateId"]("   ")
+
+			const settledWhileLoading = await Promise.race([
+				readinessOutcome,
+				new Promise<string>((resolve) => setImmediate(() => resolve("pending"))),
+			])
+			expect(settledWhileLoading).toBe("pending")
+			expect(getProfileSpy).toHaveBeenCalledTimes(1)
+
+			resolveProfile({ name: "cfg-a" })
+			await registration
+			await blankLaunch
+
+			expect(provider["viewStateId"]).toBe("blank-midload-view")
+			expect(await readinessOutcome).toBe("settled")
+
+			await provider.dispose()
+		})
 	})
 
 	it("aborts the shared settings write when a pinned sibling's profile cannot be snapshotted", async () => {
