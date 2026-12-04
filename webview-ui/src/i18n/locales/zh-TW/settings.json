@@ -1053,6 +1053,7 @@
 		"profileInvalid": "此設定檔包含您的組織不允許的供應商或模型",
 		"qwenCodeOauthPath": "您必須提供有效的 OAuth 憑證路徑",
 		"zooGatewaySignIn": "請登入 Zoo Code 以使用 Zoo Gateway。",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 需要啟用「{{globalOption}}」，或使用美國區域的 ARN 並啟用「{{crossRegionOption}}」。",
 		"bedrockErgoInference": "Amazon Ergo 1.0 需要啟用「{{globalOption}}」，或選取美國區域並啟用「{{crossRegionOption}}」。"
 	},
 	"placeholders": {

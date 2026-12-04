@@ -22,8 +22,36 @@
 \* Replay: overriding explicit ARNs fails 10 resolver cases. Ignoring ARN regions fails 35 cases.
 \* Simplification: merge non-US classes. States fall from 324 to 216. Every defect witness remains.
 \* Refactor cost: about ten minutes. This model does not prove the code correct.
+\* Review round 2: PR #2815 summary. Covered: 1 (finding 6, SaveRequestAgree for opaque ARNs).
+\* Added: 1 (finding 1, GlobalControlChangesRoute). Gaps: 6 (findings 2-5, 7-8).
+\* Gaps need code, error text, test, render, or other-model checks. The model does not inspect code.
+\* Expected: route validity and opaque Save acceptance remain unchanged. No new routing defect is expected.
+\* Round 2 result: fixed config passes (216 states). All nine defect configs fail. No new defect was found.
+\* Real-code checks: both Save validators accept both opaque ARN classes. Both request guards reject invalid aliases.
+\* Visibility source: Bedrock.supportsGlobalInference. Sink: request routing through resolveBedrockErgoRoute.
+\* Visibility failure: a custom ARN has a Global control that cannot change its route.
+\* Expected: the old capability rule exposes a control for fixed ARN routes.
+\* Visibility oracle: routeKind and capability. The model does not parse an ARN.
+\* Invariants: GlobalControlChangesRoute and RegularGlobalControlPreserved. Property test: Bedrock.spec.tsx visibility matrix.
+\* Replay: the old component fails four visibility rows. The fixed component passes all five ARN rows.
+\* Result: the capability-only defect violates GlobalControlChangesRoute. No new defect or false alarm was found.
+\* Round 2 cost: about ten minutes. Derive visibility without new state variables.
+\* Simplification source: getModel settings. Sinks: cached and uncached model returns, request guards, and prices.
+\* Failure: one model reader resolves a different route or loses validity when the cache path changes.
+\* Expectation: one local route preserves existing invariants for canonical settings. No new defect is expected.
+\* Covered: SaveRequestAgree, ExplicitRoutePreserved, OpaqueProfileUnknown, and ExpectedPrices.
+\* The cache selection is outside this model. Check it with the provider route matrix on the real code.
+\* Simplification result: fixed config passes (216 states). All nine defect configs fail. No new defect was found.
+\* Real-code checks: 360 provider tests and 67 resolver tests pass. Type checking accepts the return without an assertion.
+\* Cost: about three minutes. No new state variable or invariant was needed.
+\* Review round 3: PR #2815 locale key and label-source findings. Covered: 0; added: 0; gap: 2.
+\* Gap: the route model does not read locale catalogs or comments. Use the translation and interpolation checks.
+\* Expected: missing keys fail the catalog check. Routing states remain unchanged.
+\* Result: catalog check reproduces all 17 missing keys, then passes. Both placeholders exist in all 18 locales.
+\* Result: interpolation check and lint pass. TLC passes 216 states; all nine defect configs fail.
+\* Cost: about four minutes. No routing defect was found. No model state or invariant was added.
 EXTENDS TLC
-CONSTANT RoutingFixed, ConsentGuard, ConstructorGuard, SaveGuard, RequestGuard, SaveRegionFixed, SharedPrices, PreserveArn
+CONSTANT RoutingFixed, ConsentGuard, ConstructorGuard, SaveGuard, RequestGuard, SaveRegionFixed, SharedPrices, PreserveArn, GlobalControlFixed
 VARIABLE input
 Inputs == {i \in [region : {"us", "nonUs"}, global : BOOLEAN, cross : BOOLEAN,
                      arnRegion : {"none", "us", "nonUs"}, kind : {"alias", "profile", "opaque"},
@@ -70,4 +98,9 @@ OpaqueProfileUnknown == input.kind = "opaque" /\ input.entry = "request" => Outc
 ExpectedPrice == IF ExpectedProfile = "us" \/ (input.kind = "opaque" /\ EffectiveRegion = "us")
                  THEN "us" ELSE "global"
 ExpectedPrices == HandlerPrice = ExpectedPrice /\ ViewPrice = ExpectedPrice
+GlobalControls == {i \in [custom : BOOLEAN, routeKind : {"alias", "profile", "opaque", "other"},
+                            capability : BOOLEAN] : i.routeKind = "other" \/ i.capability}
+Visible(i) == IF i.custom /\ GlobalControlFixed THEN i.routeKind = "alias" ELSE i.capability
+GlobalControlChangesRoute == input.entry = "save" => \A i \in GlobalControls : i.custom => (Visible(i) = (i.routeKind = "alias"))
+RegularGlobalControlPreserved == input.entry = "save" => \A i \in GlobalControls : ~i.custom => (Visible(i) = i.capability)
 ====

@@ -16,7 +16,7 @@ import {
 
 // Returns translation keys with interpolated values appended.
 const t = ((key: string, options?: Record<string, string>) => {
-	if (options && key !== "settings:validation.bedrockErgoInference") {
+	if (options) {
 		let result = key
 		Object.entries(options).forEach(([k, v]) => {
 			result += ` ${k}=${v}`
@@ -25,6 +25,9 @@ const t = ((key: string, options?: Record<string, string>) => {
 	}
 	return key
 }) as unknown as TFunction
+
+const ergoError = (customArn = false) =>
+	`settings:validation.${customArn ? "bedrockErgoArnInference" : "bedrockErgoInference"} globalOption=settings:providers.awsGlobalInference crossRegionOption=settings:providers.awsCrossRegion`
 
 describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelErrors])(
 	"Ergo validation through %s",
@@ -44,7 +47,7 @@ describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelE
 				options.awsUseGlobalInference ||
 				(options.awsUseCrossRegionInference && options.awsRegion === "us-east-1")
 					? undefined
-					: "settings:validation.bedrockErgoInference"
+					: ergoError()
 			expect(
 				validate({ apiProvider: providerIdentifiers.bedrock, apiModelId: "amazon.ergo-1.0", ...options }, t),
 			).toBe(expected)
@@ -73,10 +76,10 @@ describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelE
 					},
 					t,
 				),
-			).toBe(awsUseGlobalInference ? undefined : "settings:validation.bedrockErgoInference")
+			).toBe(awsUseGlobalInference ? undefined : ergoError(true))
 		})
 		it.each([
-			["us-east-1", "eu-west-1", "settings:validation.bedrockErgoInference"],
+			["us-east-1", "eu-west-1", ergoError(true)],
 			["eu-west-1", "us-east-1", undefined],
 		])("uses selected region %s and ARN region %s", (awsRegion, arnRegion, expected) => {
 			expect(
@@ -92,6 +95,26 @@ describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelE
 				),
 			).toBe(expected)
 		})
+
+		it.each(["application-inference-profile", "prompt-router"])(
+			"accepts an opaque %s ARN without toggles",
+			(resource) => {
+				expect(
+					validate(
+						{
+							apiProvider: providerIdentifiers.bedrock,
+							apiModelId: "custom-arn",
+							awsRegion: "eu-west-1",
+							awsCustomArn: `arn:aws:bedrock:eu-west-1:123456789012:${resource}/opaque`,
+							awsCustomArnBaseModelId: "amazon.ergo-1.0",
+							awsUseGlobalInference: false,
+							awsUseCrossRegionInference: false,
+						},
+						t,
+					),
+				).toBeUndefined()
+			},
+		)
 
 		it("keeps other Bedrock models valid without profile toggles", () => {
 			expect(

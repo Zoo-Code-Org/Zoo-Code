@@ -14,6 +14,7 @@ for (const theme of visualThemes.filter(({ name }) => name === "dark" || name ==
 		).toBeVisible()
 		await page.evaluate(async () => {
 			await document.fonts.ready
+			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 		})
 		await expect(component).toHaveScreenshot(`bedrock-ergo-consent-${theme.name}.png`)
 	})

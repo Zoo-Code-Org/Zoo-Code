@@ -11,6 +11,7 @@ import {
 	BEDROCK_GLOBAL_INFERENCE_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	resolveBedrockCustomArnBaseModelId,
+	resolveBedrockErgoRoute,
 } from "@roo-code/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
@@ -44,7 +45,10 @@ export const Bedrock = ({ apiConfiguration, setApiConfigurationField, selectedMo
 
 	// Check if the selected model supports Global Inference profile routing
 	const supportsGlobalInference =
-		!!capabilityModelId && (BEDROCK_GLOBAL_INFERENCE_MODEL_IDS as readonly string[]).includes(capabilityModelId)
+		apiConfiguration.apiModelId === "custom-arn"
+			? resolveBedrockErgoRoute(apiConfiguration)?.kind === "alias"
+			: !!capabilityModelId &&
+				(BEDROCK_GLOBAL_INFERENCE_MODEL_IDS as readonly string[]).includes(capabilityModelId)
 
 	// Check if the selected model supports service tiers
 	const supportsServiceTiers =

@@ -1032,6 +1032,7 @@
 		"profileInvalid": "Questo profilo contiene un fornitore o un modello non consentito dalla tua organizzazione.",
 		"qwenCodeOauthPath": "Devi fornire un percorso valido per le credenziali OAuth",
 		"zooGatewaySignIn": "Accedi a Zoo Code per utilizzare Zoo Gateway.",
+		"bedrockErgoArnInference": "Per Amazon Ergo 1.0, attiva «{{globalOption}}» oppure usa un ARN in una regione USA con «{{crossRegionOption}}».",
 		"bedrockErgoInference": "Per Amazon Ergo 1.0, attiva \"{{globalOption}}\" oppure seleziona una regione USA con \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {

@@ -1026,6 +1026,7 @@
 		"profileInvalid": "Hồ sơ này chứa một nhà cung cấp hoặc mô hình không được phép bởi tổ chức của bạn",
 		"qwenCodeOauthPath": "Bạn phải cung cấp đường dẫn thông tin xác thực OAuth hợp lệ",
 		"zooGatewaySignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Gateway.",
+		"bedrockErgoArnInference": "Với Amazon Ergo 1.0, bật \"{{globalOption}}\" hoặc dùng ARN trong khu vực Hoa Kỳ và bật \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Với Amazon Ergo 1.0, bật \"{{globalOption}}\", hoặc chọn khu vực Hoa Kỳ và bật \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {

@@ -110,10 +110,15 @@ function validateModelsAndKeysProvided(
 			}
 			const ergoRoute = resolveBedrockErgoRoute(apiConfiguration)
 			if (ergoRoute && !ergoRoute.valid) {
-				return t("settings:validation.bedrockErgoInference", {
-					globalOption: t("settings:providers.awsGlobalInference"),
-					crossRegionOption: t("settings:providers.awsCrossRegion"),
-				})
+				return t(
+					apiConfiguration.awsCustomArn
+						? "settings:validation.bedrockErgoArnInference"
+						: "settings:validation.bedrockErgoInference",
+					{
+						globalOption: t("settings:providers.awsGlobalInference"),
+						crossRegionOption: t("settings:providers.awsCrossRegion"),
+					},
+				)
 			}
 			break
 		}

@@ -1026,6 +1026,7 @@
 		"profileInvalid": "このプロファイルには、組織によって許可されていないプロバイダーまたはモデルが含まれています",
 		"qwenCodeOauthPath": "有効なOAuth認証情報のパスを提供する必要があります",
 		"zooGatewaySignIn": "Zoo Gatewayを使用するにはZoo Codeにサインインしてください。",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 では「{{globalOption}}」を有効にするか、米国リージョンの ARN を使用して「{{crossRegionOption}}」を有効にしてください。",
 		"bedrockErgoInference": "Amazon Ergo 1.0 では「{{globalOption}}」、または米国リージョンで「{{crossRegionOption}}」を有効にしてください。"
 	},
 	"placeholders": {

@@ -56,7 +56,6 @@ import { AwsBedrockHandler } from "../bedrock"
 import { ConverseStreamCommand, BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime"
 import {
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
-	getBedrockInferenceRegionPrefix,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	bedrockModels,
 	SERVICE_TIER_KEY,
@@ -394,12 +393,13 @@ describe("AwsBedrockHandler", () => {
 			const ergoHandler = createHandler()
 			if (expectedProfile === "reject") {
 				expect(ergoHandler.getModel().id).toBe("amazon.ergo-1.0")
+				const expectedError = options.awsCustomArn
+					? 'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or an ARN in a US region with "Use cross-region inference".'
+					: 'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or a US region with "Use cross-region inference".'
 				await expect(
 					ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next(),
-				).rejects.toThrow("Amazon Ergo 1.0 requires Global inference or US cross-region inference.")
-				await expect(ergoHandler.completePrompt("Hello")).rejects.toThrow(
-					"Amazon Ergo 1.0 requires Global inference or US cross-region inference.",
-				)
+				).rejects.toThrow(expectedError)
+				await expect(ergoHandler.completePrompt("Hello")).rejects.toThrow(expectedError)
 				expect(mockConverseStreamCommand).not.toHaveBeenCalled()
 				expect(ConverseCommand).not.toHaveBeenCalled()
 				expect(ergoHandler["client"].send).not.toHaveBeenCalled()
@@ -520,47 +520,6 @@ describe("AwsBedrockHandler", () => {
 	})
 
 	describe("region mapping and cross-region inference", () => {
-		describe("getPrefixForRegion", () => {
-			it("should return correct prefix for US regions", () => {
-				// Access private static method using type casting
-				const getPrefixForRegion = getBedrockInferenceRegionPrefix
-
-				expect(getPrefixForRegion("us-east-1")).toBe("us.")
-				expect(getPrefixForRegion("us-west-2")).toBe("us.")
-				expect(getPrefixForRegion("us-gov-west-1")).toBe("ug.")
-			})
-
-			it("should return correct prefix for EU regions", () => {
-				const getPrefixForRegion = getBedrockInferenceRegionPrefix
-
-				expect(getPrefixForRegion("eu-west-1")).toBe("eu.")
-				expect(getPrefixForRegion("eu-central-1")).toBe("eu.")
-				expect(getPrefixForRegion("eu-north-1")).toBe("eu.")
-			})
-
-			it("should return correct prefix for APAC regions", () => {
-				const getPrefixForRegion = getBedrockInferenceRegionPrefix
-
-				// Australia regions (Sydney and Melbourne) get au. prefix
-				expect(getPrefixForRegion("ap-southeast-2")).toBe("au.")
-				expect(getPrefixForRegion("ap-southeast-4")).toBe("au.")
-				// Japan regions (Tokyo and Osaka) get jp. prefix
-				expect(getPrefixForRegion("ap-northeast-1")).toBe("jp.")
-				expect(getPrefixForRegion("ap-northeast-3")).toBe("jp.")
-				// Other APAC regions get apac. prefix
-				expect(getPrefixForRegion("ap-southeast-1")).toBe("apac.")
-				expect(getPrefixForRegion("ap-south-1")).toBe("apac.")
-			})
-
-			it("should return undefined for unsupported regions", () => {
-				const getPrefixForRegion = getBedrockInferenceRegionPrefix
-
-				expect(getPrefixForRegion("unknown-region")).toBeUndefined()
-				expect(getPrefixForRegion("")).toBeUndefined()
-				expect(getPrefixForRegion("invalid")).toBeUndefined()
-			})
-		})
-
 		describe("isSystemInferenceProfile", () => {
 			it("should return true for AWS inference profile prefixes", () => {
 				const isSystemInferenceProfile = (AwsBedrockHandler as any).isSystemInferenceProfile
@@ -2520,7 +2479,7 @@ describe("AwsBedrockHandler", () => {
 
 		describe("isAdaptiveThinkingModel detection", () => {
 			// Unit-cover the private guard directly (same pattern the suite uses for
-			// parseBaseModelId / getPrefixForRegion). This exercises all four model
+			// parseBaseModelId). This exercises all four model
 			// patterns — including the future-proof sonnet-4-7 / sonnet-4-8 branches
 			// that have no registry entry yet — plus negative cases and prefix stripping.
 			const handler = new AwsBedrockHandler({

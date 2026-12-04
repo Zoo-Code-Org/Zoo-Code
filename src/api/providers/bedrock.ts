@@ -27,6 +27,7 @@ import {
 	getBedrockModelInfoWithPrices,
 	getBedrockInferenceRegionPrefix,
 	resolveBedrockErgoRoute,
+	type BedrockErgoRoute,
 	bedrockDefaultPromptRouterModelId,
 	BEDROCK_DEFAULT_TEMPERATURE,
 	BEDROCK_MAX_TOKENS,
@@ -433,7 +434,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		},
 	): ApiStream {
 		const modelConfig = this.getModel()
-		this.validateInferenceProfile(modelConfig.id)
+		this.validateInferenceProfile(modelConfig.ergoRoute)
 		const usePromptCache = Boolean(
 			(this.options.awsUsePromptCache ?? true) && this.supportsAwsPromptCache(modelConfig),
 		)
@@ -890,17 +891,21 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		}
 	}
 
-	private validateInferenceProfile(modelId: string): void {
-		if (modelId === "amazon.ergo-1.0") {
+	private validateInferenceProfile(ergoRoute?: BedrockErgoRoute): void {
+		if (ergoRoute && !ergoRoute.valid) {
 			throw new Error(
-				"Amazon Ergo 1.0 requires Global inference or US cross-region inference. Enable Global inference, or select a US region and enable cross-region inference.",
+				this.options.awsCustomArn
+					? // Labels: en/settings.json providers.awsGlobalInference and providers.awsCrossRegion.
+						'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or an ARN in a US region with "Use cross-region inference".'
+					: // Labels: en/settings.json providers.awsGlobalInference and providers.awsCrossRegion.
+						'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or a US region with "Use cross-region inference".',
 			)
 		}
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		const modelConfig = this.getModel()
-		this.validateInferenceProfile(modelConfig.id)
+		this.validateInferenceProfile(modelConfig.ergoRoute)
 		try {
 			const inferenceConfig: BedrockInferenceConfig = {
 				maxTokens: modelConfig.maxTokens || (modelConfig.info.maxTokens as number),
@@ -1254,6 +1259,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	}
 
 	override getModel(): {
+		ergoRoute?: BedrockErgoRoute
 		id: BedrockModelId | string
 		info: ModelInfo
 		maxTokens?: number
@@ -1261,6 +1267,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		reasoning?: any
 		reasoningBudget?: number
 	} {
+		const ergoRoute = resolveBedrockErgoRoute(this.options)
 		if (this.costModelConfig?.id?.trim().length > 0) {
 			// Get model params for cost model config
 			const params = getModelParams({
@@ -1270,7 +1277,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				settings: this.options,
 				defaultTemperature: BEDROCK_DEFAULT_TEMPERATURE,
 			})
-			return { ...this.costModelConfig, ...params }
+			return { ...this.costModelConfig, ...params, ergoRoute }
 		}
 
 		let modelConfig = undefined
@@ -1288,7 +1295,6 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			modelConfig = this.getModelById(this.options.apiModelId as string)
 		}
 
-		const ergoRoute = resolveBedrockErgoRoute({ ...this.options, apiModelId: modelConfig.id })
 		if (ergoRoute) {
 			modelConfig.id = ergoRoute.requestId
 		} else if (!this.options.awsCustomArn) {
@@ -1365,14 +1371,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		}
 
 		// Don't override maxTokens/contextWindow here; handled in getModelById (and includes user overrides)
-		return { ...modelConfig, ...params } as {
-			id: BedrockModelId | string
-			info: ModelInfo
-			maxTokens?: number
-			temperature?: number
-			reasoning?: any
-			reasoningBudget?: number
-		}
+		return { ...modelConfig, ...params, ergoRoute }
 	}
 
 	/************************************************************************************
