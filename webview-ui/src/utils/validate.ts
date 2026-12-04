@@ -8,9 +8,7 @@ import {
 	parseOpenAiExtraBody,
 	providerIdentifiers,
 	githubCopilotLanguageModel,
-	getBedrockErgoInferenceProfile,
-	isBedrockFoundationModelArn,
-	resolveBedrockCustomArnBaseModelId,
+	resolveBedrockErgoRoute,
 } from "@roo-code/types"
 
 type OpenAiExtraBodyParseResult = ReturnType<typeof parseOpenAiExtraBody>
@@ -110,17 +108,12 @@ function validateModelsAndKeysProvided(
 			if (!apiConfiguration.awsRegion) {
 				return t("settings:validation.awsRegion")
 			}
-			// Explicit profile ARNs carry their own routing choice.
-			const isFoundationModelArn = isBedrockFoundationModelArn(apiConfiguration.awsCustomArn)
-			const bedrockModelId = isFoundationModelArn
-				? resolveBedrockCustomArnBaseModelId(apiConfiguration.awsCustomArn, undefined)
-				: apiConfiguration.apiModelId
-			if (
-				(!apiConfiguration.awsCustomArn || isFoundationModelArn) &&
-				bedrockModelId === "amazon.ergo-1.0" &&
-				!getBedrockErgoInferenceProfile(apiConfiguration)
-			) {
-				return t("settings:validation.bedrockErgoInference")
+			const ergoRoute = resolveBedrockErgoRoute(apiConfiguration)
+			if (ergoRoute && !ergoRoute.valid) {
+				return t("settings:validation.bedrockErgoInference", {
+					globalOption: t("settings:providers.awsGlobalInference"),
+					crossRegionOption: t("settings:providers.awsCrossRegion"),
+				})
 			}
 			break
 		}

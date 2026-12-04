@@ -1035,7 +1035,7 @@
 		"profileInvalid": "Этот профиль содержит провайдера или модель, которые не разрешены вашей организацией",
 		"qwenCodeOauthPath": "Вы должны указать допустимый путь к учетным данным OAuth",
 		"zooGatewaySignIn": "Войдите в Zoo Code, чтобы использовать Zoo Gateway.",
-		"bedrockErgoInference": "Для Amazon Ergo 1.0 требуется глобальный вывод или межрегиональный вывод в США. Включите глобальный вывод или выберите регион США и включите межрегиональный вывод."
+		"bedrockErgoInference": "Для Amazon Ergo 1.0 включите «{{globalOption}}» или выберите регион США с параметром «{{crossRegionOption}}»."
 	},
 	"placeholders": {
 		"apiKey": "Введите API-ключ...",

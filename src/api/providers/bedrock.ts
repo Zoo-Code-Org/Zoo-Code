@@ -24,8 +24,9 @@ import {
 	type BedrockServiceTier,
 	bedrockDefaultModelId,
 	bedrockModels,
-	BEDROCK_ERGO_US_PRICES,
-	getBedrockErgoInferenceProfile,
+	getBedrockModelInfoWithPrices,
+	getBedrockInferenceRegionPrefix,
+	resolveBedrockErgoRoute,
 	bedrockDefaultPromptRouterModelId,
 	BEDROCK_DEFAULT_TEMPERATURE,
 	BEDROCK_MAX_TOKENS,
@@ -898,10 +899,9 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
+		const modelConfig = this.getModel()
+		this.validateInferenceProfile(modelConfig.id)
 		try {
-			const modelConfig = this.getModel()
-			this.validateInferenceProfile(modelConfig.id)
-
 			const inferenceConfig: BedrockInferenceConfig = {
 				maxTokens: modelConfig.maxTokens || (modelConfig.info.maxTokens as number),
 				// Claude 4.7+ (including 4.8) removed sampling parameters entirely —
@@ -1288,10 +1288,9 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			modelConfig = this.getModelById(this.options.apiModelId as string)
 		}
 
-		// Ergo requires explicit consent to Global or US cross-region inference.
-		if (this.parseBaseModelId(modelConfig.id) === "amazon.ergo-1.0") {
-			const profile = getBedrockErgoInferenceProfile(this.options)
-			if (profile) modelConfig.id = `${profile}.amazon.ergo-1.0`
+		const ergoRoute = resolveBedrockErgoRoute({ ...this.options, apiModelId: modelConfig.id })
+		if (ergoRoute) {
+			modelConfig.id = ergoRoute.requestId
 		} else if (!this.options.awsCustomArn) {
 			// Apply Global Inference prefix if enabled and supported (takes precedence over cross-region)
 			const baseIdForGlobal = this.parseBaseModelId(modelConfig.id)
@@ -1303,19 +1302,14 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			}
 			// Otherwise, add cross-region inference prefix if enabled
 			else if (this.options.awsUseCrossRegionInference && this.options.awsRegion) {
-				const prefix = AwsBedrockHandler.getPrefixForRegion(this.options.awsRegion)
+				const prefix = getBedrockInferenceRegionPrefix(this.options.awsRegion)
 				if (prefix) {
 					modelConfig.id = `${prefix}${modelConfig.id}`
 				}
 			}
 		}
 
-		if (modelConfig.id === "us.amazon.ergo-1.0" || modelConfig.id.endsWith("/us.amazon.ergo-1.0")) {
-			modelConfig.info = {
-				...modelConfig.info,
-				...BEDROCK_ERGO_US_PRICES,
-			}
-		}
+		modelConfig.info = getBedrockModelInfoWithPrices(modelConfig.info, ergoRoute)
 
 		// Check if 1M context is enabled for supported Claude 4 models
 		// getCapabilityModelId handles cross-region prefixes and custom ARNs
@@ -1476,18 +1470,6 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	 *     AMAZON REGIONS
 	 *
 	 *************************************************************************************/
-
-	private static getPrefixForRegion(region: string): string | undefined {
-		// Use AWS recommended inference profile prefixes
-		// Array is pre-sorted by pattern length (descending) to ensure more specific patterns match first
-		for (const [regionPattern, inferenceProfile] of AWS_INFERENCE_PROFILE_MAPPING) {
-			if (region.startsWith(regionPattern)) {
-				return inferenceProfile
-			}
-		}
-
-		return undefined
-	}
 
 	private static isSystemInferenceProfile(prefix: string): boolean {
 		// Check if the prefix is defined in AWS_INFERENCE_PROFILE_MAPPING

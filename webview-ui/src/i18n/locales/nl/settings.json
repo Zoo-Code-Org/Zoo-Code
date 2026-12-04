@@ -1029,7 +1029,7 @@
 		"profileInvalid": "Dit profiel bevat een provider of model dat niet is toegestaan door je organisatie",
 		"qwenCodeOauthPath": "Je moet een geldig OAuth-referentiepad opgeven",
 		"zooGatewaySignIn": "Log in bij Zoo Code om Zoo Gateway te gebruiken.",
-		"bedrockErgoInference": "Amazon Ergo 1.0 vereist globale inferentie of inferentie tussen Amerikaanse regio’s. Schakel globale inferentie in, of selecteer een Amerikaanse regio en schakel inferentie tussen regio’s in."
+		"bedrockErgoInference": "Selecteer voor Amazon Ergo 1.0 \"{{globalOption}}\", of een Amerikaanse regio met \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Voer API-sleutel in...",

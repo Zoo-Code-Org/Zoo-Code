@@ -1032,7 +1032,7 @@
 		"profileInvalid": "Aquest perfil conté un proveïdor o model que no està permès per la vostra organització",
 		"qwenCodeOauthPath": "Has de proporcionar una ruta vàlida de credencials OAuth",
 		"zooGatewaySignIn": "Inicia sessió a Zoo Code per utilitzar Zoo Gateway.",
-		"bedrockErgoInference": "Amazon Ergo 1.0 requereix inferència global o inferència entre regions dels EUA. Activeu la inferència global, o seleccioneu una regió dels EUA i activeu la inferència entre regions."
+		"bedrockErgoInference": "Per a Amazon Ergo 1.0, activa «{{globalOption}}» o selecciona una regió dels EUA amb «{{crossRegionOption}}»."
 	},
 	"placeholders": {
 		"apiKey": "Introduïu la clau API...",

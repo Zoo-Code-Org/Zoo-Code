@@ -1026,7 +1026,7 @@
 		"profileInvalid": "此配置文件包含您的组织不允许的提供商或模型",
 		"qwenCodeOauthPath": "您必须提供有效的 OAuth 凭证路径",
 		"zooGatewaySignIn": "请登录 Zoo Code 以使用 Zoo Gateway。",
-		"bedrockErgoInference": "Amazon Ergo 1.0 需要全球推理或美国跨区域推理。请启用全球推理，或选择美国区域并启用跨区域推理。"
+		"bedrockErgoInference": "Amazon Ergo 1.0 需要启用“{{globalOption}}”，或选择美国区域并启用“{{crossRegionOption}}”。"
 	},
 	"placeholders": {
 		"apiKey": "请输入 API 密钥...",

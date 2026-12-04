@@ -1026,7 +1026,7 @@
 		"profileInvalid": "이 프로필에는 조직에서 허용되지 않는 제공자 또는 모델이 포함되어 있습니다",
 		"qwenCodeOauthPath": "유효한 OAuth 자격 증명 경로를 제공해야 합니다",
 		"zooGatewaySignIn": "Zoo Gateway를 사용하려면 Zoo Code에 로그인하세요.",
-		"bedrockErgoInference": "Amazon Ergo 1.0에는 글로벌 추론 또는 미국 내 교차 리전 추론이 필요합니다. 글로벌 추론을 활성화하거나 미국 리전을 선택하고 교차 리전 추론을 활성화하세요."
+		"bedrockErgoInference": "Amazon Ergo 1.0에서는 \"{{globalOption}}\"을 선택하거나 미국 리전에서 \"{{crossRegionOption}}\"을 선택하세요."
 	},
 	"placeholders": {
 		"apiKey": "API 키 입력...",

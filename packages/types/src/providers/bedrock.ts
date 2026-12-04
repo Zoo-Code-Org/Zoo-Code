@@ -25,14 +25,60 @@ export const BEDROCK_ERGO_US_PRICES = {
 	cacheWritesPrice: 1.375,
 } satisfies Partial<ModelInfo>
 
-export function getBedrockErgoInferenceProfile(options: {
+export function getBedrockInferenceRegionPrefix(region?: string): string | undefined {
+	return AWS_INFERENCE_PROFILE_MAPPING.find(([pattern]) => region?.startsWith(pattern))?.[1]
+}
+
+export type BedrockErgoRoute = {
+	kind: "alias" | "profile" | "opaque"
+	region: string | undefined
+	requestId: string
+	profile: "global" | "us" | undefined
+	valid: boolean
+}
+
+// Save, requests, and prices use the same route. An opaque ARN does not identify its target profile.
+export function resolveBedrockErgoRoute(options: {
+	apiModelId?: string
+	awsCustomArn?: string
+	awsCustomArnBaseModelId?: string
+	awsRegion?: string
 	awsUseGlobalInference?: boolean
 	awsUseCrossRegionInference?: boolean
-	awsRegion?: string
-}): "global" | "us" | undefined {
-	if (options.awsUseGlobalInference) return "global"
-	const prefix = AWS_INFERENCE_PROFILE_MAPPING.find(([region]) => options.awsRegion?.startsWith(region))?.[1]
-	return options.awsUseCrossRegionInference && prefix === "us." ? "us" : undefined
+}): BedrockErgoRoute | undefined {
+	const arn = options.awsCustomArn
+	const modelId = arn ? resolveBedrockCustomArnBaseModelId(arn, options.awsCustomArnBaseModelId) : options.apiModelId
+	if (modelId !== "amazon.ergo-1.0") return undefined
+
+	const parts = arn?.split(":")
+	const region = parts?.[3] || options.awsRegion
+	if (!arn || isBedrockFoundationModelArn(arn)) {
+		const profile = options.awsUseGlobalInference
+			? "global"
+			: options.awsUseCrossRegionInference && getBedrockInferenceRegionPrefix(region) === "us."
+				? "us"
+				: undefined
+		return {
+			kind: "alias",
+			region,
+			profile,
+			valid: !!profile,
+			requestId: profile ? `${profile}.amazon.ergo-1.0` : "amazon.ergo-1.0",
+		}
+	}
+
+	const [resourceType, resourceId] = parts?.slice(5).join(":").split("/") ?? []
+	const kind = resourceType === "inference-profile" ? "profile" : "opaque"
+	const prefix = kind === "profile" ? resourceId?.split(".")[0] : undefined
+	const profile = prefix === "us" || prefix === "global" ? prefix : undefined
+	return { kind, region, profile, valid: true, requestId: arn }
+}
+
+// Regional prices are estimates only when an opaque ARN does not expose its target profile.
+export function getBedrockModelInfoWithPrices(info: ModelInfo, route?: BedrockErgoRoute): ModelInfo {
+	const useUsPrices =
+		route?.profile === "us" || (route?.kind === "opaque" && getBedrockInferenceRegionPrefix(route.region) === "us.")
+	return useUsPrices ? { ...info, ...BEDROCK_ERGO_US_PRICES } : info
 }
 
 // March, 12 2025 - updated prices to match US-West-2 list price shown at
@@ -803,7 +849,8 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 ] as const
 
 // Amazon Bedrock models that support Global Inference profiles
-// As of Nov 2025, AWS supports Global Inference for:
+// AWS supports Global Inference for:
+// - Amazon Ergo 1.0
 // - Claude Sonnet 4
 // - Claude Sonnet 4.5
 // - Claude Sonnet 4.6

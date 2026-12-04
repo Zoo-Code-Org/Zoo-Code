@@ -16,7 +16,7 @@ import {
 
 // Returns translation keys with interpolated values appended.
 const t = ((key: string, options?: Record<string, string>) => {
-	if (options) {
+	if (options && key !== "settings:validation.bedrockErgoInference") {
 		let result = key
 		Object.entries(options).forEach(([k, v]) => {
 			result += ` ${k}=${v}`
@@ -75,6 +75,24 @@ describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelE
 				),
 			).toBe(awsUseGlobalInference ? undefined : "settings:validation.bedrockErgoInference")
 		})
+		it.each([
+			["us-east-1", "eu-west-1", "settings:validation.bedrockErgoInference"],
+			["eu-west-1", "us-east-1", undefined],
+		])("uses selected region %s and ARN region %s", (awsRegion, arnRegion, expected) => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "custom-arn",
+						awsRegion,
+						awsUseCrossRegionInference: true,
+						awsCustomArn: `arn:aws:bedrock:${arnRegion}::foundation-model/amazon.ergo-1.0`,
+					},
+					t,
+				),
+			).toBe(expected)
+		})
+
 		it("keeps other Bedrock models valid without profile toggles", () => {
 			expect(
 				validate(

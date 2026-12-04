@@ -85,6 +85,23 @@ describe("Bedrock Component", () => {
 		vi.clearAllMocks()
 	})
 
+	it.each(["foundation-model/amazon.ergo-1.0", "inference-profile/us.amazon.ergo-1.0"])(
+		"offers Global inference for Ergo ARN %s",
+		(resource) => {
+			render(
+				<Bedrock
+					apiConfiguration={{
+						apiModelId: "custom-arn",
+						awsCustomArn: `arn:aws:bedrock:us-east-1:123456789012:${resource}`,
+					}}
+					setApiConfigurationField={mockSetApiConfigurationField}
+				/>,
+			)
+			fireEvent.click(screen.getByTestId("checkbox-input-settings:providers.awsglobalinference"))
+			expect(mockSetApiConfigurationField).toHaveBeenCalledWith("awsUseGlobalInference", true)
+		},
+	)
+
 	it("should show text field when VPC endpoint checkbox is checked", () => {
 		// Initial render with checkbox unchecked
 		const apiConfiguration: Partial<ProviderSettings> = {

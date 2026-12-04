@@ -1026,7 +1026,7 @@
 		"profileInvalid": "Profil ini berisi provider atau model yang tidak diizinkan oleh organisasi kamu",
 		"qwenCodeOauthPath": "Kamu harus memberikan jalur kredensial OAuth yang valid",
 		"zooGatewaySignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Gateway.",
-		"bedrockErgoInference": "Amazon Ergo 1.0 memerlukan inferensi Global atau inferensi lintas wilayah AS. Aktifkan inferensi Global, atau pilih wilayah AS dan aktifkan inferensi lintas wilayah."
+		"bedrockErgoInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\", atau pilih Wilayah AS dengan \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Masukkan API Key...",
