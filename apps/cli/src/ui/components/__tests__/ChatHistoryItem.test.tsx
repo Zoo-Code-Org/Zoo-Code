@@ -277,7 +277,7 @@ describe("ChatHistoryItem", () => {
 			expect(output).toContain("outside workspace")
 		})
 
-		it("uses fallback content when message.content is empty", () => {
+		it("hides an empty assistant message instead of rendering the ellipsis placeholder", () => {
 			const message: TUIMessage = {
 				id: "8",
 				role: "assistant",
@@ -287,7 +287,35 @@ describe("ChatHistoryItem", () => {
 			const { lastFrame } = render(<ChatHistoryItem message={message} />)
 			const output = lastFrame()
 
-			expect(output).toContain("...")
+			// The emptiness guard runs before the "..." placeholder default, so an
+			// empty assistant bubble hides instead of showing "..." as content
+			expect(output).not.toContain("...")
+			expect(output).not.toContain("Roo said:")
+		})
+
+		it("hides a whitespace-only assistant message", () => {
+			const message: TUIMessage = {
+				id: "14",
+				role: "assistant",
+				content: "   ",
+			}
+
+			const { lastFrame } = render(<ChatHistoryItem message={message} />)
+
+			expect(lastFrame()).not.toContain("...")
+			expect(lastFrame()).not.toContain("Roo said:")
+		})
+
+		it("keeps the ellipsis placeholder for a non-assistant message with no content", () => {
+			const message: TUIMessage = {
+				id: "15",
+				role: "user",
+				content: "",
+			}
+
+			const { lastFrame } = render(<ChatHistoryItem message={message} />)
+
+			expect(lastFrame()).toContain("...")
 		})
 
 		it("returns null for unknown role", () => {
