@@ -35,7 +35,9 @@ describe("API - configuration", () => {
 			context: {},
 			on: vi.fn(),
 			log: vi.fn(),
-			contextProxy: { setValues },
+			// The payload names provider settings and no profile, so the record target comes from
+			// the shared store; this double holds no selection.
+			contextProxy: { setValues, getValue: vi.fn().mockReturnValue(undefined) },
 			invalidateViewLocalProfileForSettingsChange: invalidateViewLocalProfile,
 			providerSettingsManager: { saveConfig: vi.fn().mockResolvedValue("default-id") },
 			setModeConfig: vi.fn().mockResolvedValue(undefined),
@@ -383,6 +385,168 @@ describe("API - configuration", () => {
 			"B",
 			expect.objectContaining({ apiProvider: providerIdentifiers.anthropic }),
 		)
+	})
+
+	it("writes the record of the profile the shared selection names when the payload names only provider settings", async () => {
+		// The scenario the finding names: the selection is profile P and the caller changes
+		// the provider through the API without naming a profile. Once this view drops its
+		// pair, P is the profile every reader follows, so P is also the record the new
+		// settings belong to. The row reads the record store rather than the call list,
+		// because the question is which record the settings landed in.
+		const seed: Record<string, Record<string, unknown>> = {
+			P: { apiProvider: providerIdentifiers.anthropic, apiModelId: "model-p", apiKey: "p-key" },
+			default: { apiProvider: providerIdentifiers.anthropic, apiModelId: "model-default", apiKey: "d-key" },
+		}
+		const records: Record<string, Record<string, unknown>> = {
+			P: { ...seed.P },
+			default: { ...seed.default },
+		}
+		const shared: Record<string, unknown> = {
+			currentApiConfigName: "P",
+			apiProvider: providerIdentifiers.anthropic,
+		}
+		const setValues = vi.fn().mockImplementation(async (values: RooCodeSettings) => {
+			Object.assign(shared, values)
+		})
+		const saveConfig = vi.fn().mockImplementation(async (name: string, config: Record<string, unknown>) => {
+			// What a caller gets from saveConfig is the record for `name` replaced by
+			// `config`, with only the secrets the payload never named handed back
+			// (ProviderSettingsManager.ts). Which name receives the payload is the whole
+			// question here, so the double keeps the store readable by name.
+			records[name] = { ...config }
+			return `${name}-id`
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: {
+				setValues,
+				getValue: vi.fn((key: string) => shared[key]),
+			},
+			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
+			providerSettingsManager: { saveConfig },
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const saveCallsBefore = saveConfig.mock.calls.length
+		await api.setConfiguration({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "mock-key" })
+
+		// One record write, and it went to the profile the selection names.
+		expect(saveConfig.mock.calls.length - saveCallsBefore).toBe(1)
+		expect(records.P).toEqual({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "mock-key" })
+		// The record the old target named is untouched, and the store gained no record:
+		// the settings did not land somewhere else on the way.
+		expect(records.default).toEqual(seed.default)
+		expect(Object.keys(records).sort()).toEqual(["P", "default"])
+		// And the selection itself did not move: the payload named no profile.
+		expect(shared.currentApiConfigName).toBe("P")
+	})
+
+	it("keeps the record target at the fallback and the shared selection alone for a display-only payload", async () => {
+		// The boundary the alignment must not cross. A payload that names no provider
+		// setting and no profile changes neither selection, and its record write must not
+		// be retargeted onto the profile in force: what reaches a record replaces that
+		// record, so a toolbar-setting write moved onto P would hand P back without the
+		// provider fields it carried.
+		const seed: Record<string, Record<string, unknown>> = {
+			P: { apiProvider: providerIdentifiers.anthropic, apiModelId: "model-p", apiKey: "p-key" },
+			default: { apiProvider: providerIdentifiers.anthropic, apiModelId: "model-default", apiKey: "d-key" },
+		}
+		const records: Record<string, Record<string, unknown>> = {
+			P: { ...seed.P },
+			default: { ...seed.default },
+		}
+		const shared: Record<string, unknown> = {
+			currentApiConfigName: "P",
+			apiProvider: providerIdentifiers.anthropic,
+		}
+		const setValues = vi.fn().mockImplementation(async (values: RooCodeSettings) => {
+			Object.assign(shared, values)
+		})
+		const saveConfig = vi.fn().mockImplementation(async (name: string, config: Record<string, unknown>) => {
+			// What a caller gets from saveConfig is the record for `name` replaced by
+			// `config`, with only the secrets the payload never named handed back
+			// (ProviderSettingsManager.ts). Which name receives the payload is the whole
+			// question here, so the double keeps the store readable by name.
+			records[name] = { ...config }
+			return `${name}-id`
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: {
+				setValues,
+				getValue: vi.fn((key: string) => shared[key]),
+			},
+			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
+			providerSettingsManager: { saveConfig },
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const saveCallsBefore = saveConfig.mock.calls.length
+		await api.setConfiguration({ timeFormat: "24h" })
+
+		expect(saveConfig.mock.calls.length - saveCallsBefore).toBe(1)
+		expect(records.default.timeFormat).toBe("24h")
+		expect(records.P).toEqual(seed.P)
+		expect(shared.currentApiConfigName).toBe("P")
+	})
+
+	it("falls back to the default record when the payload names no profile and the store names none", async () => {
+		// The remaining shape of the same decision: nothing names a profile anywhere, so
+		// the fallback is the answer, and the fallback must still be the string the rest
+		// of the store uses rather than an unset name.
+		const seed: Record<string, Record<string, unknown>> = {
+			P: { apiProvider: providerIdentifiers.anthropic, apiModelId: "model-p", apiKey: "p-key" },
+			default: { apiProvider: providerIdentifiers.anthropic, apiModelId: "model-default", apiKey: "d-key" },
+		}
+		const records: Record<string, Record<string, unknown>> = {
+			P: { ...seed.P },
+			default: { ...seed.default },
+		}
+		const shared: Record<string, unknown> = {}
+		const setValues = vi.fn().mockImplementation(async (values: RooCodeSettings) => {
+			Object.assign(shared, values)
+		})
+		const saveConfig = vi.fn().mockImplementation(async (name: string, config: Record<string, unknown>) => {
+			// What a caller gets from saveConfig is the record for `name` replaced by
+			// `config`, with only the secrets the payload never named handed back
+			// (ProviderSettingsManager.ts). Which name receives the payload is the whole
+			// question here, so the double keeps the store readable by name.
+			records[name] = { ...config }
+			return `${name}-id`
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: {
+				setValues,
+				getValue: vi.fn((key: string) => shared[key]),
+			},
+			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
+			providerSettingsManager: { saveConfig },
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		const saveCallsBefore = saveConfig.mock.calls.length
+		await api.setConfiguration({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "mock-key" })
+
+		expect(saveConfig.mock.calls.length - saveCallsBefore).toBe(1)
+		expect(records.default).toEqual({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "mock-key" })
+		expect(records.P).toEqual(seed.P)
+		expect(Object.keys(records).sort()).toEqual(["P", "default"])
 	})
 
 	it("rejects a name-only selection of a profile that has no record, before writing anything", async () => {
