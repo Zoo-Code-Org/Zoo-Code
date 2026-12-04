@@ -236,6 +236,49 @@ describe("ExecaTerminalProcess", () => {
 			}
 		})
 
+		it.each([false, true])(
+			"handles a successful lookup that settles after abort or completion (completed=%s)",
+			async (completed) => {
+				vi.useFakeTimers()
+				const kill = vi.spyOn(process, "kill").mockReturnValue(true)
+				let finish!: () => void
+				streamControl.wait = new Promise<void>((resolve) => {
+					finish = resolve
+				})
+				const child = { pid: mockPid + 1, parentPid: mockPid }
+				let resolveLookup!: (children: Array<typeof child>) => void
+				const lookup = new Promise<Array<typeof child>>((resolve) => {
+					resolveLookup = resolve
+				})
+				vi.mocked(getChildProcesses).mockReturnValueOnce(lookup).mockResolvedValueOnce([])
+				const running = terminalProcess.run("long command")
+				try {
+					await vi.advanceTimersByTimeAsync(100)
+					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+					if (completed) {
+						finish()
+						await running
+					} else {
+						terminalProcess.abort()
+					}
+					expect(terminalProcess["pid"]).toBe(mockPid)
+					expect(kill).not.toHaveBeenCalled()
+
+					resolveLookup([child])
+					await terminalProcess["pidUpdatePromise"]
+					expect(terminalProcess["pid"]).toBe(completed ? mockPid : child.pid)
+					if (completed) expect(kill).not.toHaveBeenCalled()
+					else expect(kill).toHaveBeenCalledExactlyOnceWith(child.pid, "SIGKILL")
+				} finally {
+					resolveLookup([])
+					finish()
+					await running
+					kill.mockRestore()
+					vi.useRealTimers()
+				}
+			},
+		)
+
 		it("never sends a kill to the extension host PID", async () => {
 			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
 			try {
