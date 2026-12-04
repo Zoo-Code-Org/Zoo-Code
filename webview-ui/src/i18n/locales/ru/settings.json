@@ -1034,7 +1034,9 @@
 		"modelNotAllowed": "Модель '{{model}}' не разрешена для провайдера '{{provider}}' вашей организацией",
 		"profileInvalid": "Этот профиль содержит провайдера или модель, которые не разрешены вашей организацией",
 		"qwenCodeOauthPath": "Вы должны указать допустимый путь к учетным данным OAuth",
-		"zooGatewaySignIn": "Войдите в Zoo Code, чтобы использовать Zoo Gateway."
+		"zooGatewaySignIn": "Войдите в Zoo Code, чтобы использовать Zoo Gateway.",
+		"bedrockErgoArnInference": "Для Amazon Ergo 1.0 включите «{{globalOption}}» или используйте ARN в регионе США с параметром «{{crossRegionOption}}».",
+		"bedrockErgoInference": "Для Amazon Ergo 1.0 включите «{{globalOption}}» или выберите регион США с параметром «{{crossRegionOption}}»."
 	},
 	"placeholders": {
 		"apiKey": "Введите API-ключ...",

@@ -272,6 +272,162 @@ describe("AwsBedrockHandler", () => {
 			expect(modelInfo.info).toBeDefined()
 			expect(modelInfo.info.maxTokens).toBe(4096)
 		})
+
+		it("uses the published Ergo Global registry values", () => {
+			expect(bedrockModels["amazon.ergo-1.0"]).toMatchObject({
+				contextWindow: 1_000_000,
+				maxTokens: 131_072,
+				supportsImages: false,
+				supportsPromptCache: true,
+				inputPrice: 1,
+				outputPrice: 3,
+				cacheReadsPrice: 0.03,
+				cacheWritesPrice: 1.25,
+			})
+		})
+		it.each(["foundation-model", "inference-profile", "application-inference-profile", "prompt-router"])(
+			"keeps non-Ergo %s routing with both options on",
+			async (resource) => {
+				const id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+				const arn = `arn:aws:bedrock:us-east-1:123456789012:${resource}/${id}`
+				const provider = new AwsBedrockHandler({
+					awsCustomArn: arn,
+					awsRegion: "us-east-1",
+					awsUseGlobalInference: true,
+					awsUseCrossRegionInference: true,
+				})
+				await provider.createMessage("System", [{ role: "user", content: "Hello" }]).next()
+				expect(mockConverseStreamCommand.mock.calls[0][0].modelId).toBe(
+					resource === "foundation-model" ? id : arn,
+				)
+			},
+		)
+
+		it.each(
+			["application-inference-profile", "prompt-router"].flatMap((resource) =>
+				["us-east-1", "eu-west-1"].map((awsRegion) => ({ resource, awsRegion })),
+			),
+		)("estimates opaque Ergo profile prices for %j", async ({ resource, awsRegion }) => {
+			const arn = `arn:aws:bedrock:${awsRegion}:123456789012:${resource}/example`
+			const provider = new AwsBedrockHandler({
+				awsCustomArn: arn,
+				awsCustomArnBaseModelId: "amazon.ergo-1.0",
+				awsRegion,
+			})
+			await provider.createMessage("System", [{ role: "user", content: "Hello" }]).next()
+			expect(mockConverseStreamCommand.mock.calls[0][0].modelId).toBe(arn)
+			expect(provider.getModel().info).toMatchObject(
+				awsRegion === "us-east-1" ? { inputPrice: 1.1, outputPrice: 3.3 } : { inputPrice: 1, outputPrice: 3 },
+			)
+		})
+
+		it.each(["global", "us"].flatMap((profile) => [false, true].map((enabled) => ({ profile, enabled }))))(
+			"preserves the Ergo inference-profile ARN for %j",
+			async ({ profile, enabled }) => {
+				const arn = `arn:aws:bedrock:us-east-1:123456789012:inference-profile/${profile}.amazon.ergo-1.0`
+				const ergoHandler = new AwsBedrockHandler({
+					awsCustomArn: arn,
+					awsUseGlobalInference: enabled,
+					awsUseCrossRegionInference: enabled,
+					awsRegion: "us-east-1",
+					awsAccessKey: "test-access-key",
+					awsSecretKey: "test-secret-key",
+				})
+				await ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next()
+				expect(mockConverseStreamCommand.mock.calls[0][0].modelId).toBe(arn)
+				expect(ergoHandler.getModel().info.contextWindow).toBe(1_000_000)
+				expect(ergoHandler.getModel().info).toMatchObject(
+					profile === "us"
+						? {
+								inputPrice: 1.1,
+								outputPrice: 3.3,
+								cacheReadsPrice: 0.033,
+								cacheWritesPrice: 1.375,
+							}
+						: { inputPrice: 1, outputPrice: 3, cacheReadsPrice: 0.03, cacheWritesPrice: 1.25 },
+				)
+			},
+		)
+
+		it.each(
+			[
+				"us-east-1",
+				"us-west-2",
+				"us-gov-west-1",
+				"eu-west-1",
+				"ap-southeast-2",
+				"ap-northeast-1",
+				"ca-central-1",
+			].flatMap((awsRegion) =>
+				[undefined, false, true].flatMap((awsUseGlobalInference) =>
+					[undefined, false, true].flatMap((awsUseCrossRegionInference) =>
+						[undefined, `arn:aws:bedrock:${awsRegion}::foundation-model/amazon.ergo-1.0`].map(
+							(awsCustomArn) => ({
+								awsCustomArn,
+								awsRegion,
+								awsUseGlobalInference,
+								awsUseCrossRegionInference,
+							}),
+						),
+					),
+				),
+			),
+		)("sends a supported Ergo profile for %j", async (options) => {
+			const createHandler = () =>
+				new AwsBedrockHandler({
+					apiModelId: options.awsCustomArn ? "custom-arn" : "amazon.ergo-1.0",
+					awsAccessKey: "test-access-key",
+					awsSecretKey: "test-secret-key",
+					...options,
+					awsRegion: options.awsCustomArn
+						? options.awsRegion === "eu-west-1"
+							? "us-east-1"
+							: "eu-west-1"
+						: options.awsRegion,
+				})
+			const expectedProfile = options.awsUseGlobalInference
+				? "global"
+				: options.awsUseCrossRegionInference && ["us-east-1", "us-west-2"].includes(options.awsRegion)
+					? "us"
+					: "reject"
+			const ergoHandler = createHandler()
+			if (expectedProfile === "reject") {
+				expect(ergoHandler.getModel().id).toBe("amazon.ergo-1.0")
+				const expectedError = options.awsCustomArn
+					? 'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or an ARN in a US region with "Use cross-region inference".'
+					: 'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or a US region with "Use cross-region inference".'
+				await expect(
+					ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next(),
+				).rejects.toThrow(expectedError)
+				await expect(ergoHandler.completePrompt("Hello")).rejects.toThrow(expectedError)
+				expect(mockConverseStreamCommand).not.toHaveBeenCalled()
+				expect(ConverseCommand).not.toHaveBeenCalled()
+				expect(ergoHandler["client"].send).not.toHaveBeenCalled()
+				expect(mockCaptureException).not.toHaveBeenCalled()
+				return
+			}
+			await ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next()
+			expect(mockConverseStreamCommand.mock.calls[0][0]).toMatchObject({
+				modelId: `${expectedProfile}.amazon.ergo-1.0`,
+				inferenceConfig: { maxTokens: expect.any(Number) },
+			})
+			expect(mockConverseStreamCommand.mock.calls[0][0].inferenceConfig?.maxTokens).toBe(131_072)
+			await ergoHandler.completePrompt("Hello")
+			expect(vi.mocked(ConverseCommand).mock.calls[0][0]).toMatchObject({
+				modelId: `${expectedProfile}.amazon.ergo-1.0`,
+				inferenceConfig: { maxTokens: 131_072 },
+			})
+			expect(ergoHandler.getModel().info).toMatchObject(
+				expectedProfile === "us"
+					? {
+							inputPrice: 1.1,
+							outputPrice: 3.3,
+							cacheReadsPrice: 0.033,
+							cacheWritesPrice: 1.375,
+						}
+					: { inputPrice: 1, outputPrice: 3, cacheReadsPrice: 0.03, cacheWritesPrice: 1.25 },
+			)
+		})
 	})
 
 	describe("proxy configuration", () => {
@@ -364,47 +520,6 @@ describe("AwsBedrockHandler", () => {
 	})
 
 	describe("region mapping and cross-region inference", () => {
-		describe("getPrefixForRegion", () => {
-			it("should return correct prefix for US regions", () => {
-				// Access private static method using type casting
-				const getPrefixForRegion = (AwsBedrockHandler as any).getPrefixForRegion
-
-				expect(getPrefixForRegion("us-east-1")).toBe("us.")
-				expect(getPrefixForRegion("us-west-2")).toBe("us.")
-				expect(getPrefixForRegion("us-gov-west-1")).toBe("ug.")
-			})
-
-			it("should return correct prefix for EU regions", () => {
-				const getPrefixForRegion = (AwsBedrockHandler as any).getPrefixForRegion
-
-				expect(getPrefixForRegion("eu-west-1")).toBe("eu.")
-				expect(getPrefixForRegion("eu-central-1")).toBe("eu.")
-				expect(getPrefixForRegion("eu-north-1")).toBe("eu.")
-			})
-
-			it("should return correct prefix for APAC regions", () => {
-				const getPrefixForRegion = (AwsBedrockHandler as any).getPrefixForRegion
-
-				// Australia regions (Sydney and Melbourne) get au. prefix
-				expect(getPrefixForRegion("ap-southeast-2")).toBe("au.")
-				expect(getPrefixForRegion("ap-southeast-4")).toBe("au.")
-				// Japan regions (Tokyo and Osaka) get jp. prefix
-				expect(getPrefixForRegion("ap-northeast-1")).toBe("jp.")
-				expect(getPrefixForRegion("ap-northeast-3")).toBe("jp.")
-				// Other APAC regions get apac. prefix
-				expect(getPrefixForRegion("ap-southeast-1")).toBe("apac.")
-				expect(getPrefixForRegion("ap-south-1")).toBe("apac.")
-			})
-
-			it("should return undefined for unsupported regions", () => {
-				const getPrefixForRegion = (AwsBedrockHandler as any).getPrefixForRegion
-
-				expect(getPrefixForRegion("unknown-region")).toBeUndefined()
-				expect(getPrefixForRegion("")).toBeUndefined()
-				expect(getPrefixForRegion("invalid")).toBeUndefined()
-			})
-		})
-
 		describe("isSystemInferenceProfile", () => {
 			it("should return true for AWS inference profile prefixes", () => {
 				const isSystemInferenceProfile = (AwsBedrockHandler as any).isSystemInferenceProfile
@@ -1792,6 +1907,74 @@ describe("AwsBedrockHandler", () => {
 		})
 	})
 
+	describe("Ergo cache request contract", () => {
+		const routes: ProviderSettings[] = [
+			{ apiModelId: "amazon.ergo-1.0", awsUseGlobalInference: true },
+			{ apiModelId: "amazon.ergo-1.0", awsUseCrossRegionInference: true },
+			...[
+				"foundation-model/amazon.ergo-1.0",
+				"inference-profile/us.amazon.ergo-1.0",
+				"inference-profile/global.amazon.ergo-1.0",
+				"application-inference-profile/example",
+			].map((resource) => ({
+				apiModelId: "custom-arn",
+				awsCustomArn: `arn:aws:bedrock:us-east-1:123456789012:${resource}`,
+				awsCustomArnBaseModelId: "amazon.ergo-1.0",
+				awsUseGlobalInference: true,
+			})),
+		]
+		const prompts = [
+			{ system: "Be helpful.", cacheable: false },
+			// These prefixes have estimated token counts of 1023 and 1024.
+			{ system: "word ".repeat(783), cacheable: false },
+			{ system: "word ".repeat(783) + ".", cacheable: true },
+			{ system: "Follow these coding instructions. ".repeat(400), cacheable: true },
+		]
+		const cases = routes.flatMap((route) =>
+			[undefined, true, false].flatMap((enabled) => prompts.map((prompt) => ({ route, enabled, ...prompt }))),
+		)
+
+		it.each(cases)(
+			"keeps cache checkpoints in supported fields for %j",
+			async ({ route, enabled, system, cacheable }) => {
+				mockConverseStreamCommand.mockClear()
+				const ergoHandler = new AwsBedrockHandler({
+					...route,
+					awsRegion: "us-east-1",
+					awsAccessKey: "test-access-key",
+					awsSecretKey: "test-secret-key",
+					awsUsePromptCache: enabled,
+				})
+				const longMessage = "Review this source code carefully. ".repeat(400)
+				await collectStream(
+					ergoHandler.createMessage(system, [
+						{ role: "user", content: longMessage },
+						{ role: "assistant", content: "I will review the code." },
+						{ role: "user", content: longMessage },
+					]),
+				)
+
+				expect(mockConverseStreamCommand).toHaveBeenCalledTimes(1)
+				const payload = mockConverseStreamCommand.mock.calls[0][0]
+				expect(payload.system).toEqual(
+					enabled !== false && cacheable
+						? [{ text: system }, { cachePoint: { type: "default" } }]
+						: [{ text: system }],
+				)
+				expect(payload.messages).toEqual([
+					{ role: "user", content: [{ text: longMessage }] },
+					{ role: "assistant", content: [{ text: "I will review the code." }] },
+					{ role: "user", content: [{ text: longMessage }] },
+				])
+				expect(ergoHandler.getModel().info).toMatchObject({
+					minTokensPerCachePoint: 1024,
+					maxCachePoints: 4,
+					cachableFields: ["system", "tools"],
+				})
+			},
+		)
+	})
+
 	describe("prompt cache default behavior", () => {
 		beforeEach(() => {
 			mockConverseStreamCommand.mockReset()
@@ -2364,7 +2547,7 @@ describe("AwsBedrockHandler", () => {
 
 		describe("isAdaptiveThinkingModel detection", () => {
 			// Unit-cover the private guard directly (same pattern the suite uses for
-			// parseBaseModelId / getPrefixForRegion). This exercises all four model
+			// parseBaseModelId). This exercises all four model
 			// patterns — including the future-proof sonnet-4-7 / sonnet-4-8 branches
 			// that have no registry entry yet — plus negative cases and prefix stripping.
 			const handler = new AwsBedrockHandler({
