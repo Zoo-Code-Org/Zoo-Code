@@ -1576,9 +1576,10 @@ describe("Task idle condensing — history barrier serializes ask responses", ()
 		expect(summarySignal).toBe(controller.signal)
 	})
 
-	test("a manual condense forwards no summary signal", async () => {
-		// Manual condensing keeps the current request's signal semantics inside
-		// condenseContextWithActiveApi; the lease passes no idle signal through.
+	test("a manual condense gets a task-owned summary signal the cancel aborts", async () => {
+		// The lease creates a task-owned controller for a manual condense so
+		// `cancelCurrentRequest` aborts the in-flight summary; the controller is
+		// cleared when the lease finishes.
 		const { task } = buildTask()
 		task["condenseContextWithLease"] = Task.prototype["condenseContextWithLease"].bind(task)
 		task["beginApiWork"] = vi.fn(() => vi.fn())
@@ -1588,9 +1589,15 @@ describe("Task idle condensing — history barrier serializes ask responses", ()
 			return { condensed: true, newContextTokens: 100, prevContextTokens: 600 }
 		})
 
-		await task["condenseContextWithLease"]()
+		const condensing = task["condenseContextWithLease"]()
+		expect(summarySignal).toBeDefined()
+		expect(task["condenseAbortController"]?.signal).toBe(summarySignal)
 
-		expect(summarySignal).toBeUndefined()
+		task.cancelCurrentRequest()
+		expect(summarySignal?.aborted).toBe(true)
+
+		await condensing
+		expect(task["condenseAbortController"]).toBeUndefined()
 	})
 
 	test("a false onLeaseAcquired verdict aborts without touching history", async () => {

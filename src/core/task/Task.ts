@@ -610,10 +610,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * Set while the idle-triggered summarization request is in flight. An idle
 	 * condense runs without the request loop, so its summarization call has no
 	 * request-scoped controller: this task-owned one lets `cancelCurrentRequest`
-	 * (user cancel and disposal) abort the in-flight HTTP call. The idle run
-	 * that created it clears it when the lease finishes.
+	 * (user cancel and disposal) abort the in-flight HTTP call — including the
+	 * pre-lease rate-limit wait. The idle run that created it clears it when
+	 * the lease finishes.
 	 */
 	private idleCondenseAbortController?: AbortController
+	/**
+	 * Set while a manual condense issues its summarization request. A condense
+	 * runs without the request loop's controller, so this task-owned one lets
+	 * `cancelCurrentRequest` (user cancel and disposal) abort the summary
+	 * in flight instead of waiting for the stream to finish. The lease that
+	 * created it clears it when the lease finishes.
+	 */
+	private condenseAbortController?: AbortController
 	/**
 	 * Set while a condense (idle or manual) replaces the API history. `ask()`
 	 * treats a landing response as still pending and the queue drain stays
@@ -3526,12 +3535,28 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (priorLease || onLeaseAcquired) {
 				endApiWork = this.beginApiWork()
 			}
-			const result = await this.condenseContextWithActiveApi(summaryAbortSignal)
-			if (result.condensed) {
-				// Covers the manual condense button and the idle-triggered condense.
-				this.lastActionWasCondense = true
+			// A condense without a caller-owned signal (a manual condense) gets a
+			// task-owned controller here, so `cancelCurrentRequest` aborts the
+			// in-flight summary instead of waiting for the stream to drain.
+			let createdAbortController = false
+			if (!summaryAbortSignal) {
+				const controller = new AbortController()
+				this.condenseAbortController = controller
+				summaryAbortSignal = controller.signal
+				createdAbortController = true
 			}
-			return result
+			try {
+				const result = await this.condenseContextWithActiveApi(summaryAbortSignal)
+				if (result.condensed) {
+					// Covers the manual condense button and the idle-triggered condense.
+					this.lastActionWasCondense = true
+				}
+				return result
+			} finally {
+				if (createdAbortController) {
+					this.condenseAbortController = undefined
+				}
+			}
 		} finally {
 			this.condenseHistoryBarrier = undefined
 			settleBarrier()
@@ -3597,10 +3622,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			allTools = toolsResult.tools
 		}
 
-		// Build metadata with tools and taskId for the condensing API call. The
-		// idle condense forwards its own task-owned signal (no request loop runs
-		// while the task waits on the user, so the request controller is absent);
-		// a manual condense keeps using the current request's signal when present.
+		// Build metadata with tools and taskId for the condensing API call. Every
+		// condense path supplies a task-owned signal (the idle run creates its
+		// own, and the lease creates one for a manual condense), so a Stop click
+		// aborts the summary request through `cancelCurrentRequest`; the
+		// request-loop controller is kept as a fallback for direct calls.
 		const abortSignal = idleSummaryAbortSignal ?? this.currentRequestAbortController?.signal
 		const metadata: ApiHandlerCreateMessageMetadata = {
 			mode,
@@ -3652,6 +3678,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			filesReadByRoo,
 			cwd: this.cwd,
 			rooIgnoreController: this.rooIgnoreController,
+			// Forward the signal to the consumer loop too: providers that do not
+			// pass `metadata.abortSignal` to their SDK call still stop streaming
+			// at the next chunk when the user cancels.
+			abortSignal: this.condenseAbortController?.signal ?? abortSignal,
 		})
 		// A cancellation landing during the summarization request must stop
 		// manual condensation before it replaces and persists the history.
@@ -4466,6 +4496,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (this.idleCondenseAbortController) {
 			this.idleCondenseAbortController.abort()
 			this.idleCondenseAbortController = undefined
+		}
+		// A manual condense's summarization call gets its own task-owned
+		// controller from the lease: abort it too so a Stop click ends the
+		// summary stream instead of waiting for it to finish.
+		if (this.condenseAbortController) {
+			this.condenseAbortController.abort()
+			this.condenseAbortController = undefined
 		}
 	}
 

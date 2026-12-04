@@ -6704,7 +6704,10 @@ describe("Cline", () => {
 				expect(cancelSpy).toHaveBeenCalled()
 			})
 			describe("abortSignal", () => {
-				it("should pass AbortController signal to condenseContext metadata when a current request exists", async () => {
+				it("should pass the task-owned condense signal to condenseContext metadata, not the request's", async () => {
+					// A manual condense runs under its own lease-owned controller so a
+					// Stop click aborts the summary even while an unrelated request
+					// controller exists; the lease clears the controller when it ends.
 					const task = new Task({
 						provider: mockProvider,
 						apiConfiguration: mockApiConfig,
@@ -6715,14 +6718,36 @@ describe("Cline", () => {
 					task.currentRequestAbortController = new AbortController()
 					vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
 
+					// Capture the signals at call time: the shared mock resolves
+					// immediately, so the lease's finally clears the field before an
+					// awaited assertion could read it.
+					let summarySignal: AbortSignal | undefined
+					let metadataSignal: AbortSignal | undefined
+					vi.mocked(summarizeConversation).mockImplementationOnce(async (options) => {
+						summarySignal = options.abortSignal
+						metadataSignal = options.metadata?.abortSignal
+						return {
+							messages: [
+								{ role: "user", content: [{ type: "text", text: "continued" }], ts: Date.now() },
+							],
+							summary: "summary",
+							cost: 0,
+							newContextTokens: 1,
+						}
+					})
+
 					await task.condenseContext()
 
-					expect(summarizeConversation).toHaveBeenCalled()
-					const [options] = vi.mocked(summarizeConversation).mock.calls.at(-1)!
-					expect(options.metadata?.abortSignal).toBe(task.currentRequestAbortController!.signal)
+					expect(summarySignal).toBeDefined()
+					expect(metadataSignal).toBe(summarySignal)
+					expect(metadataSignal).not.toBe(task.currentRequestAbortController!.signal)
+					expect(task["condenseAbortController"]).toBeUndefined()
 				})
 
-				it("should omit abortSignal from condenseContext metadata when no current request exists", async () => {
+				it("should always provide an abortSignal in condenseContext metadata, even with no current request", async () => {
+					// The lease creates a task-owned controller for every manual
+					// condense, so the summarization call is abortable regardless of
+					// whether a request-loop controller exists.
 					const task = new Task({
 						provider: mockProvider,
 						apiConfiguration: mockApiConfig,
@@ -6732,12 +6757,24 @@ describe("Cline", () => {
 
 					vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
 
+					// Captured at call time for the same reason as the test above.
+					let summarySignal: AbortSignal | undefined
+					vi.mocked(summarizeConversation).mockImplementationOnce(async (options) => {
+						summarySignal = options.abortSignal
+						return {
+							messages: [
+								{ role: "user", content: [{ type: "text", text: "continued" }], ts: Date.now() },
+							],
+							summary: "summary",
+							cost: 0,
+							newContextTokens: 1,
+						}
+					})
+
 					await task.condenseContext()
 
-					expect(summarizeConversation).toHaveBeenCalled()
-					const [options] = vi.mocked(summarizeConversation).mock.calls.at(-1)!
-					expect(options.metadata).toBeDefined()
-					expect("abortSignal" in (options.metadata ?? {})).toBe(false)
+					expect(summarySignal).toBeDefined()
+					expect(task["condenseAbortController"]).toBeUndefined()
 				})
 
 				it("should pass AbortController signal to createMessage metadata", async () => {
