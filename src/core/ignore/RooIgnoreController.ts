@@ -7,6 +7,9 @@ import * as vscode from "vscode"
 import delay from "delay"
 import { getErrorCode } from "../../utils/errorCode"
 
+const INITIAL_RETRY_DELAYS_MS = [100, 250, 500]
+const FAILED_ROOT_RETRY_INTERVAL_MS = 1500
+
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
 /**
@@ -20,6 +23,7 @@ export class RooIgnoreController {
 	private readonly roots = new Map<string, vscode.Disposable[]>()
 	private readonly otherRootIgnores = new Map<string, { content: string; instance: Ignore }>()
 	private readonly pendingRoots = new Set<string>()
+	private readonly failedRoots = new Map<string, number>()
 	private readonly latestLoad = new Map<string, object>()
 	private disposables: vscode.Disposable[] = []
 	rooIgnoreContent: string | undefined
@@ -54,6 +58,7 @@ export class RooIgnoreController {
 			this.roots.delete(root)
 			this.otherRootIgnores.delete(root)
 			this.pendingRoots.delete(root)
+			this.failedRoots.delete(root)
 			this.latestLoad.delete(root)
 		}
 		const added: string[] = []
@@ -96,18 +101,16 @@ export class RooIgnoreController {
 			const ignorePath = path.join(root, ".rooignore")
 			let content: string | undefined
 			if (await fileExistsAtPath(ignorePath)) {
-				try {
-					content = await fs.readFile(ignorePath, "utf8")
-				} catch (error) {
-					if (!this.pendingRoots.has(root) || this.latestLoad.get(root) !== load) throw error
-					// A newly opened root may be temporarily unavailable. Keep it blocked
-					// until a retry, or a later watcher event, loads a definitive result.
-					await delay(100)
+				for (let attempt = 0; ; attempt++) {
 					if (this.latestLoad.get(root) !== load) return
 					try {
 						content = await fs.readFile(ignorePath, "utf8")
-					} catch (retryError) {
-						if (getErrorCode(retryError) !== "ENOENT") throw retryError
+						break
+					} catch (error) {
+						if (getErrorCode(error) === "ENOENT") break
+						const retryDelay = INITIAL_RETRY_DELAYS_MS[attempt]
+						if (!this.pendingRoots.has(root) || retryDelay === undefined) throw error
+						await delay(retryDelay)
 					}
 				}
 			}
@@ -123,9 +126,19 @@ export class RooIgnoreController {
 				this.otherRootIgnores.delete(root)
 			}
 			this.pendingRoots.delete(root)
+			this.failedRoots.delete(root)
 		} catch (error) {
 			if (this.latestLoad.get(root) === load) {
 				console.error("Unexpected error loading .rooignore:", error)
+				if (this.pendingRoots.has(root)) {
+					const alreadyReported = this.failedRoots.has(root)
+					this.failedRoots.set(root, Date.now() + FAILED_ROOT_RETRY_INTERVAL_MS)
+					if (!alreadyReported) {
+						void vscode.window.showWarningMessage(
+							`Zoo Code could not read .rooignore in "${root}". File access stays blocked until the rules can be loaded.`,
+						)
+					}
+				}
 			}
 		}
 	}
@@ -179,7 +192,14 @@ export class RooIgnoreController {
 					)
 				})
 			if (!root) return true
-			if (this.pendingRoots.has(root.root)) return false
+			if (this.pendingRoots.has(root.root)) {
+				const retryAfter = this.failedRoots.get(root.root)
+				if (retryAfter !== undefined && Date.now() >= retryAfter) {
+					this.failedRoots.set(root.root, Infinity)
+					void this.loadRooIgnore(root.root)
+				}
+				return false
+			}
 			const rule =
 				root.root === this.cwd
 					? this.rooIgnoreContent !== undefined && this.ignoreInstance
@@ -277,6 +297,7 @@ export class RooIgnoreController {
 		this.roots.clear()
 		this.latestLoad.clear()
 		this.pendingRoots.clear()
+		this.failedRoots.clear()
 	}
 
 	/**

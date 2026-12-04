@@ -23,6 +23,7 @@ vi.mock("vscode", () => {
 	}
 
 	return {
+		window: { showWarningMessage: vi.fn() },
 		workspace: {
 			onDidChangeWorkspaceFolders: vi.fn(() => mockDisposable),
 			createFileSystemWatcher: vi.fn(() => ({
@@ -148,6 +149,37 @@ describe("RooIgnoreController", () => {
 			}
 		})
 
+		it("ignores a read that finishes after its workspace root is removed", async () => {
+			mockFileExists.mockResolvedValue(false)
+			await controller.initialize()
+			const [notify] = vi.mocked(vscode.workspace.onDidChangeWorkspaceFolders).mock.calls[0]
+			const root = path.resolve("/other/project")
+			let finish!: (content: string) => void
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockReturnValueOnce(
+				new Promise<string>((resolve) => {
+					finish = resolve
+				}),
+			)
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: root } }],
+			})
+			try {
+				notify({ added: [], removed: [] })
+				await vi.waitFor(() => expect(mockReadFile).toHaveBeenCalledOnce())
+				Object.defineProperty(vscode.workspace, "workspaceFolders", { value: [] })
+				notify({ added: [], removed: [] })
+				finish("private/")
+				await Promise.resolve()
+				expect(controller.getInstructions()).toBeUndefined()
+				expect(controller.validateAccess(path.join(root, "private/key.txt"))).toBe(true)
+			} finally {
+				controller.dispose()
+				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+			}
+		})
+
 		it("applies each open root's .rooignore to that root", async () => {
 			Object.defineProperty(vscode.workspace, "workspaceFolders", {
 				configurable: true,
@@ -250,6 +282,45 @@ describe("RooIgnoreController", () => {
 			expect(mockReadFile).toHaveBeenCalledTimes(2)
 			expect(controller.validateAccess("public.txt")).toBe(true)
 			expect(controller.validateAccess("private/file.txt")).toBe(false)
+		})
+
+		it("allows access if the ignore file disappears before the retry", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile
+				.mockRejectedValueOnce(new Error("Temporarily unavailable"))
+				.mockRejectedValueOnce(Object.assign(new Error("Missing"), { code: "ENOENT" }))
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await controller.initialize()
+				expect(controller.validateAccess("public.txt")).toBe(true)
+				expect(log).not.toHaveBeenCalled()
+			} finally {
+				log.mockRestore()
+			}
+		})
+
+		it("recovers after an exhausted retry window when access is attempted again", async () => {
+			vi.useFakeTimers()
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockRejectedValue(new Error("Test file read error"))
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				const initialization = controller.initialize()
+				await vi.advanceTimersByTimeAsync(900)
+				await initialization
+				expect(mockReadFile).toHaveBeenCalledTimes(4)
+				expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce()
+				expect(controller.validateAccess("public.txt")).toBe(false)
+				mockReadFile.mockResolvedValue("private/")
+				await vi.advanceTimersByTimeAsync(1500)
+				expect(controller.validateAccess("public.txt")).toBe(false)
+				await vi.advanceTimersByTimeAsync(0)
+				expect(controller.validateAccess("public.txt")).toBe(true)
+				expect(controller.validateAccess("private/file.txt")).toBe(false)
+			} finally {
+				log.mockRestore()
+				vi.useRealTimers()
+			}
 		})
 
 		it("should handle errors when loading .rooignore", async () => {

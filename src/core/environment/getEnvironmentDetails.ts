@@ -19,6 +19,7 @@ import { Task } from "../task/Task"
 import { formatReminderSection } from "./reminder"
 
 export async function getEnvironmentDetails(cline: Task, includeFileDetails: boolean = false) {
+	await cline.ignoreRulesReady
 	let details = ""
 
 	const clineProvider = cline.providerRef.deref()
