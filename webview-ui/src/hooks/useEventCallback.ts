@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react"
+import { useLayoutEffect, useRef, useState, type MutableRefObject } from "react"
 
 // Keep this factory outside the rendering component/hook. Its closure must only
 // retain the ref, not a render scope containing old transcripts and callbacks.
@@ -16,5 +16,6 @@ export function useEventCallback<Args extends unknown[], Result>(
 	useLayoutEffect(() => {
 		latest.current = callback
 	})
-	return useMemo(() => createEventCallback(latest), [])
+	const [stableCallback] = useState(() => createEventCallback(latest))
+	return stableCallback
 }
