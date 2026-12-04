@@ -1,3 +1,4 @@
+import * as crypto from "crypto"
 import * as fs from "fs/promises"
 import * as fsSync from "fs"
 import * as os from "os"
@@ -186,28 +187,69 @@ function _tempName(dir: string, prefix: string): string {
 	return path.join(dir, "." + prefix + "_" + Date.now() + "_" + Math.random().toString(36).substring(2) + ".tmp")
 }
 
+/** How many times this write takes a fresh staging directory name before it reports the failure
+ * the filesystem gave it. A bound on the work a name-squatter in the target's parent can cause,
+ * not a promise about a real filesystem: eight taken names in a row is a directory under attack,
+ * and the ninth attempt would only extend it. */
+const STAGING_DIR_CREATE_ATTEMPTS = 8
+
+/** The unpredictable part of a staging directory name. The timestamp stays, because a directory
+ * listing is how an operator dates one and the existing rows pin the shape; the suffix is what a
+ * name-squatter cannot guess. It comes from the CSPRNG rather than Math.random because the name is
+ * published in a listing somebody else can read, and a name an actor can predict is a name they can
+ * take before this write does. */
+function _stagingSuffix(): string {
+	return Date.now() + "_" + crypto.randomBytes(16).toString("hex")
+}
+
 /** Create a private per-write staging sub-directory inside *dir*. The name is
  * unique per write, so concurrent writes never collide on their temp names and
  * never remove a staging directory another write is still using: with one shared
  * name, one write's best-effort rmdir could delete the directory another write
- * had just created but not yet opened, failing its openSync with ENOENT. */
+ * had just created but not yet opened, failing its openSync with ENOENT.
+ *
+ * Creation is exclusive. Recursive creation never fails on an entry that is already there, so a
+ * writer that used it would adopt a directory an actor renamed into the target's parent put there:
+ * the staged file would then land in a directory this write did not create, and the chmodSync below
+ * would narrow the rights of that directory through whatever the adopted name answers. A name that
+ * is taken is therefore retried under a fresh one, and a failure that is not "already taken" -
+ * a parent that vanished, a directory the process has no right to create in - propagates. */
 function _stagingDir(dir: string): string {
-	const sd = path.join(dir, ".file-safety-staging_" + Date.now() + "_" + Math.random().toString(36).substring(2))
-	// mode:0o700 protects a freshly created staging dir; the best-effort chmod
-	// repairs a pre-existing one (mkdirSync with recursive:true never chmods an
-	// existing directory), so on POSIX staged temp files are never group/world readable.
-	// On Windows the mode is no restriction at all: icacls on a staging directory created and
-	// chmodSync-d exactly this way still lists inherited read for BUILTIN\Users and inherited
-	// modify for NT AUTHORITY\Authenticated Users, which is why _restrictStagingDaclWindows sets
-	// the DACL before any content goes into the directory.
-	fsSync.mkdirSync(sd, { recursive: true, mode: 0o700 })
-	try {
-		fsSync.chmodSync(sd, 0o700)
-	} catch {
-		// best-effort: chmod denied or unavailable; a fresh dir was still
-		// created with the requested mode
+	let lastError: unknown
+	for (let attempt = 0; attempt < STAGING_DIR_CREATE_ATTEMPTS; attempt++) {
+		const sd = path.join(dir, ".file-safety-staging_" + _stagingSuffix())
+		try {
+			// mode:0o700 protects a freshly created staging dir; the best-effort chmod below
+			// repairs what the process umask took from the creation mode. On Windows the mode is
+			// no restriction at all: icacls on a staging directory created and chmodSync-d exactly
+			// this way still lists inherited read for BUILTIN\Users and inherited modify for
+			// NT AUTHORITY\Authenticated Users, which is why _restrictStagingDaclWindows sets the
+			// DACL before any content goes into the directory.
+			fsSync.mkdirSync(sd, { recursive: false, mode: 0o700 })
+		} catch (error: unknown) {
+			lastError = error
+			// Only "the name is taken" is retried: a parent that vanished or a directory this
+			// process has no right to create in is a fact about this write, not a name to try
+			// again under.
+			if (errorCode(error) !== "EEXIST") {
+				throw error
+			}
+			if (attempt === STAGING_DIR_CREATE_ATTEMPTS - 1) {
+				break
+			}
+			// The name is taken: try a fresh one instead of staging into it.
+			continue
+		}
+		try {
+			fsSync.chmodSync(sd, 0o700)
+		} catch {
+			// best-effort: chmod denied or unavailable; the directory this write took was still
+			// created with the requested mode
+		}
+		return sd
 	}
-	return sd
+	// Unreachable: the loop either returns a directory it took or throws the failure.
+	throw lastError instanceof Error ? lastError : new Error(String(lastError))
 }
 
 function _fsyncFile(fd: number): void {
@@ -694,6 +736,8 @@ export async function safeWriteText(
 		// path ahead of this, so creating the parent here cannot create a directory on behalf of
 		// a write that is about to be rejected -- and it is the order safeWriteJson already uses
 		// for its own staging directory.
+		// The staging directory below is taken exclusively now, so a parent that is missing here
+		// answers ENOENT from _stagingDir rather than being made with the private staging mode.
 		await fs.mkdir(dirPath, { recursive: true })
 		stagingDir = _stagingDir(dirPath)
 		// Somebody who can rename entries in the target's parent can replace this write's freshly
@@ -791,6 +835,11 @@ export async function safeWriteText(
 	// target. It is the only thing that can tell our renamed content from a file somebody
 	// else renames onto the target afterwards.
 	let stagedIdentity: fsSync.BigIntStats | undefined
+	// Identity of the file the descriptor this write opened actually landed on, taken at the open:
+	// the staged path is a name in a directory another actor can rename in from the moment the open
+	// returns, so the identity this write records has to be the descriptor's and not a later look
+	// at the name.
+	let openedIdentity: fsSync.BigIntStats | undefined
 	// Non-null only when the win32 step-2 block saved a successful DACL dump:
 	// it gates the step-5 restore and is tracked for the cleanup unlinks.
 	let daclDumpPath: string | null = null
@@ -842,6 +891,9 @@ export async function safeWriteText(
 				)
 				fd = fsSync.openSync(tempPath, "w", targetMode)
 			}
+			// The descriptor's own identity, taken before any content goes in: the staged path is a
+			// name in a directory another actor can rename in from the moment this open returns.
+			openedIdentity = fsSync.fstatSync(fd, { bigint: true })
 			try {
 				if (targetExists) {
 					fsSync.fchmodSync(fd, targetMode)
@@ -908,11 +960,26 @@ export async function safeWriteText(
 		// Remember which file this write staged, so a post-commit look at the target can tell it
 		// from a file that was renamed onto the path afterwards. The commit rename carries this
 		// identity to the target; a look we cannot take leaves it unknown, which is not evidence.
+		//
+		// The look is a look at the *name*, and that name lives in a directory another actor can
+		// rename in, so it is compared against the identity the descriptor reported at the open: an
+		// actor who put their own file at the staged name before this look would otherwise have their
+		// file recorded as the one this write staged, and the commit would publish their bytes under
+		// an identity this write gave it. The caller-staged branch binds the same way at its own open.
+		let afterWrite: fsSync.BigIntStats | undefined
 		try {
-			stagedIdentity = fsSync.statSync(tempPath, { bigint: true })
+			afterWrite = fsSync.statSync(tempPath, { bigint: true })
 		} catch {
-			stagedIdentity = undefined
+			afterWrite = undefined
 		}
+		if (
+			openedIdentity !== undefined &&
+			afterWrite !== undefined &&
+			_stagingIdentityDiffers(openedIdentity, afterWrite)
+		) {
+			throw new StagingPathError("Staged file was replaced between the open and the staging write", tempPath)
+		}
+		stagedIdentity = afterWrite
 
 		// -- Step 2 (win32): save DACL BEFORE the backup copy -----------
 		if (platform === "win32") {

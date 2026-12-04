@@ -210,11 +210,12 @@ describe("safeWriteText", () => {
 	})
 
 	describe("staging and cleanup", () => {
-		// The staging directory is private, and it must stay the only thing that is. Created inside
-		// a parent that does not exist yet, the recursive mkdirSync that makes it also makes that
-		// parent -- with the staging mode -- so the target ends up published into an owner-only
-		// directory it never asked for. What matters is the order of the two creations and the
-		// mode each one carries, recorded across both filesystem APIs this write uses.
+		// The staging directory is private, and it must stay the only thing that is. The parent is
+		// made first by the plain recursive mkdir, which carries no mode of its own, so the target is
+		// never published into an owner-only directory it never asked for; the staging directory is
+		// taken exclusively inside it, so a parent that is missing answers ENOENT rather than being
+		// made with the staging mode. What matters is the order of the two creations and the mode
+		// each one carries, recorded across both filesystem APIs this write uses.
 		it("creates the target's parent directory before the private staging directory", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			const parentDir = path.dirname(targetPath)
@@ -253,6 +254,107 @@ describe("safeWriteText", () => {
 			}
 		})
 
+		it("takes a fresh staging directory name when the one it generated is already taken", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+			// An actor who can rename entries in the target's parent takes the name before this write
+			// does. Recursive creation would adopt that entry and stage into a directory this write did
+			// not create, so the write has to take a fresh name and publish from that one.
+			const names: string[] = []
+			const syncMkdir = vi.mocked(fsSync.mkdirSync)
+			syncMkdir.mockImplementation(((p: string | Buffer | URL) => {
+				const name = String(p)
+				if (name.includes(".file-safety-staging")) {
+					names.push(name)
+					if (names.length === 1) {
+						throw Object.assign(new Error("EEXIST: directory already exists, mkdir '" + name + "'"), {
+							code: "EEXIST",
+						})
+					}
+				}
+				return undefined
+			}) as unknown as typeof fsSync.mkdirSync)
+
+			try {
+				await safeWriteText(targetPath, "hello world", { platform: "linux" })
+
+				// The taken name was refused and a second one taken, so the write published from a
+				// directory it created rather than from the one the actor put there.
+				expect(names).toHaveLength(2)
+				expect(names[0]).not.toBe(names[1])
+				const staged = String(vi.mocked(fsSync.openSync).mock.calls[0]?.[0] ?? "")
+				expect(staged.startsWith(names[1])).toBe(true)
+				expect(fs.rename).toHaveBeenCalledWith(staged, targetPath)
+				// Both attempts asked for exclusive creation, and only the directory this write took was
+				// narrowed: chmodSync follows a link, so narrowing a name this write did not take would
+				// change the rights of somebody else's directory.
+				for (const call of syncMkdir.mock.calls) {
+					if (String(call[0]).includes(".file-safety-staging")) {
+						expect(call[1]).toEqual({ recursive: false, mode: 0o700 })
+					}
+				}
+				expect(vi.mocked(fsSync.chmodSync).mock.calls.map((c: readonly unknown[]) => String(c[0]))).toEqual([
+					names[1],
+				])
+			} finally {
+				syncMkdir.mockReset()
+			}
+		})
+
+		it("reports the failure when every name it tries is already taken", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			const taken = Object.assign(new Error("EEXIST: directory already exists"), { code: "EEXIST" })
+			const syncMkdir = vi.mocked(fsSync.mkdirSync)
+			syncMkdir.mockImplementation(((p: string | Buffer | URL) => {
+				if (String(p).includes(".file-safety-staging")) {
+					throw taken
+				}
+				return undefined
+			}) as unknown as typeof fsSync.mkdirSync)
+
+			try {
+				await expect(safeWriteText(targetPath, "hello world", { platform: "linux" })).rejects.toThrow(/EEXIST/)
+				// The retry is a bound on the work a name-squatter can cause, not a promise that a
+				// taken name is always available: when none is, the write reports the failure instead
+				// of publishing through a directory it did not take.
+				const attempts = syncMkdir.mock.calls.filter((c: readonly unknown[]) =>
+					String(c[0]).includes(".file-safety-staging"),
+				)
+				expect(attempts.length).toBeGreaterThan(1)
+				expect(fs.rename).not.toHaveBeenCalled()
+			} finally {
+				syncMkdir.mockReset()
+			}
+		})
+
+		it("propagates a creation failure that is not an already-taken name", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			const denied = Object.assign(new Error("EACCES: permission denied, mkdir"), { code: "EACCES" })
+			const syncMkdir = vi.mocked(fsSync.mkdirSync)
+			syncMkdir.mockImplementation(((p: string | Buffer | URL) => {
+				if (String(p).includes(".file-safety-staging")) {
+					throw denied
+				}
+				return undefined
+			}) as unknown as typeof fsSync.mkdirSync)
+
+			try {
+				// "Could not take a name here" is a fact about this directory, not a name to try again
+				// under, so the write reports it after one attempt instead of retrying eight.
+				await expect(safeWriteText(targetPath, "hello world", { platform: "linux" })).rejects.toThrow(/EACCES/)
+				const attempts = syncMkdir.mock.calls.filter((c: readonly unknown[]) =>
+					String(c[0]).includes(".file-safety-staging"),
+				)
+				expect(attempts).toHaveLength(1)
+				expect(fs.rename).not.toHaveBeenCalled()
+			} finally {
+				syncMkdir.mockReset()
+			}
+		})
+
 		it("creates a temp file in the staging dir, fsyncs it, renames to target, and cleans up on success", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
@@ -261,13 +363,14 @@ describe("safeWriteText", () => {
 
 			await safeWriteText(targetPath, "hello world", { platform: "linux" })
 
-			// staging dir was created with private permissions — use
-			// stringContaining to handle Windows path resolution
+			// The staging dir was taken, not adopted: exclusive creation is what stops an actor who
+			// renamed a name into the target's parent from having this write stage into it. Use
+			// stringContaining to handle Windows path resolution.
 			expect(fsSync.mkdirSync).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"), {
-				recursive: true,
+				recursive: false,
 				mode: 0o700,
 			})
-			// a pre-existing staging dir is repaired to private permissions too
+			// the directory this write took is repaired to private permissions too
 			expect(fsSync.chmodSync).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"), 0o700)
 
 			// temp file was opened for writing with the existing target's mode
@@ -2275,6 +2378,7 @@ describe("self-staged entries protected through publication", () => {
 		targetPath: string,
 		looks: {
 			dirAtCreation?: fsSync.BigIntStats
+			fileAtOpen?: fsSync.BigIntStats
 			fileAtCommit?: fsSync.BigIntStats
 			dirAtCommit?: fsSync.BigIntStats
 		} = {},
@@ -2299,6 +2403,10 @@ describe("self-staged entries protected through publication", () => {
 			dirLooks += 1
 			return dirLooks === 1 ? dirMade : dirAtCommit
 		})
+		// The descriptor's own identity look, armed to the shape every other identity compare in
+		// this file asks for. The default carries no bigint identity, which is the shape production
+		// never hands the compare, so a row that stays silent here is a row that publishes.
+		vi.mocked(fsSync.fstatSync).mockReturnValue(looks.fileAtOpen ?? _fileStats(false))
 	}
 
 	// The staging directory is named in the cleanup assertions below and is generated at run
@@ -2377,6 +2485,34 @@ describe("self-staged entries protected through publication", () => {
 		expect(fs.unlink).toHaveBeenCalledTimes(1)
 		expect(fs.rmdir).toHaveBeenCalledTimes(1)
 		expect(fs.rmdir).toHaveBeenCalledWith(_createdStagingDir())
+	})
+
+	it("refuses when the file the descriptor opened is not the file the staged name answers", async () => {
+		const targetPath = "/tmp/test-dir/target.txt"
+		// The actor put their own file at the staged name after the open and before the write's own
+		// look at that name, and left it there for the commit. The descriptor this write staged
+		// through still names our file, so the two answers disagree: publishing the name would
+		// publish their bytes under an identity this write recorded for them.
+		_selfStaged(targetPath, {
+			fileAtOpen: _fileStatsWithIdentity(8n, 3n),
+			fileAtCommit: _fileStatsWithIdentity(9n, 3n),
+		})
+		vi.mocked(fsSync.statSync).mockImplementation((p: Parameters<typeof fsSync.statSync>[0]) =>
+			String(p).includes("safeWriteText_") ? _fileStatsWithIdentity(9n, 3n) : _bigintId(3n, 11n, 0n, 0n, 0n),
+		)
+
+		await expect(safeWriteText(targetPath, "hello world", { platform: "linux" })).rejects.toThrow(
+			/Staged file was replaced between the open and the staging write/,
+		)
+
+		expect(fs.rename).not.toHaveBeenCalled()
+		// A refusal before the commit: the staged file goes through the cleanup every failed stage
+		// uses, and the directory this write took comes out of the tree rather than staying behind.
+		expect(fs.unlink).toHaveBeenCalledTimes(1)
+		expect(fs.rmdir).toHaveBeenCalledTimes(1)
+		// The ask, asserted as a call: the descriptor's identity is read with bigint identity, the
+		// shape every other identity compare in this file asks for.
+		expect(vi.mocked(fsSync.fstatSync).mock.calls).toContainEqual([1, { bigint: true }])
 	})
 
 	it("refuses the commit when the staged file's name answers a symbolic link", async () => {
