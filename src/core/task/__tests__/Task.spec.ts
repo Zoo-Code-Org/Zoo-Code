@@ -646,6 +646,9 @@ describe("Cline", () => {
 
 			expect(attemptApiRequestSpy).toHaveBeenCalledOnce()
 			expect(ask).toHaveBeenCalledExactlyOnceWith("completion_result", "", false)
+			expect(task.clineMessages.filter((message) => message.say === "completion_result")).toEqual([
+				expect.objectContaining({ text: "" }),
+			])
 			expect(task.apiConversationHistory).toContainEqual(
 				expect.objectContaining({ role: "assistant", content: [{ type: "text", text: "Task complete." }] }),
 			)
@@ -695,6 +698,40 @@ describe("Cline", () => {
 				}
 			},
 		)
+		it("continues with the guard error after rejecting a plain response", async () => {
+			const task = await createTaskWithManualRetries()
+			task["saveApiConversationHistory"] = vi.fn().mockResolvedValue(true)
+			task["saveClineMessages"] = vi.fn().mockResolvedValue(true)
+			const completed = vi.fn()
+			task.on(RooCodeEventName.TaskCompleted, completed)
+			const ask = vi.spyOn(task, "ask")
+			let nextTurn: ApiMessage | undefined
+			const requests = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(async function* (): AsyncGenerator<ApiStreamChunk> {
+					yield { type: "text", text: "Initial answer." }
+					task.didToolFailInCurrentTurn = true
+				})
+				.mockImplementationOnce(() => {
+					nextTurn = task.apiConversationHistory.at(-1)
+					task.requestAbort(false)
+					return stream([])
+				})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+
+			expect(requests).toHaveBeenCalledTimes(2)
+			expect(completed).not.toHaveBeenCalled()
+			expect(ask.mock.calls.some(([type]) => type === "completion_result")).toBe(false)
+			expect(nextTurn?.content).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						type: "text",
+						text: expect.stringContaining("The tool execution failed"),
+					}),
+				]),
+			)
+		})
 	})
 
 	describe("output token limit mid-stream", () => {

@@ -88,7 +88,8 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 			task.consecutiveMistakeCount = 0
 
-			if (!alreadyPresented) await task.say("completion_result", result, undefined, false)
+			// Keep the completion controls on a completion row even when the answer itself is already visible.
+			await task.say("completion_result", alreadyPresented ? "" : result, undefined, false)
 
 			// Whether this attempt_completion call is a stale replay of an already-completed
 			// subtask (user revisiting it from history) rather than a live model-initiated

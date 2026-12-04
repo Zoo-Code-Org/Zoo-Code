@@ -93,10 +93,40 @@ describe("attemptCompletionTool", () => {
 			toolDescription: mockToolDescription,
 		})
 
-		expect(mockTask.say).not.toHaveBeenCalledWith("completion_result", expect.anything(), undefined, false)
+		expect(mockTask.say).toHaveBeenCalledExactlyOnceWith("completion_result", "", undefined, false)
 		expect(mockTask.ask).toHaveBeenCalledWith("completion_result", "", false)
 		expect(mockTask.flushTelemetryInstallment).toHaveBeenCalledWith("plain_text")
 		expect(mockTask.emit).toHaveBeenCalled()
+	})
+
+	it.each(["failed tool", "open todo"] as const)("rejects a plain completion with a %s", async (guard) => {
+		mockTask.didToolFailInCurrentTurn = guard === "failed tool"
+		if (guard === "open todo") {
+			mockTask.todoList = [{ id: "todo", content: "Finish the work", status: "pending" }]
+			vi.mocked(vscode.workspace.getConfiguration).mockImplementationOnce(() => ({
+				...vscode.workspace.getConfiguration(),
+				get: vi.fn().mockReturnValue(true),
+			}))
+		}
+
+		await attemptCompletionTool.execute({ result: "Done", alreadyPresented: true }, mockTask as Task, {
+			toolCallId: "",
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+			toolDescription: mockToolDescription,
+		})
+
+		expect(mockTask.ask).not.toHaveBeenCalled()
+		expect(mockTask.flushTelemetryInstallment).not.toHaveBeenCalled()
+		expect(mockPushToolResult).toHaveBeenCalledWith(
+			expect.stringContaining(
+				guard === "open todo"
+					? "Cannot complete task while there are incomplete todos"
+					: "errors.attempt_completion_tool_failed",
+			),
+		)
 	})
 
 	describe("todo list validation", () => {
