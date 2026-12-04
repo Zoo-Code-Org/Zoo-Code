@@ -745,11 +745,25 @@ export class DiffViewProvider {
 			// write and the caller gets the re-read remediation instead.
 			if (writeKind === "edit" && this.preOpenObservation !== undefined) {
 				if (this.preOpenObservation) {
-					saveTask.observationRegistry.observe(
-						absolutePath,
-						this.preOpenObservation.version,
-						this.preOpenObservation.complete,
-					)
+					// observe() mints a new entry object. When the entry that is current right now
+					// already carries these very values, restoring would replace the object the
+					// caller's own read stored - and withdrawals are keyed to that stored object, so
+					// replacing it leaves a partial observation nobody can withdraw: a tool call whose
+					// read earned the entry forgets only the exact object its read recorded, and a
+					// lookalike that a save which published nothing installed stays as authority for a
+					// later targeted edit. Restore what actually differs, leave what does not.
+					const currentObservation = saveTask.observationRegistry.get(absolutePath)
+					if (
+						!currentObservation ||
+						currentObservation.version !== this.preOpenObservation.version ||
+						currentObservation.complete !== this.preOpenObservation.complete
+					) {
+						saveTask.observationRegistry.observe(
+							absolutePath,
+							this.preOpenObservation.version,
+							this.preOpenObservation.complete,
+						)
+					}
 				} else {
 					saveTask.observationRegistry.forget(absolutePath)
 				}

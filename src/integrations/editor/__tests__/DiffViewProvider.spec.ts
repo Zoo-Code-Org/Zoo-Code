@@ -2278,6 +2278,139 @@ describe("DiffViewProvider", () => {
 			})
 		})
 
+		it("keeps the caller's own entry withdrawable when the restore re-states values that are already current", async () => {
+			// Row 4477041831. The tool's hunk read earned this entry and open() snapshotted exactly
+			// its values. The save used to call observe() unconditionally, and observe() mints a new
+			// object: the read's entry was replaced by a lookalike, so a withdrawal keyed to the exact
+			// stored object - what ApplyPatchTool does for every observation its call recorded - no
+			// longer matched anything, and the partial observation survived a save that published
+			// nothing. A later targeted edit then passes the compare-and-swap on a file the model
+			// never read.
+			const diskVersion = versionTokenOfStat(previewDiskStats)
+			vi.mocked(computeVersionToken).mockResolvedValue(diskVersion)
+			mockTask.observationRegistry.clear()
+			mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, diskVersion, false)
+			const callerEntry = mockTask.observationRegistry.get(`${mockCwd}/test.txt`)
+			expect(callerEntry).toBeDefined()
+			await openPreview()
+			// The preview recorded nothing of its own: the entry the save runs on is the one the
+			// tool's read stored, and the snapshot names this same unchanged file.
+			expect(diffViewProvider["previewRecordedObservation"]).toBeUndefined()
+			expect(diffViewProvider["preOpenObservation"]).toEqual({ version: diskVersion, complete: false })
+
+			const { safeWriteText } = await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(new Error("ENOSPC: no space left on device"))
+			await expect(diffViewProvider.saveChanges(false, 0, "edit")).rejects.toThrow(/no space left/)
+
+			// The guard accepted the restored token and the write failed before committing, so the
+			// registry is exactly where the restore left it: the object the read stored, not a copy
+			// of it.
+			expect(safeWriteText).toHaveBeenCalledTimes(1)
+			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)).toBe(callerEntry)
+			// The withdrawal the caller's finally performs is keyed to that stored object, so it
+			// fires here: the partial authorization is withdrawn rather than left to authorize a
+			// later targeted edit.
+			expect(mockTask.observationRegistry.forget(`${mockCwd}/test.txt`)).toBe(true)
+			expect(mockTask.observationRegistry.has(`${mockCwd}/test.txt`)).toBe(false)
+		})
+
+		it("restores the pre-open observation when a later read moved the entry on", async () => {
+			// The fix must not become "never restore": once another read replaced the entry, the save
+			// has to restore over it or the compare-and-swap would run against a token the saved
+			// content was never built on. The mocked version token is the pre-open one, so the guard
+			// accepts the restored entry and the failure below is the write's, not the guard's.
+			mockTask.observationRegistry.clear()
+			mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, "prior-token", true)
+			await openPreview()
+			expect(diffViewProvider["preOpenObservation"]).toEqual({ version: "prior-token", complete: true })
+			// A read after the preview moved the entry on: the registry now names another version.
+			mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, "later-token", true)
+			vi.mocked(computeVersionToken).mockResolvedValue("prior-token")
+
+			const { safeWriteText } = await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(new Error("ENOSPC: no space left on device"))
+			await expect(diffViewProvider.saveChanges(false, 0, "edit")).rejects.toThrow(/no space left/)
+
+			expect(safeWriteText).toHaveBeenCalledTimes(1)
+			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)?.version).toBe("prior-token")
+		})
+
+		it("restores the completeness the caller earned when the current entry claims more", async () => {
+			// Same version, different completeness. Completeness is part of what the restore brings
+			// back, because it is what gates a full-file replacement: leaving a later complete claim
+			// in place would let a later replacement publish content only partially read.
+			const diskVersion = versionTokenOfStat(previewDiskStats)
+			mockTask.observationRegistry.clear()
+			mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, diskVersion, false)
+			await openPreview()
+			mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, diskVersion, true)
+			vi.mocked(computeVersionToken).mockResolvedValue(diskVersion)
+
+			const { safeWriteText } = await import("../../../services/file-safety/safeWriteText")
+			vi.mocked(safeWriteText).mockRejectedValueOnce(new Error("ENOSPC: no space left on device"))
+			await expect(diffViewProvider.saveChanges(false, 0, "edit")).rejects.toThrow(/no space left/)
+
+			expect(safeWriteText).toHaveBeenCalledTimes(1)
+			expect(mockTask.observationRegistry.get(`${mockCwd}/test.txt`)?.complete).toBe(false)
+		})
+
+		it("restores the snapshot exactly, whatever the current entry carried", async () => {
+			// The same invariant as the three rows above, as a table over the shapes that decide
+			// whether a restore has anything to bring back. Every row runs the real save against a
+			// write that fails before committing, so the registry is left exactly where the restore
+			// put it. Two things have to hold in every shape: the entry names the snapshot's values,
+			// and the entry is a new object only when its values were not already those values -
+			// which is what keeps a withdrawal keyed to the stored object reachable.
+			const diskVersion = versionTokenOfStat(previewDiskStats)
+			const shapes = [
+				{
+					name: "entry already names the snapshot",
+					prior: [diskVersion, false],
+					now: [diskVersion, false],
+					fresh: false,
+				},
+				{
+					name: "entry names another version",
+					prior: [diskVersion, false],
+					now: ["later-token", false],
+					fresh: true,
+				},
+				{
+					name: "entry claims more completeness",
+					prior: [diskVersion, false],
+					now: [diskVersion, true],
+					fresh: true,
+				},
+				{ name: "entry differs in both", prior: [diskVersion, false], now: ["later-token", true], fresh: true },
+			] as const
+			for (const shape of shapes) {
+				const { safeWriteText } = await import("../../../services/file-safety/safeWriteText")
+				vi.mocked(safeWriteText).mockClear()
+				mockTask.observationRegistry.clear()
+				mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, shape.prior[0], shape.prior[1])
+				const snapshot = mockTask.observationRegistry.get(`${mockCwd}/test.txt`)
+				expect(snapshot).toBeDefined()
+				await openPreview()
+				expect(diffViewProvider["preOpenObservation"]).toEqual({
+					version: shape.prior[0],
+					complete: shape.prior[1],
+				})
+				// What the registry holds when the save starts - a later read, a landed publish, or
+				// nothing at all, depending on the shape.
+				if (shape.now[0] !== shape.prior[0] || shape.now[1] !== shape.prior[1]) {
+					mockTask.observationRegistry.observe(`${mockCwd}/test.txt`, shape.now[0], shape.now[1])
+				}
+				vi.mocked(computeVersionToken).mockResolvedValue(shape.prior[0])
+				vi.mocked(safeWriteText).mockRejectedValueOnce(new Error("ENOSPC: no space left on device"))
+				await expect(diffViewProvider.saveChanges(false, 0, "edit")).rejects.toThrow(/no space left/)
+				const settled = mockTask.observationRegistry.get(`${mockCwd}/test.txt`)
+				expect(settled?.version, shape.name).toBe(shape.prior[0])
+				expect(settled?.complete, shape.name).toBe(shape.prior[1])
+				expect(settled === snapshot, shape.name).toBe(!shape.fresh)
+				expect(safeWriteText).toHaveBeenCalledTimes(1)
+			}
+		})
+
 		it("publishes the accepted content in the document's own encoding", async () => {
 			// A utf8bom document: getText() returns the text without the BOM, so the
 			// publish must go through VS Code's codec for the document's own
