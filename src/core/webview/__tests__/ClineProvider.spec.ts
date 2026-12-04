@@ -8865,21 +8865,51 @@ describe("ClineProvider", () => {
 				{ name: "late-profile", id: "late-id", apiProvider: providerIdentifiers.anthropic },
 			])
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-			// Two gates hold the activation open at the two points this row is about: the
-			// mode mapping is one of the writes inside the activation group, and the pin
-			// write is the one that goes through the durable viewStates queue.
-			let releaseModeConfig = () => {}
-			const modeConfigGate = new Promise<void>((resolve) => {
-				releaseModeConfig = resolve
+			// The gate sits on the durable write itself. Review thread 4784331649 measured the
+			// alternative: holding the mode mapping keeps this activation open whether or not it
+			// ever writes viewStates, so a row gated that way cannot tell a pin that is mid-write
+			// from a pin that never goes to storage. This row waits for the store call to start,
+			// reads storage while it is in flight, and only then answers it.
+			const durableBeforeWrite = { ...(mockContext.globalState.get("viewStates") as Record<string, unknown>) }
+			// The seed writes above went through this very mock, so the row counts store calls
+			// from now on: what it needs to see is a store call this activation started, not
+			// one its own setup made.
+			const viewStatesStoreWrites = (): number =>
+				(mockContext.globalState.update as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(
+					(call: unknown[]) => call[0] === "viewStates",
+				).length
+			const storeWritesBeforeActivation = viewStatesStoreWrites()
+			// The mock this file builds persists into its own map on update, and this row needs
+			// that implementation back afterwards: measured elsewhere in this file, vi.spyOn
+			// reuses the mock that already sits on globalState.update, so the persisting
+			// implementation is captured here and re-installed in the finally below.
+			const persistingUpdate = (
+				mockContext.globalState.update as unknown as {
+					getMockImplementation: () => ((key: string, value: unknown) => unknown) | undefined
+				}
+			).getMockImplementation()
+			if (typeof persistingUpdate !== "function") {
+				throw new Error("the storage mock no longer carries its persisting implementation")
+			}
+			const persistThrough = (
+				key: Parameters<typeof mockContext.globalState.update>[0],
+				value: Parameters<typeof mockContext.globalState.update>[1],
+			): Promise<void> => {
+				persistingUpdate(key, value)
+				return Promise.resolve()
+			}
+			let releasePinWrite = () => {}
+			const pinWriteGate = new Promise<void>((resolve) => {
+				releasePinWrite = resolve
 			})
-			const heldModeConfig = vi.spyOn(provider.providerSettingsManager, "setModeConfig")
-			heldModeConfig.mockImplementation(() => modeConfigGate)
-			let releaseWriteQueue = () => {}
-			const writeQueueGate = new Promise<void>((resolve) => {
-				releaseWriteQueue = resolve
+			let pinWriteReachedStore = false
+			const updateSpy = vi.spyOn(mockContext.globalState, "update").mockImplementation(async (key, value) => {
+				if (key === "viewStates" && !pinWriteReachedStore) {
+					pinWriteReachedStore = true
+					await pinWriteGate
+				}
+				return persistThrough(key, value)
 			})
-			const originalWriteQueue = ClineProvider["persistedViewStateWriteQueue"]
-			ClineProvider["persistedViewStateWriteQueue"] = writeQueueGate
 			let activation: Promise<string | undefined> | undefined = undefined
 
 			try {
@@ -8888,44 +8918,153 @@ describe("ClineProvider", () => {
 					{ apiProvider: providerIdentifiers.anthropic },
 					true,
 				)
-				// The group has reached its mode mapping, which this row holds open: the pin
-				// cannot land because the durable queue is held, and the group cannot settle
-				// because the mapping is pending.
-				await vi.waitFor(() => expect(heldModeConfig).toHaveBeenCalled(), { timeout: 5000, interval: 25 })
+				// Mid-write: the store has taken this activation write and has not answered, so
+				// neither the durable entry nor anything read off it has moved. What this row waits
+				// on is the storage update itself, not a step that precedes it.
+				await vi.waitFor(() => expect(pinWriteReachedStore).toBe(true), { timeout: 5000, interval: 25 })
+				expect(viewStatesStoreWrites()).toBeGreaterThan(storeWritesBeforeActivation)
+				expect(mockContext.globalState.get("viewStates")).toEqual(durableBeforeWrite)
 				const pendingState = await provider.getState({ includeTaskHistory: false })
-				// Nothing has reached this view buffer yet, so a read taken now still pairs the
-				// pinned name with the pinned settings.
+				// The buffer follows a write that landed, so while the store is still silent this
+				// read pairs the pinned name with the pinned settings.
 				expect(pendingState.currentApiConfigName).toBe("pinned-profile")
 				expect(pendingState.apiConfiguration).toEqual(priorSettings)
-				releaseModeConfig()
-				releaseWriteQueue()
+				releasePinWrite()
 				expect(await activation).toBe("late-id")
+				// The durable entry, read from storage rather than this instance cache, names the
+				// activated profile: an activation that only moved the buffer would pass the two
+				// assertions below and lose the pin on reload.
+				expect(
+					(provider["getPersistedViewStates"]({ fresh: true })[provider.viewId] as Record<string, unknown>)
+						.currentApiConfigName,
+				).toBe("late-profile")
 				// Once every write of the group has landed, name and settings arrive together.
 				const settledState = await provider.getState({ includeTaskHistory: false })
 				expect(settledState.currentApiConfigName).toBe("late-profile")
 				expect(settledState.apiConfiguration).toEqual({ apiProvider: providerIdentifiers.anthropic })
 			} finally {
-				releaseModeConfig()
-				releaseWriteQueue()
-				// Review thread 4784335318: release, then drain, then hand the queue back - the
-				// way the finding asks - rather than replacing the static queue with a resolved
-				// promise while this activation is still running. The activation outcome is taken
-				// here so a rejection on the bail-out path belongs to this row; the awaited queue
-				// is the durable write that chained behind the gate; and dispose runs in the same
-				// finally so a failed assertion cannot leave this provider registered. The two rows
-				// below drive that failed-assertion path on purpose and read what it hands back.
+				// Answer the store, take the activation outcome and drain the queue whatever threw
+				// above: a gate this row never answered would block the static write queue for
+				// every later row, and an unhandled rejection would belong to the row after it.
+				releasePinWrite()
 				if (activation) {
 					await activation.catch(() => undefined)
 				}
 				await ClineProvider["persistedViewStateWriteQueue"].catch(() => undefined)
-				ClineProvider["persistedViewStateWriteQueue"] = originalWriteQueue
+				// Hand the persisting implementation back on the mock itself: restoring the spy
+				// alone left this double answering without storing in the measurement above.
+				updateSpy.mockImplementation(persistThrough)
+				await provider.dispose()
+			}
+		})
+
+		it("catches an activation whose pin never reaches storage, which the live pair alone hides", async () => {
+			// Review thread 4784331649: the finding says a buffer-only activation passes the row
+			// above and loses its pin on reload. This row builds exactly that activation - the
+			// store answers, but the value never lands - and checks that a row reading storage
+			// notices the divergence while the pair on top still looks right.
+			const provider = new ClineProvider(
+				mockContext,
+				mockOutputChannel,
+				"sidebar",
+				new ContextProxy(mockContext),
+				new WebviewFocusTracker(),
+			)
+			const pinnedSettings = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "pinned-key" }
+			await provider.saveViewState("currentApiConfigName", "pinned-profile")
+			await provider.saveViewState("apiConfiguration", pinnedSettings)
+			vi.spyOn(provider.providerSettingsManager, "saveConfig").mockResolvedValue("dropped-id")
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "late-profile",
+				id: "dropped-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "pinned-profile", id: "pinned-id", apiProvider: providerIdentifiers.openrouter },
+				{ name: "late-profile", id: "dropped-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const durableBeforeWrite = { ...(mockContext.globalState.get("viewStates") as Record<string, unknown>) }
+			// The seed writes above went through this very mock, so the row counts store calls
+			// from now on: what it needs to see is a store call this activation started, not
+			// one its own setup made.
+			const viewStatesStoreWrites = (): number =>
+				(mockContext.globalState.update as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(
+					(call: unknown[]) => call[0] === "viewStates",
+				).length
+			const storeWritesBeforeActivation = viewStatesStoreWrites()
+			// The mock this file builds persists into its own map on update, and this row needs
+			// that implementation back afterwards: measured elsewhere in this file, vi.spyOn
+			// reuses the mock that already sits on globalState.update, so the persisting
+			// implementation is captured here and re-installed in the finally below.
+			const persistingUpdate = (
+				mockContext.globalState.update as unknown as {
+					getMockImplementation: () => ((key: string, value: unknown) => unknown) | undefined
+				}
+			).getMockImplementation()
+			if (typeof persistingUpdate !== "function") {
+				throw new Error("the storage mock no longer carries its persisting implementation")
+			}
+			const persistThrough = (
+				key: Parameters<typeof mockContext.globalState.update>[0],
+				value: Parameters<typeof mockContext.globalState.update>[1],
+			): Promise<void> => {
+				persistingUpdate(key, value)
+				return Promise.resolve()
+			}
+			let releasePinWrite = () => {}
+			const pinWriteGate = new Promise<void>((resolve) => {
+				releasePinWrite = resolve
+			})
+			let pinWriteReachedStore = false
+			const updateSpy = vi.spyOn(mockContext.globalState, "update").mockImplementation(async (key, value) => {
+				if (key === "viewStates" && !pinWriteReachedStore) {
+					pinWriteReachedStore = true
+					await pinWriteGate
+					// The drop: the store answers this write, but the value never lands, which is
+					// what a buffer-only activation looks like from outside the provider.
+					return Promise.resolve()
+				}
+				return persistThrough(key, value)
+			})
+			let activation: Promise<string | undefined> | undefined = undefined
+
+			try {
+				activation = provider.upsertProviderProfile(
+					"late-profile",
+					{ apiProvider: providerIdentifiers.anthropic },
+					true,
+				)
+				await vi.waitFor(() => expect(pinWriteReachedStore).toBe(true), { timeout: 5000, interval: 25 })
+				expect(viewStatesStoreWrites()).toBeGreaterThan(storeWritesBeforeActivation)
+				expect(mockContext.globalState.get("viewStates")).toEqual(durableBeforeWrite)
+				releasePinWrite()
+				expect(await activation).toBe("dropped-id")
+				// The pair on top moved, exactly as it does when the pin lands ...
+				const settledState = await provider.getState({ includeTaskHistory: false })
+				expect(settledState.currentApiConfigName).toBe("late-profile")
+				expect(settledState.apiConfiguration).toEqual({ apiProvider: providerIdentifiers.anthropic })
+				// ... while storage still holds the pair this row started from. Reading only the
+				// live pair would call this activation fine; it reloads as the pinned profile.
+				expect(mockContext.globalState.get("viewStates")).toEqual(durableBeforeWrite)
+				expect(
+					(provider["getPersistedViewStates"]({ fresh: true })[provider.viewId] as Record<string, unknown>)
+						.currentApiConfigName,
+				).toBe("pinned-profile")
+			} finally {
+				releasePinWrite()
+				if (activation) {
+					await activation.catch(() => undefined)
+				}
+				await ClineProvider["persistedViewStateWriteQueue"].catch(() => undefined)
+				updateSpy.mockImplementation(persistThrough)
 				await provider.dispose()
 			}
 		})
 		// Review thread 4784335318: the two rows below drive the failed-pending-assertion path
 		// of the row above, and the row after it reads what such a bail-out hands to the rest of
 		// the file. The durable viewStates queue is a static this file only ever awaits - this is
-		// the one row that swaps it - so its identity is the residue to look at, and the describe
+		// the row below swaps it - so its identity is the residue to look at, and the describe
 		// installs no hooks that would restore anything here.
 		let lateWriteResidue: { provider: ClineProvider; queue: Promise<void> } | null = null
 
