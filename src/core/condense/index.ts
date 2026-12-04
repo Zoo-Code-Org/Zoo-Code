@@ -108,6 +108,13 @@ export function transformMessagesForCondensing<
 	}))
 }
 
+const REASONING_BLOCK_TYPES = new Set(["reasoning", "thinking", "redacted_thinking"])
+
+function isReasoningBlock(block: unknown): boolean {
+	const type = (block as { type?: unknown }).type
+	return typeof type === "string" && REASONING_BLOCK_TYPES.has(type)
+}
+
 /**
  * Removes model reasoning blocks from messages before they are sent for summarization.
  *
@@ -124,12 +131,6 @@ export function transformMessagesForCondensing<
  * @param messages - The messages to filter
  * @returns The messages without reasoning blocks
  */
-const REASONING_BLOCK_TYPES = new Set(["reasoning", "thinking", "redacted_thinking"])
-
-function isReasoningBlock(block: unknown): boolean {
-	return REASONING_BLOCK_TYPES.has((block as { type?: string }).type ?? "")
-}
-
 export function stripReasoningForCondensing(messages: ApiMessage[]): ApiMessage[] {
 	const result: ApiMessage[] = []
 	for (const message of messages) {
