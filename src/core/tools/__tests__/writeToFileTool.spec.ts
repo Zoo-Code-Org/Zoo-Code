@@ -490,7 +490,12 @@ describe("writeToFileTool", () => {
 			expect(mockAskApproval).toHaveBeenCalled()
 			const context = mockAskApproval.mock.calls[0]?.[4] as
 				{ fileTargets?: readonly { absolutePath: string; isOutsideWorkspace: boolean }[] } | undefined
-			expect(context?.fileTargets).toStrictEqual([{ absolutePath: absoluteFilePath, isOutsideWorkspace: false }])
+			// The helper resolves with the real path module, so pin the resolved
+			// file by suffix instead of a drive-letter-dependent constant.
+			expect(context?.fileTargets?.map((target) => target.isOutsideWorkspace)).toStrictEqual([false])
+			expect(context?.fileTargets?.map((target) => target.absolutePath)).toEqual([
+				expect.stringMatching(/[\\/]test[\\/]file\.txt$/),
+			])
 			expect(mockCline.diffViewProvider.saveDirectly).toHaveBeenCalledWith(
 				testFilePath,
 				testContent,
