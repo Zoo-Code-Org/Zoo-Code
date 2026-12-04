@@ -24,6 +24,7 @@ vi.mock("vscode", () => {
 
 	return {
 		workspace: {
+			onDidChangeWorkspaceFolders: vi.fn(() => mockDisposable),
 			createFileSystemWatcher: vi.fn(() => ({
 				onDidCreate: vi.fn(() => mockDisposable),
 				onDidChange: vi.fn(() => mockDisposable),
@@ -90,6 +91,7 @@ describe("RooIgnoreController", () => {
 			})
 			vi.mocked(fsSync.realpathSync).mockImplementation((input) => {
 				const absolute = path.resolve(input.toString())
+				if (absolute.endsWith(`${path.sep}new.txt`)) throw new Error("File does not exist")
 				return absolute === alias || absolute.startsWith(alias + path.sep)
 					? canonical + absolute.slice(alias.length)
 					: absolute
@@ -101,10 +103,47 @@ describe("RooIgnoreController", () => {
 				await multiRoot.initialize()
 				for (const root of [alias, canonical]) {
 					expect(multiRoot.validateAccess(path.join(root, "private/key.txt"))).toBe(false)
+					expect(multiRoot.validateAccess(path.join(root, "private/new.txt"))).toBe(false)
 					expect(multiRoot.validateAccess(path.join(root, "public/readme.txt"))).toBe(true)
 				}
 			} finally {
 				multiRoot.dispose()
+				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+			}
+		})
+
+		it("loads new workspace roots and releases removed roots during a task", async () => {
+			mockFileExists.mockResolvedValue(false)
+			await controller.initialize()
+			const [notify] = vi.mocked(vscode.workspace.onDidChangeWorkspaceFolders).mock.calls[0]
+			const root = path.resolve("/other/project")
+			const protectedPath = path.join(root, "private", "key.txt")
+			let resolveRead!: (content: string) => void
+			const read = new Promise<string>((resolve) => {
+				resolveRead = resolve
+			})
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockReturnValueOnce(read)
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				writable: true,
+				value: [{ uri: { fsPath: root } }],
+			})
+			try {
+				notify({ added: [], removed: [] })
+				expect(controller.validateAccess(protectedPath)).toBe(false)
+				expect(controller.validateAccess(path.join(root, "readme.md"))).toBe(false)
+				resolveRead("private/")
+				await vi.waitFor(() => expect(controller.validateAccess(path.join(root, "readme.md"))).toBe(true))
+				expect(controller.validateAccess(protectedPath)).toBe(false)
+
+				Object.defineProperty(vscode.workspace, "workspaceFolders", { value: [] })
+				notify({ added: [], removed: [] })
+				expect(mockWatcher.dispose).toHaveBeenCalledOnce()
+				expect(controller.validateAccess(protectedPath)).toBe(true)
+				expect(controller.getInstructions()).toBeUndefined()
+			} finally {
+				controller.dispose()
 				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
 			}
 		})

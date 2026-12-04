@@ -15,6 +15,7 @@ vi.mock("vscode", () => {
 
 	return {
 		workspace: {
+			onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
 			createFileSystemWatcher: vi.fn(() => ({
 				onDidCreate: vi.fn(() => mockDisposable),
 				onDidChange: vi.fn(() => mockDisposable),
