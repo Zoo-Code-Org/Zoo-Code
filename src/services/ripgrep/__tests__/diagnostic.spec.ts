@@ -47,9 +47,10 @@ function makeFakeProc(result: SpawnResult) {
 	return proc
 }
 
-vi.mock("../internal/loadRipgrep", () => ({
-	loadRipgrep: () => ripgrepMock.value,
-}))
+vi.mock("../internal/loadRipgrep", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../internal/loadRipgrep")>()
+	return { ...actual, loadRipgrep: () => ripgrepMock.value }
+})
 
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: (p: string) => Promise.resolve(fsMock.existing.has(p)),
