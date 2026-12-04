@@ -51,6 +51,12 @@
 \* without a declared default; a custom value still goes out under thinking
 \* for zai (GLM accepts it). Covered: 0. Added: 1. Gap: 1 (the
 \* supportsTemperature gates below).
+\* Round 6 (CR 6191828039, inline 4801992024 on openai.spec.ts): the direct
+\* unit test pinning the openai supportsTemperature gate set no custom value,
+\* so the omission held without the guard and guard removal was invisible.
+\* Covered: 0. Added: 0. Gap: 1 (unchanged: the gate stays outside the model
+\* by design; its pin is the strengthened unit test, which now sends a custom
+\* 0.7 on both stream branches).
 \* Failure: the user turns custom temperature off and a provider still writes a
 \* temperature field (often 0), or overwrites an explicit 0, or writes null; or
 \* a budget-thinking request carries a non-neutral temperature; or a provider

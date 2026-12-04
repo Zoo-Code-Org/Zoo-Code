@@ -609,6 +609,29 @@ describe("OpenAiHandler", () => {
 			expect(callArgs).not.toHaveProperty("temperature")
 		})
 
+		// PR 2650 round 5 (CodeRabbit comment 4801992024): the omission above also
+		// holds without the resolveTemperature guard when no custom value is set, so
+		// that test cannot detect guard removal. A custom value with supportsTemperature
+		// false must still be dropped by the guard on both stream branches.
+		it.each([true, false])(
+			"should omit a custom temperature when supportsTemperature is false (streaming: %s)",
+			async (openAiStreamingEnabled) => {
+				const guardedHandler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled,
+					modelTemperature: 0.7,
+					openAiCustomModelInfo: {
+						contextWindow: 128_000,
+						supportsPromptCache: false,
+						supportsTemperature: false,
+					},
+				})
+				await collectStream(guardedHandler.createMessage(systemPrompt, messages))
+				expect(mockCreate).toHaveBeenCalled()
+				expect("temperature" in mockCreate.mock.calls[0][0]).toBe(false)
+			},
+		)
+
 		it("should omit temperature by default when no custom temperature is set", async () => {
 			// Option A: when "use custom temperature" is off (modelTemperature unset) and the model has no
 			// required default, omit `temperature` so the server's own default applies instead of forcing 0.
