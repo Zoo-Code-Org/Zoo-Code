@@ -25,6 +25,7 @@ export class CodeIndexManager {
 	private _rooIgnoreController?: RooIgnoreController
 	private _searchService: CodeIndexSearchService | undefined
 	private _cacheManager: CacheManager | undefined
+	private _cacheInitialization?: Promise<void>
 	private _sembleProvider: SembleProvider | undefined
 
 	// Flag to prevent race conditions during error recovery
@@ -165,42 +166,46 @@ export class CodeIndexManager {
 			return { requiresRestart }
 		}
 
-		// 5. CacheManager Initialization
-		if (!this._cacheManager) {
-			this._cacheManager = new CacheManager(this.context, this.workspacePath)
-			await this._cacheManager.initialize()
-		}
-
-		if (this._disposed || this._configManager !== configManager) return { requiresRestart }
-
-		// 6. Determine if Core Services Need Recreation
-		const needsServiceRecreation = (!this._serviceFactory && !this._sembleProvider) || requiresRestart
-
-		if (needsServiceRecreation) {
-			const recreation = this._recreateServices()
-			const generation = this._serviceGeneration
-			if (!(await recreation) || generation !== this._serviceGeneration) return { requiresRestart }
-		}
-		if (this._disposed || this._configManager !== configManager) return { requiresRestart }
-
-		// 7. Handle Indexing Start/Restart
-		if (this._sembleProvider) {
-			// For semble, start indexing if needed
-			const shouldStartIndexing = requiresRestart || needsServiceRecreation
-			if (shouldStartIndexing) {
-				await this._sembleProvider.startIndexing()
-			}
-		} else {
-			const shouldStartOrRestartIndexing =
-				requiresRestart ||
-				(needsServiceRecreation && (!this._orchestrator || this._orchestrator.state !== "Indexing"))
-
-			if (shouldStartOrRestartIndexing) {
-				this.startIndexingInBackground()
-			}
+		if ((!this._serviceFactory && !this._sembleProvider) || requiresRestart) {
+			await this.recreateAndStartServices(configManager)
 		}
 
 		return { requiresRestart }
+	}
+
+	private async recreateAndStartServices(configManager: CodeIndexConfigManager): Promise<void> {
+		if (!this._cacheManager) {
+			this._cacheManager = new CacheManager(this.context, this.workspacePath)
+			this._cacheInitialization = this._cacheManager.initialize().catch((error: unknown) => {
+				this._cacheManager = undefined
+				this._cacheInitialization = undefined
+				throw error
+			})
+		}
+		await this._cacheInitialization
+		if (
+			this._disposed ||
+			this._configManager !== configManager ||
+			!this.isFeatureEnabled ||
+			!this.isWorkspaceEnabled
+		)
+			return
+
+		const recreation = this._recreateServices()
+		const generation = this._serviceGeneration
+		if (
+			!(await recreation) ||
+			generation !== this._serviceGeneration ||
+			!this.isFeatureEnabled ||
+			!this.isWorkspaceEnabled
+		)
+			return
+
+		if (this._sembleProvider) {
+			await this._sembleProvider.startIndexing()
+		} else {
+			this.startIndexingInBackground()
+		}
 	}
 
 	private startIndexingInBackground(): void {
@@ -380,10 +385,7 @@ export class CodeIndexManager {
 		if (this._disposed) return false
 		const generation = ++this._serviceGeneration
 		const isCurrent = () => generation === this._serviceGeneration
-		// Stop watcher if it exists
-		if (this._orchestrator) {
-			this.stopWatcher()
-		}
+		this._orchestrator?.stopIndexing()
 		this.disposeIgnoreController()
 		// Dispose existing semble provider if switching away
 		if (this._sembleProvider) {
@@ -503,18 +505,9 @@ export class CodeIndexManager {
 				return
 			}
 
-			if (requiresRestart && isFeatureEnabled && isFeatureConfigured) {
+			if (requiresRestart && isFeatureConfigured && this.isWorkspaceEnabled) {
 				try {
-					// Ensure cacheManager is initialized before recreating services
-					if (!this._cacheManager) {
-						this._cacheManager = new CacheManager(this.context, this.workspacePath)
-						await this._cacheManager.initialize()
-					}
-
-					if (this._disposed || this._configManager !== configManager) return
-
-					// Recreate services with new configuration
-					await this._recreateServices()
+					await this.recreateAndStartServices(configManager)
 				} catch (error) {
 					// Error state already set in _recreateServices
 					console.error("Failed to recreate services:", error)

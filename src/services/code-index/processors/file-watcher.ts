@@ -260,11 +260,12 @@ export class FileWatcher implements IFileWatcher {
 		if (allPathsToClearFromDB.size > 0 && this.vectorStore) {
 			try {
 				await this.vectorStore.deletePointsByMultipleFilePaths(Array.from(allPathsToClearFromDB))
+				// These hashes no longer represent indexed files, even if the batch was stopped.
+				for (const path of allPathsToClearFromDB) this.cacheManager.deleteHash(path)
 				if (signal.aborted)
 					return { clearedPaths: allPathsToClearFromDB, processedCount: processedCountInBatch }
 
 				for (const path of pathsToExplicitlyDelete) {
-					this.cacheManager.deleteHash(path)
 					batchResults.push({ path, status: "success" })
 					processedCountInBatch++
 					this._onBatchProgressUpdate.fire({
@@ -274,6 +275,8 @@ export class FileWatcher implements IFileWatcher {
 					})
 				}
 			} catch (error: any) {
+				if (signal.aborted)
+					return { clearedPaths: allPathsToClearFromDB, processedCount: processedCountInBatch }
 				const errorStatus = error?.status || error?.response?.status || error?.statusCode
 				const errorMessage = error instanceof Error ? error.message : String(error)
 

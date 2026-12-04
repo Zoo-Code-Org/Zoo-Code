@@ -1,5 +1,6 @@
 // npx vitest services/code-index/processors/__tests__/file-watcher.spec.ts
 
+import { createHash } from "crypto"
 import * as vscode from "vscode"
 
 import { RooIgnoreController } from "../../../../core/ignore/RooIgnoreController"
@@ -209,31 +210,43 @@ describe("FileWatcher", () => {
 		expect(ignoreController.dispose).not.toHaveBeenCalled()
 	})
 
-	it("does not process files when a watcher stops while the batch is deleting points", async () => {
-		let finishDeletion!: () => void
-		mockVectorStore.deletePointsByMultipleFilePaths.mockReturnValueOnce(
-			new Promise<void>((resolve) => {
-				finishDeletion = resolve
-			}),
-		)
-		const removed = vscode.Uri.file("/mock/workspace/src/removed.ts")
-		const added = vscode.Uri.file("/mock/workspace/src/added.ts")
-		const batch = fileWatcher["processBatch"](
-			new Map([
-				[removed.fsPath, { uri: removed, type: "delete" }],
-				[added.fsPath, { uri: added, type: "create" }],
-			]),
-		)
-		expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledOnce()
-		fileWatcher.dispose()
-		await fileWatcher.initialize()
-		finishDeletion()
-		await batch
+	it.each(["delete", "change"] as const)(
+		"invalidates hashes for a cancelled batch after %s removes its points",
+		async (eventType) => {
+			let finishDeletion!: () => void
+			mockVectorStore.deletePointsByMultipleFilePaths.mockReturnValueOnce(
+				new Promise<void>((resolve) => {
+					finishDeletion = resolve
+				}),
+			)
+			const removed = vscode.Uri.file("/mock/workspace/src/removed.ts")
+			const hashes = new Map([[removed.fsPath, createHash("sha256").update("test content").digest("hex")]])
+			mockCacheManager.getHash.mockImplementation((path: string) => hashes.get(path))
+			mockCacheManager.deleteHash.mockImplementation((path: string) => hashes.delete(path))
+			vi.mocked(vscode.workspace.fs.readFile).mockResolvedValue(Buffer.from("test content"))
+			const added = vscode.Uri.file("/mock/workspace/src/added.ts")
+			const batch = fileWatcher["processBatch"](
+				new Map([
+					[removed.fsPath, { uri: removed, type: eventType }],
+					[added.fsPath, { uri: added, type: "create" }],
+				]),
+			)
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledOnce()
+			fileWatcher.dispose()
+			await fileWatcher.initialize()
+			finishDeletion()
+			await batch
 
-		expect(vscode.workspace.fs.readFile).not.toHaveBeenCalled()
-		expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
-		expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
-	})
+			expect(vscode.workspace.fs.readFile).not.toHaveBeenCalled()
+			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+			expect(hashes.has(removed.fsPath)).toBe(false)
+
+			const restored = await fileWatcher.processFile(removed.fsPath)
+			expect(restored.status).toBe("processed_for_batching")
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledOnce()
+		},
+	)
 
 	it("does not start embedding a file whose parsing outlasts the watcher", async () => {
 		let finishParsing!: (blocks: Awaited<ReturnType<typeof codeParser.parseFile>>) => void

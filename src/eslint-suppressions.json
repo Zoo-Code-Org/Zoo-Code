@@ -1006,7 +1006,7 @@
 	},
 	"services/code-index/__tests__/manager.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 84
+			"count": 83
 		}
 	},
 	"services/code-index/__tests__/orchestrator.spec.ts": {
