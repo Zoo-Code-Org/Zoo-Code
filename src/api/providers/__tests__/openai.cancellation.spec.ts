@@ -108,8 +108,15 @@ async function cancelAtFirstEvent(handler: OpenAiHandler): Promise<{
  * Resolve the mocked request only once the caller has cancelled: the arrived answer exists, and
  * the provider is the one that has to decide what to do with it.
  */
-function resolveAfterCallerCancels(controller: AbortController, value: unknown) {
+function resolveAfterCallerCancels(controller: AbortController, value: unknown): Promise<void> {
+	let markStarted = () => {}
+	const started = new Promise<void>((resolve) => {
+		markStarted = resolve
+	})
 	mockCreate.mockImplementationOnce(() => {
+		// Signal that the request actually started: drainUntilCancelled waits on this before
+		// cancelling, so the row cannot pass vacuously when the request never began.
+		markStarted()
 		if (controller.signal.aborted) {
 			return Promise.resolve(value)
 		}
@@ -117,6 +124,7 @@ function resolveAfterCallerCancels(controller: AbortController, value: unknown) 
 			controller.signal.addEventListener("abort", () => resolve(value), { once: true })
 		})
 	})
+	return started
 }
 
 const expectAbortContract = (failure: unknown) => {
@@ -191,7 +199,11 @@ describe("OpenAiHandler cancellation", () => {
 			tool_calls: [toolCall(0, "call_1")],
 		})
 
-		const drainUntilCancelled = async (handler: OpenAiHandler, controller: AbortController) => {
+		const drainUntilCancelled = async (
+			handler: OpenAiHandler,
+			controller: AbortController,
+			started: Promise<void>,
+		) => {
 			const released: ApiStreamChunk[] = []
 			const done = (async () => {
 				try {
@@ -207,15 +219,19 @@ describe("OpenAiHandler cancellation", () => {
 					return error
 				}
 			})()
+			// The request must actually be in flight before the cancel lands: aborting before the
+			// mock's request starts would resolve it immediately and pass the row vacuously.
+			await started
+			expect(released).toEqual([])
 			controller.abort()
 			return { released, failure: await done }
 		}
 
 		it("discards the arrived text and tool calls when the caller cancelled in flight (standard OpenAI)", async () => {
 			const controller = new AbortController()
-			resolveAfterCallerCancels(controller, mixedToolCallResponse)
+			const started = resolveAfterCallerCancels(controller, mixedToolCallResponse)
 
-			const { released, failure } = await drainUntilCancelled(standardNonStreamingHandler(), controller)
+			const { released, failure } = await drainUntilCancelled(standardNonStreamingHandler(), controller, started)
 
 			expect(released).toEqual([])
 			expectAbortContract(failure)
@@ -223,9 +239,9 @@ describe("OpenAiHandler cancellation", () => {
 
 		it("discards the arrived text and tool calls when the caller cancelled in flight (O-series)", async () => {
 			const controller = new AbortController()
-			resolveAfterCallerCancels(controller, mixedToolCallResponse)
+			const started = resolveAfterCallerCancels(controller, mixedToolCallResponse)
 
-			const { released, failure } = await drainUntilCancelled(oSeriesHandler(false), controller)
+			const { released, failure } = await drainUntilCancelled(oSeriesHandler(false), controller, started)
 
 			expect(released).toEqual([])
 			expectAbortContract(failure)

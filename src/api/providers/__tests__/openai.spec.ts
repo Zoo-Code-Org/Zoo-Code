@@ -567,12 +567,13 @@ describe("OpenAiHandler", () => {
 		it("yields a recorded usage chunk ahead of the abort verdict when the stream is cancelled after the usage chunk", async () => {
 			// The abort verdict must not swallow usage the stream already reported: Task.ts prices the task
 			// from usage events, and the tokens behind a chunk that carried usage are spent whether or not
-			// the caller stops before the stream ends. Buffered matcher content stays suppressed.
+			// the caller stops before the stream ends. The content carries an open <think> tag so
+			// the matcher buffers `</thi`: the abort path must not flush that suffix either.
 			const controller = new AbortController()
 			mockCreate.mockImplementationOnce(async () =>
 				(async function* () {
 					yield {
-						choices: [{ delta: { content: "partial " }, index: 0 }],
+						choices: [{ delta: { content: "<think>partial</thi" }, index: 0 }],
 						usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
 					}
 					controller.abort()
@@ -580,7 +581,7 @@ describe("OpenAiHandler", () => {
 				})(),
 			)
 
-			const emitted: Array<{ type: string; inputTokens?: number; outputTokens?: number }> = []
+			const emitted: Array<{ type: string; inputTokens?: number; outputTokens?: number; text?: string }> = []
 			let failure: Error | undefined
 			const stream = handler.createMessage(
 				systemPrompt,
@@ -595,10 +596,14 @@ describe("OpenAiHandler", () => {
 				failure = error instanceof Error ? error : new Error(String(error))
 			}
 
-			expect(emitted.map((chunk) => chunk.type)).toEqual(["text", "usage"])
+			expect(emitted.map((chunk) => chunk.type)).toEqual(["reasoning", "usage"])
 			// Task.ts prices the task from the counts, not from the event type: a usage event with
 			// zero tokens would satisfy an assertion that only reads `type`.
 			expect(emitted[1]).toMatchObject({ inputTokens: 11, outputTokens: 7 })
+			expect(emitted[0]).toMatchObject({ text: "partial" })
+			// The buffered `</thi` fragment must not be flushed by the abort path: the post-loop
+			// verdict runs and matcher.final() never does, so no emitted event carries the suffix.
+			expect(emitted.some((chunk) => chunk.text?.includes("</thi"))).toBe(false)
 			expect(failure?.name).toBe("AbortError")
 			expect(failure?.message).toBe("The OpenAI request was aborted")
 		})
@@ -630,6 +635,34 @@ describe("OpenAiHandler", () => {
 				{ type: "usage", inputTokens: 11, outputTokens: 7 },
 			])
 			expect(result.message).toBe("OpenAI completion error: upstream died")
+		})
+
+		it("rejects with the abort contract when cancellation lands at the last buffered yield", async () => {
+			// A single-chunk final() flush: the caller cancels while holding that last chunk, so
+			// the next pull must raise the contract error instead of ending the stream normally.
+			const controller = new AbortController()
+			mockCreate.mockImplementationOnce(async () =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "<think>partial</thi" }, index: 0 }], usage: null }
+				})(),
+			)
+			const emitted: Array<{ type: string }> = []
+			const result = await captureError(
+				(async () => {
+					for await (const chunk of handler.createMessage(
+						systemPrompt,
+						messages,
+						makeCreateMessageMetadata({ abortSignal: controller.signal }),
+					)) {
+						emitted.push(chunk)
+						if (emitted.length === 2) {
+							controller.abort()
+						}
+					}
+				})(),
+			)
+			expect(emitted.map((chunk) => chunk.type)).toEqual(["reasoning", "reasoning"])
+			expect(result.name).toBe("AbortError")
 		})
 
 		it("should treat a streaming chunk with an empty choices array as an empty delta", async () => {
@@ -1519,16 +1552,24 @@ describe("OpenAiHandler", () => {
 			// that row and park here forever.
 			const controller = new AbortController()
 			let capturedOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			let onSignalAbort: (() => void) | undefined
+			// The parked mock owns a release hook: if the deadline assertion below fails, the finally
+			// block still frees the mock and joins the request promise, so a red run cannot leave a
+			// dangling pending request behind.
+			let releaseMock = () => {}
+			const mockGate = new Promise<void>((resolve) => {
+				releaseMock = resolve
+			})
 			mockCreate.mockImplementationOnce(
 				async (_params: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
 					capturedOptions = options
-					await new Promise<void>((resolve) => {
-						if (options?.signal?.aborted) {
-							resolve()
-						} else {
-							options?.signal?.addEventListener("abort", () => resolve(), { once: true })
-						}
-					})
+					onSignalAbort = () => releaseMock()
+					if (options?.signal?.aborted) {
+						releaseMock()
+					} else {
+						options?.signal?.addEventListener("abort", onSignalAbort, { once: true })
+					}
+					await mockGate
 					throw new APIUserAbortError()
 				},
 			)
@@ -1536,10 +1577,18 @@ describe("OpenAiHandler", () => {
 			const resultPromise = captureError(
 				handler.completePrompt("test prompt", { abortSignal: controller.signal, timeoutMs: 50 }),
 			)
-			await vi.waitFor(() => expect(capturedOptions?.signal?.aborted).toBe(true))
-			// Nobody pressed stop: the deadline expired and the caller's own signal is still live.
-			expect(controller.signal.aborted).toBe(false)
-			expect(capturedOptions?.timeout).toBe(50)
+			try {
+				await vi.waitFor(() => expect(capturedOptions?.signal?.aborted).toBe(true))
+				// Nobody pressed stop: the deadline expired and the caller's own signal is still live.
+				expect(controller.signal.aborted).toBe(false)
+				expect(capturedOptions?.timeout).toBe(50)
+			} finally {
+				releaseMock()
+				if (capturedOptions?.signal && onSignalAbort) {
+					capturedOptions.signal.removeEventListener("abort", onSignalAbort)
+				}
+				await resultPromise.catch(() => {})
+			}
 
 			const result = await resultPromise
 			expect(result.name).toBe("TimeoutError")
@@ -1552,16 +1601,24 @@ describe("OpenAiHandler", () => {
 			// one aborts on timeout. Keep the request parked until its signal aborts, then
 			// assert the abort plus the retained timeout and error contract.
 			let capturedOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			let onSignalAbort: (() => void) | undefined
+			// The parked mock owns a release hook: if the deadline assertion below fails, the finally
+			// block still frees the mock and joins the request promise, so a red run cannot leave a
+			// dangling pending request behind.
+			let releaseMock = () => {}
+			const mockGate = new Promise<void>((resolve) => {
+				releaseMock = resolve
+			})
 			mockCreate.mockImplementationOnce(
 				async (_params: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
 					capturedOptions = options
-					await new Promise<void>((resolve) => {
-						if (options?.signal?.aborted) {
-							resolve()
-						} else {
-							options?.signal?.addEventListener("abort", () => resolve(), { once: true })
-						}
-					})
+					onSignalAbort = () => releaseMock()
+					if (options?.signal?.aborted) {
+						releaseMock()
+					} else {
+						options?.signal?.addEventListener("abort", onSignalAbort, { once: true })
+					}
+					await mockGate
 					throw new APIUserAbortError()
 				},
 			)
@@ -1569,8 +1626,16 @@ describe("OpenAiHandler", () => {
 			const requestPromise = handler.completePrompt("test prompt", { timeoutMs: 50 })
 			const resultPromise = captureError(requestPromise)
 
-			await vi.waitFor(() => expect(capturedOptions?.signal?.aborted).toBe(true))
-			expect(capturedOptions?.timeout).toBe(50)
+			try {
+				await vi.waitFor(() => expect(capturedOptions?.signal?.aborted).toBe(true))
+				expect(capturedOptions?.timeout).toBe(50)
+			} finally {
+				releaseMock()
+				if (capturedOptions?.signal && onSignalAbort) {
+					capturedOptions.signal.removeEventListener("abort", onSignalAbort)
+				}
+				await resultPromise.catch(() => {})
+			}
 
 			const result = await resultPromise
 			// The timeout classification must survive the outer catch, which otherwise
@@ -3409,14 +3474,56 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 				}),
 				expect.anything(),
 			)
-			// The request carries the merged caller and deadline signal, so the deadline stays armed
-			// while the SDK reads the JSON body.
+			// The request carries the merged caller and deadline signal, so the caller's abort
+			// propagates to the request while it is still in flight.
 			const responseOptions = mockResponsesCreate.mock.calls[0][1]
 			expect(responseOptions.timeout).toBe(1234)
 			expect(responseOptions.signal?.aborted).toBe(false)
 			controller.abort()
 			expect(responseOptions.signal?.aborted).toBe(true)
 			expectNoLoneSurrogates(mockResponsesCreate.mock.calls[0][0])
+
+			// The deadline side, observed instead of asserted from the caller's own abort: a fresh
+			// controller stays live while the parked request is released only by the request's own
+			// signal, so only the merged caller+deadline signal can produce the abort below.
+			const deadlineController = new AbortController()
+			let capturedDeadlineOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			let onDeadlineAbort: (() => void) | undefined
+			let releaseMock = () => {}
+			const mockGate = new Promise<void>((resolve) => {
+				releaseMock = resolve
+			})
+			mockResponsesCreate.mockImplementationOnce(
+				async (_body: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
+					capturedDeadlineOptions = options
+					onDeadlineAbort = () => releaseMock()
+					if (options?.signal?.aborted) {
+						releaseMock()
+					} else {
+						options?.signal?.addEventListener("abort", onDeadlineAbort, { once: true })
+					}
+					await mockGate
+					throw new APIUserAbortError()
+				},
+			)
+			const resultPromise = captureError(
+				handler.completePrompt("prompt", { abortSignal: deadlineController.signal, timeoutMs: 50 }),
+			)
+			try {
+				await vi.waitFor(() => expect(capturedDeadlineOptions?.signal?.aborted).toBe(true))
+				// Nobody pressed stop: the deadline expired and the caller's own signal is still live.
+				expect(deadlineController.signal.aborted).toBe(false)
+				expect(capturedDeadlineOptions?.timeout).toBe(50)
+			} finally {
+				releaseMock()
+				if (capturedDeadlineOptions?.signal && onDeadlineAbort) {
+					capturedDeadlineOptions.signal.removeEventListener("abort", onDeadlineAbort)
+				}
+				await resultPromise.catch(() => {})
+			}
+			const failure = await resultPromise
+			expect(failure.name).toBe("TimeoutError")
+			expect(failure.message).toBe("The OpenAI completion request timed out")
 		},
 	)
 
@@ -3598,6 +3705,79 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 			name: "AbortError",
 		})
 		expect(mockResponsesCreate.mock.calls[0][1].signal).toBe(controller.signal)
+	})
+
+	it("settles the Responses deadline during an SDK retry wait while the caller stays live", async () => {
+		// The SDK sleeps between retries without observing the merged signal: the mock parks until
+		// released, so only the provider's race against the request signal can turn the expired
+		// deadline into the timeout contract here. A plain await would park forever.
+		const handler = new OpenAiHandler(baseOptions)
+		const controller = new AbortController()
+		let releaseParked = () => {}
+		const parkedGate = new Promise<void>((resolve) => {
+			releaseParked = resolve
+		})
+		mockResponsesCreate.mockImplementationOnce(async () => {
+			await parkedGate
+			throw new APIUserAbortError()
+		})
+		const resultPromise = captureError(
+			handler.completePrompt("prompt", { abortSignal: controller.signal, timeoutMs: 50 }),
+		)
+		const failure = await Promise.race([
+			resultPromise,
+			vi
+				.waitFor(
+					() => {
+						throw new Error("still pending")
+					},
+					{ timeout: 300, interval: 30 },
+				)
+				.catch(() => "pending"),
+		])
+		try {
+			expect(failure).not.toBe("pending")
+			expect((failure as Error).name).toBe("TimeoutError")
+		} finally {
+			releaseParked()
+		}
+	})
+
+	it("rechecks cancellation after a successful Responses request", async () => {
+		const handler = new OpenAiHandler(baseOptions)
+		const controller = new AbortController()
+		let resolveResponse = (_value: unknown) => {}
+		mockResponsesCreate.mockImplementationOnce(
+			() =>
+				new Promise<unknown>((resolve) => {
+					resolveResponse = resolve
+				}),
+		)
+		const answered = handler.completePrompt("prompt", { abortSignal: controller.signal })
+		// Resolve the SDK response and cancel in the same tick: the abort lands before the awaited
+		// continuation resumes, so the parsed text must not be reported as completed work.
+		resolveResponse({
+			status: "completed",
+			output: [{ type: "message", content: [{ type: "output_text", text: "answer" }] }],
+		})
+		controller.abort()
+		const failure = await captureError(answered)
+		expect(failure.name).toBe("AbortError")
+	})
+
+	it("preserves the terminal HTTP status when the caller stops on a 401", async () => {
+		const handler = new OpenAiHandler(baseOptions)
+		const controller = new AbortController()
+		// A synchronous throw inside the SDK call skips the rejectOnAbort race entirely: the
+		// caller's stop and the terminal status reach the outer catch together.
+		mockResponsesCreate.mockImplementationOnce(() => {
+			controller.abort()
+			throw Object.assign(new Error("401 Unauthorized"), { status: 401 })
+		})
+		const failure = await captureError(handler.completePrompt("prompt", { abortSignal: controller.signal }))
+		expect(failure).toBeInstanceOf(Error)
+		expect((failure as { status?: number }).status).toBe(401)
+		expect(failure.name).not.toBe("AbortError")
 	})
 
 	it.each(["failure", "close", "construction"])("clears prior reasoning on $s", async (exit) => {
