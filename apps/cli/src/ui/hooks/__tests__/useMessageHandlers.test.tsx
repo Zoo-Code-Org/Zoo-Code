@@ -113,20 +113,43 @@ describe("useMessageHandlers chat ingest", () => {
 	})
 
 	it("still applies partial updates while streaming", () => {
+		vi.useFakeTimers()
 		render(<HandlerProbe />)
 		const handler = capturedHandler as Handler
 		const ts = 4000
 
 		handler(sayMessage("completion_result", ts, "", true))
 
+		// First partial of a new row appends immediately
 		expect(useCLIStore.getState().messages[0]).toMatchObject({ id: ts.toString(), content: "", partial: true })
 
-		handler(sayMessage("completion_result", ts, "done text", false))
+		// A second partial of the same row is debounced: nothing visible until flush
+		handler(sayMessage("completion_result", ts, "answer", true))
+		expect(useCLIStore.getState().messages[0]).toMatchObject({ id: ts.toString(), content: "", partial: true })
 
+		vi.advanceTimersByTime(151)
 		expect(useCLIStore.getState().messages[0]).toMatchObject({
 			id: ts.toString(),
-			content: "done text",
-			partial: false,
+			content: "answer",
+			partial: true,
 		})
+	})
+
+	it("keeps the final content when a queued partial would flush after it", () => {
+		vi.useFakeTimers()
+		render(<HandlerProbe />)
+		const handler = capturedHandler as Handler
+		const ts = 5000
+
+		handler(sayMessage("completion_result", ts, "", true))
+		handler(sayMessage("completion_result", ts, "answer", true))
+		handler(sayMessage("completion_result", ts, "answer complete", false))
+
+		// The queued partial must not resurrect over the applied final at flush time
+		vi.advanceTimersByTime(151)
+
+		const { messages } = useCLIStore.getState()
+		expect(messages).toHaveLength(1)
+		expect(messages[0]).toMatchObject({ id: ts.toString(), content: "answer complete", partial: false })
 	})
 })
