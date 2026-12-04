@@ -258,7 +258,10 @@ export async function checkpointRestore(
 	const provider = task.providerRef.deref()
 
 	try {
-		if (mode === "restore" && messageId) task.messageManager.resolveApiCutoffIndex(messageId, ts)
+		const validatedApiCutoff =
+			mode === "restore" && messageId
+				? { index: task.messageManager.resolveApiCutoffIndex(messageId, ts) }
+				: undefined
 		await service.restoreCheckpoint(commitHash)
 		TelemetryService.instance.captureCheckpointRestored(task.taskId)
 		await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
@@ -276,7 +279,7 @@ export async function checkpointRestore(
 			if (messageId) {
 				await task.messageManager.rewindToIndex(index + (operation === "edit" ? 1 : 0), {
 					apiCutoffTs: ts,
-					apiCutoffMessageId: messageId,
+					validatedApiCutoff,
 				})
 			} else {
 				await task.messageManager.rewindToTimestamp(ts, { includeTargetMessage: operation === "edit" })

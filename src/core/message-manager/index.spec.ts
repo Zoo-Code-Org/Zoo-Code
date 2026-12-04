@@ -105,6 +105,21 @@ describe("MessageManager", () => {
 			},
 		)
 
+		it("keeps an earlier, separately saved turn with the same prompt text", async () => {
+			const earlierUi = { ts: 100, type: "say", say: "user_feedback", messageId: "earlier", text: "continue" }
+			const selectedUi = { ...earlierUi, ts: 200, messageId: "selected" }
+			const earlierApi = { ts: 101, role: "user", content: "continue" }
+			const assistant = { ts: 110, role: "assistant", content: "working" }
+			const selectedApi = { ...earlierApi, ts: 201 }
+			mockTask.clineMessages = [earlierUi, selectedUi]
+			mockTask.apiConversationHistory = [earlierApi, assistant, selectedApi]
+
+			await manager.rewindToIndex(1, { apiCutoffMessageId: "selected", skipCleanup: true })
+
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([earlierUi])
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi, assistant])
+		})
+
 		it("does not discard a combined API turn that also contains an earlier prompt", async () => {
 			mockTask.clineMessages = [
 				{ ts: 299, type: "say", say: "user_feedback", messageId: "earlier", text: "first" },

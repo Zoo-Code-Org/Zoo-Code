@@ -253,6 +253,31 @@ describe("Checkpoint functionality", () => {
 			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith(mockTask.clineMessages.slice(0, 2))
 		})
 
+		it("uses the API cutoff established before the filesystem restore", async () => {
+			mockTask.clineMessages[2] = {
+				ts: 3,
+				type: "say",
+				say: "user_feedback",
+				messageId: "selected",
+				text: "Message 3",
+			}
+			const retainedApi = mockTask.apiConversationHistory.slice(0, 2)
+			mockCheckpointService.restoreCheckpoint.mockImplementationOnce(async () => {
+				mockTask.apiConversationHistory.push({ ...mockTask.apiConversationHistory[2], ts: 5 })
+			})
+
+			await checkpointRestore(mockTask, {
+				ts: 3,
+				messageId: "selected",
+				commitHash: RESTORE_HASH,
+				mode: "restore",
+				operation: "delete",
+			})
+
+			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledExactlyOnceWith(RESTORE_HASH)
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith(retainedApi)
+		})
+
 		it("does not restore files when a legacy API cutoff cannot be identified", async () => {
 			mockTask.clineMessages[1] = {
 				ts: 3,

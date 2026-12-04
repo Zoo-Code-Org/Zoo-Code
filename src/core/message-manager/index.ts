@@ -14,6 +14,8 @@ export interface RewindOptions {
 	apiCutoffTs?: number
 	/** Stable identity of the UI turn at the API cutoff, if available. */
 	apiCutoffMessageId?: string
+	/** Result of the cutoff check completed before restoring a checkpoint. */
+	validatedApiCutoff?: { index: number | undefined }
 }
 
 interface ContextEventIds {
@@ -79,9 +81,12 @@ export class MessageManager {
 	 * Internal method that performs the actual rewind operation.
 	 */
 	private async performRewind(toIndex: number, cutoffTs: number, options: RewindOptions): Promise<void> {
-		const { skipCleanup = false, apiCutoffMessageId } = options
-		const apiCutoffIndex =
-			apiCutoffMessageId === undefined ? undefined : this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
+		const { skipCleanup = false, apiCutoffMessageId, validatedApiCutoff } = options
+		const apiCutoffIndex = validatedApiCutoff
+			? validatedApiCutoff.index
+			: apiCutoffMessageId === undefined
+				? undefined
+				: this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
 
 		const removedIds = this.collectRemovedContextEventIds(toIndex)
 		await this.truncateClineMessages(toIndex)
@@ -116,6 +121,20 @@ export class MessageManager {
 				: undefined
 		const text = target.text?.trim()
 		const precedingText = precedingPrompt?.text?.trim()
+		const precedingSavedSeparately =
+			text !== undefined &&
+			text === precedingText &&
+			precedingPrompt !== undefined &&
+			history.some(
+				(message) =>
+					message.role === "user" &&
+					!message.isSummary &&
+					!message.isTruncationMarker &&
+					message.ts !== undefined &&
+					message.ts >= precedingPrompt.ts &&
+					message.ts < cutoffTs &&
+					this.countUserPrompts(message, text) === 1,
+			)
 		let candidatesAtCutoff = 0
 		let hasCandidates = false
 		let overlapsPrecedingPrompt = false
@@ -133,9 +152,13 @@ export class MessageManager {
 				continue
 			hasCandidates = true
 			if (message.ts === cutoffTs) candidatesAtCutoff++
-			const containsPrecedingPrompt = !!precedingText && this.containsUserPrompt(message, precedingText)
+			const targetCount = text ? this.countUserPrompts(message, text) : 0
+			const containsPrecedingPrompt =
+				precedingText === text
+					? targetCount > (precedingSavedSeparately ? 1 : 0)
+					: !!precedingText && this.countUserPrompts(message, precedingText) > 0
 			if (containsPrecedingPrompt) overlapsPrecedingPrompt = true
-			if (text && this.containsUserPrompt(message, text)) {
+			if (targetCount > 0) {
 				matchingText.push(index)
 				if (containsPrecedingPrompt) targetSharesApiTurn = true
 			}
@@ -158,19 +181,22 @@ export class MessageManager {
 		return undefined
 	}
 
-	private containsUserPrompt(message: ApiMessage, text: string): boolean {
+	private countUserPrompts(message: ApiMessage, text: string): number {
 		const wrapped = `<user_message>\n${text}\n</user_message>`
 		const matches = (value: string) => value.trim() === text || value.trim() === wrapped
-		if (typeof message.content === "string") return matches(message.content)
-		return message.content.some((block) => {
-			if (block.type === "text") return matches(block.text)
-			if (block.type !== "tool_result") return false
+		if (typeof message.content === "string") return Number(matches(message.content))
+		return message.content.reduce((count, block) => {
+			if (block.type === "text") return count + Number(matches(block.text))
+			if (block.type !== "tool_result") return count
 			const matchesFeedback = (value: string) =>
 				value.trim() === wrapped || value.trimEnd().endsWith(`\n${wrapped}`)
-			return typeof block.content === "string"
-				? matchesFeedback(block.content)
-				: (block.content?.some((item) => item.type === "text" && matchesFeedback(item.text)) ?? false)
-		})
+			return (
+				count +
+				(typeof block.content === "string"
+					? Number(matchesFeedback(block.content))
+					: (block.content?.filter((item) => item.type === "text" && matchesFeedback(item.text)).length ?? 0))
+			)
+		}, 0)
 	}
 
 	/**
