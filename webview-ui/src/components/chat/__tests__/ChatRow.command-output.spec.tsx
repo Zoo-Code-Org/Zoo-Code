@@ -59,6 +59,27 @@ describe("command output read display", () => {
 		expect(onToggleExpand).toHaveBeenCalledWith(10)
 	})
 
+	it.each([
+		{ reads: [], expected: "(2.0 KB)" },
+		{ reads: [{ searchPattern: "warning", matchCount: 1 }], expected: '(search: "warning" · 1 match)' },
+	])("uses the individual display for $reads", ({ reads, expected }) => {
+		renderRead(JSON.stringify({ tool: "readCommandOutput", totalBytes: 2048, batchCommandOutputReads: reads }))
+		expect(screen.getByText(expected)).toBeInTheDocument()
+		expect(screen.queryByRole("button", { name: /readCommandOutput.title/ })).not.toBeInTheDocument()
+	})
+
+	it("shows grouped sizes without a full range and omits an unknown match count", () => {
+		renderRead(
+			JSON.stringify({
+				tool: "readCommandOutput",
+				batchCommandOutputReads: [{ readEnd: 1024, totalBytes: 2048 }, { searchPattern: "missing" }],
+			}),
+			true,
+		)
+		expect(screen.getByText("2.0 KB")).toBeInTheDocument()
+		expect(screen.getByText('search: "missing"')).toBeInTheDocument()
+	})
+
 	it("shows every grouped read when expanded", () => {
 		const message = JSON.stringify({
 			tool: "readCommandOutput",

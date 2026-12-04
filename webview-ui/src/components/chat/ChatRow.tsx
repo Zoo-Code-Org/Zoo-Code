@@ -1588,8 +1588,9 @@ export const ChatRowContent = ({
 								}
 								return read.totalBytes === undefined ? "" : formatBytes(read.totalBytes)
 							}
-							const reads = sayTool.batchCommandOutputReads
-							const infoText = describeRead(sayTool)
+							const reads = sayTool.batchCommandOutputReads ?? []
+							const isGrouped = reads.length > 1
+							const infoText = describeRead(reads[0] ?? sayTool)
 
 							return (
 								<div>
@@ -1598,7 +1599,7 @@ export const ChatRowContent = ({
 											className="w-4 shrink-0"
 											aria-label={t("chat:readCommandOutput.title")}
 										/>
-										{reads ? (
+										{isGrouped ? (
 											<button
 												type="button"
 												aria-expanded={isExpanded}
@@ -1611,13 +1612,13 @@ export const ChatRowContent = ({
 												{t("chat:readCommandOutput.title")}
 											</span>
 										)}
-										{!reads && infoText && (
+										{!isGrouped && infoText && (
 											<span className="text-xs ml-1 text-vscode-descriptionForeground">
 												({infoText})
 											</span>
 										)}
 									</div>
-									{reads && isExpanded && (
+									{isGrouped && isExpanded && (
 										<ol className="ml-6 mt-1 text-xs text-vscode-descriptionForeground list-decimal list-inside">
 											{reads.map((read, index) => (
 												<li key={index}>{describeRead(read)}</li>
