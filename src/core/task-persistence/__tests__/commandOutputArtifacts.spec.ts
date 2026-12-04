@@ -11,7 +11,7 @@ import {
 
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs/promises")>()
-	return { ...actual, link: vi.fn(actual.link) }
+	return { ...actual, link: vi.fn(actual.link), copyFile: vi.fn(actual.copyFile), writeFile: vi.fn(actual.writeFile) }
 })
 
 describe("task command output references", () => {
@@ -70,6 +70,43 @@ describe("task command output references", () => {
 		vi.mocked(fs.link).mockRejectedValueOnce(Object.assign(new Error("not supported"), { code: "ENOTSUP" }))
 		expect(await registerCommandOutput(directory, { file: source })).toBe("output-1")
 		expect(await fs.readFile(path.join(directory, "output-1.txt"), "utf8")).toBe("portable output")
+	})
+
+	it.each(["copy", "write"] as const)("does not publish partial output when %s fails", async (kind) => {
+		const source = path.join(directory, "legacy-source")
+		await fs.writeFile(source, "complete")
+		await registerCommandOutput(directory, { content: "prior" })
+		const realFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+		const failure = new Error("disk full")
+		let markPartial!: () => void
+		let finishWrite!: () => void
+		const partialWritten = new Promise<void>((resolve) => {
+			markPartial = resolve
+		})
+		const writePending = new Promise<void>((resolve) => {
+			finishWrite = resolve
+		})
+		const failAfterPartial = async (dest: Parameters<typeof realFs.writeFile>[0]) => {
+			await realFs.writeFile(dest, "partial")
+			markPartial()
+			await writePending
+			throw failure
+		}
+		if (kind === "copy") {
+			vi.mocked(fs.link).mockRejectedValueOnce(Object.assign(new Error("not supported"), { code: "EPERM" }))
+			vi.mocked(fs.copyFile).mockImplementationOnce((_source, dest) => failAfterPartial(dest))
+		} else {
+			vi.mocked(fs.writeFile).mockImplementationOnce(failAfterPartial)
+		}
+		const payload = kind === "copy" ? { file: source } : { content: "next" }
+		const rejected = expect(registerCommandOutput(directory, payload)).rejects.toBe(failure)
+		await partialWritten
+		expect(await listCommandOutputs(directory)).toEqual(["output-1"])
+		finishWrite()
+		await rejected
+		expect(await listCommandOutputs(directory)).toEqual(["output-1"])
+		expect((await fs.readdir(directory)).sort()).toEqual(["legacy-source", "output-1.txt"])
+		expect(await registerCommandOutput(directory, payload)).toBe("output-2")
 	})
 
 	it("accepts only task-local filenames", () => {

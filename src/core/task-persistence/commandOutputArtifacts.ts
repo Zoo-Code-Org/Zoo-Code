@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
-import { constants } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { withFileLock } from "../../utils/fileLock"
 
 import { getErrorCode } from "../../utils/errorCode"
 
@@ -20,34 +21,38 @@ export function registerCommandOutput(
 	source: { file: string } | { content: string },
 ): Promise<string> {
 	const directory = path.resolve(outputDir)
+	const operations = pending.get(directory) ?? new Set<Promise<string>>()
+	const previous = Array.from(operations).at(-1)
 	const operation = (async () => {
 		await fs.mkdir(directory, { recursive: true })
-		const files = await fs.readdir(directory)
-		let next = files.reduce((max, file) => Math.max(max, Number(shortName.exec(file)?.[1] ?? 0)), 0) + 1
-		while (Number.isSafeInteger(next)) {
-			const id = `output-${next}`
-			const target = path.join(directory, `${id}.txt`)
-			try {
-				if ("content" in source) {
-					await fs.writeFile(target, source.content, { flag: "wx" })
-				} else {
-					try {
-						// The old filename remains readable; both names share the same disk data.
-						await fs.link(source.file, target)
-					} catch (error) {
-						if (!["ENOTSUP", "EPERM", "EXDEV"].includes(getErrorCode(error) ?? "")) throw error
-						await fs.copyFile(source.file, target, constants.COPYFILE_EXCL)
-					}
+		const temporary = path.join(directory, `.output-${randomUUID()}.tmp`)
+		try {
+			if ("content" in source) {
+				await fs.writeFile(temporary, source.content, { flag: "wx" })
+			} else {
+				try {
+					await fs.link(source.file, temporary)
+				} catch (error) {
+					if (!["ENOTSUP", "EPERM", "EXDEV"].includes(getErrorCode(error) ?? "")) throw error
+					await fs.copyFile(source.file, temporary)
 				}
-				return id
-			} catch (error) {
-				if (getErrorCode(error) !== "EEXIST") throw error
-				next++
 			}
+			// The final name becomes visible only after the entire write succeeds.
+			await previous?.catch(() => {})
+			return await withFileLock(path.join(directory, ".output-registration"), async () => {
+				const files = await fs.readdir(directory)
+				const next = files.reduce((max, file) => Math.max(max, Number(shortName.exec(file)?.[1] ?? 0)), 0) + 1
+				if (!Number.isSafeInteger(next)) throw new Error("Command output reference range exhausted")
+				const id = `output-${next}`
+				await fs.rename(temporary, path.join(directory, `${id}.txt`))
+				return id
+			})
+		} finally {
+			await fs
+				.rm(temporary, { force: true })
+				.catch((error) => console.error("Failed to clean up staged command output:", error))
 		}
-		throw new Error("Command output reference range exhausted")
 	})()
-	const operations = pending.get(directory) ?? new Set<Promise<string>>()
 	pending.set(directory, operations)
 	operations.add(operation)
 	const release = () => {
