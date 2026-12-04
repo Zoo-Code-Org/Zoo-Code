@@ -1,3 +1,4 @@
+import { formatResponse } from "../../prompts/responses"
 import { WebviewFocusTracker } from "../../webview/WebviewFocusTracker"
 // npx vitest core/task/__tests__/Task.spec.ts
 
@@ -651,6 +652,49 @@ describe("Cline", () => {
 			expect(save).toHaveBeenCalledBefore(onCompleted)
 			expect(onCompleted).toHaveBeenCalledOnce()
 		})
+		it.each([true, false])(
+			"continues after a plain response without completing (delegated=%s)",
+			async (delegated) => {
+				const parent = delegated ? await createTaskWithManualRetries() : undefined
+				const task = await createTaskWithManualRetries(parent)
+				task["saveApiConversationHistory"] = vi.fn().mockResolvedValue(true)
+				task["saveClineMessages"] = vi.fn().mockResolvedValue(true)
+				const feedback = "Please check the edge case."
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({
+					response: "messageResponse",
+					text: feedback,
+				} satisfies TaskAskResult)
+				const completed = vi.fn()
+				task.on(RooCodeEventName.TaskCompleted, completed)
+				let nextTurn: ApiMessage | undefined
+				const requests = vi
+					.spyOn(task, "attemptApiRequest")
+					.mockImplementationOnce(() => stream([{ type: "text", text: "Initial answer." }]))
+					.mockImplementationOnce(() => {
+						nextTurn = task.apiConversationHistory.at(-1)
+						task.requestAbort(false)
+						return stream([])
+					})
+
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+
+				expect(requests).toHaveBeenCalledTimes(2)
+				expect(completed).not.toHaveBeenCalled()
+				if (delegated) {
+					expect(ask.mock.calls.some(([type]) => type === "completion_result")).toBe(false)
+					expect(nextTurn?.content).toEqual(
+						expect.arrayContaining([{ type: "text", text: formatResponse.noToolsUsed(true) }]),
+					)
+				} else {
+					expect(ask).toHaveBeenCalledWith("completion_result", "", false)
+					expect(nextTurn?.content).toEqual(
+						expect.arrayContaining([
+							expect.objectContaining({ type: "text", text: expect.stringContaining(feedback) }),
+						]),
+					)
+				}
+			},
+		)
 	})
 
 	describe("output token limit mid-stream", () => {
