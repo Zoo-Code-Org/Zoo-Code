@@ -174,6 +174,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		const strictToolSchemas = this.options.openAiStrictToolSchemas ?? DEFAULT_OPEN_AI_STRICT_TOOL_SCHEMAS
 		const isAzureAiInference = this._isAzureAiInference(modelUrl)
 		const deepseekReasoner = this.usesR1Format(modelId)
+		// #242: the temperature rule of both stream branches of createMessage lives in
+		// resolveTemperature, so a streaming toggle never drops or changes the field.
+		const temperature = this.resolveTemperature()
 
 		if (isOSeriesModelId(modelId)) {
 			yield* this.handleO3FamilyMessage(modelId, systemPrompt, messages, metadata)
@@ -258,6 +261,15 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				parallel_tool_calls: metadata?.parallelToolCalls ?? true,
 			}
 
+			// #242: the spread above writes the raw setting. resolveTemperature decides the final
+			// field for both stream branches — the getModel() value for a custom setting (so a
+			// hybrid reasoning model keeps the 1.0 precedence) or no key at all.
+			if (temperature !== undefined) {
+				requestOptions.temperature = temperature
+			} else {
+				delete requestOptions.temperature
+			}
+
 			// Add max_tokens if needed
 			this.addMaxTokensIfNeeded(requestOptions, modelInfo)
 			requestOptions = this.withExtraBody(requestOptions)
@@ -317,6 +329,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		} else {
 			let requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
 				model: modelId,
+				// Same rule as the streaming branch; this branch never wrote the field
+				// before PR 2650 round 4, so a custom value was dropped here.
+				...(temperature !== undefined && { temperature }),
 				messages: deepseekReasoner
 					? convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
 					: [systemMessage, ...convertToOpenAiMessages(messages)],
@@ -498,6 +513,27 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 	// from the follow-up context (or vice versa).
 	private usesR1Format(modelId: string): boolean {
 		return modelId.includes("deepseek-reasoner") || (this.options.openAiR1FormatEnabled ?? false)
+	}
+
+	/**
+	 * #242: the temperature for a chat-completions request body, or undefined to omit
+	 * the key so the server's own default applies. Omitted when the model's
+	 * `supportsTemperature` is false and when no custom value is set, unless the R1
+	 * reasoner format needs its specific default (deepseek-reasoner). A custom value
+	 * is the getModel() result rather than the raw setting, so the reasoning-budget
+	 * precedence holds: a hybrid reasoning model resolves to 1.0 (model-params.ts),
+	 * the value bedrock.ts sent before PR 2650 switched it to the raw setting
+	 * (review thread 4688025467).
+	 */
+	private resolveTemperature(): number | undefined {
+		const { info, temperature } = this.getModel()
+		if (info.supportsTemperature === false) {
+			return undefined
+		}
+		if (this.options.modelTemperature != null) {
+			return temperature
+		}
+		return this.usesR1Format(this.options.openAiModelId ?? "") ? DEEP_SEEK_DEFAULT_TEMPERATURE : undefined
 	}
 
 	override getModel() {

@@ -834,6 +834,29 @@ describe("OpenAiHandler", () => {
 			expect(callArgs).not.toHaveProperty("temperature")
 		})
 
+		// PR 2650 round 5 (CodeRabbit comment 4801992024): the omission above also
+		// holds without the resolveTemperature guard when no custom value is set, so
+		// that test cannot detect guard removal. A custom value with supportsTemperature
+		// false must still be dropped by the guard on both stream branches.
+		it.each([true, false])(
+			"should omit a custom temperature when supportsTemperature is false (streaming: %s)",
+			async (openAiStreamingEnabled) => {
+				const guardedHandler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled,
+					modelTemperature: 0.7,
+					openAiCustomModelInfo: {
+						contextWindow: 128_000,
+						supportsPromptCache: false,
+						supportsTemperature: false,
+					},
+				})
+				await collectStream(guardedHandler.createMessage(systemPrompt, messages))
+				expect(mockCreate).toHaveBeenCalled()
+				expect("temperature" in mockCreate.mock.calls[0][0]).toBe(false)
+			},
+		)
+
 		it("should omit temperature by default when no custom temperature is set", async () => {
 			// Option A: when "use custom temperature" is off (modelTemperature unset) and the model has no
 			// required default, omit `temperature` so the server's own default applies instead of forcing 0.
@@ -871,6 +894,58 @@ describe("OpenAiHandler", () => {
 			const callArgs = mockCreate.mock.calls[0][0]
 			expect(callArgs.temperature).toBe(0)
 		})
+
+		// PR 2650 round 4 (edelauna review): the non-streaming branch of createMessage
+		// applies the same rule as the streaming branch — it never wrote the field before.
+		it.each([undefined, null])(
+			"non-streaming createMessage should omit temperature when custom temperature is %s",
+			async (modelTemperature) => {
+				// The default mock already answers a non-streaming request with a plain completion.
+				const nonStreamingHandler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled: false,
+					modelTemperature,
+				})
+				await collectStream(nonStreamingHandler.createMessage(systemPrompt, messages))
+				expect(mockCreate).toHaveBeenCalled()
+				expect("temperature" in mockCreate.mock.calls[0][0]).toBe(false)
+			},
+		)
+
+		it.each([0, 0.7])(
+			"non-streaming createMessage should send a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				const nonStreamingHandler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled: false,
+					modelTemperature,
+				})
+				await collectStream(nonStreamingHandler.createMessage(systemPrompt, messages))
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
+
+		it.each([true, false])(
+			"createMessage (streaming %s) should send the getModel() value 1.0, not the raw setting, for a reasoning-budget model",
+			async (openAiStreamingEnabled) => {
+				// model-params.ts forces 1.0 for a hybrid reasoning model; the raw
+				// setting must not bypass it (the bedrock.ts:520 finding, PR 2650).
+				const hybridHandler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled,
+					enableReasoningEffort: true,
+					modelTemperature: 0.3,
+					openAiCustomModelInfo: {
+						contextWindow: 128_000,
+						supportsPromptCache: false,
+						supportsReasoningBudget: true,
+					},
+				})
+				expect(hybridHandler.getModel().temperature).toBe(1)
+				await collectStream(hybridHandler.createMessage(systemPrompt, messages))
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(1)
+			},
+		)
 
 		it("should include max_tokens when includeMaxTokens is true", async () => {
 			const optionsWithMaxTokens: ApiHandlerOptions = {

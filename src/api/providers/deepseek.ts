@@ -159,7 +159,15 @@ export class DeepSeekHandler extends OpenAiHandler {
 
 		const requestOptions: DeepSeekChatCompletionParams = {
 			model: modelId,
-			...(!isThinkingModel && { temperature: temperature ?? DEEP_SEEK_DEFAULT_TEMPERATURE }),
+			// #242: omit temperature when custom temperature is off so the service default
+			// applies (this line used to write the getModelParams fallback, 0). The legacy
+			// deepseek-reasoner alias keeps its default like openai.ts does (PR #247). A
+			// custom value still comes from getModel(), which keeps the reasoning-budget
+			// precedence. Thinking models omit the key: DeepSeek ignores it in thinking mode.
+			...(!isThinkingModel &&
+				(this.options.modelTemperature != null || modelId.includes("deepseek-reasoner")) && {
+					temperature: temperature ?? DEEP_SEEK_DEFAULT_TEMPERATURE,
+				}),
 			messages: convertedMessages,
 			stream: true as const,
 			stream_options: { include_usage: true },
