@@ -746,6 +746,36 @@ describe("useSelectedModel", () => {
 		)
 	})
 
+	it.each([
+		[undefined, true, false, 1, 3],
+		[undefined, false, true, 1.1, 3.3],
+		["foundation-model/amazon.ergo-1.0", false, true, 1.1, 3.3],
+		["inference-profile/global.amazon.ergo-1.0", false, true, 1, 3],
+		["inference-profile/us.amazon.ergo-1.0", true, false, 1.1, 3.3],
+		["application-inference-profile/example", false, false, 1.1, 3.3],
+		["prompt-router/example", false, false, 1.1, 3.3],
+	] as const)(
+		"shows Ergo prices for %s with Global=%s and cross-region=%s",
+		(resource, awsUseGlobalInference, awsUseCrossRegionInference, inputPrice, outputPrice) => {
+			mockUseRouterModels.mockReturnValue(createRouterModelsResult({}))
+			mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
+			const { result } = renderHook(
+				() =>
+					useSelectedModel({
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: resource ? "custom-arn" : "amazon.ergo-1.0",
+						awsCustomArn: resource ? `arn:aws:bedrock:us-east-1:123456789012:${resource}` : undefined,
+						awsCustomArnBaseModelId: "amazon.ergo-1.0",
+						awsRegion: resource ? "eu-west-1" : "us-east-1",
+						awsUseGlobalInference,
+						awsUseCrossRegionInference,
+					}),
+				{ wrapper: createWrapper() },
+			)
+			expect(result.current.info).toMatchObject({ inputPrice, outputPrice })
+		},
+	)
+
 	describe("bedrock provider with 1M context", () => {
 		beforeEach(() => {
 			mockUseRouterModels.mockReturnValue(createRouterModelsResult({ openrouter: {}, requesty: {}, litellm: {} }))
