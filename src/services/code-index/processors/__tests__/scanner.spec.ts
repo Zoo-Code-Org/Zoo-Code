@@ -1,3 +1,4 @@
+import { RooIgnoreController } from "../../../../core/ignore/RooIgnoreController"
 // npx vitest services/code-index/processors/__tests__/scanner.spec.ts
 
 import { DirectoryScanner } from "../scanner"
@@ -165,7 +166,10 @@ describe("DirectoryScanner", () => {
 			}
 			vi.mocked(stat).mockResolvedValueOnce(largeFileStats)
 
+			const dispose = vi.spyOn(RooIgnoreController.prototype, "dispose")
 			const result = await scanner.scanDirectory("/test")
+			expect(dispose).toHaveBeenCalledOnce()
+			dispose.mockRestore()
 			expect(result.stats.skipped).toBe(1)
 			expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
 		})

@@ -22,12 +22,16 @@ export class CodeIndexManager {
 	private readonly _stateManager: CodeIndexStateManager
 	private _serviceFactory: CodeIndexServiceFactory | undefined
 	private _orchestrator: CodeIndexOrchestrator | undefined
+	private _rooIgnoreController?: RooIgnoreController
 	private _searchService: CodeIndexSearchService | undefined
 	private _cacheManager: CacheManager | undefined
+	private _cacheInitialization?: Promise<void>
 	private _sembleProvider: SembleProvider | undefined
 
 	// Flag to prevent race conditions during error recovery
 	private _isRecoveringFromError = false
+	private _disposed = false
+	private _serviceGeneration = 0
 
 	private readonly workspacePath: string
 	private readonly _folderUri: vscode.Uri
@@ -127,12 +131,16 @@ export class CodeIndexManager {
 	 * @returns Object indicating if a restart is needed
 	 */
 	public async initialize(contextProxy: ContextProxy): Promise<{ requiresRestart: boolean }> {
+		if (this._disposed) return { requiresRestart: false }
+
 		// 1. ConfigManager Initialization and Configuration Loading
 		if (!this._configManager) {
 			this._configManager = new CodeIndexConfigManager(contextProxy)
 		}
 		// Load configuration once to get current state and restart requirements
-		const { requiresRestart } = await this._configManager.loadConfiguration()
+		const configManager = this._configManager
+		const { requiresRestart } = await configManager.loadConfiguration()
+		if (this._disposed || this._configManager !== configManager) return { requiresRestart }
 
 		// 2. Check if feature is enabled
 		if (!this.isFeatureEnabled) {
@@ -158,37 +166,46 @@ export class CodeIndexManager {
 			return { requiresRestart }
 		}
 
-		// 5. CacheManager Initialization
-		if (!this._cacheManager) {
-			this._cacheManager = new CacheManager(this.context, this.workspacePath)
-			await this._cacheManager.initialize()
-		}
-
-		// 6. Determine if Core Services Need Recreation
-		const needsServiceRecreation = (!this._serviceFactory && !this._sembleProvider) || requiresRestart
-
-		if (needsServiceRecreation) {
-			await this._recreateServices()
-		}
-
-		// 7. Handle Indexing Start/Restart
-		if (this._sembleProvider) {
-			// For semble, start indexing if needed
-			const shouldStartIndexing = requiresRestart || needsServiceRecreation
-			if (shouldStartIndexing) {
-				await this._sembleProvider.startIndexing()
-			}
-		} else {
-			const shouldStartOrRestartIndexing =
-				requiresRestart ||
-				(needsServiceRecreation && (!this._orchestrator || this._orchestrator.state !== "Indexing"))
-
-			if (shouldStartOrRestartIndexing) {
-				this.startIndexingInBackground()
-			}
+		if ((!this._serviceFactory && !this._sembleProvider) || requiresRestart) {
+			await this.recreateAndStartServices(configManager)
 		}
 
 		return { requiresRestart }
+	}
+
+	private async recreateAndStartServices(configManager: CodeIndexConfigManager): Promise<void> {
+		if (!this._cacheManager) {
+			this._cacheManager = new CacheManager(this.context, this.workspacePath)
+			this._cacheInitialization = this._cacheManager.initialize().catch((error: unknown) => {
+				this._cacheManager = undefined
+				this._cacheInitialization = undefined
+				throw error
+			})
+		}
+		await this._cacheInitialization
+		if (
+			this._disposed ||
+			this._configManager !== configManager ||
+			!this.isFeatureEnabled ||
+			!this.isWorkspaceEnabled
+		)
+			return
+
+		const recreation = this._recreateServices()
+		const generation = this._serviceGeneration
+		if (
+			!(await recreation) ||
+			generation !== this._serviceGeneration ||
+			!this.isFeatureEnabled ||
+			!this.isWorkspaceEnabled
+		)
+			return
+
+		if (this._sembleProvider) {
+			await this._sembleProvider.startIndexing()
+		} else {
+			this.startIndexingInBackground()
+		}
 	}
 
 	private startIndexingInBackground(): void {
@@ -270,11 +287,12 @@ export class CodeIndexManager {
 	 */
 	public async recoverFromError(): Promise<void> {
 		// Prevent race conditions from multiple rapid recovery attempts
-		if (this._isRecoveringFromError) {
+		if (this._disposed || this._isRecoveringFromError) {
 			return
 		}
 
 		this._isRecoveringFromError = true
+		this._serviceGeneration++
 		try {
 			// Dispose the watcher before recovery clears its owner.
 			this._orchestrator?.stopWatcher()
@@ -288,6 +306,7 @@ export class CodeIndexManager {
 			// This ensures a clean slate even if state update failed
 			this._configManager = undefined
 			this._serviceFactory = undefined
+			this.disposeIgnoreController()
 			this._orchestrator = undefined
 			this._searchService = undefined
 			this._sembleProvider = undefined
@@ -301,12 +320,21 @@ export class CodeIndexManager {
 	 * Cleans up the manager instance.
 	 */
 	public dispose(): void {
+		if (this._disposed) return
+		this._disposed = true
+		this._serviceGeneration++
 		this.stopIndexing()
+		this.disposeIgnoreController()
 		if (this._sembleProvider) {
 			this._sembleProvider.dispose()
 			this._sembleProvider = undefined
 		}
 		this._stateManager.dispose()
+	}
+
+	private disposeIgnoreController(): void {
+		this._rooIgnoreController?.dispose()
+		this._rooIgnoreController = undefined
 	}
 
 	/**
@@ -353,11 +381,12 @@ export class CodeIndexManager {
 	 * Private helper method to recreate services with current configuration.
 	 * Used by both initialize() and handleSettingsChange().
 	 */
-	private async _recreateServices(): Promise<void> {
-		// Stop watcher if it exists
-		if (this._orchestrator) {
-			this.stopWatcher()
-		}
+	private async _recreateServices(): Promise<boolean> {
+		if (this._disposed) return false
+		const generation = ++this._serviceGeneration
+		const isCurrent = () => generation === this._serviceGeneration
+		this._orchestrator?.stopIndexing()
+		this.disposeIgnoreController()
 		// Dispose existing semble provider if switching away
 		if (this._sembleProvider) {
 			this._sembleProvider.dispose()
@@ -366,16 +395,17 @@ export class CodeIndexManager {
 		// Clear existing services to ensure clean state
 		this._orchestrator = undefined
 		this._searchService = undefined
+		this._serviceFactory = undefined
 
 		// Branch: if provider is "semble", create SembleProvider instead of external services
 		if (this._configManager!.currentEmbedderProvider === "semble") {
 			this._sembleProvider = new SembleProvider(this.workspacePath, this.context, this._stateManager)
 			await this._sembleProvider.initialize()
-			return
+			return isCurrent()
 		}
 
 		// (Re)Initialize service factory for external providers
-		this._serviceFactory = new CodeIndexServiceFactory(
+		const serviceFactory = new CodeIndexServiceFactory(
 			this._configManager!,
 			this.workspacePath,
 			this._cacheManager!,
@@ -386,7 +416,7 @@ export class CodeIndexManager {
 
 		if (!workspacePath) {
 			this._stateManager.setSystemState("Standby", "")
-			return
+			return false
 		}
 
 		// Create .gitignore instance
@@ -396,6 +426,7 @@ export class CodeIndexManager {
 			ignoreInstance.add(content)
 			ignoreInstance.add(".gitignore")
 		} catch (error) {
+			if (!isCurrent()) return false
 			// Should never happen: reading file failed even though it exists
 			console.error("Unexpected error loading .gitignore:", error)
 			TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
@@ -405,39 +436,51 @@ export class CodeIndexManager {
 			})
 		}
 
+		if (!isCurrent()) return false
+
 		// Create RooIgnoreController instance
 		const rooIgnoreController = new RooIgnoreController(workspacePath)
-		await rooIgnoreController.initialize()
+		this._rooIgnoreController = rooIgnoreController
+		try {
+			await rooIgnoreController.initialize()
+			if (!isCurrent() || this._rooIgnoreController !== rooIgnoreController) return false
 
-		// (Re)Create shared service instances
-		const { embedder, vectorStore, scanner, fileWatcher } = this._serviceFactory.createServices(
-			this.context,
-			this._cacheManager!,
-			ignoreInstance,
-			rooIgnoreController,
-		)
+			// (Re)Create shared service instances
+			const { embedder, vectorStore, scanner, fileWatcher } = serviceFactory.createServices(
+				this.context,
+				this._cacheManager!,
+				ignoreInstance,
+				rooIgnoreController,
+			)
 
-		// (Re)Initialize orchestrator
-		this._orchestrator = new CodeIndexOrchestrator(
-			this._configManager!,
-			this._stateManager,
-			this.workspacePath,
-			this._cacheManager!,
-			vectorStore,
-			scanner,
-			fileWatcher,
-		)
+			// (Re)Initialize orchestrator
+			this._orchestrator = new CodeIndexOrchestrator(
+				this._configManager!,
+				this._stateManager,
+				this.workspacePath,
+				this._cacheManager!,
+				vectorStore,
+				scanner,
+				fileWatcher,
+			)
 
-		// (Re)Initialize search service
-		this._searchService = new CodeIndexSearchService(
-			this._configManager!,
-			this._stateManager,
-			embedder,
-			vectorStore,
-		)
+			// (Re)Initialize search service
+			this._searchService = new CodeIndexSearchService(
+				this._configManager!,
+				this._stateManager,
+				embedder,
+				vectorStore,
+			)
 
-		// Clear any error state after successful recreation
-		this._stateManager.setSystemState("Standby", "")
+			this._serviceFactory = serviceFactory
+			// Clear any error state after successful recreation
+			this._stateManager.setSystemState("Standby", "")
+			return isCurrent()
+		} catch (error) {
+			if (!isCurrent()) return false
+			if (this._rooIgnoreController === rooIgnoreController) this.disposeIgnoreController()
+			throw error
+		}
 	}
 
 	/**
@@ -447,8 +490,10 @@ export class CodeIndexManager {
 	 * If the configuration changes require a restart, the service will be restarted.
 	 */
 	public async handleSettingsChange(): Promise<void> {
-		if (this._configManager) {
-			const { requiresRestart } = await this._configManager.loadConfiguration()
+		const configManager = this._configManager
+		if (!this._disposed && configManager) {
+			const { requiresRestart } = await configManager.loadConfiguration()
+			if (this._disposed || this._configManager !== configManager) return
 
 			const isFeatureEnabled = this.isFeatureEnabled
 			const isFeatureConfigured = this.isFeatureConfigured
@@ -460,16 +505,9 @@ export class CodeIndexManager {
 				return
 			}
 
-			if (requiresRestart && isFeatureEnabled && isFeatureConfigured) {
+			if (requiresRestart && isFeatureConfigured && this.isWorkspaceEnabled) {
 				try {
-					// Ensure cacheManager is initialized before recreating services
-					if (!this._cacheManager) {
-						this._cacheManager = new CacheManager(this.context, this.workspacePath)
-						await this._cacheManager.initialize()
-					}
-
-					// Recreate services with new configuration
-					await this._recreateServices()
+					await this.recreateAndStartServices(configManager)
 				} catch (error) {
 					// Error state already set in _recreateServices
 					console.error("Failed to recreate services:", error)

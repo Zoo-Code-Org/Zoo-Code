@@ -12,7 +12,14 @@ import { makeUri } from "../../../test-utils/vscode"
 
 vi.mock("../processors/parser", () => ({ codeParser: {} }))
 vi.mock("../processors/file-preparation", () => ({ FilePreparation: class {} }))
-vi.mock("../../../core/ignore/RooIgnoreController", () => ({ RooIgnoreController: class {} }))
+vi.mock("../../../core/ignore/RooIgnoreController", () => ({
+	RooIgnoreController: class {
+		initialize() {
+			return Promise.resolve()
+		}
+		dispose() {}
+	},
+}))
 vi.mock("@roo-code/telemetry", () => ({ TelemetryService: { instance: { captureEvent: vi.fn() } } }))
 vi.mock("vscode", () => {
 	class EventEmitter<T> {

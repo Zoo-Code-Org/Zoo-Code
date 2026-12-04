@@ -11,16 +11,19 @@ import { isPathInIgnoredDirectory } from "../../glob/ignore-utils"
 export class FilePreparation {
 	constructor(private readonly dependencies: FilePreparationDependencies) {}
 
-	public async prepareFile(filePath: string): Promise<FileProcessingResult> {
+	public async prepareFile(filePath: string, signal?: AbortSignal): Promise<FileProcessingResult> {
 		const dependencies = this.dependencies
 		let embeddingOutcome: FileProcessingResult["embeddingOutcome"]
 		try {
+			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			const skipReason = await this.getSkipReason(filePath)
 			if (skipReason !== undefined) {
 				return this.skippedResult(filePath, skipReason)
 			}
 
+			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			const fileContent = await dependencies.fileSystem.readFile(Uri.file(filePath))
+			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			const content = Buffer.from(fileContent).toString("utf-8")
 			const newHash = createHash("sha256").update(content).digest("hex")
 
@@ -29,6 +32,7 @@ export class FilePreparation {
 			}
 
 			const blocks = await dependencies.parser.parseFile(filePath, { content, fileHash: newHash })
+			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			let pointsToUpsert: PointStruct[] = []
 			if (dependencies.embedder && blocks.length > 0) {
 				let embeddings: number[][]
