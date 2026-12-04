@@ -20,6 +20,7 @@ type BaseOpenAiCompatibleProviderOptions<ModelName extends string> = ApiHandlerO
 	baseURL: string
 	defaultProviderModelId: ModelName
 	providerModels: Record<ModelName, ModelInfo>
+	defaultTemperature?: number
 }
 
 export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
@@ -30,6 +31,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 	protected readonly baseURL: string
 	protected readonly defaultProviderModelId: ModelName
 	protected readonly providerModels: Record<ModelName, ModelInfo>
+	protected readonly defaultTemperature: number | undefined
 
 	protected readonly options: ApiHandlerOptions
 
@@ -40,6 +42,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		baseURL,
 		defaultProviderModelId,
 		providerModels,
+		defaultTemperature,
 		...options
 	}: BaseOpenAiCompatibleProviderOptions<ModelName>) {
 		super()
@@ -48,6 +51,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		this.baseURL = baseURL
 		this.defaultProviderModelId = defaultProviderModelId
 		this.providerModels = providerModels
+		this.defaultTemperature = defaultTemperature
 
 		this.options = options
 
@@ -83,8 +87,12 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
 			model,
 			max_tokens,
-			// Only send temperature when the user set a custom value (#242).
-			...(this.options.modelTemperature != null && { temperature: this.options.modelTemperature }),
+			// Send the custom value, or the declared provider default, or omit (#242).
+			...(this.options.modelTemperature != null
+				? { temperature: this.options.modelTemperature }
+				: this.defaultTemperature != null
+					? { temperature: this.defaultTemperature }
+					: {}),
 			messages: [{ role: "system", content: systemPrompt }, ...convertToOpenAiMessages(messages)],
 			stream: true,
 			stream_options: { include_usage: true },

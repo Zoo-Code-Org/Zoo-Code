@@ -41,17 +41,33 @@
 \* non-streaming branch of OpenAiHandler.createMessage never wrote a custom
 \* value. Added: the provider dimension; I1, I2 and I3 range over each sink.
 \* Covered: 0. Added: 2. Gap: 1 (the supportsTemperature gates below).
+\* Round 5 (merge CI on 4ad50bf93: main's new fixture specs pin provider
+\* defaults the merge tree dropped): baseten.spec.ts pins 0.5 for a plain
+\* request and zai.spec.ts pins the reasoning default for GLM thinking. The
+\* merge had stripped the declared defaults, so the request carried no
+\* temperature at all. Added: the baseten sink with its declared default and
+\* the zai thinking path that keeps the reasoning default; invariant
+\* DeclaredDefaultKept. OmitWhenUnset now scopes to a non-thinking request
+\* without a declared default; a custom value still goes out under thinking
+\* for zai (GLM accepts it). Covered: 0. Added: 1. Gap: 1 (the
+\* supportsTemperature gates below).
 \* Failure: the user turns custom temperature off and a provider still writes a
-\* temperature field (often 0), or overwrites an explicit 0, or writes null; or a
-\* budget-thinking request carries a non-neutral temperature.
+\* temperature field (often 0), or overwrites an explicit 0, or writes null; or
+\* a budget-thinking request carries a non-neutral temperature; or a provider
+\* that declares a default for the path loses it and the request omits the
+\* field.
 \* Invariant: no temperature field when the value is nullish and the model is not a
-\* reasoner format. An explicit 0 and any custom number are sent unchanged on a
-\* non-thinking request. A thinking request sends no temperature (Bedrock, DeepSeek)
-\* or the neutral value that getModelParams forces (OpenAiHandler), never the setting.
+\* reasoner format, on a non-thinking request without a declared default. An
+\* explicit 0 and any custom number are sent unchanged on a non-thinking
+\* request. A thinking request sends no temperature (Bedrock, DeepSeek) or the
+\* neutral value that getModelParams forces (OpenAiHandler) or the reasoning
+\* default (zai GLM thinking), never a raw wrong value. A declared default
+\* (baseten) is sent when the value is nullish.
 \* Expect: LegacyDefault, LegacyTruthy, NullPasses, BedrockRetainedDefault,
 \* XaiRetainedDefault and DeepSeekRetainedDefault fail on unset or zero input;
 \* OpenAiDropsZero fails I2, OpenAiDropsCustom fails I3, RawUnderThinking fails
-\* I4. Fixed holds. The provider constants are oracles.
+\* I4, BasDropsDefault and ZaiThinkingOmits fail I5. Fixed holds. The provider
+\* constants are oracles.
 \* BedrockRetainedDefault reproduces the pre-fix Bedrock shape (constructor
 \* clobber plus a non-adaptive send of the default) that round 2 removed.
 \* XaiRetainedDefault and DeepSeekRetainedDefault reproduce the round-4 pre-fix
@@ -60,11 +76,12 @@
 \* field. RawUnderThinking reproduces the bedrock.ts:520 shape of round 2.
 \* Cost: each TLC run takes less than 1 second. Agent work takes about 3 hours
 \* per round.
-\* Result: Fixed holds in 54 states (27 reachable inputs). Every sabotage cfg
+\* Result: Fixed holds in 72 states (36 reachable inputs). Every sabotage cfg
 \* fails the invariant named above. No false alarm was retained.
 \* Gate: Fixed must pass. LegacyDefault, LegacyTruthy, NullPasses,
 \* BedrockRetainedDefault, XaiRetainedDefault, DeepSeekRetainedDefault,
-\* OpenAiDropsZero, OpenAiDropsCustom and RawUnderThinking must fail.
+\* OpenAiDropsZero, OpenAiDropsCustom, RawUnderThinking, BasDropsDefault and
+\* ZaiThinkingOmits must fail.
 \* Property test: src/api/providers/__tests__/temperature-omission.spec.ts.
 \* Not modeled: supportsTemperature capability gates, Bedrock adaptive-thinking
 \* paths, maxTokens and message fields. The thinking dimension models
@@ -76,15 +93,17 @@ EXTENDS TLC
 CONSTANT Variant
 VARIABLES input, phase, sent
 
-Providers == {"bedrock", "openai", "xai", "deepseek"}
+Providers == {"bedrock", "openai", "xai", "deepseek", "zai", "baseten"}
 Settings == {"nullish", "zero", "custom"}
 
 \* Reachable inputs. An R1 reasoner format is an OpenAI-compatible or DeepSeek
-\* model id, never a Bedrock or xAI model. A reasoning budget is a Bedrock
-\* budget_tokens request, an OpenAI-compatible hybrid model, or a DeepSeek V4
-\* thinking request; xAI has no such model. An R1 reasoner is not a budget model.
-Reachable(i) == (i.provider \in {"bedrock", "xai"} => ~i.reasoner)
+\* model id, never a Bedrock, xAI, zai or baseten model. A reasoning budget is
+\* a Bedrock budget_tokens request, an OpenAI-compatible hybrid model, or a
+\* DeepSeek V4 thinking request; xAI has no such model. An R1 reasoner is not a
+\* budget model. Baseten sends plain chat requests, never thinking ones.
+Reachable(i) == (i.provider \in {"bedrock", "xai", "zai", "baseten"} => ~i.reasoner)
                 /\ (i.provider = "xai" => ~i.thinking)
+                /\ (i.provider = "baseten" => ~i.thinking)
                 /\ (i.reasoner => ~i.thinking)
 
 Inputs == {i \in [setting : Settings, reasoner : BOOLEAN, thinking : BOOLEAN, provider : Providers] : Reachable(i)}
@@ -93,11 +112,16 @@ Inputs == {i \in [setting : Settings, reasoner : BOOLEAN, thinking : BOOLEAN, pr
 \* getModelParams forces for a reasoning-budget model.
 SentValues == {"absent", "null", "default", "zero", "custom", "neutral"}
 
-\* Fixed is the rule of round 4. A reasoner format keeps its default when the
-\* value is nullish. A thinking request omits the field (Bedrock, DeepSeek) or
-\* sends the neutral value (OpenAiHandler). Otherwise the setting is sent as is.
+\* Fixed is the rule of round 5. A reasoner format keeps its default when the
+\* value is nullish. A declared provider default (baseten) is sent when the
+\* value is nullish. A zai thinking request sends the reasoning default, any
+\* other thinking request omits the field (or sends the neutral OpenAI value).
+\* Otherwise the setting is sent as is.
 FixedValue(s, r, t, p) ==
     IF r /\ s = "nullish" THEN "default"
+    ELSE IF s # "nullish" /\ t /\ p = "zai" THEN s
+    ELSE IF s = "nullish" /\ p = "baseten" THEN "default"
+    ELSE IF s = "nullish" /\ p = "zai" /\ t THEN "neutral"
     ELSE IF s = "nullish" THEN "absent"
     ELSE IF t /\ p = "openai" THEN "neutral"
     ELSE IF t THEN "absent"
@@ -118,6 +142,8 @@ AssembleValue(s, r, t, p) ==
     ELSE IF Variant = "OpenAiDropsZero" /\ s = "zero" /\ p = "openai" /\ ~t THEN "absent"
     ELSE IF Variant = "OpenAiDropsCustom" /\ s = "custom" /\ p = "openai" /\ ~t THEN "absent"
     ELSE IF Variant = "RawUnderThinking" /\ t /\ s \in {"zero", "custom"} THEN s
+    ELSE IF Variant = "BasDropsDefault" /\ s = "nullish" /\ p = "baseten" THEN "absent"
+    ELSE IF Variant = "ZaiThinkingOmits" /\ s = "nullish" /\ p = "zai" /\ t THEN "absent"
     ELSE FixedValue(s, r, t, p)
 
 Init == /\ input \in Inputs
@@ -136,14 +162,30 @@ TypeOK == /\ input \in Inputs
           /\ phase \in {"source", "assembled"}
           /\ sent \in SentValues
 
-\* I1: unset custom temperature sends no temperature field (F1, F3) in every sink.
+\* A provider that declares a default for the modeled path: baseten on every
+\* request. zai's reasoning default is thinking-only, so it stays out of this
+\* predicate and I1 keeps covering the zai plain path.
+DeclaresDefault(p) == p = "baseten"
+
+\* I1: unset custom temperature sends no temperature field (F1, F3) in every
+\* sink, on a non-thinking request without a declared default.
 OmitWhenUnset == phase = "assembled" /\ input.setting = "nullish" /\ ~input.reasoner
-                  => sent = "absent"
+                  /\ ~input.thinking /\ ~DeclaresDefault(input.provider) => sent = "absent"
 \* I2: an explicit 0 is sent as 0 on a non-thinking request (F2).
 ExplicitZeroKept == phase = "assembled" /\ input.setting = "zero" /\ ~input.thinking => sent = "zero"
 \* I3: a custom number is sent unchanged on a non-thinking request.
 CustomKept == phase = "assembled" /\ input.setting = "custom" /\ ~input.thinking => sent = "custom"
 \* I4: a budget-thinking request never carries the setting; it omits the field
-\* or sends the neutral value (round 4, thread 4688025467).
-ReasoningBudgetNeutral == phase = "assembled" /\ input.thinking => sent \in {"absent", "neutral"}
+\* or sends the neutral value (round 4, thread 4688025467). zai GLM thinking
+\* accepts a custom temperature (main pins a default there), so its custom
+\* value goes out and only its default is pinned by I5.
+ReasoningBudgetNeutral == phase = "assembled" /\ input.thinking /\ input.provider # "zai"
+                  => sent \in {"absent", "neutral"}
+\* I5: a provider that declares a default for the path sends it when the value
+\* is nullish (round 5: main's fixture specs pin baseten 0.5 and the zai GLM
+\* reasoning default; the merge tree dropped both).
+DeclaredDefaultKept ==
+    (phase = "assembled" /\ input.setting = "nullish") =>
+        /\ (input.provider = "baseten" => sent = "default")
+        /\ ((input.provider = "zai" /\ input.thinking) => sent = "neutral")
 ====

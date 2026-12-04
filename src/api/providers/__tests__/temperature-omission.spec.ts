@@ -53,6 +53,7 @@ import {
 
 import { AwsBedrockHandler } from "../bedrock"
 import { DeepSeekHandler } from "../deepseek"
+import { BasetenHandler } from "../baseten"
 import { FireworksHandler } from "../fireworks"
 import { FriendliHandler } from "../friendli"
 import { GeminiHandler } from "../gemini"
@@ -313,6 +314,31 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 		it("I3: sends a custom temperature unchanged", async () => {
 			await collectStream(make({ modelTemperature: 0.7 }).createMessage("system", userMessage))
 			expect(mockCreate.mock.calls[0][0].temperature).toBe(0.7)
+		})
+	})
+
+	// Baseten declares 0.5 in its constructor (main's baseten.spec.ts pins it for
+	// a plain request), so the shared base path sends it instead of omitting.
+	describe("BasetenHandler (declared default, base-openai-compatible createStream)", () => {
+		const make = (options: Partial<ApiHandlerOptions> = {}) =>
+			new BasetenHandler({ basetenApiKey: "test-key", ...options })
+
+		it.each([undefined, null])(
+			"I5: sends the declared 0.5 default when custom temperature is %s",
+			async (modelTemperature) => {
+				await collectStream(make({ modelTemperature }).createMessage("system", userMessage))
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(0.5)
+			},
+		)
+
+		it("I2: sends an explicit custom temperature of 0", async () => {
+			await collectStream(make({ modelTemperature: 0 }).createMessage("system", userMessage))
+			expect(mockCreate.mock.calls[0][0].temperature).toBe(0)
+		})
+
+		it("I3: sends a custom temperature unchanged", async () => {
+			await collectStream(make({ modelTemperature: 0.2 }).createMessage("system", userMessage))
+			expect(mockCreate.mock.calls[0][0].temperature).toBe(0.2)
 		})
 	})
 
@@ -1058,12 +1084,14 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 		})
 
 		it.each([undefined, null])(
-			"I1: omits temperature when custom temperature is %s (thinking path)",
+			"I5: sends the model reasoning default when custom temperature is %s (thinking path)",
 			async (modelTemperature) => {
 				await collectStream(
 					make({ apiModelId: "glm-5.3", modelTemperature }).createMessage("system", userMessage),
 				)
-				expect("temperature" in mockCreate.mock.calls[0][0]).toBe(false)
+				// glm-5.3 declares defaultTemperature 1; main pins it for GLM thinking
+				// requests (merge round 5), so the thinking path keeps it.
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(1)
 			},
 		)
 

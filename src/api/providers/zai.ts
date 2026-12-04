@@ -5,6 +5,7 @@ import {
 	internationalZAiDefaultModelId,
 	mainlandZAiDefaultModelId,
 	type ModelInfo,
+	ZAI_DEFAULT_TEMPERATURE,
 	zaiApiLineConfigs,
 	getZAiModels,
 } from "@roo-code/types"
@@ -97,8 +98,10 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 		const params: ZAiChatCompletionParams = {
 			model,
 			max_tokens,
-			// Only send temperature when the user set a custom value (#242).
-			...(this.options.modelTemperature != null && { temperature: this.options.modelTemperature }),
+			// A thinking request keeps the model's reasoning default when no custom value is set (#242).
+			...(this.options.modelTemperature != null
+				? { temperature: this.options.modelTemperature }
+				: { temperature: info.defaultTemperature ?? ZAI_DEFAULT_TEMPERATURE }),
 			messages: [{ role: "system", content: systemPrompt }, ...convertedMessages],
 			stream: true,
 			stream_options: { include_usage: true },
