@@ -66,7 +66,7 @@ export interface ExtensionHostOptions {
 	mode: string
 	reasoningEffort?: ReasoningEffortExtended | "unspecified" | "disabled"
 	consecutiveMistakeLimit?: number
-	provider: SupportedProvider
+	provider?: SupportedProvider
 	apiKey?: string
 	model: string
 	workspacePath: string
@@ -227,7 +227,9 @@ export class ExtensionHost extends EventEmitter implements ExtensionHostInterfac
 			experiments: {
 				customTools: true,
 			},
-			...getProviderSettings(this.options.provider, this.options.apiKey, this.options.model),
+			...(this.options.provider
+				? getProviderSettings(this.options.provider, this.options.apiKey, this.options.model)
+				: {}),
 		}
 
 		this.initialSettings = this.options.nonInteractive
