@@ -777,7 +777,16 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			const profileRecordName =
 				payloadProfileName ??
 				(typeof storeProfileName === "string" && storeProfileName.length > 0 ? storeProfileName : "default")
-			await this.sidebarProvider.providerSettingsManager.saveConfig(profileRecordName, values)
+			// The record write carries the payload provider settings, and such a payload is partial: the
+			// caller names what it changes and leaves the rest of the record alone. saveConfig replaces
+			// the record it is given except for the stored provider and the secrets the payload never
+			// named, so a credential-only update would drop the model id the selected profile stored -
+			// the loss the retarget above made reachable (review row 4795553796). The write asks for
+			// the record unmentioned fields to be kept. A display-only payload names no provider setting
+			// and keeps the replace contract this record has always had.
+			await this.sidebarProvider.providerSettingsManager.saveConfig(profileRecordName, values, {
+				preserveOmittedFields: namesProviderSetting,
+			})
 			committed.push("profile record")
 		}
 		if (values.modeApiConfigs) {

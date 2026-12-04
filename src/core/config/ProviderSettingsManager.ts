@@ -464,11 +464,16 @@ export class ProviderSettingsManager {
 	 *
 	 * replaceSecrets is for compensation paths: the record it is given becomes the
 	 * whole record, so a rollback also drops a secret the failed save re-attached.
+	 *
+	 * preserveOmittedFields says the payload is partial rather than the whole record: the
+	 * record keeps the fields the payload never named. The caller that knows its payload
+	 * names only what it changes says so here, inside the same critical section that reads
+	 * the stored record, so a kept field cannot come from a read that raced the write.
 	 */
 	public async saveConfig(
 		name: string,
 		config: ProviderSettingsWithId,
-		options: { replaceSecrets?: boolean } = {},
+		options: { replaceSecrets?: boolean; preserveOmittedFields?: boolean } = {},
 	): Promise<string> {
 		try {
 			return await this.lock(async () => {
@@ -492,6 +497,18 @@ export class ProviderSettingsManager {
 				const preservedSecrets = options.replaceSecrets
 					? {}
 					: this.unmentionedSecretFields(providerProfiles.apiConfigs[name], normalizedConfig)
+				// A partial provider-settings write keeps the fields the payload never named. Without it the
+				// record is handed back with only the stored provider and the unmentioned secrets, so a
+				// credential-only update dropped the model id the selected profile stored (review row
+				// 4795553796, which the retarget of row 4784331748 made reachable). Presence is the test
+				// here too, so a field the payload names keeps the payload value and a clear still clears.
+				// The parse below stays the authority over every key, so a kept field outside the
+				// effective provider family is stripped like any other. A compensation path hands back the
+				// exact record it captured and keeps nothing.
+				const preservedFields =
+					options.preserveOmittedFields && !options.replaceSecrets
+						? this.unmentionedNonSecretFields(providerProfiles.apiConfigs[name], normalizedConfig)
+						: {}
 				// The provider filter runs over the merged record, not over the caller payload alone. A
 				// preserved secret belongs to the provider the stored record had before the save, so filtering
 				// before the merge let a provider switch revive the key the merge had just rescued: the record
@@ -510,6 +527,7 @@ export class ProviderSettingsManager {
 						? normalizedConfig.apiProvider
 						: providerProfiles.apiConfigs[name]?.apiProvider
 				const mergedConfig = {
+					...preservedFields,
 					...normalizedConfig,
 					...(typeof effectiveApiProvider === "string" ? { apiProvider: effectiveApiProvider } : {}),
 					...preservedSecrets,
@@ -866,6 +884,31 @@ export class ProviderSettingsManager {
 			if (typeof value === "string" && isSecretStateKey(key) && !(key in incoming)) {
 				preserved[key] = value
 			}
+		}
+		return preserved
+	}
+
+	/**
+	 * The record fields a partial save never named, restricted to non-secrets the stored record
+	 * already holds. Secrets are the half above and the id is decided before the merge, so
+	 * neither is kept here. Presence is the test, not truthiness: a key the incoming record
+	 * names keeps the incoming value, which is what lets a partial save clear a field by
+	 * naming it. The parse in saveConfig stays the authority over every key, so a kept key
+	 * that does not belong to the effective provider is stripped after the merge.
+	 */
+	private unmentionedNonSecretFields(
+		stored: ProviderSettingsWithId | undefined,
+		incoming: Record<string, unknown>,
+	): Record<string, unknown> {
+		if (!stored) {
+			return {}
+		}
+		const preserved: Record<string, unknown> = {}
+		for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
+			if (key === "id" || isSecretStateKey(key) || key in incoming) {
+				continue
+			}
+			preserved[key] = value
 		}
 		return preserved
 	}
