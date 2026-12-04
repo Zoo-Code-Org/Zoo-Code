@@ -9,7 +9,8 @@ EXTENDS Naturals, Sequences
 \* Scope: one server, two toggle requests, and one restart. The write result is an oracle.
 \* Gap: another window or editor writes the settings file during a toggle or restart.
 \* Gap: a disable during the restart cleanup finds no row. It fails with a visible error.
-\* Gap: updateServerToolList and deleteServer still read the file outside the write lock.
+\* Review #2762 finding #5: sibling writers now merge under the lock.
+\* McpSettingsWriters and its property tests cover this former gap. No toggle action changed.
 \* Expect: Fixed holds. Unordered, NoResume, and UnguardedRestart each fail.
 \* Order: the PR #2762 review came before these invariants. Review ratchet: added 4, gap 0.
 \* Property test: src/services/mcp/__tests__/mcp-server-toggle.integration.spec.ts.

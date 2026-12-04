@@ -171,6 +171,13 @@ const McpSettingsSchema = z.object({
 	mcpServers: z.record(z.string(), ServerConfigSchema),
 })
 
+// Writers preserve fields that this extension does not read.
+const McpSettingsDocumentSchema = z
+	.object({
+		mcpServers: z.record(z.string(), z.record(z.string(), z.unknown())),
+	})
+	.passthrough()
+
 export class McpHub {
 	private readonly serverListEvents = new EventEmitter()
 	private serverListKey?: string
@@ -203,8 +210,7 @@ export class McpHub {
 	isConnecting: boolean = false
 	private refCount: number = 0 // Reference counter for active clients
 	private configChangeDebounceTimers: Map<string, NodeJS.Timeout> = new Map()
-	private isProgrammaticUpdate: boolean = false
-	private flagResetTimer?: NodeJS.Timeout
+	private programmaticConfigs = new Map<string, unknown>()
 	private sanitizedNameRegistry: Map<string, string> = new Map()
 	private initializationPromise: Promise<void>
 	private secretStorage?: SecretStorageService
@@ -354,11 +360,6 @@ export class McpHub {
 	 * Debounced wrapper for handling config file changes
 	 */
 	private debounceConfigChange(filePath: string, source: "global" | "project"): void {
-		// Skip processing if this is a programmatic update to prevent unnecessary server restarts
-		if (this.isProgrammaticUpdate) {
-			return
-		}
-
 		const key = `${source}-${filePath}`
 
 		// Clear existing timer if any
@@ -389,6 +390,10 @@ export class McpHub {
 				vscode.window.showErrorMessage(errorMessage)
 				return
 			}
+
+			const expected = this.programmaticConfigs.get(path.resolve(filePath))
+			if (expected && deepEqual(expected, config)) return
+			this.programmaticConfigs.delete(path.resolve(filePath))
 
 			const result = McpSettingsSchema.safeParse(config)
 
@@ -733,11 +738,11 @@ export class McpHub {
 	): Promise<void> {
 		// A later removal also cancels setup before a connection exists.
 		const removal = this.deleteConnection(name, source, preservedFlow)
-		const revision = this.connectionRemovals.get(`${name}:${source}`)
+		const revision = this.connectionRemovals.get(connectionKey(name, source))
 		const isCurrentAttempt = () =>
 			!this.isDisposed &&
 			preservedFlow?.phase !== "ended" &&
-			this.connectionRemovals.get(`${name}:${source}`) === revision
+			this.connectionRemovals.get(connectionKey(name, source)) === revision
 		await removal
 		if (!isCurrentAttempt()) return
 
@@ -1113,7 +1118,7 @@ export class McpHub {
 		config: z.infer<typeof ServerConfigSchema>,
 		revision: number | undefined,
 	): void {
-		if (this.connectionRemovals.get(`${name}:${source}`) !== revision) return
+		if (this.connectionRemovals.get(connectionKey(name, source)) !== revision) return
 		const current = this.findConnection(name, source)
 		if (current && current.server.status !== "connecting") return
 		// Detach first, then publish the error row before resource cleanup can yield.
@@ -1148,7 +1153,7 @@ export class McpHub {
 		const { name } = connection.server
 		const source = connection.server.source ?? "global"
 		const validatedConfig = this.validateServerConfig(config, name)
-		const key = `${name}:${source}`
+		const key = connectionKey(name, source)
 		const removal = this.deleteConnection(name, source, flow)
 		const revision = this.connectionRemovals.get(key)
 		await removal
@@ -1272,7 +1277,7 @@ export class McpHub {
 		}
 		if (tokenToUse && this.isFreshToken(tokenToUse)) {
 			const tokenKey = JSON.stringify([serverUrl, oauthClientId, tokenToUse.tokens?.access_token])
-			const retryKey = `${name}:${source}`
+			const retryKey = connectionKey(name, source)
 			const retryState = this.oauthTokenRetries.get(retryKey)
 			const attempt = retryState && retryState.tokenKey === tokenKey ? retryState.count + 1 : 1
 			if (attempt > OAUTH_TOKEN_RETRY_MAX_ATTEMPTS) {
@@ -1636,8 +1641,8 @@ export class McpHub {
 		const connections = this.connections.filter(
 			(connection) => connection.server.name === name && (!source || connection.server.source === source),
 		)
-		for (const serverSource of source ? [source] : ["global", "project"]) {
-			const key = `${name}:${serverSource}`
+		for (const serverSource of source ? [source] : (["global", "project"] as const)) {
+			const key = connectionKey(name, serverSource)
 			this.connectionRemovals.set(key, (this.connectionRemovals.get(key) ?? 0) + 1)
 		}
 		// Detach before cleanup yields. Identity checks now reject every closing connection.
@@ -1833,7 +1838,7 @@ export class McpHub {
 			}
 			try {
 				const removal = this.deleteConnection(serverName, connection.server.source)
-				const key = `${serverName}:${connection.server.source ?? "global"}`
+				const key = connectionKey(serverName, connection.server.source ?? "global")
 				const revision = this.connectionRemovals.get(key)
 				await removal
 				// Parse the config to validate it
@@ -2134,65 +2139,59 @@ export class McpHub {
 	 * @param configUpdate The configuration updates to apply
 	 * @param source Whether to update the global or project config
 	 */
-	private async updateServerConfig(
+	private updateServerConfig(
 		serverName: string,
-		configUpdate: Record<string, any>,
+		configUpdate: Record<string, unknown>,
 		source: "global" | "project" = "global",
 	): Promise<void> {
-		// Determine which config file to update
-		let configPath: string
-		if (source === "project") {
-			const projectMcpPath = await this.getProjectMcpPath()
-			if (!projectMcpPath) {
-				throw new Error("Project MCP configuration file not found")
-			}
-			configPath = projectMcpPath
-		} else {
-			configPath = await this.getMcpSettingsFilePath()
-		}
+		return this.mutateServerConfig(serverName, source, (current) => ({
+			...configUpdate,
+			alwaysAllow: configUpdate.alwaysAllow ?? current.alwaysAllow ?? [],
+		}))
+	}
 
-		// Ensure the settings file exists and is accessible
+	/** Reads and changes one server under the file lock, then updates the local readers. */
+	private async mutateServerConfig(
+		serverName: string,
+		source: "global" | "project",
+		update: (current: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+	): Promise<void> {
+		const configPath = source === "project" ? await this.getProjectMcpPath() : await this.getMcpSettingsFilePath()
+		if (!configPath) throw new Error("Project MCP configuration file not found")
+		const normalizedPath = process.platform === "win32" ? configPath.replace(/\\/g, "/") : configPath
 		try {
-			await fs.access(configPath)
-		} catch (error) {
-			console.error("Settings file not accessible:", error)
+			await fs.access(normalizedPath)
+		} catch {
 			throw new Error("Settings file not accessible")
 		}
 
-		// The merge callback runs under the file lock, so another writer cannot lose its change.
-		const merge = (existing: unknown) => {
-			const config = z
-				.object({ mcpServers: z.record(z.string(), z.record(z.string(), z.unknown())) })
-				.safeParse(existing)
-			if (!config.success) {
-				throw new Error("Invalid config structure")
-			}
-			const { mcpServers } = config.data
-			if (!mcpServers[serverName]) {
-				throw new Error(`Server ${serverName} not found in config`)
-			}
-
-			const serverConfig = { ...mcpServers[serverName], ...configUpdate }
-			// Ensure required fields exist
-			serverConfig.alwaysAllow ||= []
-
-			return { mcpServers: { ...mcpServers, [serverName]: serverConfig } }
-		}
-
-		// Set flag to prevent file watcher from triggering server restart
-		if (this.flagResetTimer) {
-			clearTimeout(this.flagResetTimer)
-		}
-		this.isProgrammaticUpdate = true
-		try {
-			await safeWriteJson(configPath, {}, { prettyPrint: true, merge })
-		} finally {
-			// Reset flag after watcher debounce period (non-blocking)
-			this.flagResetTimer = setTimeout(() => {
-				this.isProgrammaticUpdate = false
-				this.flagResetTimer = undefined
-			}, 600)
-		}
+		let savedConfig: unknown
+		let appliedUpdate: Record<string, unknown> = {}
+		await safeWriteJson(
+			normalizedPath,
+			{},
+			{
+				prettyPrint: true,
+				merge: (existing) => {
+					const parsed = McpSettingsDocumentSchema.safeParse(existing)
+					if (!parsed.success) throw new Error("Invalid config structure")
+					const config = parsed.data
+					const current = config.mcpServers[serverName]
+					if (!current) throw new Error(`Server ${serverName} not found in config`)
+					appliedUpdate = update(current)
+					config.mcpServers[serverName] = { ...current, ...appliedUpdate }
+					savedConfig = config
+					return config
+				},
+			},
+		)
+		this.programmaticConfigs.set(path.resolve(normalizedPath), savedConfig)
+		const connection = this.findConnection(serverName, source)
+		if (connection)
+			connection.server.config = JSON.stringify({
+				...JSON.parse(connection.server.config || "{}"),
+				...appliedUpdate,
+			})
 	}
 
 	public async updateServerTimeout(
@@ -2249,32 +2248,24 @@ export class McpHub {
 				throw new Error("Settings file not accessible")
 			}
 
-			const content = await fs.readFile(configPath, "utf-8")
-			const config = JSON.parse(content)
-
-			// Validate the config structure
-			if (!config || typeof config !== "object") {
-				throw new Error("Invalid config structure")
-			}
-
-			if (!config.mcpServers || typeof config.mcpServers !== "object") {
-				config.mcpServers = {}
-			}
-
-			// Remove the server from the settings
-			if (config.mcpServers[serverName]) {
-				delete config.mcpServers[serverName]
-
-				// Write the entire config back
-				const updatedConfig = {
-					mcpServers: config.mcpServers,
-				}
-
-				await safeWriteJson(configPath, updatedConfig, { prettyPrint: true })
-
-				// Update server connections with the correct source
-				await this.updateServerConnections(config.mcpServers, serverSource)
-
+			let deleted = false
+			let servers: Record<string, Record<string, unknown>> = {}
+			await safeWriteJson(
+				configPath,
+				{},
+				{
+					prettyPrint: true,
+					merge: (existing) => {
+						const config = McpSettingsDocumentSchema.parse(existing)
+						servers = config.mcpServers ?? {}
+						deleted = Object.hasOwn(servers, serverName)
+						delete servers[serverName]
+						return { ...config, mcpServers: servers }
+					},
+				},
+			)
+			if (deleted) {
+				await this.updateServerConnections(servers, serverSource)
 				vscode.window.showInformationMessage(t("mcp:info.server_deleted", { serverName }))
 			} else {
 				vscode.window.showWarningMessage(t("mcp:info.server_not_found", { serverName }))
@@ -2331,7 +2322,7 @@ export class McpHub {
 			timeout = 60 * 1000
 		}
 
-		const retryKey = `${serverName}:${source ?? connection.server.source ?? "global"}`
+		const retryKey = connectionKey(serverName, source ?? connection.server.source ?? "global")
 		// A successful call shows that the server accepts the token, so the retry bound starts again.
 		const request = async (target: ConnectedMcpConnection) => {
 			const result = await target.client.request(
@@ -2422,72 +2413,14 @@ export class McpHub {
 			throw new Error(`Server ${serverName} with source ${source} not found`)
 		}
 
-		// Determine the correct config path based on the source
-		let configPath: string
-		if (source === "project") {
-			// Get project MCP config path
-			const projectMcpPath = await this.getProjectMcpPath()
-			if (!projectMcpPath) {
-				throw new Error("Project MCP configuration file not found")
+		await this.mutateServerConfig(serverName, source, (current) => {
+			const list = z.array(z.string()).optional().parse(current[listName]) ?? []
+			return {
+				[listName]: addTool ? [...new Set([...list, toolName])] : list.filter((name) => name !== toolName),
 			}
-			configPath = projectMcpPath
-		} else {
-			// Get global MCP settings path
-			configPath = await this.getMcpSettingsFilePath()
-		}
-
-		// Normalize path for cross-platform compatibility
-		// Use a consistent path format for both reading and writing
-		const normalizedPath = process.platform === "win32" ? configPath.replace(/\\/g, "/") : configPath
-
-		// Read the appropriate config file
-		const content = await fs.readFile(normalizedPath, "utf-8")
-		const config = JSON.parse(content)
-
-		if (!config.mcpServers) {
-			config.mcpServers = {}
-		}
-
-		if (!config.mcpServers[serverName]) {
-			config.mcpServers[serverName] = {
-				type: "stdio",
-				command: "node",
-				args: [], // Default to an empty array; can be set later if needed
-			}
-		}
-
-		if (!config.mcpServers[serverName][listName]) {
-			config.mcpServers[serverName][listName] = []
-		}
-
-		const targetList = config.mcpServers[serverName][listName]
-		const toolIndex = targetList.indexOf(toolName)
-
-		if (addTool && toolIndex === -1) {
-			targetList.push(toolName)
-		} else if (!addTool && toolIndex !== -1) {
-			targetList.splice(toolIndex, 1)
-		}
-
-		// Set flag to prevent file watcher from triggering server restart
-		if (this.flagResetTimer) {
-			clearTimeout(this.flagResetTimer)
-		}
-		this.isProgrammaticUpdate = true
-		try {
-			await safeWriteJson(normalizedPath, config, { prettyPrint: true })
-		} finally {
-			// Reset flag after watcher debounce period (non-blocking)
-			this.flagResetTimer = setTimeout(() => {
-				this.isProgrammaticUpdate = false
-				this.flagResetTimer = undefined
-			}, 600)
-		}
-
-		if (connection) {
-			connection.server.tools = await this.fetchToolsList(serverName, source)
-			await this.notifyWebviewOfServerChanges()
-		}
+		})
+		connection.server.tools = await this.fetchToolsList(serverName, source)
+		await this.notifyWebviewOfServerChanges()
 	}
 
 	async toggleToolAlwaysAllow(
@@ -2592,16 +2525,9 @@ export class McpHub {
 
 		this.configChangeDebounceTimers.clear()
 
-		// Clear flag reset timer and reset programmatic update flag
-		if (this.flagResetTimer) {
-			clearTimeout(this.flagResetTimer)
-			this.flagResetTimer = undefined
-		}
-
-		this.isProgrammaticUpdate = false
-
 		for (const flow of this.oauthFlows.values()) flow.finish("removed")
 		this.oauthTokenRetries.clear()
+		this.programmaticConfigs.clear()
 
 		this.removeAllFileWatchers()
 
@@ -2629,4 +2555,9 @@ export class McpHub {
 
 		this.disposables.forEach((d) => d.dispose())
 	}
+}
+
+/** Keeps connection ownership and retry counters in the same source namespace. */
+function connectionKey(name: string, source: "global" | "project"): string {
+	return `${name}:${source}`
 }

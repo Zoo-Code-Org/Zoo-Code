@@ -86,6 +86,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	// when the redirect URI port changes between sessions.
 	private _clientInfo?: OAuthClientInformationFull
 	private _closed = false
+	private _refreshGeneration = 0
 	private _refreshPromise: Promise<OAuthTokens> | null = null
 	/** Stored by redirectToAuthorization(); opened on-demand via openBrowser(). */
 	private _pendingAuthorizationUrl: URL | null = null
@@ -404,7 +405,10 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		// Access token is expired or near expiry. Try to refresh if we have a refresh token.
 		if (data.tokens.refresh_token) {
 			// Without discovery the issuer is unknown. Keep the data for a later attempt.
-			if (!this._authServerMeta) return undefined
+			if (!this._authServerMeta) {
+				console.warn("[MCP OAuth] Token refresh deferred: authorization server discovery is not available")
+				return undefined
+			}
 
 			// Never send the refresh token to an authorization server other than the one
 			// that issued it. Data without an issuer (saved by older versions) is cleared.
@@ -439,7 +443,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			} catch (error) {
 				console.error(`Failed to refresh MCP OAuth token for ${this._serverUrl}:`, error)
 				// Delete only a refresh token that the server rejected. A temporary error keeps it.
-				if (error instanceof Error && error.message.includes("invalid_grant")) {
+				if (error instanceof RefreshTokenRejectedError) {
 					const current = await this._secretStorage.getOAuthData(this._serverUrl, this._configuredClientId)
 					if (current?.tokens.refresh_token === data.tokens.refresh_token) {
 						await this._secretStorage.deleteOAuthData(this._serverUrl, this._configuredClientId)
@@ -680,6 +684,14 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			throw new Error("No token_endpoint in auth server metadata — cannot refresh token")
 		}
 
+		const endpoint = new URL(this._authServerMeta.token_endpoint as string)
+		const loopbackHttp =
+			endpoint.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)
+		if ((endpoint.protocol !== "https:" && !loopbackHttp) || endpoint.username || endpoint.password) {
+			throw new Error("Unsafe OAuth token endpoint")
+		}
+		const generation = this._refreshGeneration
+
 		const clientId = clientIdOverride ?? this._clientInfo?.client_id
 		if (!clientId) {
 			throw new Error("No client information — registerClientIfNeeded() must be called first")
@@ -702,6 +714,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 
 		const response = await fetch(this._authServerMeta.token_endpoint as string, {
 			method: "POST",
+			redirect: "manual",
 			headers: {
 				"Content-Type": "application/x-www-form-urlencoded",
 				Accept: "application/json",
@@ -711,7 +724,15 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 
 		if (!response.ok) {
 			const errorBody = await response.text().catch(() => "")
-			throw new Error(`Token refresh failed: HTTP ${response.status} ${errorBody}`)
+			let errorCode: unknown
+			try {
+				const body: unknown = JSON.parse(errorBody)
+				if (body && typeof body === "object" && "error" in body) errorCode = body.error
+			} catch {
+				// A non-JSON response is not an OAuth rejection.
+			}
+			if (response.status === 400 && errorCode === "invalid_grant") throw new RefreshTokenRejectedError()
+			throw new Error(`Token refresh failed: HTTP ${response.status}`)
 		}
 
 		const tokens = (await response.json()) as OAuthTokens
@@ -719,12 +740,18 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			...tokens,
 			refresh_token: tokens.refresh_token ?? refreshToken,
 		}
+		const current = await this._secretStorage.getOAuthData(this._serverUrl, this._configuredClientId)
+		if (generation !== this._refreshGeneration || this._closed || current?.tokens.refresh_token !== refreshToken) {
+			throw new Error("OAuth token refresh is no longer current")
+		}
 		await this.saveTokens(mergedTokens, clientId)
 		return mergedTokens
 	}
 
 	/** Close the local callback server. Always call this when done. */
 	async close(): Promise<void> {
+		this._refreshGeneration++
+		this._closed = true
 		// If a server startup is in flight, wait for it to finish so we don't
 		// close before _server is set (which would leave a dangling server).
 		if (this._ensureServerPromise) {
@@ -733,7 +760,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		// A closed flow must not report its failure to a later flow.
 		this._unreportedAuthCodeFailure = null
 		const server = this._server
-		if (!this._closed && server) {
+		if (server) {
 			this._closed = true
 			const cancel = this._cancelCallbackServer ?? (() => {})
 			// Detach before cancelling so the rejection handler does not record the cancellation.
@@ -788,4 +815,11 @@ function getCallbackAddress(redirectUri?: string): {
 		throw new Error("MCP OAuth redirectUri must specify a valid port")
 	}
 	return { port, host: url.hostname, path: url.pathname }
+}
+
+/** A token endpoint rejected the refresh grant with a structured HTTP 400 response. */
+class RefreshTokenRejectedError extends Error {
+	constructor() {
+		super("OAuth refresh grant rejected")
+	}
 }
