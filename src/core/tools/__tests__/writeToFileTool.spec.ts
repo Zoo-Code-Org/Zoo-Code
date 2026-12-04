@@ -7,6 +7,7 @@ import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import { getReadablePath } from "../../../utils/path"
 import { unescapeHtmlEntities } from "../../../utils/text-normalization"
 import { everyLineHasLineNumbers, stripLineNumbers } from "../../../integrations/misc/extract-text"
+import { EXPERIMENT_IDS } from "../../../shared/experiments"
 import { ToolUse, ToolResponse, AskApproval, HandleError, PushToolResult } from "../../../shared/tools"
 import { writeToFileTool } from "../WriteToFileTool"
 
@@ -471,6 +472,38 @@ describe("writeToFileTool", () => {
 			// Second call with same path - path is now stabilized, error occurs
 			await executeWriteFileTool({}, { isPartial: true })
 			expect(mockHandleError).toHaveBeenCalledWith("handling partial write_to_file", expect.any(Error))
+		})
+	})
+
+	describe("approval file targets", () => {
+		it("gates the written file when the focus-disruption experiment saves directly", async () => {
+			mockCline.providerRef.deref().getState = vi.fn().mockResolvedValue({
+				diagnosticsEnabled: true,
+				writeDelayMs: 1000,
+				experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true },
+			})
+			mockCline.diffViewProvider.saveDirectly = vi.fn().mockResolvedValue(undefined)
+			mockCline.processQueuedMessages = vi.fn()
+
+			await executeWriteFileTool()
+
+			expect(mockAskApproval).toHaveBeenCalled()
+			const context = mockAskApproval.mock.calls[0]?.[4] as
+				{ fileTargets?: readonly { absolutePath: string; isOutsideWorkspace: boolean }[] } | undefined
+			// The helper resolves with the real path module, so pin the resolved
+			// file by suffix instead of a drive-letter-dependent constant.
+			expect(context?.fileTargets?.map((target) => target.isOutsideWorkspace)).toStrictEqual([false])
+			expect(context?.fileTargets?.map((target) => target.absolutePath)).toEqual([
+				expect.stringMatching(/[\\/]test[\\/]file\.txt$/),
+			])
+			expect(mockCline.diffViewProvider.saveDirectly).toHaveBeenCalledWith(
+				testFilePath,
+				testContent,
+				false,
+				true,
+				1000,
+			)
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
 		})
 	})
 })
