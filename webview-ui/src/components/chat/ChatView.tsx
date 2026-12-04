@@ -1996,7 +1996,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				mode={mode}
 				setMode={setMode}
 				modeShortcutText={modeShortcutText}
-				isStreaming={isStreaming}
+				// A condense in progress (manual or idle) sends a real summarization
+				// request, so the Send button morphs to Stop: `handleStopTask`
+				// aborts the task, and `cancelCurrentRequest` aborts the in-flight
+				// summary through its task-owned controller.
+				isStreaming={isStreaming || isCondensing}
 				onStop={handleStopTask}
 				onEnqueueMessage={handleEnqueueCurrentMessage}
 			/>

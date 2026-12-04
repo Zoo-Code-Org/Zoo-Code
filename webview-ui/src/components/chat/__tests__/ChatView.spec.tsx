@@ -256,6 +256,7 @@ interface ChatTextAreaProps {
 	placeholderText?: string
 	selectedImages?: string[]
 	shouldDisableImages?: boolean
+	isStreaming?: boolean
 }
 
 const mockInputRef = React.createRef<HTMLInputElement>()
@@ -294,6 +295,7 @@ vi.mock("../ChatTextArea", () => {
 						}
 					}}
 					data-sending-disabled={props.sendingDisabled}
+					data-is-streaming={props.isStreaming}
 				/>
 			</div>
 		)
@@ -1990,6 +1992,72 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 				askResponse: "messageResponse",
 			}),
 		)
+	})
+
+	it("shows the Stop button while a condense is in progress", async () => {
+		// A condense (manual or idle) sends a real summarization request, so
+		// ChatView must pass isStreaming to ChatTextArea to morph the Send
+		// button into Stop — the user's escape hatch to abort the request.
+		const { getByTestId } = renderChatView()
+
+		// Hydrate with a completed API request so the view is not streaming.
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: Date.now() - 2000,
+					text: "Initial task",
+				},
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ apiProtocol: "anthropic", cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+				{
+					type: "say",
+					say: "api_req_finished",
+					ts: Date.now() - 500,
+					text: JSON.stringify({ cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByTestId("chat-textarea")).toBeInTheDocument()
+		})
+
+		const streamingAttr = () =>
+			getByTestId("chat-textarea").querySelector("input")!.getAttribute("data-is-streaming")
+
+		// Not streaming while idle.
+		await waitFor(() => {
+			expect(streamingAttr()).toBe("false")
+		})
+
+		// The started cue arms the Stop button.
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextStarted", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+		expect(streamingAttr()).toBe("true")
+
+		// The response cue clears it again.
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextResponse", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+		expect(streamingAttr()).toBe("false")
 	})
 
 	it("ignores condense cues tagged with another task's id", async () => {
