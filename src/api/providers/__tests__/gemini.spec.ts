@@ -1887,4 +1887,158 @@ describe("GeminiHandler", () => {
 			expect(pulls).toBe(2)
 		})
 	})
+
+	describe("createMessage stream end truncation (issue #2682)", () => {
+		const messages: Anthropic.Messages.MessageParam[] = [
+			{
+				role: "user",
+				content: "Hello",
+			},
+		]
+
+		// The @google/genai SDK reader throws this exact message when the SSE
+		// stream closes while its final event is still unframed (no trailing
+		// delimiter), even though every complete event was already delivered.
+		const INCOMPLETE_JSON_SEGMENT = "Incomplete JSON segment at the end"
+
+		function makePartsChunk(parts: Array<Record<string, unknown>>) {
+			return {
+				candidates: [
+					{
+						content: { parts },
+					},
+				],
+			}
+		}
+
+		function makeUsageChunk() {
+			return {
+				candidates: [{ finishReason: "STOP" }],
+				usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+			}
+		}
+
+		function startStreamWith(generator: AsyncGenerator<unknown>, signal?: AbortSignal) {
+			handler["client"].models.generateContentStream = vi.fn().mockReturnValue(generator)
+			return handler.createMessage(
+				"You are a helpful assistant",
+				messages,
+				makeCreateMessageMetadata({ abortSignal: signal }),
+			)
+		}
+
+		async function* settlementStream(
+			settlement: string,
+			abortedController?: AbortController,
+		): AsyncGenerator<unknown> {
+			yield makePartsChunk([{ text: "first chunk" }])
+			if (abortedController) {
+				abortedController.abort()
+			}
+			if (settlement === "unframed") {
+				throw new Error(INCOMPLETE_JSON_SEGMENT)
+			}
+			if (settlement === "otherError") {
+				throw new Error("connection reset while reading the response body")
+			}
+		}
+
+		it("completes the stream when the SDK ends with an unframed final event, keeping delivered text and usage", async () => {
+			async function* truncated(): AsyncGenerator<unknown> {
+				yield makePartsChunk([{ text: "surviving content" }])
+				yield makeUsageChunk()
+				throw new Error(INCOMPLETE_JSON_SEGMENT)
+			}
+
+			const chunks = await collectStream(startStreamWith(truncated()))
+			expect(
+				chunks.filter((c) => c.type === "text").map((c) => (c as { type: "text"; text: string }).text),
+			).toStrictEqual(["surviving content"])
+			expect(chunks.some((c) => c.type === "usage")).toBe(true)
+			expect(mockCaptureException).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ settlement: "clean", aborted: false },
+			{ settlement: "clean", aborted: true },
+			{ settlement: "unframed", aborted: false },
+			{ settlement: "unframed", aborted: true },
+			{ settlement: "otherError", aborted: false },
+			{ settlement: "otherError", aborted: true },
+		])(
+			"surfaces the contract outcome for a $settlement stream end with abort=$aborted",
+			async ({ settlement, aborted }) => {
+				const controller = new AbortController()
+				const stream = startStreamWith(
+					settlementStream(settlement, aborted ? controller : undefined),
+					controller.signal,
+				)
+
+				if (!aborted) {
+					if (settlement === "otherError") {
+						// An unrelated stream error still surfaces as a provider error.
+						await expect(collectStream(stream)).rejects.toThrow()
+						return
+					}
+					const chunks = await collectStream(stream)
+					expect(chunks.some((c) => c.type === "text")).toBe(true)
+					return
+				}
+
+				const error = await collectStream(stream).catch((e: unknown) => e)
+				expect(error).toBeInstanceOf(Error)
+				expect((error as Error).name).toBe("AbortError")
+				expect((error as Error).message).toBe("The Gemini request was aborted")
+			},
+		)
+
+		it("still fails on an unrelated mid-stream error", async () => {
+			await expect(collectStream(startStreamWith(settlementStream("otherError")))).rejects.toThrow()
+			// The surfaced failure is the provider error, not a silent completion.
+			expect(mockCaptureException).toHaveBeenCalledTimes(1)
+			const capturedError = mockCaptureException.mock.calls[0][0]
+			expect(capturedError).toBeInstanceOf(ApiProviderError)
+		})
+
+		// A non-generator iterable: the ESLint require-yield rule rejects a
+		// generator that only throws.
+		function streamThatThrowsImmediately(error: Error): AsyncIterable<unknown> {
+			return {
+				[Symbol.asyncIterator]() {
+					return {
+						next: async (): Promise<IteratorResult<unknown>> => {
+							throw error
+						},
+					}
+				},
+			}
+		}
+
+		it("retries the request once when an unframed end delivers nothing", async () => {
+			const secondAttempt = asyncStreamFrom([makePartsChunk([{ text: "retried content" }])])
+			const mockStream = vi
+				.fn()
+				.mockReturnValueOnce(streamThatThrowsImmediately(new Error(INCOMPLETE_JSON_SEGMENT)))
+				.mockReturnValueOnce(secondAttempt)
+			handler["client"].models.generateContentStream = mockStream
+
+			const chunks = await collectStream(handler.createMessage("You are a helpful assistant", messages))
+			expect(
+				chunks.filter((c) => c.type === "text").map((c) => (c as { type: "text"; text: string }).text),
+			).toStrictEqual(["retried content"])
+			expect(mockStream).toHaveBeenCalledTimes(2)
+		})
+
+		it("surfaces the error after a second unframed end that again delivers nothing", async () => {
+			const mockStream = vi
+				.fn()
+				.mockImplementation(() => streamThatThrowsImmediately(new Error(INCOMPLETE_JSON_SEGMENT)))
+			handler["client"].models.generateContentStream = mockStream
+
+			await expect(
+				collectStream(handler.createMessage("You are a helpful assistant", messages)),
+			).rejects.toThrow()
+			expect(mockStream).toHaveBeenCalledTimes(2)
+		})
+	})
 })

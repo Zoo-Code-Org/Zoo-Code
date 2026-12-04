@@ -234,6 +234,11 @@ function assertSecureGeminiBaseUrl(baseUrl: string, modelId: string, operation: 
 	)
 }
 
+// The @google/genai SDK reader ends an SSE stream that closed without a
+// final event delimiter with this exact message, even though every
+// complete event was already delivered (issue #2682).
+const INCOMPLETE_JSON_SEGMENT = "Incomplete JSON segment at the end"
+
 export class GeminiHandler extends BaseProvider implements SingleCompletionHandler {
 	protected options: ApiHandlerOptions
 
@@ -436,150 +441,188 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		}
 
 		try {
-			const result = await this.client.models.generateContentStream(params)
-
-			let lastUsageMetadata: GenerateContentResponseUsageMetadata | undefined
-			let pendingGroundingMetadata: GroundingMetadata | undefined
-			let finalResponse: { responseId?: string } | undefined
-
 			// Gemini provides no call ID, so one is synthesized here. The
 			// request-unique component keeps persisted pending-action IDs (#1714)
 			// distinct across requests even though the counter restarts at zero.
+			// The ID stays stable across the retry attempt below.
 			const toolCallRequestId = crypto.randomUUID()
-			let toolCallCounter = 0
 
-			for await (const chunk of result) {
-				// Stop consuming buffered chunks once the request is aborted (the
-				// SDK iterator may keep delivering buffered content after abort).
-				if (requestSignal?.aborted) {
-					break
-				}
+			// The SDK reader ends an SSE stream that closed without a final event
+			// delimiter with 'Incomplete JSON segment at the end' (issue #2682).
+			// Two repairs keep the response alive: an end that delivered nothing
+			// retries the request once, because a redo is clean before the first
+			// yield; an end after delivered events completes with them instead of
+			// failing the turn and losing what was already streamed.
+			for (let attempt = 0; ; attempt++) {
+				let lastUsageMetadata: GenerateContentResponseUsageMetadata | undefined
+				let pendingGroundingMetadata: GroundingMetadata | undefined
+				let finalResponse: { responseId?: string } | undefined
+				let toolCallCounter = 0
+				let deliveredEvents = 0
 
-				// Track the final structured response (per SDK pattern: candidate.finishReason)
-				if (chunk.candidates && chunk.candidates[0]?.finishReason) {
-					finalResponse = chunk as { responseId?: string }
-				}
-				// Process candidates and their parts to separate thoughts from content
-				if (chunk.candidates && chunk.candidates.length > 0) {
-					const candidate = chunk.candidates[0]
+				try {
+					const result = await this.client.models.generateContentStream(params)
 
-					if (candidate.groundingMetadata) {
-						pendingGroundingMetadata = candidate.groundingMetadata
-					}
+					for await (const chunk of result) {
+						// Stop consuming buffered chunks once the request is aborted (the
+						// SDK iterator may keep delivering buffered content after abort).
+						if (requestSignal?.aborted) {
+							break
+						}
 
-					if (candidate.content && candidate.content.parts) {
-						for (const part of candidate.content.parts as Array<{
-							thought?: boolean
-							text?: string
-							thoughtSignature?: string
-							functionCall?: { name: string; args: Record<string, unknown> }
-						}>) {
-							// Capture thought signatures so they can be persisted into API history.
-							const thoughtSignature = part.thoughtSignature
-							// Persist thought signatures so they can be round-tripped in the next step.
-							// Gemini 3 requires this during tool calling; other Gemini thinking models
-							// benefit from it for continuity.
-							if (includeThoughtSignatures && thoughtSignature) {
-								this.lastThoughtSignature = thoughtSignature
+						// Track the final structured response (per SDK pattern: candidate.finishReason)
+						if (chunk.candidates && chunk.candidates[0]?.finishReason) {
+							finalResponse = chunk as { responseId?: string }
+						}
+						// Process candidates and their parts to separate thoughts from content
+						if (chunk.candidates && chunk.candidates.length > 0) {
+							const candidate = chunk.candidates[0]
+
+							if (candidate.groundingMetadata) {
+								pendingGroundingMetadata = candidate.groundingMetadata
 							}
 
-							if (part.thought) {
-								// This is a thinking/reasoning part
-								if (part.text) {
-									// Re-check before emitting: the consumer may have aborted
-									// while processing a previously yielded part of this chunk.
-									throwIfAborted(requestSignal)
-									yield { type: "reasoning", text: part.text }
-								}
-							} else if (part.functionCall) {
-								// Gemini sends complete function calls in a single chunk
-								// Emit as partial chunks for consistent handling with NativeToolCallParser
-								const callId = `${part.functionCall.name}-${toolCallRequestId}-${toolCallCounter}`
-								const args = JSON.stringify(part.functionCall.args)
+							if (candidate.content && candidate.content.parts) {
+								for (const part of candidate.content.parts as Array<{
+									thought?: boolean
+									text?: string
+									thoughtSignature?: string
+									functionCall?: { name: string; args: Record<string, unknown> }
+								}>) {
+									// Capture thought signatures so they can be persisted into API history.
+									const thoughtSignature = part.thoughtSignature
+									// Persist thought signatures so they can be round-tripped in the next step.
+									// Gemini 3 requires this during tool calling; other Gemini thinking models
+									// benefit from it for continuity.
+									if (includeThoughtSignatures && thoughtSignature) {
+										this.lastThoughtSignature = thoughtSignature
+									}
 
-								// Emit name first
-								throwIfAborted(requestSignal)
-								yield {
-									type: "tool_call_partial",
-									index: toolCallCounter,
-									id: callId,
-									name: part.functionCall.name,
-									arguments: undefined,
-								}
+									if (part.thought) {
+										// This is a thinking/reasoning part
+										if (part.text) {
+											// Re-check before emitting: the consumer may have aborted
+											// while processing a previously yielded part of this chunk.
+											throwIfAborted(requestSignal)
+											deliveredEvents++
+											yield { type: "reasoning", text: part.text }
+										}
+									} else if (part.functionCall) {
+										// Gemini sends complete function calls in a single chunk
+										// Emit as partial chunks for consistent handling with NativeToolCallParser
+										const callId = `${part.functionCall.name}-${toolCallRequestId}-${toolCallCounter}`
+										const args = JSON.stringify(part.functionCall.args)
 
-								// Then emit arguments
-								throwIfAborted(requestSignal)
-								yield {
-									type: "tool_call_partial",
-									index: toolCallCounter,
-									id: callId,
-									name: undefined,
-									arguments: args,
-								}
+										// Emit name first
+										throwIfAborted(requestSignal)
+										deliveredEvents++
+										yield {
+											type: "tool_call_partial",
+											index: toolCallCounter,
+											id: callId,
+											name: part.functionCall.name,
+											arguments: undefined,
+										}
 
-								toolCallCounter++
-							} else {
-								// This is regular content
-								if (part.text) {
-									throwIfAborted(requestSignal)
-									yield { type: "text", text: part.text }
+										// Then emit arguments
+										throwIfAborted(requestSignal)
+										deliveredEvents++
+										yield {
+											type: "tool_call_partial",
+											index: toolCallCounter,
+											id: callId,
+											name: undefined,
+											arguments: args,
+										}
+
+										toolCallCounter++
+									} else {
+										// This is regular content
+										if (part.text) {
+											throwIfAborted(requestSignal)
+											deliveredEvents++
+											yield { type: "text", text: part.text }
+										}
+									}
 								}
 							}
 						}
+
+						// Fallback to the original text property if no candidates structure
+						// (no pre-yield guard here: this is the only yield of a fallback
+						// chunk, and the top-of-loop check runs without a suspension point
+						// before it).
+						else if (chunk.text) {
+							deliveredEvents++
+							yield { type: "text", text: chunk.text }
+						}
+
+						if (chunk.usageMetadata) {
+							lastUsageMetadata = chunk.usageMetadata
+						}
+					}
+				} catch (error) {
+					if (isRequestAborted(error, metadata?.abortSignal)) {
+						// Abort normalization stays in the outer catch; never retry or
+						// complete a cancelled stream.
+						throw error
+					}
+					const unframedEnd = error instanceof Error && error.message === INCOMPLETE_JSON_SEGMENT
+					if (unframedEnd && deliveredEvents === 0 && attempt === 0) {
+						// Nothing was yielded to the caller, so the request can be
+						// redone cleanly instead of surfacing a truncated stream.
+						continue
+					}
+					if (!unframedEnd || deliveredEvents === 0) {
+						throw error
+					}
+					// An unframed end after delivered events completes the stream:
+					// every complete event was already yielded above.
+				}
+
+				// An aborted request must surface as an AbortError, not as a normal
+				// stream completion: the top-of-loop break (or a swallowed mid-stream
+				// abort) ends the loop without throwing otherwise.
+				throwIfAborted(requestSignal)
+
+				if (finalResponse?.responseId) {
+					// Capture responseId so Task.addToApiConversationHistory can store it
+					// alongside the assistant message in api_history.json.
+					this.lastResponseId = finalResponse.responseId
+				}
+
+				if (pendingGroundingMetadata) {
+					const sources = this.extractGroundingSources(pendingGroundingMetadata)
+					if (sources.length > 0) {
+						yield { type: "grounding", sources }
 					}
 				}
 
-				// Fallback to the original text property if no candidates structure
-				// (no pre-yield guard here: this is the only yield of a fallback
-				// chunk, and the top-of-loop check runs without a suspension point
-				// before it).
-				else if (chunk.text) {
-					yield { type: "text", text: chunk.text }
-				}
+				if (lastUsageMetadata) {
+					const inputTokens = lastUsageMetadata.promptTokenCount ?? 0
+					const outputTokens = lastUsageMetadata.candidatesTokenCount ?? 0
+					const cacheReadTokens = lastUsageMetadata.cachedContentTokenCount
+					const reasoningTokens = lastUsageMetadata.thoughtsTokenCount
 
-				if (chunk.usageMetadata) {
-					lastUsageMetadata = chunk.usageMetadata
-				}
-			}
-
-			// An aborted request must surface as an AbortError, not as a normal
-			// stream completion: the top-of-loop break (or a swallowed mid-stream
-			// abort) ends the loop without throwing otherwise.
-			throwIfAborted(requestSignal)
-
-			if (finalResponse?.responseId) {
-				// Capture responseId so Task.addToApiConversationHistory can store it
-				// alongside the assistant message in api_history.json.
-				this.lastResponseId = finalResponse.responseId
-			}
-
-			if (pendingGroundingMetadata) {
-				const sources = this.extractGroundingSources(pendingGroundingMetadata)
-				if (sources.length > 0) {
-					yield { type: "grounding", sources }
-				}
-			}
-
-			if (lastUsageMetadata) {
-				const inputTokens = lastUsageMetadata.promptTokenCount ?? 0
-				const outputTokens = lastUsageMetadata.candidatesTokenCount ?? 0
-				const cacheReadTokens = lastUsageMetadata.cachedContentTokenCount
-				const reasoningTokens = lastUsageMetadata.thoughtsTokenCount
-
-				yield {
-					type: "usage",
-					inputTokens,
-					outputTokens,
-					cacheReadTokens,
-					reasoningTokens,
-					totalCost: this.calculateCost({
-						info,
+					yield {
+						type: "usage",
 						inputTokens,
 						outputTokens,
 						cacheReadTokens,
 						reasoningTokens,
-					}),
+						totalCost: this.calculateCost({
+							info,
+							inputTokens,
+							outputTokens,
+							cacheReadTokens,
+							reasoningTokens,
+						}),
+					}
 				}
+
+				// The attempt loop only ever runs one pass past a tolerated end: a
+				// clean or completed stream breaks here; a retry continues above.
+				break
 			}
 		} catch (error) {
 			// Aborted request: covers both the external signal and SDK-native
