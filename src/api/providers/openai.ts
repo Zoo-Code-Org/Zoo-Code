@@ -183,8 +183,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				// flag and omit it when that flag is false. Beyond that, only send `temperature` when
 				// the user set a custom value or the model needs a specific default (deepseek-reasoner);
 				// otherwise omit it so the server's own default applies instead of forcing 0.
-				// resolveTemperature keeps the getModel() precedence for a custom value.
-				...(temperature !== undefined && { temperature }),
+				...(modelInfo.supportsTemperature !== false &&
+					(this.options.modelTemperature != null || deepseekReasoner) && {
+						temperature: this.options.modelTemperature ?? DEEP_SEEK_DEFAULT_TEMPERATURE,
+					}),
 				messages: convertedMessages,
 				stream: true as const,
 				...(isGrokXAI ? {} : { stream_options: { include_usage: true } }),
@@ -192,6 +194,15 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				tools: this.convertToolsForOpenAI(metadata?.tools, strictToolSchemas),
 				tool_choice: metadata?.tool_choice,
 				parallel_tool_calls: metadata?.parallelToolCalls ?? true,
+			}
+
+			// #242: the spread above writes the raw setting. resolveTemperature decides the final
+			// field for both stream branches — the getModel() value for a custom setting (so a
+			// hybrid reasoning model keeps the 1.0 precedence) or no key at all.
+			if (temperature !== undefined) {
+				requestOptions.temperature = temperature
+			} else {
+				delete requestOptions.temperature
 			}
 
 			// Add max_tokens if needed
