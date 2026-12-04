@@ -145,6 +145,7 @@ import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
+import { projectEnvironmentHistory } from "./projectEnvironmentHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
 import { detachOnAbort } from "../../api/providers/utils/abort-signal"
 import { getApiRequestTimeout } from "../../api/providers/utils/timeout-config"
@@ -2770,9 +2771,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					}
 				: {}),
 		}
-		// Generate environment details to include in the condensed summary
-		const environmentDetails = await getEnvironmentDetails(this, true)
-
 		const filesReadByRoo = await this.getFilesReadByRooSafely("condenseContext")
 
 		// A cancellation landing while the summarization inputs are gathered must
@@ -2796,7 +2794,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			isAutomaticTrigger: false,
 			customCondensingPrompt,
 			metadata,
-			environmentDetails,
 			filesReadByRoo,
 			cwd: this.cwd,
 			rooIgnoreController: this.rooIgnoreController,
@@ -3898,31 +3895,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// Add environment details to the existing last user message (which contains the tool_result)
 		// This avoids creating a new user message which would cause consecutive user messages
-		const environmentDetails = await getEnvironmentDetails(this, true)
-		let lastUserMsgIndex = -1
-		for (let i = this.apiConversationHistory.length - 1; i >= 0; i--) {
-			if (this.apiConversationHistory[i].role === "user") {
-				lastUserMsgIndex = i
-				break
-			}
-		}
-		if (lastUserMsgIndex >= 0) {
-			const lastUserMsg = this.apiConversationHistory[lastUserMsgIndex]
-			if (Array.isArray(lastUserMsg.content)) {
-				// Remove any existing environment_details blocks before adding fresh ones
-				const contentWithoutEnvDetails = lastUserMsg.content.filter(
-					(block: Anthropic.Messages.ContentBlockParam) => {
-						if (block.type === "text" && typeof block.text === "string") {
-							const isEnvironmentDetailsBlock =
-								block.text.trim().startsWith("<environment_details>") &&
-								block.text.trim().endsWith("</environment_details>")
-							return !isEnvironmentDetailsBlock
-						}
-						return true
-					},
-				)
-				// Add fresh environment details
-				lastUserMsg.content = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
+		if (this.apiConversationHistory.some((message) => message.role === "user")) {
+			const environmentBlocks = await this.collectEnvironmentDetails(true)
+			const lastUserMsg = findLast(this.apiConversationHistory, (message) => message.role === "user")
+			if (lastUserMsg) {
+				const content = Array.isArray(lastUserMsg.content) ? lastUserMsg.content : []
+				if (typeof lastUserMsg.content === "string" && lastUserMsg.content) {
+					content.push({ type: "text", text: lastUserMsg.content })
+				}
+				// The request projection supersedes snapshots while preserving saved observations.
+				lastUserMsg.content = [
+					...content,
+					...environmentBlocks.map((text) => ({ type: "text" as const, text })),
+				]
 			}
 		}
 
@@ -3935,6 +3920,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	// Task Loop
+
+	private async collectEnvironmentDetails(
+		includeFileDetails: boolean,
+		includeObservations = true,
+	): Promise<string[]> {
+		let additionalBlocks: string[] = []
+		const current = await getEnvironmentDetails(this, includeFileDetails, {
+			includeObservations,
+			collectAdditionalBlocks: (blocks) => {
+				additionalBlocks = blocks
+			},
+		})
+		return [current, ...additionalBlocks]
+	}
 
 	/**
 	 * Builds the content blocks for user input. Only user segments expand mentions.
@@ -4103,28 +4102,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				currentUserContent.push(...(await currentItem.pendingContent))
 			}
 
-			const environmentDetails = await getEnvironmentDetails(this, currentIncludeFileDetails)
-
-			// Remove any existing environment_details blocks before adding fresh ones.
-			// This prevents duplicate environment details when resuming tasks,
-			// where the old user message content may already contain environment details from the previous session.
-			// We check for both opening and closing tags to ensure we're matching complete environment detail blocks,
-			// not just mentions of the tag in regular content.
-			const contentWithoutEnvDetails = currentUserContent.filter((block) => {
-				if (block.type === "text" && typeof block.text === "string") {
-					// Check if this text block is a complete environment_details block
-					// by verifying it starts with the opening tag and ends with the closing tag
-					const isEnvironmentDetailsBlock =
-						block.text.trim().startsWith("<environment_details>") &&
-						block.text.trim().endsWith("</environment_details>")
-					return !isEnvironmentDetailsBlock
-				}
-				return true
-			})
-
-			// Add environment details as its own text block, separate from tool
-			// results.
-			const finalUserContent = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
 			// Retries reuse the saved turn. Empty content can resume a turn already in history.
 			const isEmptyUserContent = currentUserContent.length === 0
 			const shouldAddUserMessage = shouldAddUserMessageToHistory({
@@ -4132,7 +4109,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isEmptyUserContent,
 			})
 			if (shouldAddUserMessage) {
-				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
+				const environmentBlocks = await this.collectEnvironmentDetails(currentIncludeFileDetails)
+				await this.addToApiConversationHistory({
+					role: "user",
+					content: [
+						...currentUserContent,
+						...environmentBlocks.map((text) => ({ type: "text" as const, text })),
+					],
+				})
 				this.messageCounts.user++
 			}
 
@@ -5672,7 +5656,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		try {
 			// Generate environment details to include in the condensed summary
-			const environmentDetails = await getEnvironmentDetails(this, true)
+			const environmentDetails = await this.collectEnvironmentDetails(true, false)
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
 
 			// Force aggressive truncation by keeping only 75% of the conversation history
@@ -5934,11 +5918,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// Only generate environment details when context management will actually run.
-			// getEnvironmentDetails(this, true) triggers a recursive workspace listing which
+			// The workspace snapshot triggers a recursive listing which
 			// adds overhead - avoid this for the common case where context is below threshold.
-			const contextMgmtEnvironmentDetails = contextManagementWillRun
-				? await getEnvironmentDetails(this, true)
-				: undefined
+			const contextMgmtEnvironmentDetails =
+				contextManagementWillRun && autoCondenseContext
+					? await this.collectEnvironmentDetails(true, false)
+					: undefined
 
 			// Get files read by Roo for code folding - only when context management will run
 			const contextMgmtFilesReadByRoo =
@@ -6006,7 +5991,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const messagesSinceLastSummary = getMessagesSinceLastSummary(effectiveHistory)
 		// For API only: merge consecutive user messages (excludes summary messages per
 		// mergeConsecutiveApiMessages implementation) without mutating stored history.
-		const mergedForApi = mergeConsecutiveApiMessages(messagesSinceLastSummary, { roles: ["user"] })
+		const projectedHistory = projectEnvironmentHistory(messagesSinceLastSummary)
+		const mergedForApi = mergeConsecutiveApiMessages(projectedHistory, { roles: ["user"] })
 		const messagesWithoutImages = maybeRemoveImageBlocks(mergedForApi, this.api)
 		const cleanConversationHistory = this.buildCleanConversationHistory(
 			messagesWithoutImages as ApiMessage[],

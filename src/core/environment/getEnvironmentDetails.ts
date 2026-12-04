@@ -14,12 +14,28 @@ import { arePathsEqual } from "../../utils/path"
 import { formatResponse } from "../prompts/responses"
 import { getGitStatus } from "../../utils/git"
 
-import { Task } from "../task/Task"
+import type { Task } from "../task/Task"
+import { formatEnvironmentBlock } from "./environmentSnapshots"
 import { formatReminderSection } from "./reminder"
 import { getFullModeDetails } from "./getFullModeDetails"
 
-export async function getEnvironmentDetails(cline: Task, includeFileDetails: boolean = false) {
+export async function getEnvironmentDetails(
+	cline: Task,
+	includeFileDetails = false,
+	{
+		collectAdditionalBlocks,
+		includeObservations = true,
+	}: {
+		collectAdditionalBlocks?: (blocks: string[]) => void
+		includeObservations?: boolean
+	} = {},
+) {
 	let details = ""
+	let observations = ""
+	const appendObservation = (section: string) => {
+		if (collectAdditionalBlocks) observations += section
+		else details += section
+	}
 
 	const clineProvider = cline.providerRef.deref()
 	const state = await clineProvider?.getState()
@@ -69,12 +85,11 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		...TerminalRegistry.getBackgroundTerminals(true),
 	]
 
-	const inactiveTerminals = [
-		...TerminalRegistry.getTerminals(false, cline.taskId),
-		...TerminalRegistry.getBackgroundTerminals(false),
-	]
+	const inactiveTerminals = includeObservations
+		? [...TerminalRegistry.getTerminals(false, cline.taskId), ...TerminalRegistry.getBackgroundTerminals(false)]
+		: []
 
-	if (busyTerminals.length > 0) {
+	if (includeObservations && busyTerminals.length > 0) {
 		if (cline.didEditFile) {
 			await delay(300) // Delay after saving file to let terminals catch up.
 		}
@@ -87,7 +102,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	}
 
 	// Reset, this lets us know when to wait for saved files to update terminals.
-	cline.didEditFile = false
+	if (includeObservations) cline.didEditFile = false
 
 	// Waiting for updated diagnostics lets terminal output be the most
 	// up-to-date possible.
@@ -95,18 +110,23 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 
 	if (busyTerminals.length > 0) {
 		// Terminals are cool, let's retrieve their output.
-		terminalDetails += "\n\n# Actively Running Terminals"
+		const heading = "\n\n# Actively Running Terminals"
+		if (collectAdditionalBlocks) details += heading
+		else terminalDetails += heading
 
 		for (const busyTerminal of busyTerminals) {
 			const cwd = busyTerminal.getCurrentWorkingDirectory()
-			terminalDetails += `\n## Terminal ${busyTerminal.id} (Active)`
-			terminalDetails += `\n### Working Directory: \`${cwd}\``
-			terminalDetails += `\n### Original command: \`${busyTerminal.getLastCommand()}\``
-			let newOutput = TerminalRegistry.getUnretrievedOutput(busyTerminal.id)
-
+			const terminalContext = `\n### Working Directory: \`${cwd}\`\n### Original command: \`${busyTerminal.getLastCommand()}\``
+			const terminalHeader = `\n## Terminal ${busyTerminal.id} (Active)${terminalContext}`
+			if (collectAdditionalBlocks) details += terminalHeader
+			else terminalDetails += terminalHeader
+			const newOutput = includeObservations ? TerminalRegistry.getUnretrievedOutput(busyTerminal.id) : ""
 			if (newOutput) {
-				newOutput = Terminal.compressTerminalOutput(newOutput)
-				terminalDetails += `\n### New Output\n${newOutput}`
+				if (collectAdditionalBlocks) {
+					if (!terminalDetails) terminalDetails += "\n\n# Terminal Output"
+					terminalDetails += `\n## Terminal ${busyTerminal.id}${terminalContext}`
+				}
+				terminalDetails += `\n### New Output\n${Terminal.compressTerminalOutput(newOutput)}`
 			}
 		}
 	}
@@ -120,7 +140,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 
 	// Only add the header if there are terminals with output.
 	if (terminalsWithOutput.length > 0) {
-		terminalDetails += "\n\n# Inactive Terminals with Completed Process Output"
+		let completedOutput = ""
 
 		// Process each terminal with output.
 		for (const inactiveTerminal of terminalsWithOutput) {
@@ -144,30 +164,26 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 			// Add this terminal's outputs to the details.
 			if (terminalOutputs.length > 0) {
 				const cwd = inactiveTerminal.getCurrentWorkingDirectory()
-				terminalDetails += `\n## Terminal ${inactiveTerminal.id} (Inactive)`
-				terminalDetails += `\n### Working Directory: \`${cwd}\``
-				terminalOutputs.forEach((output) => {
-					terminalDetails += `\n### New Output\n${output}`
-				})
+				completedOutput += `\n## Terminal ${inactiveTerminal.id} (Inactive)\n### Working Directory: \`${cwd}\``
+				for (const output of terminalOutputs) completedOutput += `\n### New Output\n${output}`
 			}
 		}
+		if (completedOutput)
+			terminalDetails += `\n\n# Inactive Terminals with Completed Process Output${completedOutput}`
 	}
 
-	// console.log(`[Task#getEnvironmentDetails] terminalDetails: ${terminalDetails}`)
-
 	// Add recently modified files section.
-	const recentlyModifiedFiles = cline.fileContextTracker.getAndClearRecentlyModifiedFiles()
+	const recentlyModifiedFiles = includeObservations ? cline.fileContextTracker.getAndClearRecentlyModifiedFiles() : []
 
 	if (recentlyModifiedFiles.length > 0) {
-		details +=
-			"\n\n# Recently Modified Files\nThese files have been modified since you last accessed them (file was just edited so you may need to re-read it before editing):"
-		for (const filePath of recentlyModifiedFiles) {
-			details += `\n${filePath}`
-		}
+		appendObservation(
+			"\n\n# Recently Modified Files\nThese files have been modified since you last accessed them (file was just edited so you may need to re-read it before editing):\n" +
+				recentlyModifiedFiles.join("\n"),
+		)
 	}
 
 	if (terminalDetails) {
-		details += terminalDetails
+		appendObservation(terminalDetails)
 	}
 
 	// Get settings for time and cost display
@@ -219,20 +235,21 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	details += `<name>${modeDetails.name}</name>\n`
 	details += `<model>${modelId}</model>\n`
 
+	let workspaceSnapshot: string | undefined
 	if (includeFileDetails) {
-		details += `\n\n# Current Workspace Directory (${cline.cwd.toPosix()}) Files\n`
+		let workspaceDetails = `\n\n# Current Workspace Directory (${cline.cwd.toPosix()}) Files\n`
 		const isDesktop = arePathsEqual(cline.cwd, path.join(os.homedir(), "Desktop"))
 
 		if (isDesktop) {
 			// Don't want to immediately access desktop since it would show
 			// permission popup.
-			details += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
+			workspaceDetails += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
 		} else {
 			const maxFiles = maxWorkspaceFiles ?? 200
 
 			// Early return for limit of 0
 			if (maxFiles === 0) {
-				details += "(Workspace files context disabled. Use list_files to explore if needed.)"
+				workspaceDetails += "(Workspace files context disabled. Use list_files to explore if needed.)"
 			} else {
 				try {
 					const [files, didHitLimit] = await listFiles(cline.cwd, true, maxFiles)
@@ -246,12 +263,15 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 						showRooIgnoredFiles,
 					)
 
-					details += result
+					workspaceDetails += result
 				} catch (error) {
-					details += `(File listing unavailable: ${error instanceof Error ? error.message : String(error)})`
+					workspaceDetails += `(File listing unavailable: ${error instanceof Error ? error.message : String(error)})`
 				}
 			}
 		}
+		if (collectAdditionalBlocks)
+			workspaceSnapshot = formatEnvironmentBlock("workspace_snapshot", workspaceDetails.trim())
+		else details += workspaceDetails
 	}
 
 	const todoListEnabled =
@@ -259,5 +279,14 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 			? state.apiConfiguration.todoListEnabled
 			: true
 	const reminderSection = todoListEnabled ? formatReminderSection(cline.todoList) : ""
-	return `<environment_details>\n${details.trim()}\n${reminderSection}\n</environment_details>`
+	const current = `${details.trim()}\n${reminderSection}`
+	if (collectAdditionalBlocks) {
+		const additionalBlocks: string[] = []
+		if (workspaceSnapshot) additionalBlocks.push(workspaceSnapshot)
+		if (observations)
+			additionalBlocks.push(formatEnvironmentBlock("environment_observations", observations.trimStart()))
+		collectAdditionalBlocks(additionalBlocks)
+		return formatEnvironmentBlock("current_environment", current)
+	}
+	return `<environment_details>\n${current}\n</environment_details>`
 }
