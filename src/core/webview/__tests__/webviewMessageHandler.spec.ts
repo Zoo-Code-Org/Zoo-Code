@@ -77,11 +77,12 @@ vi.mock("@roo-code/telemetry", () => ({
 	},
 }))
 
-import type { ModelRecord } from "@roo-code/types"
+import type { ModelRecord, RooCodeSettings } from "@roo-code/types"
 import * as vsCodeLmProvider from "../../../api/providers/vscode-lm"
 import * as copilotProvider from "../../../api/providers/github-copilot"
 
 import { webviewMessageHandler } from "../webviewMessageHandler"
+import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { registerCopilotModelBroadcast } from "../../../services/language-models/copilotModelBroadcast"
 import type { ClineProvider } from "../ClineProvider"
 import { experimentDefault } from "../../../shared/experiments"
@@ -89,6 +90,7 @@ import { flushModels, getModels } from "../../../api/providers/fetchers/modelCac
 import { getLMStudioModels } from "../../../api/providers/fetchers/lmstudio"
 import { getCommands } from "../../../services/command/commands"
 import { ensureDcgInstalled } from "../../../services/destructive-command-guard"
+import { flushMacrotasks } from "../../../test-utils/timers"
 import {
 	handleCreateRule,
 	handleDeleteRule,
@@ -111,6 +113,7 @@ const mockFetchOpenAiCodexRateLimitInfo = vi.mocked(fetchOpenAiCodexRateLimitInf
 const mockClineProvider = {
 	getState: vi.fn(),
 	postMessageToWebview: vi.fn(),
+	saveViewState: vi.fn(),
 	customModesManager: {
 		getCustomModes: vi.fn(),
 		deleteCustomMode: vi.fn(),
@@ -127,6 +130,23 @@ const mockClineProvider = {
 		setValue: vi.fn(),
 		getValue: vi.fn(),
 	},
+	// Delegates to contextProxy.setValue so existing assertions keep holding while
+	// the updateSettings flow is exercised through the provider-level mutation path.
+	setValue: vi
+		.fn()
+		.mockImplementation((key: string, value: unknown) =>
+			mockClineProvider.contextProxy.setValue(
+				key as keyof RooCodeSettings,
+				value as RooCodeSettings[keyof RooCodeSettings],
+			),
+		),
+	// The rename's queued selection repair delegates to the same contextProxy write the
+	// setValue double above uses, because the rename rows read the surviving selection
+	// off that write: the queue hop has to land on the channel those rows already
+	// observe rather than on a storage of its own.
+	enqueueSharedProfileSelectionRepair: vi.fn(async (name: string) => {
+		await mockClineProvider.contextProxy.setValue("currentApiConfigName", name)
+	}),
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
@@ -137,6 +157,41 @@ const mockClineProvider = {
 	getSkillsManager: vi.fn(),
 	cwd: "/mock/workspace",
 } as unknown as ClineProvider
+
+// The webviewDidLaunch suite replaces these mockClineProvider members with
+// per-test doubles. Snapshot the module-level originals at collection time and
+// restore them in that suite's own afterEach, so the launch stubs never leak
+// into the suites that run after it (vitest runs suites in file order).
+// Single structural cast: the class types these members as methods / readonly
+// properties, which cannot be re-assigned to swap in a per-test double.
+const launchSuiteSnapshot = (() => {
+	const view = mockClineProvider as {
+		setViewStateId: unknown
+		workspaceTracker: unknown
+		providerSettingsManager: unknown
+		activateProviderProfile: unknown
+		getMcpHub: unknown
+		getStateToPostToWebview: unknown
+	}
+	return {
+		setViewStateId: view.setViewStateId,
+		workspaceTracker: view.workspaceTracker,
+		providerSettingsManager: view.providerSettingsManager,
+		activateProviderProfile: view.activateProviderProfile,
+		getMcpHub: view.getMcpHub,
+		getStateToPostToWebview: view.getStateToPostToWebview,
+	}
+})()
+
+// Counts the calls a double received for one key. A value matcher cannot reject a
+// write outright: expect.anything() does not match undefined or null, so the count of
+// calls that name the key is the check that holds whatever value was passed, an unset
+// one included. The parameter is typed as unknown so a typed mock can be passed
+// without re-asserting its shape at each call site.
+const callsNaming = (setter: unknown, key: string): number => {
+	const { mock } = setter as { mock: { calls: unknown[][] } }
+	return mock.calls.filter((call: unknown[]) => call[0] === key).length
+}
 
 describe("webviewMessageHandler - Copilot authentication", () => {
 	beforeEach(() => {
@@ -865,6 +920,1057 @@ import { resolveImageMentions } from "../../mentions/resolveImageMentions"
 import { Terminal } from "../../../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
 import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types/provider-identifiers"
+
+describe("webviewMessageHandler - webviewDidLaunch", () => {
+	// Single structural view of the provider members this suite reassigns at runtime:
+	// the class type declares several of them as getters / readonly, so the fixture
+	// type is the writable view of the same object (no cast through unknown needed).
+	type LaunchProviderFixture = {
+		setViewStateId: (viewStateId: string) => Promise<void>
+		workspaceTracker: { initializeFilePaths: () => Promise<void> }
+		providerSettingsManager: {
+			listConfig: () => Promise<unknown[]>
+			hasConfig: (name: string) => Promise<boolean>
+			getProfile: (options: { name: string }) => Promise<unknown>
+			runExclusiveAcrossInstances: (cb: () => Promise<unknown>) => Promise<unknown>
+		}
+		activateProviderProfile: (options: { name: string }) => Promise<void>
+		getMcpHub: () => unknown
+		getStateToPostToWebview: () => Promise<{ telemetrySetting: string }>
+	}
+	// Observes the cross-instance critical section the launch publish must enter: depth is the
+	// nesting level of runExclusiveAcrossInstances callbacks, and readDepths records the depth
+	// at every listConfig read this suite performs.
+	const lockTrace = { depth: 0, readDepths: [] as number[] }
+	// The row that repairs a retained task installs callbacks on the module-level
+	// saveViewState and postStateToWebview doubles. The sequence it records lives in this
+	// describe's array instead of a row-local one so that a later row can call the two
+	// doubles and show whether the callbacks are still installed: this suite resets call
+	// history, not implementations, and its afterEach restores six other members.
+	const repairLaunchOrder: string[] = []
+
+	const double = mockClineProvider as LaunchProviderFixture
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		vi.mocked(mockClineProvider.getState).mockResolvedValue(
+			Object.assign({} as Awaited<ReturnType<typeof mockClineProvider.getState>>, {
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+				currentApiConfigName: "view-local-profile",
+			}),
+		)
+		double.setViewStateId = vi.fn().mockResolvedValue(undefined)
+		double.workspaceTracker = { initializeFilePaths: vi.fn().mockResolvedValue(undefined) }
+		double.providerSettingsManager = {
+			listConfig: vi
+				.fn()
+				.mockResolvedValue([{ name: "shared-profile", apiProvider: providerIdentifiers.anthropic }]),
+			hasConfig: vi.fn().mockResolvedValue(false),
+			runExclusiveAcrossInstances: vi.fn(async (cb: () => Promise<unknown>) => {
+				lockTrace.depth++
+				try {
+					return await cb()
+				} finally {
+					lockTrace.depth--
+				}
+			}),
+			getProfile: vi.fn().mockResolvedValue({
+				id: "shared-profile-id",
+				name: "shared-profile",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			}),
+		}
+		double.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+		double.getMcpHub = vi.fn().mockReturnValue(undefined)
+		double.getStateToPostToWebview = vi.fn().mockResolvedValue({ telemetrySetting: "disabled" })
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockResolvedValue([])
+		// Key-aware so a mutated global-state key (e.g. "") resolves to nothing instead
+		// of the canned value, keeping the re-pin branch's global lookup observable.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "currentApiConfigName" ? "shared-profile" : undefined,
+		)
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockResolvedValue(undefined)
+	})
+
+	const profileA = { name: "shared-profile", id: "id-a", apiProvider: providerIdentifiers.anthropic }
+	const profileSavedBySibling = { name: "sibling-profile", id: "id-b", apiProvider: providerIdentifiers.anthropic }
+	// Configures the re-pin branch: the view-local name is invalid, the shared global still
+	// resolves, so the launch repairs the view pin and then refreshes the profile list.
+	const armRepairFlow = (siblingSaveDuringRepair: boolean) => {
+		let listCalls = 0
+		lockTrace.readDepths = []
+		double.providerSettingsManager.listConfig = vi.fn(async () => {
+			lockTrace.readDepths.push(lockTrace.depth)
+			listCalls++
+			return listCalls === 1 ? [profileA] : [profileA, profileSavedBySibling]
+		})
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+		let durableList: { name: string }[] = [profileA]
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockImplementation(async (key: string, value: unknown) => {
+			if (key === "listApiConfigMeta") durableList = value as { name: string }[]
+			return undefined
+		})
+		vi.mocked(mockClineProvider.postStateToWebview).mockImplementation(async () => {
+			if (siblingSaveDuringRepair) {
+				// A second view finishes saving a new profile inside the repair window; its own save
+				// publishes the list that carries the new profile.
+				await mockClineProvider.contextProxy.setValue("listApiConfigMeta", [profileA, profileSavedBySibling])
+			}
+		})
+		return {
+			durableNames: () => durableList.map((entry) => entry.name),
+			postedNames: () =>
+				vi
+					.mocked(mockClineProvider.postMessageToWebview)
+					.mock.calls.filter((call) => (call[0] as { type?: string }).type === "listApiConfig")
+					.map((call) =>
+						((call[0] as { listApiConfig?: { name: string }[] }).listApiConfig ?? []).map(
+							(entry) => entry.name,
+						),
+					),
+		}
+	}
+
+	it("posts the profile list a sibling view saved while the launch repair waited", async () => {
+		const flow = armRepairFlow(true)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The sibling save completed before this launch published its list, so both layers must
+		// carry it: the metadata it wrote and the list it posted.
+		expect(flow.durableNames()).toContain("sibling-profile")
+		expect(flow.postedNames()).toHaveLength(1)
+		expect(flow.postedNames()[0]).toContain("sibling-profile")
+	})
+
+	it("writes and posts the profile list when no sibling save lands", async () => {
+		const flow = armRepairFlow(false)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// Without a concurrent save there is nothing newer to keep, but the refresh must still
+		// happen on both layers: skipping the write or the post is not a fix.
+		expect(flow.durableNames()).toContain("shared-profile")
+		expect(flow.postedNames()).toHaveLength(1)
+		expect(flow.postedNames()[0]).toContain("shared-profile")
+	})
+
+	it("re-reads the profile list inside the cross-instance critical section", async () => {
+		const flow = armRepairFlow(true)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The list read that feeds the publish must happen while the shared critical section is
+		// held, exactly like the save path: a read taken outside it can still be overtaken.
+		expect(lockTrace.readDepths.length).toBeGreaterThanOrEqual(2)
+		expect(lockTrace.readDepths[lockTrace.readDepths.length - 1]).toBe(1)
+		void flow
+	})
+
+	it("validates the view-local currentApiConfigName on launch", async () => {
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(double.setViewStateId).toHaveBeenCalledWith("view-1")
+
+		// The merged (view-local) name is validated first; the shared global is only
+		// consulted when the view-local name is invalid.
+		expect(double.providerSettingsManager.hasConfig).toHaveBeenCalledWith("view-local-profile")
+		expect(mockClineProvider.providerSettingsManager.hasConfig).toHaveBeenCalledWith("shared-profile")
+		// Both names are invalid in this setup, so the shared global is repaired.
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", "shared-profile")
+		expect(mockClineProvider.activateProviderProfile).toHaveBeenCalledWith({ name: "shared-profile" })
+	})
+
+	it("re-pins only the view when its profile is missing but the shared global is still valid", async () => {
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		// The order matters more than the individual calls: the re-pin changes what this view
+		// resolves to, and neither write below posts anything by itself.
+		const order: string[] = []
+		// Review cid 4746979121: the repair writes pin and settings as one call now, so the
+		// order log records the fields that single call carried - the ordering the row below
+		// asserts is the single-key harness's, kept meaningful under the paired write.
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async (...args: unknown[]) => {
+			const values = args[0] as Record<string, unknown>
+			for (const key of Object.keys(values)) order.push(`save:${String(key)}`)
+		})
+		vi.mocked(mockClineProvider.postStateToWebview).mockImplementation(async () => {
+			order.push("post")
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The view pin is re-pinned to the first available profile,
+		// and the shared global selection is left untouched: no global write, no global activation.
+		// Review cid 4746979121: the repaired pin is one provider mutation that carries the pin
+		// together with the settings belonging to it.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		// A re-pin that leaves the overlay empty is half a repair: a view whose overlay carries a
+		// name but no apiConfiguration resolves that field from the shared store, so it would
+		// display its own pin while running whatever profile the shared selection names next. The
+		// seed mirrors loadViewState - the stored record without its name.
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledWith({ name: "shared-profile" })
+		expect(vi.mocked(mockClineProvider.saveViewState).mock.calls[0][0].apiConfiguration).toEqual({
+			id: "shared-profile-id",
+			apiProvider: providerIdentifiers.anthropic,
+			apiKey: "sk-shared-profile",
+		})
+		expect(mockClineProvider.saveViewState).not.toHaveBeenCalledWith("apiConfiguration", undefined)
+		// The same invariant on the paired write: a successful record read is never followed by
+		// a pin that lands with an empty overlay.
+		expect(mockClineProvider.saveViewState).not.toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith(
+			"currentApiConfigName",
+			"shared-profile",
+		)
+		expect(mockClineProvider.activateProviderProfile).not.toHaveBeenCalled()
+
+		// A repaired pin is half a repair until the state is posted: the listApiConfig message
+		// that follows the re-pin carries the profile list only, so without a state post the
+		// webview keeps rendering the profile that no longer resolves until some other message
+		// arrives.
+		expect(order).toContain("post")
+		expect(order.lastIndexOf("post")).toBeGreaterThan(order.lastIndexOf("save:currentApiConfigName"))
+	})
+
+	it("re-pins the view to the shared global profile rather than the first listed profile", async () => {
+		double.providerSettingsManager.listConfig = vi.fn().mockResolvedValue([
+			{ name: "first-listed", apiProvider: providerIdentifiers.anthropic },
+			{ name: "shared-profile", apiProvider: providerIdentifiers.anthropic },
+		])
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The view pin follows the still-valid shared global selection, not the first
+		// profile in the list; the global selection is left untouched.
+		// Review cid 4746979121: the profile this view follows is asserted on the single call
+		// that carries the pin together with its settings.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.saveViewState).not.toHaveBeenCalledWith("currentApiConfigName", "first-listed")
+		expect(mockClineProvider.saveViewState).not.toHaveBeenCalledWith({
+			apiConfiguration: expect.anything(),
+			currentApiConfigName: "first-listed",
+		})
+		expect(mockClineProvider.activateProviderProfile).not.toHaveBeenCalled()
+	})
+
+	it("writes the re-pinned profile's settings together with the re-pin so a failed write stays retryable", async () => {
+		// Review cid 4746979121 rewrote this row's title, its harness and its two assertions:
+		// the repair no longer seeds first and pins after. It writes both fields as one mutation
+		// whose durable half is the pin, so the failure injected here is that single write, and
+		// the invariant is that neither field moved when it rejected - the invalid selection
+		// stays retryable on the next launch instead of a valid pin serving the deleted
+		// profile's buffered settings.
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		const calls: Array<unknown> = []
+		const originalSaveViewState = mockClineProvider.saveViewState
+		// The stub parameter is unknown because the public saveViewState is overloaded (one key,
+		// or several keys as one mutation) and a stub typed for the single-key shape is not
+		// assignable to the overloaded method.
+		mockClineProvider.saveViewState = vi.fn(async (keyOrValues: unknown) => {
+			calls.push(keyOrValues)
+			throw new Error("pin write failed")
+		})
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			mockClineProvider.saveViewState = originalSaveViewState
+		}
+
+		// The one attempted mutation, named as the call that carries the pin together with the
+		// settings that belong to it.
+		expect(calls).toEqual([
+			{
+				apiConfiguration: {
+					id: "shared-profile-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "sk-shared-profile",
+				},
+				currentApiConfigName: "shared-profile",
+			},
+		])
+		expect(calls).toContainEqual({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		// The single-key overlay write that used to run ahead of the pin is gone, so a rejected
+		// repair cannot leave the new profile's settings in this view's buffer at all.
+		// The exact array above is the whole record of writes: one attempted mutation, and the
+		// repair never reaches a second write after the durable one failed. The assertion is on
+		// the recorded calls rather than on the mock because this row swaps in its own stub and
+		// restores the module-level double before it asserts.
+	})
+
+	it("re-pins without a settings snapshot when the profile record vanishes before the seed read", async () => {
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(new Error("profile vanished mid-flight"))
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// A seed read that fails must not cost the view the repair: the overlay falls back to empty
+		// and the pin still lands, so the re-pin is not swallowed by the catch around this block.
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledWith({ name: "shared-profile" })
+		// Review cid 4746979121: a re-pin without a settings snapshot is one mutation that
+		// carries the pin together with an explicitly absent overlay - the pin still lands, and it
+		// never lands next to a record that could not be read.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining('Seed read failed for "shared-profile"'),
+		)
+	})
+
+	it("re-reads the replacement profile when the first seed read fails and the record is still listed", async () => {
+		// Review cid 4506513995: a seed read that fails on a transient miss used to end the repair with an
+		// empty overlay, even though the record was readable a moment later. The re-read is bounded, and
+		// it only runs while the record is still listed.
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(double.providerSettingsManager.getProfile)
+			.mockRejectedValueOnce(new Error("profile not readable yet"))
+			.mockResolvedValue({
+				id: "shared-profile-id",
+				name: "shared-profile",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// Both attempts target the profile this view is being pinned to.
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(2)
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledWith({ name: "shared-profile" })
+		// The settings the re-pin carries are the record the second attempt read, not an empty
+		// overlay: the retry is what kept the snapshot.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		// A read that succeeded on the second attempt is not reported as a failed seed read.
+		expect(mockClineProvider.log).not.toHaveBeenCalledWith(
+			expect.stringContaining('Seed read failed for "shared-profile"'),
+		)
+	})
+
+	it("stops the re-read when the record is gone at the re-check before the second attempt", async () => {
+		// Review cid 4506513995 negative control: the re-read is for a record that is still there.
+		// Once the re-check says it is gone, a second read only produces the same error again, and
+		// the empty overlay is already the answer for that case.
+		// The counter is keyed on the profile this view is pinned to: the lookup above and the first
+		// attempt see the record, the re-check before the second attempt does not.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			return sharedLookups <= 2
+		})
+		vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(new Error("profile vanished mid-flight"))
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// One read, not two: the re-check stopped the retry, which is what keeps the launch from
+		// chasing a delete that already happened.
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(1)
+		// The repair still lands, with the empty overlay a re-pin had before the seed existed.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining('Seed read failed for "shared-profile"'),
+		)
+	})
+
+	it("does not read or report a failure when the record is gone at the re-check before the first attempt", async () => {
+		// Review cid 4506513995: the re-check is also the guard against chasing a delete that already
+		// happened before any read ran. A record that is gone is not a read that failed, so the repair
+		// lands with the empty overlay and nothing is reported as a failed seed read.
+		// Keyed on the profile this view is pinned to: the lookup above sees the record, the re-check
+		// before the first attempt does not.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			return sharedLookups <= 1
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(0)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.log).not.toHaveBeenCalledWith(
+			expect.stringContaining('Seed read failed for "shared-profile"'),
+		)
+	})
+	it("gives up after the second attempt instead of retrying while the record stays unreadable", async () => {
+		// Review cid 4506513995: the bound is the design. The prompt-to-fix says retry until the
+		// profile is available, and a record that stays listed but unreadable is exactly the case
+		// where that never stops. The launch gives up after the second attempt and lands the repair
+		// with an empty overlay rather than holding the launch open.
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(double.providerSettingsManager.getProfile).mockImplementation(async () => {
+			throw new Error("profile listed but not readable")
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// The call count is the assertion: two attempts, then the launch moves on.
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(2)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledTimes(1)
+		// One report of the failed seed read, not one per attempt: the retry is internal to the repair.
+		const seedReadFailures = vi
+			.mocked(mockClineProvider.log)
+			.mock.calls.filter((call) => String(call[0]).includes('Seed read failed for "shared-profile"'))
+		expect(seedReadFailures).toHaveLength(1)
+	})
+
+	it("does not re-read the replacement profile when the first seed read succeeds", async () => {
+		// Review cid 4506513995 control on the success path: the re-read recovers from a failed
+		// attempt, it does not confirm a good one, so a working profile is not read twice on every
+		// webview open.
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+	})
+	it("lands the re-pin when the seed re-check itself cannot answer", async () => {
+		// Review cid 4774698276: the re-check sits inside the attempt, and its rejection used to leave
+		// the loop and reach the list catch, which skipped the re-pin, this view's state post and
+		// the profile-list refresh. A check that cannot answer is not a confirmed absence, so it
+		// must not cost the view the repair that the empty overlay was always the fallback for.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			if (sharedLookups === 3) {
+				throw new Error("provider profiles store could not be read")
+			}
+			return true
+		})
+		vi.mocked(double.providerSettingsManager.getProfile)
+			.mockRejectedValueOnce(new Error("profile not readable yet"))
+			.mockResolvedValue({
+				id: "shared-profile-id",
+				name: "shared-profile",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			})
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The repair lands with the empty overlay, the same fallback a vanished record gets.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		// The rejection never becomes the list failure that would have swallowed the rest of launch.
+		const listCatchLogs = vi
+			.mocked(mockClineProvider.log)
+			.mock.calls.filter((call) => String(call[0]).includes("Error list api configuration"))
+		expect(listCatchLogs).toHaveLength(0)
+	})
+	it("refreshes the profile list when the seed re-check cannot answer", async () => {
+		// Review cid 4774698276: the other half of the same escape. The profile-list publish sits
+		// below the repair, so a rejection on the way to it used to skip the fresh read, the durable
+		// list write and the posted list, leaving this webview on the list it launched with.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			if (sharedLookups === 3) {
+				throw new Error("provider profiles store could not be read")
+			}
+			return true
+		})
+		vi.mocked(double.providerSettingsManager.getProfile)
+			.mockRejectedValueOnce(new Error("profile not readable yet"))
+			.mockResolvedValue({
+				id: "shared-profile-id",
+				name: "shared-profile",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			})
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		expect(double.providerSettingsManager.runExclusiveAcrossInstances).toHaveBeenCalledTimes(1)
+		const metaWrites = vi
+			.mocked(mockClineProvider.contextProxy.setValue)
+			.mock.calls.filter((call: unknown[]) => (call as unknown[])[0] === "listApiConfigMeta")
+		expect(metaWrites).toHaveLength(1)
+		const postedLists = vi
+			.mocked(mockClineProvider.postMessageToWebview)
+			.mock.calls.filter((call) => (call[0] as { type?: string }).type === "listApiConfig")
+			.map((call) =>
+				((call[0] as { listApiConfig?: { name: string }[] }).listApiConfig ?? []).map((entry) => entry.name),
+			)
+		expect(postedLists).toEqual([["shared-profile"]])
+	})
+	it("reports an unreadable re-check once and keeps a confirmed absence unreported", async () => {
+		// Review cid 4774698276: "keep confirmed absence separate from a read error". The re-check
+		// has three possible answers - there, not there, cannot tell - and only two of them belong
+		// in the log: an unreadable check is a seed read that failed, a confirmed absence is not a
+		// read that failed at all.
+		const seedReadFailureLogs = async (mode: "unreadable" | "gone") => {
+			vi.clearAllMocks()
+			let sharedLookups = 0
+			vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+				if (name !== "shared-profile") {
+					return false
+				}
+				sharedLookups += 1
+				if (mode === "gone" && sharedLookups >= 2) {
+					return false
+				}
+				// The rejection lands on the first re-check, before any read is attempted, so a logged
+				// failure can only come from the check itself.
+				if (mode === "unreadable" && sharedLookups === 2) {
+					throw new Error("provider profiles store could not be read")
+				}
+				return true
+			})
+			vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(
+				new Error("profile not readable yet"),
+			)
+			vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+			const logs = vi
+				.mocked(mockClineProvider.log)
+				.mock.calls.filter((call) => String(call[0]).includes('Seed read failed for "shared-profile"')).length
+			return { logs, reads: vi.mocked(double.providerSettingsManager.getProfile).mock.calls.length }
+		}
+		expect(await seedReadFailureLogs("unreadable")).toEqual({ logs: 1, reads: 0 })
+		expect(await seedReadFailureLogs("gone")).toEqual({ logs: 0, reads: 0 })
+	})
+	it("reads once, seeds the re-pin from the record, and refreshes the list when nothing rejects", async () => {
+		// Control for the two rows above: the shape they demand is the shape a working launch already
+		// had, so one read, a snapshot taken from that record, and one list publish must survive the
+		// guarded re-check unchanged.
+		const observations = armRepairFlow(false)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		expect(observations.durableNames()).toEqual(["shared-profile", "sibling-profile"])
+		expect(observations.postedNames()).toEqual([["shared-profile", "sibling-profile"]])
+		const logLines = vi
+			.mocked(mockClineProvider.log)
+			.mock.calls.map((call: unknown[]) => String((call as unknown[])[0]))
+		expect(logLines.some((line: string) => line.includes("failed"))).toBe(false)
+	})
+	it("stops at the second attempt when a re-check cannot answer", async () => {
+		// Review cid 4774698276 alongside cid 4506513995: the bound is the design, and a check that
+		// cannot answer must not become a third attempt or a second read. It rejects after one failed
+		// read, so the record is read once and no third lookup happens.
+		let sharedLookups = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			sharedLookups += 1
+			if (sharedLookups === 3) {
+				throw new Error("provider profiles store could not be read")
+			}
+			return true
+		})
+		vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(new Error("profile not readable yet"))
+		vi.mocked(mockClineProvider.saveViewState).mockImplementation(async () => {})
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// One lookup before the repair, one re-check per attempt, and no third lookup after it.
+		expect(sharedLookups).toBe(3)
+		expect(double.providerSettingsManager.getProfile).toHaveBeenCalledTimes(1)
+	})
+	it("logs the task that could not follow the profile, rolls the re-pin back, and still finishes launch", async () => {
+		// Review cid 4774698290: the re-pin is written before the conversation is re-pointed, so a rebuild
+		// that threw used to abort the rest of this handler: no repaired state posted, no profile list
+		// refreshed, and the only trace was the generic list-api error. The repair has to stay retryable,
+		// so the re-pin is undone and launch continues with the conversation still naming the profile it
+		// was built for.
+		// Double assertion: the spec-wide provider double only declares the members most tests drive, so
+		// this structural widening keeps these rows free of any.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		const flow = armRepairFlow(false)
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "view-local-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		const originalSaveViewState = mockClineProvider.saveViewState
+		// The stub parameter is unknown because saveViewState is overloaded (one key, or several keys as
+		// one mutation) and a stub typed for the single-key shape is not assignable to it.
+		const writes: unknown[] = []
+		mockClineProvider.saveViewState = vi.fn(async (keyOrValues: unknown) => {
+			writes.push(keyOrValues)
+		})
+		const rebuild = vi.fn(() => {
+			throw new Error("handler construction rejected the replacement profile")
+		})
+		const sticky = vi.fn(async () => {})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			mockClineProvider.saveViewState = originalSaveViewState
+			// The launch suite clears mock calls between rows but not implementations, so the task double
+			// installed above is put back at the module-level default (no task) here.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+		// The whole record of durable writes: the re-pin, then the same mutation carrying the prior name
+		// back. A third shape here is a half-applied repair.
+		expect(writes).toEqual([
+			{
+				apiConfiguration: {
+					id: "shared-profile-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "sk-shared-profile",
+				},
+				currentApiConfigName: "shared-profile",
+			},
+			{
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+				currentApiConfigName: "view-local-profile",
+			},
+		])
+		// The conversation keeps naming the profile its handler was built for: the sticky write is what
+		// would have moved it, and it never ran.
+		expect(sticky).not.toHaveBeenCalled()
+		// The launch still posts the repaired state ...
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(2)
+		// ... and still refreshes the profile list.
+		expect(flow.postedNames()).toHaveLength(1)
+		expect(flow.postedNames()[0]).toContain("shared-profile")
+		// The failure is reported as itself, naming the conversation that stayed behind ...
+		const named = vi
+			.mocked(mockClineProvider.log)
+			.mock.calls.filter((call: unknown[]) =>
+				String(call[0]).includes('Retained task task-1 could not follow "shared-profile"'),
+			)
+		expect(named).toHaveLength(1)
+		// ... and it no longer falls through to the outer catch, whose text names the list-api message
+		// rather than this repair.
+		expect(
+			vi
+				.mocked(mockClineProvider.log)
+				.mock.calls.filter((call: unknown[]) => String(call[0]).includes("Error list api configuration")),
+		).toHaveLength(0)
+	})
+
+	it("re-points the retained task when the next launch runs the rolled-back repair again", async () => {
+		// Review cid 4774698290 second half: the durable pin decides whether the next launch repairs at
+		// all. Rolling it back keeps this conversation eligible, so the retry - rebuild plus the sticky
+		// write - lands on the following launch, instead of a valid pin silently skipping a conversation
+		// that still names the deleted profile.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		const flow = armRepairFlow(false)
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "view-local-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		let constructionFails = true
+		const rebuild = vi.fn(() => {
+			if (constructionFails) {
+				constructionFails = false
+				throw new Error("handler construction rejected the replacement profile")
+			}
+		})
+		const sticky = vi.fn(async () => {})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		const originalSaveViewState = mockClineProvider.saveViewState
+		// The pinned name is read out of the writes the repair itself performed, so the second launch is
+		// driven by what survived rather than by a canned name.
+		const pinnedNames: string[] = []
+		mockClineProvider.saveViewState = vi.fn(async (keyOrValues: unknown) => {
+			pinnedNames.push(String((keyOrValues as { currentApiConfigName?: string }).currentApiConfigName))
+		})
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+			vi.mocked(mockClineProvider.getState).mockResolvedValue(
+				Object.assign({} as Awaited<ReturnType<typeof mockClineProvider.getState>>, {
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+					currentApiConfigName: pinnedNames[pinnedNames.length - 1],
+				}),
+			)
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			mockClineProvider.saveViewState = originalSaveViewState
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+		// Forward re-pin, then the rollback, then the re-pin the retry performs.
+		expect(pinnedNames).toEqual(["shared-profile", "view-local-profile", "shared-profile"])
+		// The retry reaches the same conversation a second time ...
+		expect(rebuild).toHaveBeenCalledTimes(2)
+		// ... and this time its profile name is written, so the conversation is re-pointed for real.
+		expect(sticky).toHaveBeenCalledTimes(1)
+		expect(sticky).toHaveBeenCalledWith("shared-profile")
+		// Both launches finished their publish.
+		expect(flow.postedNames()).toHaveLength(2)
+	})
+
+	it("re-points the retained task onto the replacement settings before posting the repaired state", async () => {
+		// Review cid 4506514002: this repair re-points the view, and the task the view retained is the
+		// other half. A task started under the missing profile carries its own API handler and its own
+		// sticky profile name, and the state posted below prefers the task's own apiConfiguration - so a
+		// repaired pin with an untouched task posts the missing profile's configuration and every later
+		// request uses it.
+		// Double assertion: the spec-wide provider double only declares the members most tests drive;
+		// this structural widening keeps these rows free of any, and a real Task cannot be constructed
+		// here, so only the fields this repair reads are modeled.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		// The task follows the profile this view was pinned to - the one that no longer resolves.
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "view-local-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		// The sequence lives in the describe's array, not a row-local one: the probe row below
+		// calls the two shared doubles, and a callback left installed by this row still writes
+		// into it.
+		const order = repairLaunchOrder
+		order.length = 0
+		const rebuild = vi.fn(() => {
+			order.push("handler")
+		})
+		const sticky = vi.fn(async () => {
+			order.push("sticky")
+		})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		const saveViewStateMock = vi.mocked(mockClineProvider.saveViewState)
+		const postStateMock = vi.mocked(mockClineProvider.postStateToWebview)
+		// Capture what each double did before this row so the finally below can put it back:
+		// an implementation installed on a module-level mock outlives the row that installed it.
+		const previousSaveViewState = saveViewStateMock.getMockImplementation()
+		const previousPostState = postStateMock.getMockImplementation()
+		saveViewStateMock.mockImplementation(async () => {
+			order.push("save")
+		})
+		postStateMock.mockImplementation(async () => {
+			order.push("post")
+		})
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			// The launch suite clears mock calls between rows but not implementations, so the task double
+			// installed above is put back at the module-level default (no task) here.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+			// The same rule covers the two shared mocks this row instrumented: call history is
+			// cleared elsewhere, and these implementations only ever go back through this finally.
+			if (previousSaveViewState) {
+				saveViewStateMock.mockImplementation(previousSaveViewState)
+			} else {
+				saveViewStateMock.mockImplementation(async () => undefined)
+			}
+			if (previousPostState) {
+				postStateMock.mockImplementation(previousPostState)
+			} else {
+				postStateMock.mockImplementation(async () => undefined)
+			}
+		}
+
+		// The handler is rebuilt with the same record the pin write carried, forced because the profile
+		// behind the conversation changed rather than its settings alone.
+		expect(rebuild).toHaveBeenCalledWith(
+			{
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			{ forceRebuild: true },
+		)
+		// The sticky name follows the replacement too, so the conversation persists under it.
+		expect(sticky).toHaveBeenCalledWith("shared-profile")
+		// Launch posts an initial state before this repair runs, so the sequence is named in full: the
+		// task repair sits between the pin write and the state post that carries it.
+		expect(order).toEqual(["post", "save", "handler", "sticky", "post"])
+	})
+
+	it("leaves the two launch doubles as it found them for the rows that follow", async () => {
+		// Review thread 4774698242: this row calls the module-level doubles directly. If the
+		// row above left its callbacks installed, these calls write into its sequence, because
+		// the suite clears call history only and its afterEach restores six other members.
+		repairLaunchOrder.length = 0
+		await mockClineProvider.saveViewState("apiConfiguration", undefined)
+		await mockClineProvider.postStateToWebview()
+		expect(repairLaunchOrder).toEqual([])
+	})
+
+	it("leaves a retained task that follows a different profile alone", async () => {
+		// Review cid 4506514002 negative control: the conversation this view retained may follow another
+		// profile than the pin being repaired. Forcing the replacement onto that task switches a
+		// conversation the user never touched and rewrites its persisted profile name, so only the view
+		// is repaired.
+		// Double assertion: the spec-wide provider double only declares the members most tests drive;
+		// this structural widening keeps these rows free of any, and a real Task cannot be constructed
+		// here, so only the fields this repair reads are modeled.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(
+			async (name: string) => name === "shared-profile",
+		)
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "other-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		// Asserted through the locals: the finally below puts the provider properties back to undefined,
+		// so the doubles are named before they are installed.
+		const rebuild = vi.fn()
+		const sticky = vi.fn(async () => {})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			// The launch suite clears mock calls between rows but not implementations, so the task double
+			// installed above is put back at the module-level default (no task) here.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+
+		expect(rebuild).not.toHaveBeenCalled()
+		expect(sticky).not.toHaveBeenCalled()
+		// The view repair itself is unchanged: pin and settings land together, and the state is posted
+		// twice - the launch initial post and this repair's post.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: {
+				id: "shared-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-shared-profile",
+			},
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(2)
+	})
+
+	it("leaves the retained task alone when the re-pin lands without a settings snapshot", async () => {
+		// Review cid 4506514002: the rebuild needs settings to hand over. Without them the task keeps
+		// the handler it has instead of picking up whatever profile the shared store names next under the
+		// replacement's name.
+		// Double assertion: the spec-wide provider double only declares the members most tests drive;
+		// this structural widening keeps these rows free of any, and a real Task cannot be constructed
+		// here, so only the fields this repair reads are modeled.
+		const taskRepair = mockClineProvider as unknown as {
+			updateTaskApiHandlerIfNeeded: ReturnType<typeof vi.fn>
+			persistStickyProviderProfileToCurrentTask: ReturnType<typeof vi.fn>
+		}
+		const originalTaskRepair = {
+			updateTaskApiHandlerIfNeeded: taskRepair.updateTaskApiHandlerIfNeeded,
+			persistStickyProviderProfileToCurrentTask: taskRepair.persistStickyProviderProfileToCurrentTask,
+		}
+		let sharedChecks = 0
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockImplementation(async (name: string) => {
+			if (name !== "shared-profile") {
+				return false
+			}
+			// The record is there for the lookup before the seed read and gone for the re-check after it:
+			// the deleted-separately case, where the re-pin completes.
+			return ++sharedChecks === 1
+		})
+		vi.mocked(double.providerSettingsManager.getProfile).mockRejectedValue(new Error("profile vanished mid-flight"))
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "task-1",
+			taskApiConfigName: "view-local-profile",
+		} as unknown as ReturnType<ClineProvider["getCurrentTask"]>)
+		// Asserted through the locals: the finally below puts the provider properties back to undefined,
+		// so the doubles are named before they are installed.
+		const rebuild = vi.fn()
+		const sticky = vi.fn(async () => {})
+		taskRepair.updateTaskApiHandlerIfNeeded = rebuild
+		taskRepair.persistStickyProviderProfileToCurrentTask = sticky
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+			await new Promise((resolve) => setImmediate(resolve))
+		} finally {
+			taskRepair.updateTaskApiHandlerIfNeeded = originalTaskRepair.updateTaskApiHandlerIfNeeded
+			taskRepair.persistStickyProviderProfileToCurrentTask =
+				originalTaskRepair.persistStickyProviderProfileToCurrentTask
+			// The launch suite clears mock calls between rows but not implementations, so the task double
+			// installed above is put back at the module-level default (no task) here.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReset()
+		}
+
+		expect(rebuild).not.toHaveBeenCalled()
+		expect(sticky).not.toHaveBeenCalled()
+		// The fallback repair still lands, exactly as it did before this change.
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith({
+			apiConfiguration: undefined,
+			currentApiConfigName: "shared-profile",
+		})
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(2)
+	})
+
+	it("records the legacy repair without activating a profile when no name is listed", async () => {
+		double.providerSettingsManager.listConfig = vi
+			.fn()
+			.mockResolvedValue([{ apiProvider: providerIdentifiers.anthropic }])
+		vi.mocked(mockClineProvider.providerSettingsManager.hasConfig).mockResolvedValue(false)
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+		// The legacy repair still records the (empty) selection, but does not activate a
+		// profile that has no name.
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", undefined)
+		expect(mockClineProvider.activateProviderProfile).not.toHaveBeenCalled()
+	})
+
+	it("logs and continues launch when view-state registration fails", async () => {
+		double.setViewStateId = vi.fn().mockRejectedValue(new Error("storage down"))
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch", viewStateId: "view-1" })
+		await new Promise((resolve) => setImmediate(resolve))
+
+		// The failed registration is logged ...
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("view-state registration failed"))
+		// ... launch handling still posts the initial state ...
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+		// ... and marks the view as launched.
+		expect(mockClineProvider.isViewLaunched).toBe(true)
+	})
+
+	afterEach(() => {
+		const view = mockClineProvider as {
+			setViewStateId: unknown
+			workspaceTracker: unknown
+			providerSettingsManager: unknown
+			activateProviderProfile: unknown
+			getMcpHub: unknown
+			getStateToPostToWebview: unknown
+		}
+		view.setViewStateId = launchSuiteSnapshot.setViewStateId
+		view.workspaceTracker = launchSuiteSnapshot.workspaceTracker
+		view.providerSettingsManager = launchSuiteSnapshot.providerSettingsManager
+		view.activateProviderProfile = launchSuiteSnapshot.activateProviderProfile
+		view.getMcpHub = launchSuiteSnapshot.getMcpHub
+		view.getStateToPostToWebview = launchSuiteSnapshot.getStateToPostToWebview
+	})
+})
 
 describe("webviewMessageHandler - requestLmStudioModels", () => {
 	beforeEach(() => {
@@ -1929,6 +3035,246 @@ describe("webviewMessageHandler - mcpEnabled", () => {
 	})
 })
 
+describe("webviewMessageHandler - updateSettings profile pin", () => {
+	// The seed and the generic write both land on this module-level double, so snapshot the
+	// originals at collection time and put them back after each row: a mockImplementation left
+	// in place would leak into the suites that run after this one.
+	const originals = {
+		saveViewState: mockClineProvider.saveViewState,
+		setValue: mockClineProvider.setValue,
+		providerSettingsManager: (mockClineProvider as unknown as { providerSettingsManager: unknown })
+			.providerSettingsManager,
+	}
+
+	// The name-only row below installs callbacks on the module-level saveViewState and
+	// setValue doubles, and the afterEach just below restores those properties' identities -
+	// the same mock objects - not their implementations. The sequence therefore lives in
+	// this describe's array so a later row can tell whether the callbacks are still
+	// installed (review thread 4746968624).
+	const pinWriteOrder: string[] = []
+	afterEach(() => {
+		const view = mockClineProvider as unknown as Record<string, unknown>
+		view.saveViewState = originals.saveViewState
+		view.setValue = originals.setValue
+		view.providerSettingsManager = originals.providerSettingsManager
+	})
+
+	it("pairs the selected profile's settings with a name-only updateSettings write", async () => {
+		// Review thread 4506513968, printed at ClineProvider.ts line 5528 with original_line 5288:
+		// an updateSettings payload carrying only currentApiConfigName moved this view's pin and
+		// left the previously hydrated profile's settings serving it, because getState treats the
+		// view's overlay as a complete snapshot rather than a patch over the shared store. The
+		// record below carries settings that differ from anything the view could have kept.
+		const view = mockClineProvider as unknown as {
+			providerSettingsManager: { getProfile: ReturnType<typeof vi.fn> }
+		}
+		view.providerSettingsManager = {
+			getProfile: vi.fn().mockResolvedValue({
+				name: "profile-b",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-b",
+			}),
+		}
+		// The sequence lives in the describe's array so the probe row below can see a callback
+		// this row leaves behind on the shared doubles.
+		const order = pinWriteOrder
+		order.length = 0
+		const saveViewStateMock = vi.mocked(mockClineProvider.saveViewState)
+		const setValueMock = vi.mocked(mockClineProvider.setValue)
+		// What each double did before this row, so the finally below restores it: the default
+		// setValue forwards to the context proxy, and the row after this one depends on that.
+		const previousSaveViewState = saveViewStateMock.getMockImplementation()
+		const previousSetValue = setValueMock.getMockImplementation()
+		saveViewStateMock.mockImplementation(async (...args: unknown[]) => {
+			order.push(`seed:${String(args[0])}`)
+		})
+		setValueMock.mockImplementation(async (key: string, value: unknown) => {
+			order.push(`write:${key}`)
+			await mockClineProvider.contextProxy.setValue(
+				key as keyof RooCodeSettings,
+				value as RooCodeSettings[keyof RooCodeSettings],
+			)
+		})
+
+		try {
+			await webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { currentApiConfigName: "profile-b" },
+			})
+		} finally {
+			// Both callbacks belong to this row. The suite afterEach below puts the two properties
+			// back, and they are the same mock objects, so the implementations have to be put
+			// back here as well.
+			if (previousSaveViewState) {
+				saveViewStateMock.mockImplementation(previousSaveViewState)
+			} else {
+				saveViewStateMock.mockImplementation(async () => undefined)
+			}
+			if (previousSetValue) {
+				setValueMock.mockImplementation(previousSetValue)
+			} else {
+				setValueMock.mockImplementation(async () => undefined)
+			}
+		}
+
+		// The selected record is read, and what reaches the overlay is the record without its
+		// name - the shape loadViewState and the launch repair already seed with.
+		expect(view.providerSettingsManager.getProfile).toHaveBeenCalledWith({ name: "profile-b" })
+		expect(mockClineProvider.saveViewState).toHaveBeenCalledWith("apiConfiguration", {
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterModelId: "model-b",
+		})
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", "profile-b")
+		// Order is the finding: a pin that lands before its settings do leaves the view naming one
+		// profile while running another.
+		expect(order).toEqual(["seed:apiConfiguration", "write:currentApiConfigName"])
+	})
+
+	it("leaves the pin-write doubles forwarding for the row that follows", async () => {
+		// Review thread 4746968624: the suite afterEach restores the two properties, but they
+		// are the same mock objects, so a mockImplementation left here survives into the next
+		// row. Calling the doubles below shows it: the stale callbacks write into the earlier
+		// row's sequence instead of forwarding setValue to the context proxy.
+		pinWriteOrder.length = 0
+		await mockClineProvider.saveViewState("apiConfiguration", undefined)
+		await mockClineProvider.setValue("currentApiConfigName", "profile-c")
+		expect(pinWriteOrder).toEqual([])
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenLastCalledWith("currentApiConfigName", "profile-c")
+	})
+
+	it("keeps the pin and its settings on the previous profile when the selected record cannot be read", async () => {
+		const view = mockClineProvider as unknown as {
+			providerSettingsManager: { getProfile: ReturnType<typeof vi.fn> }
+		}
+		view.providerSettingsManager = {
+			getProfile: vi.fn().mockRejectedValue(new Error("secrets read failed")),
+		}
+		const logSpy = vi.mocked(mockClineProvider.log)
+		// These module-level doubles are shared between rows and their call histories are not
+		// reset here, so the row snapshots the write counts first and asserts none were added.
+		const overlayWritesBefore = vi.mocked(mockClineProvider.saveViewState).mock.calls.length
+		const providerWritesBefore = vi.mocked(mockClineProvider.setValue).mock.calls.length
+		const globalWritesBefore = vi.mocked(mockClineProvider.contextProxy.setValue).mock.calls.length
+
+		// Review cid 4746979128 rewrote this row's title and its two assertions. An unreadable
+		// record used to clear this view's overlay and move the pin anyway: the view then reported
+		// profile B while it ran profile A's settings, and a caller got a successful
+		// settingsSaveResult for a save that had not installed the record. The save fails now,
+		// with the pin and the overlay both left on the previous profile. The failure surfaces
+		// through the path updateSettings already has: the branch rethrows, the surrounding catch
+		// records it, a caller that supplied a requestId receives
+		// settingsSaveResult { success: false, error }, and the message promise itself rejects for
+		// callers that did not - so there is no unhandled rejection on either path.
+		await expect(
+			webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { currentApiConfigName: "profile-b" },
+			}),
+		).rejects.toThrow("secrets read failed")
+
+		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Unable to resolve API profile 'profile-b'"))
+		// Nothing was written to this view's overlay - no clear, and no seed under a name whose
+		// record could not be read.
+		expect(vi.mocked(mockClineProvider.saveViewState).mock.calls).toHaveLength(overlayWritesBefore)
+		// The pin does not move either: the selection is not rewritten to a profile whose record
+		// could not be read, so the view keeps its previous pin serving its previous settings.
+		expect(vi.mocked(mockClineProvider.contextProxy.setValue).mock.calls).toHaveLength(globalWritesBefore)
+		expect(vi.mocked(mockClineProvider.setValue).mock.calls).toHaveLength(providerWritesBefore)
+	})
+
+	it("reports a failed save to the caller when the selected record cannot be read", async () => {
+		// Review cid 4746979128 asked for the existing save-failure response on this path. The
+		// caller that supplied a requestId is the one that gets it, and it has to say the save
+		// failed: the same row above shows the promise rejecting for callers without a requestId.
+		const view = mockClineProvider as unknown as {
+			providerSettingsManager: { getProfile: ReturnType<typeof vi.fn> }
+		}
+		view.providerSettingsManager = {
+			getProfile: vi.fn().mockRejectedValue(new Error("secrets read failed")),
+		}
+		const overlayWritesAtStart = vi.mocked(mockClineProvider.saveViewState).mock.calls.length
+		const providerWritesAtStart = vi.mocked(mockClineProvider.setValue).mock.calls.length
+
+		await expect(
+			webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { currentApiConfigName: "profile-b" },
+				requestId: "save-unreadable-record",
+			}),
+		).rejects.toThrow("secrets read failed")
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "settingsSaveResult",
+			requestId: "save-unreadable-record",
+			success: false,
+			error: "secrets read failed",
+		})
+		// The response is the only write this failure produces: the pin, the overlay and the
+		// shared selection all stay where they were, so the caller can retry the same save.
+		expect(vi.mocked(mockClineProvider.saveViewState).mock.calls).toHaveLength(overlayWritesAtStart)
+		expect(vi.mocked(mockClineProvider.setValue).mock.calls).toHaveLength(providerWritesAtStart)
+	})
+
+	it("restores the view's prior overlay when the pin write fails after the seed", async () => {
+		// Review thread 4595383337: this handler seeds the view's overlay from the selected
+		// record and only then writes the pin. When that write rejects, the seeded settings
+		// must not stay behind under a pin that never moved, so the handler has to put back
+		// the overlay this view held before the seed.
+		const view = mockClineProvider as unknown as Record<string, unknown>
+		view.pinnedProfileOverlay = { apiProvider: providerIdentifiers.anthropic }
+		const seedView = mockClineProvider as unknown as {
+			providerSettingsManager: { getProfile: ReturnType<typeof vi.fn> }
+		}
+		seedView.providerSettingsManager = {
+			getProfile: vi.fn().mockResolvedValue({
+				name: "profile-b",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "model-b",
+			}),
+		}
+		const order: string[] = []
+		const overlayTag = (value: unknown): string =>
+			typeof value === "object" && value !== null && "apiProvider" in value ? String(value.apiProvider) : "none"
+		const saveViewStateMock = vi.mocked(mockClineProvider.saveViewState)
+		const setValueMock = vi.mocked(mockClineProvider.setValue)
+		// This file shares one set of module-level doubles between its suites, and the
+		// afterEach above restores their identities, not their implementations: capture
+		// what each did before this row and put it back when the row is done.
+		const previousSaveViewState = saveViewStateMock.getMockImplementation()
+		saveViewStateMock.mockImplementation(async (...args: unknown[]) => {
+			order.push(`overlay:${overlayTag(args[1])}`)
+		})
+		// The pin write is called once here, so a one-shot implementation cannot leak.
+		setValueMock.mockImplementationOnce(async (key: string, value: unknown) => {
+			order.push(`write:${key}=${String(value)}`)
+			throw new Error("pin write failed")
+		})
+		let thrown: unknown
+		try {
+			await webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { currentApiConfigName: "profile-b" },
+			})
+		} catch (error) {
+			thrown = error
+		} finally {
+			if (previousSaveViewState) {
+				saveViewStateMock.mockImplementation(previousSaveViewState)
+			} else {
+				saveViewStateMock.mockImplementation(async () => undefined)
+			}
+			delete view.pinnedProfileOverlay
+		}
+		expect(thrown).toBeInstanceOf(Error)
+		// The seed lands, the pin write fails, and only then does the overlay go back to
+		// what this view held before the seed - anthropic, not the seeded openrouter record.
+		expect(order).toEqual(["overlay:openrouter", "write:currentApiConfigName=profile-b", "overlay:anthropic"])
+		expect(mockClineProvider.saveViewState).toHaveBeenLastCalledWith("apiConfiguration", {
+			apiProvider: providerIdentifiers.anthropic,
+		})
+	})
+})
+
 describe("webviewMessageHandler - destructiveCommandGuardEnabled", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -1996,6 +3342,150 @@ describe("webviewMessageHandler - destructiveCommandGuardEnabled", () => {
 
 		expect(ensureDcgInstalled).not.toHaveBeenCalled()
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("destructiveCommandGuardEnabled", false)
+	})
+
+	it("routes the write through provider.setValue so view-local state stays in sync", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { destructiveCommandGuardEnabled: false },
+		})
+
+		// The provider-level call is the write path under test. The mock forwards to
+		// contextProxy.setValue, so an assertion on the proxy alone would also pass
+		// if the handler bypassed the provider and skipped the view-local sync.
+		expect(mockClineProvider.setValue).toHaveBeenCalledWith("destructiveCommandGuardEnabled", false)
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("destructiveCommandGuardEnabled", false)
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
+	})
+
+	// viewStates is server-owned: a crafted updatedSettings payload that echoes the
+	// whole map back must not rewrite (or clobber) the persisted per-view state,
+	// while sibling keys in the same payload still persist normally.
+	it("does not let updateSettings rewrite the server-owned viewStates map", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: {
+				viewStates: { injected: { mode: "architect" } },
+				alwaysDenyUnapprovedCommands: true,
+			},
+		})
+
+		// The count of calls whose first argument is the key is what rejects the write
+		// outright: a value matcher cannot do it, because expect.anything() does not match
+		// undefined or null and a forwarded viewStates could carry either. The sibling key
+		// keeps its positive check: the payload still persists normally next door.
+		expect(callsNaming(mockClineProvider.setValue, "viewStates")).toBe(0)
+		expect(callsNaming(mockClineProvider.contextProxy.setValue, "viewStates")).toBe(0)
+		expect(mockClineProvider.setValue).toHaveBeenCalledWith("alwaysDenyUnapprovedCommands", true)
+	})
+
+	// The pending check the review path asks for: the row holds the write channel open,
+	// looks at storage while a write is still in flight, and only after releasing the
+	// gate looks at what reached storage. While the gate is held nothing has been
+	// written, so the stored viewStates map is still the one this row seeded - and the
+	// key has not been named on either setter either.
+	it("keeps the stored viewStates map untouched while the settings write is still in flight", async () => {
+		const storedState: Record<string, unknown> = {
+			viewStates: { "sidebar-pin": { currentApiConfigName: "pinned-profile" } },
+		}
+		const storedViewStates = { ...(storedState.viewStates as Record<string, unknown>) }
+		const storeDouble = vi.mocked(mockClineProvider.contextProxy.setValue)
+		const previousStoreImplementation = storeDouble.getMockImplementation()
+		// What a forwarded viewStates would have arrived as, recorded so the row can tell
+		// "the key was never named" from "it was named with an unset value".
+		const forwardedViewStates: unknown[] = []
+		let releaseStore = () => {}
+		const storeGate = new Promise<void>((resolve) => {
+			releaseStore = resolve
+		})
+		let writesReachedStore = 0
+		// The double stands in for the store the provider write delegates to: it counts the
+		// arrival, waits for the gate, and only then applies the write, so a read taken
+		// while the gate is held sees storage as it was before the call.
+		storeDouble.mockImplementation(async (key: string, value: unknown) => {
+			writesReachedStore++
+			await storeGate
+			if (key === "viewStates") {
+				forwardedViewStates.push(value)
+			}
+			storedState[key] = value
+		})
+		const handler = webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: {
+				viewStates: { injected: { mode: "architect" } },
+				alwaysDenyUnapprovedCommands: true,
+			},
+		})
+		try {
+			await vi.waitFor(() => expect(writesReachedStore).toBeGreaterThan(0), { timeout: 5000, interval: 25 })
+			expect(storedState.viewStates).toEqual(storedViewStates)
+			expect(callsNaming(mockClineProvider.setValue, "viewStates")).toBe(0)
+			expect(callsNaming(mockClineProvider.contextProxy.setValue, "viewStates")).toBe(0)
+			releaseStore()
+			await handler
+			// Released: the sibling setting landed, and the server-owned map is still the one
+			// this row seeded, with no forwarded value recorded at all.
+			expect(storedState.alwaysDenyUnapprovedCommands).toBe(true)
+			expect(storedState.viewStates).toEqual(storedViewStates)
+			expect(forwardedViewStates).toHaveLength(0)
+			expect(callsNaming(mockClineProvider.setValue, "viewStates")).toBe(0)
+			expect(callsNaming(mockClineProvider.contextProxy.setValue, "viewStates")).toBe(0)
+		} finally {
+			releaseStore()
+			await handler.catch(() => undefined)
+			// Put the implementation back into the double itself rather than relying on
+			// mockRestore or clearAllMocks: this double is a module-level vi.fn shared by every
+			// suite in the file, and clearing only wipes call history. The double arrived with
+			// no implementation at all - a call through it resolved to undefined - so the
+			// hand-back installs an immediately-resolved stub, which is what the row found.
+			if (previousStoreImplementation) {
+				storeDouble.mockImplementation(previousStoreImplementation)
+			} else {
+				storeDouble.mockResolvedValue(undefined)
+			}
+		}
+	})
+
+	// The hole the finding names: undefined does not match expect.anything(), so the
+	// matcher this row replaces could not have rejected the write even if the handler
+	// had forwarded it. The payload carries viewStates with no value at all - the
+	// shape that would clear the stored map - and the row shows both forms side by
+	// side: the matcher is green either way, the count is green only because the write
+	// never happened.
+	it("rejects a viewStates payload that carries no value, which expect.anything() cannot see", async () => {
+		const storedState: Record<string, unknown> = {
+			viewStates: { "sidebar-pin": { currentApiConfigName: "pinned-profile" } },
+		}
+		const storedViewStates = { ...(storedState.viewStates as Record<string, unknown>) }
+		const storeDouble = vi.mocked(mockClineProvider.contextProxy.setValue)
+		const previousStoreImplementation = storeDouble.getMockImplementation()
+		storeDouble.mockImplementation(async (key: string, value: unknown) => {
+			storedState[key] = value
+		})
+		try {
+			await webviewMessageHandler(mockClineProvider, {
+				type: "updateSettings",
+				updatedSettings: { viewStates: undefined, alwaysDenyUnapprovedCommands: false },
+			})
+			// The matcher the row used before: green for a call it cannot see, so it is not a
+			// check that holds an unset value.
+			expect(mockClineProvider.setValue).not.toHaveBeenCalledWith("viewStates", expect.anything())
+			// The count: green only because no call named the key on either setter.
+			expect(callsNaming(mockClineProvider.setValue, "viewStates")).toBe(0)
+			expect(callsNaming(mockClineProvider.contextProxy.setValue, "viewStates")).toBe(0)
+			// And the consequence the matcher could not have caught: an unset value that reached
+			// the store would have replaced the map this row seeded, which this read would then
+			// fail on.
+			expect(storedState.viewStates).toEqual(storedViewStates)
+			expect(storedState.alwaysDenyUnapprovedCommands).toBe(false)
+		} finally {
+			if (previousStoreImplementation) {
+				storeDouble.mockImplementation(previousStoreImplementation)
+			} else {
+				storeDouble.mockResolvedValue(undefined)
+			}
+		}
 	})
 })
 
@@ -2526,21 +4016,22 @@ describe("zooCodeSignOut", () => {
 			getValues: vi.fn().mockReturnValue({ currentApiConfigName: "Zoo Gateway" }),
 		}
 		;(mockClineProvider as any).providerSettingsManager = {
+			// Pass-through double for the cross-instance exclusion this writer now takes.
+			runExclusiveAcrossInstances: (cb: () => Promise<unknown>) => cb(),
+			hasConfig: vi.fn().mockResolvedValue(true),
 			listConfig: vi.fn().mockResolvedValue([
 				{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway },
 				{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway },
 			]),
-			getProfile: vi
-				.fn()
-				.mockResolvedValueOnce({
-					apiProvider: providerIdentifiers.zooGateway,
-					zooSessionToken: "token-active",
-					zooGatewayModelId: "anthropic/claude-sonnet-4",
-				})
-				.mockResolvedValueOnce({
-					apiProvider: providerIdentifiers.zooGateway,
-					zooSessionToken: "token-backup",
-				}),
+			getProfile: vi.fn(async ({ name }: { name: string }) =>
+				name === "Backup Zoo"
+					? { apiProvider: providerIdentifiers.zooGateway, zooSessionToken: "token-backup" }
+					: {
+							apiProvider: providerIdentifiers.zooGateway,
+							zooSessionToken: "token-active",
+							zooGatewayModelId: "anthropic/claude-sonnet-4",
+						},
+			),
 			saveConfig,
 		}
 		;(mockClineProvider as any).upsertProviderProfile = upsertProviderProfile
@@ -2587,6 +4078,1013 @@ describe("zooCodeSignOut", () => {
 			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
 			true,
 		)
+	})
+})
+
+// Own describe for the persisted-only sign-out write and the cross-instance
+// exclusion it takes. Typed widening rather than a cast: the spec-wide provider
+// double declares only the members most tests drive, and these tests drive the
+// manager surface. The doubles are installed wholesale and put back after each
+// test so no implementation leaks into a later suite.
+describe("webviewMessageHandler - zooCodeSignOut persisted-only write", () => {
+	const provider = mockClineProvider as unknown as {
+		providerSettingsManager: {
+			listConfig: ReturnType<typeof vi.fn>
+			getProfile: ReturnType<typeof vi.fn>
+			saveConfig: ReturnType<typeof vi.fn>
+			hasConfig: ReturnType<typeof vi.fn>
+			runExclusiveAcrossInstances: ReturnType<typeof vi.fn>
+		}
+		contextProxy: {
+			getProviderSettings: ReturnType<typeof vi.fn>
+			getValues: ReturnType<typeof vi.fn>
+		}
+		upsertProviderProfile: ReturnType<typeof vi.fn>
+		// Bracket-only members: production reaches the sibling refresh through
+		// provider["refreshViewLocalStateForUpdatedProfile"], the same direct-private precedent as
+		// the launch repair above, so the double names it the same way. Declaring it and the log
+		// here lets the rows stub the refresh and read the report list without a further cast.
+		refreshViewLocalStateForUpdatedProfile: ReturnType<typeof vi.fn>
+		log: ReturnType<typeof vi.fn>
+	}
+	const originals = {
+		providerSettingsManager: provider.providerSettingsManager,
+		contextProxy: provider.contextProxy,
+		upsertProviderProfile: provider.upsertProviderProfile,
+		refreshViewLocalStateForUpdatedProfile: provider.refreshViewLocalStateForUpdatedProfile,
+	}
+	afterEach(() => {
+		provider.providerSettingsManager = originals.providerSettingsManager
+		provider.contextProxy = originals.contextProxy
+		provider.upsertProviderProfile = originals.upsertProviderProfile
+		// Drop the sibling-refresh double this suite installs: the class member is private and
+		// the spec-wide double never carries it, so leaving it set would leak into a later suite.
+		Reflect.deleteProperty(provider as object, "refreshViewLocalStateForUpdatedProfile")
+	})
+	// The record the handler reads outside the exclusion, and the one the store
+	// holds once the exclusion is held: a rename on another view is modelled by the
+	// second read returning a different record under the same name.
+	const readOutsideExclusion = {
+		apiProvider: providerIdentifiers.zooGateway,
+		zooSessionToken: "token-backup",
+		zooGatewayModelId: "model-before",
+	}
+	const wire = (readInsideExclusion: () => Promise<unknown>, nameStillPresent: boolean) => {
+		const order: string[] = []
+		provider.upsertProviderProfile = vi.fn().mockResolvedValue(undefined)
+		provider.contextProxy = {
+			getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.anthropic }),
+			getValues: vi.fn().mockReturnValue({ currentApiConfigName: "some-other-profile" }),
+		}
+		provider.providerSettingsManager = {
+			listConfig: vi
+				.fn()
+				.mockResolvedValue([{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway }]),
+			getProfile: vi
+				.fn()
+				.mockResolvedValueOnce(readOutsideExclusion)
+				.mockImplementation(async () => {
+					order.push("readInsideExclusion")
+					return readInsideExclusion()
+				}),
+			hasConfig: vi.fn(async () => {
+				order.push("hasConfig")
+				return nameStillPresent
+			}),
+			runExclusiveAcrossInstances: vi.fn(async (callback: () => Promise<unknown>) => {
+				order.push("exclusionEntered")
+				return callback()
+			}),
+			saveConfig: vi.fn(async (_name: string, value: Record<string, unknown>) => {
+				order.push(`write:${String(value.zooGatewayModelId)}`)
+			}),
+		}
+		return order
+	}
+
+	it("re-reads the persisted-only profile inside the exclusion so the write carries the current record", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "token-backup",
+				zooGatewayModelId: "model-after",
+			}),
+			true,
+		)
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion", "write:model-after"])
+		expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledWith(
+			"Backup Zoo",
+			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
+		)
+	})
+
+	it("skips the persisted-only write when the name is renamed away before the exclusion is held", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "token-backup",
+				zooGatewayModelId: "model-after",
+			}),
+			false,
+		)
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+		expect(order).toEqual(["exclusionEntered", "hasConfig"])
+		expect(provider.providerSettingsManager.hasConfig).toHaveBeenCalledWith("Backup Zoo")
+		expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+	})
+
+	it("skips the persisted-only write when the re-read shows the token was already cleared", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: "model-after",
+			}),
+			true,
+		)
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion"])
+		expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+	})
+	// A separate fixture from wire(): that one models one name read before and after the
+	// exclusion is taken. This one models the other half of the same race - a rename on
+	// another view that commits after the handler listed the profiles, so the token ends
+	// up under a name the scan never iterated. listConfig is called twice by the handler:
+	// the first call is the scan taken outside the exclusion, the second is the re-list
+	// the sweep takes while the exclusion is held. The re-list carries one profile the
+	// scan never saw but which now carries the token (Renamed Zoo), one that never used
+	// this provider (Other Model), and one whose token is already gone (Cleaned Zoo).
+	const wireLateRename = () => {
+		const order: string[] = []
+		const scannedProfile = {
+			apiProvider: providerIdentifiers.zooGateway,
+			zooSessionToken: "token-backup",
+			zooGatewayModelId: "model-before",
+		}
+		const renamedProfile = {
+			apiProvider: providerIdentifiers.zooGateway,
+			zooSessionToken: "token-renamed",
+			zooGatewayModelId: "model-renamed",
+		}
+		const cleanedProfile = { apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "model-cleaned" }
+		let scanCalls = 0
+		let backupReads = 0
+		provider.upsertProviderProfile = vi.fn().mockResolvedValue(undefined)
+		provider.contextProxy = {
+			getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.anthropic }),
+			getValues: vi.fn().mockReturnValue({ currentApiConfigName: "some-other-profile" }),
+		}
+		provider.providerSettingsManager = {
+			listConfig: vi.fn(async () => {
+				scanCalls += 1
+				order.push(scanCalls === 1 ? "scanList" : "sweepList")
+				return scanCalls === 1
+					? [{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway }]
+					: [
+							{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway },
+							{ name: "Other Model", apiProvider: providerIdentifiers.anthropic },
+							{ name: "Renamed Zoo", apiProvider: providerIdentifiers.zooGateway },
+							{ name: "Cleaned Zoo", apiProvider: providerIdentifiers.zooGateway },
+						]
+			}),
+			getProfile: vi.fn(async ({ name }: { name: string }) => {
+				if (name === "Backup Zoo") {
+					backupReads += 1
+					if (backupReads === 1) {
+						order.push("read:Backup Zoo:outside")
+						return scannedProfile
+					}
+					if (backupReads === 2) {
+						order.push("read:Backup Zoo:inside")
+						return { ...scannedProfile, zooGatewayModelId: "model-after" }
+					}
+					order.push("read:Backup Zoo:resweep")
+					return scannedProfile
+				}
+				if (name === "Cleaned Zoo") {
+					order.push("read:Cleaned Zoo")
+					return cleanedProfile
+				}
+				order.push(`read:${name}`)
+				return renamedProfile
+			}),
+			hasConfig: vi.fn(async (name: string) => {
+				order.push(`hasConfig:${name}`)
+				return true
+			}),
+			runExclusiveAcrossInstances: vi.fn(async (callback: () => Promise<unknown>) => {
+				order.push("exclusionEntered")
+				return callback()
+			}),
+			saveConfig: vi.fn(async (name: string, value: Record<string, unknown>) => {
+				order.push(`write:${name}:${String(value.zooGatewayModelId)}`)
+			}),
+		}
+		return order
+	}
+
+	it("clears a zoo-gateway profile renamed after the handler listed the profiles", async () => {
+		const order = wireLateRename()
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		// The symptom first: the late name is a zoo-gateway profile that still carries a
+		// token, and clearing it is the whole point of this pass.
+		expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledWith(
+			"Renamed Zoo",
+			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
+		)
+		// The re-list is taken after the first write and while the exclusion is held, so no
+		// rename can slip between reading the list and writing to it; names the scan already
+		// iterated keep their own iteration, a profile that never used this provider is left
+		// alone, and a record whose token is already gone is not rewritten.
+		expect(order).toEqual([
+			"scanList",
+			"read:Backup Zoo:outside",
+			"exclusionEntered",
+			"hasConfig:Backup Zoo",
+			"read:Backup Zoo:inside",
+			"write:Backup Zoo:model-after",
+			"sweepList",
+			"read:Renamed Zoo",
+			"write:Renamed Zoo:model-renamed",
+			"read:Cleaned Zoo",
+		])
+		expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledTimes(2)
+	})
+
+	// The sibling half of this write. Clearing the token in storage does not by itself reach the
+	// other views that pin this profile: their Settings View buffer and their running task handler
+	// keep the token until the class sibling refresh is handed the same cleaned record. These rows
+	// pin that the writer hands it over exactly when its own write landed, and only then.
+	it("hands the cleaned record to the sibling views once the persisted-only write commits", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "token-backup",
+				zooGatewayModelId: "model-after",
+			}),
+			true,
+		)
+		const siblingRefresh = vi.fn().mockResolvedValue(undefined)
+		provider.refreshViewLocalStateForUpdatedProfile = siblingRefresh
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		// The write lands tokenless, and the record handed over is that same record: the token is the
+		// field sign-out removed, so a refresh that carried it back would post a token the profile
+		// no longer holds.
+		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion", "write:model-after"])
+		expect(siblingRefresh).toHaveBeenCalledTimes(1)
+		expect(siblingRefresh).toHaveBeenCalledWith(
+			"Backup Zoo",
+			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
+		)
+	})
+
+	it("leaves the sibling views alone when the existence check skips the persisted-only write", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "token-backup",
+				zooGatewayModelId: "model-after",
+			}),
+			false,
+		)
+		const siblingRefresh = vi.fn().mockResolvedValue(undefined)
+		provider.refreshViewLocalStateForUpdatedProfile = siblingRefresh
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		// Nothing was rewritten, so there is nothing a sibling view could catch up to: reporting a
+		// write that never happened would post settings this pass did not change.
+		expect(order).toEqual(["exclusionEntered", "hasConfig"])
+		expect(siblingRefresh).not.toHaveBeenCalled()
+	})
+
+	it("leaves the sibling views alone when the re-read shows the token was already cleared", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: "model-after",
+			}),
+			true,
+		)
+		const siblingRefresh = vi.fn().mockResolvedValue(undefined)
+		provider.refreshViewLocalStateForUpdatedProfile = siblingRefresh
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion"])
+		expect(siblingRefresh).not.toHaveBeenCalled()
+	})
+
+	it("reports a sibling view that could not catch up once and keeps the cleared token", async () => {
+		const order = wire(
+			async () => ({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "token-backup",
+				zooGatewayModelId: "model-after",
+			}),
+			true,
+		)
+		const refreshFailure = new Error("sibling view state write failed")
+		const siblingRefresh = vi.fn().mockRejectedValue(refreshFailure)
+		provider.refreshViewLocalStateForUpdatedProfile = siblingRefresh
+		provider.log.mockClear()
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		// The token is gone from storage whatever the catch-up costs: a sibling view that could not
+		// rebuild must not roll the sign-out back, so the write and this view own state post both
+		// stand and the failure is reported once rather than rethrown.
+		expect(order).toEqual(["exclusionEntered", "hasConfig", "readInsideExclusion", "write:model-after"])
+		expect(siblingRefresh).toHaveBeenCalledTimes(1)
+		const signOutLogs = provider.log.mock.calls.map((call: unknown[]) => String((call as unknown[])[0]))
+		expect(signOutLogs.filter((line: string) => line.includes("Backup Zoo"))).toEqual([
+			expect.stringContaining("sibling view state write failed"),
+			expect.stringContaining("[zooCodeSignOut] Cleared zooSessionToken"),
+		])
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+	})
+})
+
+describe("webviewMessageHandler - renameApiConfiguration", () => {
+	// Double assertion: the spec-wide provider double only declares the members
+	// most tests drive; this structural widening keeps these tests free of any.
+	const provider = mockClineProvider as unknown as {
+		providerSettingsManager: {
+			getProfile: ReturnType<typeof vi.fn>
+			saveConfig: ReturnType<typeof vi.fn>
+			deleteConfig: ReturnType<typeof vi.fn>
+			hasConfig: ReturnType<typeof vi.fn>
+			runExclusiveAcrossInstances: (cb: () => Promise<unknown>) => Promise<unknown>
+		}
+		repointViewLocalStateAfterProfileRename: ReturnType<typeof vi.fn>
+		activateProviderProfile: ReturnType<typeof vi.fn>
+		enqueueSharedProfileSelectionRepair: ReturnType<typeof vi.fn>
+	}
+	// The rename runs its name check, save, and compensation inside the manager's
+	// cross-instance critical section; this double runs the callback inline.
+	const runExclusiveAcrossInstances = (cb: () => Promise<unknown>) => cb()
+
+	// Capture the pre-suite values for the members this suite reassigns:
+	// vi.clearAllMocks() only resets call history - it never restores property
+	// assignments, so without this restore the rename doubles leak into every
+	// later suite in this file.
+	const originalRenameMembers = {
+		providerSettingsManager: provider.providerSettingsManager,
+		repointViewLocalStateAfterProfileRename: provider.repointViewLocalStateAfterProfileRename,
+		activateProviderProfile: provider.activateProviderProfile,
+		enqueueSharedProfileSelectionRepair: provider.enqueueSharedProfileSelectionRepair,
+	}
+
+	afterEach(() => {
+		Object.assign(mockClineProvider, originalRenameMembers)
+	})
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("re-points views pinned to the old name before the old name is deleted", async () => {
+		const order: string[] = []
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn(async () => {
+				order.push("delete")
+			}),
+		}
+		const repoint = vi.fn(async () => {
+			order.push("repoint")
+		})
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		expect(repoint).toHaveBeenCalledWith(
+			"old-profile",
+			"new-profile",
+			{
+				apiProvider: providerIdentifiers.anthropic,
+				id: "profile-id",
+			},
+			true,
+		)
+		// The re-point must precede the deletion: a pinned view switches while the
+		// old name still resolves, instead of dangling for a window.
+		expect(order).toEqual(["repoint", "delete"])
+	})
+
+	it("runs the name check, the save, and the compensation inside the shared critical section", async () => {
+		const events: string[] = []
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances: async (cb: () => Promise<unknown>) => {
+				events.push("enter")
+				try {
+					return await cb()
+				} finally {
+					events.push("exit")
+				}
+			},
+			hasConfig: vi.fn(async () => {
+				events.push("hasConfig")
+				return false
+			}),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn(async () => {
+				events.push("saveConfig")
+			}),
+			deleteConfig: vi.fn(async () => {
+				events.push("deleteConfig")
+			}),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn(async () => {
+			events.push("activate")
+		})
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The check, the save, and the rollback must share one critical section:
+		// separate locked calls let another view's same-name create fit between
+		// the check and the save, and the rollback then deletes that record.
+		expect(events[0]).toBe("enter")
+		expect(events.filter((event) => event === "enter")).toHaveLength(1)
+		expect(events).toContain("hasConfig")
+		expect(events).toContain("saveConfig")
+		expect(events).toContain("deleteConfig")
+		// The activation that follows takes the provider's mutation queue, not the manager lock,
+		// so it runs after the critical section closed. The double records the activation in the
+		// same event log the rest of the case reads, instead of leaving the claim in prose.
+		expect(events).toContain("activate")
+		expect(events.indexOf("activate")).toBeGreaterThan(events.indexOf("exit"))
+		expect(events.at(-1)).toBe("activate")
+	})
+
+	it("rolls the new profile back when the re-point fails", async () => {
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		const repoint = vi.fn().mockRejectedValueOnce(new Error("repoint failed"))
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// A failed re-point must abort before deleting the old name: deleting it
+		// while views still pin it would dangle every affected view. The rename's
+		// own durable write is rolled back instead - views back to the old name and
+		// the new record removed - so a failed rename cannot leave a duplicate.
+		expect(repoint).toHaveBeenCalledTimes(2)
+		expect(repoint).toHaveBeenLastCalledWith("new-profile", "old-profile", {
+			apiProvider: providerIdentifiers.anthropic,
+			id: "profile-id",
+		})
+		expect(provider.providerSettingsManager.deleteConfig).not.toHaveBeenCalledWith("old-profile")
+		expect(provider.providerSettingsManager.deleteConfig).toHaveBeenCalledWith("new-profile")
+		expect(provider.activateProviderProfile).not.toHaveBeenCalled()
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration"))
+	})
+
+	it("restores the old pin and removes the new profile when the deletion fails", async () => {
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn(async (name: string) => {
+				if (name === "old-profile") {
+					throw new Error("delete failed")
+				}
+			}),
+		}
+		const repoint = vi.fn().mockResolvedValue(undefined)
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// A half-finished rename must not leave views pinned to the new name while
+		// both profiles exist: re-point them back and drop the new record.
+		expect(repoint).toHaveBeenCalledWith("new-profile", "old-profile", {
+			apiProvider: providerIdentifiers.anthropic,
+			id: "profile-id",
+		})
+		expect(provider.providerSettingsManager.deleteConfig).toHaveBeenCalledWith("new-profile")
+		expect(provider.activateProviderProfile).not.toHaveBeenCalled()
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration"))
+	})
+
+	it("leaves the shared selection on a name that still exists when activation fails after the rename commits", async () => {
+		// State the run leaves behind, printed before any choice was made: the rename
+		// deletes oldName inside the shared section and re-points views, so a rejection
+		// from the activation that follows the section happens when oldName is already
+		// gone. The doubles below keep a stored-name set and a shared selection so the
+		// surviving names and the selection can both be read out.
+		const stored = ["old-profile"]
+		let sharedSelection = "old-profile"
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn(async () => false),
+			getProfile: vi.fn(async ({ name }: { name: string }) => ({
+				id: "profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				name,
+			})),
+			saveConfig: vi.fn(async (name: string) => {
+				if (stored.indexOf(name) < 0) {
+					stored.push(name)
+				}
+				return "profile-id"
+			}),
+			deleteConfig: vi.fn(async (name: string) => {
+				const at = stored.indexOf(name)
+				if (at < 0) {
+					throw new Error("no such profile")
+				}
+				stored.splice(at, 1)
+			}),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn(async () => {})
+		provider.activateProviderProfile = vi.fn(async ({ name }: { name?: string }) => {
+			if (name === "new-profile") {
+				throw new Error("shared settings write rejected")
+			}
+			sharedSelection = name ?? sharedSelection
+		})
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The selection the world is left with: whatever the handler last wrote for
+		// currentApiConfigName, or the name it started from when the handler wrote
+		// nothing at all.
+		const selectionWrites = (mockClineProvider.contextProxy.setValue as ReturnType<typeof vi.fn>).mock.calls
+			.filter((call: unknown[]) => call[0] === "currentApiConfigName")
+			.map((call: unknown[]) => String(call[1]))
+		const finalSelection = selectionWrites.length ? selectionWrites[selectionWrites.length - 1] : sharedSelection
+		console.log(
+			"PROBE_STATE stored_names " + JSON.stringify(stored.slice().sort()) + " shared_selection " + finalSelection,
+		)
+		expect(stored.slice().sort()).toEqual(["new-profile"])
+		expect(stored).toContain(finalSelection)
+	})
+
+	it("repairs the shared selection through the profile mutation queue when activation fails after the rename commits", async () => {
+		// Review cid 4746979132: the row above pins the state the run leaves behind. This row
+		// pins the mechanism that produces it. The activation runs with runToCompletion, so
+		// its caller sees a timeout while that mutation - and the rollback restoring the
+		// selection it overwrote - is still running. A direct write here lands first and the
+		// late rollback puts the deleted name back, so the repair has to be queued behind the
+		// mutation: the queue advances from the mutation once it settles, which makes the
+		// repaired name the last write. The double above delegates to contextProxy.setValue;
+		// this row replaces it with a recorder so the row sees the request to queue, not the
+		// delegated write.
+		const order: string[] = []
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn(async ({ name }: { name?: string }) => {
+			order.push(`activation:${String(name)}`)
+			throw new Error("activation timed out")
+		})
+		const repair = vi.fn(async (name: string) => {
+			order.push(`repair:${name}`)
+		})
+		provider.enqueueSharedProfileSelectionRepair = repair
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The repair is requested by name, once, and only after the activation rejected: the
+		// handler never writes the shared selection itself.
+		expect(order).toEqual(["activation:new-profile", "repair:new-profile"])
+		expect(repair).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", "new-profile")
+	})
+
+	it("notifies the user when the queued shared-selection repair itself rejects", async () => {
+		// Review cid 4750230092: the repair is awaited inside this catch, so the rejection
+		// below used to skip the log and the notification that follows it, and the user was
+		// left with the old name deleted and the shared selection still naming it. Both
+		// channels now report it: the repair's own failure, and the rename failure the
+		// handler reports for the activation.
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		provider.enqueueSharedProfileSelectionRepair = vi.fn().mockRejectedValue(new Error("repair write rejected"))
+
+		let escaped: string | undefined
+		try {
+			// The rejection still reaches the dispatch - the row below pins that. This row is
+			// about what the user is told before it does.
+			await webviewMessageHandler(mockClineProvider, {
+				type: "renameApiConfiguration",
+				values: { oldName: "old-profile", newName: "new-profile" },
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			})
+		} catch (error) {
+			escaped = error instanceof Error ? error.message : String(error)
+		}
+
+		expect(escaped).toBe("repair write rejected")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration:"))
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("common:errors.rename_api_config")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining("Shared profile selection repair failed after rename:"),
+		)
+	})
+
+	it("keeps the repair failure visible to the message dispatch after notifying the user", async () => {
+		// The notification must not be bought by swallowing the rejection: the dispatch
+		// wrapper records the diagnostics and rethrows (ClineProvider.ts line 2777), and that
+		// is how a caller learns the repair never landed. Rethrowing after the notification
+		// keeps that channel open.
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		provider.enqueueSharedProfileSelectionRepair = vi.fn().mockRejectedValue(new Error("repair write rejected"))
+
+		await expect(
+			webviewMessageHandler(mockClineProvider, {
+				type: "renameApiConfiguration",
+				values: { oldName: "old-profile", newName: "new-profile" },
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			}),
+		).rejects.toThrow("repair write rejected")
+	})
+
+	it("shows the rename error before awaiting a repair that has not begun", async () => {
+		// Review cid 4751099445: "If activation times out but never settles, the repair waits
+		// behind it without a deadline. Line 2816 never shows the rename error. Show the error
+		// before awaiting the repair. Keep the repair queued and report its result separately."
+		// The quoted line is webviewMessageHandler.ts:2816 at 01ea0ffdaa - the notification, which
+		// sat below the repair await. The repair is asked for behind the mutation that timed out,
+		// so this await has no ceiling until that write begins: a repair that never reaches its
+		// turn leaves the handler parked, and everything written after the await - the rename log
+		// and the notification with it - is never reached. The double below never settles, so the
+		// row sees that state directly instead of inferring it from a timeout. The drains below
+		// use the shared setImmediate helper, so the row touches no timer state: a failed
+		// assertion here cannot leave fake timers installed for the rows that run after it, and
+		// nothing here depends on the wall clock, the file system, or vitest's default timeout.
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockRejectedValue(new Error("activation timed out"))
+		// Asked for and never answered: no resolution, no rejection. That is what a repair still
+		// queued behind an unsettled mutation looks like from the caller's side.
+		let settleRepair!: (outcome: "settled" | "rejected") => void
+		const repair = vi.fn(
+			() =>
+				new Promise<void>((resolve, reject) => {
+					settleRepair = (outcome) => {
+						if (outcome === "settled") {
+							resolve()
+							return
+						}
+						reject(new Error("repair write rejected"))
+					}
+				}),
+		)
+		provider.enqueueSharedProfileSelectionRepair = repair
+		const dispatch = webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+		// The settle state is recorded rather than awaited, so a notification that never arrived
+		// reads as a failed assertion here instead of a hung test.
+		let dispatchState = "pending"
+		void dispatch.then(
+			() => {
+				dispatchState = "settled"
+			},
+			() => {
+				dispatchState = "rejected"
+			},
+		)
+		await flushMacrotasks()
+		// The handler has reached its await: the repair was requested once, the user has already
+		// been told the rename failed, and the rename's own error line is already in the log -
+		// while the dispatch is still parked on a repair that has not begun.
+		expect(repair).toHaveBeenCalledTimes(1)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("common:errors.rename_api_config")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration:"))
+		expect(dispatchState).toBe("pending")
+		// The repair answers late, and badly. The user was told already, so the rejection is free
+		// to travel on its own channel: that is where the message dispatch learns the shared
+		// selection never landed, and the repair's own failure line is logged next to it.
+		settleRepair("rejected")
+		await flushMacrotasks()
+		await expect(dispatch).rejects.toThrow("repair write rejected")
+		expect(dispatchState).toBe("rejected")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining("Shared profile selection repair failed after rename:"),
+		)
+	})
+
+	it("re-points views with the stored record instead of the raw webview payload", async () => {
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValueOnce({ id: "profile-id" }).mockResolvedValueOnce({
+				id: "profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "stored-model",
+			}),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		const repoint = vi.fn().mockResolvedValue(undefined)
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// saveConfig normalizes the record; the views and task handlers must receive
+		// that stored copy, not the raw webview payload with its unvalidated fields.
+		expect(repoint).toHaveBeenCalledWith(
+			"old-profile",
+			"new-profile",
+			{
+				id: "profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "stored-model",
+			},
+			true,
+		)
+	})
+
+	it("rejects a rename onto an existing profile without saving", async () => {
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(true),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id" }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn().mockResolvedValue(undefined)
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "Foo", newName: "foo" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The webview's name validation treats a case-only difference from the
+		// current profile as the current profile, so a case-only collision would
+		// otherwise overwrite the existing record - and the delete-failure rollback
+		// would then delete a profile the rename never owned.
+		expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+		expect(provider.providerSettingsManager.deleteConfig).not.toHaveBeenCalled()
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration"))
+	})
+
+	it("removes the new profile when the normalized read-back fails", async () => {
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi
+				.fn()
+				.mockResolvedValueOnce({ id: "profile-id", apiProvider: providerIdentifiers.anthropic })
+				.mockRejectedValueOnce(new Error("read failed")),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		const repoint = vi.fn().mockResolvedValue(undefined)
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The save landed but the normalized record is unreadable: the new record
+		// is removed so the failed rename cannot leave both names resolving to the
+		// same id, and no view is re-pointed onto an unverifiable record.
+		expect(repoint).not.toHaveBeenCalled()
+		expect(provider.providerSettingsManager.deleteConfig).toHaveBeenCalledWith("new-profile")
+		expect(provider.activateProviderProfile).not.toHaveBeenCalled()
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration"))
+	})
+
+	it("restores the previously stored settings when the deletion fails", async () => {
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi
+				.fn()
+				.mockResolvedValueOnce({
+					id: "profile-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "old-model",
+				})
+				.mockResolvedValueOnce({
+					id: "profile-id",
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "new-model",
+				}),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn(async (name: string) => {
+				if (name === "old-profile") {
+					throw new Error("delete failed")
+				}
+			}),
+		}
+		const repoint = vi.fn().mockResolvedValue(undefined)
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiModelId: "new-model" },
+		})
+
+		// Views rolled back to oldName must serve what oldName actually stores: the
+		// attempted settings were never persisted under the old name.
+		expect(repoint).toHaveBeenLastCalledWith("new-profile", "old-profile", {
+			apiProvider: providerIdentifiers.anthropic,
+			id: "profile-id",
+			apiModelId: "old-model",
+		})
+	})
+
+	it("keeps the old profile stored when the rename re-point reports a task-history failure", async () => {
+		// Review cid 4747813724: the re-point is the last step before this transaction deletes the
+		// old name, so a task-history failure inside it must arrive here. The old record is what a
+		// reopened task history line still resolves to, and the compensation re-point below must
+		// keep the best-effort default: a second failure on the way back may not abort the undo.
+		const order: string[] = []
+		const deleteConfig = vi.fn(async (name: string) => {
+			order.push("delete:" + name)
+		})
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig,
+		}
+		// The mock is variadic on purpose: the fourth argument is the propagation request, and
+		// reading it here is what shows which calls asked for the failure back.
+		const repoint = vi.fn(async (...args: unknown[]) => {
+			order.push("repoint:" + String(args[0]) + "->" + String(args[1]) + " propagate=" + String(args[3]))
+			if (args[0] === "old-profile") {
+				throw new Error("task history write failed")
+			}
+		})
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		expect(order).toEqual([
+			"repoint:old-profile->new-profile propagate=true",
+			"repoint:new-profile->old-profile propagate=undefined",
+			"delete:new-profile",
+		])
+		expect(deleteConfig).not.toHaveBeenCalledWith("old-profile")
+		expect(provider.activateProviderProfile).not.toHaveBeenCalled()
+	})
+
+	it("removes the new record when a rename re-point failure aborts the rename", async () => {
+		// A half-applied rename is what this row rules out: the compensation has to finish - the
+		// moved views go back onto the stored record and the freshly saved name goes away - even
+		// though the trigger was a task-history write failure. Under a shape that propagated on
+		// every re-point call the reverse re-point would throw, the deletion of the new record
+		// would be skipped, and both names would stay stored.
+		const deleteCalls: string[] = []
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn(async (name: string) => {
+				deleteCalls.push(name)
+			}),
+		}
+		const repoint = vi.fn(async (from: string) => {
+			if (from === "old-profile") {
+				throw new Error("task history write failed")
+			}
+		})
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// The undo re-pointed onto the previously stored record with the same three arguments the
+		// best-effort path has always taken, then removed the new record: the pre-rename state is
+		// what survives, including the name the task history still names.
+		expect(repoint).toHaveBeenCalledWith("new-profile", "old-profile", {
+			id: "profile-id",
+			apiProvider: providerIdentifiers.anthropic,
+		})
+		expect(deleteCalls).toEqual(["new-profile"])
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration"))
+	})
+
+	it("logs a failed rename compensation", async () => {
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn().mockResolvedValue(false),
+			getProfile: vi.fn().mockResolvedValue({ id: "profile-id", apiProvider: providerIdentifiers.anthropic }),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+			deleteConfig: vi.fn(async (name: string) => {
+				if (name === "old-profile") {
+					throw new Error("delete failed")
+				}
+			}),
+		}
+		const repoint = vi.fn(async (from: string) => {
+			if (from === "new-profile") {
+				throw new Error("compensation failed")
+			}
+		})
+		provider.repointViewLocalStateAfterProfileRename = repoint
+		provider.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+
+		// When the compensation itself fails both names can remain stored; the log
+		// must record that, not only the original deletion error.
+		expect(mockClineProvider.log).toHaveBeenCalledWith(
+			expect.stringContaining("Rename compensation failed after delete rejection"),
+		)
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Error rename api configuration"))
 	})
 })
 
@@ -3316,5 +5814,122 @@ describe("updateSettings with the display settings", () => {
 
 		expect(mockClineProvider.log).not.toHaveBeenCalled()
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("constructor", "x")
+	})
+})
+
+describe("webviewMessageHandler - ordinary profile writes and the rename transaction", () => {
+	// Double assertion: the spec-wide provider double only declares the members
+	// most tests drive; this structural widening keeps these tests free of any.
+	const provider = mockClineProvider as unknown as {
+		providerSettingsManager: {
+			hasConfig: ReturnType<typeof vi.fn>
+			getProfile: ReturnType<typeof vi.fn>
+			saveConfig: ReturnType<typeof vi.fn>
+			listConfig: ReturnType<typeof vi.fn>
+			deleteConfig: ReturnType<typeof vi.fn>
+			runExclusiveAcrossInstances: (cb: () => Promise<unknown>) => Promise<unknown>
+		}
+		repointViewLocalStateAfterProfileRename: ReturnType<typeof vi.fn>
+		activateProviderProfile: ReturnType<typeof vi.fn>
+		upsertProviderProfile: ReturnType<typeof vi.fn>
+	}
+	const originalMembers = {
+		providerSettingsManager: provider.providerSettingsManager,
+		repointViewLocalStateAfterProfileRename: provider.repointViewLocalStateAfterProfileRename,
+		activateProviderProfile: provider.activateProviderProfile,
+		upsertProviderProfile: provider.upsertProviderProfile,
+	}
+	afterEach(() => {
+		Object.assign(mockClineProvider, originalMembers)
+	})
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("keeps an ordinary profile write out of the rename's shared critical section", async () => {
+		const events: string[] = []
+		// Manual deferred, stated rather than hidden: the race needs the rename to
+		// still be inside its critical section when the second writer starts, and
+		// no production timing gives that window reliably, so this test holds the
+		// transaction open on a promise it controls.
+		let holdOpen!: () => void
+		const heldOpen = new Promise<void>((resolve) => {
+			holdOpen = resolve
+		})
+		let releaseHold!: () => void
+		const holdReleased = new Promise<void>((resolve) => {
+			releaseHold = resolve
+		})
+		// Real seam: the production cross-instance queue itself, not a local copy of its tail
+		// chaining (review thread 4593787854). The method keys the shared lock on the private
+		// `secretsKey` getter and nothing else, so the host below is a real instance of the class
+		// carrying a spec-only key instead of an extension context: Object.create supplies the
+		// prototype's own method, and the single assertion names what the property descriptor
+		// supplies - a private getter is not part of the class's structural shape, so no
+		// structural object could. The key is this test's own, so its critical sections chain
+		// onto each other and onto no other test's queue.
+		const sharedQueueHost = Object.create(ProviderSettingsManager.prototype, {
+			secretsKey: { value: "webview-message-handler-spec-rename-queue" },
+		}) as ProviderSettingsManager
+		const runExclusiveAcrossInstances = (cb: () => Promise<unknown>) =>
+			sharedQueueHost.runExclusiveAcrossInstances(cb)
+		const configs: Record<string, Record<string, unknown>> = {
+			"old-profile": { id: "old-id", apiProvider: providerIdentifiers.anthropic },
+		}
+		provider.providerSettingsManager = {
+			runExclusiveAcrossInstances,
+			hasConfig: vi.fn(async () => {
+				events.push("renameHasConfig")
+				holdOpen()
+				await holdReleased
+				return false
+			}),
+			getProfile: vi.fn(async ({ name }: { name: string }) => configs[name] ?? { id: "unknown" }),
+			saveConfig: vi.fn(async (name: string, config: Record<string, unknown>) => {
+				if (name === "old-profile") {
+					events.push("ordinaryWrite")
+				} else {
+					events.push("renameSave")
+				}
+				configs[name] = config
+				return config.id as string
+			}),
+			listConfig: vi.fn(async () => Object.keys(configs).map((name) => ({ name, id: String(configs[name].id) }))),
+			deleteConfig: vi.fn(async (name: string) => {
+				events.push("renameDelete")
+				delete configs[name]
+			}),
+		}
+		provider.repointViewLocalStateAfterProfileRename = vi.fn(async () => {
+			events.push("renameRepoint")
+		})
+		provider.activateProviderProfile = vi.fn(async () => {})
+		provider.upsertProviderProfile = vi.fn(async () => {})
+
+		const rename = webviewMessageHandler(mockClineProvider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "old-profile", newName: "new-profile" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+		// Both message handlers run concurrently: the rename enters the shared
+		// section first, and the ordinary write starts while that section is held
+		// open on the deferred above. With the exclusion the writer takes now, its
+		// save chains onto the queue behind the rename; without it the save runs
+		// inside the rename's transaction.
+		const ordinary = (async () => {
+			await heldOpen
+			return webviewMessageHandler(mockClineProvider, {
+				type: "saveApiConfiguration",
+				text: "old-profile",
+				apiConfiguration: { apiProvider: providerIdentifiers.openai },
+			})
+		})()
+		releaseHold()
+
+		await Promise.all([rename, ordinary])
+
+		expect(events).toEqual(["renameHasConfig", "renameSave", "renameRepoint", "renameDelete", "ordinaryWrite"])
+		expect(Object.keys(configs).sort()).toEqual(["new-profile", "old-profile"])
+		expect(configs["old-profile"]).toEqual({ apiProvider: providerIdentifiers.openai })
 	})
 })

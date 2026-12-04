@@ -601,7 +601,20 @@ export const webviewMessageHandler = async (
 				provider.resolveWebviewThemeFixtureProbe(message.requestId, message.themeFixture)
 			}
 			break
-		case "webviewDidLaunch":
+		case "webviewDidLaunch": {
+			// A failed view-state registration must not abort launch handling: the
+			// initial state, theme and API-configuration sync below still run, and the
+			// provider restores its previous viewStateId on failure (setViewStateId) so
+			// a later launch retries registration and loadViewState instead of
+			// treating the failed id as already handled.
+			try {
+				await provider.setViewStateId(message.viewStateId)
+			} catch (error) {
+				provider.log(
+					`[webviewDidLaunch] view-state registration failed: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+
 			// Load custom modes first
 			const customModes = await provider.customModesManager.getCustomModes()
 			await updateGlobalState("customModes", customModes)
@@ -650,25 +663,155 @@ export const webviewMessageHandler = async (
 						}
 					}
 
-					const currentConfigName = getGlobalState("currentApiConfigName")
+					const currentState = await provider.getState()
+					const currentConfigName = currentState.currentApiConfigName
 
 					if (currentConfigName) {
 						if (!(await provider.providerSettingsManager.hasConfig(currentConfigName))) {
-							// Current config name not valid, get first config in list.
+							// The merged name (which may be this view's durable pin) no longer
+							// resolves. When the shared global selection is still valid, re-pin
+							// only this view so the global selection is left untouched; only
+							// repair the global when it is invalid as well.
+							const globalConfigName = getGlobalState("currentApiConfigName")
+							const globalStillValid =
+								!!globalConfigName &&
+								(await provider.providerSettingsManager.hasConfig(globalConfigName))
 							const name = listApiConfig[0]?.name
-							await updateGlobalState("currentApiConfigName", name)
 
-							if (name) {
-								await provider.activateProviderProfile({ name })
-								return
+							if (globalStillValid && globalConfigName) {
+								// Re-pin this view to the still-valid shared global selection (not the
+								// first listed profile) so the view adopts the shared choice; the
+								// global selection itself is left untouched.
+								// Seed the pinned profile's snapshot instead of only clearing the buffer: a view whose
+								// overlay carries a name but no apiConfiguration resolves that field from the shared
+								// ContextProxy - getState merges viewLocalState over it at ClineProvider.ts:4913 - so the
+								// view would show its own pin while running whatever profile the shared store names next.
+								// The snapshot is taken the way loadViewState takes it (ClineProvider.ts:1137-1140): the
+								// stored record without its name.
+								// Seed before the pin write. A seed write that fails leaves the pin unwritten, so the
+								// invalid selection stays retryable on the next launch, and a seed that lands while the
+								// pin write fails leaves the view holding the settings of the profile it is about to be
+								// pinned to rather than the missing profile's stale buffer.
+								let seedSettings: ProviderSettings | undefined
+								// Review cid 4506513995 asks for this read to be retried before the re-pin completes. The
+								// prompt-to-fix is literally "retry until the profile is available"; what is implemented is
+								// a bounded re-read - two attempts - because the failure handled here is a record deleted
+								// during the launch, and an unbounded retry would hold the launch open on a delete nobody
+								// is going to undo. Each attempt re-checks hasConfig first rather than trusting the lookup
+								// above, since a create or a delete can land between two awaits: a record that came back is
+								// read, a record that is gone is stopped at instead of read again. The empty overlay below
+								// stays the fallback for every path that ends without a record.
+								let seedReadFailure: string | undefined
+								for (let seedAttempt = 1; seedAttempt <= 2; seedAttempt++) {
+									let stillListed = false
+									try {
+										stillListed = await provider.providerSettingsManager.hasConfig(globalConfigName)
+									} catch (checkError) {
+										// A re-check that cannot answer is not a confirmed absence. Record it as a failed
+										// seed read and land the fallback repair below: letting the rejection escape the
+										// two-attempt loop reaches the list catch, which skips the re-pin, this view's
+										// state post, and the profile-list refresh.
+										seedReadFailure = String(checkError)
+										break
+									}
+									if (!stillListed) {
+										break
+									}
+									try {
+										const { name: _seedProfileName, ...seedProfile } =
+											await provider.providerSettingsManager.getProfile({
+												name: globalConfigName,
+											})
+										seedSettings = seedProfile as ProviderSettings
+										break
+									} catch (error) {
+										seedReadFailure = String(error)
+									}
+								}
+								if (!seedSettings && seedReadFailure) {
+									provider.log(
+										`[webviewDidLaunch] Seed read failed for "${globalConfigName}"; re-pinning without a settings snapshot: ${seedReadFailure}`,
+									)
+								}
+								// The durable view entry carries only mode and currentApiConfigName (see
+								// _persistViewLocalStateFromMutation), so this seed is an in-memory overlay write; the
+								// pin below is what persists.
+								// Review cid 4746979121: the pin and its settings move as one provider mutation.
+								// The two single-key writes this replaced let the seed land first, so a rejected pin
+								// left the provider holding profile B's settings under a pin that still named the
+								// deleted profile A: the durable write never happened, but the buffer had moved.
+								// One mutation persists the pin before either in-memory field changes, so a failed
+								// repair leaves both prior fields alone and the next launch retries it.
+								await provider.saveViewState({
+									apiConfiguration: seedSettings,
+									currentApiConfigName: globalConfigName,
+								})
+								// Review cid 4506514002: the view is not the only thing this repair re-points. The task this
+								// view retained carries its own API handler and its own sticky profile name, both built from
+								// the profile that no longer resolves, and the state posted below prefers the task's own
+								// apiConfiguration - so a repaired pin with an untouched task posts the missing profile's
+								// configuration and every later request uses it. Same guard as the sibling re-pin in
+								// ClineProvider (rePinViewLocalStateForDeletedProfile): only a task that really follows the
+								// missing name is re-pointed, and only once the replacement settings were read. Direct
+								// private access: both halves mutate this provider's own task and the class keeps them
+								// private from callers outside it.
+								const rePinnedTask = provider.getCurrentTask()
+								if (seedSettings && rePinnedTask?.taskApiConfigName === currentConfigName) {
+									try {
+										provider["updateTaskApiHandlerIfNeeded"](seedSettings, { forceRebuild: true })
+										await provider["persistStickyProviderProfileToCurrentTask"](globalConfigName)
+									} catch (error) {
+										// The rebuild is construction-first, so the conversation keeps naming and running the
+										// deleted profile. Aborting here would post no repaired state and refresh no profile
+										// list, so report it and let the rest of launch publish.
+										provider.log(
+											`[webviewDidLaunch] Retained task ${rePinnedTask.taskId} could not follow "${globalConfigName}"; launch continues with its previous profile: ${String(error)}`,
+										)
+										// Undo the re-pin so the next launch runs this repair again: a pin naming the survivor
+										// would otherwise skip a conversation that still names the deleted profile.
+										try {
+											await provider.saveViewState({
+												apiConfiguration: currentState.apiConfiguration,
+												currentApiConfigName: currentConfigName,
+											})
+										} catch (rollbackError) {
+											provider.log(
+												`[webviewDidLaunch] Rollback of the re-pin failed: ${String(rollbackError)}`,
+											)
+										}
+									}
+								}
+								// The repair changes what this view resolves to, so the state has to be posted: the
+								// two writes above update provider state without posting it, and the listApiConfig
+								// message below carries the profile list only, so without this the webview keeps
+								// rendering the profile that no longer resolves until another message arrives.
+								await provider.postStateToWebview()
+								// Fall through: refresh listApiConfigMeta and post listApiConfig
+								// to this webview below.
+							} else {
+								// Current config name not valid, get first config in list.
+								await updateGlobalState("currentApiConfigName", name)
+
+								if (name) {
+									await provider.activateProviderProfile({ name })
+									return
+								}
 							}
 						}
 					}
 
-					await Promise.all([
-						await updateGlobalState("listApiConfigMeta", listApiConfig),
-						await provider.postMessageToWebview({ type: "listApiConfig", listApiConfig }),
-					])
+					// The list this callback closes over was read before the repair awaits, so a profile saved
+					// from another view can have landed in between. Re-read it under the same cross-instance
+					// exclusion the save path takes, and publish that fresh list, so a completed save is
+					// never replaced by this launch's older snapshot.
+					await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						const freshListApiConfig = await provider.providerSettingsManager.listConfig()
+						await updateGlobalState("listApiConfigMeta", freshListApiConfig)
+						await provider.postMessageToWebview({
+							type: "listApiConfig",
+							listApiConfig: freshListApiConfig,
+						})
+					})
 				})
 				.catch((error) =>
 					provider.log(
@@ -710,6 +853,7 @@ export const webviewMessageHandler = async (
 
 			provider.isViewLaunched = true
 			break
+		}
 		case "webviewHeartbeat":
 			// Confirm renderer liveness and advance the watchdog recovery health window.
 			provider.updateWebviewHeartbeat()
@@ -794,9 +938,20 @@ export const webviewMessageHandler = async (
 				}
 
 				for (const [key, value] of Object.entries(message.updatedSettings)) {
+					// Only the pin branch below assigns this: the overlay this view held before that
+					// branch moved it, kept so a pin write that fails can put it back.
+					let priorViewOverlay: ProviderSettings | undefined
 					// An invalid display value is ignored, before anything is done for it.
 					if (isInvalidDisplayValue(key, value)) {
 						provider.log(`[updateSettings] Ignored an invalid value for ${key}`)
+						continue
+					}
+
+					// viewStates is server-owned per-view persistence (identity pins and
+					// loaded-profile overlays). The settings UI never puts it into
+					// updatedSettings, so a crafted renderer payload must not be able to
+					// rewrite the whole map through the generic loop below.
+					if (key === "viewStates") {
 						continue
 					}
 
@@ -907,9 +1062,55 @@ export const webviewMessageHandler = async (
 						if (!value) {
 							continue
 						}
+					} else if (key === "currentApiConfigName") {
+						// A name-only write moves this view's pin and leaves behind the overlay it hydrated
+						// from the profile it was pinned to: getState reads viewLocalState.apiConfiguration as a
+						// complete snapshot rather than a patch over the shared store, so the view keeps running
+						// the previous profile's settings under the new name. Pair the write the way the launch
+						// repair does above - read the selected record and seed the overlay with that record
+						// without its name, before the pin write at the end of this loop. A record that cannot be
+						// read clears the overlay instead, so the failure leaves the shared settings in place
+						// rather than some other profile's. The seed is in-memory only (_persistViewLocalStateFrom
+						// Mutation carries mode and currentApiConfigName), so the durable write stays the pin.
+						const pinnedName = typeof value === "string" ? value : undefined
+						priorViewOverlay = provider.pinnedProfileOverlay
+						if (pinnedName) {
+							try {
+								const { name: _seedProfileName, ...seedProfile } =
+									await provider.providerSettingsManager.getProfile({ name: pinnedName })
+								await provider.saveViewState("apiConfiguration", seedProfile as ProviderSettings)
+							} catch (error) {
+								// Review cid 4746979128: an unreadable record must not move this view's pin. Clearing
+								// the overlay and writing the name anyway left the view reporting profile B while it
+								// ran profile A's shared settings, and a caller that supplied a requestId got a
+								// successful settingsSaveResult for a save that had not installed the record. Fail
+								// the update through the same response the pin write above uses, so the caller can
+								// retry with the pin and the overlay both still on the previous profile. Clearing a
+								// pin is the separate arm below, where the caller asked for it.
+								provider.log(
+									`[updateSettings] Unable to resolve API profile '${pinnedName}'; this view's pin and settings overlay stay on the previous profile and the save failed: ${error instanceof Error ? error.message : String(error)}`,
+								)
+								throw error
+							}
+						} else {
+							// The pin is being cleared, so nothing should keep serving settings under no name.
+							await provider.saveViewState("apiConfiguration", undefined)
+						}
 					}
 
-					await provider.contextProxy.setValue(key as keyof RooCodeSettings, newValue)
+					// Route through provider.setValue so view-local buffer/pin sync stays
+					// consistent with the other mutation paths.
+					try {
+						await provider.setValue(key as keyof RooCodeSettings, newValue)
+					} catch (error) {
+						if (key === "currentApiConfigName") {
+							// Review thread 4595383337: the pin did not move, so the overlay this iteration
+							// seeded or cleared cannot stay under the name it is pinned to now - put back
+							// exactly what this view held before the branch ran.
+							await provider.saveViewState("apiConfiguration", priorViewOverlay)
+						}
+						throw error
+					}
 				}
 			} catch (error) {
 				failed = true
@@ -1719,9 +1920,7 @@ export const webviewMessageHandler = async (
 			// containment as a literal and escape only after that later decode.
 			if (fromMarkdown) {
 				const decoded = decodeUntrustedPathToStable(rawPath)
-				// Stryker disable next-line ConditionalExpression,BlockStatement: hostile non-stabilizing encodings are unreachable from the webview (its posts are plain link targets); the bound is defensive
 				if (decoded === null) {
-					// Stryker disable next-line CallExpression: hostile non-stabilizing encodings are pinned by the direct decodeUntrustedPathToStable bound test; the webview never posts such values
 					rejectOutsideWorkspace()
 					break
 				}
@@ -2483,10 +2682,20 @@ export const webviewMessageHandler = async (
 		}
 		case "saveApiConfiguration":
 			if (message.text && message.apiConfiguration) {
+				const profileName = message.text
+				const profileSettings = message.apiConfiguration
 				try {
-					await provider.providerSettingsManager.saveConfig(message.text, message.apiConfiguration)
-					const listApiConfig = await provider.providerSettingsManager.listConfig()
-					await updateGlobalState("listApiConfigMeta", listApiConfig)
+					// Ask quoted from the review thread at this file's line 2613: ordinary
+					// profile writes must participate in the same cross-instance exclusion
+					// the rename takes, without that exclusion being reacquired inside the
+					// rename transaction. This arm is a separate entry point, outside the
+					// rename's critical section, so it acquires the section here rather than
+					// wrapping the rename body a second time.
+					await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						await provider.providerSettingsManager.saveConfig(profileName, profileSettings)
+						const listApiConfig = await provider.providerSettingsManager.listConfig()
+						await updateGlobalState("listApiConfigMeta", listApiConfig)
+					})
 				} catch (error) {
 					provider.log(
 						`Error save api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -2516,31 +2725,183 @@ export const webviewMessageHandler = async (
 		}
 		case "renameApiConfiguration":
 			if (message.values && message.apiConfiguration) {
+				// Whether the shared critical section finished, and under which name it committed:
+				// the catch below cannot re-derive either, because a rejection from the
+				// activation after the section looks the same as a failure inside it.
+				let renameCommitted = false
+				let committedNewName: string | undefined
 				try {
 					const { oldName, newName } = message.values
+					// Two facts the catch below needs and cannot re-derive: whether the
+					// transaction committed, and under which name the rename committed it.
 
 					if (oldName === newName) {
 						break
 					}
 
-					// Load the old configuration to get its ID.
-					const { id } = await provider.providerSettingsManager.getProfile({ name: oldName })
+					// The webview's name validation treats a case-only difference from the
+					// current profile as the current profile, so a case-only collision reaches
+					// here as a rename onto an existing record. Reject it instead of
+					// overwriting that profile: the rollback below would otherwise delete a
+					// record the rename never owned.
 
-					// Create a new configuration with the new name and old ID.
-					await provider.providerSettingsManager.saveConfig(newName, { ...message.apiConfiguration, id })
+					// The name check, the save, and the compensation run in one critical
+					// section shared with every other view's manager (each view builds its own
+					// `ProviderSettingsManager` over the same secrets): with separate locked
+					// calls, a same-name create from another view fits between the check and
+					// the save, and the rollback then deletes that view's record.
+					await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+						if (await provider.providerSettingsManager.hasConfig(newName)) {
+							throw new Error(`A profile named '${newName}' already exists`)
+						}
 
-					// Delete the old configuration.
-					await provider.providerSettingsManager.deleteConfig(oldName)
+						// Load the old configuration to get its ID, and keep its full stored
+						// record: a rollback must re-point views to the settings oldName actually
+						// persists, not to the payload the rename attempted.
+						const { name: _previousName, ...previousRecord } =
+							await provider.providerSettingsManager.getProfile({ name: oldName })
+						const { id } = previousRecord
+
+						// Create a new configuration with the new name and old ID.
+						await provider.providerSettingsManager.saveConfig(newName, { ...message.apiConfiguration, id })
+
+						// saveConfig normalizes the record (legacy downgrades, schema parse): hand
+						// the stored copy to the views and task handlers instead of the raw
+						// webview payload, so unvalidated fields cannot bypass the profile-schema
+						// normalization on the way into view state. When the read-back fails the
+						// rename cannot proceed on a trustworthy record: remove the new record
+						// before reporting so the failed rename cannot leave both names resolving
+						// to the same id.
+						let normalizedRenamed: typeof previousRecord
+						try {
+							const { name: _renamedName, ...renamedRecord } =
+								await provider.providerSettingsManager.getProfile({ name: newName })
+							normalizedRenamed = renamedRecord
+						} catch (error) {
+							try {
+								await provider.providerSettingsManager.deleteConfig(newName)
+							} catch (cleanupError) {
+								provider.log(
+									`Rename rollback failed to remove '${newName}': ${JSON.stringify(cleanupError, Object.getOwnPropertyNames(cleanupError), 2)}`,
+								)
+							}
+							throw error
+						}
+
+						// Re-point live views pinned to the old name before it stops
+						// resolving: the rename keeps the id, so their pins should follow the
+						// record instead of dangling, and their overlays must serve the
+						// renamed settings rather than the pre-rename copy. A failed re-point can
+						// leave views already following newName, so undo this rename's own
+						// durable write before reporting: the reverse re-point returns the views
+						// that moved (the others never left oldName) and the new record goes
+						// away, leaving the pre-rename state intact.
+						try {
+							// The rename can still roll its own transaction back, so a task-history failure
+							// must reach it; the two compensation calls keep the best-effort default.
+							await provider.repointViewLocalStateAfterProfileRename(
+								oldName,
+								newName,
+								normalizedRenamed,
+								true,
+							)
+						} catch (error) {
+							try {
+								await provider.repointViewLocalStateAfterProfileRename(newName, oldName, previousRecord)
+								await provider.providerSettingsManager.deleteConfig(newName)
+							} catch (compensationError) {
+								provider.log(
+									`Rename compensation failed after re-point rejection: ${JSON.stringify(compensationError, Object.getOwnPropertyNames(compensationError), 2)}`,
+								)
+							}
+							throw error
+						}
+
+						// Delete the old configuration. A failure here would leave both names
+						// resolving and every live view pinned to the new name: undo the re-point
+						// with the previously stored record - not the attempted payload, which was
+						// never persisted under the old name - and drop the new record so the
+						// pre-rename state survives intact. A failed compensation is logged: both
+						// names can then remain stored, and the log is the only trace of that
+						// inconsistency.
+						try {
+							await provider.providerSettingsManager.deleteConfig(oldName)
+						} catch (error) {
+							try {
+								await provider.repointViewLocalStateAfterProfileRename(newName, oldName, previousRecord)
+								await provider.providerSettingsManager.deleteConfig(newName)
+							} catch (compensationError) {
+								provider.log(
+									`Rename compensation failed after delete rejection: ${JSON.stringify(compensationError, Object.getOwnPropertyNames(compensationError), 2)}`,
+								)
+							}
+							throw error
+						}
+						renameCommitted = true
+						committedNewName = newName
+					})
 
 					// Re-activate to update the global settings related to the
 					// currently activated provider profile.
 					await provider.activateProviderProfile({ name: newName })
 				} catch (error) {
+					// Review cid 4746979132 (anchored at webviewMessageHandler.ts:2764 in the bytes that
+					// review saw) offered two shapes for a failed rename: run the repair inside the
+					// provider profile mutation queue after activation settles, or keep the committed
+					// name in the rollback. A rejection from the activation above arrives after the
+					// transaction committed - oldName already deleted, views and tasks already
+					// re-pointed - so this branch takes the second shape: the rename stands and the
+					// shared selection is moved onto the stored name instead of left on the deleted one.
+					// The rename is reported before anything else in this catch is awaited - review cid
+					// 4751099445. The repair below is queued behind the mutation that timed out, so this
+					// catch cannot assume that await returns: a repair that never reaches its turn leaves
+					// the handler parked, and a notification written after that await is never shown.
 					provider.log(
 						`Error rename api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
-
 					vscode.window.showErrorMessage(t("common:errors.rename_api_config"))
+					// The repair has a failure of its own to report, and reporting it must not cost the
+					// user the notification above: the failure is recorded here, logged on its own line,
+					// and rethrown once the user has been told. A silent catch would leave the message
+					// dispatch (ClineProvider.ts onReceiveMessage, at rethrowing its failure;
+					// ClineProvider.ts:2872 at 01ea0ffdaa) never seeing a repair that did not land -
+					// review cid 4750230092 asks that this stays visible to the caller as well as to the
+					// user.
+					let selectionRepairFailure: { error: unknown } | undefined
+					if (renameCommitted && committedNewName) {
+						// Review cid 4746979132: the activation above runs with runToCompletion, so a
+						// timeout rejects this caller while that mutation - and its rollback, which
+						// restores the selection it overwrote - is still running. The old name is gone
+						// by then, so restoring it would leave the shared selection naming a deleted
+						// profile. The repair is queued behind that mutation instead: the queue
+						// advances from the mutation once it settles, so the repaired name is the
+						// last write whether the rollback arrives late or activation settled first.
+						//
+						// Review cid 4750230092 moved where that repair's 30 s is measured from: the
+						// bound is armed on the write, not on the enqueue. That takes the queue wait
+						// out as a source of rejection here, but not every source - the write itself
+						// can still reject, and a rename whose repair never landed is not a rename
+						// that quietly succeeded.
+						try {
+							await provider.enqueueSharedProfileSelectionRepair(committedNewName)
+						} catch (repairFailure) {
+							selectionRepairFailure = { error: repairFailure }
+							provider.log(
+								`Shared profile selection repair failed after rename: ${JSON.stringify(
+									repairFailure,
+									Object.getOwnPropertyNames(repairFailure),
+									2,
+								)}`,
+							)
+						}
+					}
+					// Rethrown because the notification is not the whole report: the dispatch wrapper
+					// rethrows its own failure (ClineProvider.ts:2872 at 01ea0ffdaa) and that is how a
+					// caller learns the shared selection never landed. The user was told above, so
+					// rethrowing here cannot cost them that notification.
+					if (selectionRepairFailure) {
+						throw selectionRepairFailure.error
+					}
 				}
 			}
 			break
@@ -3232,7 +3593,68 @@ export const webviewMessageHandler = async (
 									`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile and updated in-memory handler`,
 								)
 							} else if (profile.zooSessionToken) {
-								await provider.providerSettingsManager.saveConfig(entry.name, cleanedProfile)
+								// Same exclusion as the rename, taken at the point this write enters:
+								// a persisted-only profile rewrite is an ordinary profile write, and a
+								// rename in flight on another view must not interleave with it.
+								// The record above was read before this exclusion was held, so a rename
+								// or a token clear on another view can supersede it in between; re-read
+								// under the same exclusion the write takes, and skip when the name is gone
+								// or its token is already gone, so this write never resurrects a superseded
+								// snapshot.
+								// Whether this pass actually removed the token from this name; the sibling refresh
+								// below runs only when the write above committed.
+								let cleanedForSiblings: ProviderSettings | undefined
+								await provider.providerSettingsManager.runExclusiveAcrossInstances(async () => {
+									if (!(await provider.providerSettingsManager.hasConfig(entry.name))) {
+										return
+									}
+									const currentProfile = await provider.providerSettingsManager.getProfile({
+										name: entry.name,
+									})
+									if (!currentProfile.zooSessionToken) {
+										return
+									}
+									const { zooSessionToken: _supersededToken, ...currentCleaned } = currentProfile
+									await provider.providerSettingsManager.saveConfig(entry.name, currentCleaned)
+									cleanedForSiblings = currentCleaned
+									// A rename on another view can commit after the scan above was taken, which lands the
+									// token under a name this pass never iterated. While the exclusion is held no rename
+									// can slip in, so re-list here and clear the zoo-gateway profiles the scan missed;
+									// names the scan already covers keep their own iteration, and the token check keeps
+									// this pass from rewriting a record that was already cleared.
+									for (const late of await provider.providerSettingsManager.listConfig()) {
+										if (late.apiProvider !== providerIdentifiers.zooGateway) {
+											continue
+										}
+										if (allProfiles.some((seen) => seen.name === late.name)) {
+											continue
+										}
+										const { zooSessionToken: lateToken, ...lateCurrent } =
+											await provider.providerSettingsManager.getProfile({ name: late.name })
+										if (!lateToken) {
+											continue
+										}
+										await provider.providerSettingsManager.saveConfig(late.name, lateCurrent)
+									}
+								})
+								// The write under this exclusion is the one that actually removed the token, so the
+								// record every sibling view pins to this name is now tokenless on disk. Hand them the
+								// same cleaned record: their buffers and running task handlers rebuild on it and no
+								// view activates the profile. Direct private access: this fan-out is the class own
+								// sibling refresh (ClineProvider.ts:4500). A failed catch-up must not undo the cleared
+								// token, so it is reported here rather than rethrown.
+								if (cleanedForSiblings) {
+									try {
+										await provider["refreshViewLocalStateForUpdatedProfile"](
+											entry.name,
+											cleanedForSiblings,
+										)
+									} catch (refreshError) {
+										provider.log(
+											`[zooCodeSignOut] Cleared "${entry.name}" but a pinned view could not catch up: ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`,
+										)
+									}
+								}
 								provider.log(`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile`)
 							}
 						} catch (profileError) {

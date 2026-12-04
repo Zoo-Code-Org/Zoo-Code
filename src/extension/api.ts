@@ -20,6 +20,7 @@ import {
 	RooCodeEventName,
 	TaskCommandName,
 	isSecretStateKey,
+	PROVIDER_SETTINGS_KEYS,
 	IpcOrigin,
 	IpcMessageType,
 	TASK_START_FAILURE_ERROR_CODE,
@@ -41,6 +42,26 @@ import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace
 import { Terminal } from "../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../integrations/terminal/TerminalRegistry"
 import { getCommands } from "../services/command/commands"
+
+/**
+ * The sidebar pin clear failed after the shared settings had already been written. The report
+ * names the writes that committed and the one that did not, so the caller can retry the clear
+ * without guessing what the store already holds.
+ */
+export class ProfilePinClearError extends Error {
+	constructor(
+		readonly committed: string[],
+		readonly failed: string[],
+		override readonly cause: unknown,
+	) {
+		super(
+			`Could not clear this view's profile pair${
+				committed.length > 0 ? ` (committed: ${committed.join(", ")})` : ""
+			}: ${cause instanceof Error ? cause.message : String(cause)}`,
+		)
+		this.name = "ProfilePinClearError"
+	}
+}
 
 export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	private readonly outputChannel: vscode.OutputChannel
@@ -657,21 +678,142 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	 * with a `SettingsWriteError` that lists the keys that were stored and the keys that were not (the cache of the
 	 * failed keys has been read back from storage), the stored settings stay, and nothing after the settings is
 	 * written. Invalid values of the display settings are dropped and logged first.
+	 *
+	 * A payload that selects a profile by name and names no provider setting is a profile switch, not a settings
+	 * write. It goes through the activation path, which writes the selected profile's provider settings together
+	 * with its name; the name is taken out of the shared write so the store never carries the new name over
+	 * another profile's settings. A payload that names provider settings keeps the path it
+	 * had: the shared write, the view-local invalidation, and the profile record write -
+	 * which lands on the profile the payload names, or, when the payload names no profile,
+	 * on the one the shared selection names when the call began, so that the record written
+	 * and the shared write are resolved against one selection and a sibling activation
+	 * landing between the two awaits cannot move the target onto the profile it just
+	 * selected. A selected name with no record rejects before anything is written, with the
+	 * message `setActiveProfile` uses.
+	 *
+	 * A per-view profile-pair clear is recovery for one view, not part of the shared save. When it
+	 * fails after the shared write landed, the record write, the mode mappings and the refresh still
+	 * run, and the call rejects with a `ProfilePinClearError` that lists the writes that committed
+	 * and the one that did not; the clear itself stays not-done, so a later call attempts it again.
 	 */
 	public async setConfiguration(allValues: RooCodeSettings) {
 		const values = withoutInvalidDisplaySettings(allValues, (key) =>
 			this.sidebarProvider.log(`[setConfiguration] Ignored an invalid value for ${key}`),
 		)
-		await this.sidebarProvider.contextProxy.setValues(values)
-		await this.sidebarProvider.providerSettingsManager.saveConfig(values.currentApiConfigName || "default", values)
+		// Whether the payload names provider settings: it decides both halves of the profile
+		// question - whether a bare name is a selection or a stale field, and which record a
+		// settings payload belongs to.
+		const namesProviderSetting = PROVIDER_SETTINGS_KEYS.some((key) => key in values)
+		const selectedProfileName =
+			typeof values.currentApiConfigName === "string" && !namesProviderSetting
+				? values.currentApiConfigName
+				: undefined
+		if (selectedProfileName !== undefined && !this.getProfileEntry(selectedProfileName)) {
+			throw new Error(`Profile with name "${selectedProfileName}" does not exist`)
+		}
+		const sharedValues = { ...values }
+		if (selectedProfileName !== undefined) {
+			delete sharedValues.currentApiConfigName
+		}
+		// Which record this write goes to. The payload names one - use it. A payload that
+		// names provider settings and no name must go to the profile the shared selection
+		// names: the invalidation below drops the pair that used to mask the store, so
+		// that name is what this view and every other reader now follow, and writing under
+		// a name the payload never mentioned updates a record nothing is using while the
+		// record the selection names keeps the provider settings the payload just replaced
+		// in the shared store - a task that records that name reopens on the old provider.
+		// ClineProvider resolves the same way for the OpenRouter callback, where the record
+		// write takes the name from getState() (ClineProvider.ts). A payload that names
+		// neither a provider setting nor a profile is a display-only write: it must not move
+		// the target onto the selected profile, because saveConfig hands back only the
+		// secrets the payload never named, so a display payload reaching that record would
+		// drop the provider fields the record itself carried (ProviderSettingsManager.ts).
+		// Review row 4784331748 (Major, Data Integrity & Integration, created
+		// 2026-12-03T12:00:25Z) reports the first shape.
+		// The selection is read here, before the first await, so that the record target and
+		// the shared write below are resolved against one selection: a sibling activation
+		// landing during either await would otherwise move the target onto the profile that
+		// activation just selected, whose settings the shared store then carries while this
+		// payload settings land in that record, and the record and the shared store would
+		// disagree. Review row 4795553792 (Minor, Data Integrity & Integration, created
+		// 2026-12-04T05:02:12Z) reports it.
+		const payloadProfileName =
+			typeof values.currentApiConfigName === "string" && values.currentApiConfigName.length > 0
+				? values.currentApiConfigName
+				: undefined
+		// Consulted only when the payload carries no name of its own: a call that names
+		// the record it wants keeps the path it had, and never pays for a store read.
+		const storeProfileName =
+			payloadProfileName === undefined && namesProviderSetting
+				? this.sidebarProvider.contextProxy.getValue("currentApiConfigName")
+				: undefined
+		const profileRecordName =
+			payloadProfileName ??
+			(typeof storeProfileName === "string" && storeProfileName.length > 0 ? storeProfileName : "default")
+		// Which writes this call finished, so that a later failure can report what committed.
+		const committed: string[] = []
+		let pinClearFailure: unknown
+		await this.sidebarProvider.contextProxy.setValues(sharedValues)
+		committed.push("shared settings")
+		if (selectedProfileName !== undefined) {
+			// The activation applies the selected profile's provider settings together with its name, and it
+			// carries the activated record into this view's profile pair instead of leaving the pair cleared -
+			// measured: activating after an invalidation leaves the view following the shared store, so a
+			// sibling activation can move it again (ClineProvider.ts). It runs on the provider-profile
+			// mutation queue with `runToCompletion: true` (ClineProvider.ts:4363), so it serializes against a
+			// sibling view's profile mutation, and it posts the state to the webview once itself.
+			// No `saveConfig` on this path: the payload names no provider setting, and a save would rewrite
+			// the selected record from an empty payload - the record-wipe defect, which this commit stops
+			// triggering for this payload shape without fixing. Review row 4784335507 (Major, Data Integrity
+			// & Integration, created 2026-12-03T12:00:48Z) reports the mismatch this path removes.
+			await this.sidebarProvider.activateProviderProfile({ name: selectedProfileName })
+		} else {
+			// The write above lands in the shared store only, so this view keeps the profile
+			// pair it was serving: the pin plus the settings snapshot that getState() prefers
+			// over the shared store. An API-driven provider change would then keep starting
+			// every task this view launches with an empty configuration on the previous
+			// provider. Review row 4774950127 (Major, Data Integrity & Integration, created
+			// 2026-12-02T19:39:52Z) reports it. Every payload reaching this branch names a
+			// provider setting, so the callee drops the pair.
+			try {
+				await this.sidebarProvider.invalidateViewLocalProfileForSettingsChange(values)
+			} catch (error) {
+				// Only this view's pair is left unpinned - the view keeps serving its old pair and a
+				// later call clears it again - while the shared settings above are committed. The
+				// record write, the mode mappings and the refresh below must still run, and the
+				// failure is reported with them at the end of this method. Review row 4784331782
+				// (Major, Data Integrity & Integration, created 2026-12-03T12:00:25Z) reports the
+				// block this catch removes.
+				pinClearFailure = error
+			}
+			// The record target was resolved before the first await, above, so that the record
+			// write and the shared write are one selection: a sibling activation landing between
+			// the two awaits cannot move this write onto the profile it just selected.
+			// The record write carries the payload provider settings, and such a payload is partial: the
+			// caller names what it changes and leaves the rest of the record alone. saveConfig replaces
+			// the record it is given except for the stored provider and the secrets the payload never
+			// named, so a credential-only update would drop the model id the selected profile stored -
+			// the loss the retarget above made reachable (review row 4795553796). The write asks for
+			// the record unmentioned fields to be kept. A display-only payload names no provider setting
+			// and keeps the replace contract this record has always had.
+			await this.sidebarProvider.providerSettingsManager.saveConfig(profileRecordName, values, {
+				preserveOmittedFields: namesProviderSetting,
+			})
+			committed.push("profile record")
+		}
 		if (values.modeApiConfigs) {
 			await Promise.all(
 				Object.entries(values.modeApiConfigs).map(([mode, configId]) =>
 					this.sidebarProvider.setModeConfig(mode as Mode, configId),
 				),
 			)
+			committed.push("mode mappings")
 		}
 		await this.sidebarProvider.postStateToWebview()
+		committed.push("webview state")
+		if (pinClearFailure !== undefined) {
+			throw new ProfilePinClearError(committed, ["sidebar profile pair"], pinClearFailure)
+		}
 	}
 
 	public setTerminalProfile(name: string | undefined): void {
