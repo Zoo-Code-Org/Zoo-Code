@@ -34,11 +34,6 @@
 			"count": 7
 		}
 	},
-	"api/providers/__tests__/bedrock-inference-profiles.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 27
-		}
-	},
 	"api/providers/__tests__/bedrock-native-tools.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 19
@@ -51,7 +46,7 @@
 	},
 	"api/providers/__tests__/bedrock.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 37
+			"count": 33
 		}
 	},
 	"api/providers/__tests__/deepseek.spec.ts": {
@@ -149,11 +144,6 @@
 			"count": 34
 		}
 	},
-	"api/providers/__tests__/poe.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
-		}
-	},
 	"api/providers/__tests__/qwen-code-native-tools.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 2
@@ -206,7 +196,7 @@
 	},
 	"api/providers/bedrock.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 32
+			"count": 31
 		}
 	},
 	"api/providers/deepseek.ts": {
@@ -1106,7 +1096,7 @@
 	},
 	"services/code-index/processors/__tests__/file-watcher.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 25
+			"count": 24
 		}
 	},
 	"services/code-index/processors/__tests__/parser.spec.ts": {

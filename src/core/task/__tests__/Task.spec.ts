@@ -1,6 +1,8 @@
 import { WebviewFocusTracker } from "../../webview/WebviewFocusTracker"
 // npx vitest core/task/__tests__/Task.spec.ts
 
+import { getEventListeners } from "node:events"
+
 import { DispatchState } from "../dispatchState"
 import * as fsReal from "fs"
 import * as os from "os"
@@ -11,8 +13,11 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import type { Mock } from "vitest"
 
 import {
+	ApiProviderError,
 	providerIdentifiers,
 	RooCodeEventName,
+	TaskStatus,
+	TelemetryEventName,
 	type ClineMessage,
 	type GlobalState,
 	type HistoryItem,
@@ -20,6 +25,7 @@ import {
 	type ProviderSettings,
 	type ModelInfo,
 	type TaskLike,
+	type TelemetryClient,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -30,21 +36,31 @@ import { summarizeConversation } from "../../condense"
 import { getEnvironmentDetails } from "../../environment/getEnvironmentDetails"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { ApiStreamChunk } from "../../../api/transform/stream"
+import { ThoughtSignatureReader, applyThoughtSignatures } from "../../../api/providers/utils/thought-signature"
+import { convertToOpenAiMessages } from "../../../api/transform/openai-format"
+import { toolResultsMessage } from "../../../test-utils/thought-signature"
+import * as timeoutConfig from "../../../api/providers/utils/timeout-config"
 import { OutputTokenLimitError } from "../../../api/providers/utils/output-token-limit-error"
 import { ContextProxy } from "../../config/ContextProxy"
 import { parseMentions } from "../../mentions"
 import { MultiSearchReplaceDiffStrategy } from "../../diff/strategies/multi-search-replace"
 import type { ApiMessage } from "../../task-persistence"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
+import type { InstructionFailureCollector } from "../../prompts/sections/custom-instructions"
 import { asyncStreamFrom } from "../../../test-utils/stream"
 import { McpHub } from "../../../services/mcp/McpHub"
 import { McpServerManager } from "../../../services/mcp/McpServerManager"
 import { readFileTool } from "../../tools/ReadFileTool"
+import { attemptCompletionTool } from "../../tools/AttemptCompletionTool"
 import { writeToFileTool } from "../../tools/WriteToFileTool"
 import { manageContext } from "../../context-management"
 
 type TaskTestAccess = {
-	getSystemPrompt: (requestState: ProviderState | undefined, requestModelInfo?: ModelInfo) => Promise<string>
+	getSystemPrompt: (
+		requestState: ProviderState | undefined,
+		requestModelInfo?: ModelInfo,
+		failures?: InstructionFailureCollector,
+	) => Promise<string>
 	handleContextWindowExceededError: (requestModelInfo: ModelInfo) => Promise<void>
 	getEnabledMcpToolsCount: () => Promise<{ enabledToolCount: number; enabledServerCount: number }>
 	initiateTaskLoop: (
@@ -467,8 +483,9 @@ describe("Cline", () => {
 		})()
 	}
 
-	async function createTaskWithManualRetries() {
+	async function createTaskWithManualRetries(parentTask?: Task) {
 		const task = new Task({
+			parentTask,
 			provider: mockProvider,
 			apiConfiguration: mockApiConfig,
 			task: "test task",
@@ -485,7 +502,7 @@ describe("Cline", () => {
 	}
 
 	describe("empty-response retries", () => {
-		it("restores the user message before a confirmed empty-response retry", async () => {
+		it("keeps the saved user message before a confirmed empty-response retry", async () => {
 			const task = await createTaskWithManualRetries()
 			let retryHistory: ApiMessage[] | undefined
 			let retryUserMessageCount: number | undefined
@@ -521,7 +538,7 @@ describe("Cline", () => {
 			expect(retryUserMessageCount).toBe(1)
 		})
 
-		it("restores the user message and records the failure when retry is declined", async () => {
+		it("keeps the saved user message and records the failure when retry is declined", async () => {
 			const task = await createTaskWithManualRetries()
 
 			vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" } satisfies TaskAskResult)
@@ -530,8 +547,15 @@ describe("Cline", () => {
 			const result = await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
 
 			expect(result).toBe(false)
+			// The decline keeps the saved user turn before the failure record (issue #2691).
 			expect(task.apiConversationHistory).toMatchObject([
-				{ role: "user", content: [{ type: "text", text: "original user request" }] },
+				{
+					role: "user",
+					content: [
+						{ type: "text", text: "original user request" },
+						{ type: "text", text: "" },
+					],
+				},
 				{ role: "assistant", content: [{ type: "text", text: "Failure: I did not provide a response." }] },
 			])
 			expect(task.messageCounts).toEqual({ user: 1, assistant: 1 })
@@ -676,6 +700,171 @@ describe("Cline", () => {
 			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
 
 			expect(attemptApiRequestSpy.mock.calls.slice(0, 2).map(([retryAttempt]) => retryAttempt)).toEqual([0, 0])
+		})
+	})
+
+	/**
+	 * Issue #513 regression coverage. Provider catch blocks capture the failure
+	 * and re-throw, and the retry loop in Task#attemptApiRequest re-enters the
+	 * provider per attempt, so one persistent API error used to be captured once
+	 * per attempt. These tests pin the single-capture policy at the seam where
+	 * the amplification happens.
+	 */
+	describe("api error telemetry single-capture", () => {
+		let recordingClient: TelemetryClient
+		let telemetryInstanceSlot: { _instance: TelemetryService | null }
+
+		beforeEach(() => {
+			recordingClient = {
+				setProvider: vi.fn(),
+				capture: vi.fn().mockResolvedValue(undefined),
+				captureException: vi.fn().mockResolvedValue(undefined),
+				updateTelemetryState: vi.fn(),
+				isTelemetryEnabled: vi.fn().mockReturnValue(true),
+				shutdown: vi.fn().mockResolvedValue(undefined),
+			}
+
+			// Swap the shared singleton for one wired to the recording client. The
+			// cast names the one private static member it touches; TelemetryService
+			// has no public reset, and afterEach hands the slot back by nulling it
+			// so the shared beforeEach re-creates the default instance.
+			telemetryInstanceSlot = TelemetryService as unknown as { _instance: TelemetryService | null }
+			telemetryInstanceSlot._instance = null
+			TelemetryService.createInstance([recordingClient])
+		})
+
+		afterEach(() => {
+			telemetryInstanceSlot._instance = null
+		})
+
+		async function createAutoApprovedTask() {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({ autoApprovalEnabled: true, requestDelaySeconds: 0 }),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				consecutiveMistakeLimit: 3,
+				task: "test task",
+				startTask: false,
+			})
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			return task
+		}
+
+		it("captures one exception across retries with a simulated provider capture contract", async () => {
+			const task = await createAutoApprovedTask()
+			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+
+			// Spies observe without replacing: this counts provider-side captures
+			// while the real single-capture policy decides what reaches the client.
+			const serviceCaptureSpy = vi.spyOn(TelemetryService.instance, "captureException")
+
+			// Fault injection at the provider seam: each failed attempt mimics the
+			// provider contract (build a fresh ApiProviderError, capture it, throw
+			// it) and the third attempt recovers so the real retry loop terminates.
+			let attempts = 0
+			vi.spyOn(task.api, "createMessage").mockImplementation(() => {
+				attempts++
+				if (attempts <= 2) {
+					const apiError = new ApiProviderError(
+						"upstream exploded",
+						providerIdentifiers.anthropic,
+						"claude-3-5-sonnet-20241022",
+						"createMessage",
+					)
+					TelemetryService.instance.captureException(apiError)
+					return {
+						// eslint-disable-next-line require-yield -- fault-injection stream: the provider contract under test throws on the first chunk
+						async *[Symbol.asyncIterator]() {
+							throw apiError
+						},
+						async next() {
+							throw apiError
+						},
+						async return() {
+							return { done: true, value: undefined }
+						},
+						async throw(error: unknown) {
+							throw error
+						},
+						async [Symbol.asyncDispose]() {},
+					} as AsyncGenerator<ApiStreamChunk>
+				}
+				return {
+					async *[Symbol.asyncIterator]() {
+						yield { type: "text", text: "recovered" }
+					},
+					async next() {
+						return { done: false, value: { type: "text", text: "recovered" } as ApiStreamChunk }
+					},
+					async return() {
+						return { done: true, value: undefined }
+					},
+					async throw(error: unknown) {
+						throw error
+					},
+					async [Symbol.asyncDispose]() {},
+				} as AsyncGenerator<ApiStreamChunk>
+			})
+
+			// Drive the real retry loop: attempts 1 and 2 throw after capturing,
+			// the catch backs off (requestDelaySeconds is 0) and recurses, and
+			// attempt 3 succeeds.
+			const chunks: ApiStreamChunk[] = []
+			for await (const chunk of task.attemptApiRequest(0)) {
+				chunks.push(chunk)
+			}
+
+			expect(attempts).toBe(3)
+			expect(serviceCaptureSpy).toHaveBeenCalledTimes(2)
+			expect(recordingClient.captureException).toHaveBeenCalledTimes(1)
+			expect(recordingClient.captureException).toHaveBeenCalledWith(
+				expect.objectContaining({
+					message: "upstream exploded",
+					provider: providerIdentifiers.anthropic,
+					operation: "createMessage",
+					captured: true,
+				}),
+				undefined,
+			)
+			expect(chunks).toEqual([{ type: "text", text: "recovered" }])
+		})
+
+		it("reports the consecutive mistake limit as a named event without capturing an exception", async () => {
+			const task = await createAutoApprovedTask()
+			// The guard fires at the top of the request loop, before any provider
+			// call. Answering it sets abort, and the interstitial api_req_started
+			// say() then refuses to run on an aborted task, which deterministically
+			// ends the loop without ever issuing the underlying API request.
+			task.consecutiveMistakeCount = 3
+			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+
+			const askSpy = vi.spyOn(task, "ask").mockImplementation(async (type) => {
+				if (type === "mistake_limit_reached") {
+					vi.spyOn(task, "abort", "get").mockReturnValue(true)
+					return { response: "yesButtonClicked" } satisfies TaskAskResult
+				}
+				throw new Error(`unexpected ask: ${type}`)
+			})
+			const mistakeEventSpy = vi.spyOn(TelemetryService.instance, "captureConsecutiveMistakeError")
+			const createMessageSpy = vi.spyOn(task.api, "createMessage")
+
+			await expect(
+				task.recursivelyMakeClineRequests([{ type: "text", text: "original request" }]),
+			).rejects.toThrow(new Error(`[RooCode#say] task ${task.taskId}.${task.instanceId} aborted`))
+
+			expect(askSpy).toHaveBeenCalledWith("mistake_limit_reached", expect.any(String))
+			expect(mistakeEventSpy).toHaveBeenCalledWith(task.taskId, "unknown", 3, task.consecutiveMistakeLimit)
+			expect(createMessageSpy).not.toHaveBeenCalled()
+			// The mistake limit is control flow: it reaches telemetry as the named
+			// event only, never as a $exception.
+			expect(recordingClient.captureException).not.toHaveBeenCalled()
+			expect(recordingClient.capture).toHaveBeenCalledWith(
+				expect.objectContaining({ event: TelemetryEventName.CONSECUTIVE_MISTAKE_ERROR }),
+			)
 		})
 	})
 
@@ -2060,6 +2249,56 @@ describe("Cline", () => {
 				})
 			}
 
+			it.each(["success", "failure", "cancel-before", "cancel-during"] as const)(
+				"cleans up stream-read listeners and preserves cancellation on %s",
+				async (outcome) => {
+					const task = await createTaskWithManualRetries()
+					const state = await mockProvider.getState()
+					vi.mocked(mockProvider.getState).mockResolvedValue({ ...state, autoApprovalEnabled: true })
+					Object.assign(task.api, { requiresThoughtSignatureDrain: true })
+					const controller = new AbortController()
+					const reason = new Error("Request-specific cancellation reason")
+					let release!: () => void
+					const gate = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					let notifyPending!: () => void
+					const pending = new Promise<void>((resolve) => {
+						notifyPending = resolve
+					})
+					vi.spyOn(getTaskTestAccess(task), "attemptApiRequestWithActiveApi").mockImplementation(
+						async function* () {
+							task.currentRequestAbortController = controller
+							if (outcome === "cancel-before") controller.abort(reason)
+							yield { type: "text", text: "first" }
+							if (outcome === "success" || outcome === "failure") task.didRejectTool = true
+							yield { type: "text", text: "buffered" }
+							if (outcome === "cancel-during") {
+								notifyPending()
+								await gate
+							}
+							if (outcome === "failure") throw new Error("Read failed")
+						},
+					)
+					realRequestsThenStop(task)
+					const backoff = vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
+					vi.spyOn(console, "error").mockImplementation(() => {})
+					const loop = task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+					try {
+						if (outcome === "cancel-during") {
+							await pending
+							controller.abort(reason)
+						}
+						await loop
+						expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+						if (outcome.startsWith("cancel")) expect(backoff.mock.calls[0]?.[1]).toBe(reason)
+					} finally {
+						release()
+						await loop
+					}
+				},
+			)
+
 			it("closes a stream whose read failed, releasing the replaced handler (stream.return())", async () => {
 				const task = await createTaskWithManualRetries()
 				const oldDispose = disposableApi(task)
@@ -2134,6 +2373,494 @@ describe("Cline", () => {
 					// drain
 				}
 				expect(oldDispose).toHaveBeenCalledOnce()
+			})
+
+			it.each([
+				{ lateExplicit: true, pastUsageLimit: false, replaceHandler: false },
+				{ lateExplicit: false, pastUsageLimit: false, replaceHandler: false },
+				{ lateExplicit: true, pastUsageLimit: true, replaceHandler: false },
+				{ lateExplicit: false, pastUsageLimit: true, replaceHandler: false },
+				{ lateExplicit: true, pastUsageLimit: false, replaceHandler: true },
+			])(
+				"settles signatures before save (explicit=$lateExplicit pastUsageLimit=$pastUsageLimit replaceHandler=$replaceHandler)",
+				async ({ lateExplicit, pastUsageLimit, replaceHandler }) => {
+					const task = await createTaskWithManualRetries()
+					task.apiConfiguration = { apiProvider: providerIdentifiers.openai, openAiModelId: "gemini-3-flash" }
+					const reader = new ThoughtSignatureReader()
+					Object.assign(task.api, {
+						requiresThoughtSignatureDrain: true,
+						getThoughtSignature: () => reader.signature,
+						getThoughtSignatureOrigin: () => "proxy",
+					})
+					let release!: () => void
+					const gate = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					let notifyDraining!: () => void
+					const draining = new Promise<void>((resolve) => {
+						notifyDraining = resolve
+					})
+					vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+					vi.spyOn(getTaskTestAccess(task), "attemptApiRequestWithActiveApi").mockImplementation(
+						async function* () {
+							if (lateExplicit) reader.update([{ id: "call_1__thought__encoded" }])
+							yield { type: "text", text: "Read the file." }
+							task.assistantMessageContent.push({
+								type: "tool_use",
+								id: "call_1",
+								name: "read_file",
+								params: { path: "a.ts" },
+								nativeArgs: { path: "a.ts" },
+								partial: false,
+							})
+							task.didRejectTool = true
+							yield { type: "text", text: "buffered" }
+							notifyDraining()
+							await gate
+							yield { type: "text", text: "late buffered chunk" }
+							if (!lateExplicit) reader.update([{ id: "call_1__thought__encoded" }])
+							if (lateExplicit)
+								reader.update([{ provider_specific_fields: { thought_signature: "explicit" } }])
+							yield { type: "usage", inputTokens: 1, outputTokens: 1 }
+						},
+					)
+					realRequestsThenStop(task)
+					vi.spyOn(console, "error").mockImplementation(() => {})
+					const loop = task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+					await draining
+					if (replaceHandler) {
+						task.updateApiConfiguration({ ...mockApiConfig })
+						Object.assign(task.api, {
+							getThoughtSignature: () => "replacement",
+							getThoughtSignatureOrigin: () => "replacement",
+						})
+					}
+					const clock = pastUsageLimit
+						? vi.spyOn(performance, "now").mockReturnValue(performance.now() + 6_001)
+						: undefined
+					try {
+						await new Promise((resolve) => setTimeout(resolve, 250))
+						expect(
+							task.apiConversationHistory.filter((message) => message.role === "assistant"),
+						).toHaveLength(0)
+					} finally {
+						release()
+						await loop
+						clock?.mockRestore()
+					}
+					const saved = task.apiConversationHistory.find((message) => message.role === "assistant")
+					expect(saved).toBeDefined()
+					if (!saved) throw new Error("Expected the saved assistant turn")
+					expect(saved.content).toEqual(
+						expect.arrayContaining([
+							expect.objectContaining({ type: "thoughtSignature", origin: "proxy" }),
+						]),
+					)
+					const history = [saved, toolResultsMessage(["call_1"])]
+					const replay = applyThoughtSignatures(history, convertToOpenAiMessages(history), {
+						origin: "proxy",
+					})
+					expect(replay[0]).toMatchObject({
+						tool_calls: [
+							{ provider_specific_fields: { thought_signature: lateExplicit ? "explicit" : "encoded" } },
+						],
+					})
+				},
+			)
+
+			it.each(["once", "always", "stalled"] as const)(
+				"preserves a completed turn when usage reporting is %s",
+				async (reporting) => {
+					const task = await createTaskWithManualRetries()
+					task.apiConfiguration = { apiProvider: providerIdentifiers.openai, openAiModelId: "gemini-3-flash" }
+					Object.assign(task.api, {
+						requiresThoughtSignatureDrain: true,
+						getThoughtSignature: () => "completed-signature",
+						getThoughtSignatureOrigin: () => "proxy",
+					})
+					let consumed = false
+					vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+					vi.spyOn(getTaskTestAccess(task), "attemptApiRequestWithActiveApi").mockImplementation(
+						async function* () {
+							yield { type: "text", text: "The request completed." }
+							yield { type: "usage", inputTokens: 1, outputTokens: 1, totalCost: 0.125 }
+							consumed = true
+						},
+					)
+					const requests = realRequestsThenStop(task)
+					const telemetry = vi.spyOn(TelemetryService.instance, "captureLlmCompletion")
+					const error = new Error("Usage reporting failed")
+					let releaseReporting!: () => void
+					const reportingGate = new Promise<void>((resolve) => {
+						releaseReporting = resolve
+					})
+					let notifyReporting!: () => void
+					const reportingStarted = new Promise<void>((resolve) => {
+						notifyReporting = resolve
+					})
+					let attempts = 0
+					const update = task["updateClineMessage"].bind(task)
+					vi.spyOn(getTaskTestAccess(task), "updateClineMessage").mockImplementation(async (message) => {
+						if (consumed && message.say === "api_req_started") {
+							attempts++
+							notifyReporting()
+							if (reporting === "stalled") await reportingGate
+							if (reporting === "always" || (reporting === "once" && attempts === 1)) throw error
+						}
+						await update(message)
+					})
+					vi.spyOn(console, "error").mockImplementation(() => {})
+					const loop = task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+					await reportingStarted
+					try {
+						await vi.waitFor(() =>
+							expect(
+								task.apiConversationHistory.filter((message) => message.role === "assistant"),
+							).toHaveLength(1),
+						)
+						await loop
+						expect(requests.mock.calls[1]?.[0]).toBe(0)
+						if (reporting !== "stalled") {
+							await vi.waitFor(() => expect(attempts).toBe(2))
+							if (reporting === "once") {
+								await vi.waitFor(() =>
+									expect(telemetry).toHaveBeenCalledWith(task.taskId, {
+										inputTokens: 1,
+										outputTokens: 1,
+										cacheWriteTokens: 0,
+										cacheReadTokens: 0,
+										cost: 0.125,
+									}),
+								)
+							}
+						}
+						const saved = task.apiConversationHistory.find((message) => message.role === "assistant")
+						expect(saved?.content).toEqual(
+							expect.arrayContaining([
+								expect.objectContaining({
+									type: "thoughtSignature",
+									thoughtSignature: "completed-signature",
+									origin: "proxy",
+								}),
+							]),
+						)
+					} finally {
+						releaseReporting()
+						await loop
+					}
+				},
+			)
+
+			it.each([
+				{ failure: "failure", pending: false, reply: "message" },
+				{ failure: "deadline", pending: false, reply: "message" },
+				{ failure: "failure", pending: true, reply: "message" },
+				{ failure: "deadline", pending: true, reply: "message" },
+				{ failure: "failure", pending: false, reply: "button" },
+				{ failure: "failure", pending: false, reply: "decline" },
+				{ failure: "late-error", pending: true, reply: "message" },
+			])(
+				"offers recovery after $failure, pending tool: $pending, reply: $reply",
+				async ({ failure, pending, reply }) => {
+					const task = await createTaskWithManualRetries()
+					const state = await mockProvider.getState()
+					vi.mocked(mockProvider.getState).mockResolvedValue({ ...state, autoApprovalEnabled: true })
+					Object.assign(task.api, { requiresThoughtSignatureDrain: true })
+					vi.spyOn(timeoutConfig, "getApiRequestTimeout").mockReturnValue(25)
+					vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+					let finishTool!: () => void
+					const toolGate = new Promise<void>((resolve) => {
+						finishTool = resolve
+					})
+					const executeTool = vi
+						.spyOn(writeToFileTool, "handle")
+						.mockClear()
+						.mockImplementation(async (_task, _block, callbacks) => {
+							if (pending) await toolGate
+							if (failure === "late-error") {
+								await callbacks.handleError(
+									"writing file",
+									new Error("Write completed but its final step failed"),
+								)
+								return
+							}
+							callbacks.pushToolResult("Written")
+						})
+					let release!: () => void
+					const gate = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					let turns = 0
+					const { default: realPWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
+					vi.mocked(pWaitFor).mockImplementation(realPWaitFor)
+					vi.spyOn(getTaskTestAccess(task), "attemptApiRequestWithActiveApi").mockImplementation(
+						async function* () {
+							if (turns++ > 0) {
+								yield { type: "text", text: "Recovery continued." }
+								return
+							}
+							getTaskTestAccess(task).requestPolicySnapshot = {
+								disabledTools: [],
+								customModes: [],
+								modelInfo: stubModelInfo,
+							}
+							yield {
+								type: "tool_call",
+								id: "call_write",
+								name: "write_to_file",
+								arguments: '{"path":"result.md","content":"done"}',
+							}
+							yield { type: "text", text: "buffered" }
+							await vi.waitFor(() => expect(executeTool).toHaveBeenCalledOnce())
+							// User feedback can interrupt the stream while the tool is still running.
+							task.didRejectTool = true
+							if (reply === "button")
+								task.messageQueueService.addMessage("A request queued before recovery.")
+							yield { type: "text", text: "interrupted" }
+							if (failure === "deadline") await gate
+							throw new Error("Stream consumption failed")
+						},
+					)
+					const requests = realRequestsThenStop(task, 2)
+					vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
+					const say = vi.spyOn(task, "say")
+					vi.spyOn(console, "error").mockImplementation(() => {})
+					const loop = getTaskTestAccess(task).initiateTaskLoop([{ type: "text", text: "write the file" }])
+					try {
+						if (pending) {
+							await vi.waitFor(() => expect(executeTool).toHaveBeenCalledOnce())
+							await vi.waitFor(() => expect(task.isStreaming).toBe(false))
+							await new Promise<void>((resolve) => setTimeout(resolve, 0))
+							finishTool()
+						}
+						await vi.waitFor(() => expect(task.taskStatus).toBe(TaskStatus.Resumable), { timeout: 4_000 })
+						expect(task.taskAsk?.ask).toBe("resume_task")
+						expect(task.taskAsk?.isProtected).toBe(true)
+						expect(task.isStreaming).toBe(false)
+						expect(executeTool).toHaveBeenCalledOnce()
+						expect(requests).toHaveBeenCalledOnce()
+						if (!pending)
+							expect(task.userMessageContent).toEqual(
+								expect.arrayContaining([
+									expect.objectContaining({ type: "tool_result", tool_use_id: "call_write" }),
+								]),
+							)
+						expect(say).toHaveBeenCalledWith("error", expect.stringContaining("Automatic retry stopped"))
+						if (reply === "decline") {
+							task.handleWebviewAskResponse("noButtonClicked")
+							await loop
+							expect(task.abort).toBe(true)
+							expect(turns).toBe(1)
+							expect(requests).toHaveBeenCalledOnce()
+							return
+						}
+						if (reply === "button") {
+							expect(task.queuedMessages).toHaveLength(1)
+							task.handleWebviewAskResponse("yesButtonClicked")
+						} else {
+							await task.submitUserMessage("The write is verified. Continue with a read-only check.")
+						}
+
+						await loop
+						expect(turns).toBe(2)
+						expect(executeTool).toHaveBeenCalledOnce()
+						expect(requests.mock.calls[1]?.[0]).toBe(0)
+						const recovery = task.apiConversationHistory.find(
+							(message) =>
+								message.role === "user" &&
+								JSON.stringify(message.content).includes(
+									failure === "late-error" ? "Write completed but its final step failed" : "Written",
+								),
+						)
+						expect(recovery?.content).toEqual(
+							expect.arrayContaining([
+								expect.objectContaining({
+									type: "text",
+									text: expect.stringContaining("write_to_file"),
+								}),
+								expect.objectContaining({
+									type: "text",
+									text:
+										reply === "button"
+											? "Continue from the verified tool results."
+											: "The write is verified. Continue with a read-only check.",
+								}),
+							]),
+						)
+						expect(
+							task.apiConversationHistory
+								.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+								.some((block) => block.type === "tool_use" || block.type === "tool_result"),
+						).toBe(false)
+						expect(
+							task.apiConversationHistory.some(
+								(message) =>
+									message.role === "assistant" &&
+									JSON.stringify(message.content).includes("Recovery continued."),
+							),
+						).toBe(true)
+					} finally {
+						finishTool()
+						release()
+						task.requestAbort(false)
+						await loop
+						executeTool.mockRestore()
+						vi.mocked(pWaitFor).mockImplementation(async () => {})
+					}
+				},
+			)
+
+			it.each(["failure", "deadline"] as const)(
+				"settles child completion before recovery on %s",
+				async (failure) => {
+					const parent = new Task({
+						provider: mockProvider,
+						apiConfiguration: mockApiConfig,
+						task: "parent",
+						startTask: false,
+					})
+					const task = await createTaskWithManualRetries(parent)
+					Object.assign(task.api, { requiresThoughtSignatureDrain: true })
+					vi.spyOn(timeoutConfig, "getApiRequestTimeout").mockReturnValue(25)
+					const record = await mockProvider.getTaskWithId(task.taskId)
+					vi.spyOn(mockProvider, "getTaskWithId").mockImplementation(async (id) => {
+						return {
+							...record,
+							historyItem: {
+								...record.historyItem,
+								status: id === task.taskId ? "active" : "delegated",
+								awaitingChildId: id === parent.taskId ? task.taskId : undefined,
+							},
+						}
+					})
+					vi.spyOn(mockProvider, "setPendingTaskAction").mockResolvedValue(undefined)
+					const clear = vi.spyOn(mockProvider, "clearPendingTaskAction").mockResolvedValue(false)
+					const reopen = vi.spyOn(mockProvider, "reopenParentFromDelegation").mockResolvedValue(false)
+					const completed = vi.spyOn(mockProvider, "emitDelegatedTaskCompleted").mockImplementation(() => {})
+					const execute = vi.spyOn(attemptCompletionTool, "execute").mockClear()
+					const persistence = vi.spyOn(task, "waitForCurrentAssistantMessagePersistence")
+					vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+					const { default: realPWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
+					vi.mocked(pWaitFor).mockImplementation(realPWaitFor)
+					let release!: () => void
+					const gate = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					let turns = 0
+					vi.spyOn(getTaskTestAccess(task), "attemptApiRequestWithActiveApi").mockImplementation(
+						async function* () {
+							if (turns++ > 0) {
+								yield { type: "text", text: "Recovery continued." }
+								return
+							}
+							getTaskTestAccess(task).requestPolicySnapshot = {
+								disabledTools: [],
+								customModes: [],
+								modelInfo: stubModelInfo,
+							}
+							yield {
+								type: "tool_call",
+								id: "call_complete",
+								name: "attempt_completion",
+								arguments: '{"result":"Child result"}',
+							}
+							yield { type: "text", text: "buffered" }
+							await vi.waitFor(() => expect(persistence).toHaveBeenCalledOnce())
+							task.didRejectTool = true
+							yield { type: "text", text: "interrupted" }
+							if (failure === "deadline") await gate
+							throw new Error("Stream failed after completion started")
+						},
+					)
+					const requests = realRequestsThenStop(task, 2)
+					vi.spyOn(console, "error").mockImplementation(() => {})
+					const loop = getTaskTestAccess(task).initiateTaskLoop([{ type: "text", text: "finish the child" }])
+					try {
+						await vi.waitFor(() => expect(task.taskStatus).toBe(TaskStatus.Resumable), { timeout: 4_000 })
+						expect(task.dispatchState).toBe(DispatchState.IDLE)
+						expect(await persistence.mock.results[0]?.value).toBe(false)
+						expect(task["pendingAction"]?.kind).toBe("finish_subtask")
+						expect(task["assistantMessageSavedToHistory"]).toBe(false)
+						expect(clear).not.toHaveBeenCalled()
+						expect(reopen).not.toHaveBeenCalled()
+						expect(completed).not.toHaveBeenCalled()
+						expect(requests).toHaveBeenCalledOnce()
+						await task.submitUserMessage(
+							"Review the interrupted completion without completing the child again.",
+						)
+						await loop
+						expect(turns).toBe(2)
+						expect(execute).toHaveBeenCalledOnce()
+						expect(clear).not.toHaveBeenCalled()
+						expect(reopen).not.toHaveBeenCalled()
+						expect(completed).not.toHaveBeenCalled()
+						expect(task["pendingAction"]?.kind).toBe("finish_subtask")
+					} finally {
+						release()
+						task.requestAbort(false)
+						task["cancelAssistantMessagePersistence"]()
+						await loop
+						execute.mockRestore()
+						vi.mocked(pWaitFor).mockImplementation(async () => {})
+					}
+				},
+			)
+
+			it("keeps a signature stream-consumption failure fatal", async () => {
+				const task = await createTaskWithManualRetries()
+				Object.assign(task.api, { requiresThoughtSignatureDrain: true })
+				const error = new Error("Stream consumption failed")
+				vi.spyOn(getTaskTestAccess(task), "attemptApiRequestWithActiveApi").mockImplementation(
+					async function* () {
+						yield { type: "text", text: "partial" }
+						task.didRejectTool = true
+						yield { type: "text", text: "buffered" }
+						throw error
+					},
+				)
+				const requests = realRequestsThenStop(task)
+				vi.spyOn(console, "error").mockImplementation(() => {})
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+				expect(task.apiConversationHistory.filter((message) => message.role === "assistant")).toHaveLength(0)
+				expect(requests.mock.calls[1]?.[0]).toBe(1)
+			})
+
+			it("rejects a stalled signature drain without saving an incomplete assistant turn", async () => {
+				const task = await createTaskWithManualRetries()
+				Object.assign(task.api, { requiresThoughtSignatureDrain: true })
+				vi.spyOn(timeoutConfig, "getApiRequestTimeout").mockReturnValue(25)
+				let release!: () => void
+				const gate = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				let notifyDraining!: () => void
+				const draining = new Promise<void>((resolve) => {
+					notifyDraining = resolve
+				})
+				vi.spyOn(getTaskTestAccess(task), "attemptApiRequestWithActiveApi").mockImplementation(
+					async function* () {
+						yield { type: "text", text: "partial" }
+						task.didRejectTool = true
+						yield { type: "text", text: "buffered" }
+						notifyDraining()
+						await gate
+						yield { type: "usage", inputTokens: 1, outputTokens: 1 }
+					},
+				)
+				const requests = realRequestsThenStop(task)
+				vi.spyOn(console, "error").mockImplementation(() => {})
+				const loop = task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+				await draining
+				try {
+					await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(2), { timeout: 1_000 })
+					await loop
+					expect(task.apiConversationHistory.filter((message) => message.role === "assistant")).toHaveLength(
+						0,
+					)
+				} finally {
+					release()
+					await loop
+				}
 			})
 
 			it("keeps a replaced handler alive until the background usage drain finishes", async () => {
@@ -2786,6 +3513,468 @@ describe("Cline", () => {
 			const snapshot = await providerRef.deref()?.getState()
 
 			await expect(getTaskTestAccess(task).getSystemPrompt(snapshot)).rejects.toThrow("Provider not available")
+		})
+	})
+
+	describe("instruction refresh after condensation", () => {
+		afterEach(() => {
+			vi.restoreAllMocks()
+		})
+
+		async function armRefreshRequest(failures: Array<{ sourcePath: string; code: string }>) {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			await task.getTaskMode()
+			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+			const promptSpy = vi
+				.spyOn(getTaskTestAccess(task), "getSystemPrompt")
+				.mockImplementation(async (_state, _modelInfo, collector) => {
+					collector?.push(...failures)
+					return "refreshed system prompt"
+				})
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 0,
+			})
+			const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+			const createSpy = vi
+				.spyOn(task.api, "createMessage")
+				.mockImplementation(() => asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "ok" }]))
+			task["pendingInstructionRefresh"] = true
+			return { task, promptSpy, saySpy, createSpy }
+		}
+
+		const warningCalls = (saySpy: { mock: { calls: unknown[][] } }) =>
+			saySpy.mock.calls.filter(([type]) => type === "instruction_refresh_warning")
+
+		it("passes a collector, warns once before the model call, and clears the flag (FR5, FR6)", async () => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
+				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
+			])
+
+			await task.attemptApiRequest(0).next()
+
+			expect(Array.isArray(promptSpy.mock.calls[0][2])).toBe(true)
+			expect(warningCalls(saySpy)).toEqual([
+				[
+					"instruction_refresh_warning",
+					"/workspace/.roorules (EACCES)",
+					undefined,
+					false,
+					undefined,
+					undefined,
+					{ isNonInteractive: true },
+				],
+			])
+			expect(saySpy.mock.invocationCallOrder[0]).toBeLessThan(createSpy.mock.invocationCallOrder[0])
+			expect(task["pendingInstructionRefresh"]).toBe(false)
+
+			await task.attemptApiRequest(0).next()
+			expect(promptSpy.mock.calls[1][2]).toBeUndefined()
+			expect(warningCalls(saySpy)).toHaveLength(1)
+		})
+
+		it("keeps tolerance on a first-chunk retry, warns once, and re-arms on a new condensation", async () => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
+				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
+			])
+			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" })
+			vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
+			async function* failingStream(): AsyncGenerator<ApiStreamChunk> {
+				yield* []
+				throw new Error("first chunk failed")
+			}
+			createSpy
+				.mockReturnValueOnce(failingStream() as ReturnType<typeof task.api.createMessage>)
+				.mockImplementation(() => asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "ok" }]))
+
+			await task.attemptApiRequest(0).next()
+
+			expect(createSpy).toHaveBeenCalledTimes(2)
+			expect(promptSpy).toHaveBeenCalledTimes(2)
+			for (const call of promptSpy.mock.calls) expect(Array.isArray(call[2])).toBe(true)
+			expect(warningCalls(saySpy)).toHaveLength(1)
+			expect(task["pendingInstructionRefresh"]).toBe(false)
+
+			await task.attemptApiRequest(0).next()
+			expect(promptSpy.mock.calls[2][2]).toBeUndefined()
+			expect(warningCalls(saySpy)).toHaveLength(1)
+
+			task["armInstructionRefresh"]()
+			await task.attemptApiRequest(0).next()
+			expect(Array.isArray(promptSpy.mock.calls[3][2])).toBe(true)
+			expect(warningCalls(saySpy)).toHaveLength(2)
+		})
+
+		it("keeps the refresh pending when the stream ends with no chunk", async () => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
+				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
+			])
+			createSpy.mockReturnValueOnce(asyncStreamFrom<ApiStreamChunk>([]))
+			const emptyRequest = task.attemptApiRequest(0)
+			const retryRequest = task.attemptApiRequest(0)
+			try {
+				await emptyRequest.next()
+				expect.soft(task["pendingInstructionRefresh"]).toBe(true)
+				await retryRequest.next()
+
+				expect(promptSpy).toHaveBeenCalledTimes(2)
+				expect.soft(Array.isArray(promptSpy.mock.calls[1][2])).toBe(true)
+				expect(task["pendingInstructionRefresh"]).toBe(false)
+				expect(warningCalls(saySpy).map(([, text]) => text)).toEqual(["/workspace/.roorules (EACCES)"])
+				expect(createSpy).toHaveBeenCalledTimes(2)
+			} finally {
+				await emptyRequest.return(undefined)
+				await retryRequest.return(undefined)
+			}
+		})
+
+		it("reports only rebuild failures when the first build also collected failures", async () => {
+			const { task, promptSpy, saySpy } = await armRefreshRequest([])
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 1,
+			})
+			let savedInstructions = "old instructions"
+			promptSpy.mockImplementation(async (_state, _model, collector) => {
+				collector?.push({ sourcePath: savedInstructions, code: "EACCES" })
+				return savedInstructions
+			})
+			vi.mocked(manageContext).mockImplementationOnce(async ({ messages }) => {
+				savedInstructions = "current instructions"
+				return { messages, summary: "fresh summary", cost: 0, prevContextTokens: 1 }
+			})
+			const request = task.attemptApiRequest()
+			try {
+				await request.next()
+				expect(promptSpy).toHaveBeenCalledTimes(2)
+				expect(warningCalls(saySpy).map(([, text]) => text)).toEqual(["current instructions (EACCES)"])
+			} finally {
+				await request.return(undefined)
+			}
+		})
+
+		it("preserves read-failure tolerance in recovery while a refresh is pending (review 2)", async () => {
+			const { task, promptSpy } = await armRefreshRequest([])
+			task.apiConversationHistory = [
+				{ role: "user", content: [{ type: "text", text: "continue after condensation" }], ts: Date.now() },
+			]
+			promptSpy.mockRestore()
+			vi.mocked(SYSTEM_PROMPT).mockImplementation(async (...parameters) => {
+				const collector = parameters[18]
+				if (!collector) throw Object.assign(new Error("instruction source denied"), { code: "EACCES" })
+				collector.push({ sourcePath: "/workspace/.roorules", code: "EACCES" })
+				return "readable instructions"
+			})
+			await expect(
+				getTaskTestAccess(task).handleContextWindowExceededError(stubModelInfo),
+			).resolves.toBeUndefined()
+			expect(vi.mocked(SYSTEM_PROMPT).mock.calls.at(-1)?.[18]).toEqual([
+				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
+			])
+			expect(task["pendingInstructionRefresh"]).toBe(true)
+		})
+
+		it("retains a newer manual refresh when an older request receives its first chunk (review 3)", async () => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
+				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
+			])
+			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
+			vi.mocked(summarizeConversation).mockResolvedValueOnce({
+				messages: task.apiConversationHistory,
+				summary: "new summary while waiting",
+				cost: 0,
+				newContextTokens: 1,
+			})
+			createSpy.mockReturnValueOnce(
+				(async function* (): AsyncGenerator<ApiStreamChunk> {
+					expect(task.isWaitingForFirstChunk).toBe(true)
+					await task.condenseContext()
+					expect(task["pendingInstructionRefresh"]).toBe(true)
+					yield { type: "text", text: "older request response" }
+				})(),
+			)
+			const olderRequest = task.attemptApiRequest()
+			const continuingRequest = task.attemptApiRequest()
+			try {
+				await olderRequest.next()
+				expect.soft(task["pendingInstructionRefresh"]).toBe(true)
+				await continuingRequest.next()
+				expect.soft(Array.isArray(promptSpy.mock.calls.at(-1)?.[2])).toBe(true)
+				expect.soft(warningCalls(saySpy)).toHaveLength(2)
+			} finally {
+				await olderRequest.return(undefined)
+				await continuingRequest.return(undefined)
+			}
+		})
+
+		it("warns only for the refresh that is current when a newer one is armed during construction", async () => {
+			const { task, promptSpy, saySpy } = await armRefreshRequest([])
+			promptSpy
+				.mockImplementationOnce(async (_state, _modelInfo, collector) => {
+					collector?.push({ sourcePath: "/workspace/old.roorules", code: "EACCES" })
+					task["armInstructionRefresh"]()
+					return "superseded prompt"
+				})
+				.mockImplementation(async (_state, _modelInfo, collector) => {
+					collector?.push({ sourcePath: "/workspace/new.roorules", code: "EPERM" })
+					return "current prompt"
+				})
+
+			await task.attemptApiRequest(0).next()
+			expect(warningCalls(saySpy)).toHaveLength(0)
+			expect(task["pendingInstructionRefresh"]).toBe(true)
+			expect(task["instructionRefreshWarned"]).toBe(false)
+
+			await task.attemptApiRequest(0).next()
+			expect(warningCalls(saySpy).map(([, text]) => text)).toEqual(["/workspace/new.roorules (EPERM)"])
+			expect(task["pendingInstructionRefresh"]).toBe(false)
+		})
+
+		it.each(["manual", "recovery", "automatic"] as const)(
+			"resets the warned marker through the real %s trigger (review 4)",
+			async (trigger) => {
+				const { task, saySpy } = await armRefreshRequest([
+					{ sourcePath: "/workspace/.roorules", code: "EACCES" },
+				])
+				vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+				vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
+				task["pendingInstructionRefresh"] = false
+				task["instructionRefreshWarned"] = true
+				const result = {
+					messages: task.apiConversationHistory,
+					summary: "new successful summary",
+					cost: 0,
+					prevContextTokens: 1,
+				}
+				if (trigger === "manual") {
+					vi.mocked(summarizeConversation).mockResolvedValueOnce(result)
+					await task.condenseContext()
+				} else if (trigger === "recovery") {
+					vi.mocked(manageContext).mockResolvedValueOnce(result)
+					await getTaskTestAccess(task).handleContextWindowExceededError(stubModelInfo)
+				} else {
+					vi.spyOn(task, "getTokenUsage").mockReturnValue({
+						totalCost: 0,
+						totalTokensIn: 0,
+						totalTokensOut: 0,
+						contextTokens: 1,
+					})
+					vi.mocked(manageContext).mockResolvedValueOnce(result)
+				}
+				if (trigger !== "automatic") expect(task["instructionRefreshWarned"]).toBe(false)
+				const request = task.attemptApiRequest()
+				try {
+					await request.next()
+					expect(warningCalls(saySpy)).toHaveLength(1)
+				} finally {
+					await request.return(undefined)
+				}
+			},
+		)
+
+		it("clears the flag without a warning when every source loads", async () => {
+			const { task, saySpy } = await armRefreshRequest([])
+
+			await task.attemptApiRequest(0).next()
+
+			expect(warningCalls(saySpy)).toHaveLength(0)
+			expect(task["pendingInstructionRefresh"]).toBe(false)
+		})
+
+		it("does not warn or call the model when the task is aborted during the prompt build (FR18)", async () => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
+				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
+			])
+			promptSpy.mockImplementation(async (_state, _modelInfo, collector) => {
+				collector?.push({ sourcePath: "/workspace/.roorules", code: "EACCES" })
+				setAbortLatch(task, true)
+				return "refreshed system prompt"
+			})
+
+			await expect(task.attemptApiRequest(0).next()).rejects.toThrow(/aborted during request construction/)
+
+			expect(warningCalls(saySpy)).toHaveLength(0)
+			expect(createSpy).not.toHaveBeenCalled()
+		})
+		it.each(["manual", "recovery"] as const)("arms refresh only for a successful %s summary", async (trigger) => {
+			const { task, saySpy } = await armRefreshRequest([])
+			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
+			for (const summary of ["", "fresh summary"]) {
+				task["pendingInstructionRefresh"] = false
+				const result = { messages: task.apiConversationHistory, summary, cost: 0, prevContextTokens: 1 }
+				if (trigger === "manual") {
+					vi.mocked(summarizeConversation).mockResolvedValueOnce(result)
+					await task.condenseContext()
+				} else {
+					vi.mocked(manageContext).mockResolvedValueOnce(result)
+					await getTaskTestAccess(task).handleContextWindowExceededError(stubModelInfo)
+				}
+				expect(task["pendingInstructionRefresh"]).toBe(Boolean(summary))
+				if (summary) {
+					const request = task.attemptApiRequest()
+					try {
+						await request.next()
+						expect(task["pendingInstructionRefresh"]).toBe(false)
+					} finally {
+						await request.return(undefined)
+					}
+				}
+			}
+			expect(saySpy).toHaveBeenCalled()
+		})
+
+		it.each(["", "fresh summary"])("rebuilds only after automatic summary %j (FR1–FR6)", async (summary) => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([])
+			task["pendingInstructionRefresh"] = !summary
+			const snapshot = providerStateWith({ mode: "architect", disabledTools: ["execute_command"] })
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(snapshot)
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 1,
+			})
+			let savedInstructions = "old instructions"
+			promptSpy.mockImplementation(async (_state, _model, collector) => {
+				collector?.push({ sourcePath: savedInstructions, code: "EACCES" })
+				return savedInstructions
+			})
+			vi.mocked(manageContext).mockImplementationOnce(async ({ messages }) => {
+				savedInstructions = "current instructions"
+				return { messages, summary, cost: 0, prevContextTokens: 1 }
+			})
+			const request = task.attemptApiRequest()
+			try {
+				await request.next()
+				expect(promptSpy).toHaveBeenCalledTimes(summary ? 2 : 1)
+				for (const [state, model] of promptSpy.mock.calls) {
+					expect(state).toBe(snapshot)
+					expect(model).toBe(stubModelInfo)
+				}
+				expect(createSpy.mock.calls[0][0]).toBe(summary ? "current instructions" : "old instructions")
+				expect(warningCalls(saySpy)).toHaveLength(1)
+				expect(warningCalls(saySpy)[0][1]).toBe(`${summary ? "current" : "old"} instructions (EACCES)`)
+				if (summary) expect(promptSpy.mock.calls[0][2]).not.toBe(promptSpy.mock.calls[1][2])
+				expect(task["pendingInstructionRefresh"]).toBe(false)
+			} finally {
+				await request.return(undefined)
+			}
+		})
+
+		it("rebuilds through getSystemPrompt with the task scope and original settings (FR1–FR4)", async () => {
+			const { task, promptSpy, createSpy } = await armRefreshRequest([])
+			promptSpy.mockRestore()
+			const snapshot = providerStateWith({
+				mode: "architect",
+				customInstructions: "request settings",
+				disabledTools: ["execute_command"],
+			})
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(snapshot)
+			const taskMode = await task.getTaskMode()
+			const taskConfiguration = task.apiConfiguration
+			let savedRules = "superseded rules"
+			vi.mocked(SYSTEM_PROMPT).mockClear()
+			vi.mocked(SYSTEM_PROMPT)
+				.mockImplementationOnce(async () => savedRules)
+				.mockImplementationOnce(async () => savedRules)
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 1,
+			})
+			vi.mocked(manageContext).mockImplementationOnce(async ({ messages }) => {
+				savedRules = "current rules"
+				vi.mocked(mockProvider.getState).mockResolvedValue(
+					providerStateWith({
+						mode: "ask",
+						customInstructions: "other task settings",
+						disabledTools: ["read_file"],
+					}),
+				)
+				return { messages, summary: "accepted summary", cost: 0, prevContextTokens: 1 }
+			})
+			const request = task.attemptApiRequest()
+			try {
+				await request.next()
+				expect(SYSTEM_PROMPT).toHaveBeenCalledTimes(2)
+				for (const call of vi.mocked(SYSTEM_PROMPT).mock.calls) {
+					expect(call[1]).toBe(task.cwd)
+					expect(call[5]).toBe(taskMode)
+					expect(call[8]).toBe("request settings")
+					expect(call[16]).toBe(snapshot.disabledTools)
+					expect(call[17]).toBe(stubModelInfo)
+					expect(call[12]?.todoListEnabled).toBe(taskConfiguration.todoListEnabled ?? true)
+				}
+				expect(createSpy.mock.calls[0][0]).toBe("current rules")
+				expect(createSpy.mock.calls[0][2]?.mode).toBe(taskMode)
+				expect(task.apiConfiguration).toBe(taskConfiguration)
+			} finally {
+				await request.return(undefined)
+			}
+		})
+
+		it("reports an expected manual rejection once and posts its terminal response (D6)", async () => {
+			const { task, saySpy } = await armRefreshRequest([])
+			task["pendingInstructionRefresh"] = false
+			mockProvider["taskRegistry"].push(task)
+			vi.mocked(summarizeConversation).mockResolvedValueOnce({
+				messages: task.apiConversationHistory,
+				summary: "",
+				cost: 0,
+				error: "Not enough new history",
+			})
+			const notification = vi.mocked(vscode.window.showErrorMessage)
+			notification.mockClear()
+			await mockProvider.condenseTaskContext(task.taskId)
+			expect(saySpy.mock.calls.map(([type]) => type)).toEqual(["condense_context_error"])
+			expect(saySpy.mock.calls[0][1]).toBe("Not enough new history")
+			expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "condenseTaskContextResponse",
+				text: task.taskId,
+			})
+			expect(notification).not.toHaveBeenCalled()
+			expect(task["pendingInstructionRefresh"]).toBe(false)
+		})
+
+		it.each(["abort", "abandoned"] as const)("stops after the rebuild sets %s (FR18)", async (state) => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([])
+			task["pendingInstructionRefresh"] = false
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 1,
+			})
+			vi.mocked(manageContext).mockResolvedValueOnce({
+				messages: task.apiConversationHistory,
+				summary: "fresh summary",
+				cost: 0,
+				prevContextTokens: 1,
+			})
+			promptSpy
+				.mockResolvedValueOnce("initial prompt")
+				.mockImplementationOnce(async (_state, _model, collector) => {
+					collector?.push({ sourcePath: "/workspace/rules", code: "EACCES" })
+					if (state === "abort") setAbortLatch(task, true)
+					else task.abandoned = true
+					return "rebuilt prompt"
+				})
+			await expect(task.attemptApiRequest().next()).rejects.toThrow(/aborted during request construction/)
+			expect(promptSpy).toHaveBeenCalledTimes(2)
+			expect(warningCalls(saySpy)).toHaveLength(0)
+			expect(createSpy).not.toHaveBeenCalled()
 		})
 	})
 
