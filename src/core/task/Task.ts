@@ -3574,7 +3574,28 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private async condenseContextWithActiveApi(idleSummaryAbortSignal?: AbortSignal): Promise<CondenseContextResult> {
 		// CRITICAL: Flush any pending tool results before condensing
 		// to ensure tool_use/tool_result pairs are complete in history
-		await this.flushPendingToolResultsToHistory()
+		if (!(await this.flushPendingToolResultsToHistory())) {
+			// A failed flush means the task was just cancelled, or the history
+			// is left unpersisted/incomplete (assistant message or tool_result
+			// write failed): a summary built on it would be discarded by the
+			// cancel or rejected by the provider for dangling tool_use blocks.
+			// Stop here; report the persistence failure (a cancel already stops
+			// silently at the existing abort checks) and drain the queue like
+			// the other terminal paths so queued messages are not stranded.
+			if (!this.abort && !this.abandoned) {
+				await this.say(
+					"condense_context_error",
+					t("common:errors.condense_failed"),
+					undefined /* images */,
+					false /* partial */,
+					undefined /* checkpoint */,
+					undefined /* progressStatus */,
+					{ isNonInteractive: true } /* options */,
+				)
+				this.processQueuedMessages()
+			}
+			return { condensed: false, prevContextTokens: this.getTokenUsage().contextTokens }
+		}
 
 		const { contextTokens: prevContextTokens } = this.getTokenUsage()
 

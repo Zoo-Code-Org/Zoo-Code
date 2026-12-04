@@ -9999,6 +9999,75 @@ describe("Queued message processing after condense", () => {
 		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
+	it("stops before summarizing when the pending tool-result flush fails", async () => {
+		// A failed flush means history is unpersisted or pair-incomplete, so a
+		// summary built on it would be rejected for dangling tool_use blocks:
+		// the condense must stop, report the failure, and drain the queue.
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+		const flushSpy = vi.spyOn(task, "flushPendingToolResultsToHistory").mockResolvedValue(false)
+		const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+		task.messageQueueService.addMessage("queued after flush failure")
+
+		// Fake timers so the drain's setTimeout(0) is observable deterministically.
+		vi.useFakeTimers()
+		await task.condenseContext()
+		vi.runAllTimers()
+		vi.useRealTimers()
+
+		expect(flushSpy).toHaveBeenCalled()
+		// The failure is surfaced (not a silent revert) and no summarization
+		// request is issued against the incomplete history.
+		expect(saySpy).toHaveBeenCalledWith(
+			"condense_context_error",
+			"common:errors.condense_failed",
+			undefined,
+			false,
+			undefined,
+			undefined,
+			{ isNonInteractive: true },
+		)
+		expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore)
+		// The failed condense must not strand the queued prompt.
+		expect(submitSpy).toHaveBeenCalledWith("queued after flush failure", undefined, undefined, undefined, undefined)
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it("stops silently when the tool-result flush fails on a cancelled task", async () => {
+		// The flush reports false when the task aborts mid-flush; the condense
+		// must stop without an error row (a cancel never surfaces one) and
+		// without summarizing.
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+		// Mirror flushPendingToolResultsToHistory's abort branch: `abort` is a
+		// getter on the prototype, so shadow it with a writable own property.
+		Object.defineProperty(task, "abort", { value: true, configurable: true, writable: true })
+		vi.spyOn(task, "flushPendingToolResultsToHistory").mockResolvedValue(false)
+
+		await task.condenseContext()
+
+		expect(saySpy).not.toHaveBeenCalled()
+		expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore)
+	})
+
 	it("discards a condense summary when a rewind replaces the history mid-summarize", async () => {
 		const provider = createProvider()
 		const task = new Task({
