@@ -674,6 +674,131 @@ describe("API - configuration", () => {
 		expect(names()).toEqual(["P", "default"])
 	})
 
+	it("keeps the record target on the selection the call started with when a sibling activation lands mid-call", async () => {
+		// Review row 4795553792 (Minor, Data Integrity & Integration, Heavy lift, created
+		// 2026-12-04T05:02:12Z): a payload that names provider settings and no profile reads the
+		// shared selection after two awaits - the shared write and the view-pair invalidation -
+		// so a sibling activation landing during either await moves the target onto the profile
+		// that activation just selected. The shared store then carries that profile settings
+		// while this payload settings land in its record, and the record and the shared store
+		// disagree. The target is read before the first await, so the record write and the
+		// shared write are resolved against one selection.
+		const { manager, read, names, saveConfig } = makeRecordStore(
+			{
+				A: { id: "a-id", apiProvider: providerIdentifiers.anthropic, apiModelId: "model-a", apiKey: "a-key" },
+				B: { id: "b-id", apiProvider: providerIdentifiers.anthropic, apiModelId: "model-b", apiKey: "b-key" },
+			},
+			"A",
+		)
+		const shared: Record<string, unknown> = {
+			currentApiConfigName: "A",
+			apiProvider: providerIdentifiers.anthropic,
+		}
+		// The sibling activation lands while this call is between its awaits: it writes its own
+		// settings into the shared store and moves the selection to B.
+		const setValues = vi.fn().mockImplementation(async (values: RooCodeSettings) => {
+			Object.assign(shared, values)
+			shared.currentApiConfigName = "B"
+			shared.apiProvider = providerIdentifiers.anthropic
+			shared.apiModelId = "model-b"
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: {
+				setValues,
+				getValue: vi.fn((key: string) => shared[key]),
+			},
+			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
+			providerSettingsManager: manager,
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "mock-key" })
+
+		// The dispatch fact: one record write, to the record the selection named when the call
+		// started - not to the one the sibling activation moved the selection onto.
+		expect(saveConfig.mock.calls.length).toBe(1)
+		expect(saveConfig.mock.calls[0]?.[0]).toBe("A")
+		expect(saveConfig.mock.calls[0]?.[1]).toMatchObject({
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterApiKey: "mock-key",
+		})
+		// The state fact: the call-start record holds the payload, and the record the sibling
+		// activation selected keeps the settings that activation wrote, so each record holds the
+		// settings the store attributes to it.
+		const targeted = read("A")
+		expect(targeted?.apiProvider).toBe(providerIdentifiers.openrouter)
+		expect(targeted?.openRouterApiKey).toBe("mock-key")
+		expect(read("B")?.apiModelId).toBe("model-b")
+		expect(read("B")?.openRouterApiKey).toBeUndefined()
+		expect(names()).toEqual(["A", "B"])
+		// And the selection ended where the sibling activation left it.
+		expect(shared.currentApiConfigName).toBe("B")
+	})
+
+	it("keeps the record target on the name the payload carries when a sibling activation lands mid-call", async () => {
+		// The control for the row above: a payload that names its own record never reads the
+		// selection, so a sibling activation moving it changes nothing. This row passes on the
+		// code before the fix and on the fixed one, which is what makes it a control for the
+		// move rather than a second regression.
+		const { manager, read, names, saveConfig } = makeRecordStore(
+			{
+				A: { id: "a-id", apiProvider: providerIdentifiers.anthropic, apiModelId: "model-a", apiKey: "a-key" },
+				B: { id: "b-id", apiProvider: providerIdentifiers.anthropic, apiModelId: "model-b", apiKey: "b-key" },
+				C: { id: "c-id", apiProvider: providerIdentifiers.anthropic, apiModelId: "model-c", apiKey: "c-key" },
+			},
+			"A",
+		)
+		const shared: Record<string, unknown> = {
+			currentApiConfigName: "A",
+			apiProvider: providerIdentifiers.anthropic,
+		}
+		const setValues = vi.fn().mockImplementation(async (values: RooCodeSettings) => {
+			Object.assign(shared, values)
+			// The sibling activation moves the selection while this call is in flight.
+			shared.currentApiConfigName = "C"
+		})
+		const provider = {
+			context: {},
+			on: vi.fn(),
+			log: vi.fn(),
+			contextProxy: {
+				setValues,
+				getValue: vi.fn((key: string) => shared[key]),
+			},
+			invalidateViewLocalProfileForSettingsChange: vi.fn().mockResolvedValue(undefined),
+			providerSettingsManager: manager,
+			setModeConfig: vi.fn().mockResolvedValue(undefined),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, provider, makeClineProviderFactory())
+
+		await api.setConfiguration({
+			currentApiConfigName: "B",
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterApiKey: "mock-key",
+		})
+
+		// The dispatch fact: the payload name is the target, and the shared write carried it.
+		expect(saveConfig.mock.calls.length).toBe(1)
+		expect(saveConfig.mock.calls[0]?.[0]).toBe("B")
+		expect(setValues).toHaveBeenCalledWith(expect.objectContaining({ currentApiConfigName: "B" }))
+		// The state fact: the named record holds the payload, and the record the activation
+		// selected holds none of it.
+		const targeted = read("B")
+		expect(targeted?.apiProvider).toBe(providerIdentifiers.openrouter)
+		expect(targeted?.openRouterApiKey).toBe("mock-key")
+		expect(read("C")?.openRouterApiKey).toBeUndefined()
+		expect(names()).toEqual(["A", "B", "C"])
+		expect(shared.currentApiConfigName).toBe("C")
+	})
+
 	it("rejects a name-only selection of a profile that has no record, before writing anything", async () => {
 		// A name with no record is the same mismatch in another shape: the stored name
 		// changes while no settings come with it.

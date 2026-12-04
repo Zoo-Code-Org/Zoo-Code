@@ -685,9 +685,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	 * another profile's settings. A payload that names provider settings keeps the path it
 	 * had: the shared write, the view-local invalidation, and the profile record write -
 	 * which lands on the profile the payload names, or, when the payload names no profile,
-	 * on the one the shared selection names, so that the record written and the profile in
-	 * force are never two different profiles. A selected name with no record rejects
-	 * before anything is written, with the message `setActiveProfile` uses.
+	 * on the one the shared selection names when the call began, so that the record written
+	 * and the shared write are resolved against one selection and a sibling activation
+	 * landing between the two awaits cannot move the target onto the profile it just
+	 * selected. A selected name with no record rejects before anything is written, with the
+	 * message `setActiveProfile` uses.
 	 *
 	 * A per-view profile-pair clear is recovery for one view, not part of the shared save. When it
 	 * fails after the shared write landed, the record write, the mode mappings and the refresh still
@@ -713,6 +715,41 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		if (selectedProfileName !== undefined) {
 			delete sharedValues.currentApiConfigName
 		}
+		// Which record this write goes to. The payload names one - use it. A payload that
+		// names provider settings and no name must go to the profile the shared selection
+		// names: the invalidation below drops the pair that used to mask the store, so
+		// that name is what this view and every other reader now follow, and writing under
+		// a name the payload never mentioned updates a record nothing is using while the
+		// record the selection names keeps the provider settings the payload just replaced
+		// in the shared store - a task that records that name reopens on the old provider.
+		// ClineProvider resolves the same way for the OpenRouter callback, where the record
+		// write takes the name from getState() (ClineProvider.ts). A payload that names
+		// neither a provider setting nor a profile is a display-only write: it must not move
+		// the target onto the selected profile, because saveConfig hands back only the
+		// secrets the payload never named, so a display payload reaching that record would
+		// drop the provider fields the record itself carried (ProviderSettingsManager.ts).
+		// Review row 4784331748 (Major, Data Integrity & Integration, created
+		// 2026-12-03T12:00:25Z) reports the first shape.
+		// The selection is read here, before the first await, so that the record target and
+		// the shared write below are resolved against one selection: a sibling activation
+		// landing during either await would otherwise move the target onto the profile that
+		// activation just selected, whose settings the shared store then carries while this
+		// payload settings land in that record, and the record and the shared store would
+		// disagree. Review row 4795553792 (Minor, Data Integrity & Integration, created
+		// 2026-12-04T05:02:12Z) reports it.
+		const payloadProfileName =
+			typeof values.currentApiConfigName === "string" && values.currentApiConfigName.length > 0
+				? values.currentApiConfigName
+				: undefined
+		// Consulted only when the payload carries no name of its own: a call that names
+		// the record it wants keeps the path it had, and never pays for a store read.
+		const storeProfileName =
+			payloadProfileName === undefined && namesProviderSetting
+				? this.sidebarProvider.contextProxy.getValue("currentApiConfigName")
+				: undefined
+		const profileRecordName =
+			payloadProfileName ??
+			(typeof storeProfileName === "string" && storeProfileName.length > 0 ? storeProfileName : "default")
 		// Which writes this call finished, so that a later failure can report what committed.
 		const committed: string[] = []
 		let pinClearFailure: unknown
@@ -749,34 +786,9 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 				// block this catch removes.
 				pinClearFailure = error
 			}
-			// Which record this write goes to. The payload names one - use it. A payload that
-			// names provider settings and no name must go to the profile the shared selection
-			// names: the invalidation above dropped the pair that used to mask the store, so
-			// that name is what this view and every other reader now follow, and writing under
-			// a name the payload never mentioned updates a record nothing is using while the
-			// record the selection names keeps the provider settings the payload just replaced
-			// in the shared store - a task that records that name reopens on the old provider.
-			// ClineProvider resolves the same way for the OpenRouter callback, where the record
-			// write takes the name from getState() (ClineProvider.ts). A payload that names
-			// neither a provider setting nor a profile is a display-only write: it must not move
-			// the target onto the selected profile, because saveConfig hands back only the
-			// secrets the payload never named, so a display payload reaching that record would
-			// drop the provider fields the record itself carried (ProviderSettingsManager.ts).
-			// Review row 4784331748 (Major, Data Integrity & Integration, created
-			// 2026-12-03T12:00:25Z) reports the first shape.
-			const payloadProfileName =
-				typeof values.currentApiConfigName === "string" && values.currentApiConfigName.length > 0
-					? values.currentApiConfigName
-					: undefined
-			// Consulted only when the payload carries no name of its own: a call that names
-			// the record it wants keeps the path it had, and never pays for a store read.
-			const storeProfileName =
-				payloadProfileName === undefined && namesProviderSetting
-					? this.sidebarProvider.contextProxy.getValue("currentApiConfigName")
-					: undefined
-			const profileRecordName =
-				payloadProfileName ??
-				(typeof storeProfileName === "string" && storeProfileName.length > 0 ? storeProfileName : "default")
+			// The record target was resolved before the first await, above, so that the record
+			// write and the shared write are one selection: a sibling activation landing between
+			// the two awaits cannot move this write onto the profile it just selected.
 			// The record write carries the payload provider settings, and such a payload is partial: the
 			// caller names what it changes and leaves the rest of the record alone. saveConfig replaces
 			// the record it is given except for the stored provider and the secrets the payload never
