@@ -16,6 +16,13 @@ describe("error capture utility", () => {
 		expect(captured.message).toBe("plain string failure")
 	})
 
+	it("captures a rejection that cannot convert to text", async () => {
+		const captured = await captureError(Promise.reject(Object.create(null)))
+
+		expect(captured).toBeInstanceOf(Error)
+		expect(captured.message).toContain("unstringifiable rejection")
+	})
+
 	it("rejects when the operation resolves, because resolving violates the contract", async () => {
 		await expect(captureError(Promise.resolve("value"))).rejects.toThrow("Expected the operation to reject")
 	})
