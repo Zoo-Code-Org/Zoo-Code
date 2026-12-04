@@ -34,17 +34,19 @@ FixedSeenFinalGuard(ts, s) == ts \in s
 \* The fixed new-ts sink: retire EVERY live partial box of the final's own
 \* command, not only the newest match (interleaving created several ids).
 FixedFinalSink(tr, f) ==
-  [tr |-> Append(RemoveAllMatching(tr, f.cmd), f),
-   ret |-> RemovedTss(tr, f.cmd),
-   drop |-> [j \in 1..Cardinality(PartialIdxs(tr, f.cmd)) |-> [boxCmd |-> f.cmd, finalCmd |-> f.cmd]]]
+  LET tr2 == Append(RemoveAllMatching(tr, f.cmd), f)
+  IN [tr |-> tr2,
+      ret |-> RemovedTss(tr, f.cmd),
+      drop |-> DropRecords(tr, tr2, f.cmd)]
 
 \* The fixed same-ts fold: replace the folded box in place (its id stays the
 \* final's id) and retire the execution's other partial ids.
 FixedFoldSink(tr, idx, f) ==
   LET replaced == ReplaceAt(tr, idx, f)
-  IN [tr |-> RemoveAllMatching(replaced, f.cmd),
+      tr2 == RemoveAllMatching(replaced, f.cmd)
+  IN [tr |-> tr2,
       ret |-> RemovedTss(replaced, f.cmd),
-      drop |-> [j \in 1..Cardinality(PartialIdxs(replaced, f.cmd)) |-> [boxCmd |-> f.cmd, finalCmd |-> f.cmd]]]
+      drop |-> DropRecords(replaced, tr2, f.cmd)]
 
 \* The code before the review-4 fix: only the newest same-command partial
 \* retires on the new-ts path, and the fold leaves the other partial ids of
