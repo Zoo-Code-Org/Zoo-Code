@@ -50,8 +50,21 @@
 \* Result: catalog check reproduces all 17 missing keys, then passes. Both placeholders exist in all 18 locales.
 \* Result: interpolation check and lint pass. TLC passes 216 states; all nine defect configs fail.
 \* Cost: about four minutes. No routing defect was found. No model state or invariant was added.
-EXTENDS TLC
-CONSTANT RoutingFixed, ConsentGuard, ConstructorGuard, SaveGuard, RequestGuard, SaveRegionFixed, SharedPrices, PreserveArn, GlobalControlFixed
+\* Review round 4: local search-review thread, head 806e49d443. Covered: 0; added: 1; gap: 1.
+\* Added: enabled cache metadata reaches a system checkpoint. Gap: the size advisory is outside this model.
+\* Sources: bedrockModels and awsUsePromptCache. Sinks: supportsAwsPromptCache and ConverseStreamCommand.
+\* Failures: missing enabled checkpoints, disabled checkpoints, or checkpoints in unsupported message fields.
+\* Expected: absent Ergo cache fields violate SystemCacheAgreement. No new routing defect is expected.
+\* The finding was read before this extension. This is a review ratchet, not a blind first invariant.
+\* Cache metadata is an input oracle. Prompt sizes are below, at, or above the published minimum.
+\* Property test: bedrock.spec.ts Ergo cache matrix checks real request payloads across routes and settings.
+\* Replay: missing fields fail SystemCacheAgreement and all 36 initial request-matrix rows on the old code.
+\* Result: fixed config passes (216 states). All ten defect configs fail. No new defect or false alarm was found.
+\* Real-code checks: 72 cache rows, 417 provider tests, and 67 resolver tests pass. Type checking passes.
+\* Simplification: quantify cache inputs without new state variables. The state count remains 216.
+\* Cost: about ten minutes. The model does not prove the code correct.
+EXTENDS TLC, Naturals
+CONSTANT RoutingFixed, ConsentGuard, ConstructorGuard, SaveGuard, RequestGuard, SaveRegionFixed, SharedPrices, PreserveArn, GlobalControlFixed, CacheMetadataFixed
 VARIABLE input
 Inputs == {i \in [region : {"us", "nonUs"}, global : BOOLEAN, cross : BOOLEAN,
                      arnRegion : {"none", "us", "nonUs"}, kind : {"alias", "profile", "opaque"},
@@ -103,4 +116,17 @@ GlobalControls == {i \in [custom : BOOLEAN, routeKind : {"alias", "profile", "op
 Visible(i) == IF i.custom /\ GlobalControlFixed THEN i.routeKind = "alias" ELSE i.capability
 GlobalControlChangesRoute == input.entry = "save" => \A i \in GlobalControls : i.custom => (Visible(i) = (i.routeKind = "alias"))
 RegularGlobalControlPreserved == input.entry = "save" => \A i \in GlobalControls : ~i.custom => (Visible(i) = i.capability)
+CacheInputs == [setting : {"unset", "on", "off"}, tokens : {1023, 1024, 2048}]
+CacheEnabled(i) == i.setting # "off"
+CacheFields == IF CacheMetadataFixed THEN {"system", "tools"} ELSE {}
+CacheLimit == IF CacheMetadataFixed THEN 4 ELSE 0
+CacheMinimum == IF CacheMetadataFixed THEN 1024 ELSE 50
+SystemCheckpoint(i) == CacheEnabled(i) /\ "system" \in CacheFields /\ CacheLimit > 0
+                       /\ i.tokens >= CacheMinimum
+MessageCheckpoint(i) == CacheEnabled(i) /\ "messages" \in CacheFields
+SystemCacheAgreement == input.entry = "request" => \A i \in CacheInputs :
+                          SystemCheckpoint(i) = (CacheEnabled(i) /\ i.tokens >= 1024)
+DisabledCacheSilent == \A i \in CacheInputs : ~CacheEnabled(i) => ~SystemCheckpoint(i)
+MessageCacheAbsent == \A i \in CacheInputs : ~MessageCheckpoint(i)
+CacheMetadataReady == input.entry = "request" => CacheFields = {"system", "tools"} /\ CacheLimit = 4 /\ CacheMinimum = 1024
 ====

@@ -240,6 +240,10 @@ export const bedrockModels = {
 		outputPrice: 3,
 		cacheReadsPrice: 0.03,
 		cacheWritesPrice: 1.25,
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+		minTokensPerCachePoint: 1024,
+		maxCachePoints: 4,
+		cachableFields: ["system", "tools"],
 		description: "Amazon Ergo 1.0",
 	},
 	"anthropic.claude-sonnet-4-20250514-v1:0": {

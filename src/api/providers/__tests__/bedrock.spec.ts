@@ -1907,6 +1907,74 @@ describe("AwsBedrockHandler", () => {
 		})
 	})
 
+	describe("Ergo cache request contract", () => {
+		const routes: ProviderSettings[] = [
+			{ apiModelId: "amazon.ergo-1.0", awsUseGlobalInference: true },
+			{ apiModelId: "amazon.ergo-1.0", awsUseCrossRegionInference: true },
+			...[
+				"foundation-model/amazon.ergo-1.0",
+				"inference-profile/us.amazon.ergo-1.0",
+				"inference-profile/global.amazon.ergo-1.0",
+				"application-inference-profile/example",
+			].map((resource) => ({
+				apiModelId: "custom-arn",
+				awsCustomArn: `arn:aws:bedrock:us-east-1:123456789012:${resource}`,
+				awsCustomArnBaseModelId: "amazon.ergo-1.0",
+				awsUseGlobalInference: true,
+			})),
+		]
+		const prompts = [
+			{ system: "Be helpful.", cacheable: false },
+			// These prefixes have estimated token counts of 1023 and 1024.
+			{ system: "word ".repeat(783), cacheable: false },
+			{ system: "word ".repeat(783) + ".", cacheable: true },
+			{ system: "Follow these coding instructions. ".repeat(400), cacheable: true },
+		]
+		const cases = routes.flatMap((route) =>
+			[undefined, true, false].flatMap((enabled) => prompts.map((prompt) => ({ route, enabled, ...prompt }))),
+		)
+
+		it.each(cases)(
+			"keeps cache checkpoints in supported fields for %j",
+			async ({ route, enabled, system, cacheable }) => {
+				mockConverseStreamCommand.mockClear()
+				const ergoHandler = new AwsBedrockHandler({
+					...route,
+					awsRegion: "us-east-1",
+					awsAccessKey: "test-access-key",
+					awsSecretKey: "test-secret-key",
+					awsUsePromptCache: enabled,
+				})
+				const longMessage = "Review this source code carefully. ".repeat(400)
+				await collectStream(
+					ergoHandler.createMessage(system, [
+						{ role: "user", content: longMessage },
+						{ role: "assistant", content: "I will review the code." },
+						{ role: "user", content: longMessage },
+					]),
+				)
+
+				expect(mockConverseStreamCommand).toHaveBeenCalledTimes(1)
+				const payload = mockConverseStreamCommand.mock.calls[0][0]
+				expect(payload.system).toEqual(
+					enabled !== false && cacheable
+						? [{ text: system }, { cachePoint: { type: "default" } }]
+						: [{ text: system }],
+				)
+				expect(payload.messages).toEqual([
+					{ role: "user", content: [{ text: longMessage }] },
+					{ role: "assistant", content: [{ text: "I will review the code." }] },
+					{ role: "user", content: [{ text: longMessage }] },
+				])
+				expect(ergoHandler.getModel().info).toMatchObject({
+					minTokensPerCachePoint: 1024,
+					maxCachePoints: 4,
+					cachableFields: ["system", "tools"],
+				})
+			},
+		)
+	})
+
 	describe("prompt cache default behavior", () => {
 		beforeEach(() => {
 			mockConverseStreamCommand.mockReset()
