@@ -16,6 +16,7 @@ import {
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	resolveBedrockCustomArnBaseModelId,
 	resolveBedrockErgoRoute,
+	isBedrockFoundationModelArn,
 } from "@roo-code/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
@@ -47,18 +48,23 @@ export const Bedrock = ({
 	const customArn = apiConfiguration.awsCustomArn
 	// The "custom-arn" sentinel is not a request model ID; show a placeholder until an ARN is entered.
 	const awaitingArn = !customArn?.trim() && apiConfiguration.apiModelId === "custom-arn"
-	const requestModelId = awaitingArn
-		? "—"
-		: customArn
-			? customArn.includes(":foundation-model/")
-				? getBedrockInferenceModelId(customArn.split(":foundation-model/")[1])
+	// Amazon Ergo 1.0 has its own routes; the handler sends the same route ID and rejects an invalid route.
+	const ergoRoute = awaitingArn ? undefined : resolveBedrockErgoRoute(apiConfiguration)
+	const requestModelId =
+		awaitingArn || (ergoRoute && !ergoRoute.valid)
+			? "—"
+			: ergoRoute
+				? ergoRoute.requestId
 				: customArn
-			: getBedrockInferenceModelId(
-					apiConfiguration.apiModelId || bedrockDefaultModelId,
-					apiConfiguration.awsRegion,
-					apiConfiguration.awsUseCrossRegionInference,
-					apiConfiguration.awsUseGlobalInference,
-				)
+					? isBedrockFoundationModelArn(customArn)
+						? getBedrockInferenceModelId(customArn.split(":foundation-model/")[1])
+						: customArn
+					: getBedrockInferenceModelId(
+							apiConfiguration.apiModelId || bedrockDefaultModelId,
+							apiConfiguration.awsRegion,
+							apiConfiguration.awsUseCrossRegionInference,
+							apiConfiguration.awsUseGlobalInference,
+						)
 
 	// For a custom ARN, model capabilities come from the model the ARN points to.
 	const capabilityModelId =

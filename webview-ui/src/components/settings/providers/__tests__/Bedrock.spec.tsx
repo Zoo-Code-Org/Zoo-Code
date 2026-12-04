@@ -230,6 +230,29 @@ describe("Bedrock Component", () => {
 		},
 	)
 
+	// Amazon Ergo 1.0 has only US and Global profiles, so the preview follows its own route.
+	it.each([
+		["eu-west-3", true, false, "—"],
+		["eu-west-3", false, true, "global.amazon.ergo-1.0"],
+		["us-east-1", true, false, "us.amazon.ergo-1.0"],
+	] as const)(
+		"previews the Ergo route in %s for cross-region=%s global=%s",
+		(awsRegion, awsUseCrossRegionInference, awsUseGlobalInference, expected) => {
+			render(
+				<Bedrock
+					apiConfiguration={{
+						apiModelId: "amazon.ergo-1.0",
+						awsRegion,
+						awsUseCrossRegionInference,
+						awsUseGlobalInference,
+					}}
+					setApiConfigurationField={mockSetApiConfigurationField}
+				/>,
+			)
+			expect(screen.getByTestId("bedrock-request-model").querySelector("code")?.textContent).toBe(expected)
+		},
+	)
+
 	it.each([
 		["foundation-model/amazon.ergo-1.0", true],
 		["foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0", false],

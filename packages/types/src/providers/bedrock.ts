@@ -941,10 +941,7 @@ export function getBedrockInferenceModelId(
 	if (global && BEDROCK_GLOBAL_INFERENCE_MODEL_IDS.some((id) => id === modelId)) {
 		return `global.${modelId}`
 	}
-	const prefix =
-		crossRegion && region
-			? AWS_INFERENCE_PROFILE_MAPPING.find(([pattern]) => region.startsWith(pattern))?.[1]
-			: undefined
+	const prefix = crossRegion ? getBedrockInferenceRegionPrefix(region) : undefined
 	return prefix ? `${prefix}${modelId}` : modelId
 }
 
