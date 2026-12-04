@@ -4899,14 +4899,11 @@ export class ClineProvider
 				}
 
 				try {
-					// Strip exactly what the profile read used to strip - the name - so the settings object that
-					// lands in a pinned view is the same payload it was before this read existed. The id and
-					// the write revision come off the record, not out of that payload.
-					const {
-						name: _siblingPinName,
-						recordRevision: capturedRecordRevision,
-						...settings
-					} = await this.providerSettingsManager.readProfileRecordState(pinName)
+					// The record carries no name - the profile name is the lookup key - so this strips
+					// only the write revision. The rest of the record, its id included, is the payload
+					// the profile read handed over, and that is what a pinned view should keep.
+					const { recordRevision: capturedRecordRevision, ...settings } =
+						await this.providerSettingsManager.readProfileRecordState(pinName)
 					const capturedId = settings.id
 					const capturedRevision = capturedRecordRevision ?? DEFAULT_PROFILE_RECORD_REVISION
 					// Commit through the sibling's own mutation queue. Three checks run at commit time, not
