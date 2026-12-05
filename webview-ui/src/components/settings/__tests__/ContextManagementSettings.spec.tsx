@@ -717,10 +717,22 @@ describe("ContextManagementSettings", () => {
 			setCachedStateField.mockClear()
 			fireEvent.change(screen.getByTestId("idle-condense-time-input"), { target: { value: "90.4" } })
 			expect(setCachedStateField).toHaveBeenCalledWith("idleCondenseTimeInSeconds", 90)
+		})
 
-			// Empty input still falls back to zero rather than NaN.
-			setCachedStateField.mockClear()
+		it("keeps the previous idle time when the input is cleared", () => {
+			const setCachedStateField = vi.fn()
+			render(<ContextManagementSettings {...idleProps} setCachedStateField={setCachedStateField} />)
+
+			// A cleared field (Number("") is NaN) must not rewrite the delay to 0,
+			// which would arm an almost-immediate idle condense on save; the
+			// previously displayed value stays until the user types a real one.
 			fireEvent.change(screen.getByTestId("idle-condense-time-input"), { target: { value: "" } })
+			expect(setCachedStateField).not.toHaveBeenCalled()
+			expect(screen.getByTestId("idle-condense-time-input")).toHaveValue(180)
+
+			// An explicit 0 is still a valid value.
+			setCachedStateField.mockClear()
+			fireEvent.change(screen.getByTestId("idle-condense-time-input"), { target: { value: "0" } })
 			expect(setCachedStateField).toHaveBeenCalledWith("idleCondenseTimeInSeconds", 0)
 		})
 

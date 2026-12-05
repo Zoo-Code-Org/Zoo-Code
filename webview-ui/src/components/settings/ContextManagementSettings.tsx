@@ -292,9 +292,15 @@ export const ContextManagementSettings = ({
 		return idleCondenseTimeInSeconds
 	}
 
-	// Helper function to handle idle time changes
+	// Helper function to handle idle time changes. A cleared field passes NaN
+	// and keeps the previously displayed delay instead of silently rewriting
+	// it to 0, which would arm an almost-immediate idle condense on save; an
+	// explicit 0 is still a valid value.
 	const handleIdleTimeChange = (value: number) => {
-		const clamped = Math.max(0, Math.round(value || 0))
+		if (!Number.isFinite(value)) {
+			return
+		}
+		const clamped = Math.max(0, Math.round(value))
 		if (selectedIdleProfile === "default") {
 			setCachedStateField("idleCondenseTimeInSeconds", clamped)
 		} else {
@@ -853,11 +859,16 @@ export const ContextManagementSettings = ({
 											min={0}
 											step={1}
 											value={getCurrentIdleTimeValue()}
-											onChange={(e) =>
-												// Number (not parseInt) so a pasted value like "1e3"
-												// is read as 1000 instead of stopping at "1".
-												handleIdleTimeChange(Number((e.target as HTMLInputElement).value))
-											}
+											onChange={(e) => {
+												// A cleared type="number" field reports "" and
+												// Number("") is 0, not NaN, so detect the cleared
+												// state on the raw value: it keeps the previously
+												// displayed delay instead of silently rewriting it
+												// to 0, which would arm an almost-immediate idle
+												// condense on save. An explicit 0 is still valid.
+												const raw = (e.target as HTMLInputElement).value
+												handleIdleTimeChange(raw === "" ? Number.NaN : Number(raw))
+											}}
 											className="w-24"
 											data-testid="idle-condense-time-input"
 										/>
