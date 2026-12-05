@@ -80,6 +80,7 @@ describe("attemptCompletionTool", () => {
 			setPendingTaskAction: vi.fn(),
 			persistQueuedFeedbackAndAcknowledge: vi.fn().mockResolvedValue(true),
 			waitForCurrentAssistantMessagePersistence: vi.fn().mockResolvedValue(true),
+			stopBackgroundSubagents: vi.fn().mockResolvedValue(undefined),
 		}
 	})
 
@@ -563,6 +564,10 @@ describe("attemptCompletionTool", () => {
 				})
 				expect(mockTask.ask).not.toHaveBeenCalled()
 				expect(mockPushToolResult).toHaveBeenCalledWith("")
+				expect(mockTask.stopBackgroundSubagents).toHaveBeenCalledTimes(1)
+				expect(vi.mocked(mockProvider.reopenParentFromDelegation).mock.invocationCallOrder[0]).toBeLessThan(
+					vi.mocked(mockTask.stopBackgroundSubagents!).mock.invocationCallOrder[0],
+				)
 				expect(mockTask.emitFinalTokenUsageUpdate).toHaveBeenCalledTimes(1)
 				expect(mockProvider.emitDelegatedTaskCompleted).toHaveBeenCalledTimes(1)
 				expect(mockTask.emit).not.toHaveBeenCalledWith(
@@ -975,6 +980,61 @@ describe("attemptCompletionTool", () => {
 				)
 			})
 
+			it("stops background subagents before reporting the accepted completion", async () => {
+				const block: ToolUse<"attempt_completion"> = {
+					type: "tool_use",
+					name: "attempt_completion",
+					params: { result: "2" },
+					nativeArgs: { result: "2" },
+					partial: false,
+				}
+				const order: string[] = []
+				mockTask.stopBackgroundSubagents = vi.fn().mockImplementation(async () => {
+					order.push("stop")
+				})
+				mockTask.emit = vi.fn().mockImplementation(() => {
+					order.push("emit")
+				})
+
+				await attemptCompletionTool.handle(mockTask as Task, block, {
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					toolCallId: "",
+					askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+					toolDescription: mockToolDescription,
+				})
+
+				expect(mockTask.stopBackgroundSubagents).toHaveBeenCalledTimes(1)
+				expect(order).toEqual(["stop", "emit"])
+			})
+
+			it("keeps background subagents running when the user provides completion feedback", async () => {
+				const block: ToolUse<"attempt_completion"> = {
+					type: "tool_use",
+					name: "attempt_completion",
+					params: { result: "2" },
+					nativeArgs: { result: "2" },
+					partial: false,
+				}
+				mockTask.ask = vi.fn().mockResolvedValue({
+					response: "messageResponse",
+					text: "Keep going",
+					images: [],
+				})
+
+				await attemptCompletionTool.handle(mockTask as Task, block, {
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					toolCallId: "",
+					askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+					toolDescription: mockToolDescription,
+				})
+
+				expect(mockTask.stopBackgroundSubagents).not.toHaveBeenCalled()
+			})
+
 			it("does not emit TaskCompleted when persistence is cancelled", async () => {
 				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
@@ -1265,6 +1325,7 @@ describe("attemptCompletionTool telemetry invariants", () => {
 			taskId: "task_1",
 			flushTelemetryInstallment: vi.fn(),
 			waitForCurrentAssistantMessagePersistence: vi.fn().mockResolvedValue(true),
+			stopBackgroundSubagents: vi.fn().mockResolvedValue(undefined),
 			...overrides,
 		}
 	}

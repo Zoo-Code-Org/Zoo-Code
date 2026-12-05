@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Anbieter",
 		"modes": "Modi",
+		"subagents": "Subagenten",
 		"mcp": "MCP-Server",
 		"worktrees": "Worktrees",
 		"autoApprove": "Auto-Genehmigung",
@@ -706,6 +707,20 @@
 			"step2": "2. Melde dich mit deinem Konto an",
 			"step3": "3. Die OAuth-Anmeldedaten werden automatisch gespeichert",
 			"setupInstructions": "Einrichtungsanleitung"
+		}
+	},
+	"subagents": {
+		"enable": {
+			"label": "Subagenten aktivieren",
+			"description": "Wenn aktiviert, können Vollwerkzeug-Modi headless Subagenten erzeugen, die parallel laufen. Jeder Subagent arbeitet in seinem eigenen Kontext und gibt nur eine Zusammenfassung an den Hauptchat zurück."
+		},
+		"concurrency": {
+			"label": "Maximale gleichzeitige Subagenten",
+			"description": "Wie viele Subagenten gleichzeitig laufen dürfen. Weitere Läufe warten in einer Warteschlange."
+		},
+		"maxTurns": {
+			"label": "Standardmäßige maximale Turns pro Subagent",
+			"description": "Turn-Limit für Subagenten, deren Definition kein Limit festlegt. Ein Subagent, der das Limit erreicht, stoppt und gibt eine Teilzusammenfassung. 0 bedeutet unbegrenzt."
 		}
 	},
 	"checkpoints": {

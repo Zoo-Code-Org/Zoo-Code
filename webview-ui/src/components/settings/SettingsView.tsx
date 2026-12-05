@@ -40,6 +40,8 @@ import {
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+	DEFAULT_MAX_CONCURRENT_SUBAGENTS,
+	DEFAULT_SUBAGENT_MAX_TURNS,
 	ImageGenerationProvider,
 } from "@roo-code/types"
 
@@ -241,6 +243,9 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		autoCloseZooOpenedFiles,
 		autoCloseZooOpenedFilesAfterUserEdited,
 		autoCloseZooOpenedNewFiles,
+		subagentsEnabled,
+		maxConcurrentSubagents,
+		defaultSubagentMaxTurns,
 	} = cachedState
 
 	const apiConfiguration = cachedState.apiConfiguration
@@ -489,6 +494,9 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					autoCloseZooOpenedFilesAfterUserEdited:
 						autoCloseZooOpenedFilesAfterUserEdited ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 					autoCloseZooOpenedNewFiles: autoCloseZooOpenedNewFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
+					subagentsEnabled: subagentsEnabled ?? false,
+					maxConcurrentSubagents: maxConcurrentSubagents ?? DEFAULT_MAX_CONCURRENT_SUBAGENTS,
+					defaultSubagentMaxTurns: defaultSubagentMaxTurns ?? DEFAULT_SUBAGENT_MAX_TURNS,
 					profileThresholds,
 					imageGenerationProvider,
 					openRouterImageApiKey,
@@ -1039,6 +1047,10 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								setImageGenerationProvider={setImageGenerationProvider}
 								setOpenRouterImageApiKey={setOpenRouterImageApiKey}
 								setImageGenerationSelectedModel={setImageGenerationSelectedModel}
+								subagentsEnabled={subagentsEnabled}
+								maxConcurrentSubagents={maxConcurrentSubagents}
+								defaultSubagentMaxTurns={defaultSubagentMaxTurns}
+								setCachedStateField={setCachedStateField}
 							/>
 						)}
 

@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Fournisseurs",
 		"modes": "Modes",
+		"subagents": "Sous-agents",
 		"mcp": "Serveurs MCP",
 		"worktrees": "Worktrees",
 		"autoApprove": "Auto-approbation",
@@ -707,6 +708,20 @@
 			"step2": "2. Authentifie-toi avec ton compte",
 			"step3": "3. Les identifiants OAuth seront enregistrés automatiquement",
 			"setupInstructions": "Instructions de configuration"
+		}
+	},
+	"subagents": {
+		"enable": {
+			"label": "Activer les sous-agents",
+			"description": "Lorsqu'elle est activée, les modes pleins outils peuvent générer des sous-agents headless qui s'exécutent en parallèle. Chaque sous-agent travaille dans son propre contexte et ne renvoie qu'un résumé au chat principal."
+		},
+		"concurrency": {
+			"label": "Nombre maximal de sous-agents simultanés",
+			"description": "Combien de sous-agents peuvent s'exécuter en même temps. Les exécutions supplémentaires attendent dans une file."
+		},
+		"maxTurns": {
+			"label": "Tours maximum par défaut par sous-agent",
+			"description": "Limite de tours pour les sous-agents dont la définition n'en fixe pas. Un sous-agent qui atteint la limite s'arrête et renvoie un résumé partiel. 0 signifie illimité."
 		}
 	},
 	"checkpoints": {

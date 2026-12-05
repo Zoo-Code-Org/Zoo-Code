@@ -19,6 +19,12 @@ export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
 export { DeltaRejectedError } from "./taskStoreConcurrency"
 
 /**
+ * Upper bound on the in-memory deleted-task tombstones. A long session can
+ * delete many tasks, and only a write that races the deletion needs the guard.
+ */
+const MAX_DELETED_TOMBSTONES = 1000
+
+/**
  * Build a `safeWriteJson` merge callback that applies only `delta` to the
  * current disk state, preserving fields written by another process.
  */
@@ -87,6 +93,13 @@ export class TaskHistoryStore {
 	private readonly onWrite?: (items: HistoryItem[]) => Promise<void>
 	private cache: Map<string, HistoryItem> = new Map()
 	private taskFileMtimes: Map<string, number> = new Map()
+	/**
+	 * Task ids deleted in this instance. A task id is unique per task, so a write
+	 * that arrives after deletion (a finishing child, a throttled save) must not
+	 * recreate the row. Insertion-ordered and bounded; eviction only weakens the
+	 * guard for the oldest deletions.
+	 */
+	private readonly deletedTaskIds = new Set<string>()
 	private writeLock: Promise<void> = Promise.resolve()
 	private fsWatcher: fsSync.FSWatcher | null = null
 	private reconcileTimer: ReturnType<typeof setTimeout> | null = null
@@ -211,6 +224,12 @@ export class TaskHistoryStore {
 		item: HistoryItem,
 		options: { skipTransitionCheck?: boolean } = {},
 	): Promise<HistoryItem[]> {
+		// A save that lost the race against a deletion must not recreate the row.
+		// Task ids are unique, so a tombstoned id is never a new task.
+		if (this.deletedTaskIds.has(item.id)) {
+			return this.getAll()
+		}
+
 		const existing = this.cache.get(item.id)
 
 		// Enforce transition validity at the write boundary so that any caller
@@ -267,6 +286,20 @@ export class TaskHistoryStore {
 	}
 
 	/**
+	 * Record that a task was deleted, so a later `upsert` cannot resurrect it.
+	 * Must be called from within `withLock` (both delete paths already hold it).
+	 */
+	private markDeleted(taskId: string): void {
+		this.deletedTaskIds.add(taskId)
+		if (this.deletedTaskIds.size > MAX_DELETED_TOMBSTONES) {
+			const oldest = this.deletedTaskIds.values().next().value
+			if (oldest !== undefined) {
+				this.deletedTaskIds.delete(oldest)
+			}
+		}
+	}
+
+	/**
 	 * Delete a single task's history item.
 	 *
 	 * Deletion is best-effort: the unlink runs under the same per-file
@@ -278,6 +311,7 @@ export class TaskHistoryStore {
 	 */
 	async delete(taskId: string): Promise<void> {
 		return this.withLock(async () => {
+			this.markDeleted(taskId)
 			this.cache.delete(taskId)
 			this.taskFileMtimes.delete(taskId)
 
@@ -308,6 +342,7 @@ export class TaskHistoryStore {
 	async deleteMany(taskIds: string[]): Promise<void> {
 		return this.withLock(async () => {
 			for (const taskId of taskIds) {
+				this.markDeleted(taskId)
 				this.cache.delete(taskId)
 				this.taskFileMtimes.delete(taskId)
 
@@ -357,6 +392,13 @@ export class TaskHistoryStore {
 			const liveIds = new Set<string>()
 
 			for (const taskId of onDiskIds) {
+				// A tombstoned id was deleted on purpose. A file that survived a
+				// failed unlink must not bring the row back: once restored, later
+				// upserts would be dropped by the same tombstone.
+				if (this.deletedTaskIds.has(taskId)) {
+					continue
+				}
+
 				try {
 					const taskFilePath = await this.getTaskFilePath(taskId)
 					const { mtimeMs } = await fs.stat(taskFilePath).catch(async (error: unknown) => {
@@ -786,6 +828,14 @@ export class TaskHistoryStore {
 	 */
 	async invalidate(taskId: string): Promise<void> {
 		return this.withLock(async () => {
+			// Re-reading a deleted task would restore a row the tombstone keeps
+			// refusing to write, so the cache stays empty for that id.
+			if (this.deletedTaskIds.has(taskId)) {
+				this.cache.delete(taskId)
+				this.taskFileMtimes.delete(taskId)
+				return
+			}
+
 			try {
 				const item = await this.readTaskFile(taskId)
 				if (item) {

@@ -4478,6 +4478,13 @@ export const webviewMessageHandler = async (
 			break
 		}
 
+		case "cancelSubagent": {
+			if (message.runId) {
+				provider.getSubagentManager().cancel(message.runId)
+			}
+			break
+		}
+
 		default: {
 			// console.log(`Unhandled message type: ${message.type}`)
 			//
