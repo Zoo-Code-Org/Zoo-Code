@@ -114,6 +114,7 @@ import { type AssistantMessageContent, presentAssistantMessage } from "../assist
 import { DispatchState, type PendingWork } from "./dispatchState"
 import { type RequestPolicySnapshot } from "../prompts/tools/effective-tool-policy"
 import { NativeToolCallParser } from "../assistant-message/NativeToolCallParser"
+import { getMcpToolNameRejection } from "../../utils/mcp-name"
 import { type ContextManagementResult, manageContext, willManageContext } from "../context-management"
 import { ClineProvider } from "../webview/ClineProvider"
 import { MultiSearchReplaceDiffStrategy } from "../diff/strategies/multi-search-replace"
@@ -4491,6 +4492,26 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								})
 
 								if (!toolUse) {
+									// A ledger-refused MCP name must answer the model, not
+									// vanish: push a final placeholder block so the provider
+									// receives a matching tool_result for the tool_use id
+									// and the presenter emits the ambiguity as an explicit
+									// tool error (CR thread 4747545511). Other parse
+									// failures keep the pre-existing log-only behavior.
+									const rejection = getMcpToolNameRejection(chunk.name)
+									if (rejection) {
+										this.assistantMessageContent.push({
+											type: "tool_use",
+											id: chunk.id,
+											name: chunk.name as ToolName,
+											params: {},
+											partial: false,
+										})
+										this.userMessageContentReady = false
+										/* v8 ignore next -- streaming presenter; .catch lives in presentAssistantMessageSafe (covered) */
+										this.presentAssistantMessageSafe()
+										break
+									}
 									console.error(`Failed to parse tool call for task ${this.taskId}:`, chunk)
 									break
 								}

@@ -19,6 +19,7 @@ import { AskIgnoredError } from "../task/AskIgnoredError"
 import { Task } from "../task/Task"
 
 import { listFilesTool } from "../tools/ListFilesTool"
+import { getMcpToolNameRejection } from "../../utils/mcp-name"
 import { readFileTool } from "../tools/ReadFileTool"
 import { readCommandOutputTool } from "../tools/ReadCommandOutputTool"
 import { writeToFileTool } from "../tools/WriteToFileTool"
@@ -565,9 +566,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				const customTool = stateExperiments?.customTools ? customToolRegistry.get(block.name) : undefined
 				const isKnownTool = isValidToolName(String(block.name), stateExperiments)
 				if (isKnownTool && !block.nativeArgs && !customTool) {
+					// A ledger-refused MCP name reaches this guard after the
+					// parser refused it; answer with the ambiguity, not the
+					// generic streaming message (CR thread 4747545511).
+					const mcpRejection = getMcpToolNameRejection(String(block.name))
 					const errorMessage =
+						mcpRejection ??
 						`Invalid tool call for '${block.name}': missing nativeArgs. ` +
-						`This usually means the model streamed invalid or incomplete arguments and the call could not be finalized.`
+							`This usually means the model streamed invalid or incomplete arguments and the call could not be finalized.`
 
 					cline.consecutiveMistakeCount++
 					try {
@@ -1123,8 +1129,13 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						break
 					}
 
-					// Not a custom tool - handle as unknown tool error
-					const errorMessage = `Unknown tool "${block.name}". This tool does not exist. Please use one of the available tools.`
+					// Not a custom tool - handle as unknown tool error. A
+					// ledger-refused MCP name gets the ambiguity instead of
+					// "Unknown tool" (CR thread 4747545511).
+					const mcpRejection = getMcpToolNameRejection(String(block.name))
+					const errorMessage =
+						mcpRejection ??
+						`Unknown tool "${block.name}". This tool does not exist. Please use one of the available tools.`
 					cline.consecutiveMistakeCount++
 					cline.recordToolError("invalid_tool_call", errorMessage)
 					await cline.say("error", t("tools:unknownToolError", { toolName: block.name }))
