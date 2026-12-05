@@ -1,19 +1,18 @@
 // npx vitest run integrations/terminal/__tests__/ExecaTerminalProcess.spec.ts
 
 const mockPid = 12345
-const streamControl = vi.hoisted(() => ({ wait: undefined as Promise<void> | undefined }))
+const streamControl = vi.hoisted(() => ({ wait: undefined as Promise<void> | undefined, pid: 12345, kill: vi.fn() }))
 
 vitest.mock("execa", () => {
-	const mockKill = vitest.fn()
 	const execa = vitest.fn(function (_options: Record<string, unknown>) {
 		return (_template: TemplateStringsArray, ..._args: unknown[]) => ({
-			pid: mockPid,
+			pid: streamControl.pid,
 			iterable: (_opts: Record<string, unknown>) =>
 				(async function* () {
 					yield "test output\n"
 					await streamControl.wait
 				})(),
-			kill: mockKill,
+			kill: streamControl.kill,
 		})
 	})
 	return { execa, ExecaError: class extends Error {} }
@@ -39,6 +38,8 @@ describe("ExecaTerminalProcess", () => {
 
 	beforeEach(() => {
 		streamControl.wait = undefined
+		streamControl.pid = mockPid
+		streamControl.kill.mockClear()
 		originalEnv = { ...process.env }
 		BaseTerminal.setExecaShellPath(undefined)
 		mockTerminal = {
@@ -186,110 +187,80 @@ describe("ExecaTerminalProcess", () => {
 				await terminalProcess.run("echo test")
 				await vi.advanceTimersByTimeAsync(100)
 				expect(getChildProcesses).not.toHaveBeenCalled()
-				await expect(terminalProcess["pidUpdatePromise"]).resolves.toBeUndefined()
+				terminalProcess.abort()
+				expect(getChildProcesses).not.toHaveBeenCalled()
+				expect(streamControl.kill).not.toHaveBeenCalled()
 			} finally {
 				vi.useRealTimers()
 			}
 		})
 
-		it("handles an enumeration failure on abort without losing the owned-process kill", async () => {
-			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
-			const log = vi.spyOn(console, "error").mockImplementation(() => {})
-			vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup failed"))
-			try {
-				terminalProcess["pid"] = mockPid
-				terminalProcess.abort()
-				await Promise.resolve()
-				await Promise.resolve()
-				expect(kill).toHaveBeenCalledWith(mockPid, "SIGKILL")
-				expect(log).toHaveBeenCalledWith(expect.stringContaining("lookup failed"))
-			} finally {
-				kill.mockRestore()
-				log.mockRestore()
-			}
-		})
-
-		it("releases the PID lookup wait after failure so cancellation can finish", async () => {
-			vi.useFakeTimers()
-			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
-			const log = vi.spyOn(console, "warn").mockImplementation(() => {})
-			let finish = () => {}
+		it("takes one shell snapshot on abort and kills descendants before their root", async () => {
+			let finish!: () => void
 			streamControl.wait = new Promise<void>((resolve) => {
 				finish = resolve
 			})
-			vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup unavailable"))
+			let resolveLookup!: (children: Array<{ pid: number; parentPid: number }>) => void
+			vi.mocked(getChildProcesses).mockReturnValueOnce(
+				new Promise((resolve) => {
+					resolveLookup = resolve
+				}),
+			)
+			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
 			const running = terminalProcess.run("long command")
 			try {
-				await vi.advanceTimersByTimeAsync(100)
-				await expect(terminalProcess["pidUpdatePromise"]).resolves.toBeUndefined()
-				expect(log).toHaveBeenCalledWith(expect.stringContaining("lookup unavailable"))
+				expect(getChildProcesses).not.toHaveBeenCalled()
 				terminalProcess.abort()
-				finish()
-				await running
-				expect(kill).toHaveBeenCalledWith(mockPid, "SIGKILL")
+				terminalProcess.abort()
+				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+				expect(streamControl.kill).not.toHaveBeenCalled()
+				expect(kill).not.toHaveBeenCalled()
+
+				resolveLookup([
+					{ pid: mockPid + 1, parentPid: mockPid },
+					{ pid: mockPid + 2, parentPid: mockPid + 1 },
+					{ pid: process.pid, parentPid: mockPid },
+				])
+				await terminalProcess["abortPromise"]
+
+				expect(kill.mock.calls).toEqual([
+					[mockPid + 2, "SIGKILL"],
+					[mockPid + 1, "SIGKILL"],
+				])
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+				expect(kill.mock.invocationCallOrder[1]).toBeLessThan(streamControl.kill.mock.invocationCallOrder[0])
 			} finally {
+				resolveLookup([])
 				finish()
 				await running
 				kill.mockRestore()
-				log.mockRestore()
-				vi.useRealTimers()
 			}
 		})
 
-		it.each([false, true])(
-			"handles a successful lookup that settles after abort or completion (completed=%s)",
-			async (completed) => {
-				vi.useFakeTimers()
-				const kill = vi.spyOn(process, "kill").mockReturnValue(true)
-				let finish!: () => void
-				streamControl.wait = new Promise<void>((resolve) => {
-					finish = resolve
-				})
-				const child = { pid: mockPid + 1, parentPid: mockPid }
-				let resolveLookup!: (children: Array<typeof child>) => void
-				const lookup = new Promise<Array<typeof child>>((resolve) => {
-					resolveLookup = resolve
-				})
-				vi.mocked(getChildProcesses).mockReturnValueOnce(lookup).mockResolvedValueOnce([])
-				const running = terminalProcess.run("long command")
-				try {
-					await vi.advanceTimersByTimeAsync(100)
-					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-					if (completed) {
-						finish()
-						await running
-					} else {
-						terminalProcess.abort()
-					}
-					expect(terminalProcess["pid"]).toBe(mockPid)
-					expect(kill).not.toHaveBeenCalled()
-
-					resolveLookup([child])
-					await terminalProcess["pidUpdatePromise"]
-					expect(terminalProcess["pid"]).toBe(completed ? mockPid : child.pid)
-					if (completed) expect(kill).not.toHaveBeenCalled()
-					else expect(kill).toHaveBeenCalledExactlyOnceWith(child.pid, "SIGKILL")
-				} finally {
-					resolveLookup([])
-					finish()
-					await running
-					kill.mockRestore()
-					vi.useRealTimers()
-				}
-			},
-		)
+		it("kills the owned shell even if the bounded lookup rejects", async () => {
+			let finish!: () => void
+			streamControl.wait = new Promise<void>((resolve) => {
+				finish = resolve
+			})
+			vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup failed"))
+			const running = terminalProcess.run("long command")
+			try {
+				terminalProcess.abort()
+				await terminalProcess["abortPromise"]
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+			} finally {
+				finish()
+				await running
+			}
+		})
 
 		it("never sends a kill to the extension host PID", async () => {
-			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
-			try {
-				terminalProcess["pid"] = process.pid
-				terminalProcess.abort()
-				await Promise.resolve()
-				expect(kill).not.toHaveBeenCalled()
-				expect(getChildProcesses).not.toHaveBeenCalled()
-			} finally {
-				kill.mockRestore()
-			}
+			streamControl.pid = process.pid
+			const running = terminalProcess.run("test")
+			terminalProcess.abort()
+			await running
+			expect(streamControl.kill).not.toHaveBeenCalled()
+			expect(getChildProcesses).not.toHaveBeenCalled()
 		})
 	})
 
