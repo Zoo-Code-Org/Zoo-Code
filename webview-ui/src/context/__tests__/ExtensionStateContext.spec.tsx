@@ -1235,6 +1235,34 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("transcript").textContent).toBe("b:second")
 	})
 
+	it("applies back-to-back deltas against the committed baseline before React rerenders", () => {
+		const post = vi.spyOn(vscode, "postMessage")
+		render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+		const patch = (base: number, text: string): ExtensionMessage => ({
+			type: "state",
+			state: { currentTaskId: "task", clineMessagesSeq: base + 1 },
+			clineMessagesDelta: {
+				taskId: "task",
+				baseSeq: base,
+				baseLength: base,
+				length: base + 1,
+				updates: [{ index: base, message: { ...first, ts: base + 1, text } }],
+			},
+		})
+		receive({ type: "state", state: { currentTaskId: "task", clineMessagesSeq: 1, clineMessages: [first] } })
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: patch(1, "second") }))
+			window.dispatchEvent(new MessageEvent("message", { data: patch(2, "third") }))
+		})
+		expect(screen.getByTestId("transcript").textContent).toBe("task:first|second|third")
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+	})
+
 	it.each([{ currentTaskId: "other", clineMessagesSeq: 2 }, { currentTaskId: "task" }])(
 		"requests a snapshot when the delta envelope is invalid (%j)",
 		(state) => {

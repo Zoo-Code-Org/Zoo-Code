@@ -32,6 +32,7 @@ describe("transcript delta application", () => {
 		{ updates: [{ index: 0.5, message: second }, ...delta.updates] },
 		{ updates: [] },
 		{ updates: [{ index: 3, message: second }] },
+		{ updates: [...delta.updates, { index: delta.length, message: second }] },
 		{ updates: [{ index: -1, message: second }, ...delta.updates] },
 		{ updates: [delta.updates[0], delta.updates[0]] },
 	])("requests recovery for a mismatched or incomplete patch: %j", (override) => {
