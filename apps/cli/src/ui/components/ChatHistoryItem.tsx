@@ -200,6 +200,17 @@ function ChatHistoryItem({ message }: ChatHistoryItemProps) {
 				</Box>
 			)
 		case "thinking":
+			// Completed rows collapse to one line so the raw text cannot flood
+			// the transcript. Streaming rows keep the raw view.
+			if (!message.partial) {
+				return (
+					<Box paddingX={1}>
+						<Text color={theme.dimText} dimColor>
+							{`· thinking (${message.content.length} chars — full text in task history)`}
+						</Text>
+					</Box>
+				)
+			}
 			return (
 				<Box flexDirection="column" paddingX={1}>
 					<Text bold color={theme.thinkingHeader} dimColor>
