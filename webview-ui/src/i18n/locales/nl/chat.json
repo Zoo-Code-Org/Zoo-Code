@@ -301,12 +301,12 @@
 		"title": "Zoo Code {{version}} uitgebracht",
 		"support": "Steun Zoo Code door ons een ster te geven op <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Nieuw in Zoo Code v3.98.2",
-			"highlight0": "💫Probeer Zoo Pass met onbeperkt GLM-5.3-Flash gratis tot 1 december met elk geldbedrag op je Zoo Gateway-account.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modellen: Gebruik Gemini 3.8 Flash en de nieuwe modellen Gemini 4 Carbon, Hydrogen en Neon. Stel xhigh-denkniveaus in voor Gemini.",
-			"highlight2": "🌐 Responses API: Zet Responses API-ondersteuning aan voor OpenAI Compatible-providers. Redeneren met toolgebruik werkt op endpoints die dit vereisen.",
-			"highlight3": "🔧 Oplossingen: Vertex Gemini-verzoeken eindigen niet langer op een modelbeurt. Gemini-thought-signatures blijven via LiteLLM intact. Ollama-taken condenseren op de ingestelde contextlimiet."
+			"heading": "Nieuw in Zoo Code v3.100.0",
+			"highlight0": "🧪 Evals: Beoordeel echte Zoo Code-runs, herhaal ze en vergelijk twee commits in één rapport. Voer een goedgekeurde evaluatie uit voor één exacte commit vanuit GitHub Actions.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💬 Lange chats: Sla grote gespreksgeschiedenissen op met veel minder geheugen. Grote gestreamde toolargumenten en lange transcripts blijven responsief.",
+			"highlight2": "🔌 Modellen: Gebruik Z.AI GLM-5.4 met een contextvenster van 1M. Spreek Azure AI Foundry-modellen aan op de deployment-naam in native OpenAI.",
+			"highlight3": "🛠️ Oplossingen: Redeneren van de provider blijft intact via Bedrock- en Gemini-proxy-toolaanroepen. Routing en prijzen van Amazon Ergo 1.0 in Bedrock zijn gefixt. Het contextvensterveld blijft bewerkbaar na wissen."
 		}
 	},
 	"reasoning": {

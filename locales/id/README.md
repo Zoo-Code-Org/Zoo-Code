@@ -46,13 +46,11 @@ Zoo Code dikembangkan di atas fondasi yang dibuat oleh Roo Code dan terus memper
 - **Workflow terminal dan pengeditan yang lebih andal** — perbaikan untuk terminal yang selesai terlalu dini, race condition status task, pengelolaan konteks, pengeditan diff, dan penggunaan tool khusus provider.
 - **Kontrol lebih besar atas workspace kamu** — pengelolaan rules, pembatasan MCP per mode, kontrol path multi-root, opsi reasoning model, dan tindakan untuk meninjau perubahan saat selesai.
 
-## Yang baru di Zoo Code v3.98.2
+## Yang baru di Zoo Code v3.100.0
 
-- 💫Coba Zoo Pass dengan GLM-5.3-Flash tanpa batas gratis hingga 1 Desember dengan saldo berapa pun di akun Zoo Gateway kamu.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Model: Gunakan Gemini 3.8 Flash dan model baru Gemini 4 Carbon, Hydrogen, dan Neon. Atur tingkat berpikir xhigh di Gemini.
-- 🌐 API Responses: Aktifkan dukungan API Responses untuk penyedia yang kompatibel dengan OpenAI. Penalaran dengan penggunaan tool berfungsi di endpoint yang memerlukannya.
-- 🔧 Perbaikan: Permintaan Gemini di Vertex tidak lagi berakhir pada giliran model. Signature berpikir Gemini tetap utuh melalui LiteLLM. Tugas Ollama memadat pada batas konteks yang dikonfigurasi.
+- 🧪 Evals: Nilai hasil run Zoo Code yang nyata, ulangi, dan bandingkan dua commit dalam satu laporan. Jalankan evaluasi yang disetujui untuk satu commit tertentu dari GitHub Actions.
+- 💬 Chat panjang: Simpan riwayat percakapan besar dengan memori jauh lebih sedikit. Argumen tool hasil streaming yang besar dan transkrip panjang tetap responsif.
+- 🔌 Model dan penyedia: Gunakan Z.AI GLM-5.4 dengan jendela konteks 1M. Akses model Azure AI Foundry dengan nama deployment di OpenAI native. Penalaran penyedia tetap utuh melalui pemanggilan tool Bedrock dan proxy Gemini.
 
 ## Apa yang Bisa Zoo Code Lakukan Untuk ANDA?
 

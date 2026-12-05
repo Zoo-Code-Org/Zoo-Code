@@ -330,12 +330,12 @@
 		"title": "Zoo Code {{version}} đã phát hành",
 		"support": "Hãy ủng hộ Zoo Code bằng cách tặng sao cho chúng tôi trên <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Điểm mới trong Zoo Code v3.98.2",
-			"highlight0": "💫Trải nghiệm Zoo Pass với GLM-5.3-Flash không giới hạn miễn phí đến ngày 1 tháng 12 khi tài khoản Zoo Gateway của bạn có số dư bất kỳ.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Mô hình: Dùng Gemini 3.8 Flash và các mô hình mới Gemini 4 Carbon, Hydrogen và Neon. Đặt mức suy nghĩ xhigh cho Gemini.",
-			"highlight2": "🌐 Responses API: Bật hỗ trợ Responses API cho nhà cung cấp tương thích OpenAI. Suy luận có dùng công cụ hoạt động trên các điểm cuối yêu cầu nó.",
-			"highlight3": "🔧 Sửa lỗi: Yêu cầu Gemini trên Vertex không còn kết thúc bằng lượt của mô hình. Chữ ký suy nghĩ của Gemini vẫn nguyên vẹn qua LiteLLM. Tác vụ Ollama nén tại giới hạn ngữ cảnh đã cấu hình."
+			"heading": "Điểm mới trong Zoo Code v3.100.0",
+			"highlight0": "🧪 Evals: Chấm điểm các lần chạy Zoo Code thực tế, lặp lại chúng và so sánh hai commit trong một báo cáo. Chạy một đánh giá đã được phê duyệt cho một commit chính xác từ GitHub Actions.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💬 Trò chuyện dài: Lưu lịch sử hội thoại lớn với bộ nhớ ít hơn nhiều. Đối số công cụ dạng stream lớn và bản ghi dài vẫn phản hồi nhanh.",
+			"highlight2": "🔌 Mô hình: Dùng Z.AI GLM-5.4 với cửa sổ ngữ cảnh 1M. Truy cập các mô hình Azure AI Foundry theo tên triển khai trên OpenAI gốc.",
+			"highlight3": "🛠️ Sửa lỗi: Suy luận của nhà cung cấp vẫn nguyên vẹn qua các lệnh gọi công cụ Bedrock và proxy Gemini. Sửa định tuyến và giá của Amazon Ergo 1.0 trên Bedrock. Trường cửa sổ ngữ cảnh vẫn chỉnh sửa được khi bị xóa."
 		}
 	},
 	"costs": {

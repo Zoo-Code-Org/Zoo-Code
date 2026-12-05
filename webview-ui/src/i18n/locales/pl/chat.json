@@ -338,12 +338,12 @@
 		"title": "Zoo Code {{version}} wydany",
 		"support": "Wesprzyj Zoo Code, dając nam gwiazdkę na <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Nowości w Zoo Code v3.98.2",
-			"highlight0": "💫Wypróbuj Zoo Pass z nieograniczonym GLM-5.3-Flash za darmo do 1 grudnia z dowolną kwotą na koncie Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modele: Korzystaj z Gemini 3.8 Flash i nowych modeli Gemini 4 Carbon, Hydrogen i Neon. Ustaw poziomy myślenia xhigh dla Gemini.",
-			"highlight2": "🌐 API Responses: Włącz obsługę API Responses dla dostawców zgodnych z OpenAI. Rozumowanie z użyciem narzędzi działa w punktach końcowych, które tego wymagają.",
-			"highlight3": "🔧 Poprawki: Żądania Gemini w Vertex nie kończą się już na turze modelu. Podpisy myśli Gemini pozostają nienaruszone przez LiteLLM. Zadania Ollama kondensują na skonfigurowanym limicie kontekstu."
+			"heading": "Nowości w Zoo Code v3.100.0",
+			"highlight0": "🧪 Evals: Oceń prawdziwe przebiegi Zoo Code, powtórz je i porównaj dwa commity w jednym raporcie. Uruchom zatwierdzoną ewaluację dla dokładnie jednego commita z GitHub Actions.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💬 Długie czaty: Zapisuj duże historie rozmów przy znacznie mniejszym zużyciu pamięci. Duże strumieniowane argumenty narzędzi i długie transkrypcje pozostają responsywne.",
+			"highlight2": "🔌 Modele: Korzystaj z Z.AI GLM-5.4 z oknem kontekstu 1M. Adresuj modele Azure AI Foundry po nazwie deploymentu w natywnym OpenAI.",
+			"highlight3": "🛠️ Poprawki: Rozumowanie dostawcy pozostaje nienaruszone przez wywołania narzędzi Bedrock i proxy Gemini. Poprawiono routing i ceny Amazon Ergo 1.0 w Bedrock. Pole okna kontekstu pozostaje edytowalne po wyczyszczeniu."
 		}
 	},
 	"costs": {

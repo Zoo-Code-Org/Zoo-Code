@@ -47,13 +47,11 @@ Zoo Code bouwt voort op het fundament van Roo Code en breidt dit verder uit met:
 - **Betrouwbaardere terminal- en bewerkingsworkflows** — oplossingen voor voortijdige terminalvoltooiing, race conditions in taakstatussen, contextbeheer, diff-bewerking en providerspecifiek toolgebruik.
 - **Meer controle over je workspace** — regelbeheer, MCP-beperkingen per modus, padbeheer voor multi-root-workspaces, reasoning-opties voor modellen en acties om wijzigingen bij voltooiing te beoordelen.
 
-## Nieuw in Zoo Code v3.98.2
+## Nieuw in Zoo Code v3.100.0
 
-- 💫Probeer Zoo Pass met onbeperkt GLM-5.3-Flash gratis tot 1 december met elk geldbedrag op je Zoo Gateway-account.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modellen: Gebruik Gemini 3.8 Flash en de nieuwe modellen Gemini 4 Carbon, Hydrogen en Neon. Stel xhigh-denkniveaus in voor Gemini.
-- 🌐 Responses API: Zet Responses API-ondersteuning aan voor OpenAI Compatible-providers. Redeneren met toolgebruik werkt op endpoints die dit vereisen.
-- 🔧 Oplossingen: Vertex Gemini-verzoeken eindigen niet langer op een modelbeurt. Gemini-thought-signatures blijven via LiteLLM intact. Ollama-taken condenseren op de ingestelde contextlimiet.
+- 🧪 Evals: Beoordeel echte Zoo Code-runs, herhaal ze en vergelijk twee commits in één rapport. Voer een goedgekeurde evaluatie uit voor één exacte commit vanuit GitHub Actions.
+- 💬 Lange chats: Sla grote gespreksgeschiedenissen op met veel minder geheugen. Grote gestreamde toolargumenten en lange transcripts blijven responsief.
+- 🔌 Modellen en providers: Gebruik Z.AI GLM-5.4 met een contextvenster van 1M. Spreek Azure AI Foundry-modellen aan op de deployment-naam in native OpenAI. Redeneren van de provider blijft intact via Bedrock- en Gemini-proxy-toolaanroepen.
 
 ## Wat kan Zoo Code voor JOU doen?
 

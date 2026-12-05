@@ -335,12 +335,12 @@
 		"title": "Zoo Code {{version}} lançado",
 		"support": "Apoie o Zoo Code nos dando uma estrela no <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novidades do Zoo Code v3.98.2",
-			"highlight0": "💫Experimente o Zoo Pass com GLM-5.3-Flash ilimitado grátis até 1º de dezembro com qualquer saldo na sua conta do Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modelos: Use Gemini 3.8 Flash e os novos modelos Gemini 4 Carbon, Hydrogen e Neon. Defina os níveis de pensamento xhigh no Gemini.",
-			"highlight2": "🌐 API Responses: Ative o suporte à API Responses para provedores compatíveis com OpenAI. O raciocínio com uso de ferramentas funciona em endpoints que a exigem.",
-			"highlight3": "🔧 Correções: Solicitações do Gemini no Vertex não terminam mais com uma resposta do modelo. Assinaturas de pensamento do Gemini permanecem intactas através do LiteLLM. Tarefas do Ollama são condensadas no limite de contexto configurado."
+			"heading": "Novidades do Zoo Code v3.100.0",
+			"highlight0": "🧪 Evals: Avalie execuções reais do Zoo Code, repita-as e compare dois commits em um único relatório. Execute uma avaliação aprovada para um commit exato a partir do GitHub Actions.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💬 Chats longos: Salve históricos de conversa grandes com muito menos memória. Argumentos de ferramentas em streaming grandes e transcrições longas continuam responsivos.",
+			"highlight2": "🔌 Modelos: Use Z.AI GLM-5.4 com janela de contexto de 1M. Enderece modelos do Azure AI Foundry por nome de implantação no OpenAI nativo.",
+			"highlight3": "🛠️ Correções: O raciocínio do provedor permanece intacto através das chamadas de ferramentas do Bedrock e do proxy Gemini. Correção do roteamento e dos preços do Amazon Ergo 1.0 no Bedrock. O campo de janela de contexto continua editável quando limpo."
 		}
 	},
 	"costs": {

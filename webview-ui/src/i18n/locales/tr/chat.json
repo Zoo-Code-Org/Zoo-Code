@@ -333,12 +333,12 @@
 		"title": "Zoo Code {{version}} yayınlandı",
 		"support": "Lütfen <githubLink>GitHub</githubLink>'da bize yıldız vererek Zoo Code'u destekle.",
 		"release": {
-			"heading": "Zoo Code v3.98.2'deki yenilikler",
-			"highlight0": "💫Zoo Gateway hesabındaki herhangi bir tutarla 1 Aralık'a kadar sınırsız GLM-5.3-Flash sunan Zoo Pass'i ücretsiz dene.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modeller: Gemini 3.8 Flash ve yeni Gemini 4 Carbon, Hydrogen ve Neon modellerini kullan. Gemini için xhigh düşünme düzeylerini ayarla.",
-			"highlight2": "🌐 Responses API: OpenAI Compatible sağlayıcılar için Responses API desteğini aç. Araç kullanımıyla akıl yürütme, bu API'yi gerektiren uç noktalarda çalışır.",
-			"highlight3": "🔧 Düzeltmeler: Vertex Gemini istekleri artık bir model turuyla bitmiyor. Gemini düşünme imzaları LiteLLM üzerinden bozulmadan kalıyor. Ollama görevleri yapılandırılan bağlam sınırında yoğunlaşıyor."
+			"heading": "Zoo Code v3.100.0'deki yenilikler",
+			"highlight0": "🧪 Evals: Gerçek Zoo Code çalışmalarını puanla, tekrarla ve iki commiti tek raporda karşılaştır. GitHub Actions'tan tam olarak bir commit için onaylı bir değerlendirme çalıştır.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💬 Uzun sohbetler: Büyük konuşma geçmişlerini çok daha az bellekle kaydet. Büyük akış halindeki araç bağımsız değişkenleri ve uzun kayıtlar duyarlı kalır.",
+			"highlight2": "🔌 Modeller: 1M bağlam penceresiyle Z.AI GLM-5.4'ü kullan. Yerel OpenAI'da Azure AI Foundry modellerine dağıtım adıyla başvur.",
+			"highlight3": "🛠️ Düzeltmeler: Sağlayıcı akıl yürütmesi Bedrock ve Gemini proxy araç çağrılarından bozulmadan kalıyor. Bedrock'ta Amazon Ergo 1.0 yönlendirme ve fiyatları düzeltildi. Bağlam penceresi alanı temizlendiğinde düzenlenebilir kalıyor."
 		}
 	},
 	"costs": {

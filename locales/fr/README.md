@@ -47,13 +47,11 @@ Zoo Code s'appuie sur les fondations créées par Roo Code et continue de les en
 - **Des workflows de terminal et d'édition plus fiables** — correctifs pour les fins prématurées de commandes dans le terminal, les conditions de concurrence liées à l'état des tâches, la gestion du contexte, l'édition de diff et l'utilisation d'outils propres aux providers.
 - **Davantage de contrôle sur ton espace de travail** — gestion des règles, restrictions MCP par mode, contrôle des chemins multi-root, options de raisonnement des modèles et actions de vérification des modifications à la fin d'une tâche.
 
-## Nouveautés de Zoo Code v3.98.2
+## Nouveautés de Zoo Code v3.100.0
 
-- 💫Découvre Zoo Pass avec GLM-5.3-Flash illimité gratuitement jusqu'au 1er décembre avec n'importe quel solde sur ton compte Zoo Gateway.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modèles : Utilise Gemini 3.8 Flash et les nouveaux modèles Gemini 4 Carbon, Hydrogen et Neon. Définis le niveau de pensée xhigh sur Gemini.
-- 🌐 API Responses : Active la prise en charge de l'API Responses pour les fournisseurs compatibles OpenAI. Le raisonnement avec utilisation d'outils fonctionne sur les points de terminaison qui l'exigent.
-- 🔧 Corrections : Les requêtes Gemini sur Vertex ne se terminent plus par un tour du modèle. Les signatures de pensée Gemini restent intactes via LiteLLM. Les tâches Ollama se condensent à la limite de contexte configurée.
+- 🧪 Evals : Évalue des exécutions réelles de Zoo Code, répète-les et compare deux commits dans un seul rapport. Lance une évaluation approuvée pour un commit exact depuis GitHub Actions.
+- 💬 Longues discussions : Enregistre de grands historiques de conversation avec beaucoup moins de mémoire. Les grands arguments d'outils en streaming et les longues transcriptions restent réactifs.
+- 🔌 Modèles et fournisseurs : Utilise Z.AI GLM-5.4 avec une fenêtre de contexte de 1M. Adresse les modèles Azure AI Foundry par nom de déploiement sur l'OpenAI natif. Le raisonnement du fournisseur reste intact via les appels d'outils Bedrock et du proxy Gemini.
 
 ## Que peut faire Zoo Code pour VOUS ?
 
