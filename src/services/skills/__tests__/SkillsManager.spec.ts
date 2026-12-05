@@ -911,9 +911,11 @@ broken: [
 				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
 				// The parse failure is recorded and logged once. The description line is absent, so
 				// the hint condition must short-circuit on the undefined lookup instead of
-				// dereferencing it: a mutant that dereferences turns the failure into a scan-level
-				// error and lands it in the directory catch instead.
+				// dereferencing it: a mutant that dereferences throws inside the parse catch and
+				// lands in the OUTER load catch ("Failed to load skill at"), which is the
+				// distinguishing observable below.
 				expect(logged.filter((line) => line.includes("Failed to parse skill at"))).toHaveLength(1)
+				expect(logged.filter((line) => line.includes("Failed to load skill at"))).toEqual([])
 				expect(logged.filter((line) => line.includes("Failed to scan skills directory"))).toEqual([])
 				expect(logged.filter((line) => line.includes("Failed to scan skills container"))).toEqual([])
 			} finally {
