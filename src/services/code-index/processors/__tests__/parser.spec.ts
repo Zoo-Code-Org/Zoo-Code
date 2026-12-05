@@ -11,7 +11,8 @@ import { TelemetryEventName } from "@roo-code/types"
 import { clearAllMocks } from "../../../../test-utils/reset"
 
 // Mock TelemetryService
-vi.mock("../../../../../packages/telemetry/src/TelemetryService", () => ({
+vi.mock("@roo-code/telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@roo-code/telemetry")>()),
 	TelemetryService: {
 		instance: {
 			captureEvent: vi.fn(),
