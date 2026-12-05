@@ -391,6 +391,27 @@ describe("ChatView approval button behavior", () => {
 		})
 	})
 
+	it("attaches checkpoint actions below a plain answer without repeating its text", async () => {
+		const { queryByText, getAllByTestId } = renderChatView()
+		const [task, checkpoint] = completionAskWithCheckpoint()
+		await act(async () => {
+			hydrateState([
+				task,
+				checkpoint,
+				{ type: "say", say: "text", ts: 3, text: "Plain answer", partial: false },
+				{ type: "say", say: "completion_result", ts: 4, text: "", partial: false },
+				{ type: "ask", ask: "completion_result", ts: 5, text: "", partial: false },
+			])
+		})
+		await waitFor(() => {
+			expect(queryByText(SEE_NEW_CHANGES_BUTTON_LABEL)).toBeInTheDocument()
+			expect(queryByText(RESTORE_CHANGES_BUTTON_LABEL)).toBeInTheDocument()
+			expect(getAllByTestId("chat-row").filter((row) => row.textContent?.includes("Plain answer"))).toHaveLength(
+				1,
+			)
+		})
+	})
+
 	it("shows inline checkpoint actions for ask-only completion rows with text", async () => {
 		const { queryByText, queryByTestId } = renderChatView()
 
