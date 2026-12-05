@@ -1296,6 +1296,48 @@ describe("SettingsView - promptCacheTtl save round trip", () => {
 	})
 })
 
+describe("SettingsView - idle condense save round trip", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	const savedSettings = () => {
+		const save = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map((call) => call[0])
+			.filter((message) => message.type === "updateSettings")
+			.at(-1)
+		return save?.updatedSettings as Record<string, unknown>
+	}
+
+	it("sends all five idle-condense settings on Save, including the untouched ones", async () => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="contextManagement" />, {
+			state: {
+				autoCondenseContext: true,
+				idleCondenseContext: true,
+				idleCondenseContextPercent: 55,
+				idleCondenseTimeInSeconds: 240,
+				profileIdleThresholds: { "config-1": 65 },
+				profileIdleCondenseTimes: { "config-1": 90 },
+			},
+		})
+
+		// Edit one control so Save is available; a payload that omitted any of
+		// the other four would silently revert that setting on the host.
+		fireEvent.change(
+			await within(screen.getByTestId("settings-content")).findByTestId("idle-condense-time-input"),
+			{ target: { value: "30" } },
+		)
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(savedSettings()).toMatchObject({
+			idleCondenseContext: true,
+			idleCondenseContextPercent: 55,
+			idleCondenseTimeInSeconds: 30,
+			profileIdleThresholds: { "config-1": 65 },
+			profileIdleCondenseTimes: { "config-1": 90 },
+		})
+	})
+})
+
 describe("SettingsView - Responses API save round trip", () => {
 	beforeEach(() => vi.clearAllMocks())
 
