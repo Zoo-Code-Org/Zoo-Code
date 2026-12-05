@@ -188,8 +188,27 @@ export class MessageManager {
 		return message.content.reduce((count, block) => {
 			if (block.type === "text") return count + Number(matches(block.text))
 			if (block.type !== "tool_result") return count
-			const matchesFeedback = (value: string) =>
-				value.trim() === wrapped || value.trimEnd().endsWith(`\n${wrapped}`)
+			const matchesFeedback = (value: string) => {
+				const trimmed = value.trim()
+				if (trimmed === wrapped || trimmed.endsWith(`\n${wrapped}`)) return true
+				if (!trimmed.startsWith("{")) return false
+				try {
+					// Approval feedback may precede the tool output, separated by a blank line.
+					const [envelope] = trimmed.split("\n\n", 1)
+					const result: unknown = JSON.parse(envelope)
+					return (
+						typeof result === "object" &&
+						result !== null &&
+						"status" in result &&
+						(result.status === "approved" || result.status === "denied") &&
+						"feedback" in result &&
+						typeof result.feedback === "string" &&
+						matches(result.feedback)
+					)
+				} catch {
+					return false
+				}
+			}
 			return (
 				count +
 				(typeof block.content === "string"

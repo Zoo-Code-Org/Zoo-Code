@@ -261,7 +261,10 @@ describe("Checkpoint functionality", () => {
 				messageId: "selected",
 				text: "Message 3",
 			}
-			const retainedApi = mockTask.apiConversationHistory.slice(0, 2)
+			const precedingApiAtSameTimestamp = { ts: 3, role: "user", content: "Earlier API turn" }
+			mockTask.apiConversationHistory.splice(2, 0, precedingApiAtSameTimestamp)
+			mockTask.apiConversationHistory[3] = { ...mockTask.apiConversationHistory[3], ts: 4, messageId: "selected" }
+			const retainedApi = mockTask.apiConversationHistory.slice(0, 3)
 			let finishRestore!: () => void
 			const restorePending = new Promise<void>((resolve) => {
 				finishRestore = resolve
@@ -280,7 +283,7 @@ describe("Checkpoint functionality", () => {
 			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
 			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
 
-			mockTask.apiConversationHistory.push({ ...mockTask.apiConversationHistory[2], ts: 5 })
+			mockTask.apiConversationHistory[3] = { ts: 4, role: "user", content: "Changed during restore" }
 			finishRestore()
 			await restoration
 

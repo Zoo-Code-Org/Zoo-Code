@@ -146,6 +146,7 @@ describe("checkpointRestoreHandler", () => {
 			commitHash: "abc123",
 			mode: "restore",
 			operation: "delete",
+			reloadTask: false,
 		})
 		expect(saveTaskMessages).toHaveBeenCalledExactlyOnceWith({
 			messages: fixture.task.clineMessages,

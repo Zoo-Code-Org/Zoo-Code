@@ -235,11 +235,13 @@ export type CheckpointRestoreOptions = {
 	commitHash: string
 	mode: "preview" | "restore"
 	operation?: "delete" | "edit" // Optional to maintain backward compatibility
+	/** The delete handler reloads the task after both histories are saved. */
+	reloadTask?: boolean
 }
 
 export async function checkpointRestore(
 	task: Task,
-	{ ts, messageId, commitHash, mode, operation = "delete" }: CheckpointRestoreOptions,
+	{ ts, messageId, commitHash, mode, operation = "delete", reloadTask = true }: CheckpointRestoreOptions,
 ) {
 	assertRecordedCheckpoint(task, commitHash)
 
@@ -308,7 +310,7 @@ export async function checkpointRestore(
 		// I'd like to revisit this in the future and try to improve the
 		// task flow and the communication between the webview and the
 		// `Task` instance.
-		provider?.cancelTask()
+		if (reloadTask) void provider?.cancelTask()
 	} catch (error) {
 		provider?.log("[checkpointRestore] failed to restore checkpoint")
 		throw error

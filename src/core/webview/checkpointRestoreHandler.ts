@@ -65,6 +65,7 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 			commitHash: checkpoint.hash,
 			mode: "restore",
 			operation,
+			...(operation === "delete" ? { reloadTask: false } : {}),
 		})
 
 		checkpointRestored = true
