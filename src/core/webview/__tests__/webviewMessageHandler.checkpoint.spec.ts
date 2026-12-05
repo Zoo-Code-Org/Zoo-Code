@@ -117,7 +117,7 @@ function createFixture() {
 	providerDouble.clearPendingEditOperation.mockImplementation((operationId, owner) =>
 		ClineProvider.prototype.clearPendingEditOperation.call(provider, operationId, owner),
 	)
-	return { task, taskDouble, provider, providerDouble, historyItem, store }
+	return { task, taskDouble, provider, providerDouble, store }
 }
 
 describe("webviewMessageHandler - checkpoint operations", () => {
@@ -208,6 +208,33 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		)
 	})
 
+	it.each(["save", "restart"] as const)(
+		"offers a guarded restart when %s fails after restoring the checkpoint",
+		async (failure) => {
+			const { task, taskDouble, provider, providerDouble } = fixture
+			const error = new Error("Delete could not be finalized")
+			if (failure === "save") vi.mocked(saveTaskMessages).mockRejectedValueOnce(error)
+			else providerDouble.restartTaskIfCurrent.mockRejectedValueOnce(error)
+			showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart")
+
+			await webviewMessageHandler(provider, {
+				type: "deleteMessageConfirm",
+				messageTs: 3,
+				restoreCheckpoint: true,
+			})
+
+			expect(taskDouble.checkpointRestore).toHaveBeenCalledOnce()
+			expect(saveTaskMessages).toHaveBeenCalledOnce()
+			expect(showWarningMessage).toHaveBeenCalledExactlyOnceWith(
+				"common:checkpoints.restart_after_restore_failure",
+				"common:checkpoints.restart",
+			)
+			expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledTimes(failure === "save" ? 1 : 2)
+			expect(providerDouble.restartTaskIfCurrent).toHaveBeenLastCalledWith(task)
+			expect(providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
+		},
+	)
+
 	it("failed edit clears the real pending operation without applying or saving the edit", async () => {
 		const { task, taskDouble, provider, providerDouble, store } = fixture
 		const messages = structuredClone(task.clineMessages)
@@ -275,7 +302,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 	it.each([false, true])(
 		"deletes both histories by ID and reloads only when restoring (%s)",
 		async (restoreCheckpoint) => {
-			const { task, taskDouble, provider, providerDouble, historyItem } = fixture
+			const { task, taskDouble, provider, providerDouble } = fixture
 			const earlier = { ...task.clineMessages[1], ts: 3, messageId: "earlier" }
 			task.clineMessages[1] = earlier
 			task.clineMessages[2].messageId = "selected"
@@ -328,9 +355,8 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			})
 			expect(providerDouble.cancelTask).not.toHaveBeenCalled()
 			expect(restoreFiles).toHaveBeenCalledTimes(restoreCheckpoint ? 1 : 0)
-			if (restoreCheckpoint)
-				expect(providerDouble.createTaskWithHistoryItem).toHaveBeenCalledExactlyOnceWith(historyItem)
-			else expect(providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
+			if (restoreCheckpoint) expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(task)
+			else expect(providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
 		},
 	)
 

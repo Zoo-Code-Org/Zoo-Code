@@ -193,8 +193,8 @@ export class MessageManager {
 				if (trimmed === wrapped || trimmed.endsWith(`\n${wrapped}`)) return true
 				if (!trimmed.startsWith("{")) return false
 				try {
-					// Approval feedback may precede the tool output, separated by a blank line.
-					const [envelope] = trimmed.split("\n\n", 1)
+					// Producers serialize an envelope on one line, optionally followed by tool output.
+					const [envelope] = trimmed.split(/\r?\n/, 1)
 					const result: unknown = JSON.parse(envelope)
 					return (
 						typeof result === "object" &&

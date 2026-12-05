@@ -81,9 +81,8 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 				globalStoragePath: provider.contextProxy.globalStorageUri.fsPath,
 			})
 
-			// Get the updated history item and reinitialize
-			const { historyItem } = await provider.getTaskWithId(currentCline.taskId)
-			await provider.createTaskWithHistoryItem(historyItem)
+			// A task switch while persistence was pending owns the panel now.
+			await provider.restartTaskIfCurrent(currentCline)
 		}
 		// For edit operations, the task cancellation in checkpointRestore
 		// will trigger reinitialization, which will process pendingEditAfterRestore
@@ -97,7 +96,7 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 				error: error instanceof Error ? error.message : String(error),
 			}),
 		)
-		if (operation === "delete" && !checkpointRestored && currentCline.abort) {
+		if (operation === "delete" && currentCline.abort && provider.getCurrentTask() === currentCline) {
 			try {
 				const restart = t("common:checkpoints.restart")
 				const response = await vscode.window.showWarningMessage(

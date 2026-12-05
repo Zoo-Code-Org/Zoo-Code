@@ -140,7 +140,7 @@ describe("checkpointRestoreHandler", () => {
 			fixture.task.clineMessages = fixture.task.clineMessages.slice(0, 1)
 		})
 		await handleCheckpointRestoreOperation(fixture.config)
-		expect(fixture.taskDouble.abortTask).toHaveBeenCalledTimes(aborted ? 0 : 1)
+		expect(fixture.taskDouble.abortTask.mock.calls).toEqual(aborted ? [[true]] : [[], [true]])
 		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledExactlyOnceWith({
 			ts: 3,
 			commitHash: "abc123",
@@ -154,8 +154,24 @@ describe("checkpointRestoreHandler", () => {
 			globalStoragePath: "/test/storage",
 		})
 		expect(fixture.providerDouble.getTaskWithId).toHaveBeenCalledExactlyOnceWith(fixture.task.taskId)
-		expect(fixture.providerDouble.createTaskWithHistoryItem).toHaveBeenCalledExactlyOnceWith(fixture.historyItem)
+		expect(fixture.providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(fixture.task)
+		expect(Task).toHaveBeenCalledOnce()
+		expect(fixture.providerDouble.taskScheduler.schedule).toHaveBeenCalledOnce()
 		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+	})
+
+	it("does not rehydrate a restored task after navigation during the final save", async () => {
+		vi.mocked(saveTaskMessages).mockImplementationOnce(async ({ messages }) => {
+			fixture.providerDouble.getCurrentTask.mockReturnValue(undefined)
+			return messages
+		})
+		await handleCheckpointRestoreOperation(fixture.config)
+		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledOnce()
+		expect(saveTaskMessages).toHaveBeenCalledOnce()
+		expect(fixture.providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(fixture.task)
+		expect(fixture.providerDouble.getTaskWithId).not.toHaveBeenCalled()
+		expect(Task).not.toHaveBeenCalled()
+		expect(showWarningMessage).not.toHaveBeenCalled()
 	})
 
 	it("successful edit retains pending data for automatic rehydration, without saving or aborting", async () => {
@@ -231,30 +247,34 @@ describe("checkpointRestoreHandler", () => {
 	it.each([
 		{
 			step: "saving messages",
+			restartAttempts: 0,
 			fail: (f: typeof fixture) => vi.mocked(saveTaskMessages).mockRejectedValueOnce(f.failure),
 		},
 		{
 			step: "loading history",
+			restartAttempts: 1,
 			fail: (f: typeof fixture) => f.providerDouble.getTaskWithId.mockRejectedValueOnce(f.failure),
 		},
 		{
 			step: "rehydrating the task",
-			fail: (f: typeof fixture) => f.providerDouble.createTaskWithHistoryItem.mockRejectedValueOnce(f.failure),
+			restartAttempts: 1,
+			fail: (f: typeof fixture) => f.providerDouble.getState.mockRejectedValueOnce(f.failure),
 		},
-	])(
-		"delete restore that succeeds then fails while $step surfaces the error without a restart prompt",
-		async ({ fail }) => {
-			fail(fixture)
-			await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toBe(fixture.failure)
-			expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledOnce()
-			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
-				"common:errors.checkpoint_restore_failed: Disk full",
-			)
-			expect(console.error).toHaveBeenCalledWith("Error in checkpoint restore (delete):", fixture.failure)
-			expect(showWarningMessage).not.toHaveBeenCalled()
-			expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
-		},
-	)
+	])("delete restore that succeeds then fails while $step offers a restart", async ({ fail, restartAttempts }) => {
+		fail(fixture)
+		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toBe(fixture.failure)
+		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledOnce()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+			"common:errors.checkpoint_restore_failed: Disk full",
+		)
+		expect(console.error).toHaveBeenCalledWith("Error in checkpoint restore (delete):", fixture.failure)
+		expect(showWarningMessage).toHaveBeenCalledExactlyOnceWith(
+			"common:checkpoints.restart_after_restore_failure",
+			"common:checkpoints.restart",
+		)
+		expect(fixture.providerDouble.restartTaskIfCurrent).toHaveBeenCalledTimes(restartAttempts)
+		expect(Task).not.toHaveBeenCalled()
+	})
 
 	it("restarts the failed task when it is still current and the user accepts", async () => {
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))

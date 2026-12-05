@@ -120,9 +120,14 @@ describe("MessageManager", () => {
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi, assistant])
 		})
 
-		it.each(["approved", "denied"])(
-			"recognizes earlier %s feedback when the next prompt repeats it",
-			async (status) => {
+		it.each([
+			{ status: "approved", output: "\nTool output" },
+			{ status: "approved", output: "\n\nTool output" },
+			{ status: "approved", output: "\r\nTool output" },
+			{ status: "denied", output: "" },
+		])(
+			"recognizes earlier $status feedback when the next prompt repeats it (suffix: $output)",
+			async ({ status, output }) => {
 				const earlier = { ts: 100, type: "say", say: "user_feedback", messageId: "earlier", text: "yes" }
 				const selected = { ...earlier, ts: 200, messageId: "selected" }
 				const earlierApi = {
@@ -132,9 +137,7 @@ describe("MessageManager", () => {
 						{
 							type: "tool_result",
 							tool_use_id: "approval",
-							content:
-								JSON.stringify({ status, feedback: "yes" }) +
-								(status === "approved" ? "\n\nTool output" : ""),
+							content: JSON.stringify({ status, feedback: "yes" }) + output,
 						},
 					],
 				}
