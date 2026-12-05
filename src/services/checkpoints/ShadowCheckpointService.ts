@@ -408,14 +408,39 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 		const targetPaths = (await this.git!.raw(["ls-tree", "-r", "-z", "--name-only", commitHash]))
 			.split("\0")
 			.filter(Boolean)
-		for (const targetPath of targetPaths) {
-			for (const candidate of untracked) {
-				if (
-					candidate === targetPath ||
-					candidate.startsWith(`${targetPath}/`) ||
-					targetPath.startsWith(`${candidate}/`)
-				) {
+		// Compare paths with the workspace filesystem's case rules: win32 and
+		// darwin are case-insensitive, so "Assets" and "assets/user.txt" clash
+		// there and git would replace the directory during the reset. linux
+		// keeps exact comparison.
+		const foldCase = process.platform === "win32" || process.platform === "darwin"
+		const fold = (gitPath: string): string => (foldCase ? gitPath.toLowerCase() : gitPath)
+		const targetSet = new Set(targetPaths.map(fold))
+		const untrackedByFoldedPath = new Map<string, string>()
+		for (const candidate of untracked) {
+			untrackedByFoldedPath.set(fold(candidate), candidate)
+		}
+		// Equality and target-file-inside-untracked-directory conflicts.
+		for (const candidate of untracked) {
+			const foldedCandidate = fold(candidate)
+			if (targetSet.has(foldedCandidate)) {
+				return candidate
+			}
+			let ancestor = foldedCandidate
+			while (ancestor.includes("/")) {
+				ancestor = ancestor.slice(0, ancestor.lastIndexOf("/"))
+				if (targetSet.has(ancestor)) {
 					return candidate
+				}
+			}
+		}
+		// Untracked-file-inside-target-directory conflicts.
+		for (const foldedTarget of targetSet) {
+			let ancestor = foldedTarget
+			while (ancestor.includes("/")) {
+				ancestor = ancestor.slice(0, ancestor.lastIndexOf("/"))
+				const blocker = untrackedByFoldedPath.get(ancestor)
+				if (blocker !== undefined) {
+					return blocker
 				}
 			}
 		}
