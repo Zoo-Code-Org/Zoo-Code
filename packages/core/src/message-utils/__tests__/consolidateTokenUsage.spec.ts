@@ -131,6 +131,93 @@ describe("consolidateTokenUsage", () => {
 	})
 })
 
+describe("deleted request cost persistence", () => {
+	// The api_req_started helper is local: the original lives inside the
+	// consolidateTokenUsage describe above.
+	const createApiReqMessage = (
+		ts: number,
+		data: {
+			tokensIn?: number
+			tokensOut?: number
+			cacheWrites?: number
+			cacheReads?: number
+			cost?: number
+		},
+	): ClineMessage => ({
+		ts,
+		type: "say",
+		say: "api_req_started",
+		text: JSON.stringify(data),
+	})
+
+	// The api_req_deleted record a checkpoint restore writes
+	// (src/core/checkpoints/index.ts) with the rewound request's metrics.
+	const createApiReqDeletedMessage = (
+		ts: number,
+		data: {
+			tokensIn?: number
+			tokensOut?: number
+			cacheWrites?: number
+			cacheReads?: number
+			cost?: number
+		},
+	): ClineMessage => ({
+		ts,
+		type: "say",
+		say: "api_req_deleted",
+		text: JSON.stringify(data),
+	})
+
+	it("keeps the rewound cost recorded by an api_req_deleted message", () => {
+		// Post-restore history: the rewound request's api_req_started is gone,
+		// its cost survives only in the api_req_deleted record.
+		const messages: ClineMessage[] = [
+			createApiReqMessage(1000, { tokensIn: 100, tokensOut: 50, cost: 0.5 }),
+			createApiReqDeletedMessage(1001, { tokensIn: 200, tokensOut: 100, cost: 0.38 }),
+		]
+
+		const result = consolidateTokenUsage(messages)
+
+		expect(result.totalCost).toBeCloseTo(0.88)
+	})
+
+	it("does not count a rewound request's tokens in the token totals", () => {
+		// The deleted record rewinds with the conversation; only its cost is kept.
+		const messages: ClineMessage[] = [
+			createApiReqMessage(1000, { tokensIn: 100, tokensOut: 50, cacheWrites: 10, cacheReads: 20, cost: 0.5 }),
+			createApiReqDeletedMessage(1001, {
+				tokensIn: 200,
+				tokensOut: 100,
+				cacheWrites: 30,
+				cacheReads: 40,
+				cost: 0.38,
+			}),
+		]
+
+		const result = consolidateTokenUsage(messages)
+
+		expect(result).toStrictEqual({
+			totalTokensIn: 100,
+			totalTokensOut: 50,
+			totalCacheWrites: 10,
+			totalCacheReads: 20,
+			totalCost: 0.88,
+			contextTokens: 150,
+		})
+	})
+
+	it("ignores a malformed api_req_deleted text without throwing", () => {
+		const messages: ClineMessage[] = [
+			createApiReqMessage(1000, { tokensIn: 100, tokensOut: 50, cost: 0.5 }),
+			{ ts: 1001, type: "say", say: "api_req_deleted", text: "invalid json" },
+		]
+
+		const result = consolidateTokenUsage(messages)
+
+		expect(result.totalCost).toBeCloseTo(0.5)
+	})
+})
+
 describe("hasTokenUsageChanged", () => {
 	it("should return true when snapshot is undefined", () => {
 		const current = {
