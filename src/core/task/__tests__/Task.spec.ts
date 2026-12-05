@@ -8666,6 +8666,151 @@ describe("Cline", () => {
 			expect(ensureModelFetched).toHaveBeenCalledTimes(1)
 			expect(manageContext).toHaveBeenCalledWith(expect.objectContaining({ contextWindow: 1_000_000 }))
 		})
+
+		it("enters the request loop when the baseline save stalls past checkpointTimeout", async () => {
+			// A stalled git add/commit must not hold startup before TaskStarted. The
+			// await is bounded; the late baseline is left to the per-task checkpoint
+			// lock, which serializes it with the first per-write save.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "baseline stall task",
+				startTask: false,
+			})
+			const taskAccess = getTaskTestAccess(task)
+			type SaveResult = Awaited<ReturnType<typeof task.checkpointSave>>
+			vi.spyOn(task, "checkpointSave").mockImplementation(() => new Promise<SaveResult>(() => {}))
+			const requestSpy = vi.spyOn(task, "recursivelyMakeClineRequests").mockResolvedValue(true)
+			const state = await mockProvider.getState()
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(state)
+			task.checkpointTimeout = 0.01
+			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			await taskAccess.initiateTaskLoop([])
+
+			expect(requestSpy).toHaveBeenCalled()
+			expect(warnSpy).toHaveBeenCalledWith(
+				expect.stringContaining("task-start checkpoint baseline still running"),
+			)
+			warnSpy.mockRestore()
+		})
+
+		it("retries the baseline on a later loop entry when the stalled save commits after the timeout", async () => {
+			// The reviewer's question, tested at the layer that owns it: what becomes of the
+			// baseline once a save the task already gave up on finally settles. A late commit
+			// must not retire the baseline, because writes have been performed in the meantime,
+			// so a later loop entry re-takes it.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "late baseline commit task",
+				startTask: false,
+			})
+			const taskAccess = getTaskTestAccess(task)
+			type SaveResult = Awaited<ReturnType<typeof task.checkpointSave>>
+			let resolveStalled: (value: SaveResult) => void = () => {}
+			const saveSpy = vi
+				.spyOn(task, "checkpointSave")
+				.mockImplementationOnce(() => new Promise<SaveResult>((resolve) => (resolveStalled = resolve)))
+				.mockResolvedValueOnce({ commit: "retry-baseline-commit" } satisfies Awaited<
+					ReturnType<typeof task.checkpointSave>
+				>)
+			const state = await mockProvider.getState()
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(state)
+			const requestSpy = vi.spyOn(task, "recursivelyMakeClineRequests").mockResolvedValue(true)
+			task.checkpointTimeout = 0.01
+			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			await taskAccess.initiateTaskLoop([])
+			expect(saveSpy).toHaveBeenCalledOnce()
+			expect(requestSpy).toHaveBeenCalled()
+
+			// The abandoned save commits long after the task moved on.
+			resolveStalled({ commit: "late-baseline-commit" } as SaveResult)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+
+			await taskAccess.initiateTaskLoop([])
+			// The late commit did not mark the baseline done: this loop entry asked for it again.
+			expect(saveSpy).toHaveBeenCalledTimes(2)
+			warnSpy.mockRestore()
+		})
+
+		it("continues task startup when the baseline checkpoint fails", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "baseline failure task",
+				startTask: false,
+			})
+			const taskAccess = getTaskTestAccess(task)
+			const boom = new Error("baseline boom")
+			vi.spyOn(task, "checkpointSave").mockRejectedValue(boom)
+			const state = await mockProvider.getState()
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(state)
+			const requestSpy = vi.spyOn(task, "recursivelyMakeClineRequests").mockResolvedValue(true)
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			// The baseline runs before TaskStarted: a checkpoint error must not
+			// abort task startup (startTask rethrows non-abort errors from
+			// initiateTaskLoop). The loop must still be entered.
+			await taskAccess.initiateTaskLoop([])
+
+			expect(requestSpy).toHaveBeenCalled()
+			expect(consoleErrorSpy).toHaveBeenCalledWith("[Task] task-start checkpoint baseline failed:", boom)
+			consoleErrorSpy.mockRestore()
+		})
+
+		it("retries the baseline on a later loop entry when a save produced no commit", async () => {
+			// getCheckpointService can resolve to no service (init failure or a
+			// bounded init wait timing out): the save then completes without a
+			// commit, and the baseline must not be marked done - a later loop
+			// entry gets to retry it instead of losing it forever.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "retry baseline task",
+				startTask: false,
+			})
+			const taskAccess = getTaskTestAccess(task)
+			const saveSpy = vi
+				.spyOn(task, "checkpointSave")
+				.mockResolvedValueOnce(undefined)
+				.mockResolvedValue({ commit: "baseline-commit" })
+			const state = await mockProvider.getState()
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(state)
+
+			vi.spyOn(task, "recursivelyMakeClineRequests").mockResolvedValue(true)
+
+			await taskAccess.initiateTaskLoop([])
+			expect(saveSpy).toHaveBeenCalledOnce()
+
+			await taskAccess.initiateTaskLoop([])
+			expect(saveSpy).toHaveBeenCalledTimes(2)
+		})
+
+		it("starts the task default-on when the baseline settings read rejects", async () => {
+			// ClineProvider.getState awaits custom-mode loading and can reject:
+			// a failed settings read must not stop task startup. Default-on
+			// semantics apply (the setting is treated as absent) and the loop
+			// still runs.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "rejected-read baseline task",
+				startTask: false,
+			})
+			const taskAccess = getTaskTestAccess(task)
+			const saveSpy = vi.spyOn(task, "checkpointSave").mockResolvedValue({ commit: "baseline-commit" })
+			vi.spyOn(mockProvider, "getState").mockRejectedValueOnce(new Error("custom mode load failed"))
+
+			const requestSpy = vi.spyOn(task, "recursivelyMakeClineRequests").mockResolvedValue(true)
+
+			await taskAccess.initiateTaskLoop([])
+
+			expect(saveSpy).toHaveBeenCalledOnce()
+			expect(saveSpy).toHaveBeenCalledWith(true, true)
+			expect(requestSpy).toHaveBeenCalled()
+		})
 	})
 
 	describe("start()", () => {
@@ -9595,6 +9740,32 @@ describe("Queued message processing after condense", () => {
 			{ text: "queued text", source: "user" },
 		])
 		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+	it("does not dequeue queued messages once the task is aborted", () => {
+		// Tools await the checkpoint before handing off queued work; a
+		// cancellation landing during that await must not consume the queued
+		// message: submitUserMessage rejects once abort is set, so dequeuing
+		// would drop the input instead of leaving it for the resume flow.
+		if (!TelemetryService.hasInstance()) {
+			TelemetryService.createInstance([])
+		}
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+
+		task.messageQueueService.addMessage("queued text")
+		// requestAbort raises the latch without tearing the task down: abortTask()
+		// would dispose it and drain the queue, which is not the state this row reads.
+		task.requestAbort(false)
+		task.processQueuedMessages()
+
+		expect(submitSpy).not.toHaveBeenCalled()
+		expect(task.messageQueueService.isEmpty()).toBe(false)
 	})
 
 	it("retries a drain that an edit blocked, once the edit commits", async () => {
