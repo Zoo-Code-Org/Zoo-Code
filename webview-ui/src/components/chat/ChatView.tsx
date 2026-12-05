@@ -1392,10 +1392,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					return false
 				}
 			},
-			isIgnorableBetweenTargets: (msg) =>
-				msg.type === "say" &&
-				msg.say === "api_req_started" &&
-				!safeJsonParse<ClineApiReqInfo>(msg.text)?.streamingFailedMessage,
+			isIgnorableBetweenTargets: (msg) => {
+				if (msg.type !== "say" || msg.say !== "api_req_started") return false
+				const request = safeJsonParse<ClineApiReqInfo>(msg.text)
+				return !request?.cancelReason && !request?.streamingFailedMessage
+			},
 			isBoundary,
 			synthesize: (batch) => {
 				const first = JSON.parse(batch[0].text || "{}") as ClineSayTool

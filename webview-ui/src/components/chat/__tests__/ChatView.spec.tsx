@@ -505,6 +505,23 @@ describe("ChatView - Tool Batching Tests", () => {
 		})
 	})
 
+	it.each(["user_cancelled", "streaming_failed"] as const)(
+		"keeps a %s API request visible between output reads when it has no message",
+		async (cancelReason) => {
+			renderChatView()
+			const read = JSON.stringify({ tool: "readCommandOutput", readStart: 0, readEnd: 4, totalBytes: 12 })
+			mockPostMessage({
+				clineMessages: [
+					{ type: "say", say: "task", ts: 1, text: "Initial task" },
+					{ type: "say", say: "tool", ts: 2, text: read },
+					{ type: "say", say: "api_req_started", ts: 3, text: JSON.stringify({ cancelReason }) },
+					{ type: "say", say: "tool", ts: 4, text: read },
+				],
+			})
+			await waitFor(() => expect(mockVirtuosoState.lastData.map(({ ts }) => ts)).toEqual([2, 3, 4]))
+		},
+	)
+
 	it("hides a standalone whitespace-only assistant row", async () => {
 		renderChatView()
 		mockPostMessage({
