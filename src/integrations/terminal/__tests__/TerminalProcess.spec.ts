@@ -7,6 +7,7 @@ import { mergePromise } from "../mergePromise"
 import { TerminalProcess } from "../TerminalProcess"
 import { Terminal } from "../Terminal"
 import { TerminalRegistry } from "../TerminalRegistry"
+import type { ExitCodeDetails } from "../types"
 
 class TestTerminalProcess extends TerminalProcess {
 	public callTrimRetrievedOutput(): void {
@@ -920,6 +921,43 @@ describe("TerminalProcess", () => {
 
 			// 2 immediate + (MAX_ATTEMPTS - 1) retries from the single loop.
 			expect(mockTerminal.sendText).toHaveBeenCalledTimes(2 + (MAX_ATTEMPTS - 1))
+		})
+
+		it("stamps userAborted synchronously so the completion details carry the abort (issue 833)", () => {
+			expect(terminalProcess.userAborted).toBe(false)
+
+			terminalProcess.abort()
+
+			expect(terminalProcess.userAborted).toBe(true)
+		})
+	})
+
+	describe("shellExecutionComplete abort stamp (issue 833)", () => {
+		it("emits aborted true when the process was user-aborted and the exit details lack the flag", () => {
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			// The merge in BaseTerminal.shellExecutionComplete must carry the
+			// process flag into the emitted details.
+			terminalProcess.userAborted = true
+
+			mockTerminalInfo.shellExecutionComplete({ exitCode: 137 })
+
+			expect(received).toHaveLength(1)
+			expect(received[0]).toStrictEqual({ exitCode: 137, aborted: true })
+		})
+
+		it("emits aborted false when neither the process nor the exit details carry an abort", () => {
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+
+			mockTerminalInfo.shellExecutionComplete({ exitCode: 0 })
+
+			expect(received).toHaveLength(1)
+			expect(received[0]).toStrictEqual({ exitCode: 0, aborted: false })
 		})
 	})
 

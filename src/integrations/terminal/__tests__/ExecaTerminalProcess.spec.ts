@@ -318,7 +318,12 @@ describe("ExecaTerminalProcess", () => {
 			})
 			const runPromise = terminalProcess.run("sleep 60")
 			await new Promise((resolve) => setTimeout(resolve, 40))
+			// The call is still pending: no completion event and the flag is unset.
+			expect(received).toHaveLength(0)
+			expect(terminalProcess.userAborted).toBe(false)
 			terminalProcess.abort()
+			// abort() stamps the flag synchronously, before any completion event.
+			expect(terminalProcess.userAborted).toBe(true)
 			await runPromise
 			expect(received).toHaveLength(1)
 			expect(received[0].aborted).toBe(true)
@@ -342,7 +347,12 @@ describe("ExecaTerminalProcess", () => {
 			})
 			const runPromise = terminalProcess.run("sleep 60")
 			await new Promise((resolve) => setTimeout(resolve, 40))
+			// The call is still pending: no completion event and the flag is unset.
+			expect(received).toHaveLength(0)
+			expect(terminalProcess.userAborted).toBe(false)
 			terminalProcess.abort()
+			// abort() stamps the flag synchronously, even on the SIGKILL error path.
+			expect(terminalProcess.userAborted).toBe(true)
 			await runPromise
 			expect(received[0].signalName).toBe("SIGKILL")
 			expect(received[0].aborted).toBe(true)
