@@ -3,22 +3,24 @@
 EXTENDS FileChangesPanel
 
 MCAsks == {"a1", "a2"} \* Two tool asks: one rejected, one approved or pending.
-Rank == [a1 |-> 1, a2 |-> 2] \* Opening order, for the lookup before the fix.
 MCDecisions == {"none", "approve"}
 
-\* The ask with the highest rank that is open and unanswered, or "none".
-LastUnanswered(stg, ans) ==
-    LET unanswered == {b \in MCAsks : stg[b] # "unopened" /\ ~ans[b]}
-    IN IF unanswered = {}
-       THEN "none"
-       ELSE CHOOSE b \in unanswered : \A c \in unanswered : Rank[c] <= Rank[b]
+\* Find the last opened ask without an answer, or "none".
+LastUnanswered(stg, ans, opened) ==
+    LET indices == {i \in 1..Len(opened) : ~ans[opened[i]]}
+    IN IF indices = {} THEN "none"
+       ELSE opened[CHOOSE i \in indices : \A j \in indices : j <= i]
+
+\* The completed partial ask restores its id only while it needs approval.
+PendingAfterCompleteFixed(a, d) == IF d = "none" THEN a ELSE "none"
+PendingAfterCompleteNone(a, d) == "none"
 
 \* Fixed. Each site stamps its own outcome.
 OutcomeOfFixed(e) ==
     CASE e = "finalize" -> "finalized"
       [] e = "reject" -> "rejected"
       [] OTHER -> "approved"
-ApproveTargetFixed(p, stg, ans) ==
+ApproveTargetFixed(p, stg, ans, opened) ==
     IF p # "none" /\ stg[p] = "pending" /\ ~ans[p] THEN p ELSE "none"
 \* A record without an outcome keeps the old rule: records persisted before the fix.
 PanelAcceptsFixed(o) == o \in {"none", "approved"}
@@ -29,6 +31,6 @@ PanelAcceptsAnsweredOnly(o) == TRUE
 \* NoOutcome: the three sites stamp isAnswered and no outcome.
 OutcomeOfNone(e) == "none"
 
-\* StaleTarget: the approval lookup before the fix stamps the last unanswered tool ask.
-ApproveTargetStale(p, stg, ans) == LastUnanswered(stg, ans)
+\* StaleTarget: the old lookup chooses the last opened unanswered tool ask.
+ApproveTargetStale(p, stg, ans, opened) == LastUnanswered(stg, ans, opened)
 ====

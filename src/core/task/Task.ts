@@ -2070,6 +2070,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// never altered after first setting it.
 					askTs = lastMessage.ts
 					this.lastMessageTs = askTs
+					this.pendingAskMessageId = lastMessage.isAnswered !== true ? lastMessage.messageId : undefined
 					lastMessage.text = text
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus

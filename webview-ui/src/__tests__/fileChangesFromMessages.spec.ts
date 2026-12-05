@@ -350,6 +350,50 @@ describe("fileChangesFromMessages", () => {
 			expect(fileChangesFromMessages([edit({})])).toHaveLength(1)
 		})
 
+		it("filters mixed edit outcomes independently and preserves retained order", () => {
+			const makeEdit = (
+				path: string,
+				diff: string,
+				ts: number,
+				messageId: string,
+				toolApproval?: ClineMessage["toolApproval"],
+			) =>
+				edit({
+					ts,
+					messageId,
+					text: JSON.stringify({ tool: "appliedDiff", path, diff }),
+					...(toolApproval === undefined ? {} : { toolApproval }),
+				})
+
+			const messages = [
+				makeEdit("approved.ts", "+approved", 1, "approved", "approved"),
+				makeEdit("rejected.ts", "+rejected", 2, "rejected", "rejected"),
+				makeEdit("finalized.ts", "+finalized", 3, "finalized", "finalized"),
+				makeEdit("legacy.ts", "+legacy", 4, "legacy"),
+			]
+
+			expect(fileChangesFromMessages(messages)).toStrictEqual([
+				{
+					path: "approved.ts",
+					diff: "+approved",
+					diffStats: undefined,
+					originalContent: undefined,
+					ts: 1,
+					messageId: "approved",
+					hasOriginalContent: false,
+				},
+				{
+					path: "legacy.ts",
+					diff: "+legacy",
+					diffStats: undefined,
+					originalContent: undefined,
+					ts: 4,
+					messageId: "legacy",
+					hasOriginalContent: false,
+				},
+			])
+		})
+
 		// The invariant of docs/architecture/tla/FileChangesPanel.tla, over every
 		// record shape: a non-partial answered edit is in the panel exactly when it
 		// was approved. A record without an outcome follows the legacy answered rule.

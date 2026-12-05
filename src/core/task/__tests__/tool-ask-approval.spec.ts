@@ -29,6 +29,8 @@ type ProviderStub = {
 	getState: () => Promise<Partial<ExtensionState>>
 	postMessageToWebview: ReturnType<typeof vi.fn>
 	postStateToWebviewWithoutTaskHistory: ReturnType<typeof vi.fn>
+	postStateToWebviewThrottled: ReturnType<typeof vi.fn>
+	flushPostStateToWebviewThrottled: ReturnType<typeof vi.fn>
 	getSkillsManager: () => undefined
 	cwd: string
 }
@@ -56,10 +58,7 @@ function buildTask(provider: ProviderStub) {
 	task["askResponseText"] = undefined
 	task["askResponseImages"] = undefined
 	task["lastMessageTs"] = undefined
-	task["addToClineMessages"] = vi.fn(async (message: ClineMessage) => {
-		message.messageId ??= crypto.randomUUID()
-		task["clineMessages"].push(message)
-	})
+	task["addToClineMessages"] = Task.prototype["addToClineMessages"].bind(task)
 	task["saveClineMessages"] = vi.fn(async () => true)
 	task["updateClineMessage"] = vi.fn(async () => {})
 	task["cancelAutoApprovalTimeout"] = vi.fn(() => {})
@@ -104,6 +103,8 @@ function buildProvider(state: Partial<ExtensionState>): ProviderStub {
 		getState: async () => state,
 		postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 		postStateToWebviewWithoutTaskHistory: vi.fn().mockResolvedValue(undefined),
+		postStateToWebviewThrottled: vi.fn().mockResolvedValue(undefined),
+		flushPostStateToWebviewThrottled: vi.fn().mockResolvedValue(undefined),
 		getSkillsManager: () => undefined,
 		cwd: TASK_CWD,
 	}
@@ -123,6 +124,39 @@ describe("Task.ask stamps the outcome of an automatically resolved tool ask", ()
 		expect(message.toolApproval).toBe("approved")
 	})
 
+	it("preserves approval metadata when a partial edit completes under automatic approval", async () => {
+		const task = buildTask(buildProvider({ autoApprovalEnabled: true, alwaysAllowWrite: true }))
+		await attachQueue(task)
+
+		await expect(task.ask("tool", EDIT_ASK, true)).rejects.toThrow("new partial")
+		const result = await task.ask("tool", EDIT_ASK, false)
+
+		expect(result.response).toBe("yesButtonClicked")
+		expect(task["clineMessages"][0]).toMatchObject({
+			isAnswered: true,
+			autoApprovalDecision: "approve",
+			toolApproval: "approved",
+		})
+	})
+
+	it("restores the pending id when a partial ask completes after feedback", async () => {
+		const task = buildTask(buildProvider({ autoApprovalEnabled: false }))
+		await attachQueue(task)
+
+		await expect(task.ask("tool", EDIT_ASK, true)).rejects.toThrow("new partial")
+		const partial = task["clineMessages"][0]
+		task.handleWebviewAskResponse("messageResponse", "feedback while streaming")
+		expect(task["pendingAskMessageId"]).toBeUndefined()
+
+		const askPromise = task.ask("tool", EDIT_ASK, false)
+		await vi.waitFor(() => expect(task["pendingAskMessageId"]).toBe(partial.messageId))
+		task.handleWebviewAskResponse("yesButtonClicked")
+
+		expect((await askPromise).response).toBe("yesButtonClicked")
+		expect(partial.isAnswered).toBe(true)
+		expect(partial.toolApproval).toBe("approved")
+	})
+
 	// `ask` adds a complete message on two paths: with a `partial` argument (the tool
 	// streams a partial first) and without one. Neither may put the key on the record.
 	it.each([
@@ -135,7 +169,7 @@ describe("Task.ask stamps the outcome of an automatically resolved tool ask", ()
 			await attachQueue(task)
 
 			const askPromise = task.ask("tool", EDIT_ASK, partial)
-			await vi.waitFor(() => expect(task["addToClineMessages"]).toHaveBeenCalledTimes(1))
+			await vi.waitFor(() => expect(task["clineMessages"]).toHaveLength(1))
 
 			const message = task["clineMessages"][0]
 			// No `toolApproval: undefined` key: a snapshot merge spreads the record over
@@ -145,33 +179,33 @@ describe("Task.ask stamps the outcome of an automatically resolved tool ask", ()
 
 			task.handleWebviewAskResponse("noButtonClicked")
 			expect((await askPromise).response).toBe("noButtonClicked")
+			expect(message.toolApproval).toBe("rejected")
 		},
 	)
 })
 
 describe("Task.handleWebviewAskResponse stamps the approval on the pending tool ask only", () => {
-	it("marks the pending tool ask answered and approved", () => {
+	it("marks the pending tool ask answered and approved", async () => {
 		const task = buildTask(buildProvider({}))
 		const pending = toolAsk(1)
-		task["clineMessages"].push(pending)
+		await task["addToClineMessages"](pending)
 		task["lastMessageTs"] = 1
-		task["pendingAskMessageId"] = pending.messageId
 
 		task.handleWebviewAskResponse("yesButtonClicked")
 
 		expect(pending.isAnswered).toBe(true)
 		expect(pending.toolApproval).toBe("approved")
 		expect(task["updateClineMessage"]).toHaveBeenCalledWith(pending)
-		expect(task["saveClineMessages"]).toHaveBeenCalledTimes(1)
+		expect(task["saveClineMessages"]).toHaveBeenCalledTimes(2)
 	})
 
-	it("does not mark a rejected edit when a later command ask is approved at the same timestamp", () => {
+	it("does not mark a rejected edit when a later command ask is approved at the same timestamp", async () => {
 		const task = buildTask(buildProvider({}))
 		const rejected = { ...toolAsk(1), toolApproval: "rejected" as const }
 		const command = commandAsk(1)
-		task["clineMessages"].push(rejected, command)
+		await task["addToClineMessages"](rejected)
+		await task["addToClineMessages"](command)
 		task["lastMessageTs"] = 1
-		task["pendingAskMessageId"] = command.messageId
 
 		task.handleWebviewAskResponse("yesButtonClicked")
 
@@ -180,19 +214,18 @@ describe("Task.handleWebviewAskResponse stamps the approval on the pending tool 
 		expect(task["updateClineMessage"]).not.toHaveBeenCalled()
 	})
 
-	it("records the rejected outcome without marking the ask approved", () => {
+	it("records the rejected outcome without marking the ask approved", async () => {
 		const task = buildTask(buildProvider({}))
 		const pending = toolAsk(1)
-		task["clineMessages"].push(pending)
+		await task["addToClineMessages"](pending)
 		task["lastMessageTs"] = 1
-		task["pendingAskMessageId"] = pending.messageId
 
 		task.handleWebviewAskResponse("noButtonClicked")
 
 		expect(pending.isAnswered).toBeUndefined()
 		expect(pending.toolApproval).toBe("rejected")
 		expect(task["updateClineMessage"]).toHaveBeenCalledWith(pending)
-		expect(task["saveClineMessages"]).toHaveBeenCalledTimes(1)
+		expect(task["saveClineMessages"]).toHaveBeenCalledTimes(2)
 	})
 })
 
@@ -200,7 +233,7 @@ describe("Task.finalizePartialToolAsk", () => {
 	it("stamps the closed partial ask answered with the finalized outcome", async () => {
 		const task = buildTask(buildProvider({}))
 		const partial = { ...toolAsk(1), partial: true }
-		task["clineMessages"].push(partial)
+		await task["addToClineMessages"](partial)
 
 		await task.finalizePartialToolAsk()
 
