@@ -330,11 +330,11 @@
 		"support": "<githubLink>GitHub</githubLink>でスターを付けて Zoo Code を応援してください。",
 		"release": {
 			"heading": "Zoo Code v3.100.0 の新機能",
-			"highlight0": "🧪 Evals：実際の Zoo Code の実行を採点し、繰り返し、2 つのコミットを 1 つのレポートで比較できます。GitHub Actions から、特定の 1 コミットに対する承認済み評価を実行できます。",
+			"highlight0": "💬 長いチャット：大きな会話履歴をはるかに少ないメモリで保存できます。大きなストリーミングされたツール引数や長いトランスクリプトも応答性を保てます。",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💬 長いチャット：大きな会話履歴をはるかに少ないメモリで保存できます。大きなストリーミングされたツール引数や長いトランスクリプトも応答性を保てます。",
-			"highlight2": "🔌 モデル：1M のコンテキストウィンドウを持つ Z.AI GLM-5.4 を利用できます。ネイティブ OpenAI で Azure AI Foundry のモデルをデプロイメント名で指定できます。",
-			"highlight3": "🛠️ 修正：Bedrock と Gemini プロキシのツール呼び出しを通してもプロバイダーの推論が壊れません。Bedrock の Amazon Ergo 1.0 のルーティングと価格を修正しました。コンテキストウィンドウの項目はクリアしても編集できます。"
+			"highlight1": "🔌 モデル：1M のコンテキストウィンドウを持つ Z.AI GLM-5.4 を利用できます。ネイティブ OpenAI で Azure AI Foundry のモデルをデプロイメント名で指定できます。Bedrock に Amazon Ergo 1.0 を追加しました。",
+			"highlight2": "🔧 ツール呼び出し：Bedrock と Gemini プロキシのツール呼び出しを通してもプロバイダーの推論が壊れません。",
+			"highlight3": "🛠️ 修正：コンテキストウィンドウの項目はクリアしても編集できます。"
 		}
 	},
 	"costs": {

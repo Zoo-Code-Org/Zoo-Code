@@ -48,9 +48,9 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 
 ## What is new in Zoo Code v3.100.0
 
-- 🧪 Coding-task evaluation framework: Grade real Zoo Code runs, repeat them, and compare two commits in one self-contained report. Run an approved evaluation for one exact commit from GitHub Actions.
 - 💬 Stable long conversations: Save large histories with far less memory. Big streamed tool arguments and long transcripts stay responsive.
-- 🔌 Models and providers: Use Z.AI GLM-5.4 with a 1M context window. Address Azure AI Foundry models by deployment name on native OpenAI. Keep provider reasoning intact through Bedrock and Gemini proxy tool calls.
+- 🔌 Models and providers: Use Z.AI GLM-5.4 with a 1M context window. Address Azure AI Foundry models by deployment name on native OpenAI. Add Amazon Ergo 1.0 in Bedrock.
+- 🛠️ Fixes: Keep provider reasoning intact through Bedrock and Gemini proxy tool calls. Keep the context window field editable when cleared.
 
 <details>
   <summary>🌐 Available languages</summary>

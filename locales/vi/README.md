@@ -48,9 +48,9 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 
 ## Điểm mới trong Zoo Code v3.100.0
 
-- 🧪 Evals: Chấm điểm các lần chạy Zoo Code thực tế, lặp lại chúng và so sánh hai commit trong một báo cáo. Chạy một đánh giá đã được phê duyệt cho một commit chính xác từ GitHub Actions.
 - 💬 Trò chuyện dài: Lưu lịch sử hội thoại lớn với bộ nhớ ít hơn nhiều. Đối số công cụ dạng stream lớn và bản ghi dài vẫn phản hồi nhanh.
-- 🔌 Mô hình và nhà cung cấp: Dùng Z.AI GLM-5.4 với cửa sổ ngữ cảnh 1M. Truy cập các mô hình Azure AI Foundry theo tên triển khai trên OpenAI gốc. Suy luận của nhà cung cấp vẫn nguyên vẹn qua các lệnh gọi công cụ Bedrock và proxy Gemini.
+- 🔌 Mô hình và nhà cung cấp: Dùng Z.AI GLM-5.4 với cửa sổ ngữ cảnh 1M. Truy cập các mô hình Azure AI Foundry theo tên triển khai trên OpenAI gốc. Thêm Amazon Ergo 1.0 trên Bedrock.
+- 🛠️ Sửa lỗi: Suy luận của nhà cung cấp vẫn nguyên vẹn qua các lệnh gọi công cụ Bedrock và proxy Gemini. Trường cửa sổ ngữ cảnh vẫn chỉnh sửa được khi bị xóa.
 
 ## Zoo Code có thể làm gì cho BẠN?
 

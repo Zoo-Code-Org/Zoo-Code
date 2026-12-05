@@ -45,9 +45,9 @@ Zoo Code 以 Roo Code 建立的基礎持續擴充，新增了：
 
 ## Zoo Code v3.100.0 新功能
 
-- 🧪 Evals：可為真實的 Zoo Code 執行評分、重複執行，並在單一報告中比較兩個提交。可從 GitHub Actions 針對某個確切提交執行已核准的評估。
 - 💬 長對話：儲存大型對話歷史時佔用的記憶體大幅減少。大型串流工具參數和長記錄依然保持回應流暢。
-- 🔌 模型與供應商：使用具備 1M 上下文視窗的 Z.AI GLM-5.4。原生 OpenAI 上可依部署名稱指定 Azure AI Foundry 模型。Bedrock 與 Gemini 代理工具呼叫中的供應商推理保持完整。
+- 🔌 模型與供應商：使用具備 1M 上下文視窗的 Z.AI GLM-5.4。原生 OpenAI 上可依部署名稱指定 Azure AI Foundry 模型。Bedrock 新增 Amazon Ergo 1.0。
+- 🛠️ 修正：Bedrock 與 Gemini 代理工具呼叫中的供應商推理保持完整；上下文視窗欄位清空後仍可編輯。
 
 ## Zoo Code 能為您做什麼？
 

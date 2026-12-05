@@ -359,11 +359,11 @@
 		"support": "Dukung Zoo Code dengan memberi kami bintang di <githubLink>GitHub</githubLink>.",
 		"release": {
 			"heading": "Yang baru di Zoo Code v3.100.0",
-			"highlight0": "🧪 Evals: Nilai hasil run Zoo Code yang nyata, ulangi, dan bandingkan dua commit dalam satu laporan. Jalankan evaluasi yang disetujui untuk satu commit tertentu dari GitHub Actions.",
+			"highlight0": "💬 Chat panjang: Simpan riwayat percakapan besar dengan memori jauh lebih sedikit. Argumen tool hasil streaming yang besar dan transkrip panjang tetap responsif.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💬 Chat panjang: Simpan riwayat percakapan besar dengan memori jauh lebih sedikit. Argumen tool hasil streaming yang besar dan transkrip panjang tetap responsif.",
-			"highlight2": "🔌 Model: Gunakan Z.AI GLM-5.4 dengan jendela konteks 1M. Akses model Azure AI Foundry dengan nama deployment di OpenAI native.",
-			"highlight3": "🛠️ Perbaikan: Penalaran penyedia tetap utuh melalui pemanggilan tool Bedrock dan proxy Gemini. Perbaikan routing dan harga Amazon Ergo 1.0 di Bedrock. Kolom jendela konteks tetap dapat diedit saat dikosongkan."
+			"highlight1": "🔌 Model: Gunakan Z.AI GLM-5.4 dengan jendela konteks 1M. Akses model Azure AI Foundry dengan nama deployment di OpenAI native. Menambahkan Amazon Ergo 1.0 di Bedrock.",
+			"highlight2": "🔧 Pemanggilan tool: Penalaran penyedia tetap utuh melalui pemanggilan tool Bedrock dan proxy Gemini.",
+			"highlight3": "🛠️ Perbaikan: Kolom jendela konteks tetap dapat diedit saat dikosongkan."
 		}
 	},
 	"reasoning": {

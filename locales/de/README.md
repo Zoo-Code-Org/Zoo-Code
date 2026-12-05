@@ -49,9 +49,9 @@ Zoo Code baut auf dem von Roo Code geschaffenen Fundament auf und erweitert es f
 
 ## Neu in Zoo Code v3.100.0
 
-- 🧪 Evals: Bewerte echte Zoo-Code-Läufe, wiederhole sie und vergleiche zwei Commits in einem Bericht. Führe eine genehmigte Evaluierung für einen genauen Commit über GitHub Actions aus.
 - 💬 Lange Chats: Speichere große Konversationsverläufe mit deutlich weniger Arbeitsspeicher. Große gestreamte Tool-Argumente und lange Verläufe bleiben reaktionsschnell.
-- 🔌 Modelle und Anbieter: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Adresse Azure AI Foundry-Modelle über den Deployment-Namen im nativen OpenAI. Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufen hinweg intakt.
+- 🔌 Modelle und Anbieter: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Sprich Azure-AI-Foundry-Modelle über den Deployment-Namen im nativen OpenAI an. Amazon Ergo 1.0 ist neu in Bedrock.
+- 🛠️ Korrekturen: Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufe hinweg intakt. Das Kontextfenster-Feld bleibt bearbeitbar, wenn du es leerst.
 
 ## Was kann Zoo Code für DICH tun?
 

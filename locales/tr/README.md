@@ -49,9 +49,9 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 
 ## Zoo Code v3.100.0'deki yenilikler
 
-- 🧪 Evals: Gerçek Zoo Code çalışmalarını puanla, tekrarla ve iki commiti tek raporda karşılaştır. GitHub Actions'tan tam olarak bir commit için onaylı bir değerlendirme çalıştır.
 - 💬 Uzun sohbetler: Büyük konuşma geçmişlerini çok daha az bellekle kaydet. Büyük akış halindeki araç bağımsız değişkenleri ve uzun kayıtlar duyarlı kalır.
-- 🔌 Modeller ve sağlayıcılar: 1M bağlam penceresiyle Z.AI GLM-5.4'ü kullan. Yerel OpenAI'da Azure AI Foundry modellerine dağıtım adıyla başvur. Sağlayıcı akıl yürütmesi Bedrock ve Gemini proxy araç çağrılarından bozulmadan kalıyor.
+- 🔌 Modeller ve sağlayıcılar: 1M bağlam penceresiyle Z.AI GLM-5.4'ü kullan. Yerel OpenAI'da Azure AI Foundry modellerine dağıtım adıyla başvur. Bedrock'a Amazon Ergo 1.0 eklendi.
+- 🛠️ Düzeltmeler: Sağlayıcı akıl yürütmesi Bedrock ve Gemini proxy araç çağrılarından bozulmadan kalıyor. Bağlam penceresi alanı temizlendiğinde düzenlenebilir kalıyor.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 

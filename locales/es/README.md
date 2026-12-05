@@ -49,9 +49,9 @@ Zoo Code parte de los cimientos creados por Roo Code y continúa ampliándolos c
 
 ## Novedades de Zoo Code v3.100.0
 
-- 🧪 Evals: Evalúa ejecuciones reales de Zoo Code, repítelas y compara dos commits en un solo informe. Ejecuta una evaluación aprobada para un commit exacto desde GitHub Actions.
-- 💬 Chats largos: Guarda historiales de conversa grandes con mucha menos memoria. Los argumentos de herramientas en streaming grandes y las transcripciones largas siguen siendo ágiles.
-- 🔌 Modelos y proveedores: Usa Z.AI GLM-5.4 con una ventana de contexto de 1M. Dirige los modelos de Azure AI Foundry por nombre de implementación en OpenAI nativo. El razonamiento del proveedor se mantiene intacto a través de las llamadas a herramientas de Bedrock y del proxy de Gemini.
+- 💬 Chats largos: Guarda historiales de conversación grandes con mucha menos memoria. Los argumentos de herramientas en streaming grandes y las transcripciones largas siguen siendo ágiles.
+- 🔌 Modelos y proveedores: Usa Z.AI GLM-5.4 con una ventana de contexto de 1M. Dirige los modelos de Azure AI Foundry por nombre de implementación en OpenAI nativo. Se añadió Amazon Ergo 1.0 en Bedrock.
+- 🛠️ Correcciones: El razonamiento del proveedor se mantiene intacto a través de las llamadas a herramientas de Bedrock y del proxy de Gemini. El campo de ventana de contexto sigue siendo editable cuando lo borras.
 
 ## ¿Qué puede hacer Zoo Code por TI?
 

@@ -49,9 +49,9 @@ Zoo Code parteix de la base creada per Roo Code i continua ampliant-la amb:
 
 ## Novetats de Zoo Code v3.100.0
 
-- 🧪 Evals: Valora execucions reals de Zoo Code, repeteix-les i compara dos commits en un sol informe. Executa una avaluació aprovada per a un commit exacte des de GitHub Actions.
 - 💬 Xats llargs: Desa historials de conversa grans amb molta menys memòria. Els arguments d'eines en streaming grans i les transcripcions llargues es mantenen àgils.
-- 🔌 Models i proveïdors: Utilitza Z.AI GLM-5.4 amb una finestra de context d'1M. Adreça els models d'Azure AI Foundry pel nom de desplegament a l'OpenAI natiu. El raonament del proveïdor es manté intacte a través de les crides d'eines de Bedrock i del proxy de Gemini.
+- 🔌 Models i proveïdors: Utilitza Z.AI GLM-5.4 amb una finestra de context d'1M. Adreça els models d'Azure AI Foundry pel nom de desplegament a l'OpenAI natiu. Afegeix Amazon Ergo 1.0 a Bedrock.
+- 🛠️ Correccions: El raonament del proveïdor es manté intacte a través de les crides d'eines de Bedrock i del proxy de Gemini. El camp de la finestra de context es manté editable quan l'esborres.
 
 ## Què pot fer Zoo Code per TU?
 

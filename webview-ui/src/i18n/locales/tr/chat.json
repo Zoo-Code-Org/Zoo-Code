@@ -334,11 +334,11 @@
 		"support": "Lütfen <githubLink>GitHub</githubLink>'da bize yıldız vererek Zoo Code'u destekle.",
 		"release": {
 			"heading": "Zoo Code v3.100.0'deki yenilikler",
-			"highlight0": "🧪 Evals: Gerçek Zoo Code çalışmalarını puanla, tekrarla ve iki commiti tek raporda karşılaştır. GitHub Actions'tan tam olarak bir commit için onaylı bir değerlendirme çalıştır.",
+			"highlight0": "💬 Uzun sohbetler: Büyük konuşma geçmişlerini çok daha az bellekle kaydet. Büyük akış halindeki araç bağımsız değişkenleri ve uzun kayıtlar duyarlı kalır.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💬 Uzun sohbetler: Büyük konuşma geçmişlerini çok daha az bellekle kaydet. Büyük akış halindeki araç bağımsız değişkenleri ve uzun kayıtlar duyarlı kalır.",
-			"highlight2": "🔌 Modeller: 1M bağlam penceresiyle Z.AI GLM-5.4'ü kullan. Yerel OpenAI'da Azure AI Foundry modellerine dağıtım adıyla başvur.",
-			"highlight3": "🛠️ Düzeltmeler: Sağlayıcı akıl yürütmesi Bedrock ve Gemini proxy araç çağrılarından bozulmadan kalıyor. Bedrock'ta Amazon Ergo 1.0 yönlendirme ve fiyatları düzeltildi. Bağlam penceresi alanı temizlendiğinde düzenlenebilir kalıyor."
+			"highlight1": "🔌 Modeller: 1M bağlam penceresiyle Z.AI GLM-5.4'ü kullan. Yerel OpenAI'da Azure AI Foundry modellerine dağıtım adıyla başvur. Bedrock'a Amazon Ergo 1.0 eklendi.",
+			"highlight2": "🔧 Araç çağrıları: Sağlayıcı akıl yürütmesi Bedrock ve Gemini proxy araç çağrılarından bozulmadan kalıyor.",
+			"highlight3": "🛠️ Düzeltmeler: Bağlam penceresi alanı temizlendiğinde düzenlenebilir kalıyor."
 		}
 	},
 	"costs": {

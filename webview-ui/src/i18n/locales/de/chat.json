@@ -333,11 +333,11 @@
 		"support": "Bitte unterstütze Zoo Code, indem du uns auf <githubLink>GitHub</githubLink> einen Stern gibst.",
 		"release": {
 			"heading": "Neu in Zoo Code v3.100.0",
-			"highlight0": "🧪 Evals: Bewerte echte Zoo-Code-Läufe, wiederhole sie und vergleiche zwei Commits in einem Bericht. Führe eine genehmigte Evaluierung für einen genauen Commit über GitHub Actions aus.",
+			"highlight0": "💬 Lange Chats: Speichere große Konversationsverläufe mit deutlich weniger Arbeitsspeicher. Große gestreamte Tool-Argumente und lange Verläufe bleiben reaktionsschnell.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💬 Lange Chats: Speichere große Konversationsverläufe mit deutlich weniger Arbeitsspeicher. Große gestreamte Tool-Argumente und lange Verläufe bleiben reaktionsschnell.",
-			"highlight2": "🔌 Modelle: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Adresse Azure AI Foundry-Modelle über den Deployment-Namen im nativen OpenAI.",
-			"highlight3": "🛠️ Korrekturen: Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufe hinweg intakt. Routing und Preise von Amazon Ergo 1.0 in Bedrock sind korrigiert. Das Kontextfenster-Feld bleibt bearbeitbar, wenn du es leerst."
+			"highlight1": "🔌 Modelle: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Sprich Azure-AI-Foundry-Modelle über den Deployment-Namen im nativen OpenAI an. Amazon Ergo 1.0 ist neu in Bedrock.",
+			"highlight2": "🔧 Tool-Aufrufe: Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufe hinweg intakt.",
+			"highlight3": "🛠️ Korrekturen: Das Kontextfenster-Feld bleibt bearbeitbar, wenn du es leerst."
 		}
 	},
 	"costs": {

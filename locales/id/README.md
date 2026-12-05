@@ -48,9 +48,9 @@ Zoo Code dikembangkan di atas fondasi yang dibuat oleh Roo Code dan terus memper
 
 ## Yang baru di Zoo Code v3.100.0
 
-- 🧪 Evals: Nilai hasil run Zoo Code yang nyata, ulangi, dan bandingkan dua commit dalam satu laporan. Jalankan evaluasi yang disetujui untuk satu commit tertentu dari GitHub Actions.
 - 💬 Chat panjang: Simpan riwayat percakapan besar dengan memori jauh lebih sedikit. Argumen tool hasil streaming yang besar dan transkrip panjang tetap responsif.
-- 🔌 Model dan penyedia: Gunakan Z.AI GLM-5.4 dengan jendela konteks 1M. Akses model Azure AI Foundry dengan nama deployment di OpenAI native. Penalaran penyedia tetap utuh melalui pemanggilan tool Bedrock dan proxy Gemini.
+- 🔌 Model dan penyedia: Gunakan Z.AI GLM-5.4 dengan jendela konteks 1M. Akses model Azure AI Foundry dengan nama deployment di OpenAI native. Menambahkan Amazon Ergo 1.0 di Bedrock.
+- 🛠️ Perbaikan: Penalaran penyedia tetap utuh melalui pemanggilan tool Bedrock dan proxy Gemini. Kolom jendela konteks tetap dapat diedit saat dikosongkan.
 
 ## Apa yang Bisa Zoo Code Lakukan Untuk ANDA?
 

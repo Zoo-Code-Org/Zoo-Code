@@ -353,11 +353,11 @@
 		"support": "Please support Zoo Code by starring us on <githubLink>GitHub</githubLink>.",
 		"release": {
 			"heading": "What is new in Zoo Code v3.100.0",
-			"highlight0": "🧪 Evals: Grade real Zoo Code runs, repeat them, and compare two commits in one report. Run an approved evaluation for one exact commit from GitHub Actions.",
+			"highlight0": "💬 Long chats: Save large conversation histories with far less memory. Big streamed tool arguments and long transcripts stay responsive.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💬 Long chats: Save large conversation histories with far less memory. Big streamed tool arguments and long transcripts stay responsive.",
-			"highlight2": "🔌 Models: Use Z.AI GLM-5.4 with a 1M context window. Address Azure AI Foundry models by deployment name on native OpenAI.",
-			"highlight3": "🛠️ Fixes: Keep provider reasoning intact through Bedrock and Gemini proxy tool calls. Fix Amazon Ergo 1.0 routing and prices in Bedrock. Keep the context window field editable when cleared."
+			"highlight1": "🔌 Models: Use Z.AI GLM-5.4 with a 1M context window. Address Azure AI Foundry models by deployment name on native OpenAI. Add Amazon Ergo 1.0 in Bedrock.",
+			"highlight2": "🔧 Tool calls: Keep provider reasoning intact through Bedrock and Gemini proxy tool calls.",
+			"highlight3": "🛠️ Fixes: Keep the context window field editable when cleared."
 		}
 	},
 	"reasoning": {

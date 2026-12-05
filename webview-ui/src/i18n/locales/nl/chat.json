@@ -302,11 +302,11 @@
 		"support": "Steun Zoo Code door ons een ster te geven op <githubLink>GitHub</githubLink>.",
 		"release": {
 			"heading": "Nieuw in Zoo Code v3.100.0",
-			"highlight0": "🧪 Evals: Beoordeel echte Zoo Code-runs, herhaal ze en vergelijk twee commits in één rapport. Voer een goedgekeurde evaluatie uit voor één exacte commit vanuit GitHub Actions.",
+			"highlight0": "💬 Lange chats: Sla grote gespreksgeschiedenissen op met veel minder geheugen. Grote gestreamde toolargumenten en lange transcripts blijven responsief.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💬 Lange chats: Sla grote gespreksgeschiedenissen op met veel minder geheugen. Grote gestreamde toolargumenten en lange transcripts blijven responsief.",
-			"highlight2": "🔌 Modellen: Gebruik Z.AI GLM-5.4 met een contextvenster van 1M. Spreek Azure AI Foundry-modellen aan op de deployment-naam in native OpenAI.",
-			"highlight3": "🛠️ Oplossingen: Redeneren van de provider blijft intact via Bedrock- en Gemini-proxy-toolaanroepen. Routing en prijzen van Amazon Ergo 1.0 in Bedrock zijn gefixt. Het contextvensterveld blijft bewerkbaar na wissen."
+			"highlight1": "🔌 Modellen: Gebruik Z.AI GLM-5.4 met een contextvenster van 1M. Spreek Azure AI Foundry-modellen aan op de deployment-naam in native OpenAI. Amazon Ergo 1.0 is toegevoegd aan Bedrock.",
+			"highlight2": "🔧 Toolaanroepen: Redeneren van de provider blijft intact via Bedrock- en Gemini-proxy-toolaanroepen.",
+			"highlight3": "🛠️ Oplossingen: Het contextvensterveld blijft bewerkbaar na wissen."
 		}
 	},
 	"reasoning": {
