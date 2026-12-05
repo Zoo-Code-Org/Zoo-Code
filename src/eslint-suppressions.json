@@ -1034,16 +1034,6 @@
 			"count": 1
 		}
 	},
-	"services/code-index/embedders/__tests__/openai-compatible-rate-limit.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 15
-		}
-	},
-	"services/code-index/embedders/__tests__/openai-compatible.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 28
-		}
-	},
 	"services/code-index/embedders/__tests__/openai.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 10
