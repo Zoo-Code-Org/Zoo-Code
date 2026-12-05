@@ -53,49 +53,49 @@ function reuseText(
 export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 	const result: ClineMessage[] = []
 	let command:
-		| { index: number; chunks: string[]; previous?: { type: "ask" | "say"; text: string }; hasText: boolean }
+		| {
+				index: number
+				message: ClineMessage
+				chunks: string[]
+				previous?: { type: "ask" | "say"; text: string }
+				hasText: boolean
+		  }
 		| undefined
-	let mcp: { index: number; responses: string[] } | undefined
+	let mcp: { index: number; message: ClineMessage; responses: string[] } | undefined
 	const finishCommand = () => {
-		if (command) {
-			const message = result[command.index]
-			if (message) {
-				const chunks = command.chunks
-				const text = reuseText(commandTextCache, message, chunks, () => {
-					// Keep untouched output strings shared/lazy until a visible row needs them.
-					let combined = ""
-					for (const chunk of chunks) combined += chunk
-					return combined
-				})
-				result[command.index] = { ...message, text }
-			}
-		}
+		if (!command) return
+		const { index, message, chunks } = command
+		const text = reuseText(commandTextCache, message, chunks, () => {
+			// Keep untouched output strings shared/lazy until a visible row needs them.
+			let combined = ""
+			for (const chunk of chunks) combined += chunk
+			return combined
+		})
+		result[index] = { ...message, text }
 	}
 	const finishMcp = () => {
 		if (!mcp) return
-		const message = result[mcp.index]
-		if (!message) return
-		if (mcp.responses.length === 0) {
-			result[mcp.index] = { ...message }
+		const { index, message, responses } = mcp
+		if (responses.length === 0) {
+			result[index] = { ...message }
 			return
 		}
-		const responses = mcp.responses
 		const text = reuseText(mcpTextCache, message, [message.text ?? "", ...responses], () => {
-			const parsed = safeJsonParse<unknown>(message.text || "{}", {})
+			const parsed = safeJsonParse<unknown>(message.text, {})
 			const data = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}
 			return JSON.stringify({ ...data, response: responses.join("\n") })
 		})
-		result[mcp.index] = { ...message, text }
+		result[index] = { ...message, text }
 	}
 	for (const message of messages) {
 		if (!message) continue
 		if (message.type === "ask" && message.ask === "command") {
 			finishCommand()
-			command = { index: result.length, chunks: [message.text || ""], hasText: false }
+			command = { index: result.length, message, chunks: [message.text || ""], hasText: false }
 			result.push(message)
 		} else if (message.type === "ask" && message.ask === "use_mcp_server") {
 			finishMcp()
-			mcp = { index: result.length, responses: [] }
+			mcp = { index: result.length, message, responses: [] }
 			result.push(message)
 		} else if (message.ask === "command_output" || message.say === "command_output") {
 			if (!command) continue // Preserve legacy orphan-output filtering.

@@ -47,6 +47,20 @@ describe("consolidateCommands", () => {
 		expect(consolidateCommands(messages)).toEqual([{ ...messages[0], text: "run\nOutput:" + output }])
 	})
 
+	it.each([undefined, ""] as const)("consolidates responses for an MCP message with %s text", (text) => {
+		const request: ClineMessage = { ts: 1, type: "ask", ask: "use_mcp_server", text }
+		const response: ClineMessage = { ts: 2, type: "say", say: "mcp_server_response", text: "output" }
+		expect(consolidateCommands([request, response])).toEqual([{ ...request, text: '{"response":"output"}' }])
+	})
+
+	it("skips gaps left in a legacy transcript while preserving order", () => {
+		const messages = new Array<ClineMessage>(2)
+		const command: ClineMessage = { ts: 1, type: "ask", ask: "command", text: "run" }
+		messages[1] = command
+		messages.push({ ts: 2, type: "say", say: "command_output", text: "out" })
+		expect(consolidateCommands(messages)).toEqual([{ ...command, text: "run\nOutput:out" }])
+	})
+
 	it("keeps empty output optional and discards output with no matching request", () => {
 		const orphanCommand: ClineMessage = { ts: 1, type: "say", say: "command_output", text: "orphan" }
 		const orphanResponse: ClineMessage = { ts: 2, type: "say", say: "mcp_server_response", text: "orphan" }
