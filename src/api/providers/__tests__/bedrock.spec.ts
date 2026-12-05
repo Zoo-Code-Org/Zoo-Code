@@ -2262,14 +2262,18 @@ describe("AwsBedrockHandler", () => {
 			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
 		})
 
-		it("should still send temperature and budget_tokens thinking for older Claude Opus 4.6", async () => {
+		it("should send budget_tokens thinking and omit temperature for older Claude Opus 4.6", async () => {
 			// Regression guard: the adaptive-thinking branch must NOT activate for 4.6 or earlier.
+			// PR 2650 round 4 (thread 4688025467): budget_tokens thinking rejects a
+			// temperature change, so the request omits the key even when a custom
+			// value is set; before PR 2650 this path sent the getModelParams 1.0.
 			const opus46Handler = new AwsBedrockHandler({
 				apiModelId: "anthropic.claude-opus-4-6-v1",
 				awsAccessKey: "test-access-key",
 				awsSecretKey: "test-secret-key",
 				awsRegion: "us-east-1",
 				enableReasoningEffort: true,
+				modelTemperature: 0.5,
 			})
 
 			const generator = opus46Handler.createMessage("System prompt", messages)
@@ -2281,8 +2285,8 @@ describe("AwsBedrockHandler", () => {
 			// 4.6 still uses the budget_tokens-based thinking format.
 			expect(commandArg.additionalModelRequestFields?.thinking?.type).toBe("enabled")
 			expect(commandArg.additionalModelRequestFields?.thinking?.budget_tokens).toBeGreaterThan(0)
-			// 4.6 still accepts temperature.
-			expect(commandArg.inferenceConfig?.temperature).toBeDefined()
+			// Thinking on: no temperature key at all (not the raw 0.5, not a forced 1.0).
+			expect("temperature" in (commandArg.inferenceConfig ?? {})).toBe(false)
 		})
 
 		it("should detect adaptive-thinking models via cross-region inference prefix (us.anthropic.claude-opus-4-8)", async () => {
@@ -2359,7 +2363,8 @@ describe("AwsBedrockHandler", () => {
 
 		it("completePrompt should still send temperature for older Claude Opus 4.6 (non-stream path)", async () => {
 			// 4.6 and earlier still accept sampling parameters, so completePrompt must
-			// continue to send temperature for them.
+			// keep sending an explicit custom temperature for them. #242: an unset
+			// value omits the key (covered in temperature-omission.spec.ts).
 			const mockConverseCommand = vi.mocked(ConverseCommand)
 
 			const opus46Handler = new AwsBedrockHandler({
@@ -2367,6 +2372,7 @@ describe("AwsBedrockHandler", () => {
 				awsAccessKey: "test-access-key",
 				awsSecretKey: "test-secret-key",
 				awsRegion: "us-east-1",
+				modelTemperature: 0.5,
 			})
 
 			await opus46Handler.completePrompt("Test prompt")
@@ -2374,8 +2380,8 @@ describe("AwsBedrockHandler", () => {
 			expect(mockConverseCommand).toHaveBeenCalled()
 			const commandArg = mockConverseCommand.mock.calls[0][0] as any
 
-			// 4.6 must still receive temperature.
-			expect(commandArg.inferenceConfig?.temperature).toBeDefined()
+			// 4.6 must still receive the explicit custom temperature.
+			expect(commandArg.inferenceConfig?.temperature).toBe(0.5)
 		})
 
 		describe("custom ARN base model", () => {
@@ -2433,16 +2439,18 @@ describe("AwsBedrockHandler", () => {
 				})
 			})
 
-			it("keeps budget thinking and temperature for a Sonnet 4.5 base model", async () => {
+			it("keeps budget thinking and omits temperature for a Sonnet 4.5 base model", async () => {
 				const input = await sendFirstRequest(
 					createCustomArnHandler({
 						awsCustomArnBaseModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0",
 						enableReasoningEffort: true,
+						// PR 2650 round 4: a custom value is omitted while thinking is on.
+						modelTemperature: 0.5,
 					}),
 				)
 
 				expect(input).toMatchObject({ additionalModelRequestFields: { thinking: { type: "enabled" } } })
-				expect(input.inferenceConfig?.temperature).toBeDefined()
+				expect("temperature" in (input.inferenceConfig ?? {})).toBe(false)
 			})
 
 			it("sends no Anthropic fields for a non-Anthropic base model", async () => {
@@ -2457,7 +2465,8 @@ describe("AwsBedrockHandler", () => {
 				const input = await sendFirstRequest(handler)
 				expect(input.modelId).toBe(appProfileArn)
 				expect(input.additionalModelRequestFields).toBeUndefined()
-				expect(input.inferenceConfig?.temperature).toBeDefined()
+				// #242: no custom temperature set, so the key is omitted.
+				expect(input.inferenceConfig?.temperature).toBeUndefined()
 			})
 
 			it("uses the generic fallback with user limits when the model is not listed", () => {
@@ -2527,7 +2536,8 @@ describe("AwsBedrockHandler", () => {
 				const input = await sendFirstRequest(handler)
 				expect(input.modelId).toBe(profileArn)
 				expect(input.additionalModelRequestFields).toBeUndefined()
-				expect(input.inferenceConfig?.temperature).toBeDefined()
+				// #242: no custom temperature set, so the key is omitted.
+				expect(input.inferenceConfig?.temperature).toBeUndefined()
 			})
 
 			it("keeps the named model for a foundation-model ARN even with an explicit Other choice", () => {
