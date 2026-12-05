@@ -1957,6 +1957,82 @@ describe("Cline", () => {
 	})
 
 	describe("updateApiConfiguration", () => {
+		it("keeps the previous handler and settings when a profile switch fails at handler construction", async () => {
+			// Review cid 4747813720: the profile schema accepts an Azure AI Inference base URL
+			// together with the responses API, while the openai handler constructor rejects that
+			// combination. The reviewer's rename case is this failure followed by a rollback
+			// whose reverse pass skips the task, because the sticky profile name never moved to
+			// the new name - so the only thing that can leave the task consistent is this method
+			// not having touched anything yet.
+			const initialSettings: ProviderSettings = {
+				...mockApiConfig,
+				apiProvider: providerIdentifiers.openai,
+				openAiModelId: "gpt-4o-mini",
+				openAiBaseUrl: "https://example.services.ai.azure.com",
+				openAiApiKey: "azure-key",
+				openAiUseResponsesApi: false,
+			}
+			const cline = new Task({
+				provider: mockProvider,
+				apiConfiguration: { ...initialSettings },
+				task: "test task",
+				startTask: false,
+			})
+			const handlerBefore = cline["api"]
+			const settingsBefore = cline.apiConfiguration
+			const softLimitBefore = cline.toolRepetitionSoftLimit
+			// Premise: as stored the profile builds, and it says no responses api.
+			expect(cline.apiConfiguration.openAiUseResponsesApi).toBe(false)
+			const rejectedSettings: ProviderSettings = { ...settingsBefore, openAiUseResponsesApi: true }
+			// In-flight work is what makes the release queue observable: an idle task
+			// disposes a replaced handler at once, so only while work is leased can a handler
+			// queued for release be told apart from one that was never queued at all.
+			const endOfApiWork = cline["beginApiWork"]()
+			expect(() => cline.updateApiConfiguration(rejectedSettings)).toThrow(/\/openai\/v1 base URL/)
+			expect([...cline["retiredApis"]]).toEqual([])
+			endOfApiWork()
+			// The whole settings object, not the flag: a task that keeps the handler that
+			// rejected this profile must not report the switched profile's settings at all.
+			expect(cline.apiConfiguration).toEqual(settingsBefore)
+			expect(cline["api"]).toBe(handlerBefore)
+			// The soft tool-repetition limit is refreshed only by a switch that took effect,
+			// so it stays where the stored profile put it.
+			expect(cline.toolRepetitionSoftLimit).toBe(softLimitBefore)
+			await cline.dispose()
+		})
+
+		it("installs the new handler and the new settings together when construction succeeds", async () => {
+			// The other half of the same rule: once construction returns, both halves move.
+			// Without this row the change would also pass for a variant that builds the handler
+			// first and then installs neither half.
+			const initialSettings: ProviderSettings = {
+				...mockApiConfig,
+				apiProvider: providerIdentifiers.openai,
+				openAiModelId: "gpt-4o-mini",
+				openAiBaseUrl: "https://example.services.ai.azure.com",
+				openAiApiKey: "azure-key",
+				openAiUseResponsesApi: false,
+			}
+			const cline = new Task({
+				provider: mockProvider,
+				apiConfiguration: { ...initialSettings },
+				task: "test task",
+				startTask: false,
+			})
+			const handlerBefore = cline["api"]
+			const settingsBefore = cline.apiConfiguration
+			const softLimitBefore = cline.toolRepetitionSoftLimit
+			const nextSettings: ProviderSettings = { ...settingsBefore, openAiModelId: "gpt-4o" }
+			cline.updateApiConfiguration(nextSettings)
+			expect(cline["api"]).not.toBe(handlerBefore)
+			expect(cline.apiConfiguration).toEqual(nextSettings)
+			expect(cline.apiConfiguration.openAiModelId).toBe("gpt-4o")
+			// With no work leased, the replaced handler is released at once, so nothing is left
+			// queued behind it.
+			expect([...cline["retiredApis"]]).toEqual([])
+			expect(cline.toolRepetitionSoftLimit).toBe(softLimitBefore)
+			await cline.dispose()
+		})
 		it("refreshes the soft limit but preserves the task-level hard limit when the provider profile changes", () => {
 			const cline = new Task({
 				provider: mockProvider,
