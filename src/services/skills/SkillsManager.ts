@@ -34,7 +34,11 @@ function getFrontmatterLine(fileContent: string, key: string): { line: string; l
 	if (!match) {
 		return undefined
 	}
-	const linePattern = new RegExp(`^${key}\\s*:`)
+	// The key arrives as a variable; escape its regex metacharacters before interpolating so a
+	// key containing e.g. "de*s" or "(a+)+" cannot turn the pattern into a backtracking bomb
+	// (CWE-1333, review thread PRRT_kwDOSK-bwM7ACALw).
+	const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+	const linePattern = new RegExp(`^${escapedKey}\\s*:`)
 	const frontmatterLines = match[1].split(/\r?\n/)
 	const index = frontmatterLines.findIndex((line) => linePattern.test(line))
 	if (index === -1) {

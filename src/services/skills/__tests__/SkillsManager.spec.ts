@@ -246,7 +246,10 @@ describe("SkillsManager", () => {
 	it("should rewrite modeSlugs via gray-matter serialization without reflowing the description", async () => {
 		const skillDir = p(globalSkillsDir, "modes-skill")
 		const skillMd = p(skillDir, "SKILL.md")
-		const description = 'Use when implementing features. Triggers on: "TDD", "test-driven development"'
+		// Longer than js-yaml's default 80-column fold width: the dump options pin
+		// the single-line shape, so a dropped lineWidth folds the value and fails below.
+		const description =
+			'Use when implementing features. Triggers on: "TDD", "test-driven development", "red-green-refactor"'
 		const originalContent = `---
 name: modes-skill
 description: '${description}'
@@ -638,6 +641,10 @@ Instructions here.`
 				expect(logged.some((line) => line.includes("missing required 'name' field"))).toBe(false)
 				// The unescaped-double-quotes hint points at the exact problem.
 				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(true)
+				// The parse-failure log and the hint's second sentence are part of the
+				// reported cause, not decoration: pin both.
+				expect(logged.some((line) => line.includes("Failed to parse skill at"))).toBe(true)
+				expect(logged.some((line) => line.includes("Wrap the value in single quotes"))).toBe(true)
 
 				// The structured diagnostic captures the parse failure location.
 				const diagnostics = skillsManager.getSkillDiagnostics()
@@ -645,6 +652,56 @@ Instructions here.`
 				expect(diagnostics[0].path).toBe(badSkillMd)
 				expect(diagnostics[0].source).toBe("global")
 				expect(typeof diagnostics[0].message).toBe("string")
+				expect(diagnostics[0].line).toBe(3)
+				// The column is reported 1-based from the parser mark: an off-by-one
+				// mutation would still pass a >= 2 floor only if the mark is >= 3;
+				// pin the floor so a -1 mutation fails.
+				expect(typeof diagnostics[0].column).toBe("number")
+				expect(diagnostics[0].column).toBe(57)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("should keep the quote hint when the description line has whitespace before the colon", async () => {
+			const badSkillDir = p(globalSkillsDir, "ws-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["ws-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					return `---
+name: ws-skill
+description  : Use when implementing features. Triggers on: "TDD"
+---
+
+# Ws Skill`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+				// Property test for the escaped line pattern (FrontmatterKeyMatch.tla,
+				// NoBroadening): the literal key with optional whitespace and a colon
+				// still matches, so the hint points at line 3.
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(true)
+				const diagnostics = skillsManager.getSkillDiagnostics()
+				expect(diagnostics).toHaveLength(1)
 				expect(diagnostics[0].line).toBe(3)
 			} finally {
 				consoleErrorSpy.mockRestore()
@@ -699,6 +756,87 @@ description: Missing colon makes this invalid YAML
 			}
 		})
 
+		it("should skip a skill whose frontmatter has no description line (raw lookup misses)", async () => {
+			const badSkillDir = p(globalSkillsDir, "no-desc-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["no-desc-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					// A frontmatter with a YAML error and NO description line: the raw
+					// lookup misses (index -1), so the hint path must stay quiet instead
+					// of reading line -1 or undefined.line.
+					return `---
+name no-desc-skill
+description
+broken: [
+---
+
+# No Description`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("YAMLException"))).toBe(true)
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(false)
+				expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("should keep the quote hint for CRLF frontmatter", async () => {
+			const badSkillDir = p(globalSkillsDir, "crlf-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["crlf-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					// CRLF line endings: the frontmatter matcher tolerates them, so the
+					// raw lookup still finds the description line and the hint fires.
+					return `---\r\nname crlf-skill\r\ndescription: Use when "TDD"\r\n---\r\n\r\n# Crlf`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("YAMLException"))).toBe(true)
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(true)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
 		it("should skip skills with unterminated frontmatter and a dangling quote (no line hint)", async () => {
 			const badSkillDir = p(globalSkillsDir, "unclosed-skill")
 			const badSkillMd = p(badSkillDir, "SKILL.md")
