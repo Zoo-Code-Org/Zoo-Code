@@ -27,6 +27,206 @@ describe("MessageManager", () => {
 	})
 
 	describe("Basic rewind operations", () => {
+		it.each([false, true])(
+			"keeps the earlier API turn on a timestamp collision (shared ID=%s)",
+			async (sharedId) => {
+				const earlierUi = { ts: 300, type: "say", say: "user_feedback", messageId: "earlier-ui" }
+				const targetUi = {
+					ts: 300,
+					type: "say",
+					say: "user_feedback",
+					messageId: "target-ui",
+					text: "target prompt",
+				}
+				const earlierApi = { ts: 300, role: "user", content: "earlier prompt", messageId: "earlier-api" }
+				const targetApi = {
+					ts: 300,
+					role: "user",
+					content: "target prompt",
+					messageId: sharedId ? "target-ui" : "target-api",
+				}
+				mockTask.clineMessages = [earlierUi, targetUi]
+				mockTask.apiConversationHistory = [
+					earlierApi,
+					targetApi,
+					{ ts: 301, role: "assistant", content: "response" },
+				]
+
+				await manager.rewindToIndex(1, { apiCutoffTs: 300, apiCutoffMessageId: "target-ui", skipCleanup: true })
+
+				expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([earlierUi])
+				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi])
+			},
+		)
+		it("keeps earlier turns when a legacy prompt was written to API history later", async () => {
+			const earlierUi = {
+				ts: 300,
+				type: "say",
+				say: "user_feedback",
+				messageId: "earlier-ui",
+				text: "earlier prompt",
+			}
+			const selectedUi = { ...earlierUi, messageId: "selected-ui", text: "selected prompt" }
+			const earlierApi = { ts: 300, role: "user", content: "earlier prompt", messageId: "earlier-api" }
+			const toolResult = { ts: 300, role: "user", content: [{ type: "tool_result", tool_use_id: "result" }] }
+			const selectedApi = {
+				ts: 301,
+				role: "user",
+				messageId: "selected-api",
+				content: [{ type: "text", text: "<user_message>\nselected prompt\n</user_message>" }],
+			}
+			mockTask.clineMessages = [earlierUi, selectedUi]
+			mockTask.apiConversationHistory = [earlierApi, toolResult, selectedApi, { ts: 302, role: "assistant" }]
+
+			await manager.rewindToIndex(1, { apiCutoffMessageId: "selected-ui", skipCleanup: true })
+
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([earlierUi])
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi, toolResult])
+		})
+
+		it.each([
+			{ precedingTs: 300, selectedText: "unknown" },
+			{ precedingTs: 299, selectedText: "unknown" },
+			{ precedingTs: 300, selectedText: "first" },
+		])(
+			"leaves both histories intact when legacy timestamp alignment is ambiguous (%j)",
+			async ({ precedingTs, selectedText }) => {
+				mockTask.clineMessages = [
+					{ ts: precedingTs, type: "say", say: "user_feedback", messageId: "earlier", text: "first" },
+					{ ts: 300, type: "say", say: "user_feedback", messageId: "selected", text: selectedText },
+				]
+				mockTask.apiConversationHistory = [{ ts: 300, role: "user", messageId: "api-first", content: "first" }]
+
+				await expect(
+					manager.rewindToIndex(1, { apiCutoffMessageId: "selected", skipCleanup: true }),
+				).rejects.toThrow("Cannot identify the selected prompt")
+				expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+				expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+			},
+		)
+
+		it("keeps an earlier, separately saved turn with the same prompt text", async () => {
+			const earlierUi = { ts: 100, type: "say", say: "user_feedback", messageId: "earlier", text: "continue" }
+			const selectedUi = { ...earlierUi, ts: 200, messageId: "selected" }
+			const earlierApi = { ts: 101, role: "user", content: "continue" }
+			const assistant = { ts: 110, role: "assistant", content: "working" }
+			const selectedApi = { ...earlierApi, ts: 201 }
+			mockTask.clineMessages = [earlierUi, selectedUi]
+			mockTask.apiConversationHistory = [earlierApi, assistant, selectedApi]
+
+			await manager.rewindToIndex(1, { apiCutoffMessageId: "selected", skipCleanup: true })
+
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([earlierUi])
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi, assistant])
+		})
+
+		it.each(["approved", "denied"])(
+			"recognizes earlier %s feedback when the next prompt repeats it",
+			async (status) => {
+				const earlier = { ts: 100, type: "say", say: "user_feedback", messageId: "earlier", text: "yes" }
+				const selected = { ...earlier, ts: 200, messageId: "selected" }
+				const earlierApi = {
+					ts: 110,
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "approval",
+							content:
+								JSON.stringify({ status, feedback: "yes" }) +
+								(status === "approved" ? "\n\nTool output" : ""),
+						},
+					],
+				}
+				const assistant = { ts: 120, role: "assistant", content: "Proceed?" }
+				mockTask.clineMessages = [earlier, selected]
+				mockTask.apiConversationHistory = [earlierApi, assistant, { ts: 205, role: "user", content: "yes" }]
+				await manager.rewindToIndex(1, { apiCutoffMessageId: "selected", skipCleanup: true })
+				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([
+					earlierApi,
+					assistant,
+				])
+			},
+		)
+
+		it.each([
+			[
+				{ ts: 201, content: "selected" },
+				{ ts: 202, content: "selected" },
+			],
+			[
+				{ ts: 200, content: "tool one" },
+				{ ts: 200, content: "tool two" },
+			],
+		])("refuses ambiguous candidates before touching either history %#", async (first, second) => {
+			mockTask.clineMessages = [
+				{ ts: 101, type: "say", say: "user_feedback", messageId: "earlier", text: "earlier" },
+				{ ts: 200, type: "say", say: "user_feedback", messageId: "selected", text: "selected" },
+			]
+			mockTask.apiConversationHistory = [
+				{ role: "user", ...first },
+				{ role: "user", ...second },
+			]
+			await expect(manager.rewindToIndex(1, { apiCutoffMessageId: "selected" })).rejects.toThrow(
+				"Cannot identify the selected prompt",
+			)
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		})
+
+		it("matches wrapped feedback in a tool result and stops at the next prompt boundary", async () => {
+			const retained = {
+				ts: 200,
+				role: "user",
+				content: [{ type: "tool_result", tool_use_id: "prior", content: "unrelated output" }],
+			}
+			const wrapped = "<user_message>\nselected\n</user_message>"
+			mockTask.clineMessages = [
+				{ ts: 101, type: "say", say: "user_feedback", messageId: "earlier", text: "earlier" },
+				{ ts: 200, type: "say", say: "user_feedback", messageId: "selected", text: "selected" },
+				{ ts: 220, type: "say", say: "user_feedback", messageId: "next", text: "next" },
+			]
+			mockTask.apiConversationHistory = [
+				retained,
+				{
+					ts: 210,
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "feedback",
+							content: [{ type: "text", text: "Tool output\n" + wrapped }],
+						},
+					],
+				},
+				{ ts: 230, role: "user", content: wrapped },
+			]
+			await manager.rewindToIndex(1, { apiCutoffMessageId: "selected", skipCleanup: true })
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([retained])
+		})
+
+		it("does not discard a combined API turn that also contains an earlier prompt", async () => {
+			mockTask.clineMessages = [
+				{ ts: 299, type: "say", say: "user_feedback", messageId: "earlier", text: "first" },
+				{ ts: 300, type: "say", say: "user_feedback", messageId: "selected", text: "second" },
+			]
+			mockTask.apiConversationHistory = [
+				{
+					ts: 301,
+					role: "user",
+					content: [
+						{ type: "text", text: "<user_message>\nfirst\n</user_message>" },
+						{ type: "text", text: "<user_message>\nsecond\n</user_message>" },
+					],
+				},
+			]
+			await expect(
+				manager.rewindToIndex(1, { apiCutoffMessageId: "selected", skipCleanup: true }),
+			).rejects.toThrow("Cannot identify the selected prompt")
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		})
+
 		it("should remove messages at and after the target timestamp", async () => {
 			mockTask.clineMessages = [
 				{ ts: 100, say: "user", text: "First" },
