@@ -149,6 +149,39 @@
 \* failures, one green), five manual runs to read each violation trace, six per-invariant runs over
 \* ViewSaveFromCache. A manual or per-invariant run takes under a second and a six-config check.sh
 \* run about six seconds, java start included. Agent time is not measured.
+\* Fourth change (PR #2846, CR walkthrough row "Persistence Integrity = ERROR (lost-update)"):
+\* saveBaseline collapsed the whole save onto the cache baseline as soon as one key disputed, so a
+\* save disputing one field also carried the reader view's values for the fields the caller never
+\* touched and wrote them over the peer's post-scan values. The fix prices the delta per key against
+\* the reader view: saveDelta keeps a key only when the incoming value differs from the view and,
+\* while the view disagrees with the cache, also differs from the cache.
+\* Model: PeerSave2 now moves the title beside the field (the peer's post-scan write touches both),
+\* ViewSaveDisputed spreads the published record and disputes the field to "peer3" while leaving the
+\* title at the published value, and DisputedSaveKeepsPostScanPeerField pins that the post-scan title
+\* survives the save. PublishedSaveKeepsPeerField is now scoped to saves whose title is "own" (the
+\* ViewSave shape) so the disputed save does not falsify it, and PeerTitle is gated on ~viewSaved so
+\* a peer auto title written after a save cannot read as the save having lost the title. Per-config
+\* state counts moved with that scoping: 90/7/20/35/16/10/11.
+\* Expect: Fixed holds all seven invariants; ViewSaveDisputedFromCache (the collapse rule) fails
+\* DisputedSaveKeepsPostScanPeerField and holds the other six.
+\* Result: Fixed passes in 90 distinct states; ViewSaveDisputedFromCache fails
+\* DisputedSaveKeepsPostScanPeerField in 10 states - the collapse writes the view's title back over
+\* the peer's post-scan "peer2" title - and holds the other six; the five older variants keep their
+\* fail verdicts with moved counts. check.sh exits 0 over the seven configs.
+\* Review ratchet (fourth change): 1 covered, 1 added, 1 gap. Covered: PublishedSaveKeepsPeerField
+\* (third change, thread 4804929990) covers the view-base half of the same save path. Added:
+\* DisputedSaveKeepsPostScanPeerField for the CR walkthrough lost-update row (no thread id yet, the
+\* row text stands in). Gap: the stale-snapshot clause of saveDelta (a key whose incoming value still
+\* equals the cache baseline drops out) is not modeled - the spec has no pre-publish snapshot variable.
+\* Property test (fourth change): TaskHistoryStore.spec.ts, describe("save against the reader view
+\* (lost-update defense)"): the get() row and the getAll() row are red on the parent file (saveBaseline)
+\* with "peer summary" vs "peer summary 2" and green here; the stale-snapshot row pins the published
+\* record against a pre-publish save. Negative control: stashing TaskHistoryStore.ts fails the two
+\* rows and leaves 50 passing.
+\* Cost (fourth change): 9 TLC runs - three check.sh runs over seven configs (first six-config shape,
+\* two scoped reruns after model fixes), three per-config traces (Fixed violation, PeerTitle leak,
+\* discriminator check), four edit-and-rerun cycles. A check.sh run is about six seconds, java start
+\* included. Agent time is not measured.
 
 
 CONSTANT Mode
@@ -158,7 +191,7 @@ vars == <<hostCache, hostRead, scannedPeerField, disk, hostSnap, settled, saved,
 
 \* "own" is the value this host wrote. "peer" and "peer2" are the values the other host wrote, in
 \* scan order. "none" is unset.
-FieldVals == {"own", "peer", "peer2", "none"}
+FieldVals == {"own", "peer", "peer2", "peer3", "none"}
 Record == [field: FieldVals, title: FieldVals]
 NoRecord == <<>>
 
@@ -196,13 +229,14 @@ PeerSave ==
 PeerSave2 ==
     /\ disk # NoRecord
     /\ disk.field # "peer2"
-    /\ disk' = [field |-> "peer2", title |-> disk.title]
+    /\ disk' = [field |-> "peer2", title |-> "peer2"]
     /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved, viewSaved>>
 
 \* The other host sets the auto title. A settle by this host then reads it and skips its own write.
 PeerTitle ==
     /\ disk # NoRecord
     /\ disk.title # "peer"
+    /\ ~viewSaved
     /\ disk' = [field |-> disk.field, title |-> "peer"]
     /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved, viewSaved>>
 
@@ -282,7 +316,29 @@ ViewSave ==
     /\ viewSaved' = TRUE
     /\ UNCHANGED <<hostSnap, settled, saved>>
 
-Next == HostSave \/ PeerSave \/ PeerSave2 \/ PeerTitle \/ Reconcile \/ Settle \/ StaleSave \/ ViewSave
+\* A reader spreads the published record, contends its own field to "none" and leaves the title at
+\* the published value. The per-key delta carries only the contended field, so the title the peer
+\* moved after the scan stays on disk. ViewSaveDisputedFromCache is the collapse rule: one disputed
+\* key sends the whole delta against the stale cache baseline, so the untouched title rides the
+\* scan-time published value back over the newer peer value.
+ViewSaveDisputed ==
+    /\ hostRead # NoRecord
+    /\ disk # NoRecord
+    /\ disk.field = "peer2"
+    /\ disk.title = "peer2"
+    /\ ~saved
+    /\ ~settled
+    /\ ~viewSaved
+    /\ disk' = IF Mode = "ViewSaveDisputedFromCache"
+                  THEN [disk EXCEPT !.field = "peer3", !.title = hostRead.title]
+                  ELSE [disk EXCEPT !.field = "peer3"]
+    /\ hostCache' = disk'
+    /\ hostRead' = disk'
+    /\ scannedPeerField' = scannedPeerField
+    /\ viewSaved' = TRUE
+    /\ UNCHANGED <<hostSnap, settled, saved>>
+
+Next == HostSave \/ PeerSave \/ PeerSave2 \/ PeerTitle \/ Reconcile \/ Settle \/ StaleSave \/ ViewSave \/ ViewSaveDisputed
 
 Spec == Init /\ [][Next]_vars
 
@@ -310,6 +366,12 @@ PeerUpdateReachesReaders ==
 
 \* The save-baseline half of the third change: a save spread from the published record keeps the
 \* newer peer field on disk instead of writing the published value back over it.
-PublishedSaveKeepsPeerField == viewSaved => (disk # NoRecord /\ disk.field = "peer2")
+PublishedSaveKeepsPeerField == (viewSaved /\ disk.title = "own") => (disk # NoRecord /\ disk.field = "peer2")
+
+\* The fourth change: a disputed save carries only the keys the caller changed, so a save that
+\* contends one field keeps the title the peer moved after the scan instead of writing the
+\* scan-time published value back over it.
+DisputedSaveKeepsPostScanPeerField ==
+    (viewSaved /\ disk.field = "peer3") => (disk.title = "peer2")
 
 ====

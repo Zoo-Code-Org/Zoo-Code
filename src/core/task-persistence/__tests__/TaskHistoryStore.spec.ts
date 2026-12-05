@@ -530,6 +530,69 @@ describe("TaskHistoryStore", () => {
 		})
 	})
 
+	describe("save against the reader view (lost-update defense)", () => {
+		it("keeps a peer's post-scan fields when the caller saves one disputed change from get()", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "view-save", ts: 5000, status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+			const taskFile = path.join(tmpDir, "tasks", "view-save", GlobalFileNames.historyItem)
+			const peerView = { ...mine, tokensOut: 77, completionResultSummary: "peer summary" }
+			await fs.writeFile(taskFile, JSON.stringify(peerView))
+			await store.reconcile()
+			expect(store.get("view-save")?.tokensOut).toBe(77)
+
+			// The peer moves the record again after the scan: a save spread from get() must not
+			// carry the scan-time peer values back over them.
+			const peerAfter = { ...peerView, tokensOut: 88, completionResultSummary: "peer summary 2" }
+			await fs.writeFile(taskFile, JSON.stringify(peerAfter))
+
+			const held = store.get("view-save")!
+			await store.upsert({ ...held, tokensOut: 12 })
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf-8"))
+			expect(disk.tokensOut).toBe(12)
+			expect(disk.completionResultSummary).toBe("peer summary 2")
+		})
+
+		it("keeps a peer's post-scan fields when the caller saves from getAll()", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "view-save-all", ts: 5000, status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+			const taskFile = path.join(tmpDir, "tasks", "view-save-all", GlobalFileNames.historyItem)
+			const peerView = { ...mine, tokensOut: 77, completionResultSummary: "peer summary" }
+			await fs.writeFile(taskFile, JSON.stringify(peerView))
+			await store.reconcile()
+			expect(store.getAll()[0]?.tokensOut).toBe(77)
+
+			const peerAfter = { ...peerView, tokensOut: 88, completionResultSummary: "peer summary 2" }
+			await fs.writeFile(taskFile, JSON.stringify(peerAfter))
+
+			const held = store.getAll().find((item) => item.id === "view-save-all")!
+			await store.upsert({ ...held, tokensOut: 12 })
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf-8"))
+			expect(disk.tokensOut).toBe(12)
+			expect(disk.completionResultSummary).toBe("peer summary 2")
+		})
+
+		it("keeps the published record when a stale pre-publish snapshot saves a disputed key", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "stale-save", ts: 5000, status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+			const stale = { ...mine, tokensOut: 12 }
+			const taskFile = path.join(tmpDir, "tasks", "stale-save", GlobalFileNames.historyItem)
+			const peerView = { ...mine, tokensOut: 77, completionResultSummary: "peer summary" }
+			await fs.writeFile(taskFile, JSON.stringify(peerView))
+			await store.reconcile()
+
+			await store.upsert(stale)
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf-8"))
+			expect(disk.tokensOut).toBe(12)
+			expect(disk.completionResultSummary).toBe("peer summary")
+		})
+	})
+
 	describe("refreshedRecords bookkeeping", () => {
 		async function publishEntry(id: string, ts: number): Promise<void> {
 			const mine = makeHistoryItem({ id, ts, status: "active", tokensOut: 10 })

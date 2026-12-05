@@ -278,11 +278,12 @@ export class TaskHistoryStore {
 		// Merge: preserve existing metadata unless explicitly overwritten
 		const merged = existing ? { ...existing, ...item } : item
 
-		// A save spread from the reader view diffs against that view: the published peer fields are
-		// unchanged by the caller, so they must not ride the delta over a newer peer record on disk.
-		// A save whose disputed fields still carry the cache values - a stale snapshot taken before
-		// the publish - keeps the cache baseline, so the peer's newer record survives.
-		const delta = existing ? this.buildDelta(item.id, this.saveBaseline(existing, item), item) : { ...item }
+		// The delta is priced per key against the reader view (the record get()/getAll() publish):
+		// fields the caller left at the view never ride the delta over a newer peer record on
+		// disk. A key whose incoming value still carries the cache baseline - a stale snapshot
+		// taken before the publish - keeps the cache baseline and drops out, so the peer's newer
+		// record survives the stale save.
+		const delta = existing ? { id: item.id, ...this.saveDelta(item.id, existing, item) } : { ...item }
 		let written: HistoryItem
 		try {
 			written = await this.writeTaskFile(merged, delta)
@@ -957,27 +958,27 @@ export class TaskHistoryStore {
 	}
 
 	/**
-	 * The record a save diffs against. When a published record is still the reader view, a save
-	 * spread from that record differs from it only in the caller's own fields; diffing against the
-	 * older cache baseline instead would make every unchanged peer field look changed and write the
-	 * published values back over whatever a peer wrote after the scan. A save whose disputed fields
-	 * still carry the cache baseline values keeps the cache baseline, so the peer's newer record on
-	 * disk survives - the stale-snapshot defense the reader view leaves in place.
+	 * The per-key delta a save writes: each key the incoming item changes against the reader view
+	 * (the record get()/getAll() publish), so fields the caller left at the view never ride the
+	 * delta over a newer peer record on disk. A key whose incoming value still equals the cache
+	 * baseline while the view disagrees - a snapshot taken before the publish - keeps the cache
+	 * baseline and drops out of the delta, so the stale-snapshot defense stays in place.
 	 */
-	private saveBaseline(baseline: HistoryItem, item: HistoryItem): HistoryItem {
-		const view = this.readView(baseline.id)
-		if (view === undefined || view === baseline) {
-			return baseline
+	private saveDelta(id: string, cache: HistoryItem, item: HistoryItem): Partial<HistoryItem> {
+		const view = this.readView(id)
+		if (view === undefined || view === cache) {
+			return this.computeDelta(cache, item)
 		}
-		const baseRecord = baseline as Record<string, unknown>
+		const cacheRecord = cache as Record<string, unknown>
 		const viewRecord = view as Record<string, unknown>
-		const itemRecord = item as Record<string, unknown>
-		for (const key of Object.keys(baseRecord)) {
-			if (!deepEqual(baseRecord[key], viewRecord[key]) && !deepEqual(itemRecord[key], viewRecord[key])) {
-				return baseline
-			}
-		}
-		return view
+		return Object.fromEntries(
+			Object.entries(item as Record<string, unknown>).filter(([key, value]) => {
+				if (deepEqual(value, viewRecord[key])) {
+					return false
+				}
+				return !(deepEqual(value, cacheRecord[key]) && !deepEqual(cacheRecord[key], viewRecord[key]))
+			}),
+		) as Partial<HistoryItem>
 	}
 
 	/**
