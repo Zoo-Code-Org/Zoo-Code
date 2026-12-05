@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Dostawcy",
 		"modes": "Tryby",
+		"subagents": "Podagenci",
 		"mcp": "Serwery MCP",
 		"worktrees": "Worktrees",
 		"autoApprove": "Auto-zatwierdzanie",
@@ -708,6 +709,20 @@
 			"step2": "2. Uwierzytelnij się swoim kontem",
 			"step3": "3. Poświadczenia OAuth zostaną zapisane automatycznie",
 			"setupInstructions": "Instrukcja konfiguracji"
+		}
+	},
+	"subagents": {
+		"enable": {
+			"label": "Włącz podagentów",
+			"description": "Po włączeniu tryby pełnych narzędzi mogą tworzyć bezgłowych podagentów działających równolegle. Każdy podagent działa we własnym kontekście i zwraca do głównego czatu tylko podsumowanie."
+		},
+		"concurrency": {
+			"label": "Maksymalna liczba równoczesnych podagentów",
+			"description": "Ile podagentów może działać jednocześnie. Dodatkowe uruchomienia czekają w kolejce."
+		},
+		"maxTurns": {
+			"label": "Domyślna maksymalna liczba tur na podagenta",
+			"description": "Limit tur dla podagentów, których definicja go nie określa. Podagent, który osiągnie limit, zatrzymuje się i zwraca częściowe podsumowanie. 0 oznacza nieograniczony."
 		}
 	},
 	"checkpoints": {

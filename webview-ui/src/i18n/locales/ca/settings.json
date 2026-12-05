@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Proveïdors",
 		"modes": "Modes",
+		"subagents": "Subagents",
 		"mcp": "Servidors MCP",
 		"worktrees": "Worktrees",
 		"autoApprove": "Auto-aprovació",
@@ -707,6 +708,20 @@
 			"step2": "2. Autentica't amb el teu compte",
 			"step3": "3. Les credencials OAuth es desaran automàticament",
 			"setupInstructions": "Instruccions de configuració"
+		}
+	},
+	"subagents": {
+		"enable": {
+			"label": "Habilita els subagents",
+			"description": "Si està habilitat, els modes d'eines completes poden generar subagents headless que s'executen en paral·lel. Cada subagent treballa en el seu propi context i només retorna un resum al xat principal."
+		},
+		"concurrency": {
+			"label": "Màxim de subagents simultanis",
+			"description": "Quants subagents poden executar-se alhora. Les execucions addicionals esperen en una cua."
+		},
+		"maxTurns": {
+			"label": "Torns màxims predeterminats per subagent",
+			"description": "Límit de torns per als subagents la definició dels quals no n'estableix cap. Un subagent que assoleix el límit s'atura i retorna un resum parcial. 0 vol dir il·limitat."
 		}
 	},
 	"checkpoints": {

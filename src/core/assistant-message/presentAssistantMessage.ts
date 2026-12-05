@@ -17,6 +17,7 @@ import { buildAutoDenyReason } from "../auto-approval"
 
 import { AskIgnoredError } from "../task/AskIgnoredError"
 import { Task } from "../task/Task"
+import { isToolAllowedForSubagent } from "../subagents/toolFilter"
 
 import { listFilesTool } from "../tools/ListFilesTool"
 import { readFileTool } from "../tools/ReadFileTool"
@@ -34,6 +35,8 @@ import { askFollowupQuestionTool } from "../tools/AskFollowupQuestionTool"
 import { switchModeTool } from "../tools/SwitchModeTool"
 import { attemptCompletionTool, AttemptCompletionCallbacks } from "../tools/AttemptCompletionTool"
 import { newTaskTool } from "../tools/NewTaskTool"
+import { subagentTool } from "../tools/SubagentTool"
+import { getSubagentResultTool } from "../tools/GetSubagentResultTool"
 import { updateTodoListTool } from "../tools/UpdateTodoListTool"
 import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
@@ -368,6 +371,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				const includedTools = rawIncludedTools?.map((tool) => resolveToolAlias(tool))
 
 				try {
+					// A subagent definition's tool policy covers MCP calls too. The
+					// dynamic name resolves against the canonical `use_mcp_tool`
+					// entry, so a definition that denies MCP tools cannot be bypassed
+					// by calling a `mcp--server--tool` declaration directly.
+					if (cline.subagent && !isToolAllowedForSubagent(mcpBlock.name, cline.subagent.definition)) {
+						throw new Error(`Tool "${mcpBlock.name}" is not available to a subagent.`)
+					}
+
 					// Validate under the canonical "use_mcp_tool" name: the requirements map
 					// is keyed by canonical/alias names, so the dynamic mcp_* name would never
 					// key-match a disabledTools or excludedTools entry naming use_mcp_tool.
@@ -773,6 +784,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						stateExperiments,
 						includedTools,
 					)
+
+					// Flat two-level hierarchy: the child prompt omits tools outside
+					// its definition, and a hallucinated call is rejected here rather
+					// than delegating, switching the shared mode, spawning a nested
+					// run, or using a tool the definition excludes.
+					if (cline.subagent && !isToolAllowedForSubagent(block.name, cline.subagent.definition)) {
+						throw new Error(`Tool "${block.name}" is not available to a subagent.`)
+					}
 				} catch (error) {
 					cline.consecutiveMistakeCount++
 					// For validation errors (unknown tool, tool not allowed for mode), we need to:
@@ -806,6 +825,16 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				// (flushTelemetryInstallment), never as one event per tool call.
 				const recordName = toTelemetryToolName(block.name, isCustomTool, stateExperiments)
 				cline.recordToolUsage(recordName)
+
+				// A headless run reports tool starts so the live card can show a
+				// ticker. The hook is best-effort and never alters execution.
+				if (cline.subagent?.onToolUse) {
+					try {
+						cline.subagent.onToolUse(block.name, (block.params ?? {}) as Record<string, unknown>)
+					} catch {
+						// A progress hook must not fail a run.
+					}
+				}
 
 				// Track legacy format usage for read_file tool (for migration monitoring).
 				// Model ids on telemetry events are non-policy labels: a live
@@ -1023,8 +1052,27 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "new_task":
+					// A new_task ends this task. Stop every background child first;
+					// the parent leaves the stack and cannot collect their results.
+					await cline.stopBackgroundSubagents()
 					await checkpointSaveAndMark(cline)
 					await newTaskTool.handle(cline, block as ToolUse<"new_task">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "spawn_subagent":
+					await subagentTool.handle(cline, block as ToolUse<"spawn_subagent">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "get_subagent_result":
+					await getSubagentResultTool.handle(cline, block as ToolUse<"get_subagent_result">, {
 						askApproval,
 						handleError,
 						pushToolResult,
@@ -1159,6 +1207,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			// true when out of bounds. This gracefully allows the stream to
 			// continue on and all potential content blocks be presented.
 			// Last block is complete and it is finished executing
+			// A spawn tool result is pushed synchronously while it executes, so
+			// the turn can become ready even while the child keeps running.
 			cline.userMessageContentReady = true // Will allow `pWaitFor` to continue.
 		}
 

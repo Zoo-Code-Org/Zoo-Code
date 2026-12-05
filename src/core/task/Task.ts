@@ -31,6 +31,7 @@ import {
 	type ClineSay,
 	type ClineAsk,
 	type ExtensionState,
+	type ExtensionMessage,
 	type ToolProgressStatus,
 	type HistoryItem,
 	type PendingTaskAction,
@@ -101,7 +102,7 @@ import { formatResponse } from "../prompts/responses"
 import { SYSTEM_PROMPT } from "../prompts/system"
 import type { InstructionFailureCollector } from "../prompts/sections/custom-instructions"
 import { partitionDisabledToolsForProtocol } from "../prompts/tools/effective-tool-policy"
-import { buildNativeToolsArrayWithRestrictions } from "./build-tools"
+import { buildNativeToolsArrayWithRestrictions, describeAvailableSubagents } from "./build-tools"
 
 // core modules
 import { ToolRepetitionDetector } from "../tools/ToolRepetitionDetector"
@@ -150,6 +151,10 @@ import { detachOnAbort } from "../../api/providers/utils/abort-signal"
 import { getApiRequestTimeout } from "../../api/providers/utils/timeout-config"
 import { shouldAddUserMessageToHistory } from "./messageCounting"
 import { type TaskExecutionContext } from "./providerHandoff"
+import type { SubagentTaskContext } from "../subagents/types"
+import type { SubagentRunSnapshot } from "@roo-code/types"
+import { filterToolsForSubagent, filterAllowedFunctionNamesForSubagent } from "../subagents/toolFilter"
+import { SUBAGENT_TOOL_PROTOCOL } from "../subagents/prompt"
 import { abort, abortReason, initialRunState, type Ask, type RunEvent, type RunState } from "./run-state/runState"
 import { applyRunEvent, type RunRejection } from "./run-state/runStateShadow"
 import {
@@ -247,6 +252,35 @@ function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolutio
 
 const FORCED_CONTEXT_REDUCTION_PERCENT = 75 // Keep 75% of context (remove 25%) on context window errors
 const MAX_CONTEXT_WINDOW_RETRIES = 3 // Maximum retries for context window errors
+// A headless run may set `maxTurns` to 0 (unlimited). Retries are not turns, so
+// cap them to keep a failing provider from spending without a bound.
+const MAX_SUBAGENT_STREAM_RETRIES = 3
+
+/**
+ * Asks that end a headless run instead of returning an automatic answer.
+ *
+ * A child has no user to retry a failed request, raise a mistake limit or
+ * approve more spending. Answering "yes" would retry a failing request or
+ * keep a run alive past its intended end, so the run records the reason and
+ * stops at the next request boundary.
+ */
+function subagentTerminalAskReason(type: ClineAsk, text?: string): string | undefined {
+	switch (type) {
+		case "api_req_failed": {
+			const detail = text?.split("\n")[0]?.slice(0, 200)
+
+			return detail
+				? `The subagent stopped because the API request failed: ${detail}`
+				: "The subagent stopped because the API request failed"
+		}
+		case "mistake_limit_reached":
+			return "The subagent stopped after reaching its consecutive mistake limit"
+		case "auto_approval_max_req_reached":
+			return "The subagent stopped after reaching the auto-approval limit"
+		default:
+			return undefined
+	}
+}
 
 export interface ToolExecutionContext {
 	toolCallId: string
@@ -278,6 +312,15 @@ export interface TaskOptions extends CreateTaskOptions {
 	diffFuzzyThreshold?: number
 	/** Explicit task-local execution context for a delegated child. */
 	handoffExecutionContext?: TaskExecutionContext
+	/**
+	 * Runs this task as a headless subagent: no webview posting, non-interactive
+	 * asks, a restricted tool set and a turn cap.
+	 */
+	subagent?: SubagentTaskContext
+	/** Maximum API turns for a subagent run. Ignored for normal tasks. */
+	maxTurns?: number
+	/** Parent task id for a headless run that has no `parentTask` instance (worktrees). */
+	parentTaskId?: string
 }
 
 type AssistantMessagePersistenceResult = boolean
@@ -309,6 +352,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	readonly observationRegistry = new ObservationRegistry()
 
 	todoList?: TodoItem[]
+
+	/** Set only for headless subagent runs. */
+	readonly subagent?: SubagentTaskContext
+	readonly maxTurns?: number
+	subagentTurnCount = 0
+	subagentPartial = false
+	subagentStopRequested = false
+	/** Why a headless run ended on a terminal ask; absent when it did not. */
+	subagentTerminalError?: string
+	/** Final `attempt_completion` result of a headless run. */
+	subagentSummary?: string
+	/** First spawn tool call of the current turn; all spawns of a turn share it. */
+	private currentSubagentGroupId?: string
 
 	readonly rootTask: Task | undefined = undefined
 	readonly parentTask: Task | undefined = undefined
@@ -643,6 +699,99 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return true
 	}
 
+	/** True when the current assistant message asked for at least one spawn. */
+	private hasSubagentSpawnToolUse(): boolean {
+		return this.assistantMessageContent.some(
+			(block) => block.type === "tool_use" && block.name === "spawn_subagent",
+		)
+	}
+
+	/**
+	 * Returns the group id shared by every spawn of this turn. The first spawn's
+	 * run id is the group id, which makes the group stable across reloads
+	 * without extra persistence.
+	 */
+	public getSubagentGroupId(toolUseId: string): string {
+		this.currentSubagentGroupId ??= toolUseId
+		return this.currentSubagentGroupId
+	}
+
+	/**
+	 * Marks the current turn's spawn group complete. The children keep running
+	 * in the background; the manager persists the group once its last run
+	 * settles. Sealing does not wait, so the parent can make its next request.
+	 */
+	public sealSubagentGroup(): void {
+		const groupId = this.currentSubagentGroupId
+		this.currentSubagentGroupId = undefined
+
+		if (!groupId) {
+			return
+		}
+
+		const manager = this.providerRef.deref()?.getSubagentManager?.()
+
+		if (!manager) {
+			return
+		}
+
+		void manager.sealGroup(groupId).catch((error) => {
+			console.error(`[Task#sealSubagentGroup] failed to seal ${groupId}:`, error)
+		})
+	}
+
+	/**
+	 * Stops every headless child before the parent completes or delegates. A
+	 * task that has left the active turn cannot collect background results, so
+	 * the runs end with it instead of outliving it.
+	 */
+	public async stopBackgroundSubagents(): Promise<void> {
+		this.currentSubagentGroupId = undefined
+
+		const manager = this.providerRef.deref()?.getSubagentManager?.()
+
+		if (!manager) {
+			return
+		}
+
+		await manager.cancelAllForParent(this.taskId)
+		manager.clearStateForParent(this.taskId)
+	}
+
+	/**
+	 * Rewrites the leader `spawnSubagent` row with the final run snapshots so a
+	 * reloaded chat can render the group without the live update stream.
+	 */
+	public async updateSubagentGroupMessage(groupId: string, runs: SubagentRunSnapshot[]): Promise<void> {
+		const message = this.clineMessages.find((candidate) => {
+			if (candidate.type !== "say" || candidate.say !== "tool" || !candidate.text) {
+				return false
+			}
+
+			try {
+				const parsed = JSON.parse(candidate.text)
+				return parsed?.tool === "spawnSubagent" && parsed?.runId === groupId
+			} catch {
+				return false
+			}
+		})
+
+		if (!message || !message.text) {
+			return
+		}
+
+		try {
+			const parsed = JSON.parse(message.text)
+			message.text = JSON.stringify({ ...parsed, runs })
+			await this.saveClineMessages()
+			this.updateClineMessage(message).catch((error) => {
+				console.error("[Task#updateSubagentGroupMessage] updateClineMessage failed:", error)
+			})
+		} catch {
+			// A malformed row must not break run completion.
+		}
+	}
+
 	/**
 	 * Derives terminal tool-turn readiness from the protocol state instead of
 	 * relying exclusively on the presenter's one-shot boolean latch.
@@ -747,6 +896,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		rateLimitClock,
 		diffFuzzyThreshold,
 		handoffExecutionContext,
+		subagent,
+		maxTurns,
+		parentTaskId: optionsParentTaskId,
 	}: TaskOptions) {
 		super()
 		this.segments = segments
@@ -773,7 +925,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		this.taskId = historyItem ? historyItem.id : (taskId ?? uuidv7())
 		this.rootTaskId = historyItem ? historyItem.rootTaskId : rootTask?.taskId
-		this.parentTaskId = historyItem ? historyItem.parentTaskId : parentTask?.taskId
+		this.parentTaskId = historyItem ? historyItem.parentTaskId : (parentTask?.taskId ?? optionsParentTaskId)
 		this.childTaskId = undefined
 
 		this.metadata = {
@@ -817,6 +969,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		this.parentTask = parentTask
 		this.taskNumber = taskNumber
+		this.subagent = subagent
+		this.maxTurns = maxTurns
 		this.initialStatus = initialStatus ?? historyItem?.status
 		this.pendingAction = historyItem?.pendingAction
 
@@ -851,6 +1005,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.messageQueueStateChangedHandler = () => {
 			this.emit(RooCodeEventName.TaskUserMessage, this.taskId)
 			this.emit(RooCodeEventName.QueuedMessagesUpdated, this.taskId, this.messageQueueService.messages)
+			if (this.subagent) {
+				return
+			}
 			void this.providerRef
 				.deref()
 				?.postStateToWebviewThrottled()
@@ -1731,16 +1888,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Partial *asks* still flush, via the clause below — `Task#ask` adds them without
 		// `isAnswered`, so they keep the ordering guarantee that unanswered asks depend on.
 		const requiresImmediateState = message.type === "ask" && message.isAnswered !== true
-		try {
-			await provider?.postStateToWebviewThrottled()
-		} catch (error) {
-			console.error("[Task#addToClineMessages] postStateToWebviewThrottled failed:", error)
-		}
-		if (requiresImmediateState) {
+		if (!this.subagent) {
 			try {
-				await provider?.flushPostStateToWebviewThrottled()
+				await provider?.postStateToWebviewThrottled()
 			} catch (error) {
-				console.error("[Task#addToClineMessages] flushPostStateToWebviewThrottled failed:", error)
+				console.error("[Task#addToClineMessages] postStateToWebviewThrottled failed:", error)
+			}
+			if (requiresImmediateState) {
+				try {
+					await provider?.flushPostStateToWebviewThrottled()
+				} catch (error) {
+					console.error("[Task#addToClineMessages] flushPostStateToWebviewThrottled failed:", error)
+				}
 			}
 		}
 		this.emit(RooCodeEventName.Message, { action: "created", message })
@@ -1834,8 +1993,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async updateClineMessage(message: ClineMessage) {
 		const provider = this.providerRef.deref()
-		await provider?.postMessageToWebview({ type: "messageUpdated", clineMessage: message })
+		if (!this.subagent) {
+			await provider?.postMessageToWebview({ type: "messageUpdated", clineMessage: message })
+		}
 		this.emit(RooCodeEventName.Message, { action: "updated", message })
+	}
+
+	/**
+	 * Posts an extension message for interactive tasks. A headless subagent has
+	 * no screen, so every webview-only signal is dropped here rather than at
+	 * each call site.
+	 */
+	private async postToWebviewIfInteractive(message: ExtensionMessage): Promise<void> {
+		if (this.subagent) {
+			return
+		}
+		await this.providerRef.deref()?.postMessageToWebview(message)
 	}
 
 	/**
@@ -1891,7 +2064,26 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			const provider = this.providerRef.deref()
 			const existingStatus = provider?.taskHistoryStore.get(this.taskId)?.status
-			await provider?.updateTaskHistory(existingStatus ? { ...historyItem, status: existingStatus } : historyItem)
+			const item = existingStatus ? { ...historyItem, status: existingStatus } : historyItem
+			// A headless run is persisted for its transcript, but never broadcast to
+			// the webview's task list. It also carries the run metadata the history
+			// can use to link a transcript back to its parent turn.
+			if (this.subagent) {
+				await provider?.updateTaskHistory(
+					{
+						...item,
+						subagent: {
+							runId: this.subagent.runId,
+							groupId: this.subagent.groupId,
+							parentTaskId: this.parentTaskId ?? "",
+							agentName: this.subagent.definition.name,
+						},
+					},
+					{ broadcast: false },
+				)
+			} else {
+				await provider?.updateTaskHistory(item)
+			}
 		} catch (error) {
 			// The message array was persisted above; a metadata or task-history failure must
 			// not mask that write (see the method docs). The next saveClineMessages() call
@@ -1946,6 +2138,69 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// still alive until this promise resolves or rejects.)
 		if (this.abort) {
 			throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
+		}
+
+		// A headless subagent never blocks on the webview, but it must not bypass
+		// the approval policy either. Gated action asks (commands, tools, MCP use
+		// and protected writes) go through the same `checkAutoApproval` gate as the
+		// parent. With no user to answer an "ask" decision, only an explicit policy
+		// approval runs; everything else denies. Non-action asks (followup,
+		// completion_result, command_output, ...) keep the non-interactive answer.
+		if (this.subagent) {
+			const isGatedAsk =
+				isProtected === true || type === "command" || type === "tool" || type === "use_mcp_server"
+
+			if (!isGatedAsk) {
+				// A terminal ask fails the run: nobody can answer it, and "yes"
+				// would retry a failed request, clear the mistake limit or raise
+				// the approval limit for a run that must stop.
+				const terminalReason = subagentTerminalAskReason(type, text)
+
+				if (terminalReason) {
+					this.subagentTerminalError ??= terminalReason
+					return { response: "noButtonClicked" }
+				}
+
+				const answer = this.subagent.onAsk?.(type, text) ?? {
+					response: "yesButtonClicked" as ClineAskResponse,
+				}
+
+				if (type === "completion_result" && answer.response === "yesButtonClicked") {
+					this.subagentStopRequested = true
+				}
+
+				return answer
+			}
+
+			const gatedProvider = this.providerRef.deref()
+			const gatedState = gatedProvider ? await gatedProvider.getState() : undefined
+
+			// Re-check: an abort during the getState/checkAutoApproval awaits must
+			// not let a gated action through.
+			if (this.abort) {
+				throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
+			}
+
+			const approval = await checkAutoApproval({
+				state: gatedState,
+				cwd: this.cwd,
+				ask: type,
+				text,
+				isProtected,
+				dcgDecision: autoApprovalContext?.dcgDecision,
+				fileTargets: autoApprovalContext?.fileTargets,
+			})
+
+			if (approval.decision === "approve") {
+				return { response: "yesButtonClicked" }
+			}
+
+			// Deny, or an "ask" that nobody can answer. Report the structured denial
+			// (denylist, DCG, blanket, protected) back to the model.
+			return {
+				response: "noButtonClicked",
+				autoDenyDetail: approval.decision === "deny" ? approval.autoDeny : undefined,
+			}
 		}
 
 		let askTs: number
@@ -2747,6 +3002,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				experiments: state?.experiments,
 				apiConfiguration,
 				disabledTools: state?.disabledTools,
+				subagentsEnabled: state?.subagentsEnabled,
 				modelInfo: requestModelInfo,
 				includeAllToolsWithRestrictions: false,
 			})
@@ -2860,6 +3116,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	): Promise<undefined> {
 		if (this.abort) {
 			throw new Error(`[RooCode#say] task ${this.taskId}.${this.instanceId} aborted`)
+		}
+
+		if (this.subagent && type === "completion_result") {
+			this.subagentSummary = text ?? ""
 		}
 
 		if (partial !== undefined) {
@@ -3126,7 +3386,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// The todo list is already set in the constructor if initialTodos were provided
 			// No need to add any messages - the todoList property is already set
 
-			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
+			if (!this.subagent) {
+				await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
+			}
 
 			await this.say("text", task, images)
 
@@ -3684,7 +3946,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.emitFinalTokenUsageUpdate()
 
 		try {
-			await this.providerRef.deref()?.flushPostStateToWebviewThrottled()
+			if (!this.subagent) {
+				await this.providerRef.deref()?.flushPostStateToWebviewThrottled()
+			}
 		} catch (error) {
 			console.error(
 				`[Task#abortTask] flushPostStateToWebviewThrottled failed for ${this.taskId}.${this.instanceId}:`,
@@ -4037,6 +4301,26 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new Error(`[RooCode#recursivelyMakeRooRequests] task ${this.taskId}.${this.instanceId} aborted`)
 			}
 
+			// A terminal ask already failed this headless run. Stop at the next
+			// request boundary so no further request or retry is sent.
+			if (this.subagentTerminalError) {
+				return true
+			}
+
+			// A headless run stops at its turn cap at the request boundary, not
+			// only at the outer loop: one call to this method can send several
+			// requests through the stack. A retry of the current request belongs
+			// to the same turn. `maxTurns` of 0 means unlimited.
+			const isRequestRetry = (currentItem.retryAttempt ?? 0) > 0
+			if (this.subagent && !isRequestRetry) {
+				if (this.maxTurns !== undefined && this.maxTurns > 0 && this.subagentTurnCount >= this.maxTurns) {
+					this.subagentPartial = true
+					return true
+				}
+
+				this.subagentTurnCount++
+			}
+
 			if (this.consecutiveMistakeLimit > 0 && this.consecutiveMistakeCount >= this.consecutiveMistakeLimit) {
 				// Track consecutive mistake errors in telemetry via a named event.
 				// The reason is "unknown" because many paths increment consecutiveMistakeCount
@@ -4147,7 +4431,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			} satisfies ClineApiReqInfo)
 
 			await this.saveClineMessages()
-			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
+			if (!this.subagent) {
+				await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
+			}
 
 			try {
 				let cacheWriteTokens = 0
@@ -4277,6 +4563,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Yields only if the first chunk is successful, otherwise will
 				// allow the user to retry the request (most likely due to rate
 				// limit error, which gets thrown on the first chunk).
+				// The mistake-limit ask above can end a headless run; do not
+				// send the request it was asked about.
+				if (this.subagentTerminalError) {
+					return true
+				}
+
 				const requestApi = this.api
 				const requestApiConfiguration = { ...this.apiConfiguration }
 				const stream = this.attemptApiRequest(currentItem.retryAttempt ?? 0, {
@@ -4792,6 +5084,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						// Clean up partial state
 						await abortStream(cancelReason, streamingFailedMessage)
 
+						// A terminal ask caused this failure. The reason is already
+						// recorded; end the run instead of retrying or asking again.
+						if (this.subagentTerminalError) {
+							return true
+						}
+
 						if (this.abort) {
 							// A cancel can land during abortStream after cancelReason was computed; setAbortReason keeps the first reason.
 							this.setAbortReason("user_cancelled")
@@ -4883,6 +5181,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							console.error(
 								`[Task#${this.taskId}.${this.instanceId}] Stream failed, will retry: ${streamingFailedMessage}`,
 							)
+
+							// Retries are not turns, so an uncapped child would keep
+							// spending even with an unlimited `maxTurns`. Bound them.
+							if (this.subagent && (currentItem.retryAttempt ?? 0) >= MAX_SUBAGENT_STREAM_RETRIES) {
+								this.subagentTerminalError ??= `The subagent stopped after ${MAX_SUBAGENT_STREAM_RETRIES} failed stream retries: ${rawErrorMessage}`
+								return true
+							}
 
 							// Apply exponential backoff similar to first-chunk errors when auto-resubmit is enabled
 							const stateForBackoff = await this.providerRef.deref()?.getState()
@@ -5059,7 +5364,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				}
 
 				await this.saveClineMessages()
-				await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
+				if (!this.subagent) {
+					await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
+				}
 
 				// No legacy text-stream tool parser state to reset.
 
@@ -5258,6 +5565,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						)
 					}
 
+					// Seal the turn's spawn group after every tool block has executed.
+					// Sealing earlier races the presenter: the stream can end before
+					// the first spawn registers its group. The children keep running;
+					// the parent polls with get_subagent_result on a later turn.
+					if (this.hasSubagentSpawnToolUse()) {
+						this.sealSubagentGroup()
+					}
+
+					// A headless run accepts its own completion in `ask`; end the
+					// request loop here instead of sending another API request.
+					if (this.subagent && this.subagentStopRequested) {
+						return true
+					}
+
 					// If the model did not tool use, then we need to tell it to
 					// either use a tool or attempt_completion.
 					const didToolUse = this.assistantMessageContent.some(
@@ -5402,6 +5723,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		requestModelInfo?: ModelInfo,
 		failures?: InstructionFailureCollector,
 	): Promise<string> {
+		// A headless run uses its own agent prompt instead of the mode prompt.
+		// The protocol addendum keeps the completion contract even when a user
+		// writes a terse agent file.
+		if (this.subagent) {
+			return `${this.subagent.definition.systemPrompt}\n\n${SUBAGENT_TOOL_PROTOCOL}`
+		}
+
 		const { mcpEnabled } = requestState ?? {}
 		let mcpHub: McpHub | undefined
 		if (mcpEnabled ?? true) {
@@ -5632,7 +5960,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				`Forcing truncation to ${FORCED_CONTEXT_REDUCTION_PERCENT}% of current context.`,
 		)
 		// Send condenseTaskContextStarted to show in-progress indicator
-		await this.providerRef.deref()?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
+		await this.postToWebviewIfInteractive({ type: "condenseTaskContextStarted", text: this.taskId })
 
 		// Build tools for condensing metadata (same tools used for normal API calls)
 		const provider = this.providerRef.deref()
@@ -5646,6 +5974,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				experiments: state?.experiments,
 				apiConfiguration,
 				disabledTools: state?.disabledTools,
+				subagentsEnabled: state?.subagentsEnabled,
 				modelInfo,
 				includeAllToolsWithRestrictions: false,
 			})
@@ -5711,9 +6040,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		} finally {
 			// Notify webview that context management is complete (removes in-progress spinner)
 			// IMPORTANT: Must always be sent to dismiss the spinner, even on error
-			await this.providerRef
-				.deref()
-				?.postMessageToWebview({ type: "condenseTaskContextResponse", text: this.taskId })
+			await this.postToWebviewIfInteractive({ type: "condenseTaskContextResponse", text: this.taskId })
 		}
 	}
 
@@ -5889,9 +6216,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// This notification must be sent here (not earlier) because the early check uses stale token count
 			// (before user message is added to history), which could incorrectly skip showing the indicator
 			if (contextManagementWillRun && autoCondenseContext) {
-				await this.providerRef
-					.deref()
-					?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
+				await this.postToWebviewIfInteractive({ type: "condenseTaskContextStarted", text: this.taskId })
 			}
 
 			// Build tools for condensing metadata (same tools used for normal API calls)
@@ -5908,6 +6233,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						experiments: state?.experiments,
 						apiConfiguration,
 						disabledTools: state?.disabledTools,
+						subagentsEnabled: state?.subagentsEnabled,
 						modelInfo: requestModelInfo,
 						includeAllToolsWithRestrictions: false,
 					})
@@ -5985,9 +6311,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// This removes the in-progress spinner and allows the completed result to show
 				// IMPORTANT: Must always be sent to dismiss the spinner, even on error
 				if (contextManagementWillRun && autoCondenseContext) {
-					await this.providerRef
-						.deref()
-						?.postMessageToWebview({ type: "condenseTaskContextResponse", text: this.taskId })
+					await this.postToWebviewIfInteractive({
+						type: "condenseTaskContextResponse",
+						text: this.taskId,
+					})
 				}
 			}
 		}
@@ -6057,11 +6384,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				experiments: state?.experiments,
 				apiConfiguration,
 				disabledTools: state?.disabledTools,
+				subagentsEnabled: state?.subagentsEnabled,
 				modelInfo,
 				includeAllToolsWithRestrictions: supportsAllowedFunctionNames,
 			})
 			allTools = toolsResult.tools
 			allowedFunctionNames = toolsResult.allowedFunctionNames
+		}
+
+		if (this.subagent) {
+			// Headless runs use their definition's tool policy: no nested spawn,
+			// no delegation, no mode switch, no blocking question.
+			allTools = filterToolsForSubagent(allTools, this.subagent.definition)
+			allowedFunctionNames = filterAllowedFunctionNamesForSubagent(allowedFunctionNames, this.subagent.definition)
+		} else if (allTools.some((tool) => "function" in tool && tool.function?.name === "spawn_subagent")) {
+			// The parent prompt pays only for the agents this workspace exposes.
+			const catalog = this.providerRef.deref()?.getSubagentRegistry?.()?.getCatalog() ?? []
+			allTools = describeAvailableSubagents(allTools, catalog)
 		}
 
 		const shouldIncludeTools = allTools.length > 0
@@ -6161,7 +6500,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
-			if (autoApprovalEnabled) {
+			// A headless child never auto-retries a first-chunk failure: its
+			// `api_req_failed` ask is terminal, so the failure ends the run
+			// instead of recursing through an unbounded retry chain.
+			if (autoApprovalEnabled && !this.subagent) {
 				// Apply shared exponential backoff and countdown UX
 				await this.backoffAndAnnounce(retryAttempt, error)
 
@@ -6186,8 +6528,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				)
 
 				if (response !== "yesButtonClicked") {
-					// This will never happen since if noButtonClicked, we will
-					// clear current task, aborting this instance.
+					// A user denial clears the current task; a child's terminal
+					// ask records its reason and the request loop ends on it.
 					throw new Error("API request failed")
 				}
 

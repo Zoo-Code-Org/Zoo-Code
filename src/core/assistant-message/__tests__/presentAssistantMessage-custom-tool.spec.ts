@@ -34,6 +34,9 @@ vi.mock("../../tools/AttemptCompletionTool", () => ({
 vi.mock("../../tools/AskFollowupQuestionTool", () => ({
 	askFollowupQuestionTool: { handle: vi.fn().mockResolvedValue(undefined) },
 }))
+vi.mock("../../tools/NewTaskTool", () => ({
+	newTaskTool: { handle: vi.fn().mockResolvedValue(undefined) },
+}))
 
 // presentAssistantMessage records tool usage through TelemetryService.instance.
 vi.mock("@roo-code/telemetry", () => ({
@@ -47,6 +50,8 @@ vi.mock("@roo-code/telemetry", () => ({
 }))
 
 import { customToolRegistry } from "@roo-code/core"
+import { newTaskTool } from "../../tools/NewTaskTool"
+import { useMcpToolTool } from "../../tools/UseMcpToolTool"
 
 // The snapshot the presenter consumes; the getState doubles below deliberately
 // disagree with it so any surviving live-read re-entry is caught by assertions.
@@ -1079,6 +1084,208 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 
 			// Should not record usage for partial blocks
 			expect(mockTask.recordToolUsage).not.toHaveBeenCalled()
+		})
+	})
+
+	describe("Subagent hierarchy", () => {
+		it("rejects new_task from a headless subagent instead of delegating", async () => {
+			mockTask.subagent = {
+				runId: "run-1",
+				groupId: "group-1",
+				definition: {
+					name: "explore",
+					description: "Explores",
+					systemPrompt: "Explore.",
+					source: "builtin",
+				},
+			}
+			mockTask.assistantMessageContent = [
+				{
+					type: "tool_use",
+					id: "tool_call_delegate",
+					name: "new_task",
+					params: { mode: "code", message: "Do more work" },
+					nativeArgs: { mode: "code", message: "Do more work" },
+					partial: false,
+				},
+			]
+
+			await presentAssistantMessage(mockTask, baseSnapshot)
+
+			expect(newTaskTool.handle).not.toHaveBeenCalled()
+			expect(mockTask.userMessageContent).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						type: "tool_result",
+						tool_use_id: "tool_call_delegate",
+						is_error: true,
+						content: expect.stringContaining("not available to a subagent"),
+					}),
+				]),
+			)
+		})
+
+		it("rejects a tool outside the subagent definition's allowed set", async () => {
+			mockTask.subagent = {
+				runId: "run-1",
+				groupId: "group-1",
+				definition: {
+					name: "explore",
+					description: "Explores",
+					systemPrompt: "Explore.",
+					source: "builtin",
+					readonly: true,
+					tools: ["read_file"],
+				},
+			}
+			mockTask.assistantMessageContent = [
+				{
+					type: "tool_use",
+					id: "tool_call_write",
+					name: "write_to_file",
+					params: { path: "src/a.ts", content: "x" },
+					nativeArgs: { path: "src/a.ts", content: "x" },
+					partial: false,
+				},
+			]
+
+			await presentAssistantMessage(mockTask, baseSnapshot)
+
+			expect(mockTask.userMessageContent).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						type: "tool_result",
+						tool_use_id: "tool_call_write",
+						is_error: true,
+						content: expect.stringContaining("not available to a subagent"),
+					}),
+				]),
+			)
+		})
+
+		it("rejects an MCP tool call the subagent definition denies", async () => {
+			const handle = vi.spyOn(useMcpToolTool, "handle").mockResolvedValue(undefined)
+
+			try {
+				mockTask.subagent = {
+					runId: "run-1",
+					groupId: "group-1",
+					definition: {
+						name: "explore",
+						description: "Explores",
+						systemPrompt: "Explore.",
+						source: "builtin",
+						disallowedTools: ["use_mcp_tool"],
+					},
+				}
+				mockTask.providerRef = {
+					deref: () => ({
+						getMcpHub: () => ({ findServerNameBySanitizedName: () => "test-server" }),
+					}),
+				}
+				mockTask.assistantMessageContent = [
+					{
+						type: "mcp_tool_use",
+						id: "tool_call_mcp_denied",
+						name: "mcp--test-server--test-tool",
+						serverName: "test-server",
+						toolName: "test-tool",
+						arguments: {},
+						partial: false,
+					},
+				]
+
+				await presentAssistantMessage(mockTask, baseSnapshot)
+
+				// The deny list naming use_mcp_tool covers the dynamic mcp-- declaration.
+				expect(handle).not.toHaveBeenCalled()
+				expect(mockTask.userMessageContent).toEqual(
+					expect.arrayContaining([
+						expect.objectContaining({
+							type: "tool_result",
+							tool_use_id: "tool_call_mcp_denied",
+							is_error: true,
+							content: expect.stringContaining("not available to a subagent"),
+						}),
+					]),
+				)
+			} finally {
+				handle.mockRestore()
+			}
+		})
+
+		it("runs an MCP tool call the subagent definition allows", async () => {
+			const handle = vi.spyOn(useMcpToolTool, "handle").mockResolvedValue(undefined)
+
+			try {
+				mockTask.subagent = {
+					runId: "run-1",
+					groupId: "group-1",
+					definition: {
+						name: "explore",
+						description: "Explores",
+						systemPrompt: "Explore.",
+						source: "builtin",
+					},
+				}
+				mockTask.providerRef = {
+					deref: () => ({
+						getMcpHub: () => ({ findServerNameBySanitizedName: () => "test-server" }),
+					}),
+				}
+				mockTask.assistantMessageContent = [
+					{
+						type: "mcp_tool_use",
+						id: "tool_call_mcp_allowed",
+						name: "mcp--test-server--test-tool",
+						serverName: "test-server",
+						toolName: "test-tool",
+						arguments: {},
+						partial: false,
+					},
+				]
+
+				await presentAssistantMessage(mockTask, baseSnapshot)
+
+				expect(handle).toHaveBeenCalledTimes(1)
+			} finally {
+				handle.mockRestore()
+			}
+		})
+
+		it("allows a tool the subagent definition offers", async () => {
+			const handle = vi.spyOn(readFileTool, "handle").mockResolvedValue(undefined)
+
+			try {
+				mockTask.subagent = {
+					runId: "run-1",
+					groupId: "group-1",
+					definition: {
+						name: "explore",
+						description: "Explores",
+						systemPrompt: "Explore.",
+						source: "builtin",
+						readonly: true,
+						tools: ["read_file"],
+					},
+				}
+				mockTask.assistantMessageContent = [
+					{
+						type: "tool_use",
+						id: "tool_call_read",
+						name: "read_file",
+						params: { path: "src/a.ts" },
+						nativeArgs: { path: "src/a.ts" },
+						partial: false,
+					},
+				]
+
+				await presentAssistantMessage(mockTask, baseSnapshot)
+
+				expect(handle).toHaveBeenCalled()
+			} finally {
+				handle.mockRestore()
+			}
 		})
 	})
 })

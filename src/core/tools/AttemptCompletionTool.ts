@@ -221,6 +221,17 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 			const { response, text, images, queuedMessageId, segments } = await task.ask("completion_result", "", false)
 
 			if (response === "yesButtonClicked") {
+				// The parent is finished; its background children end with it. Wait for
+				// their last save so they cannot write after the completion is reported.
+				try {
+					await task.stopBackgroundSubagents()
+				} catch (error) {
+					console.error(
+						`[AttemptCompletionTool] Failed to stop background subagents for ${task.taskId}:`,
+						error,
+					)
+				}
+
 				// A stale history replay reruns this handler on a fresh Task instance for a
 				// subtask that already completed (and already emitted TaskCompleted) the first
 				// time through -- re-acknowledging it from history must not emit it again.
@@ -291,6 +302,17 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 				await provider.clearPendingTaskAction(task.taskId, pendingActionId)
 			}
 			return "continue"
+		}
+
+		// The child leaves the stack; its background children end with it.
+		try {
+			await task.stopBackgroundSubagents()
+		} catch (error) {
+			provider.log(
+				`[AttemptCompletionTool] Failed to stop background subagents for ${task.taskId}: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			)
 		}
 
 		pushToolResult("")

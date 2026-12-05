@@ -28,6 +28,7 @@
 	"sections": {
 		"providers": "Nhà cung cấp",
 		"modes": "Chế độ",
+		"subagents": "Tiểu tác nhân",
 		"mcp": "Máy chủ MCP",
 		"worktrees": "Worktrees",
 		"autoApprove": "Phê duyệt",
@@ -705,6 +706,20 @@
 			"step2": "2. Xác thực bằng tài khoản của bạn",
 			"step3": "3. Thông tin xác thực OAuth sẽ được lưu tự động",
 			"setupInstructions": "Hướng dẫn thiết lập"
+		}
+	},
+	"subagents": {
+		"enable": {
+			"label": "Bật tiểu tác nhân",
+			"description": "Khi được bật, các chế độ đầy đủ công cụ có thể tạo ra các tiểu tác nhân headless chạy song song. Mỗi tiểu tác nhân làm việc trong ngữ cảnh riêng và chỉ trả về một bản tóm tắt cho cuộc trò chuyện chính."
+		},
+		"concurrency": {
+			"label": "Số tiểu tác nhân đồng thời tối đa",
+			"description": "Bao nhiêu tiểu tác nhân có thể chạy cùng lúc. Các lần chạy thêm sẽ chờ trong hàng đợi."
+		},
+		"maxTurns": {
+			"label": "Số lượt tối đa mặc định cho mỗi tiểu tác nhân",
+			"description": "Giới hạn lượt cho tiểu tác nhân mà định nghĩa không đặt một lượt. Tiểu tác nhân đạt giới hạn sẽ dừng lại và trả về bản tóm tắt một phần. 0 có nghĩa là không giới hạn."
 		}
 	},
 	"checkpoints": {
