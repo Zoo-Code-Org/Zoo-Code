@@ -53,6 +53,130 @@ describe("Task.ask queued message drain", () => {
 		expect(result.text).toBe("picked answer")
 	})
 
+	// Mirrors the release protocol in condenseContextWithLease's finally: clear
+	// the field, then settle the promise it handed to waiters.
+	function installCondenseBarrier(task: Task): () => void {
+		let settle!: () => void
+		task["condenseHistoryBarrier"] = new Promise<void>((resolve) => {
+			settle = resolve
+		})
+		return () => {
+			task["condenseHistoryBarrier"] = undefined
+			settle()
+		}
+	}
+
+	it("holds the queued-message drain while a condense holds the history", async () => {
+		const task = await createTask()
+
+		// Stand in for condenseContextWithLease summarizing: it replaces the API
+		// history from a pre-condense snapshot, so the drain must not claim a
+		// queued message whose follow-up request would append turns the summary
+		// overwrites.
+		const releaseBarrier = installCondenseBarrier(task)
+		task.messageQueueService.addMessage("picked answer")
+
+		const askPromise = task.ask("followup", "Q?", false)
+
+		const premature = await Promise.race([
+			askPromise,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
+		])
+		expect(premature).toBe("pending")
+		// Not even claimed: the message is intact for the post-settle drain.
+		expect(task.messageQueueService.messages[0]?.text).toBe("picked answer")
+		expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+
+		releaseBarrier()
+		const result = await askPromise
+		expect(result).toMatchObject({ response: "messageResponse", text: "picked answer" })
+	})
+
+	it("holds a direct ask response while a condense holds the history", async () => {
+		const task = await createTask()
+
+		const releaseBarrier = installCondenseBarrier(task)
+
+		const askPromise = task.ask("followup", "Q?", false)
+
+		// The user resumes mid-summarize once the ask is waiting (the same
+		// deferred-delivery timing the other tests use). The response lands but
+		// stays pending: delivering it would let the follow-up request append
+		// turns the in-flight summary then overwrites.
+		await new Promise((resolve) => setTimeout(resolve, 50))
+		task.handleWebviewAskResponse("messageResponse", "answered mid-condense")
+
+		const premature = await Promise.race([
+			askPromise,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
+		])
+		expect(premature).toBe("pending")
+		// The response did land — only its delivery is held.
+		expect(task["askResponse"]).toBe("messageResponse")
+
+		releaseBarrier()
+		const result = await askPromise
+		expect(result).toMatchObject({ response: "messageResponse", text: "answered mid-condense" })
+	})
+
+	it("delivers a held direct response instead of draining a queued message", async () => {
+		const task = await createTask()
+
+		const releaseBarrier = installCondenseBarrier(task)
+		// A queued message lands while the condense holds the history.
+		task.messageQueueService.addMessage("queued while condensing")
+
+		const askPromise = task.ask("followup", "Q?", false)
+
+		// The user resumes directly mid-summarize. The drain gate must prefer
+		// the landed response: claiming the queued message now would overwrite
+		// the pending direct response the user is waiting on.
+		await new Promise((resolve) => setTimeout(resolve, 50))
+		task.handleWebviewAskResponse("messageResponse", "answered mid-condense")
+
+		const premature = await Promise.race([
+			askPromise,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
+		])
+		expect(premature).toBe("pending")
+		expect(task["askResponse"]).toBe("messageResponse")
+
+		releaseBarrier()
+		const result = await askPromise
+		// The direct response wins the ask...
+		expect(result).toMatchObject({ response: "messageResponse", text: "answered mid-condense" })
+		// ...and the queued message survives unclaimed for a later turn.
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued while condensing")
+	})
+
+	it("processQueuedMessages skips the drain while a direct response is held", async () => {
+		const task = await createTask()
+
+		// The condense completion paths call processQueuedMessages directly,
+		// inside the lease, before the barrier clears in the finally. A direct
+		// response the user already landed must survive: submitting the queued
+		// message runs handleWebviewAskResponse, which would overwrite it before
+		// the waiting ask could consume it.
+		task.messageQueueService.addMessage("queued while condensing")
+		task.handleWebviewAskResponse("messageResponse", "answered mid-condense")
+
+		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue()
+		vi.useFakeTimers()
+		task.processQueuedMessages()
+		vi.runAllTimers()
+		expect(submitSpy).not.toHaveBeenCalled()
+		// The queued message stays unclaimed for a later turn.
+		expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+
+		// Accept path: once the held response is gone, the drain proceeds again.
+		task["askResponse"] = undefined
+		task.processQueuedMessages()
+		vi.runAllTimers()
+		vi.useRealTimers()
+		expect(submitSpy).toHaveBeenCalledTimes(1)
+		expect(submitSpy).toHaveBeenCalledWith("queued while condensing", undefined, undefined, undefined, undefined)
+	})
+
 	it("forwards the queued message segments to the ask response", async () => {
 		const task = await createTask()
 		const segments = [{ text: "@/a", source: "user" as const }]

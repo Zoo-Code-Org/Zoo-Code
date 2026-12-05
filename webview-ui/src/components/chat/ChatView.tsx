@@ -259,6 +259,21 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		inputValueRef.current = inputValue
 	}, [inputValue])
 
+	// Every draft mutation — typed, pasted, dropped, recalled, inserted
+	// programmatically, or an image add/remove — changes one of these two
+	// values, so this single effect restarts the idle-condense countdown for
+	// all of them (individual call sites never need to signal). The host
+	// ignores the signal unless a countdown is armed, so extra signals are
+	// harmless. The first render mirrors pre-existing state, not an edit.
+	const idleDraftResetMountedRef = useRef(false)
+	useEffect(() => {
+		if (!idleDraftResetMountedRef.current) {
+			idleDraftResetMountedRef.current = true
+			return
+		}
+		vscode.postMessage({ type: "idleCondenseReset" })
+	}, [inputValue, selectedImages])
+
 	// Compute whether auto-approval is paused (user is typing in a followup)
 	const isFollowUpAutoApprovalPaused = useMemo(() => {
 		return !!(inputValue && inputValue.trim().length > 0 && clineAsk === "followup")
@@ -710,16 +725,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// Queue message if:
 				// - Task is busy (sendingDisabled)
 				// - API request in progress (isStreaming)
+				// - Context condensation in progress (isCondensing) - the queued
+				//   message drains via processQueuedMessages once it finishes
 				// - Queue has items (preserve message order during drain)
 				// - Command is running (command_output) - user's message should be queued for AI, not sent to terminal
 				if (
 					sendingDisabled ||
 					isStreaming ||
+					isCondensing ||
 					messageQueue.length > 0 ||
 					clineAskRef.current === "command_output"
 				) {
 					try {
-						console.log("queueMessage", text, images)
+						// Diagnostic only: never log message text or image data.
+						console.log("queueMessage", { textLength: text.length, imageCount: images.length })
 						postDraft({ type: "queueMessage" }, text, images, segments)
 					} catch (error) {
 						console.error(
@@ -787,6 +806,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			markFollowUpAsAnswered,
 			sendingDisabled,
 			isStreaming,
+			isCondensing,
 			messageQueue.length,
 			apiConfiguration.apiProvider,
 			segmentsFor,
@@ -1033,11 +1053,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 				case "condenseTaskContextStarted":
 					// Automatic condensation shows progress but never sets the manual wait.
+					// The cue is tagged with the task it belongs to, so a late cue from a
+					// task the user switched away from can't toggle this view's indicator.
 					if (isMessageForCurrentTask(message.text, currentTaskIdRef.current)) {
 						setIsCondensing(true)
 					}
 					break
 				case "condenseTaskContextResponse":
+					// Same task-identity guard as the started cue: a response from a
+					// previously condensing task must not clear the indicator while the
+					// current task's condense is still in flight. Lifting the manual wait
+					// via finishManualCondenseWait is the only send-enable path here, so an
+					// unrelated operation's send-disable is never clobbered.
 					if (message.text && isMessageForCurrentTask(message.text, currentTaskIdRef.current)) {
 						finishManualCondenseWait(message.text)
 						setIsCondensing(false)
@@ -1978,7 +2005,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				mode={mode}
 				setMode={setMode}
 				modeShortcutText={modeShortcutText}
-				isStreaming={isStreaming}
+				// A condense in progress (manual or idle) sends a real summarization
+				// request, so the Send button morphs to Stop: `handleStopTask`
+				// aborts the task, and `cancelCurrentRequest` aborts the in-flight
+				// summary through its task-owned controller.
+				isStreaming={isStreaming || isCondensing}
 				onStop={handleStopTask}
 				onEnqueueMessage={handleEnqueueCurrentMessage}
 			/>

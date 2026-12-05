@@ -51,3 +51,25 @@ describe("collapseCommandOutputByDefault global setting", () => {
 		expect(globalSettingsSchema.safeParse({ collapseCommandOutputByDefault: "true" }).success).toBe(false)
 	})
 })
+
+describe("idle condense global settings bounds", () => {
+	it.each([5, 50, 100])("accepts idleCondenseContextPercent %s", (value) => {
+		expect(globalSettingsSchema.parse({ idleCondenseContextPercent: value })).toEqual({
+			idleCondenseContextPercent: value,
+		})
+	})
+
+	it.each([4, 101, -5, 1.5])("rejects idleCondenseContextPercent %s", (value) => {
+		expect(globalSettingsSchema.safeParse({ idleCondenseContextPercent: value }).success).toBe(false)
+	})
+
+	it.each([0, 30, 180])("accepts idleCondenseTimeInSeconds %s", (value) => {
+		expect(globalSettingsSchema.parse({ idleCondenseTimeInSeconds: value })).toEqual({
+			idleCondenseTimeInSeconds: value,
+		})
+	})
+
+	it("rejects a negative idleCondenseTimeInSeconds", () => {
+		expect(globalSettingsSchema.safeParse({ idleCondenseTimeInSeconds: -1 }).success).toBe(false)
+	})
+})

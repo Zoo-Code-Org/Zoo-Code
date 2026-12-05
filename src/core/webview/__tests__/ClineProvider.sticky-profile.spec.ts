@@ -86,6 +86,7 @@ vi.mock("../../task/Task", () => ({
 			parentTask: options.parentTask,
 			updateApiConfiguration: vi.fn(),
 			setTaskApiConfigName: vi.fn(),
+			reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 			_taskApiConfigName: options.historyItem?.apiConfigName,
 			taskApiConfigName: options.historyItem?.apiConfigName,
 		}
@@ -375,6 +376,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				clineMessages: [],
 				apiConversationHistory: [],
 				updateApiConfiguration: vi.fn(),
+				reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 			}
 
 			// Add task to provider stack
@@ -433,6 +435,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 					taskId: "test-task-id",
 					setTaskApiConfigName: vi.fn<(name: string) => void>(),
 					updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+					reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 					emit: vi.fn(),
 				}
 				// Supplies only the members that profile activation touches on the current task.
@@ -503,6 +506,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				clineMessages: [],
 				apiConversationHistory: [],
 				updateApiConfiguration: vi.fn(),
+				reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 			}
 
 			// Add task to provider stack
@@ -561,6 +565,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				clineMessages: [],
 				apiConversationHistory: [],
 				updateApiConfiguration: vi.fn(),
+				reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 			}
 
 			await provider.addClineToStack(mockTask as any)
@@ -879,6 +884,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				clineMessages: [],
 				apiConversationHistory: [],
 				updateApiConfiguration: vi.fn(),
+				reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 			}
 
 			// Populate the store so persistStickyProviderProfileToCurrentTask finds the task
@@ -942,6 +948,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				clineMessages: [],
 				apiConversationHistory: [],
 				updateApiConfiguration: vi.fn(),
+				reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 			}
 
 			// Add task 1 to stack
@@ -1029,6 +1036,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				clineMessages: [],
 				apiConversationHistory: [],
 				updateApiConfiguration: vi.fn(),
+				reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 			}
 
 			// Add task to provider stack
