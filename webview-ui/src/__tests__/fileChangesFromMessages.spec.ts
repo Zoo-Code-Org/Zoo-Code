@@ -319,4 +319,63 @@ describe("fileChangesFromMessages", () => {
 			expect(entry.hasOriginalContent).toBe(false)
 		})
 	})
+
+	// `isAnswered` says that an ask was resolved, not that its edit was approved.
+	// A failed partial ask is finalized without running its edit. New records carry
+	// `toolApproval`; records from before that field keep the old rule (#2504).
+	describe("lists an answered edit if and only if it was approved (issue #2504)", () => {
+		const payload = JSON.stringify({ tool: "appliedDiff", path: "src/foo.ts", diff: "+line" })
+		const edit = (overrides: Partial<ClineMessage>) =>
+			msg({ type: "ask", ask: "tool", isAnswered: true, text: payload, ...overrides })
+
+		it("includes an edit the user approved", () => {
+			expect(fileChangesFromMessages([edit({ toolApproval: "approved" })])).toHaveLength(1)
+		})
+
+		it("includes an edit the automatic policy approved", () => {
+			expect(
+				fileChangesFromMessages([edit({ toolApproval: "approved", autoApprovalDecision: "approve" })]),
+			).toHaveLength(1)
+		})
+
+		it("excludes a partial ask the system closed after the tool failed: the edit never ran", () => {
+			expect(fileChangesFromMessages([edit({ toolApproval: "finalized" })])).toEqual([])
+		})
+
+		it("excludes a rejected edit", () => {
+			expect(fileChangesFromMessages([edit({ toolApproval: "rejected" })])).toEqual([])
+		})
+
+		it("keeps an answered edit whose record predates the outcome", () => {
+			expect(fileChangesFromMessages([edit({})])).toHaveLength(1)
+		})
+
+		// The invariant of docs/architecture/tla/FileChangesPanel.tla, over every
+		// record shape: a non-partial answered edit is in the panel exactly when it
+		// was approved. A record without an outcome follows the legacy answered rule.
+		const approvals = [undefined, "approved", "rejected", "finalized"] as const
+		const cases = [false, true].flatMap((partial) =>
+			[false, true].flatMap((isAnswered) =>
+				approvals.map((toolApproval) => {
+					const approved = toolApproval === undefined || toolApproval === "approved"
+					return {
+						name: `partial=${partial} answered=${isAnswered} toolApproval=${toolApproval}`,
+						message: msg({
+							type: "ask",
+							ask: "tool",
+							text: payload,
+							partial,
+							isAnswered,
+							...(toolApproval === undefined ? {} : { toolApproval }),
+						}),
+						expected: !partial && isAnswered && approved ? 1 : 0,
+					}
+				}),
+			),
+		)
+
+		it.each(cases)("truth table: $name -> $expected", ({ message, expected }) => {
+			expect(fileChangesFromMessages([message])).toHaveLength(expected)
+		})
+	})
 })

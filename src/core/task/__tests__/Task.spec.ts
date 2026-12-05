@@ -9493,14 +9493,13 @@ describe("Cline", () => {
 				startTask: false,
 			})
 
-			// Seed an unanswered tool ask so the lastToolAskIndex branch fires.
-			task.clineMessages.push({
-				ts: Date.now() - 1,
-				type: "ask",
-				ask: "tool",
-				text: "tool call",
-				partial: false,
-			})
+			// Seed the pending tool ask so the pendingToolAsk branch fires: the
+			// approval stamps the ask `ask()` waits on, the one at lastMessageTs.
+			const ts = Date.now() - 1
+			const messageId = "pending-tool-ask"
+			task.clineMessages.push({ ts, messageId, type: "ask", ask: "tool", text: "tool call", partial: false })
+			task.lastMessageTs = ts
+			task["pendingAskMessageId"] = messageId
 
 			task.handleWebviewAskResponse("yesButtonClicked")
 			await flushMicrotasks()
