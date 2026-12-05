@@ -1,5 +1,7 @@
 // npx vitest core/webview/__tests__/webviewMessageHandler.spec.ts
 
+import { customToolRegistry } from "@roo-code/core"
+
 import type { Mock } from "vitest"
 
 // Mock dependencies - must come before imports
@@ -3317,4 +3319,23 @@ describe("updateSettings with the display settings", () => {
 		expect(mockClineProvider.log).not.toHaveBeenCalled()
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("constructor", "x")
 	})
+})
+
+describe("custom tool refresh reports", () => {
+	afterEach(() => vi.restoreAllMocks())
+
+	it.each([{ failed: [] }, { failed: [{ file: "safe.ts", error: "Cannot read .env" }] }])(
+		"returns tools and load errors: %j",
+		async ({ failed }) => {
+			vi.spyOn(customToolRegistry, "loadFromDirectories").mockResolvedValueOnce({ loaded: [], failed })
+			const tools = [{ name: "available", description: "Available tool" }]
+			vi.spyOn(customToolRegistry, "getAllSerialized").mockReturnValueOnce(tools)
+			await webviewMessageHandler(mockClineProvider, { type: "refreshCustomTools" })
+			expect(mockClineProvider.postMessageToWebview).toHaveBeenLastCalledWith({
+				type: "customToolsResult",
+				tools,
+				error: failed.length ? failed.map(({ file, error }) => `${file}: ${error}`).join("\n") : undefined,
+			})
+		},
+	)
 })
