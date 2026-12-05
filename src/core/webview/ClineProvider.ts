@@ -152,6 +152,7 @@ import {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	parentStillAwaitsChild,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
@@ -546,9 +547,16 @@ export class ClineProvider
 				// saveClineMessages() omits the status field for top-level tasks, which causes
 				// the store's merge to preserve a stale "interrupted" status after completion.
 				// interrupted → completed is a valid VALID_TRANSITIONS path.
+				// A child whose parent still awaits it is exempt (#2677): recording it
+				// "completed" outside completeDelegatedChild makes every later
+				// attempt_completion skip the handoff as a stale replay.
 				try {
 					const existing = this.taskHistoryStore.get(taskId)
-					if (existing && existing.status !== "completed") {
+					if (
+						existing &&
+						existing.status !== "completed" &&
+						!parentStillAwaitsChild(existing, (parentId) => this.taskHistoryStore.get(parentId))
+					) {
 						await this.updateTaskHistory({ ...existing, status: "completed" })
 					}
 				} catch (err) {

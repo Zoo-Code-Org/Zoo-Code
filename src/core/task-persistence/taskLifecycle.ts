@@ -130,3 +130,25 @@ export function abandonDelegatedChild(
 		},
 	}
 }
+
+/**
+ * True when a parent record still delegates to and awaits this child. Only
+ * completeDelegatedChild may record a still-awaited child "completed", and it
+ * frees the parent in the same atomic step (#2677). Any other "completed"
+ * write over such a child poisons the return gate: every later
+ * attempt_completion reads "completed", skips the handoff as a stale replay,
+ * and the result never reaches the orchestrator.
+ */
+export function parentStillAwaitsChild(
+	child: HistoryItem,
+	getParent: (parentTaskId: string) => HistoryItem | undefined,
+): boolean {
+	if (!child.parentTaskId) {
+		return false
+	}
+	const parent = getParent(child.parentTaskId)
+	if (!parent) {
+		return false
+	}
+	return (parent.status === "delegated" || parent.status === "active") && parent.awaitingChildId === child.id
+}
