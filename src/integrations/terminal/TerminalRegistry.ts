@@ -220,6 +220,20 @@ export class TerminalRegistry {
 		taskId?: string,
 		provider: RooTerminalProvider = "vscode",
 	): Promise<RooTerminal> {
+		// Re-validate idle terminals before reuse (#704): a VS Code terminal
+		// whose shell integration died keeps exitStatus undefined, so isClosed()
+		// never filters it and every command would replay the shell-integration
+		// timeout on it. Recycle it so the selection below spawns a replacement.
+		// A dead terminal that holds output no consumer read yet waits for its
+		// reader (getEnvironmentDetails): recycleTerminal keeps it, and the
+		// selection gates below skip it, so it is never reused.
+		// The for-of walks a snapshot; recycleTerminal reassigns this.terminals.
+		for (const terminal of this.terminals) {
+			if (!terminal.busy && terminal.hasLostShellIntegration()) {
+				this.recycleTerminal(terminal.id)
+			}
+		}
+
 		const terminals = this.getAllTerminals()
 		const reuseKey = provider === "vscode" ? Terminal.getReuseKey() : provider
 		let terminal: RooTerminal | undefined
@@ -228,7 +242,13 @@ export class TerminalRegistry {
 		// matching directory.
 		if (taskId) {
 			terminal = terminals.find((t) => {
-				if (t.busy || t.taskId !== taskId || t.provider !== provider || t.reuseKey !== reuseKey) {
+				if (
+					t.busy ||
+					t.hasLostShellIntegration() ||
+					t.taskId !== taskId ||
+					t.provider !== provider ||
+					t.reuseKey !== reuseKey
+				) {
 					return false
 				}
 
@@ -245,7 +265,7 @@ export class TerminalRegistry {
 		// Second priority: Find any available terminal with matching directory.
 		if (!terminal) {
 			terminal = terminals.find((t) => {
-				if (t.busy || t.provider !== provider || t.reuseKey !== reuseKey) {
+				if (t.busy || t.hasLostShellIntegration() || t.provider !== provider || t.reuseKey !== reuseKey) {
 					return false
 				}
 
@@ -357,6 +377,56 @@ export class TerminalRegistry {
 			ShellIntegrationManager.zshCleanupTmpDir(t.id)
 			return false
 		})
+	}
+
+	/**
+	 * True when a terminal holds output that no consumer read yet: completed
+	 * processes with unretrieved output, or an active process with some. This
+	 * is the predicate getBackgroundTerminals uses to list terminals.
+	 */
+	private static hasUnreadOutput(terminal: RooTerminal): boolean {
+		return terminal.getProcessesWithOutput().length > 0 || Boolean(terminal.process?.hasUnretrievedOutput())
+	}
+
+	/**
+	 * Removes a terminal from the registry and closes its VS Code terminal
+	 * ("recycle"), so the next getOrCreateTerminal() spawns a replacement
+	 * (#704). Busy terminals are never recycled: a recycle targets terminals
+	 * that failed shell-integration revalidation while idle. Terminals that
+	 * hold unread output wait for their reader (see getOrCreateTerminal).
+	 */
+	public static recycleTerminal(id: number): void {
+		const terminal = this.terminals.find((t) => t.id === id)
+
+		if (!terminal || terminal.busy) {
+			return
+		}
+
+		// Do not dispose while a submitted execution may still be running:
+		// executeCommand() ran, then the stream start timed out. The
+		// onDidEndTerminalShellExecution handler clears activeShellExecution,
+		// releasing this deferral; the next getOrCreateTerminal() sweep then
+		// recycles the terminal (#704). Reuse stays blocked meanwhile by the
+		// hasLostShellIntegration() selection gates.
+		if (terminal instanceof Terminal && terminal.activeShellExecution !== undefined) {
+			return
+		}
+
+		// Output no consumer read yet stays reachable. The getOrCreateTerminal
+		// sweep recycles the terminal again once the output is read (#704).
+		if (this.hasUnreadOutput(terminal)) {
+			return
+		}
+
+		if (terminal instanceof Terminal && !terminal.isClosed()) {
+			try {
+				terminal.terminal.dispose()
+			} catch (error) {
+				console.error(`[TerminalRegistry] Error disposing terminal ${id} on recycle:`, error)
+			}
+		}
+
+		this.removeTerminal(id)
 	}
 
 	/**

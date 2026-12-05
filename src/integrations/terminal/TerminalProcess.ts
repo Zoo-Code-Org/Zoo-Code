@@ -222,6 +222,11 @@ export class TerminalProcess extends BaseTerminalProcess {
 			// Stream timeout or other error occurred
 			console.error("[Terminal Process] Stream error:", error.message)
 
+			// Deliberately keep terminal.activeShellExecution set: it is the
+			// signal TerminalRegistry.recycleTerminal uses to refuse disposal
+			// while this submitted execution may still be running; only the
+			// onDidEndTerminalShellExecution handler may clear it here.
+
 			// Emit completed event with error message
 			this.emit(
 				"completed",

@@ -16,6 +16,12 @@ export class Terminal extends BaseTerminal {
 
 	public activeShellExecution?: vscode.TerminalShellExecution
 
+	// Shell-integration liveness tracking (#704): seen records that the
+	// integration wait passed at least once; lost records an observed
+	// no_shell_integration failure on a terminal that had passed it before.
+	private shellIntegrationSeen: boolean = false
+	private shellIntegrationLost: boolean = false
+
 	constructor(id: number, terminal: vscode.Terminal | undefined, cwd: string) {
 		super("vscode", id, cwd, Terminal.getReuseKey())
 
@@ -59,6 +65,12 @@ export class Terminal extends BaseTerminal {
 		if (Terminal.getTerminalZdotdir() && !Terminal.getTerminalProfile()) {
 			ShellIntegrationManager.terminalTmpDirs.set(id, env.ZDOTDIR)
 		}
+
+		// An adopted terminal may already have integration active, which counts
+		// as a confirmed start (#704).
+		if (terminal?.shellIntegration) {
+			this.shellIntegrationSeen = true
+		}
 	}
 
 	/**
@@ -77,11 +89,31 @@ export class Terminal extends BaseTerminal {
 		return this.terminal.exitStatus !== undefined
 	}
 
+	/**
+	 * True when this terminal can no longer run shell-integrated commands:
+	 * the integration wait passed before, but VS Code no longer reports the
+	 * integration (the shell behind the terminal died), or a command already
+	 * observed the loss. exitStatus stays undefined for such terminals, so
+	 * isClosed() cannot catch them (#704).
+	 */
+	public override hasLostShellIntegration(): boolean {
+		return this.shellIntegrationLost || (this.shellIntegrationSeen && !this.terminal.shellIntegration)
+	}
+
 	public override runCommand(command: string, callbacks: RooTerminalCallbacks): RooTerminalProcessResultPromise {
 		// We set busy before the command is running because the terminal may be
 		// waiting on terminal integration, and we must prevent another instance
 		// from selecting the terminal for use during that time.
 		this.busy = true
+
+		// TRUE only when an earlier command or an adopted report proved this
+		// terminal integrated before this call (#704). A terminal that passes
+		// the wait for the first time inside this call is still cold.
+		const confirmedBefore = this.shellIntegrationSeen
+
+		// cmd.exe cannot report shell integration (VS Code issue #164646): a
+		// failure there is a platform property, not a death.
+		const integrationImpossible = Terminal.isActiveShellCmdExe()
 
 		const process = new TerminalProcess(this)
 		process.command = command
@@ -94,7 +126,18 @@ export class Terminal extends BaseTerminal {
 		process.once("completed", (output) => callbacks.onCompleted(output, process))
 		process.once("shell_execution_started", (pid) => callbacks.onShellExecutionStarted(pid, process))
 		process.once("shell_execution_complete", (details) => callbacks.onShellExecutionComplete(details, process))
-		process.once("no_shell_integration", (details) => callbacks.onNoShellIntegration?.(details, process))
+		process.once("no_shell_integration", (details) => {
+			// A proven terminal that fails the integration wait or the stream
+			// start is dead: the shell behind it died mid-session, and VS Code
+			// can keep the integration object (#704). Record the loss so the
+			// next selection recycles the terminal. The submitted command is
+			// not replayed.
+			if (confirmedBefore && !integrationImpossible) {
+				this.shellIntegrationLost = true
+			}
+
+			callbacks.onNoShellIntegration?.(details, process)
+		})
 
 		const promise = new Promise<void>((resolve, reject) => {
 			// Set up event handlers
@@ -104,7 +147,7 @@ export class Terminal extends BaseTerminal {
 				reject(error)
 			})
 
-			if (Terminal.isActiveShellCmdExe()) {
+			if (integrationImpossible) {
 				// Keep this defensive fallback for callers that invoke Terminal.runCommand()
 				// directly instead of routing through executeCommandInTerminal().
 				// cmd.exe cannot emit OSC 633;A — skip the timeout entirely and go
@@ -126,6 +169,9 @@ export class Terminal extends BaseTerminal {
 						// Clean up temporary directory if shell integration is available, zsh did its job:
 						ShellIntegrationManager.zshCleanupTmpDir(this.id)
 
+						// The wait passed: this terminal is proven integrated (#704).
+						this.shellIntegrationSeen = true
+
 						// Run the command in the terminal
 						void process.run(command).catch((error) => process.emit("error", error))
 					})
@@ -134,6 +180,10 @@ export class Terminal extends BaseTerminal {
 
 						// Clean up temporary directory if shell integration is not available
 						ShellIntegrationManager.zshCleanupTmpDir(this.id)
+
+						// A terminal that passed the wait before and now fails it is
+						// dead (#704): the no_shell_integration handler records the
+						// loss so the next selection recycles it instead of reusing it.
 
 						process.emit("no_shell_integration", {
 							message: `Shell integration initialization sequence '\\x1b]633;A' was not received within ${Terminal.getShellIntegrationTimeout() / 1000}s. Shell integration has been disabled for this terminal instance. Increase the timeout in the settings if necessary.`,
