@@ -18,7 +18,7 @@ function deferred() {
 	return { promise, resolve }
 }
 
-// Invariant: JsonWriteMetadata.SameFileSerialized. All aliases share the writer's lock.
+// Invariant: JsonFileLockIdentity.SameFileSerialized. All aliases share the writer's lock.
 describe("JSON file lock identity", () => {
 	const linkKinds = ["directory", "file"].filter((link) => link !== "file" || process.platform !== "win32")
 	afterEach(() => vi.restoreAllMocks())
