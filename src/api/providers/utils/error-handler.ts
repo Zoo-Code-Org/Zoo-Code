@@ -149,9 +149,8 @@ export function handleProviderError(
 	}
 
 	// Non-Error: wrap with provider-specific prefix
-	const transformedMessage = options?.messageTransformer?.(String(error))
-	console.error(`[${providerName}] Non-Error exception:`, transformedMessage ?? error)
-	const wrapped = new Error(transformedMessage ?? `${providerName} ${messagePrefix} error: ${String(error)}`)
+	console.error(`[${providerName}] Non-Error exception:`, error)
+	const wrapped = new Error(`${providerName} ${messagePrefix} error: ${String(error)}`)
 
 	// Also try to preserve status for non-Error exceptions (e.g., plain objects with
 	// status or statusCode, matching the AI SDK APICallError shape)

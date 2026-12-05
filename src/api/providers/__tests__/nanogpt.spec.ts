@@ -676,6 +676,21 @@ describe("NanoGptHandler", () => {
 		}
 	})
 
+	it("redacts credentials when the SDK rejects with a string", async () => {
+		mockCreate.mockRejectedValueOnce("connection lost with secret-key")
+		const handler = new NanoGptHandler({ nanoGptApiKey: "secret-key", nanoGptModelId: "model:thinking" })
+		const log = vi.spyOn(console, "error").mockImplementation(() => {})
+		try {
+			await expect(collectStream(handler.createMessage("sys", messages))).rejects.toMatchObject({
+				message: "NanoGPT streaming error: connection lost with [REDACTED]",
+			})
+			expect(log).toHaveBeenCalledOnce()
+			expect(JSON.stringify(log.mock.calls)).not.toContain("secret-key")
+		} finally {
+			log.mockRestore()
+		}
+	})
+
 	it("keeps unauthenticated catalog fetches public and preserves streaming error metadata while redacting", async () => {
 		const errorDetails = [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "10s" }]
 		mockCreate.mockRejectedValue(
