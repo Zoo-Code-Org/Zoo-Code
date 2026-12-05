@@ -9,16 +9,83 @@ import { mentionRegexGlobal, commandRegexGlobal, unescapeSpaces } from "../../sh
 import { getCommitInfo, getWorkingState } from "../../utils/git"
 
 import { openFile } from "../../integrations/misc/open-file"
-import { extractTextFromFileWithMetadata, type ExtractTextResult } from "../../integrations/misc/extract-text"
+import {
+	extractTextFromFileWithMetadata,
+	getSupportedBinaryFormats,
+	type ExtractTextResult,
+} from "../../integrations/misc/extract-text"
 import { diagnosticsToProblemsString } from "../../integrations/diagnostics"
 import { DEFAULT_LINE_LIMIT } from "../prompts/tools/native-tools/read_file"
 
+import { assembleFolderInline, type FolderInlineFileInput, type FolderInlineFileSlice } from "./folderInlineBudget"
 import { FileContextTracker } from "../context-tracking/FileContextTracker"
 
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { getCommand, type Command } from "../../services/command/commands"
 import { buildSkillResult, resolveSkillContentForMode, type SkillLookup } from "../../services/skills/skillInvocation"
 import type { SkillContent } from "../../shared/skills"
+
+/**
+ * Recovery guidance for a truncated inline. Plain files keep the offset that
+ * continues the shown lines: read_file slices raw lines, and for a plain file
+ * the extracted lines are the raw lines. For an extractable format (.ipynb,
+ * .pdf, .docx, .xlsx) the extraction converts the file, so an offset would
+ * name the wrong lines; the guidance points at the file without one. The
+ * extractable set comes from extract-text's pure getter, read at call time:
+ * importing this module performs no call into extract-text, so consumers may
+ * mock that module with partial factories (the ClineProvider specs do not
+ * define every export).
+ */
+function folderInlineRecoveryHint(slice: FolderInlineFileSlice): string {
+	const extractableFormat = getSupportedBinaryFormats().includes(path.extname(slice.relPath).toLowerCase())
+	return extractableFormat
+		? `Use the read_file tool on '${slice.relPath}' to read it directly.`
+		: `Use the read_file tool on '${slice.relPath}' with offset=${slice.shownLines + 1} to read more.`
+}
+
+/**
+ * Normalizes the line totals an extraction reports before the ledger and
+ * the notice read them (PR #2680 round 6).
+ *
+ * Extractable formats render through addLineNumbers, which ends the content
+ * with a newline. That empty split element is not a rendered line: the
+ * totals count the body. A blank numbered tail line is dropped with the
+ * body's last segment; it costs one blank line at most.
+ *
+ * Plain text renders without a final newline. A number-only final line is
+ * the reader's phantom line from the file's terminal newline only when the
+ * whole file was read: a truncated read ends on a real line, which stays
+ * even when it is blank, so the notice keeps the true line count.
+ */
+function normalizeExtractedTotals(result: ExtractTextResult): ExtractTextResult {
+	if (result.content.endsWith("\n")) {
+		if (result.wasTruncated) {
+			return result
+		}
+		const body = result.content.slice(0, -1)
+		const lastNewline = body.lastIndexOf("\n")
+		const lastLine = lastNewline === -1 ? body : body.slice(lastNewline + 1)
+		const dropsBlankTail = /^\s*\d+ \| ?$/.test(lastLine)
+		const content = dropsBlankTail ? (lastNewline === -1 ? "" : body.slice(0, lastNewline + 1)) : result.content
+		const rendered = content === "" ? 0 : content.slice(0, -1).split("\n").length
+		return { ...result, content, totalLines: rendered, returnedLines: rendered }
+	}
+	if (result.wasTruncated) {
+		return result
+	}
+	const lastNewline = result.content.lastIndexOf("\n")
+	const lastLine = lastNewline === -1 ? result.content : result.content.slice(lastNewline + 1)
+	if (!/^\s*\d+ \| ?$/.test(lastLine)) {
+		return result
+	}
+	const content = lastNewline === -1 ? "" : result.content.slice(0, lastNewline + 1)
+	return {
+		...result,
+		content,
+		totalLines: result.totalLines - 1,
+		returnedLines: Math.max(0, result.returnedLines - 1),
+	}
+}
 
 export async function openMention(cwd: string, mention?: string): Promise<void> {
 	if (!mention) {
@@ -324,7 +391,7 @@ async function getFileOrFolderContentWithMetadata(
 		} else if (stats.isDirectory()) {
 			const entries = await fs.readdir(absPath, { withFileTypes: true })
 			let folderListing = ""
-			const fileReadResults: string[] = []
+			const inlineInputs: FolderInlineFileInput[] = []
 			const LOCK_SYMBOL = "🔒"
 
 			for (let index = 0; index < entries.length; index++) {
@@ -347,16 +414,37 @@ async function getFileOrFolderContentWithMetadata(
 				if (entry.isFile()) {
 					folderListing += `${linePrefix}${displayName}\n`
 					if (!isIgnored) {
-						const filePath = path.join(mentionPath, entry.name)
+						const relPath = path.join(unescapedPath, entry.name).toPosix()
 						const absoluteFilePath = path.resolve(absPath, entry.name)
 						try {
-							const isBinary = await isBinaryFile(absoluteFilePath).catch(() => false)
-							if (!isBinary) {
+							// Formats the extractor converts (.ipynb, .pdf,
+							// .docx, .xlsx) carry binary bytes but are
+							// readable: extraction runs instead of the byte
+							// check, and a failed extraction falls to the
+							// catch below like any unreadable file.
+							const isExtractable = getSupportedBinaryFormats().includes(
+								path.extname(entry.name).toLowerCase(),
+							)
+							const isBinary = isExtractable
+								? false
+								: await isBinaryFile(absoluteFilePath).catch(() => false)
+							if (isBinary) {
+								inlineInputs.push({ relPath, extracted: null })
+							} else {
 								const result = await extractTextFromFileWithMetadata(absoluteFilePath)
-								fileReadResults.push(formatFileReadResult(filePath.toPosix(), result))
+								const extracted = normalizeExtractedTotals(result)
+								inlineInputs.push({
+									relPath,
+									extracted: {
+										content: extracted.content,
+										totalLines: extracted.totalLines,
+										returnedLines: extracted.returnedLines,
+									},
+								})
 							}
 						} catch {
-							// Skip files that can't be read
+							// The pointer note below keeps the file reachable.
+							inlineInputs.push({ relPath, extracted: null })
 						}
 					}
 				} else if (entry.isDirectory()) {
@@ -366,10 +454,32 @@ async function getFileOrFolderContentWithMetadata(
 				}
 			}
 
-			// Format folder content similar to read_file output
+			// The ledger bounds only the inlined file bodies (per file and
+			// in total, by lines and characters). One listing line per
+			// entry, one header per inlined file, and one skip note per
+			// skipped file still grow with the entry count (issue #1539).
+			const ledger = assembleFolderInline(inlineInputs)
+
 			let content = `[read_file for folder '${mentionPath}']\nFolder listing:\n${folderListing}`
-			if (fileReadResults.length > 0) {
-				content += `\n\n--- File Contents ---\n\n${fileReadResults.join("\n\n")}`
+			if (ledger.included.length > 0) {
+				const sections = ledger.included.map((slice) => {
+					const body = slice.wasTruncated
+						? `${slice.content}[folder inline budget: showing ${slice.shownLines} of ${slice.totalLines} lines. ${folderInlineRecoveryHint(slice)}]`
+						: slice.content
+					return `[read_file for '${slice.relPath}']\nFile: ${slice.relPath}\n${body}`
+				})
+				content += `\n\n--- File Contents ---\n\n${sections.join("\n\n")}`
+			}
+			// Keep these notes uncapped: every skipped file must stay named
+			// and reachable through its read_file guidance (SkippedReadable).
+			if (ledger.skipped.length > 0) {
+				const notes = ledger.skipped
+					.map(
+						(skip) =>
+							`- ${skip.relPath} — not inlined (${skip.reason === "budget" ? "budget limit reached" : "not readable"}). Use the read_file tool to read it.`,
+					)
+					.join("\n")
+				content += `\n\n--- Files not inlined ---\n${notes}`
 			}
 
 			return {
