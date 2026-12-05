@@ -92,24 +92,84 @@
 \* Review ratchet (second change): 1 covered, 1 added, 0 gap. PR 1321 thread 4793464968 is added:
 \* the first version of this spec had no reader view, so it could not express the finding. The
 \* baseline half of the same thread was covered by HostRecordIsItsOwnBaseline on the first version.
+\* Third change (PR #2846, review thread 4804929990): get() and getAll() return the record a scan
+\* read from disk, but the save baseline stayed the older cached record, so upsertCore built its
+\* delta against that cache. A caller that read a peer-updated record, changed one unrelated field,
+\* and saved wrote the peer's values back over a newer peer write - the thread's pendingAction A, B,
+\* C example. Before the reader view existed the scan made the published record the baseline, so a
+\* save from that record excluded the peer's field and the overwrite did not occur.
+\* Action PeerSave2: the peer writes a second field value after the scan published the first.
+\* Action ViewSave: a reader spreads the published record, changes its own title, and saves; the
+\* save diffs the reader view, so the published field is unchanged by the caller and does not ride
+\* the delta over the newer peer value. Invariant PublishedSaveKeepsPeerField: after such a save
+\* the newer peer field is still on disk. Mode ViewSaveFromCache: the save diffs the stale cache
+\* baseline and writes the published field back over the newer peer value - the code before the fix
+\* and the sabotage for the new invariant.
+\* Guards: ViewSave needs ~saved, ~settled and ~viewSaved, and StaleSave gains ~viewSaved, so one
+\* save observable fires per trace. PeerUpdateReachesReaders gains ~viewSaved: a save from the
+\* reader view replaces the reader view with what was written, so the publish half of that
+\* invariant is checked only on traces without such a save. Its equality also widens from "peer"
+\* to any peer value: PeerSave2 moves the field to "peer2" while the scanned flag stays set, so
+\* the old body would fail on a trace where the peer wrote twice before the next scan.
+\* ReadersStayBlind still fails the widened body - its reader holds "own". PeerFieldSurvivesStaleSave's
+\* consequent widens the same way for the same reason; the four sabotaged modes still fail it.
+\* PeerSave's guard also requires the field to be outside the peer2 family: a later first-value write
+\* would revert the field PublishedSaveKeepsPeerField pins, and the peer's second value is the one
+\* the post-save scenario keeps writing. HostRecordIsItsOwnBaseline's pin stops at a reader-view save:
+\* that save replaces the cache with what was written, and the written record is the new baseline.
+\* Expect: Fixed holds all six invariants. ViewSaveFromCache fails PublishedSaveKeepsPeerField and
+\* holds the other five, which isolates the save-baseline half from the reader half. ReadersStayBlind,
+\* RefreshAdopts, RefreshEvicts and SettleAdopts keep their recorded verdicts and hold the new
+\* invariant: ViewSave needs a published reader view and a second peer value, and the view-base
+\* branch keeps the peer field whatever the mode.
+\* Not modeled for this change: task ids, the record lock, the mtime skip, the peer cache, record
+\* creation and removal, and every field but the two the failure needs. One record, one reader view
+\* and two peer field values are enough to show the order.
+\* Result (third change): Fixed holds all six invariants in 64 states. ViewSaveFromCache fails
+\* PublishedSaveKeepsPeerField in 11 states and holds the other five - the per-invariant runs confirm
+\* it - so the counterexample is the save-baseline half alone: HostSave, PeerSave, PeerSave2,
+\* Reconcile, then a save spread from the published record writes the published field back over the
+\* newer peer value. ReadersStayBlind, RefreshAdopts, RefreshEvicts and SettleAdopts keep their
+\* recorded verdicts (7, 19, 31 and 15 distinct states) and hold the new invariant. Four failures
+\* were model-only, found by the model rather than the review: PeerSave2 made the old "= peer" bodies
+\* of PeerUpdateReachesReaders and PeerFieldSurvivesStaleSave fail, a settle after a reader-view save
+\* made HostRecordIsItsOwnBaseline fail, and a first-value peer write after ViewSave made
+\* PublishedSaveKeepsPeerField fail; the Guards paragraph above records each widening or guard.
+\* check.sh runs the six configs: HistoryStoreCache.cfg passes and the five variants fail, and the
+\* script exits 0.
+\* Review ratchet (third change): 1 covered, 1 added, 0 gap. PR #2846 thread 4804929990: the
+\* baseline half (the save baseline stays this host's record) is covered by
+\* HostRecordIsItsOwnBaseline; the reader-save half is added as PublishedSaveKeepsPeerField, because
+\* the first version of this spec had no save-from-the-reader-view action and could not express it.
+\* Property test (third change): src/core/task-persistence/__tests__/TaskHistoryStore.spec.ts, the
+\* row "keeps a newer peer field when a save spreads the published record" inside describe("reconcile()"),
+\* red on the parent file and green here. The two stale-save rows now assert the persisted disk
+\* status, and the safeWriteJson mock honors the merge callback so the rows exercise the real merge.
+\* Cost (third change): 16 TLC runs - five check.sh runs (four while diagnosing the four model-only
+\* failures, one green), five manual runs to read each violation trace, six per-invariant runs over
+\* ViewSaveFromCache. A manual or per-invariant run takes under a second and a six-config check.sh
+\* run about six seconds, java start included. Agent time is not measured.
 
 
 CONSTANT Mode
 
-VARIABLE hostCache, hostRead, scannedPeerField, disk, hostSnap, settled, saved
-vars == <<hostCache, hostRead, scannedPeerField, disk, hostSnap, settled, saved>>
+VARIABLE hostCache, hostRead, scannedPeerField, disk, hostSnap, settled, saved, viewSaved
+vars == <<hostCache, hostRead, scannedPeerField, disk, hostSnap, settled, saved, viewSaved>>
 
-\* "own" is the value this host wrote. "peer" is the value the other host wrote. "none" is unset.
-FieldVals == {"own", "peer", "none"}
+\* "own" is the value this host wrote. "peer" and "peer2" are the values the other host wrote, in
+\* scan order. "none" is unset.
+FieldVals == {"own", "peer", "peer2", "none"}
 Record == [field: FieldVals, title: FieldVals]
 NoRecord == <<>>
 
 TypeOK == /\ hostCache \in Record \cup {NoRecord} /\ hostRead \in Record \cup {NoRecord}
           /\ disk \in Record \cup {NoRecord} /\ hostSnap \in Record \cup {NoRecord}
           /\ scannedPeerField \in BOOLEAN /\ settled \in BOOLEAN /\ saved \in BOOLEAN
+          /\ viewSaved \in BOOLEAN
 
 Init == /\ hostCache = NoRecord /\ hostRead = NoRecord /\ scannedPeerField = FALSE
         /\ disk = NoRecord /\ hostSnap = NoRecord /\ settled = FALSE /\ saved = FALSE
+        /\ viewSaved = FALSE
 
 \* This host saves its own field value. Its cache and the snapshot it holds both read "own" after.
 HostSave ==
@@ -118,22 +178,33 @@ HostSave ==
     /\ hostCache' = [field |-> "own", title |-> "none"]
     /\ hostSnap' = [field |-> "own", title |-> "none"]
     /\ hostRead' = [field |-> "own", title |-> "none"]
-    /\ UNCHANGED <<settled, saved, scannedPeerField>>
+    /\ UNCHANGED <<settled, saved, scannedPeerField, viewSaved>>
 
 \* The other host saves its field value onto the same record. Its own cache is not a variable: only
-\* the shared file and this host's cache enter the invariants.
+\* the shared file and this host's cache enter the invariants. The first-value write happens only
+\* from a clean field: once the peer wrote its second value the field stays in the peer2 family, so
+\* a save from the reader view is not later reverted by a first-value write.
 PeerSave ==
     /\ disk # NoRecord
     /\ disk.field # "peer"
+    /\ disk.field # "peer2"
     /\ disk' = [field |-> "peer", title |-> disk.title]
-    /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved>>
+    /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved, viewSaved>>
+
+\* The other host writes a second field value after a scan published the first. The reader view
+\* keeps the published value until the next scan, a settle or a save replaces it.
+PeerSave2 ==
+    /\ disk # NoRecord
+    /\ disk.field # "peer2"
+    /\ disk' = [field |-> "peer2", title |-> disk.title]
+    /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved, viewSaved>>
 
 \* The other host sets the auto title. A settle by this host then reads it and skips its own write.
 PeerTitle ==
     /\ disk # NoRecord
     /\ disk.title # "peer"
     /\ disk' = [field |-> disk.field, title |-> "peer"]
-    /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved>>
+    /\ UNCHANGED <<hostCache, hostRead, scannedPeerField, hostSnap, settled, saved, viewSaved>>
 
 \* A reconcile scans the task directory. It adopts a record this host lacks in every mode, and it
 \* publishes what it read to the reader view. ReadersStayBlind is the code before the second change:
@@ -152,12 +223,12 @@ Reconcile ==
        \/ /\ Mode = "ReadersStayBlind"
            /\ IF hostCache = NoRecord THEN hostCache' = disk ELSE UNCHANGED hostCache
            /\ hostRead' = IF hostCache = NoRecord THEN disk ELSE hostCache
-       \/ /\ (Mode = "Fixed" \/ Mode = "SettleAdopts")
+       \/ /\ (Mode = "Fixed" \/ Mode = "SettleAdopts" \/ Mode = "ViewSaveFromCache")
            /\ IF hostCache = NoRecord THEN hostCache' = disk ELSE UNCHANGED hostCache
            /\ hostRead' = disk
        )
     /\ scannedPeerField' = IF disk.field = "peer" THEN TRUE ELSE scannedPeerField
-    /\ UNCHANGED <<disk, hostSnap, settled, saved>>
+    /\ UNCHANGED <<disk, hostSnap, settled, saved, viewSaved>>
 
 \* The settle path of setAutoTitleIfAbsent: the record carries a peer auto title, so this host skips
 \* its write and copies only auto title into its cache. With nothing cached it adopts what it read.
@@ -172,7 +243,7 @@ Settle ==
     /\ hostRead' = hostCache'
     /\ scannedPeerField' = FALSE
     /\ settled' = TRUE
-    /\ UNCHANGED <<disk, hostSnap, saved>>
+    /\ UNCHANGED <<disk, hostSnap, saved, viewSaved>>
 
 \* This host saves the snapshot it took before the peer write. A delta holds a field only when the
 \* snapshot differs from this host's cache, so a cache that keeps its own value writes nothing back.
@@ -181,6 +252,7 @@ StaleSave ==
     /\ disk # NoRecord
     /\ disk.field = "peer"
     /\ ~saved
+    /\ ~viewSaved
     /\ disk' = IF hostCache # NoRecord /\ hostSnap.field # hostCache.field
                   THEN [disk EXCEPT !.field = hostSnap.field]
                   ELSE disk
@@ -188,26 +260,56 @@ StaleSave ==
     /\ hostRead' = disk'
     /\ scannedPeerField' = FALSE
     /\ saved' = TRUE
-    /\ UNCHANGED <<hostSnap, settled>>
+    /\ UNCHANGED <<hostSnap, settled, viewSaved>>
 
-Next == HostSave \/ PeerSave \/ PeerTitle \/ Reconcile \/ Settle \/ StaleSave
+\* A reader spreads the record the scan published, changes its own title, and saves. The save diffs
+\* the reader view: the published field is unchanged by the caller, so it does not ride the delta
+\* over the peer value written after the scan. ViewSaveFromCache is the code before that fix: the
+\* save diffs the stale cache baseline and writes the published field back over the newer peer value.
+ViewSave ==
+    /\ hostRead # NoRecord
+    /\ disk # NoRecord
+    /\ disk.field = "peer2"
+    /\ ~saved
+    /\ ~settled
+    /\ ~viewSaved
+    /\ disk' = IF Mode = "ViewSaveFromCache"
+                  THEN [disk EXCEPT !.field = hostRead.field, !.title = "own"]
+                  ELSE [disk EXCEPT !.title = "own"]
+    /\ hostCache' = disk'
+    /\ hostRead' = disk'
+    /\ scannedPeerField' = scannedPeerField
+    /\ viewSaved' = TRUE
+    /\ UNCHANGED <<hostSnap, settled, saved>>
+
+Next == HostSave \/ PeerSave \/ PeerSave2 \/ PeerTitle \/ Reconcile \/ Settle \/ StaleSave \/ ViewSave
 
 Spec == Init /\ [][Next]_vars
 
 \* Half one of the policy: the cache a later delta is measured against keeps this host's value.
+\* A save from the reader view replaces the cache with what was written, and that record is the new
+\* baseline - its field is what PublishedSaveKeepsPeerField pins - so the pin stops at that save.
 HostRecordIsItsOwnBaseline ==
-    IF settled /\ ~saved THEN hostCache # NoRecord /\ hostCache.field = "own" ELSE TRUE
+    IF settled /\ ~saved /\ ~viewSaved THEN hostCache # NoRecord /\ hostCache.field = "own" ELSE TRUE
 
 \* Half two: skipping the write must not lose the peer auto title.
 PeerTitleCopiesIntoHost ==
     IF settled /\ ~saved THEN hostCache # NoRecord /\ hostCache.title = "peer" ELSE TRUE
 
-\* The consequence: saving the stale snapshot must not put this host's old value back on disk.
-PeerFieldSurvivesStaleSave == IF saved THEN disk # NoRecord /\ disk.field = "peer" ELSE TRUE
+\* The consequence: saving the stale snapshot must not put this host's old value back on disk. The
+\* field stays a peer value, whichever the peer wrote last: PeerSave2 can move it after the stale
+\* save, and the sabotaged modes still fail - their stale save writes "own" back.
+PeerFieldSurvivesStaleSave == IF saved THEN disk # NoRecord /\ disk.field # "own" /\ disk.field # "none" ELSE TRUE
 
 \* The reader half of the second change: what the scan read must reach a host read, and it may fall
 \* back to this host's record only when this host saved or settled, which replaces the reader view.
 PeerUpdateReachesReaders ==
-    IF scannedPeerField THEN hostRead # NoRecord /\ hostRead.field = "peer" ELSE TRUE
+    IF scannedPeerField /\ ~viewSaved
+        THEN hostRead # NoRecord /\ hostRead.field # "own" /\ hostRead.field # "none"
+        ELSE TRUE
+
+\* The save-baseline half of the third change: a save spread from the published record keeps the
+\* newer peer field on disk instead of writing the published value back over it.
+PublishedSaveKeepsPeerField == viewSaved => (disk # NoRecord /\ disk.field = "peer2")
 
 ====

@@ -99,7 +99,10 @@ export class TaskHistoryStore {
 	 * history readers after the fs.watch or periodic reconciliation without the scan moving the peer
 	 * record into `cache` - that entry is the baseline the next save from this host diffs against.
 	 * invalidate(), invalidateAll() and reconcile({ forceRefresh: true }) remain the ways a peer
-	 * record becomes this host's baseline.
+	 * record becomes this host's baseline. An entry is removed when the task's cache entry is
+	 * removed - delete(), deleteMany(), a reconcile eviction, the auto-title settle of a missing
+	 * record, invalidate() - and invalidateAll() clears the whole map, so the map tracks live tasks
+	 * instead of growing past them.
 	 */
 	private refreshedRecords: Map<string, RefreshedRecord> = new Map()
 	private taskFileMtimes: Map<string, number> = new Map()
@@ -190,6 +193,15 @@ export class TaskHistoryStore {
 	 * this host's own record in `cache` as the save baseline; see `refreshedRecords`.
 	 */
 	get(taskId: string): HistoryItem | undefined {
+		return this.readView(taskId)
+	}
+
+	/**
+	 * The record a reader sees for `taskId`: the published record while its entry still names the
+	 * live cache entry, otherwise the cache itself. `get`, `getAll` and the save delta in
+	 * `upsertCore` all answer from this one place.
+	 */
+	private readView(taskId: string): HistoryItem | undefined {
 		const refreshed = this.refreshedRecords.get(taskId)
 		return refreshed && refreshed.baseline === this.cache.get(taskId) ? refreshed.item : this.cache.get(taskId)
 	}
@@ -201,11 +213,12 @@ export class TaskHistoryStore {
 	 * record a peer host has already replaced.
 	 */
 	getAll(): HistoryItem[] {
-		const items = new Map(this.cache)
-		for (const [taskId, refreshed] of this.refreshedRecords) {
-			if (refreshed.baseline === items.get(taskId)) items.set(taskId, refreshed.item)
+		const items: HistoryItem[] = []
+		for (const taskId of this.cache.keys()) {
+			const view = this.readView(taskId)
+			if (view !== undefined) items.push(view)
 		}
-		return Array.from(items.values()).sort((a, b) => b.ts - a.ts)
+		return items.sort((a, b) => b.ts - a.ts)
 	}
 
 	/**
@@ -265,7 +278,11 @@ export class TaskHistoryStore {
 		// Merge: preserve existing metadata unless explicitly overwritten
 		const merged = existing ? { ...existing, ...item } : item
 
-		const delta = existing ? this.buildDelta(item.id, existing, item) : { ...item }
+		// A save spread from the reader view diffs against that view: the published peer fields are
+		// unchanged by the caller, so they must not ride the delta over a newer peer record on disk.
+		// A save whose disputed fields still carry the cache values - a stale snapshot taken before
+		// the publish - keeps the cache baseline, so the peer's newer record survives.
+		const delta = existing ? this.buildDelta(item.id, this.saveBaseline(existing, item), item) : { ...item }
 		let written: HistoryItem
 		try {
 			written = await this.writeTaskFile(merged, delta)
@@ -306,6 +323,7 @@ export class TaskHistoryStore {
 	async delete(taskId: string): Promise<void> {
 		return this.withLock(async () => {
 			this.cache.delete(taskId)
+			this.refreshedRecords.delete(taskId)
 			this.taskFileMtimes.delete(taskId)
 
 			// Remove per-task file (best-effort)
@@ -336,6 +354,7 @@ export class TaskHistoryStore {
 		return this.withLock(async () => {
 			for (const taskId of taskIds) {
 				this.cache.delete(taskId)
+				this.refreshedRecords.delete(taskId)
 				this.taskFileMtimes.delete(taskId)
 
 				// Remove per-task file (best-effort)
@@ -458,6 +477,7 @@ export class TaskHistoryStore {
 			for (const taskId of cacheIds) {
 				if (!liveIds.has(taskId)) {
 					this.cache.delete(taskId)
+					this.refreshedRecords.delete(taskId)
 					this.taskFileMtimes.delete(taskId)
 				}
 			}
@@ -845,8 +865,10 @@ export class TaskHistoryStore {
 					this.cache.delete(taskId)
 				}
 				this.taskFileMtimes.delete(taskId)
+				this.refreshedRecords.delete(taskId)
 			} catch {
 				this.cache.delete(taskId)
+				this.refreshedRecords.delete(taskId)
 			}
 		})
 	}
@@ -857,6 +879,7 @@ export class TaskHistoryStore {
 	async invalidateAll(): Promise<void> {
 		return this.withLock(async () => {
 			this.cache.clear()
+			this.refreshedRecords.clear()
 		})
 	}
 
@@ -931,6 +954,30 @@ export class TaskHistoryStore {
 
 	private buildDelta(id: string, cached: HistoryItem, incoming: Partial<HistoryItem>): Partial<HistoryItem> {
 		return { id, ...this.computeDelta(cached, incoming) }
+	}
+
+	/**
+	 * The record a save diffs against. When a published record is still the reader view, a save
+	 * spread from that record differs from it only in the caller's own fields; diffing against the
+	 * older cache baseline instead would make every unchanged peer field look changed and write the
+	 * published values back over whatever a peer wrote after the scan. A save whose disputed fields
+	 * still carry the cache baseline values keeps the cache baseline, so the peer's newer record on
+	 * disk survives - the stale-snapshot defense the reader view leaves in place.
+	 */
+	private saveBaseline(baseline: HistoryItem, item: HistoryItem): HistoryItem {
+		const view = this.readView(baseline.id)
+		if (view === undefined || view === baseline) {
+			return baseline
+		}
+		const baseRecord = baseline as Record<string, unknown>
+		const viewRecord = view as Record<string, unknown>
+		const itemRecord = item as Record<string, unknown>
+		for (const key of Object.keys(baseRecord)) {
+			if (!deepEqual(baseRecord[key], viewRecord[key]) && !deepEqual(itemRecord[key], viewRecord[key])) {
+				return baseline
+			}
+		}
+		return view
 	}
 
 	/**
@@ -1149,6 +1196,7 @@ export class TaskHistoryStore {
 				return { applied: false, item: disk.item }
 			case "missing":
 				this.cache.delete(taskId)
+				this.refreshedRecords.delete(taskId)
 				return { applied: false }
 			case "unreadable":
 				return { applied: false, item: this.cache.get(taskId) }
@@ -1298,6 +1346,7 @@ export class TaskHistoryStore {
 							// record stays deleted.
 							missingDiskRecord = true
 							this.cache.delete(taskId)
+							this.refreshedRecords.delete(taskId)
 							this.taskFileMtimes.delete(taskId)
 							throw new Error(
 								`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} not found in cache`,
@@ -1312,6 +1361,7 @@ export class TaskHistoryStore {
 						const parsed = historyItemSchema.safeParse(existing)
 						if (!parsed.success) {
 							this.cache.delete(taskId)
+							this.refreshedRecords.delete(taskId)
 							this.taskFileMtimes.delete(taskId)
 							throw new Error(
 								`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} has an invalid disk record`,
@@ -1319,6 +1369,7 @@ export class TaskHistoryStore {
 						}
 						if (parsed.data.id !== taskId) {
 							this.cache.delete(taskId)
+							this.refreshedRecords.delete(taskId)
 							this.taskFileMtimes.delete(taskId)
 							throw new Error(
 								`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} has a disk record with mismatched id ${parsed.data.id}`,
