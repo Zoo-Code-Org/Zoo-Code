@@ -84,12 +84,27 @@ export function handleProviderError(
 	if (error instanceof Error) {
 		const anyErr = error as any
 		const msg = anyErr?.error?.metadata?.raw || error.message || ""
+		const cause = error.cause
+		let causeDetail = ""
+		if (msg === "terminated" && cause && typeof cause === "object") {
+			const detail = []
+			if ("message" in cause && typeof cause.message === "string" && cause.message.trim()) {
+				detail.push(`cause: ${cause.message}`)
+			}
+			if ("code" in cause && typeof cause.code === "string" && cause.code.trim()) {
+				detail.push(`code: ${cause.code}`)
+			}
+			if (detail.length) causeDetail = ` (response stream ended unexpectedly; ${detail.join("; ")})`
+		}
+		const displayMessage = msg + causeDetail
 
-		// Log the original error details for debugging
+		const transformedMessage = options?.messageTransformer?.(displayMessage)
+
+		// A transformer can redact credentials. Never log the original stack or cause in that case.
 		console.error(`[${providerName}] API error:`, {
-			message: msg,
+			message: transformedMessage ?? msg,
 			name: error.name,
-			stack: error.stack,
+			...(!options?.messageTransformer ? { stack: error.stack } : {}),
 			status: anyErr.status,
 			statusCode: anyErr.statusCode,
 		})
@@ -101,11 +116,8 @@ export function handleProviderError(
 		if (msg.includes("Cannot convert argument to a ByteString")) {
 			wrapped = new Error(i18n.t("common:errors.api.invalidKeyInvalidChars"))
 		} else {
-			// Apply custom transformer if provided, otherwise use default format
-			const finalMessage = options?.messageTransformer
-				? options.messageTransformer(msg)
-				: `${providerName} ${messagePrefix} error: ${msg}`
-			wrapped = new Error(finalMessage)
+			const finalMessage = transformedMessage ?? `${providerName} ${messagePrefix} error: ${displayMessage}`
+			wrapped = new Error(finalMessage, options?.messageTransformer ? undefined : { cause: error })
 		}
 
 		// Preserve HTTP status and structured details for retry/backoff + UI
@@ -137,8 +149,9 @@ export function handleProviderError(
 	}
 
 	// Non-Error: wrap with provider-specific prefix
-	console.error(`[${providerName}] Non-Error exception:`, error)
-	const wrapped = new Error(`${providerName} ${messagePrefix} error: ${String(error)}`)
+	const transformedMessage = options?.messageTransformer?.(String(error))
+	console.error(`[${providerName}] Non-Error exception:`, transformedMessage ?? error)
+	const wrapped = new Error(transformedMessage ?? `${providerName} ${messagePrefix} error: ${String(error)}`)
 
 	// Also try to preserve status for non-Error exceptions (e.g., plain objects with
 	// status or statusCode, matching the AI SDK APICallError shape)
@@ -162,4 +175,17 @@ export function handleProviderError(
  */
 export function handleOpenAIError(error: unknown, providerName: string): Error {
 	return handleProviderError(error, providerName, { messagePrefix: "completion" })
+}
+
+/** Normalize transport termination raised while reading an SDK stream. Preserve all other errors as-is. */
+export async function* describeOpenAIStreamErrors<T>(
+	stream: AsyncIterable<T>,
+	providerName: string,
+): AsyncGenerator<T> {
+	try {
+		yield* stream
+	} catch (error) {
+		if (error instanceof Error && error.message === "terminated") throw handleOpenAIError(error, providerName)
+		throw error
+	}
 }

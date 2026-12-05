@@ -63,6 +63,31 @@ describe("BaseOpenAiCompatibleProvider", () => {
 		vi.restoreAllMocks()
 	})
 
+	it.each([false, true])(
+		"reports mid-stream termination but preserves other errors (terminated=%s)",
+		async (terminated) => {
+			const error = new TypeError(terminated ? "terminated" : "aborted", {
+				cause: { message: "socket closed", code: "ECONNRESET" },
+			})
+			mockCreate.mockResolvedValueOnce(
+				(async function* () {
+					yield { choices: [{ delta: { content: "partial" } }] }
+					throw error
+				})(),
+			)
+			const stream = handler.createMessage("system prompt", [])
+			await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "partial" } })
+			if (terminated) {
+				await expect(stream.next()).rejects.toMatchObject({
+					message: expect.stringContaining("socket closed; code: ECONNRESET"),
+					cause: error,
+				})
+			} else {
+				await expect(stream.next()).rejects.toBe(error)
+			}
+		},
+	)
+
 	describe("TagMatcher reasoning tags", () => {
 		it("should handle reasoning tags (<think>) from stream", async () => {
 			mockCreate.mockImplementationOnce(() =>
