@@ -30,11 +30,13 @@ import type { ToolUse, PushToolResult } from "../../shared/tools"
 import {
 	DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
 	DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB,
+	IMAGE_MIME_TYPES,
 	isSupportedImageFormat,
 	validateImageForProcessing,
 	processImageFile,
 	ImageMemoryTracker,
 } from "./helpers/imageHelpers"
+import { isSupportedImageMimeType, omittedImageNote } from "../../utils/imageMime"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -349,6 +351,16 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		// Handle image files
 		if (isSupportedImageFormat(fileExtension)) {
+			// Display-safe is not provider-safe: keep formats the provider set
+			// rejects or corrupts out of the request boundary entirely.
+			const imageMediaType = IMAGE_MIME_TYPES[fileExtension]
+			if (!isSupportedImageMimeType(imageMediaType)) {
+				await task.fileContextTracker.trackFileContext(relPath, "read_tool" as RecordSource)
+				updateFileResult(relPath, {
+					nativeContent: `File: ${relPath}\nNote: ${omittedImageNote(imageMediaType)}`,
+				})
+				return
+			}
 			try {
 				const validationResult = await validateImageForProcessing(
 					fullPath,
@@ -748,6 +760,13 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// Handle binary files (images)
 					const fileExtension = path.extname(relPath).toLowerCase()
 					if (supportsImages && isSupportedImageFormat(fileExtension)) {
+						// Display-safe is not provider-safe: skip formats outside the
+						// provider-safe set before any image ingestion runs.
+						const imageMediaType = IMAGE_MIME_TYPES[fileExtension]
+						if (!isSupportedImageMimeType(imageMediaType)) {
+							results.push(`File: ${relPath}\nNotice: ${omittedImageNote(imageMediaType)}`)
+							continue
+						}
 						const state = await task.providerRef.deref()?.getState()
 						const {
 							maxImageFileSize = DEFAULT_MAX_IMAGE_FILE_SIZE_MB,

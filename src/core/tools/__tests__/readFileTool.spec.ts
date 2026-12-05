@@ -16,6 +16,8 @@ import os from "os"
 import path from "path"
 import * as vscode from "vscode"
 
+import type { Stats } from "node:fs"
+
 import type { ToolUse } from "../../../shared/tools"
 import type { Task, ToolExecutionContext } from "../../task/Task"
 
@@ -62,19 +64,23 @@ vi.mock("../../../integrations/misc/indentation-reader", () => ({
 	readWithSlice: vi.fn(),
 }))
 
-vi.mock("../helpers/imageHelpers", () => ({
-	DEFAULT_MAX_IMAGE_FILE_SIZE_MB: 5,
-	DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB: 20,
-	isSupportedImageFormat: vi.fn(),
-	validateImageForProcessing: vi.fn(),
-	processImageFile: vi.fn(),
-	ImageMemoryTracker: vi.fn().mockImplementation(function () {
-		return {
-			getTotalMemoryUsed: vi.fn().mockReturnValue(0),
-			addMemoryUsage: vi.fn(),
-		}
-	}),
-}))
+vi.mock("../helpers/imageHelpers", async () => {
+	const actual = await vi.importActual<typeof import("../helpers/imageHelpers")>("../helpers/imageHelpers")
+	return {
+		...actual,
+		// The real extension/MIME predicates stay live so the provider-unsafe
+		// format tests exercise the real safe-set logic, not a stub.
+		isSupportedImageFormat: vi.fn(actual.isSupportedImageFormat),
+		validateImageForProcessing: vi.fn(),
+		processImageFile: vi.fn(),
+		ImageMemoryTracker: vi.fn().mockImplementation(function () {
+			return {
+				getTotalMemoryUsed: vi.fn().mockReturnValue(0),
+				addMemoryUsage: vi.fn(),
+			}
+		}),
+	}
+})
 
 vi.mock("../../prompts/responses", () => ({
 	formatResponse: {
@@ -1750,5 +1756,68 @@ describe("ReadFileTool", () => {
 
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 		})
+	})
+})
+
+describe("ReadFileTool provider-unsafe image formats", () => {
+	const unsafeMimes: Record<string, string> = {
+		".ico": "image/x-icon",
+		".svg": "image/svg+xml",
+		".bmp": "image/bmp",
+		".tif": "image/tiff",
+		".avif": "image/avif",
+	}
+
+	beforeEach(() => {
+		mockedFsStat.mockResolvedValue({ isDirectory: () => false } as unknown as Stats)
+		mockedIsBinaryFile.mockResolvedValue(true)
+		mockedIsSupportedImageFormat.mockReturnValue(true)
+	})
+
+	it.each(Object.keys(unsafeMimes))("returns metadata without an encoded image block for %s", async (extension) => {
+		const mediaType = unsafeMimes[extension]
+		const mockTask = createMockTask({ supportsImages: true })
+		const callbacks = createMockCallbacks()
+
+		// The state the current ingestion path would leak from: a readable
+		// visual file whose extension maps outside the provider-safe set.
+		mockedValidateImageForProcessing.mockResolvedValue({ isValid: true, sizeInMB: 0.001 })
+		mockedProcessImageFile.mockResolvedValue({
+			dataUrl: `data:${mediaType};base64,aWNvLWJ5dGVz`,
+			buffer: Buffer.from(`${extension}-bytes`),
+			sizeInKB: 5,
+			sizeInMB: 0.005,
+			notice: "Image processed",
+		})
+
+		await readFileTool.execute({ path: `fixture${extension}` }, mockTask as unknown as Task, callbacks)
+
+		const pushed = JSON.stringify(callbacks.pushToolResult.mock.calls)
+		expect(pushed).not.toContain("data:image")
+		expect(pushed).toContain(mediaType)
+		expect(pushed).toContain("provider-safe")
+		expect(mockedProcessImageFile).not.toHaveBeenCalled()
+		expect(mockedValidateImageForProcessing).not.toHaveBeenCalled()
+	})
+
+	it("still reads a provider-safe image on the accept path", async () => {
+		const mockTask = createMockTask({ supportsImages: true })
+		const callbacks = createMockCallbacks()
+
+		mockedValidateImageForProcessing.mockResolvedValue({ isValid: true, sizeInMB: 0.005 })
+		mockedProcessImageFile.mockResolvedValue({
+			dataUrl: "data:image/webp;base64,d2VicA==",
+			buffer: Buffer.from("webp"),
+			sizeInKB: 5,
+			sizeInMB: 0.005,
+			notice: "Image processed",
+		})
+
+		await readFileTool.execute({ path: "photo.webp" }, mockTask as unknown as Task, callbacks)
+
+		expect(mockedProcessImageFile).toHaveBeenCalled()
+		const pushed = JSON.stringify(callbacks.pushToolResult.mock.calls)
+		expect(pushed).toContain('"media_type":"image/webp"')
+		expect(pushed).toContain("d2VicA==")
 	})
 })
