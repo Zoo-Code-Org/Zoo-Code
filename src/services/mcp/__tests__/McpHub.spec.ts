@@ -3358,7 +3358,7 @@ describe("McpHub", () => {
 		it("should reconnect when cross-window token is written while getOAuthData is in-flight", async () => {
 			// This covers the race: onDidChange fires BEFORE getOAuthData resolves.
 			// The flag causes a second read which finds the now-valid token.
-			let resolveGetOAuthData!: (value: any) => void
+			let resolveGetOAuthData!: (value: unknown) => void
 			mockSecretStorage.getOAuthData
 				// First call (during the race window) — delayed, returns undefined
 				.mockImplementationOnce(
@@ -3384,7 +3384,8 @@ describe("McpHub", () => {
 				mockConnection,
 			)
 
-			// Now let the first getOAuthData resolve with undefined
+			// Wait for the storage read after config expansion, then release it.
+			await vi.waitFor(() => expect(typeof resolveGetOAuthData).toBe("function"))
 			resolveGetOAuthData(undefined)
 			await flowPromise
 

@@ -9,7 +9,10 @@
 \* Cost: one agent; split from independent projections of the 192-state model.
 \* Result: fixed passes in 4 states; all 1 failure variants fail. No new defect found.
 \* Prior review or proposal came before these invariants.
-\* This model does not prove the code. No new production change is included.
+\* Review #2762 through 293de2b9d6 #12: gap 1. Path resolution is an oracle in this lock model.
+\* The native relative-link test failed before resolving the physical parent and passes after it.
+\* The model cannot parse native paths. Expect unchanged four-state lock results; no new model defect expected.
+\* This model does not prove the code. Cost: one regression test and one path expression.
 EXTENDS Naturals, FiniteSets
 CONSTANTS CanonicalLocks
 VARIABLES active

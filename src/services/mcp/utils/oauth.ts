@@ -72,7 +72,10 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 		const parsed = new URL(authServers[0])
 		const loopbackHttp =
 			parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)
-		if ((parsed.protocol !== "https:" && !loopbackHttp) || parsed.username || parsed.password) return null
+		if ((parsed.protocol !== "https:" && !loopbackHttp) || parsed.username || parsed.password) {
+			console.warn("[MCP OAuth] Discovery rejected an unsafe issuer URL")
+			return null
+		}
 		const base = `${parsed.protocol}//${parsed.host}`
 		const issuePath = parsed.pathname.replace(/\/$/, "") || ""
 		const discoveryUrl = `${base}/.well-known/oauth-authorization-server${issuePath}`

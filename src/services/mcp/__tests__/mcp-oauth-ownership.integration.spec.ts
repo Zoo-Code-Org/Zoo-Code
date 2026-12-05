@@ -43,6 +43,7 @@ function deferred() {
 type Row = { name: string; status: string; error?: string; disabled?: boolean }
 
 type HarnessOptions = {
+	variableUrl?: boolean
 	/** Holds or fails an authorized JSON-RPC request. A number is the HTTP status to send. */
 	onRequest?: (method: string, token: string) => Promise<number | void>
 	onToken?: () => Promise<void>
@@ -136,7 +137,13 @@ async function startHarness(options: HarnessOptions = {}) {
 	const url = `${base}/mcp`
 	const oauth = options.knownNonOAuth ? undefined : { clientId: "static-client" }
 	if (options.knownNonOAuth) McpOAuthClientProvider.markNonOAuth(url)
-	const config = { type: "streamable-http", url, oauth }
+	const previousServerUrl = process.env.MCP_REVIEW_PATH
+	if (options.variableUrl) process.env.MCP_REVIEW_PATH = "mcp"
+	const config = {
+		type: "streamable-http",
+		url: options.variableUrl ? `${base}/\${env:MCP_REVIEW_PATH}` : url,
+		oauth,
+	}
 	await writeFile(join(directory, "mcp_settings.json"), JSON.stringify({ mcpServers: { local: config } }))
 	const values = new Map<string, StoredMcpOAuthData>()
 	if (options.savedToken) {
@@ -237,6 +244,10 @@ async function startHarness(options: HarnessOptions = {}) {
 		},
 		close: async () => {
 			await hub.dispose()
+			if (options.variableUrl) {
+				if (previousServerUrl === undefined) delete process.env.MCP_REVIEW_PATH
+				else process.env.MCP_REVIEW_PATH = previousServerUrl
+			}
 			if (previous === undefined) delete process.env.MCP_OAUTH_TEST_MODE
 			else process.env.MCP_OAUTH_TEST_MODE = previous
 			server.closeAllConnections()
@@ -655,4 +666,29 @@ describe("OAuth ownership through the HTTP boundary", () => {
 			await harness.close()
 		}
 	}, 30000)
+	// A raw config keeps its variables across initial sign-in and a tool-triggered retry.
+	it("expands OAuth identity at use while retaining the config template", async () => {
+		let rejected = false
+		const harness = await startHarness({
+			variableUrl: true,
+			onRequest: async (method) => {
+				if (method === "tools/call" && !rejected) {
+					rejected = true
+					return 401
+				}
+				return undefined
+			},
+		})
+		try {
+			await harness.hub.waitUntilReady()
+			await harness.settle()
+			await harness.hub.callTool("local", "example", {}, "global")
+			await harness.settle()
+			expect(harness.values.has(harness.url)).toBe(true)
+			expect([...harness.values.keys()].some((key) => key.includes("${env:MCP_REVIEW_PATH}"))).toBe(false)
+			expect(JSON.parse(harness.hub.connections[0].server.config).url).toContain("${env:MCP_REVIEW_PATH}")
+		} finally {
+			await harness.close()
+		}
+	})
 })

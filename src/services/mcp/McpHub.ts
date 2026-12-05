@@ -384,7 +384,17 @@ export class McpHub {
 	 */
 	private async withConfigOperation(source: "global" | "project", operation: () => Promise<void>): Promise<void> {
 		const previous = this.configOperations.get(source) ?? Promise.resolve()
-		const current = previous.catch(() => {}).then(operation)
+		const queuedAt = Date.now()
+		const current = previous
+			.catch(() => {})
+			.then(async () => {
+				const waited = Date.now() - queuedAt
+				if (waited >= 1000)
+					console.info(
+						`[MCP] ${source} settings operation waited ${waited} ms for connection setup or a prior edit`,
+					)
+				await operation()
+			})
 		this.configOperations.set(source, current)
 		try {
 			await current
@@ -470,8 +480,10 @@ export class McpHub {
 		// Watch for file deletion
 		const deleteDisposable = this.projectMcpWatcher.onDidDelete(async () => {
 			// Clean up all project MCP servers when the file is deleted
-			await this.cleanupProjectMcpServers()
-			await this.notifyWebviewOfServerChanges()
+			await this.withConfigOperation("project", async () => {
+				await this.cleanupProjectMcpServers()
+				await this.notifyWebviewOfServerChanges()
+			})
 			vscode.window.showInformationMessage(t("mcp:info.project_config_deleted"))
 		})
 
@@ -481,37 +493,8 @@ export class McpHub {
 	}
 
 	private async updateProjectMcpServers(): Promise<void> {
-		try {
-			const projectMcpPath = await this.getProjectMcpPath()
-			if (!projectMcpPath) return
-
-			const content = await fs.readFile(projectMcpPath, "utf-8")
-			let config: any
-
-			try {
-				config = JSON.parse(content)
-			} catch (parseError) {
-				const errorMessage = t("mcp:errors.invalid_settings_syntax")
-				console.error(errorMessage, parseError)
-				vscode.window.showErrorMessage(errorMessage)
-				return
-			}
-
-			// Validate configuration structure
-			const result = McpSettingsSchema.safeParse(config)
-			if (result.success) {
-				await this.updateServerConnections(result.data.mcpServers || {}, "project")
-			} else {
-				// Format validation errors for better user feedback
-				const errorMessages = result.error.issues
-					.map((err) => `${err.path.join(".")}: ${err.message}`)
-					.join("\n")
-				console.error("Invalid project MCP settings format:", errorMessages)
-				vscode.window.showErrorMessage(t("mcp:errors.invalid_settings_validation", { errorMessages }))
-			}
-		} catch (error) {
-			this.showErrorMessage(t("mcp:errors.failed_update_project"), error)
-		}
+		const projectMcpPath = await this.getProjectMcpPath()
+		if (projectMcpPath) await this.handleConfigFileChange(projectMcpPath, "project")
 	}
 
 	private async cleanupProjectMcpServers(): Promise<void> {
@@ -746,6 +729,13 @@ export class McpHub {
 		return state.mcpEnabled ?? true
 	}
 
+	private async expandServerConfig<C extends z.infer<typeof ServerConfigSchema>>(config: C) {
+		return injectVariables(config, {
+			env: process.env,
+			workspaceFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
+		})
+	}
+
 	private async connectToServer(
 		name: string,
 		config: z.infer<typeof ServerConfigSchema>,
@@ -804,10 +794,7 @@ export class McpHub {
 			let streamableHttpAuthProvider: McpOAuthClientProvider | undefined
 
 			// Inject variables to the config (environment, magic variables,...)
-			const configInjected = (await injectVariables(config, {
-				env: process.env,
-				workspaceFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
-			})) as typeof config
+			const configInjected = await this.expandServerConfig(config)
 
 			if (configInjected.type === "stdio") {
 				// On Windows, wrap commands with cmd.exe to handle non-exe executables like npx.ps1
@@ -1026,7 +1013,7 @@ export class McpHub {
 				type: "connected",
 				server: {
 					name,
-					config: JSON.stringify(configInjected),
+					config: JSON.stringify(config),
 					status: "connecting",
 					disabled: configInjected.disabled,
 					source,
@@ -1060,7 +1047,7 @@ export class McpHub {
 					// the negative cache was cleared and no SecretStorage data exists yet.
 					if (!streamableHttpAuthProvider.hasMetadata && skippedOAuthDiscovery) {
 						await streamableHttpAuthProvider.close()
-						await this.reconnectOAuthConnection(connection, configInjected)
+						await this.reconnectOAuthConnection(connection, config)
 						return
 					}
 
@@ -1069,7 +1056,7 @@ export class McpHub {
 					// waitUntilReady() resolves immediately and the MCP panel can load.
 					connection.server.status = "connecting"
 
-					void this._initiateOAuthFlow(name, source, configInjected, streamableHttpAuthProvider, connection)
+					void this._initiateOAuthFlow(name, source, config, streamableHttpAuthProvider, connection)
 
 					return
 				}
@@ -1264,8 +1251,9 @@ export class McpHub {
 		connection: ConnectedMcpConnection,
 		flow: McpOAuthFlow,
 	): Promise<void> {
-		const serverUrl = "url" in config ? config.url : undefined
-		const oauthClientId = config.type === "streamable-http" ? config.oauth?.clientId : undefined
+		const expanded = await this.expandServerConfig(config)
+		const serverUrl = "url" in expanded ? expanded.url : undefined
+		const oauthClientId = expanded.type === "streamable-http" ? expanded.oauth?.clientId : undefined
 		// The caller ends a flow that returns without an outcome as "failed".
 		if (!serverUrl || !this.secretStorage) return
 		let tokenChangedDuringRead = false
@@ -1653,7 +1641,7 @@ export class McpHub {
 			)
 				flow.finish("removed")
 		}
-		this.removeFileWatchersForServer(name)
+		this.removeFileWatchersForServer(name, source)
 		const connections = this.connections.filter(
 			(connection) => connection.server.name === name && (!source || connection.server.source === source),
 		)
@@ -1685,7 +1673,6 @@ export class McpHub {
 		if (manageConnectingState) {
 			this.isConnecting = true
 		}
-		this.removeAllFileWatchers()
 		// Filter connections by source
 		const currentConnections = this.connections.filter(
 			(conn) => conn.server.source === source || (!conn.server.source && source === "global"),
@@ -1717,28 +1704,17 @@ export class McpHub {
 				continue
 			}
 
-			if (!currentConnection) {
-				// New server
+			if (!currentConnection || !deepEqual(JSON.parse(currentConnection.server.config), validatedConfig)) {
 				try {
-					// Only setup file watcher for enabled servers
-					if (!validatedConfig.disabled) {
-						this.setupFileWatcher(name, validatedConfig, source)
-					}
+					if (currentConnection) await this.deleteConnection(name, source)
 					await this.connectToServer(name, validatedConfig, source)
 				} catch (error) {
-					this.showErrorMessage(`Failed to connect to new MCP server ${name}`, error)
-				}
-			} else if (!deepEqual(JSON.parse(currentConnection.server.config), config)) {
-				// Existing server with changed config
-				try {
-					// Only setup file watcher for enabled servers
-					if (!validatedConfig.disabled) {
-						this.setupFileWatcher(name, validatedConfig, source)
-					}
-					await this.deleteConnection(name, source)
-					await this.connectToServer(name, validatedConfig, source)
-				} catch (error) {
-					this.showErrorMessage(`Failed to reconnect MCP server ${name}`, error)
+					this.showErrorMessage(
+						currentConnection
+							? `Failed to reconnect MCP server ${name}`
+							: `Failed to connect to new MCP server ${name}`,
+						error,
+					)
 				}
 			}
 			// If server exists with same config, do nothing
@@ -1754,12 +1730,13 @@ export class McpHub {
 		config: z.infer<typeof ServerConfigSchema>,
 		source: "global" | "project" = "global",
 	) {
+		const key = connectionKey(name, source)
 		// Initialize an empty array for this server if it doesn't exist
-		if (!this.fileWatchers.has(name)) {
-			this.fileWatchers.set(name, [])
+		if (!this.fileWatchers.has(key)) {
+			this.fileWatchers.set(key, [])
 		}
 
-		const watchers = this.fileWatchers.get(name) || []
+		const watchers = this.fileWatchers.get(key) || []
 
 		// Only stdio type has args
 		if (config.type === "stdio") {
@@ -1807,7 +1784,7 @@ export class McpHub {
 
 			// Update the fileWatchers map with all watchers for this server
 			if (watchers.length > 0) {
-				this.fileWatchers.set(name, watchers)
+				this.fileWatchers.set(key, watchers)
 			}
 		}
 	}
@@ -1817,11 +1794,14 @@ export class McpHub {
 		this.fileWatchers.clear()
 	}
 
-	private removeFileWatchersForServer(serverName: string) {
-		const watchers = this.fileWatchers.get(serverName)
-		if (watchers) {
-			watchers.forEach((watcher) => watcher.close())
-			this.fileWatchers.delete(serverName)
+	private removeFileWatchersForServer(serverName: string, source?: "global" | "project") {
+		for (const serverSource of source ? [source] : (["global", "project"] as const)) {
+			const key = connectionKey(serverName, serverSource)
+			const watchers = this.fileWatchers.get(key)
+			if (watchers) {
+				watchers.forEach((watcher) => watcher.close())
+				this.fileWatchers.delete(key)
+			}
 		}
 	}
 
@@ -1865,7 +1845,8 @@ export class McpHub {
 
 					// Clear OAuth tokens for streamable-http servers on restart
 					if (validatedConfig.type === "streamable-http" && this.secretStorage) {
-						await this.secretStorage.deleteOAuthData(validatedConfig.url, validatedConfig.oauth?.clientId)
+						const expandedConfig = await this.expandServerConfig(validatedConfig)
+						await this.secretStorage.deleteOAuthData(expandedConfig.url, expandedConfig.oauth?.clientId)
 					}
 
 					if (this.connectionRemovals.get(key) !== revision) {
@@ -1889,43 +1870,20 @@ export class McpHub {
 	}
 
 	public async refreshAllConnections(): Promise<void> {
-		if (this.isConnecting) {
-			return
-		}
-
-		// Check if MCP is globally enabled
-		const mcpEnabled = await this.isMcpEnabled()
-		if (!mcpEnabled) {
-			// Clear all existing connections
-			const existingConnections = [...this.connections]
-			for (const conn of existingConnections) {
-				await this.deleteConnection(conn.server.name, conn.server.source)
-			}
-
-			// Still initialize servers to track them, but they won't connect
-			await this.initializeMcpServers("global")
-			await this.initializeMcpServers("project")
-
-			await this.notifyWebviewOfServerChanges()
-			return
-		}
-
+		if (this.isConnecting) return
 		this.isConnecting = true
-
 		try {
-			// Clear all existing connections first
-			const existingConnections = [...this.connections]
-			for (const conn of existingConnections) {
-				await this.deleteConnection(conn.server.name, conn.server.source)
+			for (const source of ["global", "project"] as const) {
+				await this.withConfigOperation(source, async () => {
+					const connections = this.connections.filter(
+						(connection) => (connection.server.source ?? "global") === source,
+					)
+					for (const connection of connections) await this.deleteConnection(connection.server.name, source)
+					// Initialization also keeps placeholder rows when MCP is disabled.
+					await this.initializeMcpServers(source)
+				})
 			}
-
-			// Re-initialize all servers from scratch
-			// This ensures proper initialization including fetching tools, resources, etc.
-			await this.initializeMcpServers("global")
-			await this.initializeMcpServers("project")
-
 			await delay(100)
-
 			await this.notifyWebviewOfServerChanges()
 		} catch (error) {
 			this.showErrorMessage("Failed to refresh MCP servers", error)
@@ -2028,7 +1986,7 @@ export class McpHub {
 	): Promise<void> {
 		try {
 			// Find the connection to determine if it's a global or project server
-			const connection = this.findConnection(serverName, source)
+			let connection = this.findConnection(serverName, source)
 			if (!connection) {
 				throw new Error(`Server ${serverName}${source ? ` with source ${source}` : ""} not found`)
 			}
@@ -2054,41 +2012,39 @@ export class McpHub {
 				}
 				throw error
 			}
-			if (this.findConnection(serverName, serverSource) !== connection) return
+			connection = this.findConnection(serverName, serverSource)
+			if (!connection) return
 
-			// Update the connection object
-			if (connection) {
-				try {
-					connection.server.disabled = disabled
+			try {
+				connection.server.disabled = disabled
 
-					// Disconnect a server that has a live transport or an active attempt
-					if (disabled && (connection.type === "connected" || connection.server.status !== "disconnected")) {
-						// Clean up file watchers when disabling
-						this.removeFileWatchersForServer(serverName)
-						await this.deleteConnection(serverName, serverSource)
-						// Re-add as a disabled connection
-						// Re-read config from file to get updated disabled state
-						const updatedConfig = await this.readServerConfigFromFile(serverName, serverSource)
-						await this.connectToServer(serverName, updatedConfig, serverSource)
-					} else if (!disabled && connection.server.status === "disconnected") {
-						// If enabling a disabled server, connect it
-						// Re-read config from file to get updated disabled state
-						const updatedConfig = await this.readServerConfigFromFile(serverName, serverSource)
-						await this.deleteConnection(serverName, serverSource)
-						// When re-enabling, file watchers will be set up in connectToServer
-						await this.connectToServer(serverName, updatedConfig, serverSource)
-					} else if (connection.server.status === "connected") {
-						// Only refresh capabilities if connected
-						connection.server.tools = await this.fetchToolsList(serverName, serverSource)
-						connection.server.resources = await this.fetchResourcesList(serverName, serverSource)
-						connection.server.resourceTemplates = await this.fetchResourceTemplatesList(
-							serverName,
-							serverSource,
-						)
-					}
-				} catch (error) {
-					console.error(`Failed to refresh capabilities for ${serverName}:`, error)
+				// Disconnect a server that has a live transport or an active attempt
+				if (disabled && (connection.type === "connected" || connection.server.status !== "disconnected")) {
+					// Clean up file watchers when disabling
+					this.removeFileWatchersForServer(serverName, serverSource)
+					await this.deleteConnection(serverName, serverSource)
+					// Re-add as a disabled connection
+					// Re-read config from file to get updated disabled state
+					const updatedConfig = await this.readServerConfigFromFile(serverName, serverSource)
+					await this.connectToServer(serverName, updatedConfig, serverSource)
+				} else if (!disabled && connection.server.status === "disconnected") {
+					// If enabling a disabled server, connect it
+					// Re-read config from file to get updated disabled state
+					const updatedConfig = await this.readServerConfigFromFile(serverName, serverSource)
+					await this.deleteConnection(serverName, serverSource)
+					// When re-enabling, file watchers will be set up in connectToServer
+					await this.connectToServer(serverName, updatedConfig, serverSource)
+				} else if (connection.server.status === "connected") {
+					// Only refresh capabilities if connected
+					connection.server.tools = await this.fetchToolsList(serverName, serverSource)
+					connection.server.resources = await this.fetchResourcesList(serverName, serverSource)
+					connection.server.resourceTemplates = await this.fetchResourceTemplatesList(
+						serverName,
+						serverSource,
+					)
 				}
+			} catch (error) {
+				console.error(`Failed to refresh capabilities for ${serverName}:`, error)
 			}
 
 			await this.notifyWebviewOfServerChanges()
@@ -2134,7 +2090,7 @@ export class McpHub {
 
 		// Validate the config structure
 		if (!config || typeof config !== "object") {
-			throw new Error("Invalid config structure")
+			throw new Error("Invalid config structure: expected an object with an mcpServers object")
 		}
 
 		if (!config.mcpServers || typeof config.mcpServers !== "object") {
@@ -2195,9 +2151,11 @@ export class McpHub {
 			{},
 			{
 				prettyPrint: true,
+				allowedRoot: source === "project" ? (this.providerRef.deref()?.cwd ?? getWorkspacePath()) : undefined,
 				merge: (existing) => {
 					const parsed = McpSettingsDocumentSchema.safeParse(existing)
-					if (!parsed.success) throw new Error("Invalid config structure")
+					if (!parsed.success)
+						throw new Error("Invalid config structure: expected an object with an mcpServers object")
 					const config = parsed.data
 					const current = config.mcpServers[serverName]
 					if (!current) throw new Error(`Server ${serverName} not found in config`)
@@ -2281,9 +2239,12 @@ export class McpHub {
 				{},
 				{
 					prettyPrint: true,
+					allowedRoot:
+						serverSource === "project" ? (this.providerRef.deref()?.cwd ?? getWorkspacePath()) : undefined,
 					merge: (existing) => {
 						const parsed = McpSettingsDocumentSchema.safeParse(existing)
-						if (!parsed.success) throw new Error("Invalid config structure")
+						if (!parsed.success)
+							throw new Error("Invalid config structure: expected an object with an mcpServers object")
 						const config = parsed.data
 						servers = config.mcpServers
 						deleted = Object.hasOwn(servers, serverName)
@@ -2448,7 +2409,8 @@ export class McpHub {
 				[listName]: addTool ? [...new Set([...list, toolName])] : list.filter((name) => name !== toolName),
 			}
 		})
-		connection.server.tools = await this.fetchToolsList(serverName, source)
+		const current = this.findConnection(serverName, source)
+		if (current) current.server.tools = await this.fetchToolsList(serverName, source)
 		await this.notifyWebviewOfServerChanges()
 	}
 

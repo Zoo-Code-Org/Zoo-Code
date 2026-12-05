@@ -38,7 +38,8 @@ export async function resolveFileLockPath(filePath: string): Promise<string> {
 			})
 			if (target !== undefined) {
 				if (++links > 40) throw Object.assign(new Error("Too many symbolic links"), { code: "ELOOP" })
-				current = path.resolve(path.dirname(current), target)
+				// Relative link targets use the physical parent, including before "..".
+				current = path.resolve(await resolveFileLockPath(path.dirname(current)), target)
 				continue
 			}
 			const parent = path.dirname(current)

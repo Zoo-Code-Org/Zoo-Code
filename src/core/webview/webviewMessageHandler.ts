@@ -2329,11 +2329,14 @@ export const webviewMessageHandler = async (
 			const mcpPath = path.join(rooDir, "mcp.json")
 
 			try {
-				await fs.mkdir(rooDir, { recursive: true })
 				const exists = await fileExistsAtPath(mcpPath)
 
 				if (!exists) {
-					await safeWriteJson(mcpPath, { mcpServers: {} }, { prettyPrint: true })
+					await safeWriteJson(
+						mcpPath,
+						{ mcpServers: {} },
+						{ prettyPrint: true, allowedRoot: workspaceFolder },
+					)
 				}
 
 				await openFile(mcpPath)
@@ -4047,10 +4050,7 @@ export const webviewMessageHandler = async (
 				} catch (error) {
 					console.error(`Error removing marketplace item: ${error}`)
 
-					// Show error message to user
-					vscode.window.showErrorMessage(
-						`Failed to remove marketplace item: ${error instanceof Error ? error.message : String(error)}`,
-					)
+					// MarketplaceManager shows the removal error once.
 
 					// Send error message to webview
 					await provider.postMessageToWebview({

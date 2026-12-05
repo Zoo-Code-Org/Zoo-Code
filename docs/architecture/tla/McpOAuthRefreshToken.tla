@@ -22,16 +22,22 @@
 CONSTANTS StripFromSdk, KeepUnknownIssuer, DropOnlyRejected,
     BindDiscovery, GuardSave, ParseRejection, EndpointPolicy, CloseBlocksRefresh
 VARIABLES listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint, phase
-vars == <<listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint, phase>>
+\* Review #2762 through 293de2b9d6 #13 and #20: added 2; #15 diagnostics covered by native tests.
+\* Source: exchange, refresh, and registration requests. Sink: credentials in the body or Authorization header.
+\* Expect: both grants use the stored method; registration rejects unsafe transport and all redirects.
+\* Result: fixed passes in 24 states; all twelve failure variants fail. Cost: two request predicates, no extra fixed states.
+CONSTANTS ClientAuthentication, SafeRegistration
+VARIABLES authCorrect, registrationLeaked
+vars == <<authCorrect, registrationLeaked, listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint, phase>>
 
-Init == listenerClosed = FALSE /\ refreshDenied = FALSE /\ stored = TRUE /\ sink = "none" /\ lost = FALSE
+Init == authCorrect = TRUE /\ registrationLeaked = FALSE /\ listenerClosed = FALSE /\ refreshDenied = FALSE /\ stored = TRUE /\ sink = "none" /\ lost = FALSE
     /\ disclosed = FALSE /\ staleSave = FALSE /\ falseDelete = FALSE /\ deniedEndpoint = FALSE /\ phase = "idle"
 
 \* The SDK reads the tokens after a 401 and refreshes at the server it discovered.
 SdkRead ==
     /\ stored /\ ~StripFromSdk
     /\ \E server \in {"issuer", "other"} : sink' = server
-    /\ UNCHANGED <<listenerClosed, refreshDenied, stored, lost, disclosed, staleSave, falseDelete, deniedEndpoint, phase>>
+    /\ UNCHANGED <<authCorrect, registrationLeaked, listenerClosed, refreshDenied, stored, lost, disclosed, staleSave, falseDelete, deniedEndpoint, phase>>
 
 \* The provider refreshes an expired token. "unknown" means that discovery failed.
 ProviderRefresh ==
@@ -43,7 +49,7 @@ ProviderRefresh ==
            /\ stored' = ~(temporary
                            \/ (live = "issuer" /\ result = "rejected"))
            /\ lost' = (lost \/ temporary)
-           /\ UNCHANGED <<listenerClosed, refreshDenied, disclosed, staleSave, falseDelete, deniedEndpoint, phase>>
+           /\ UNCHANGED <<authCorrect, registrationLeaked, listenerClosed, refreshDenied, disclosed, staleSave, falseDelete, deniedEndpoint, phase>>
 
 DiscoveryRequest ==
     /\ \E issuerMatches \in BOOLEAN, otherOrigin \in BOOLEAN,
@@ -56,26 +62,39 @@ DiscoveryRequest ==
             accepted == (issuerMatches \/ ~BindDiscovery) /\ endpointAccepted
         IN /\ disclosed' = (accepted /\ (~issuerMatches \/ ~allowed))
            /\ deniedEndpoint' = (issuerMatches /\ allowed /\ ~accepted)
-    /\ UNCHANGED <<listenerClosed, refreshDenied, stored, sink, lost, staleSave, falseDelete, phase>>
+    /\ UNCHANGED <<authCorrect, registrationLeaked, listenerClosed, refreshDenied, stored, sink, lost, staleSave, falseDelete, phase>>
 RefreshBegin ==
     /\ phase = "idle" /\ phase' = "fetch"
-    /\ UNCHANGED <<listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint>>
+    /\ UNCHANGED <<authCorrect, registrationLeaked, listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint>>
 Invalidate ==
     /\ phase = "fetch" /\ phase' \in {"invalidated"}
-    /\ UNCHANGED <<listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint>>
+    /\ UNCHANGED <<authCorrect, registrationLeaked, listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint>>
 CloseListener ==
     /\ ~listenerClosed /\ listenerClosed' = TRUE
-    /\ UNCHANGED <<stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint, phase, refreshDenied>>
+    /\ UNCHANGED <<authCorrect, registrationLeaked, stored, sink, lost, disclosed, staleSave, falseDelete, deniedEndpoint, phase, refreshDenied>>
 RefreshSave ==
     /\ phase \in {"fetch", "invalidated"}
     /\ refreshDenied' = (phase = "fetch" /\ listenerClosed /\ CloseBlocksRefresh)
     /\ staleSave' = (~GuardSave /\ phase # "fetch") /\ phase' = "done"
-    /\ UNCHANGED <<listenerClosed, stored, sink, lost, disclosed, falseDelete, deniedEndpoint>>
+    /\ UNCHANGED <<authCorrect, registrationLeaked, listenerClosed, stored, sink, lost, disclosed, falseDelete, deniedEndpoint>>
 RefreshError ==
     /\ \E status400 \in BOOLEAN, exactError \in BOOLEAN, mentionsError \in BOOLEAN :
         falseDelete' = (~ParseRejection /\ mentionsError /\ ~(status400 /\ exactError))
-    /\ UNCHANGED <<listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, deniedEndpoint, phase>>
-Next == CloseListener \/ SdkRead \/ ProviderRefresh \/ DiscoveryRequest \/ RefreshBegin \/ Invalidate \/ RefreshSave \/ RefreshError
+    /\ UNCHANGED <<authCorrect, registrationLeaked, listenerClosed, refreshDenied, stored, sink, lost, disclosed, staleSave, deniedEndpoint, phase>>
+\* Client auth uses one registration for both grants. Encoding is a native-code oracle.
+TokenRequest ==
+    /\ \E grant \in {"exchange", "refresh"}, method \in {"none", "post", "basic"} :
+        authCorrect' = (ClientAuthentication \/ (grant = "exchange" /\ method = "post") \/ method = "none")
+    /\ UNCHANGED <<registrationLeaked, listenerClosed, refreshDenied, stored, sink, lost, disclosed,
+                     staleSave, falseDelete, deniedEndpoint, phase>>
+RegisterRequest ==
+    /\ \E safeTransport \in BOOLEAN, redirect \in BOOLEAN :
+        registrationLeaked' = (~SafeRegistration /\ (~safeTransport \/ redirect))
+    /\ UNCHANGED <<authCorrect, listenerClosed, refreshDenied, stored, sink, lost, disclosed,
+                     staleSave, falseDelete, deniedEndpoint, phase>>
+CorrectClientAuth == authCorrect
+SafeClientRegistration == ~registrationLeaked
+Next == TokenRequest \/ RegisterRequest \/ CloseListener \/ SdkRead \/ ProviderRefresh \/ DiscoveryRequest \/ RefreshBegin \/ Invalidate \/ RefreshSave \/ RefreshError
 Spec == Init /\ [][Next]_vars
 
 TypeOK == stored \in BOOLEAN /\ lost \in BOOLEAN /\ sink \in {"none", "issuer", "other"}
