@@ -795,6 +795,10 @@ broken: [
 				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
 				expect(logged.some((line) => line.includes("YAMLException"))).toBe(true)
 				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(false)
+				// The undefined description line must short-circuit the hint condition: a mutant
+				// that dereferences it throws inside the parse catch and lands in the outer load
+				// catch, which is observable here.
+				expect(logged.filter((line) => line.includes("Failed to load skill at"))).toEqual([])
 				expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
 			} finally {
 				consoleErrorSpy.mockRestore()
