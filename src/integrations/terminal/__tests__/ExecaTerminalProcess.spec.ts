@@ -126,16 +126,17 @@ describe("ExecaTerminalProcess", () => {
 		})
 
 		it("should use an allowlisted execaShellPath verbatim when set", async () => {
-			// /bin/bash is on the shell allowlist, so the spawn passes it through
+			// A Windows-style allowlisted path: normalize-stable on every host,
+			// so the allowlist hits and the spawn passes the value through
 			// unchanged (#1743: unlisted paths must fall back instead).
 			// Restore the real getShell: the first test in this block spied it.
 			vi.spyOn(shellUtils, "getShell").mockRestore()
-			BaseTerminal.setExecaShellPath("/bin/bash")
+			BaseTerminal.setExecaShellPath("C:\\Windows\\System32\\cmd.exe")
 			await terminalProcess.run("echo test")
 			const execaMock = vitest.mocked(execa)
 			expect(execaMock).toHaveBeenCalledWith(
 				expect.objectContaining({
-					shell: "/bin/bash",
+					shell: "C:\\Windows\\System32\\cmd.exe",
 				}),
 			)
 		})
@@ -305,9 +306,10 @@ describe("ExecaTerminalProcess", () => {
 		})
 
 		it("keeps spawning an allowlisted execaShellPath verbatim", async () => {
-			BaseTerminal.setExecaShellPath("/usr/bin/zsh")
+			// Windows-style allowlisted path: normalize-stable on every host.
+			BaseTerminal.setExecaShellPath("C:\\Program Files\\Git\\bin\\bash.exe")
 			await terminalProcess.run("echo test")
-			expect(capturedShellOption()).toBe("/usr/bin/zsh")
+			expect(capturedShellOption()).toBe("C:\\Program Files\\Git\\bin\\bash.exe")
 		})
 
 		it("when execaShellPath is unset, a non-allowlisted COMSPEC resolves to the platform-safe default", async () => {
