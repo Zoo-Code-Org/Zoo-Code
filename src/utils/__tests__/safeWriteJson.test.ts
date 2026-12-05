@@ -82,7 +82,8 @@ describe("safeWriteJson", () => {
 
 	beforeEach(async () => {
 		// Create a temporary directory for each test
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "safeWriteJson-test-"))
+		// Match the writer's canonical paths, including Windows drive and directory aliases.
+		tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "safeWriteJson-test-")))
 
 		// Create a unique file path for each test
 		currentTestFilePath = path.join(tempDir, "test-file.json")
