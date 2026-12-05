@@ -402,6 +402,16 @@ export class TerminalRegistry {
 			return
 		}
 
+		// Do not dispose while a submitted execution may still be running:
+		// executeCommand() ran, then the stream start timed out. The
+		// onDidEndTerminalShellExecution handler clears activeShellExecution,
+		// releasing this deferral; the next getOrCreateTerminal() sweep then
+		// recycles the terminal (#704). Reuse stays blocked meanwhile by the
+		// hasLostShellIntegration() selection gates.
+		if (terminal instanceof Terminal && terminal.activeShellExecution !== undefined) {
+			return
+		}
+
 		// Output no consumer read yet stays reachable. The getOrCreateTerminal
 		// sweep recycles the terminal again once the output is read (#704).
 		if (this.hasUnreadOutput(terminal)) {
