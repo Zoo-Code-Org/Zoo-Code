@@ -176,10 +176,11 @@ export function truncateConversation(messages: ApiMessage[], fracToRemove: numbe
 
 /**
  * Resolves the effective condense threshold percent for the current model
- * profile, mirroring the semantics used by `willManageContext`/`manageContext`:
- * a profile value of -1 inherits the global percent, a value within
+ * profile: a profile value of -1 inherits the global percent, a value within
  * [MIN_CONDENSE_THRESHOLD, MAX_CONDENSE_THRESHOLD] overrides it, and any other
- * value falls back to the global percent with a warning.
+ * value falls back to the global percent with a warning. This is the single
+ * source of the rule — `willManageContext`, `manageContext` and the idle
+ * gate all call it so their thresholds cannot drift apart.
  */
 export function computeEffectiveCondenseThreshold({
 	globalPercent,
@@ -262,17 +263,11 @@ export function willManageContext({
 	const prevContextTokens = totalTokens + lastMessageTokens
 	const allowedTokens = contextWindow * (1 - TOKEN_BUFFER_PERCENTAGE) - reservedTokens
 
-	// Determine the effective threshold to use
-	let effectiveThreshold = autoCondenseContextPercent
-	const profileThreshold = profileThresholds[currentProfileId]
-	if (profileThreshold !== undefined) {
-		if (profileThreshold === -1) {
-			effectiveThreshold = autoCondenseContextPercent
-		} else if (profileThreshold >= MIN_CONDENSE_THRESHOLD && profileThreshold <= MAX_CONDENSE_THRESHOLD) {
-			effectiveThreshold = profileThreshold
-		}
-		// Invalid values fall back to global setting (effectiveThreshold already set)
-	}
+	const effectiveThreshold = computeEffectiveCondenseThreshold({
+		globalPercent: autoCondenseContextPercent,
+		profileThresholds,
+		currentProfileId,
+	})
 
 	const contextPercent = computeContextPercent({
 		prevContextTokens,
@@ -377,25 +372,11 @@ export async function manageContext({
 	// Truncate if we're within TOKEN_BUFFER_PERCENTAGE of the context window
 	const allowedTokens = contextWindow * (1 - TOKEN_BUFFER_PERCENTAGE) - reservedTokens
 
-	// Determine the effective threshold to use
-	let effectiveThreshold = autoCondenseContextPercent
-	const profileThreshold = profileThresholds[currentProfileId]
-	if (profileThreshold !== undefined) {
-		if (profileThreshold === -1) {
-			// Special case: -1 means inherit from global setting
-			effectiveThreshold = autoCondenseContextPercent
-		} else if (profileThreshold >= MIN_CONDENSE_THRESHOLD && profileThreshold <= MAX_CONDENSE_THRESHOLD) {
-			// Valid custom threshold
-			effectiveThreshold = profileThreshold
-		} else {
-			// Invalid threshold value, fall back to global setting
-			console.warn(
-				`Invalid profile threshold ${profileThreshold} for profile "${currentProfileId}". Using global default of ${autoCondenseContextPercent}%`,
-			)
-			effectiveThreshold = autoCondenseContextPercent
-		}
-	}
-	// If no specific threshold is found for the profile, fall back to global setting
+	const effectiveThreshold = computeEffectiveCondenseThreshold({
+		globalPercent: autoCondenseContextPercent,
+		profileThresholds,
+		currentProfileId,
+	})
 
 	if (autoCondenseContext) {
 		const contextPercent = computeContextPercent({
