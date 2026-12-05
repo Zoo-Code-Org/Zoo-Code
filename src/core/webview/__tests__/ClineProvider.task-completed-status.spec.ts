@@ -1,6 +1,6 @@
 import { RooCodeEventName } from "@roo-code/types"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import * as vscode from "vscode"
 
 import { ClineProvider } from "../ClineProvider"
@@ -382,6 +382,13 @@ describe("ClineProvider TaskCompleted status write", () => {
 
 		historyGet = vi.fn()
 		;(provider["taskHistoryStore"] as unknown as { get: ReturnType<typeof vi.fn> }).get = historyGet
+	})
+
+	// The constructor registers the instance in ClineProvider.activeInstances and
+	// only dispose() removes it; leaking it would hand a stale provider to a later
+	// test via getVisibleInstance().
+	afterEach(async () => {
+		await provider.dispose()
 	})
 
 	it("does not record a still-awaited child completed when its completion is accepted", async () => {
