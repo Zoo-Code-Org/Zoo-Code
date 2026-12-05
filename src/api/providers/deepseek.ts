@@ -21,7 +21,7 @@ import { OpenAiHandler } from "./openai"
 import { NOT_PROVIDED } from "./constants"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import type { ApiHandlerCreateMessageMetadata, ModelCacheScope } from "../index"
-import { handleOpenAIError } from "./utils/error-handler"
+import { describeOpenAIStreamErrors, handleOpenAIError } from "./utils/error-handler"
 import { getDeepSeekModels } from "./fetchers/deepseek"
 
 // Custom interface for DeepSeek params to support thinking mode
@@ -187,7 +187,7 @@ export class DeepSeekHandler extends OpenAiHandler {
 
 		let lastUsage
 
-		for await (const chunk of stream) {
+		for await (const chunk of describeOpenAIStreamErrors(stream, "DeepSeek")) {
 			const delta = chunk.choices?.[0]?.delta ?? {}
 
 			// Handle reasoning_content from DeepSeek's interleaved thinking

@@ -39,7 +39,7 @@ import { getModelParams } from "../transform/model-params"
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
-import { handleOpenAIError } from "./utils/error-handler"
+import { describeOpenAIStreamErrors, handleOpenAIError } from "./utils/error-handler"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import {
 	bridgeExternalAbortSignal,
@@ -273,7 +273,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			let lastUsage
 			const activeToolCallIds = new Set<string>()
 
-			for await (const chunk of stream) {
+			for await (const chunk of describeOpenAIStreamErrors(stream, this.providerName)) {
 				const delta = chunk.choices?.[0]?.delta ?? {}
 				const finishReason = chunk.choices?.[0]?.finish_reason
 
@@ -685,7 +685,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 	private async *handleStreamResponse(stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>): ApiStream {
 		const activeToolCallIds = new Set<string>()
 
-		for await (const chunk of stream) {
+		for await (const chunk of describeOpenAIStreamErrors(stream, this.providerName)) {
 			const delta = chunk.choices?.[0]?.delta
 			const finishReason = chunk.choices?.[0]?.finish_reason
 

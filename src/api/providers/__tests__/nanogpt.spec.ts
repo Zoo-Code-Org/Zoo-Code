@@ -649,14 +649,31 @@ describe("NanoGptHandler", () => {
 	})
 
 	it("redacts the API key in a terminated stream's socket cause", async () => {
-		mockCreate.mockRejectedValueOnce(
-			new TypeError("terminated", { cause: { message: "socket closed with secret-key", code: "ECONNRESET" } }),
+		mockCreate.mockResolvedValueOnce(
+			(async function* () {
+				yield { choices: [{ delta: { content: "started" } }] }
+				throw new TypeError("terminated", {
+					cause: { message: "socket closed with secret-key", code: "ECONNRESET" },
+				})
+			})(),
 		)
 		const handler = new NanoGptHandler({ nanoGptApiKey: "secret-key", nanoGptModelId: "model:thinking" })
-
-		await expect(collectStream(handler.createMessage("sys", messages))).rejects.toThrow(
-			"NanoGPT streaming error: terminated (response stream ended unexpectedly; cause: socket closed with [REDACTED]; code: ECONNRESET)",
-		)
+		const log = vi.spyOn(console, "error").mockImplementation(() => {})
+		try {
+			const stream = handler.createMessage("sys", messages)
+			await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+			const failure = await stream.next().catch((error: unknown) => error)
+			expect(failure).toBeInstanceOf(Error)
+			expect(failure).toMatchObject({
+				message:
+					"NanoGPT streaming error: terminated (response stream ended unexpectedly; cause: socket closed with [REDACTED]; code: ECONNRESET)",
+			})
+			expect(failure).not.toHaveProperty("cause")
+			expect(log).toHaveBeenCalledOnce()
+			expect(JSON.stringify(log.mock.calls)).not.toContain("secret-key")
+		} finally {
+			log.mockRestore()
+		}
 	})
 
 	it("keeps unauthenticated catalog fetches public and preserves streaming error metadata while redacting", async () => {

@@ -42,7 +42,7 @@ import type {
 	ModelCacheScope,
 	SingleCompletionHandler,
 } from "../index"
-import { handleOpenAIError } from "./utils/error-handler"
+import { describeOpenAIStreamErrors, handleOpenAIError } from "./utils/error-handler"
 import { generateImageWithProvider, ImageGenerationResult } from "./utils/image-generation"
 import { applyRouterToolPreferences } from "./utils/router-tool-preferences"
 
@@ -409,7 +409,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		let hasYieldedReasoningFromDetails = false
 		const activeToolCallIds = new Set<string>()
 
-		for await (const chunk of stream) {
+		for await (const chunk of describeOpenAIStreamErrors(stream, providerIdentifiers.openrouter)) {
 			// OpenRouter returns an error object instead of the OpenAI SDK throwing an error.
 			if ("error" in chunk) {
 				this.handleStreamingError(chunk.error as OpenRouterError, modelId, "createMessage")
