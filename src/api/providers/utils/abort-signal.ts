@@ -112,13 +112,16 @@ export function bridgeExternalAbortSignal(externalSignal?: AbortSignal): {
  * Use as a fast-fail guard at the top of request-building code paths so
  * callers receive a consistent `name === "AbortError"` when the operation
  * was cancelled before it started, without building or issuing the request.
+ * The signal's own reason rides along as `cause`: a guard rejection that only
+ * says "aborted" cannot tell a caller stop down from an internal deadline, and
+ * the name and message stay byte-identical for the Task.ts abort contract.
  */
 export function throwIfAborted(signal?: AbortSignal): void {
 	if (!signal?.aborted) {
 		return
 	}
 
-	const abortError = new Error("This operation was aborted")
+	const abortError = new Error("This operation was aborted", { cause: signal.reason })
 	abortError.name = "AbortError"
 	throw abortError
 }
@@ -159,8 +162,8 @@ export function isRequestAborted(error: unknown, signal?: AbortSignal): boolean 
  * message "Request was aborted."), so raw SDK abort errors must be
  * normalized instead of rethrown.
  */
-export function createAbortError(providerName: string): Error {
-	const abortError = new Error(`The ${providerName} request was aborted`)
+export function createAbortError(providerName: string, cause?: unknown): Error {
+	const abortError = new Error(`The ${providerName} request was aborted`, cause === undefined ? undefined : { cause })
 	abortError.name = "AbortError"
 	return abortError
 }
@@ -312,9 +315,10 @@ export function createTimeoutError(providerName: string): Error {
  * caller's stop signal.
  */
 export function isTimeoutAbort(requestSignal: AbortSignal | undefined): boolean {
-	// Classify by the merged signal's retained abort reason: if its own timeout fired first, the
-	// reason stays the TimeoutError even when the caller aborts later, so the failure must still be
-	// reported as a deadline. A caller-first abort retains the caller's reason instead.
+	// Classify by the merged signal's retained abort reason: a deadline that fired first keeps the
+	// TimeoutError reason even if the caller stops later, so this answers only which signal fired
+	// first. handleOpenAIRequestError answers a caller that also pressed stop with the abort
+	// contract - error-handler.spec.ts:483-492 pins that answer for the interleaving.
 	return Boolean(
 		requestSignal?.aborted && (requestSignal.reason as { name?: string } | undefined)?.name === "TimeoutError",
 	)

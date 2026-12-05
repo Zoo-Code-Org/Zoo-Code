@@ -9,7 +9,7 @@ import { prepareApiConversationMessage } from "../../../core/task/apiConversatio
 import { OpenAiHandler, getOpenAiModels } from "../openai"
 import { ApiHandlerOptions } from "../../../shared/api"
 import { Anthropic } from "@anthropic-ai/sdk"
-import OpenAI, { AzureOpenAI } from "openai"
+import OpenAI, { AzureOpenAI, APIUserAbortError } from "openai"
 import {
 	openAiModelInfoSaneDefaults,
 	DEEP_SEEK_DEFAULT_TEMPERATURE,
@@ -19,8 +19,12 @@ import {
 } from "@roo-code/types"
 import { Package } from "../../../shared/package"
 import { makeApiHandlerOptions, makeCreateMessageMetadata } from "../../../test-utils/api"
+import { getEventListeners } from "node:events"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
+import { captureError } from "../../../test-utils/errors"
+
 import { expectNoLoneSurrogates } from "../../../test-utils/surrogates"
+import { MAX_TIMEOUT_MS } from "../utils/abort-signal"
 import axios from "axios"
 import {
 	signedAssistantMessage,
@@ -41,8 +45,10 @@ const mockResponsesCreate = vitest.fn()
 vitest.mock("openai", () => {
 	const mockConstructor = vitest.fn()
 	const mockAzureConstructor = vitest.fn()
+	const APIUserAbortError = class extends Error {}
 	return {
 		__esModule: true,
+		APIUserAbortError,
 		default: mockConstructor.mockImplementation(function (options: { baseURL: string }) {
 			return {
 				baseURL: options.baseURL,
@@ -502,6 +508,139 @@ describe("OpenAiHandler", () => {
 			expect(textChunks[0].text).toBe("Test response")
 		})
 
+		it("should treat a streaming chunk without a delta as an empty delta", async () => {
+			mockCreate.mockImplementationOnce(async () =>
+				asyncStreamFrom([
+					{ choices: [{ delta: { content: "hello " }, index: 0 }] },
+					// Some providers emit a final chunk with no delta field at all; the
+					// iteration must fall back to an empty object and not throw.
+					{ choices: [{ finish_reason: "stop", index: 0 }] },
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage(systemPrompt, messages))
+
+			const textChunks = chunks.filter((chunk) => chunk.type === "text")
+			expect(textChunks).toEqual([{ type: "text", text: "hello " }])
+		})
+
+		it("should treat a streaming chunk without choices as an empty delta", async () => {
+			mockCreate.mockImplementationOnce(async () =>
+				asyncStreamFrom([
+					{ usage: { prompt_tokens: 1, completion_tokens: 2 } },
+					{ choices: [{ delta: { content: "tail" }, index: 0 }] },
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage(systemPrompt, messages))
+
+			// A usage-only chunk has no choices at all; the optional chaining must
+			// resolve to the empty-delta fallback instead of throwing.
+			const textChunks = chunks.filter((chunk) => chunk.type === "text")
+			expect(textChunks).toEqual([{ type: "text", text: "tail" }])
+		})
+
+		it("yields a recorded usage chunk ahead of the abort verdict when the stream is cancelled after the usage chunk", async () => {
+			// The abort verdict must not swallow usage the stream already reported: Task.ts prices the task
+			// from usage events, and the tokens behind a chunk that carried usage are spent whether or not
+			// the caller stops before the stream ends. Buffered matcher content stays suppressed.
+			const controller = new AbortController()
+			mockCreate.mockImplementationOnce(async () =>
+				(async function* () {
+					yield {
+						choices: [{ delta: { content: "partial " }, index: 0 }],
+						usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
+					}
+					controller.abort()
+					yield { choices: [{ delta: {}, index: 0 }] }
+				})(),
+			)
+
+			const emitted: Array<{ type: string; inputTokens?: number; outputTokens?: number }> = []
+			let failure: Error | undefined
+			const stream = handler.createMessage(
+				systemPrompt,
+				messages,
+				makeCreateMessageMetadata({ abortSignal: controller.signal }),
+			)
+			try {
+				for await (const chunk of stream) {
+					emitted.push(chunk)
+				}
+			} catch (error) {
+				failure = error instanceof Error ? error : new Error(String(error))
+			}
+
+			expect(emitted.map((chunk) => chunk.type)).toEqual(["text", "usage"])
+			// Task.ts prices the task from the counts, not from the event type: a usage event with
+			// zero tokens would satisfy an assertion that only reads `type`.
+			expect(emitted[1]).toMatchObject({ inputTokens: 11, outputTokens: 7 })
+			expect(failure?.name).toBe("AbortError")
+			expect(failure?.message).toBe("The OpenAI request was aborted")
+		})
+		it("yields the recorded usage before an iterator error instead of discarding it", async () => {
+			// A stream that recorded usage and then failed on the next pull used to lose that record:
+			// the catch normalized the error before the usage yield was reached, so Task.ts never
+			// priced the tokens the stream had already reported.
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield {
+						choices: [{ delta: { content: "partial " }, index: 0 }],
+						usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
+					}
+					throw new Error("upstream died")
+				})(),
+			)
+
+			const collected: unknown[] = []
+			const result = await captureError(
+				(async () => {
+					for await (const chunk of handler.createMessage(systemPrompt, messages)) {
+						collected.push(chunk)
+					}
+				})(),
+			)
+
+			expect(collected).toMatchObject([
+				{ type: "text", text: "partial " },
+				{ type: "usage", inputTokens: 11, outputTokens: 7 },
+			])
+			expect(result.message).toBe("OpenAI completion error: upstream died")
+		})
+
+		it("should treat a streaming chunk with an empty choices array as an empty delta", async () => {
+			mockCreate.mockImplementationOnce(async () =>
+				asyncStreamFrom([{ choices: [] }, { choices: [{ delta: { content: "tail" }, index: 0 }] }]),
+			)
+
+			const chunks = await collectStream(handler.createMessage(systemPrompt, messages))
+
+			// With no first choice, delta and finish_reason resolve to undefined;
+			// the optional chaining must keep the iteration alive for the next chunk.
+			const textChunks = chunks.filter((chunk) => chunk.type === "text")
+			expect(textChunks).toEqual([{ type: "text", text: "tail" }])
+		})
+
+		it("should keep the last usage when a later chunk carries none", async () => {
+			mockCreate.mockImplementationOnce(async () =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "hi" }, index: 0 }],
+						usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
+					},
+					{ choices: [{ delta: {}, index: 0 }] },
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage(systemPrompt, messages))
+
+			// The recorded usage is only replaced by a chunk that actually carries
+			// usage; a later usage-less chunk must not wipe out the metrics.
+			const usageChunks = chunks.filter((chunk) => chunk.type === "usage")
+			expect(usageChunks).toHaveLength(1)
+			expect(usageChunks[0]).toMatchObject({ type: "usage", inputTokens: 7, outputTokens: 3 })
+		})
+
 		it("should forward the task abortSignal to streaming requests", async () => {
 			const controller = new AbortController()
 
@@ -513,9 +652,15 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it("should forward the task abortSignal to non-streaming requests", async () => {
@@ -533,9 +678,15 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: mockOptions.openAiModelId }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it("adds Extra Body fields to streaming requests without allowing reserved field overrides", async () => {
@@ -1230,6 +1381,695 @@ describe("OpenAiHandler", () => {
 		})
 	})
 
+	describe("abort signal wiring", () => {
+		// toHaveBeenCalledWith compares arguments by value, so two live AbortSignals in the same state
+		// compare equal; the forwarded signal is the caller's own object or it is not, so it is read
+		// back and checked by identity.
+		const capturedRequestOptions = () =>
+			mockCreate.mock.calls.at(-1)?.[1] as { path?: string; signal?: AbortSignal } | undefined
+
+		it("bridges the metadata abort signal onto a request-local signal for the streaming chat request", async () => {
+			const controller = new AbortController()
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			let handedSignal: AbortSignal | undefined
+			const addSpy = vitest.spyOn(controller.signal, "addEventListener")
+			const removeSpy = vitest.spyOn(controller.signal, "removeEventListener")
+			mockCreate.mockImplementationOnce(async (_params, options) => {
+				handedSignal = options?.signal
+				return asyncStreamFrom([
+					{ choices: [{ delta: { content: "Test response" }, index: 0 }], usage: null },
+					{
+						choices: [{ delta: {}, index: 0 }],
+						usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+					},
+				])
+			})
+			const gen = handler.createMessage("system prompt", [], metadata)
+			const first = await gen.next()
+			expect(first.value).toEqual({ type: "text", text: "Test response" })
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ model: mockOptions.openAiModelId, stream: true }),
+				expect.anything(),
+			)
+			const requestSignal = handedSignal as AbortSignal
+			expect(requestSignal, "the SDK was handed a signal").toBeDefined()
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped yet").toBe(false)
+			// One listener rides on the caller's signal while this request is in flight. A task reuses
+			// that signal across requests, so this is exactly the count the SDK would pay for every
+			// completed call if the route handed it the caller's own signal.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the bridge is attached while the stream is open",
+			).toHaveLength(1)
+			// The stream is still open here, so the caller's stop has to keep reaching the SDK through
+			// the request-local signal: releasing the bridge with the create call instead of with the
+			// stream loop strands a cancellation mid-response.
+			controller.abort()
+			expect(requestSignal.aborted, "the caller's stop reaches the request-local signal").toBe(true)
+			await expect(collectStream(gen)).rejects.toMatchObject({ name: "AbortError" })
+			// Detach the exact listener this route registered. Counting listeners cannot prove this
+			// half after the abort: the bridge registers with { once: true }, so the fired listener is
+			// already off the signal whether or not the route released it.
+			const registeredListener = addSpy.mock.calls.find(([type]) => type === "abort")?.[1]
+			expect(registeredListener).toBeDefined()
+			expect(removeSpy, "the released bridge detaches the listener it registered").toHaveBeenCalledWith(
+				"abort",
+				registeredListener,
+			)
+			addSpy.mockRestore()
+			removeSpy.mockRestore()
+		})
+
+		it("bridges the metadata abort signal onto a request-local signal for the non-streaming chat request", async () => {
+			const controller = new AbortController()
+			const handler = new OpenAiHandler({ ...mockOptions, openAiStreamingEnabled: false })
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			const gen = handler.createMessage("system prompt", [], metadata)
+			const first = await gen.next()
+			expect(first.value).toEqual({ type: "text", text: "Test response" })
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ model: mockOptions.openAiModelId }),
+				expect.anything(),
+			)
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped").toBe(false)
+			// A non-streaming response is read to the end by the time create() resolves, so the route
+			// has already released its bridge and the caller's signal carries nothing back from it.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
+		})
+
+		it("bridges the metadata abort signal onto a request-local signal for the o3-family streaming request", async () => {
+			const handler = new OpenAiHandler({ ...mockOptions, openAiModelId: "o3-mini" })
+			const controller = new AbortController()
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			let handedSignal: AbortSignal | undefined
+			const addSpy = vitest.spyOn(controller.signal, "addEventListener")
+			const removeSpy = vitest.spyOn(controller.signal, "removeEventListener")
+			mockCreate.mockImplementationOnce(async (_params, options) => {
+				handedSignal = options?.signal
+				return asyncStreamFrom([
+					{ choices: [{ delta: { content: "Test response" }, index: 0 }], usage: null },
+					{
+						choices: [{ delta: {}, index: 0 }],
+						usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+					},
+				])
+			})
+			const gen = handler.createMessage("system prompt", [], metadata)
+			const first = await gen.next()
+			expect(first.value).toEqual({ type: "text", text: "Test response" })
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ model: "o3-mini", stream: true }),
+				expect.anything(),
+			)
+			const requestSignal = handedSignal as AbortSignal
+			expect(requestSignal, "the SDK was handed a signal").toBeDefined()
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped yet").toBe(false)
+			// One listener rides on the caller's signal while this request is in flight. A task reuses
+			// that signal across requests, so this is exactly the count the SDK would pay for every
+			// completed call if the route handed it the caller's own signal.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the bridge is attached while the stream is open",
+			).toHaveLength(1)
+			// The stream is still open here, so the caller's stop has to keep reaching the SDK through
+			// the request-local signal: releasing the bridge with the create call instead of with the
+			// stream loop strands a cancellation mid-response.
+			controller.abort()
+			expect(requestSignal.aborted, "the caller's stop reaches the request-local signal").toBe(true)
+			await expect(collectStream(gen)).rejects.toMatchObject({ name: "AbortError" })
+			// Detach the exact listener this route registered. Counting listeners cannot prove this
+			// half after the abort: the bridge registers with { once: true }, so the fired listener is
+			// already off the signal whether or not the route released it.
+			const registeredListener = addSpy.mock.calls.find(([type]) => type === "abort")?.[1]
+			expect(registeredListener).toBeDefined()
+			expect(removeSpy, "the released bridge detaches the listener it registered").toHaveBeenCalledWith(
+				"abort",
+				registeredListener,
+			)
+			addSpy.mockRestore()
+			removeSpy.mockRestore()
+		})
+
+		it("bridges the metadata abort signal onto a request-local signal for the o3-family non-streaming request", async () => {
+			const handler = new OpenAiHandler({
+				...mockOptions,
+				openAiModelId: "o3-mini",
+				openAiStreamingEnabled: false,
+			})
+			const controller = new AbortController()
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			const gen = handler.createMessage("system prompt", [], metadata)
+			const first = await gen.next()
+			expect(first.value).toEqual({ type: "text", text: "Test response" })
+			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini" }), expect.anything())
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped").toBe(false)
+			// A non-streaming response is read to the end by the time create() resolves, so the route
+			// has already released its bridge and the caller's signal carries nothing back from it.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
+		})
+
+		it("keeps the Azure AI Inference path on a request-local abort signal", async () => {
+			const handler = new OpenAiHandler({
+				...mockOptions,
+				openAiBaseUrl: "https://test.services.ai.azure.com",
+				openAiModelId: "deepseek-v3",
+			})
+			const controller = new AbortController()
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			await collectStream(handler.createMessage("system prompt", [], metadata))
+			expect(capturedRequestOptions()).toMatchObject({ path: "/models/chat/completions" })
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped").toBe(false)
+			// The Azure route shares the bridge with the plain chat route, so the path option and the
+			// request-local signal have to survive together rather than one replacing the other.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
+		})
+
+		// The Azure path test above covers createMessage and the completePrompt signal test
+		// uses a non-Azure handler; neither pins both options in one request config, which is
+		// what the Azure completePrompt branch composes (path + merged signal).
+		it("should keep the Azure AI Inference path and release the request-local signal when the request settles", async () => {
+			const azureHandler = new OpenAiHandler({
+				...mockOptions,
+				openAiBaseUrl: "https://test.services.ai.azure.com",
+				openAiModelId: "deepseek-v3",
+			})
+			const controller = new AbortController()
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+
+			const result = await azureHandler.completePrompt("test prompt", { abortSignal: controller.signal })
+
+			expect(result).toBe("response")
+			expect(capturedRequestOptions()).toMatchObject({ path: "/models/chat/completions" })
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			// Compared by identity the other way round this row would pin the very reuse the bridge
+			// exists to remove: the SDK gets a request-local controller, and by the time the prompt
+			// returns the caller's signal must already carry no abort listener.
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted).toBe(false)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+		})
+		it("should hand completePrompt a request-local signal and release it when the request settles", async () => {
+			const controller = new AbortController()
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+
+			const result = await handler.completePrompt("test prompt", { abortSignal: controller.signal })
+
+			expect(result).toBe("response")
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted).toBe(false)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+		})
+
+		it("should merge the completePrompt abort signal and timeout into a single request signal", async () => {
+			const controller = new AbortController()
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+			const result = await handler.completePrompt("test prompt", {
+				abortSignal: controller.signal,
+				timeoutMs: 5000,
+			})
+			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
+			expect(result).toBe("response")
+			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
+			expect(requestOptions?.signal.aborted).toBe(false)
+			// The merged signal is request-local, not the caller's controller, and it is released when
+			// the request settles: a stop made after this point is deliberately not forwarded, so the
+			// cancellation half is proved by the listener count the caller would otherwise pay per
+			// completed request.
+			expect(requestOptions?.signal).not.toBe(controller.signal)
+			// A positive timeoutMs must be forwarded as the per-request SDK timeout.
+			expect(requestOptions?.timeout).toBe(5000)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+		})
+		it("keeps the caller stop wired into the chat request while it is in flight", async () => {
+			const controller = new AbortController()
+			let abortedInFlight: boolean | undefined
+			mockCreate.mockImplementationOnce(async (_params, options) => {
+				controller.abort()
+				abortedInFlight = options?.signal?.aborted
+				options?.signal?.throwIfAborted()
+			})
+
+			await expect(
+				handler.completePrompt("test prompt", { abortSignal: controller.signal }),
+			).rejects.toMatchObject({
+				name: "AbortError",
+			})
+
+			// The stop arrives before the request settles, so it still reaches the SDK through the
+			// request-local signal: disposing the bridge earlier than this point would strand the
+			// caller mid-request. The signal handed over is request-local, and once the request is
+			// over the caller's own signal carries no listener again.
+			// Recorded from inside the request: the stop must already have reached the signal the SDK
+			// was handed. Disposing the bridge before the request settles strands the caller
+			// mid-flight, and the provider's own post-hoc caller check would still answer AbortError.
+			expect(abortedInFlight, "the caller stop reaches the request signal while in flight").toBe(true)
+			expect(mockCreate.mock.calls.at(-1)?.[1]?.signal).not.toBe(controller.signal)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+		})
+
+		it("should abort the merged request signal on the deadline while the caller signal stays live", async () => {
+			// The two-input branch has to merge both inputs, not forward one of them: the timeout-only
+			// row below cannot reach this branch, so forwarding just the raw caller signal would pass
+			// that row and park here forever.
+			const controller = new AbortController()
+			let capturedOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			mockCreate.mockImplementationOnce(
+				async (_params: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
+					capturedOptions = options
+					await new Promise<void>((resolve) => {
+						if (options?.signal?.aborted) {
+							resolve()
+						} else {
+							options?.signal?.addEventListener("abort", () => resolve(), { once: true })
+						}
+					})
+					throw new APIUserAbortError()
+				},
+			)
+
+			const resultPromise = captureError(
+				handler.completePrompt("test prompt", { abortSignal: controller.signal, timeoutMs: 50 }),
+			)
+			await vi.waitFor(() => expect(capturedOptions?.signal?.aborted).toBe(true))
+			// Nobody pressed stop: the deadline expired and the caller's own signal is still live.
+			expect(controller.signal.aborted).toBe(false)
+			expect(capturedOptions?.timeout).toBe(50)
+
+			const result = await resultPromise
+			expect(result.name).toBe("TimeoutError")
+			expect(result.message).toBe("The OpenAI completion request timed out")
+		})
+
+		it("should pass a timeout-only request signal when completePrompt timeoutMs is positive", async () => {
+			// The request must actually observe the merged signal firing: resolving the mock
+			// immediately only proves a signal was passed, not that a live (non-aborted)
+			// one aborts on timeout. Keep the request parked until its signal aborts, then
+			// assert the abort plus the retained timeout and error contract.
+			let capturedOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			mockCreate.mockImplementationOnce(
+				async (_params: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
+					capturedOptions = options
+					await new Promise<void>((resolve) => {
+						if (options?.signal?.aborted) {
+							resolve()
+						} else {
+							options?.signal?.addEventListener("abort", () => resolve(), { once: true })
+						}
+					})
+					throw new APIUserAbortError()
+				},
+			)
+
+			const requestPromise = handler.completePrompt("test prompt", { timeoutMs: 50 })
+			const resultPromise = captureError(requestPromise)
+
+			await vi.waitFor(() => expect(capturedOptions?.signal?.aborted).toBe(true))
+			expect(capturedOptions?.timeout).toBe(50)
+
+			const result = await resultPromise
+			// The timeout classification must survive the outer catch, which otherwise
+			// re-normalizes every abort as a user cancellation.
+			expect(result.name).toBe("TimeoutError")
+			expect(result.message).toBe("The OpenAI completion request timed out")
+		})
+
+		it("should not pass a request signal for zero timeoutMs in completePrompt", async () => {
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+			await handler.completePrompt("test prompt", { timeoutMs: 0 })
+			expect(mockCreate).toHaveBeenCalledWith(expect.anything(), {})
+		})
+
+		it("should cap an oversized completePrompt timeoutMs before handing it to the SDK", async () => {
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+			await handler.completePrompt("test prompt", { timeoutMs: MAX_TIMEOUT_MS + 1 })
+			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
+			// The merged abort signal already caps the delay; the SDK timeout option is the
+			// same value, because an uncapped one is clamped to ~1 ms by the timer itself.
+			expect(requestOptions?.timeout).toBe(MAX_TIMEOUT_MS)
+		})
+
+		it("should omit the request timeout for a non-finite completePrompt timeoutMs", async () => {
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+			await handler.completePrompt("test prompt", { timeoutMs: Number.POSITIVE_INFINITY })
+			// Infinity passes a bare `> 0` check but is not a legal timer delay, so it must
+			// mean "no explicit timeout" rather than reaching the SDK.
+			expect(mockCreate).toHaveBeenCalledWith(expect.anything(), {})
+		})
+
+		it("should reject before issuing any request when the abort signal is already aborted", async () => {
+			const controller = new AbortController()
+			controller.abort()
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			await expect(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [], metadata)) {
+						// consume
+					}
+				})(),
+			).rejects.toMatchObject({ name: "AbortError", message: "This operation was aborted" })
+			expect(mockCreate).not.toHaveBeenCalled()
+
+			mockCreate.mockClear()
+			await expect(
+				handler.completePrompt("test prompt", { abortSignal: controller.signal }),
+			).rejects.toMatchObject({
+				name: "AbortError",
+				message: "This operation was aborted",
+			})
+			expect(mockCreate).not.toHaveBeenCalled()
+		})
+
+		it("should normalize the SDK APIUserAbortError from the streaming path into the abort contract", async () => {
+			const controller = new AbortController()
+			mockCreate.mockImplementationOnce(() => {
+				throw new APIUserAbortError()
+			})
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [], metadata)) {
+						// consume
+					}
+				})(),
+			)
+			// The SDK error has name "Error" and a message ending in a period; the
+			// provider must rethrow the Task.ts contract shape instead.
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+			expect(result.message.endsWith("aborted")).toBe(true)
+		})
+
+		it("should normalize an abort error raised during stream iteration into the abort contract", async () => {
+			const controller = new AbortController()
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "partial" } }] }
+					throw new APIUserAbortError()
+				})(),
+			)
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [], metadata)) {
+						// consume
+					}
+				})(),
+			)
+
+			// The iterator rejects after the first chunk; the provider must normalize
+			// it to the Task.ts contract shape instead of leaking the raw SDK error.
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+			expect(result.message.endsWith("aborted")).toBe(true)
+		})
+
+		it("stops a second pull that is already pending and rejects with the abort contract", async () => {
+			let releaseSecond = () => {}
+			const secondGate = new Promise<void>((resolve) => {
+				releaseSecond = resolve
+			})
+			// The second chunk is deferred and the caller cancels while that pull is still in
+			// flight. The for-await has already pulled it, so only the top-of-loop break stops the
+			// chunk from being processed: removing the break leaks "world", and removing the
+			// post-loop check ends the stream normally instead of rejecting.
+			let secondPullStarted = false
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "hello " } }] }
+					secondPullStarted = true
+					await secondGate
+					yield { choices: [{ delta: { content: "world" } }] }
+				})(),
+			)
+
+			const controller = new AbortController()
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			const gen = handler.createMessage("system prompt", [], metadata)
+
+			const first = await gen.next()
+			expect(first.value).toEqual({ type: "text", text: "hello " })
+
+			const pendingPull = gen.next()
+			// Cancel while the pull is pending rather than before it starts: that is the
+			// interleaving the deferred chunk exists to create.
+			await vi.waitFor(() => expect(secondPullStarted).toBe(true))
+			controller.abort()
+			releaseSecond()
+
+			const leaked: string[] = []
+			let failure: Error | undefined
+			try {
+				const pulled = await pendingPull
+				if (pulled.value?.type === "text") {
+					leaked.push(pulled.value.text)
+				}
+			} catch (error) {
+				failure = error instanceof Error ? error : new Error(String(error))
+			}
+
+			expect(leaked).toEqual([])
+			expect(failure?.name).toBe("AbortError")
+			expect(failure?.message).toBe("The OpenAI request was aborted")
+		})
+
+		it("stops a second pull that is already pending and rejects with the abort contract (o3 family)", async () => {
+			let releaseSecond = () => {}
+			const secondGate = new Promise<void>((resolve) => {
+				releaseSecond = resolve
+			})
+			// The second chunk is deferred and the caller cancels while that pull is still in
+			// flight. The for-await has already pulled it, so only the top-of-loop break stops the
+			// chunk from being processed: removing the break leaks "world", and removing the
+			// post-loop check ends the stream normally instead of rejecting.
+			let secondPullStarted = false
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "hello " } }] }
+					secondPullStarted = true
+					await secondGate
+					yield { choices: [{ delta: { content: "world" } }] }
+				})(),
+			)
+
+			const controller = new AbortController()
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			const o3Handler = new OpenAiHandler({ ...mockOptions, openAiModelId: "o3-mini" })
+			const gen = o3Handler.createMessage("system prompt", [], metadata)
+
+			const first = await gen.next()
+			expect(first.value).toEqual({ type: "text", text: "hello " })
+
+			const pendingPull = gen.next()
+			// Cancel while the pull is pending rather than before it starts: that is the
+			// interleaving the deferred chunk exists to create.
+			await vi.waitFor(() => expect(secondPullStarted).toBe(true))
+			controller.abort()
+			releaseSecond()
+
+			const leaked: string[] = []
+			let failure: Error | undefined
+			try {
+				const pulled = await pendingPull
+				if (pulled.value?.type === "text") {
+					leaked.push(pulled.value.text)
+				}
+			} catch (error) {
+				failure = error instanceof Error ? error : new Error(String(error))
+			}
+
+			expect(leaked).toEqual([])
+			expect(failure?.name).toBe("AbortError")
+			expect(failure?.message).toBe("The OpenAI request was aborted")
+		})
+
+		it("should wrap a non-abort stream error with the provider prefix when no metadata is passed", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "partial" } }] }
+					throw new Error("mid-stream boom")
+				})(),
+			)
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			// Without metadata there is no abort signal to consult; the raw error
+			// must still be normalized through the completion-error wrapper.
+			expect(result.name).toBe("Error")
+			expect(result.message).toBe("OpenAI completion error: mid-stream boom")
+		})
+
+		it("should normalize the SDK APIUserAbortError from completePrompt without an external signal", async () => {
+			mockCreate.mockImplementationOnce(() => {
+				throw new APIUserAbortError()
+			})
+			const result = await captureError(handler.completePrompt("test prompt"))
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+		})
+
+		it("should normalize a fetch-level AbortError from completePrompt into the abort contract", async () => {
+			const fetchAbort = new Error("The operation was aborted.")
+			fetchAbort.name = "AbortError"
+			mockCreate.mockImplementationOnce(() => {
+				throw fetchAbort
+			})
+			const result = await captureError(handler.completePrompt("test prompt"))
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+			expect(result.cause).toBe(fetchAbort)
+		})
+
+		// The Responses route hands the caller's options straight to the SDK, so an
+		// APIUserAbortError raised after the signal is aborted reaches completePrompt's outer
+		// catch without going through the request-site handler. That is the one path that
+		// rebuilds the contract error, and the rebuild has to carry the failure that caused it.
+		it("keeps the SDK abort as the cause when the Responses route rejects it mid-flight", async () => {
+			const responsesHandler = new OpenAiHandler({ ...mockOptions, openAiUseResponsesApi: true })
+			const controller = new AbortController()
+			const sdkAbort = new APIUserAbortError()
+			mockResponsesCreate.mockImplementationOnce(() => {
+				controller.abort()
+				throw sdkAbort
+			})
+			const result = await captureError(
+				responsesHandler.completePrompt("test prompt", { abortSignal: controller.signal }),
+			)
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+			expect(result.cause).toBe(sdkAbort)
+		})
+
+		// A native AbortError (the shape fetch raises) has no SDK identity to classify it by, so the
+		// Responses branch has to normalize it at its own request site: the outer catch rethrows an
+		// error whose name already reads AbortError, which would surface the transport's wording and
+		// drop the provider contract the rest of the abort paths pin.
+		it("normalizes a native abort raised by the Responses completion request", async () => {
+			const responsesHandler = new OpenAiHandler({ ...mockOptions, openAiUseResponsesApi: true })
+			const controller = new AbortController()
+			const nativeAbort = new Error("The operation was aborted.")
+			nativeAbort.name = "AbortError"
+			mockResponsesCreate.mockImplementationOnce(() => {
+				controller.abort()
+				throw nativeAbort
+			})
+			const result = await captureError(
+				responsesHandler.completePrompt("test prompt", { abortSignal: controller.signal }),
+			)
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+			expect(result.cause).toBe(nativeAbort)
+		})
+
+		it("should normalize the SDK APIUserAbortError from the non-streaming createMessage path", async () => {
+			mockCreate.mockImplementationOnce(() => {
+				throw new APIUserAbortError()
+			})
+			const noStreamHandler = new OpenAiHandler({ ...mockOptions, openAiStreamingEnabled: false })
+			const result = await captureError(
+				(async () => {
+					for await (const _ of noStreamHandler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+		})
+
+		it("should normalize the SDK APIUserAbortError from the o3-family streaming path", async () => {
+			mockCreate.mockImplementationOnce(() => {
+				throw new APIUserAbortError()
+			})
+			const o3Handler = new OpenAiHandler({ ...mockOptions, openAiModelId: "o3-mini" })
+			const result = await captureError(
+				(async () => {
+					for await (const _ of o3Handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+		})
+
+		it("should normalize an abort error raised during o3-family stream iteration into the abort contract", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "partial" } }] }
+					throw new APIUserAbortError()
+				})(),
+			)
+			const o3Handler = new OpenAiHandler({ ...mockOptions, openAiModelId: "o3-mini" })
+			const result = await captureError(
+				(async () => {
+					for await (const _ of o3Handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			// handleStreamResponse consumes the iterator; a mid-stream abort must be
+			// normalized to the Task.ts contract shape, not leak as the raw SDK error.
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+		})
+
+		it("should normalize the SDK APIUserAbortError from the o3-family non-streaming path", async () => {
+			mockCreate.mockImplementationOnce(() => {
+				throw new APIUserAbortError()
+			})
+			const o3Handler = new OpenAiHandler({
+				...mockOptions,
+				openAiModelId: "o3-mini",
+				openAiStreamingEnabled: false,
+			})
+			const result = await captureError(
+				(async () => {
+					for await (const _ of o3Handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The OpenAI request was aborted")
+		})
+
+		it("should still wrap non-abort completion errors with the provider prefix", async () => {
+			mockCreate.mockImplementationOnce(() => {
+				throw new Error("boom")
+			})
+			const result = await captureError(handler.completePrompt("test prompt"))
+			expect(result.name).toBe("Error")
+			// The inner catch already wraps with the provider prefix and the outer
+			// catch wraps again (pre-existing double-wrap of openai.ts completePrompt).
+			expect(result.message).toBe("OpenAI completion error: OpenAI completion error: boom")
+		})
+	})
+
 	describe.each([
 		{ name: "streaming chat", openAiModelId: "custom-model", streaming: true, singleCompletion: false },
 		{ name: "non-streaming chat", openAiModelId: "custom-model", streaming: false, singleCompletion: false },
@@ -1479,10 +2319,16 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 				path: "/models/chat/completions",
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it("should handle non-streaming responses with Azure AI Inference Service", async () => {
@@ -1738,9 +2584,15 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini", stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it.each([
@@ -1762,10 +2614,16 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini" }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 				...(baseUrl ? { path: "/models/chat/completions" } : {}),
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it.each([true, false])("adds Extra Body fields to O3 requests when streaming is %s", async (streaming) => {
@@ -2699,8 +3557,19 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 					store: false,
 					service_tier: "flex",
 				}),
-				{ signal: controller.signal, timeout: 1234 },
+				expect.anything(),
 			)
+			// The request carries a request-local merge of the caller signal and the deadline, so the
+			// deadline stays armed while the SDK reads the JSON body. The bridge is disposed once the
+			// request settles, so what the caller would otherwise pay per completed request is the
+			// listener count left on its own signal - and in-flight cancellation is proved by the
+			// aborted-completion row below, which stops the caller from inside the request.
+			const responseOptions = mockResponsesCreate.mock.calls[0][1]
+			expect(responseOptions.timeout).toBe(1234)
+			expect(responseOptions.signal).toBeInstanceOf(AbortSignal)
+			expect(responseOptions.signal).not.toBe(controller.signal)
+			expect(responseOptions.signal?.aborted).toBe(false)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 			expectNoLoneSurrogates(mockResponsesCreate.mock.calls[0][0])
 		},
 	)
@@ -2882,7 +3751,29 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 		await expect(handler.completePrompt("prompt", { abortSignal: controller.signal })).rejects.toMatchObject({
 			name: "AbortError",
 		})
-		expect(mockResponsesCreate.mock.calls[0][1].signal).toBe(controller.signal)
+		const responseOptions = mockResponsesCreate.mock.calls[0][1]
+		// The stop lands while the request is in flight, so it still reaches the SDK even though the
+		// signal it was handed is request-local rather than the caller's own object.
+		expect(responseOptions.signal).not.toBe(controller.signal)
+		expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+	})
+
+	it("keeps the caller stop wired into the Responses request while it is in flight", async () => {
+		const handler = new OpenAiHandler(baseOptions)
+		const controller = new AbortController()
+		let abortedInFlight: boolean | undefined
+		mockResponsesCreate.mockImplementationOnce(async (_body, options) => {
+			controller.abort()
+			abortedInFlight = options?.signal?.aborted
+			options?.signal?.throwIfAborted()
+		})
+		await expect(handler.completePrompt("prompt", { abortSignal: controller.signal })).rejects.toMatchObject({
+			name: "AbortError",
+		})
+		// Same datum as the chat row above, on the Responses branch: the stop is observed on the
+		// signal the SDK was handed while the request is still open.
+		expect(abortedInFlight, "the caller stop reaches the request signal while in flight").toBe(true)
+		expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 	})
 
 	it.each(["failure", "close", "construction"])("clears prior reasoning on $s", async (exit) => {
