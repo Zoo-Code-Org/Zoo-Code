@@ -63,17 +63,18 @@ vi.mock("../ApiConfigManager", () => ({
 }))
 
 vi.mock("@vscode/webview-ui-toolkit/react", () => ({
-	VSCodeButton: ({ children, onClick, appearance, "data-testid": dataTestId }: any) =>
+	VSCodeButton: ({ children, onClick, appearance, disabled, "data-testid": dataTestId }: any) =>
 		appearance === "icon" ? (
 			<button
 				onClick={onClick}
+				disabled={disabled}
 				className="codicon codicon-close"
 				aria-label="Remove command"
 				data-testid={dataTestId}>
 				<span className="codicon codicon-close" />
 			</button>
 		) : (
-			<button onClick={onClick} data-appearance={appearance} data-testid={dataTestId}>
+			<button onClick={onClick} disabled={disabled} data-appearance={appearance} data-testid={dataTestId}>
 				{children}
 			</button>
 		),
@@ -207,8 +208,13 @@ vi.mock("@/components/ui", () => ({
 			data-testid={dataTestId}
 		/>
 	),
-	Button: ({ children, onClick, variant, className, "data-testid": dataTestId }: any) => (
-		<button onClick={onClick} data-variant={variant} className={className} data-testid={dataTestId}>
+	Button: ({ children, onClick, variant, className, disabled, "data-testid": dataTestId }: any) => (
+		<button
+			onClick={onClick}
+			disabled={disabled}
+			data-variant={variant}
+			className={className}
+			data-testid={dataTestId}>
 			{children}
 		</button>
 	),
@@ -1028,19 +1034,29 @@ describe("SettingsView - Experimental Settings", () => {
 			.getByText("settings:experimental.PREVENT_FOCUS_DISRUPTION.name")
 			.closest("label")!
 		const focusCheckbox = within(focusLabel).getByRole("checkbox")
-		expect(focusCheckbox).not.toBeChecked()
-		fireEvent.click(focusCheckbox)
+		// L2 flips PREVENT_FOCUS_DISRUPTION to enabled by default, so the control now starts
+		// checked and the edit the test performs is the opt-out.
 		expect(focusCheckbox).toBeChecked()
+		fireEvent.click(focusCheckbox)
+		expect(focusCheckbox).not.toBeChecked()
 
 		fireEvent.click(screen.getByTestId("save-button"))
 		expect(vscode.postMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: "updateSettings",
 				updatedSettings: expect.objectContaining({
-					experiments: expect.objectContaining({
-						dynamicThinkingEffort: false,
-						preventFocusDisruption: true,
-					}),
+					experiments: expect.objectContaining({ preventFocusDisruption: false }),
+				}),
+			}),
+		)
+		// The hydrated false stays out of this save: only the experiment the user edited goes
+		// into the payload, so the stored value is left to the host rather than frozen by an
+		// unrelated save at a default a later experiment flip could move.
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({
+					experiments: expect.not.objectContaining({ dynamicThinkingEffort: expect.any(Boolean) }),
 				}),
 			}),
 		)
