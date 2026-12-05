@@ -508,6 +508,26 @@ describe("TaskHistoryStore", () => {
 			expect(disk.tokensOut).toBe(999)
 			expect(store.get("published-save")?.pendingAction).toEqual(actionC)
 		})
+
+		it("diffs a first save against the existing disk record", async () => {
+			await store.initialize()
+			const taskFile = path.join(tmpDir, "tasks", "first-save-disk", GlobalFileNames.historyItem)
+			await fs.mkdir(path.dirname(taskFile), { recursive: true })
+			await fs.writeFile(
+				taskFile,
+				JSON.stringify(makeHistoryItem({ id: "first-save-disk", status: "active", tokensOut: 7 })),
+			)
+
+			// A second instance with an empty cache has no baseline: its first save carries the
+			// incoming fields as the delta, so a record already on disk must end up with the
+			// caller's tokensOut instead of the old one. An empty delta would leave the old
+			// record untouched and fail this row.
+			const fresh = new TaskHistoryStore(tmpDir)
+			await fresh.upsert(makeHistoryItem({ id: "first-save-disk", status: "active", tokensOut: 42 }))
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf8")) as HistoryItem
+			expect(disk.tokensOut).toBe(42)
+		})
 	})
 
 	describe("refreshedRecords bookkeeping", () => {
