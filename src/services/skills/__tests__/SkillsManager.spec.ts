@@ -837,7 +837,7 @@ broken: [
 				consoleErrorSpy.mockRestore()
 			}
 		})
-		it("keeps the quote hint absent when the fence is not first and the description lives in a later block", async () => {
+		it("keeps the quote hint absent when the fence is not first even though the first block carries the quoted description", async () => {
 			const badSkillDir = p(globalSkillsDir, "two-block-skill")
 			const badSkillMd = p(badSkillDir, "SKILL.md")
 
@@ -855,12 +855,10 @@ broken: [
 				if (file === badSkillMd) {
 					return `# junk
 ---
-name: two-block-skill
+description: Use when "TDD"
 ---
 
 # Later
----
-description: Use when "TDD"
 ---
 tail
 ---`
@@ -872,9 +870,52 @@ tail
 			try {
 				await skillsManager.discoverSkills()
 				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
-				// The clean regex stops at the first closing fence, so the description line is never
-				// read and the hint can never fire; a greedy span would read it and hint.
+				// The clean regex is anchored, so a file that does not open with --- yields no
+				// frontmatter and never hints; an unanchored span would match the second fence,
+				// read the quoted description inside it and hint on the parse error.
 				expect(logged.filter((line) => line.includes("unescaped double quotes"))).toEqual([])
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("keeps a direct skill with an unresolvable description line inside the parse-failure surface", async () => {
+			const badSkillDir = p(globalSkillsDir, "solo-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["solo-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw enoent()
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					return `---
+name: solo-skill
+broken: [
+---
+
+# Solo`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await skillsManager.discoverSkills()
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				// The parse failure is recorded and logged once. The description line is absent, so
+				// the hint condition must short-circuit on the undefined lookup instead of
+				// dereferencing it: a mutant that dereferences turns the failure into a scan-level
+				// error and lands it in the directory catch instead.
+				expect(logged.filter((line) => line.includes("Failed to parse skill at"))).toHaveLength(1)
+				expect(logged.filter((line) => line.includes("Failed to scan skills directory"))).toEqual([])
+				expect(logged.filter((line) => line.includes("Failed to scan skills container"))).toEqual([])
 			} finally {
 				consoleErrorSpy.mockRestore()
 			}
