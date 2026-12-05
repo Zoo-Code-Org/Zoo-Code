@@ -479,6 +479,23 @@ describe("DeepSeekHandler", () => {
 			expect(chunks).toContainEqual({ type: "reasoning", text: "router-style thought" })
 		})
 
+		it("adds socket details when the stream fails after a chunk", async () => {
+			const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+			mockCreate.mockResolvedValueOnce(
+				(async function* () {
+					yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+					throw error
+				})(),
+			)
+			const stream = handler.createMessage(systemPrompt, messages)
+			await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+			await expect(stream.next()).rejects.toMatchObject({
+				message:
+					"DeepSeek completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+				cause: error,
+			})
+		})
+
 		it("should throw a wrapped error when the API call fails", async () => {
 			const apiError = Object.assign(new Error("Invalid API key"), { status: 401 })
 			mockCreate.mockRejectedValueOnce(apiError)
