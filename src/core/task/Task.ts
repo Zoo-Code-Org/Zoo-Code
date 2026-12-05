@@ -5599,7 +5599,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async handleContextWindowExceededError(requestModelInfo: ModelInfo): Promise<void> {
 		const state = await this.providerRef.deref()?.getState()
-		const { profileThresholds = {} } = state ?? {}
+		const { profileThresholds = {}, autoCondenseContext = true } = state ?? {}
 		// Use task-local values, not provider state, to prevent cross-task configuration leaks.
 		const mode = await this.getTaskMode()
 		const apiConfiguration = this.apiConfiguration
@@ -5675,14 +5675,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const environmentDetails = await getEnvironmentDetails(this, true)
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
 
-			// Force aggressive truncation by keeping only 75% of the conversation history
+			// Force aggressive truncation by keeping only 75% of the conversation history.
+			// A disabled auto-condense gates the emergency condense too (issue 2321):
+			// manageContext then falls back to the reversible sliding-window truncation.
 			const truncateResult = await manageContext({
 				messages: this.apiConversationHistory,
 				totalTokens: contextTokens || 0,
 				maxTokens,
 				contextWindow,
 				apiHandler: this.api,
-				autoCondenseContext: true,
+				autoCondenseContext,
 				autoCondenseContextPercent: FORCED_CONTEXT_REDUCTION_PERCENT,
 				// Pending refresh: read errors are tolerated here too; the refresh request reports them.
 				systemPrompt: this.pendingInstructionRefresh

@@ -3368,6 +3368,74 @@ describe("Cline", () => {
 			})
 		})
 
+		describe("emergency condense honors the auto-condense setting (issue 2321)", () => {
+			const ctxModelInfo: ModelInfo = { contextWindow: 50_000, maxTokens: 1024, supportsPromptCache: false }
+
+			// Five visible messages so the disabled fallback has a pair to hide
+			// (floor(4 * 0.5) = 2), mirroring the recovery truncation coverage above.
+			const overflowingHistory = () =>
+				["a", "b", "c", "d", "e"].map((text, index) => ({
+					role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+					content: [{ type: "text" as const, text }],
+					ts: index + 1,
+				}))
+
+			const createRestoredTask = async (state: ProviderState) => {
+				vi.spyOn(mockProvider, "getState").mockResolvedValue(state)
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				await task.getTaskMode()
+				vi.spyOn(task, "getTokenUsage").mockReturnValue({
+					totalCost: 0,
+					totalTokensIn: 0,
+					totalTokensOut: 0,
+					contextTokens: 100_000,
+				})
+				vi.spyOn(task.api, "getModel").mockReturnValue({ id: "ctx-model", info: ctxModelInfo })
+				vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+				vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+				// The restored, uncompacted history: large and visible again.
+				task.apiConversationHistory = overflowingHistory()
+				const say = vi.spyOn(task, "say").mockResolvedValue(undefined)
+				return { task, say }
+			}
+
+			it.each([
+				{
+					autoCondenseContext: true,
+					label: "condenses the restored context when auto-condense is enabled",
+				},
+				{
+					autoCondenseContext: false,
+					label: "never condenses after restore when auto-condense is disabled",
+				},
+			])("$label", async ({ autoCondenseContext }) => {
+				const { task, say } = await createRestoredTask(providerStateWith({ autoCondenseContext }))
+				// Call history accumulates across this file's tests, so count the
+				// delta around the recovery call instead of asserting on the total.
+				const summarize = vi.mocked(summarizeConversation)
+				const callsBefore = summarize.mock.calls.length
+
+				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
+
+				if (autoCondenseContext) {
+					expect(summarize.mock.calls.length).toBe(callsBefore + 1)
+					expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(true)
+					expect(say.mock.calls.some(([type]) => type === "sliding_window_truncation")).toBe(false)
+				} else {
+					// The disable gates the emergency recovery too: it falls back to the
+					// reversible sliding-window truncation instead of a summary.
+					expect(summarize.mock.calls.length).toBe(callsBefore)
+					expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
+					expect(say.mock.calls.some(([type]) => type === "sliding_window_truncation")).toBe(true)
+				}
+			})
+		})
+
 		it("uses the task mode when manually condensing after focused state changes", async () => {
 			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith({ mode: "architect" }))
 			const task = new Task({
