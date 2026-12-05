@@ -85,6 +85,8 @@ mode: code
 11. Once the release PR is open and passing checks, get it approved by a reviewer before proceeding.
 
     - Do not create the tag until the PR has at least one approval — the publish workflow enforces this automatically and will fail if no approved PR is found for the tagged commit.
+    - The `Zoo Code / PR review gate` commit status is set by the `Label PR review state` workflow. It turns green when required CI passes and the review sequence completes. Release PRs are bot-authored, so the automated-review wait is skipped for them: a fresh human maintainer approval on the latest commit turns the gate green.
+    - Fallback rule: if the gate stays pending only because it still waits for automated review, and the release PR is bot-authored with human approval and green required CI, proceed with the tag. This can happen when the release branch predates the gate fix on `main`, because the workflow change only takes effect after it merges and the gate re-runs.
 
 12. After the PR is approved, create the release tag on the release branch tip and push it:
 
