@@ -352,12 +352,12 @@
 		"title": "Zoo Code {{version}} Released",
 		"support": "Please support Zoo Code by starring us on <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "What is new in Zoo Code v3.98.2",
-			"highlight0": "💫Preview the Zoo Pass with unlimited GLM-5.3-Flash free until Dec 1 with any amount of money on your Zoo Gateway account.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Models: Use Gemini 3.8 Flash and the new Gemini 4 Carbon, Hydrogen, and Neon models. Set xhigh thinking on Gemini.",
-			"highlight2": "🌐 Responses API: Turn on Responses API support for OpenAI Compatible providers. Reasoning with tool use works on endpoints that require it.",
-			"highlight3": "🔧 Fixes: Vertex Gemini requests no longer end on a model turn. Gemini thought signatures stay intact through LiteLLM. Ollama tasks condense at the configured context limit."
+			"heading": "What is new in Zoo Code v3.100.0",
+			"highlight0": "💬 Long chats: Save large conversation histories with far less memory. Big streamed tool arguments and long transcripts stay responsive.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Models: Use Z.AI GLM-5.4 with a 1M context window. Address Azure AI Foundry models by deployment name on native OpenAI. Add Amazon Ergo 1.0 in Bedrock.",
+			"highlight2": "🔧 Tool calls: Keep provider reasoning intact through Bedrock and Gemini proxy tool calls.",
+			"highlight3": "🛠️ Fixes: Keep the context window field editable when cleared."
 		}
 	},
 	"reasoning": {
