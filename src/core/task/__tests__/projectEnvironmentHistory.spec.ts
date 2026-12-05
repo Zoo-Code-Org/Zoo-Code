@@ -111,6 +111,18 @@ more terminal output
 		expect(message.content).toEqual([earlier, observations, earlier, final])
 	})
 
+	it("leaves malformed saved blocks for existing request validation", () => {
+		// API history loading validates the top-level array but can return malformed blocks.
+		const history: ApiMessage[] = JSON.parse(
+			'[{"role":"user","content":[null,{"type":"text","text":null},{"type":"text"}]}]',
+		)
+		const [savedMessage] = history
+		const stale: ApiMessage = { role: "user", content: [current("old state")] }
+		const latest: ApiMessage = { role: "user", content: [current("latest state")] }
+
+		expect(projectEnvironmentHistory([savedMessage, stale, latest])).toEqual([savedMessage, latest])
+	})
+
 	it("returns history untouched when no structured state is present", () => {
 		const history: ApiMessage[] = [{ role: "user", content: "Explain <environment_details> tags" }]
 		expect(projectEnvironmentHistory(history)).toBe(history)

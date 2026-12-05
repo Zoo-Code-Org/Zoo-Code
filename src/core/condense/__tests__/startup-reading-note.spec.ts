@@ -126,7 +126,7 @@ describe("startup-reading note", () => {
 				systemPrompt: "Current mode instructions require reading rules and an applicable skill",
 				taskId: "startup-reading",
 				isAutomaticTrigger,
-				environmentDetails,
+				environmentDetails: [environmentDetails],
 				cwd: "/workspace",
 			})
 			expect(result.error).toBeUndefined()

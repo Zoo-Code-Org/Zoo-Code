@@ -19,7 +19,7 @@ export function projectEnvironmentHistory(messages: ApiMessage[]): ApiMessage[] 
 		let filtered: typeof content | undefined
 		for (let blockIndex = content.length - 1; blockIndex >= 0; blockIndex--) {
 			const block = content[blockIndex]
-			const kind = block.type === "text" ? getEnvironmentSnapshotKind(block.text) : undefined
+			const kind = block?.type === "text" ? getEnvironmentSnapshotKind(block.text) : undefined
 			if (kind && seen.has(kind)) {
 				filtered ??= content.slice(blockIndex + 1).reverse()
 				continue

@@ -308,7 +308,7 @@ export type SummarizeConversationOptions = {
 	isAutomaticTrigger?: boolean
 	customCondensingPrompt?: string
 	metadata?: ApiHandlerCreateMessageMetadata
-	environmentDetails?: string | readonly string[]
+	environmentDetails?: readonly string[]
 	filesReadByRoo?: string[]
 	cwd?: string
 	rooIgnoreController?: RooIgnoreController
@@ -523,8 +523,7 @@ ${commandBlocks}
 	// For manual condensing, fresh environment details will be injected on the next turn.
 	// For automatic condensing, the API request is already in progress so we need them in the summary.
 	if (isAutomaticTrigger && environmentDetails) {
-		const blocks = typeof environmentDetails === "string" ? [environmentDetails] : environmentDetails
-		for (const text of blocks) {
+		for (const text of environmentDetails) {
 			if (text.trim()) summaryContent.push({ type: "text", text })
 		}
 	}

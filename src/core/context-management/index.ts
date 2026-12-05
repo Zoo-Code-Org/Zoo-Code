@@ -274,8 +274,8 @@ export type ContextManagementOptions = {
 	currentProfileId: string
 	/** Optional metadata to pass through to the condensing API call (tools, taskId, etc.) */
 	metadata?: ApiHandlerCreateMessageMetadata
-	/** Optional environment details string to include in the condensed summary */
-	environmentDetails?: string | readonly string[]
+	/** Optional environment snapshot blocks to include in the condensed summary */
+	environmentDetails?: readonly string[]
 	/** Optional array of file paths read by Roo during the task (will be folded via tree-sitter) */
 	filesReadByRoo?: string[]
 	/** Optional current working directory for resolving file paths (required if filesReadByRoo is provided) */

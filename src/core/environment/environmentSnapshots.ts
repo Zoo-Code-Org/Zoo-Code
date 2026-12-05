@@ -9,7 +9,9 @@ export function formatEnvironmentBlock(
 }
 
 /** Legacy combined blocks may contain terminal output, so only match the dedicated snapshot wrappers. */
-export function getEnvironmentSnapshotKind(text: string): EnvironmentSnapshotKind | undefined {
+export function getEnvironmentSnapshotKind(text: unknown): EnvironmentSnapshotKind | undefined {
+	if (typeof text !== "string") return undefined
+
 	return snapshotKinds.find(
 		(kind) =>
 			text.startsWith(`<environment_details>\n<${kind}>\n`) &&
