@@ -469,6 +469,57 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				expect(await fs.readFile(untrackedFile, "utf-8")).toBe("Unsaved user work")
 			})
 
+			it("keeps files staged by getDiff but never checkpointed when restoring", async () => {
+				await fs.writeFile(testFile, "Checkpointed content")
+				const commitA = await service.saveCheckpoint("Checkpoint A")
+				expect(commitA?.commit).toBeTruthy()
+
+				// getDiff stages every workspace change without committing it, so the
+				// addition lives only in the shadow repo's index, never in a checkpoint.
+				const stagedFile = path.join(service.workspaceDir, "notes.txt")
+				await fs.writeFile(stagedFile, "Staged but never checkpointed")
+				await service.getDiff({ to: commitA!.commit })
+
+				await service.restoreCheckpoint(commitA!.commit)
+				// Never recorded by any checkpoint: restore must keep the file on disk.
+				expect(await fs.readFile(stagedFile, "utf-8")).toBe("Staged but never checkpointed")
+			})
+
+			it("refuses to restore when an untracked directory blocks a checkpointed file", async () => {
+				const blockedFile = path.join(service.workspaceDir, "a")
+				await fs.writeFile(blockedFile, "Checkpoint A file")
+				const commitA = await service.saveCheckpoint("Checkpoint A")
+				expect(commitA?.commit).toBeTruthy()
+
+				// Without saving, the checkpointed file becomes an untracked directory
+				// holding user work. git reset --hard would delete that work to write
+				// the checkpointed file again, so restore must refuse first.
+				await fs.unlink(blockedFile)
+				await fs.mkdir(blockedFile)
+				const userNested = path.join(blockedFile, "u.txt")
+				await fs.writeFile(userNested, "User work")
+
+				await expect(service.restoreCheckpoint(commitA!.commit)).rejects.toThrow(/untracked path/i)
+				expect(await fs.readFile(userNested, "utf-8")).toBe("User work")
+			})
+
+			it("refuses to restore when an untracked file blocks a checkpointed directory", async () => {
+				const checkpointedDir = path.join(service.workspaceDir, "d")
+				await fs.mkdir(checkpointedDir)
+				await fs.writeFile(path.join(checkpointedDir, "x.txt"), "Checkpoint A file")
+				const commitA = await service.saveCheckpoint("Checkpoint A")
+				expect(commitA?.commit).toBeTruthy()
+
+				// Without saving, the checkpointed directory becomes a plain untracked
+				// file. git reset --hard would replace it with the directory, so restore
+				// must refuse first.
+				await fs.rm(checkpointedDir, { recursive: true })
+				await fs.writeFile(checkpointedDir, "User work")
+
+				await expect(service.restoreCheckpoint(commitA!.commit)).rejects.toThrow(/untracked path/i)
+				expect(await fs.readFile(checkpointedDir, "utf-8")).toBe("User work")
+			})
+
 			it("reports unexpected Git failures during the commit check without changing files", async () => {
 				await fs.writeFile(testFile, "Committed content")
 				const commit = await service.saveCheckpoint("Checkpoint")
