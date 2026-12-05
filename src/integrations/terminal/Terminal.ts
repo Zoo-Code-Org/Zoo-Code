@@ -16,6 +16,12 @@ export class Terminal extends BaseTerminal {
 
 	public activeShellExecution?: vscode.TerminalShellExecution
 
+	// Shell-integration liveness tracking (#704): seen records that the
+	// integration wait passed at least once; lost records an observed
+	// no_shell_integration failure on a terminal that had passed it before.
+	private shellIntegrationSeen: boolean = false
+	private shellIntegrationLost: boolean = false
+
 	constructor(id: number, terminal: vscode.Terminal | undefined, cwd: string) {
 		super("vscode", id, cwd, Terminal.getReuseKey())
 
@@ -59,6 +65,12 @@ export class Terminal extends BaseTerminal {
 		if (Terminal.getTerminalZdotdir() && !Terminal.getTerminalProfile()) {
 			ShellIntegrationManager.terminalTmpDirs.set(id, env.ZDOTDIR)
 		}
+
+		// An adopted terminal may already have integration active, which counts
+		// as a confirmed start (#704).
+		if (terminal?.shellIntegration) {
+			this.shellIntegrationSeen = true
+		}
 	}
 
 	/**
@@ -75,6 +87,17 @@ export class Terminal extends BaseTerminal {
 	 */
 	public override isClosed(): boolean {
 		return this.terminal.exitStatus !== undefined
+	}
+
+	/**
+	 * True when this terminal can no longer run shell-integrated commands:
+	 * the integration wait passed before, but VS Code no longer reports the
+	 * integration (the shell behind the terminal died), or a command already
+	 * observed the loss. exitStatus stays undefined for such terminals, so
+	 * isClosed() cannot catch them (#704).
+	 */
+	public override hasLostShellIntegration(): boolean {
+		return this.shellIntegrationLost || (this.shellIntegrationSeen && !this.terminal.shellIntegration)
 	}
 
 	public override runCommand(command: string, callbacks: RooTerminalCallbacks): RooTerminalProcessResultPromise {
@@ -126,6 +149,9 @@ export class Terminal extends BaseTerminal {
 						// Clean up temporary directory if shell integration is available, zsh did its job:
 						ShellIntegrationManager.zshCleanupTmpDir(this.id)
 
+						// The wait passed: this terminal is proven integrated (#704).
+						this.shellIntegrationSeen = true
+
 						// Run the command in the terminal
 						void process.run(command).catch((error) => process.emit("error", error))
 					})
@@ -134,6 +160,13 @@ export class Terminal extends BaseTerminal {
 
 						// Clean up temporary directory if shell integration is not available
 						ShellIntegrationManager.zshCleanupTmpDir(this.id)
+
+						// A terminal that passed the wait before and now fails it is
+						// dead: the shell behind it died mid-session (#704). Record the
+						// loss so the next selection recycles it instead of reusing it.
+						if (this.shellIntegrationSeen) {
+							this.shellIntegrationLost = true
+						}
 
 						process.emit("no_shell_integration", {
 							message: `Shell integration initialization sequence '\\x1b]633;A' was not received within ${Terminal.getShellIntegrationTimeout() / 1000}s. Shell integration has been disabled for this terminal instance. Increase the timeout in the settings if necessary.`,

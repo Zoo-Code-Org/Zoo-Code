@@ -9,6 +9,7 @@ import { ShellIntegrationManager } from "../ShellIntegrationManager"
 import { Terminal } from "../Terminal"
 import { TerminalProcess } from "../TerminalProcess"
 import { TerminalRegistry } from "../TerminalRegistry"
+import type { RooTerminalCallbacks } from "../types"
 
 const PAGER = process.platform === "win32" ? "" : "cat"
 
@@ -478,6 +479,156 @@ describe("TerminalRegistry", () => {
 
 			expect(() => TerminalRegistry.releaseTerminalsForTask("task-throw")).not.toThrow()
 			expect(terminal.taskId).toBeUndefined()
+		})
+	})
+
+	describe("dead shell-integration terminals (#704)", () => {
+		// Builds a vscode.Terminal double whose integration report the test can
+		// drop to simulate a long-session shell death (exitStatus stays
+		// undefined: VS Code never fired the close event).
+		const makeVsceTerminal = () => ({
+			exitStatus: undefined,
+			name: "Zoo Code",
+			processId: Promise.resolve(123),
+			creationOptions: {},
+			state: { isInteractedWith: true, shell: { id: "test-shell", executable: "/bin/bash", args: [] } },
+			dispose: vi.fn(),
+			hide: vi.fn(),
+			show: vi.fn(),
+			sendText: vi.fn(),
+			shellIntegration: undefined as vscode.TerminalShellIntegration | undefined,
+		})
+
+		// Drops the integration report on a Terminal's underlying double. The
+		// double assertion is the sanctioned test-double shape; the shell
+		// integration field is what the fix observes (readonly on the real API).
+		const setIntegrationReport = (terminal: Terminal, value: vscode.TerminalShellIntegration | undefined) => {
+			;(
+				terminal.terminal as unknown as { shellIntegration: vscode.TerminalShellIntegration | undefined }
+			).shellIntegration = value
+		}
+		const dropIntegrationReport = (terminal: Terminal) => setIntegrationReport(terminal, undefined)
+
+		it("recycles a terminal whose confirmed integration is gone and spawns a replacement", async () => {
+			const first = (await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")) as Terminal
+
+			// Long-session death: the integration wait passed before (seen), VS
+			// Code no longer reports it, exitStatus is still undefined.
+			first["shellIntegrationSeen"] = true
+			dropIntegrationReport(first)
+
+			const second = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+
+			expect(second).not.toBe(first)
+			expect(first.terminal.dispose).toHaveBeenCalledTimes(1)
+			expect(mockCreateTerminal).toHaveBeenCalledTimes(2)
+		})
+
+		it("keeps a terminal that never confirmed integration (cold start) across selections", async () => {
+			// A cold terminal (integration not active yet) must not be recycled,
+			// or every command against a slow-starting shell spawns a new terminal.
+			const first = (await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")) as Terminal
+			dropIntegrationReport(first)
+
+			const second = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+
+			expect(second).toBe(first)
+			expect(first.terminal.dispose).not.toHaveBeenCalled()
+		})
+
+		it("does not recycle a busy terminal even when its integration is gone", async () => {
+			const first = (await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")) as Terminal
+			first["shellIntegrationSeen"] = true
+			dropIntegrationReport(first)
+			first.busy = true
+
+			const second = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+
+			// Busy wins: the in-flight command must not lose its terminal, but the
+			// command itself needs a fresh one.
+			expect(first.terminal.dispose).not.toHaveBeenCalled()
+			expect(TerminalRegistry["terminals"]).toContain(first)
+			expect(second).not.toBe(first)
+		})
+
+		it("reports lost integration only after a confirmed start", () => {
+			const vsce = makeVsceTerminal()
+			const terminal = new Terminal(90, vsce as unknown as vscode.Terminal, "/test/path")
+
+			// Cold: no confirmed start and no report - reusable.
+			expect(terminal.hasLostShellIntegration()).toBe(false)
+
+			// Confirmed start with the report present - reusable.
+			terminal["shellIntegrationSeen"] = true
+			setIntegrationReport(terminal, { executeCommand: vi.fn() } as unknown as vscode.TerminalShellIntegration)
+			expect(terminal.hasLostShellIntegration()).toBe(false)
+
+			// Confirmed start, report gone - the #704 zombie.
+			setIntegrationReport(terminal, undefined)
+			expect(terminal.hasLostShellIntegration()).toBe(true)
+
+			// An observed failure marks the terminal dead on its own.
+			const marked = new Terminal(92, makeVsceTerminal() as unknown as vscode.Terminal, "/test/path")
+			marked["shellIntegrationLost"] = true
+			expect(marked.hasLostShellIntegration()).toBe(true)
+		})
+
+		it("never flags an Execa terminal as integration-lost", () => {
+			const execa = TerminalRegistry.createTerminal("/test/path", "execa") as ExecaTerminal
+			expect(execa.hasLostShellIntegration()).toBe(false)
+		})
+
+		it("marks a proven terminal dead when its integration wait times out", async () => {
+			vi.useFakeTimers()
+			try {
+				vi.spyOn(Terminal, "isActiveShellCmdExe").mockReturnValue(false)
+				const vsce = makeVsceTerminal() // no integration, never activates
+				const terminal = new Terminal(91, vsce as unknown as vscode.Terminal, "/test/path")
+				// The terminal passed the wait before (long session).
+				terminal["shellIntegrationSeen"] = true
+
+				const callbacks = {
+					onLine: vi.fn(),
+					onCompleted: vi.fn(),
+					onShellExecutionStarted: vi.fn(),
+					onShellExecutionComplete: vi.fn(),
+				} satisfies RooTerminalCallbacks
+
+				const run = terminal.runCommand("echo hi", callbacks)
+				await vi.advanceTimersByTimeAsync(Terminal.getShellIntegrationTimeout() + 100)
+				await run
+
+				expect(terminal["shellIntegrationLost"]).toBe(true)
+				expect(terminal.hasLostShellIntegration()).toBe(true)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("does not mark a cold terminal dead when its first integration wait times out", async () => {
+			vi.useFakeTimers()
+			try {
+				vi.spyOn(Terminal, "isActiveShellCmdExe").mockReturnValue(false)
+				const vsce = makeVsceTerminal() // no integration, never activates
+				const terminal = new Terminal(93, vsce as unknown as vscode.Terminal, "/test/path")
+				// No confirmed start yet: a slow-starting shell must stay reusable.
+
+				const callbacks = {
+					onLine: vi.fn(),
+					onCompleted: vi.fn(),
+					onShellExecutionStarted: vi.fn(),
+					onShellExecutionComplete: vi.fn(),
+				} satisfies RooTerminalCallbacks
+
+				const run = terminal.runCommand("echo hi", callbacks)
+				await vi.advanceTimersByTimeAsync(Terminal.getShellIntegrationTimeout() + 100)
+				await run
+
+				expect(terminal["shellIntegrationLost"]).toBe(false)
+				expect(terminal.hasLostShellIntegration()).toBe(false)
+			} finally {
+				vi.useRealTimers()
+			}
 		})
 	})
 })

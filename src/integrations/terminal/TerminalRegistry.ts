@@ -220,6 +220,17 @@ export class TerminalRegistry {
 		taskId?: string,
 		provider: RooTerminalProvider = "vscode",
 	): Promise<RooTerminal> {
+		// Re-validate idle terminals before reuse (#704): a VS Code terminal
+		// whose shell integration died keeps exitStatus undefined, so isClosed()
+		// never filters it and every command would replay the shell-integration
+		// timeout on it. Recycle it so the selection below spawns a replacement.
+		// The for-of walks a snapshot; recycleTerminal reassigns this.terminals.
+		for (const terminal of this.terminals) {
+			if (!terminal.busy && terminal.hasLostShellIntegration()) {
+				this.recycleTerminal(terminal.id)
+			}
+		}
+
 		const terminals = this.getAllTerminals()
 		const reuseKey = provider === "vscode" ? Terminal.getReuseKey() : provider
 		let terminal: RooTerminal | undefined
@@ -357,6 +368,30 @@ export class TerminalRegistry {
 			ShellIntegrationManager.zshCleanupTmpDir(t.id)
 			return false
 		})
+	}
+
+	/**
+	 * Removes a terminal from the registry and closes its VS Code terminal
+	 * ("recycle"), so the next getOrCreateTerminal() spawns a replacement
+	 * (#704). Busy terminals are never recycled: a recycle targets terminals
+	 * that failed shell-integration revalidation while idle.
+	 */
+	public static recycleTerminal(id: number): void {
+		const terminal = this.terminals.find((t) => t.id === id)
+
+		if (!terminal || terminal.busy) {
+			return
+		}
+
+		if (terminal instanceof Terminal && !terminal.isClosed()) {
+			try {
+				terminal.terminal.dispose()
+			} catch (error) {
+				console.error(`[TerminalRegistry] Error disposing terminal ${id} on recycle:`, error)
+			}
+		}
+
+		this.removeTerminal(id)
 	}
 
 	/**
