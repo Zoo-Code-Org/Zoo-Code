@@ -595,6 +595,27 @@ describe("OpenRouterHandler", () => {
 			})
 		})
 
+		it("adds socket details when the stream fails after a chunk", async () => {
+			const handler = new OpenRouterHandler(mockOptions)
+			const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+			const mockCreate = vi.fn().mockResolvedValue(
+				(async function* () {
+					yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+					throw error
+				})(),
+			)
+			// The suite replaces the SDK with a constructor whose prototype supplies chat.
+			const prototype = OpenAI.prototype as unknown as { chat: { completions: { create: typeof mockCreate } } }
+			prototype.chat = { completions: { create: mockCreate } }
+			const stream = handler.createMessage("instructions", [])
+			await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+			await expect(stream.next()).rejects.toMatchObject({
+				message:
+					"openrouter completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+				cause: error,
+			})
+		})
+
 		async function thrownStreamError(error: {
 			code?: number
 			message: string

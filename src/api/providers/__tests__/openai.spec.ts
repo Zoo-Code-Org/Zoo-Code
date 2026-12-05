@@ -1147,6 +1147,26 @@ describe("OpenAiHandler", () => {
 	})
 
 	describe("error handling", () => {
+		it.each(["gpt-4o", "o3-mini"])(
+			"adds socket details when the %s stream fails after a chunk",
+			async (openAiModelId) => {
+				const handler = new OpenAiHandler(makeApiHandlerOptions({ openAiModelId, openAiApiKey: "test-key" }))
+				const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+				mockCreate.mockResolvedValueOnce(
+					(async function* () {
+						yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+						throw error
+					})(),
+				)
+				const stream = handler.createMessage("instructions", [])
+				await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+				await expect(stream.next()).rejects.toMatchObject({
+					message:
+						"OpenAI completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+					cause: error,
+				})
+			},
+		)
 		const testMessages: Anthropic.Messages.MessageParam[] = [
 			{
 				role: "user",
