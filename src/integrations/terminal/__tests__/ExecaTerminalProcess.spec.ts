@@ -125,7 +125,11 @@ describe("ExecaTerminalProcess", () => {
 			expect(calledOptions.env.LC_ALL).toBe("en_US.UTF-8")
 		})
 
-		it("should use execaShellPath when set", async () => {
+		it("should use an allowlisted execaShellPath verbatim when set", async () => {
+			// /bin/bash is on the shell allowlist, so the spawn passes it through
+			// unchanged (#1743: unlisted paths must fall back instead).
+			// Restore the real getShell: the first test in this block spied it.
+			vi.spyOn(shellUtils, "getShell").mockRestore()
 			BaseTerminal.setExecaShellPath("/bin/bash")
 			await terminalProcess.run("echo test")
 			const execaMock = vitest.mocked(execa)
@@ -268,6 +272,50 @@ describe("ExecaTerminalProcess", () => {
 			expect(getShellSpy).toHaveBeenCalledTimes(1)
 			expect(capturedShellOption().shell).not.toBe(true)
 			expect(capturedShellOption().shell).toBe("/opt/custom/fish")
+		})
+	})
+
+	describe("spawn-site shell validation (#1743)", () => {
+		// These tests use the real getShell(): the invariant is that the shell
+		// option handed to execa is validated, not just resolved.
+		const originalPlatform = process.platform
+
+		const capturedShellOption = (): string =>
+			(vitest.mocked(execa).mock.calls[0][0] as unknown as { shell: string }).shell
+
+		beforeEach(() => {
+			// Restore the real getShell: earlier tests leave a spy with a stale
+			// mockReturnValue behind (clearAllMocks keeps implementations).
+			vi.spyOn(shellUtils, "getShell").mockRestore()
+			// Pin the platform: the platform-safe fallback differs per OS.
+			Object.defineProperty(process, "platform", { value: "linux" })
+			BaseTerminal.setShellIntegrationDisabled(true)
+		})
+
+		afterEach(() => {
+			Object.defineProperty(process, "platform", { value: originalPlatform })
+		})
+
+		it("hands execa the platform-safe fallback when execaShellPath is not on the shell allowlist", async () => {
+			const unlisted = "C:\\Tools\\Git\\bin\\bash.exe"
+			BaseTerminal.setExecaShellPath(unlisted)
+			await terminalProcess.run("echo test")
+			expect(capturedShellOption()).toBe("/bin/bash")
+			expect(capturedShellOption()).not.toBe(unlisted)
+		})
+
+		it("keeps spawning an allowlisted execaShellPath verbatim", async () => {
+			BaseTerminal.setExecaShellPath("/usr/bin/zsh")
+			await terminalProcess.run("echo test")
+			expect(capturedShellOption()).toBe("/usr/bin/zsh")
+		})
+
+		it("when execaShellPath is unset, a non-allowlisted COMSPEC resolves to the platform-safe default", async () => {
+			Object.defineProperty(process, "platform", { value: "win32" })
+			BaseTerminal.setExecaShellPath(undefined)
+			process.env.COMSPEC = "C:\\Tools\\myshell.exe"
+			await terminalProcess.run("echo test")
+			expect(capturedShellOption()).toBe("C:\\Windows\\System32\\cmd.exe")
 		})
 	})
 })
