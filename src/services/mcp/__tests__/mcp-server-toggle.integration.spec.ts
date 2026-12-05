@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "fs/promises"
 import { tmpdir } from "os"
 import { join } from "path"
 import delay from "delay"
@@ -6,6 +6,7 @@ import delay from "delay"
 import type { ClineProvider } from "../../../core/webview/ClineProvider"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
 import { McpHub } from "../McpHub"
+import { SecretStorageService, getMcpOAuthStorageKey } from "../SecretStorageService"
 
 vi.mock("../../../utils/safeWriteJson", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../../utils/safeWriteJson")>()
@@ -35,6 +36,7 @@ async function startHub() {
 	await writeFile(settings, JSON.stringify({ mcpServers: { local: { ...config, disabled: true } } }))
 	// The extension double supplies settings, panel updates, and the extension version.
 	const provider = {
+		cwd: directory,
 		ensureSettingsDirectoryExists: async () => directory,
 		postMessageToWebview: vi.fn(),
 		getState: async () => ({ mcpEnabled: true }),
@@ -46,6 +48,7 @@ async function startHub() {
 		hub,
 		saved: async () => JSON.parse(await readFile(settings, "utf8")).mcpServers,
 		settings,
+		directory,
 		close: async () => {
 			await hub.dispose()
 			await rm(directory, { recursive: true, force: true })
@@ -126,6 +129,50 @@ describe("MCP server toggle and restart", () => {
 		expect(row()).toMatchObject({ disabled: true, status: "disconnected" })
 	}, 15000)
 
+	// Restart must clear the same expanded identity that connection setup uses.
+	it.each(
+		[false, true].flatMap((variableUrl) =>
+			[false, true].map((variableClient) => ({ variableUrl, variableClient })),
+		),
+	)(
+		"clears restart credentials with URL variable=$variableUrl and client variable=$variableClient",
+		async ({ variableUrl, variableClient }) => {
+			vi.stubEnv("MCP_RESTART_PATH", "mcp")
+			vi.stubEnv("MCP_RESTART_CLIENT", "registered-client")
+			try {
+				const config = {
+					type: "streamable-http",
+					url: variableUrl ? "https://example.com/${env:MCP_RESTART_PATH}" : "https://example.com/mcp",
+					oauth: { clientId: variableClient ? "${env:MCP_RESTART_CLIENT}" : "registered-client" },
+				}
+				row().config = JSON.stringify(config)
+				row().disabled = false
+				const key = getMcpOAuthStorageKey("https://example.com/mcp", "registered-client")
+				const credentials = new Map([[key, "bad-token"]])
+				const storage = {
+					deleteOAuthData: vi.fn(async (url: string, clientId?: string) => {
+						credentials.delete(getMcpOAuthStorageKey(url, clientId))
+					}),
+				} satisfies Pick<SecretStorageService, "deleteOAuthData">
+				// Restart only calls deleteOAuthData; mocked connection setup does not use other storage methods.
+				harness.hub["secretStorage"] = storage as unknown as SecretStorageService
+				const connect = vi.fn(harness.hub["connectToServer"]).mockResolvedValue(undefined)
+				harness.hub["connectToServer"] = connect
+
+				await harness.hub.restartConnection("local", "global")
+
+				expect(storage.deleteOAuthData).toHaveBeenCalledExactlyOnceWith(
+					"https://example.com/mcp",
+					"registered-client",
+				)
+				expect(credentials.has(key)).toBe(false)
+				expect(connect).toHaveBeenCalledWith("local", expect.objectContaining(config), "global")
+			} finally {
+				vi.unstubAllEnvs()
+			}
+		},
+	)
+
 	it("keeps a setting that another writer saved before the toggle write", async () => {
 		const write = vi.mocked(safeWriteJson).getMockImplementation()!
 		vi.mocked(safeWriteJson).mockImplementationOnce(async (...args) => {
@@ -148,7 +195,7 @@ describe("MCP server toggle and restart", () => {
 	})
 })
 
-// Invariants: McpSettingsWriters.KeepToggle, NoPhantom, CurrentTimeout, ObserveEdit.
+// Invariants: McpSettingsWriters.KeepToggle, NoPhantom, CurrentTimeout, AppliedEdit.
 describe("MCP settings writer properties", () => {
 	it.each(["delete", "tool"])("keeps a toggle that commits before the %s writer lock", async (writer) => {
 		const harness = await startHub()
@@ -218,10 +265,21 @@ describe("MCP settings writer properties", () => {
 	it("checks its own completed settings write without reconnecting", async () => {
 		const harness = await startHub()
 		try {
+			const config = await harness.saved()
+			config.local.disabled = false
+			config.local.env = { MCP_REVIEW: "${env:PATH}" }
+			config.local.watchPaths = [join(harness.settings, "..", "watched")]
+			await writeFile(harness.settings, JSON.stringify({ mcpServers: config }))
+			await harness.hub.updateServerConnections(config, "global")
 			await harness.hub.updateServerTimeout("local", 120, "global")
+			const connection = harness.hub.connections[0]
+			const watchers = [...harness.hub["fileWatchers"].values()].flat()
+			expect(watchers.length).toBeGreaterThan(0)
 			const update = vi.spyOn(harness.hub, "updateServerConnections")
 			await harness.hub["handleConfigFileChange"](harness.settings, "global")
 			expect(update).toHaveBeenCalled()
+			expect(harness.hub.connections[0]).toBe(connection)
+			expect([...harness.hub["fileWatchers"].values()].flat()).toEqual(watchers)
 			expect(JSON.parse(harness.hub.connections[0].server.config).timeout).toBe(120)
 		} finally {
 			await harness.close()
@@ -257,6 +315,185 @@ describe("MCP settings writer properties", () => {
 				timeout: 120,
 			})
 			expect(JSON.parse(await readFile(harness.settings, "utf8"))).toHaveProperty("custom", true)
+		} finally {
+			await harness.close()
+		}
+	})
+
+	it.each(["disable", "revoke"])("updates the replacement row after queued %s", async (action) => {
+		const harness = await startHub()
+		let resume = () => {}
+		const held = new Promise<void>((resolve) => {
+			resume = resolve
+		})
+		let watching: Promise<void> | undefined
+		let acting: Promise<void> | undefined
+		try {
+			const config = await harness.saved()
+			config.local.disabled = false
+			config.local.alwaysAllow = ["example"]
+			await writeFile(harness.settings, JSON.stringify({ mcpServers: config }))
+			const original = harness.hub.updateServerConnections.bind(harness.hub)
+			const apply = vi.spyOn(harness.hub, "updateServerConnections").mockImplementationOnce(async (...args) => {
+				await held
+				await original(...args)
+				if (action === "revoke") {
+					const current = harness.hub.connections[0]
+					current.server.tools = [{ name: "example", alwaysAllow: true }]
+					if (current.type !== "connected") throw new Error("Expected a transport row")
+					vi.spyOn(current.client, "request").mockResolvedValue({
+						tools: [{ name: "example", inputSchema: { type: "object" } }],
+					})
+				}
+			})
+			const old = harness.hub.connections[0]
+			watching = harness.hub["handleConfigFileChange"](harness.settings, "global")
+			await vi.waitFor(() => expect(apply).toHaveBeenCalled())
+			const queuedApply = harness.hub["configOperations"].get("global")
+			acting =
+				action === "disable"
+					? harness.hub.toggleServerDisabled("local", true, "global")
+					: harness.hub.toggleToolAlwaysAllow("local", "global", "example", false)
+			await vi.waitFor(() => expect(harness.hub["configOperations"].get("global")).not.toBe(queuedApply))
+			resume()
+			await Promise.all([watching, acting])
+			expect(harness.hub.connections[0]).not.toBe(old)
+			if (action === "disable") expect(harness.hub.connections[0].server.disabled).toBe(true)
+			else
+				expect(harness.hub.connections[0].server.tools).toEqual([
+					expect.objectContaining({ name: "example", alwaysAllow: false }),
+				])
+		} finally {
+			resume()
+			await Promise.allSettled([watching, acting])
+			await harness.close()
+		}
+	})
+
+	it("keeps unknown document keys when deleting a server", async () => {
+		const harness = await startHub()
+		try {
+			await writeFile(
+				harness.settings,
+				JSON.stringify({ custom: { keep: true }, mcpServers: await harness.saved() }),
+			)
+			await harness.hub.deleteServer("local", "global")
+			expect(JSON.parse(await readFile(harness.settings, "utf8"))).toEqual({
+				custom: { keep: true },
+				mcpServers: {},
+			})
+		} finally {
+			await harness.close()
+		}
+	})
+
+	it.each(["global", "project"] as const)(
+		"recovers the %s queue and retains the newest operation",
+		async (source) => {
+			const harness = await startHub()
+			let resume = () => {}
+			const held = new Promise<void>((resolve) => {
+				resume = resolve
+			})
+			try {
+				const events: number[] = []
+				const first = harness.hub["withConfigOperation"](source, async () => {
+					throw new Error("first failed")
+				})
+				const rejected = expect(first).rejects.toThrow("first failed")
+				const second = harness.hub["withConfigOperation"](source, async () => {
+					events.push(2)
+					await held
+				})
+				const third = harness.hub["withConfigOperation"](source, async () => {
+					events.push(3)
+				})
+				await rejected
+				await vi.waitFor(() => expect(events).toEqual([2]))
+				expect(harness.hub["configOperations"].has(source)).toBe(true)
+				await harness.hub["withConfigOperation"](source === "global" ? "project" : "global", async () => {
+					events.push(0)
+				})
+				expect(events).toEqual([2, 0])
+				resume()
+				await Promise.all([second, third])
+				expect(events).toEqual([2, 0, 3])
+				expect(harness.hub["configOperations"].has(source)).toBe(false)
+			} finally {
+				resume()
+				await harness.close()
+			}
+		},
+	)
+
+	it
+		.skipIf(process.platform === "win32")
+		.each(
+			["timeout", "disable", "tool", "delete"].flatMap((writer) =>
+				[true, false].map((inside) => ({ writer, inside })),
+			),
+		)("checks a project $writer inside=$inside", async ({ writer, inside }) => {
+		const harness = await startHub()
+		const outside = await mkdtemp(join(tmpdir(), "mcp-outside-"))
+		try {
+			const target = join(inside ? harness.directory : outside, "mcp.json")
+			const content = JSON.stringify({ mcpServers: await harness.saved() })
+			await writeFile(target, content)
+			await mkdir(join(harness.directory, ".roo"))
+			await symlink(target, join(harness.directory, ".roo", "mcp.json"))
+			await harness.hub.updateServerConnections(await harness.saved(), "project")
+			const operation =
+				writer === "timeout"
+					? harness.hub.updateServerTimeout("local", 120, "project")
+					: writer === "disable"
+						? harness.hub.toggleServerDisabled("local", true, "project")
+						: writer === "tool"
+							? harness.hub.toggleToolAlwaysAllow("local", "project", "example", false)
+							: harness.hub.deleteServer("local", "project")
+			if (!inside) {
+				await expect(operation).rejects.toThrow("outside the workspace")
+				expect(await readFile(target, "utf8")).toBe(content)
+			} else {
+				await operation
+				const saved = JSON.parse(await readFile(target, "utf8")).mcpServers
+				if (writer === "timeout") expect(saved.local.timeout).toBe(120)
+				else if (writer === "disable") expect(saved.local.disabled).toBe(true)
+				else if (writer === "tool") expect(saved.local.alwaysAllow).not.toContain("example")
+				else expect(saved).not.toHaveProperty("local")
+			}
+		} finally {
+			await harness.close()
+			await rm(outside, { recursive: true, force: true })
+		}
+	})
+
+	it.each([null, [], { mcpServers: [] }, { mcpServers: { local: null } }])(
+		"keeps invalid delete input %j",
+		async (input) => {
+			const harness = await startHub()
+			try {
+				const content = JSON.stringify(input)
+				await writeFile(harness.settings, content)
+				await expect(harness.hub.deleteServer("local", "global")).rejects.toThrow("Invalid config structure")
+				expect(await readFile(harness.settings, "utf8")).toBe(content)
+			} finally {
+				await harness.close()
+			}
+		},
+	)
+
+	it("keeps global watchers when removing a project server with the same name", async () => {
+		const harness = await startHub()
+		try {
+			const config = await harness.saved()
+			config.local.disabled = false
+			config.local.watchPaths = [join(harness.directory, "watched")]
+			await harness.hub.updateServerConnections(config, "global")
+			const globalWatchers = [...harness.hub["fileWatchers"].values()].flat()
+			expect(globalWatchers.length).toBeGreaterThan(0)
+			await harness.hub.updateServerConnections(config, "project")
+			await harness.hub.deleteConnection("local", "project")
+			expect([...harness.hub["fileWatchers"].values()].flat()).toEqual(globalWatchers)
 		} finally {
 			await harness.close()
 		}

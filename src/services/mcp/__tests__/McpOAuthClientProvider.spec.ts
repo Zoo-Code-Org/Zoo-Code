@@ -179,6 +179,90 @@ describe("McpOAuthClientProvider", () => {
 		global.fetch = originalFetch
 	})
 
+	it.each(["none", "client_secret_post", "client_secret_basic"])(
+		"uses %s for exchange and refresh",
+		async (method) => {
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
+			await provider.saveClientInformation({
+				client_id: "client",
+				client_secret: "secret",
+				token_endpoint_auth_method: method,
+				redirect_uris: [],
+			})
+			await provider.saveCodeVerifier("verifier")
+			for (const grant of ["exchange", "refresh"]) {
+				mockFetch.mockResolvedValueOnce(
+					new Response(
+						JSON.stringify({ access_token: "fresh", refresh_token: "refresh", token_type: "Bearer" }),
+					),
+				)
+				if (grant === "exchange") await provider.exchangeCodeForTokens("code")
+				else await provider.refreshAccessToken("refresh")
+				const request = mockFetch.mock.calls.at(-1)?.[1] as RequestInit
+				const body = new URLSearchParams(String(request.body))
+				expect(body.get("client_secret")).toBe(method === "client_secret_post" ? "secret" : null)
+				expect(new Headers(request.headers).get("Authorization")).toBe(
+					method === "client_secret_basic"
+						? `Basic ${Buffer.from("client:secret").toString("base64")}`
+						: null,
+				)
+			}
+			await provider.close()
+		},
+	)
+
+	it.each(["client_secret_post", "client_secret_basic"])(
+		"uses discovered %s when the registration omits a method",
+		async (method) => {
+			mockFetch.mockResolvedValueOnce({
+				ok: true,
+				json: async () => ({
+					...(await defaultAuthServerFetch().json()),
+					token_endpoint_auth_methods_supported: [method],
+				}),
+			})
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
+			await provider.saveClientInformation({ client_id: "client", client_secret: "secret", redirect_uris: [] })
+			const registration = provider["_clientInfo"]
+			if (!registration) throw new Error("Expected a client registration")
+			delete registration.token_endpoint_auth_method
+			await provider.saveCodeVerifier("verifier")
+			mockFetch.mockResolvedValueOnce(
+				new Response(JSON.stringify({ access_token: "fresh", token_type: "Bearer" })),
+			)
+			await provider.exchangeCodeForTokens("code")
+			const request = mockFetch.mock.calls.at(-1)?.[1] as RequestInit
+			expect(new URLSearchParams(String(request.body)).get("client_secret")).toBe(
+				method === "client_secret_post" ? "secret" : null,
+			)
+			expect(new Headers(request.headers).has("Authorization")).toBe(method === "client_secret_basic")
+			await provider.close()
+		},
+	)
+
+	it.each(["http://remote.example/register", "https://auth.example.com/register"])(
+		"checks registration transport for %s",
+		async (endpoint) => {
+			setupCallbackServerMock()
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
+			const metadata = provider["_authServerMeta"]
+			if (!metadata) throw new Error("Expected authorization server metadata")
+			metadata.registration_endpoint = endpoint
+			mockFetch.mockClear()
+			mockFetch.mockResolvedValueOnce(
+				new Response(JSON.stringify({ client_id: "registered", redirect_uris: [] })),
+			)
+			if (endpoint.startsWith("http:")) {
+				await expect(provider.registerClientIfNeeded()).rejects.toThrow()
+				expect(mockFetch).not.toHaveBeenCalled()
+			} else {
+				await provider.registerClientIfNeeded()
+				expect(mockFetch).toHaveBeenCalledWith(endpoint, expect.objectContaining({ redirect: "manual" }))
+			}
+			await provider.close()
+		},
+	)
+
 	describe("static negative cache", () => {
 		it("isKnownNonOAuth returns false for unknown servers", () => {
 			expect(McpOAuthClientProvider.isKnownNonOAuth("https://unknown.com/mcp")).toBe(false)

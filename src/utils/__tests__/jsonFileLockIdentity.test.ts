@@ -23,6 +23,22 @@ describe("JSON file lock identity", () => {
 	const linkKinds = ["directory", "file"].filter((link) => link !== "file" || process.platform !== "win32")
 	afterEach(() => vi.restoreAllMocks())
 
+	it.skipIf(process.platform === "win32")("resolves a relative dangling file link from its real parent", async () => {
+		const directory = await fs.mkdtemp(join(tmpdir(), "json-relative-link-"))
+		try {
+			await fs.mkdir(join(directory, "real", "nested"), { recursive: true })
+			await fs.symlink(join(directory, "real", "nested"), join(directory, "alias"), "junction")
+			await fs.symlink("../target.json", join(directory, "real", "nested", "link.json"))
+			await safeWriteJson(join(directory, "alias", "link.json"), { saved: true })
+			expect(JSON.parse(await fs.readFile(join(directory, "real", "target.json"), "utf8"))).toEqual({
+				saved: true,
+			})
+			await expect(fs.stat(join(directory, "target.json"))).rejects.toMatchObject({ code: "ENOENT" })
+		} finally {
+			await fs.rm(directory, { recursive: true, force: true })
+		}
+	})
+
 	it.each(linkKinds)("restores a missing target through a %s symlink", async (link) => {
 		const directory = await fs.mkdtemp(join(tmpdir(), "json-lock-recovery-"))
 		try {

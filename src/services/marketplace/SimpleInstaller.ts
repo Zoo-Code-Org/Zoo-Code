@@ -239,6 +239,7 @@ export class SimpleInstaller {
 			{},
 			{
 				prettyPrint: true,
+				allowedRoot: target === "project" ? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath : undefined,
 				merge: (existing) => {
 					if (existing === null && existsSync(filePath)) {
 						const fileName = target === "project" ? ".roo/mcp.json" : "mcp-settings.json"
@@ -328,12 +329,16 @@ export class SimpleInstaller {
 				{},
 				{
 					prettyPrint: true,
+					allowedRoot: target === "project" ? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath : undefined,
 					merge: (existing) => {
 						const parsed = z
 							.object({ mcpServers: z.record(z.string(), z.unknown()).nullish() })
 							.passthrough()
 							.safeParse(existing)
-						if (!parsed.success) throw new Error("Invalid MCP settings structure")
+						if (!parsed.success)
+							throw new Error(
+								"Invalid MCP settings structure: expected an object with an mcpServers object",
+							)
 						const latest = parsed.data
 						if (!latest.mcpServers || !Object.hasOwn(latest.mcpServers, item.id)) return SKIP_JSON_WRITE
 						delete latest.mcpServers[item.id]

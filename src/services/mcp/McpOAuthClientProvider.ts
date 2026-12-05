@@ -85,7 +85,6 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	// Client info is kept in-memory only (not persisted) to avoid stale registrations
 	// when the redirect URI port changes between sessions.
 	private _clientInfo?: OAuthClientInformationFull
-	private _closed = false
 	private static readonly _sharedRefreshes = new WeakMap<
 		SecretStorageService,
 		Map<string, Promise<OAuthTokens | undefined>>
@@ -165,7 +164,11 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		// Extract auth-method preferences.
 		// Only pick methods we actually implement: "none" or "client_secret_post".
 		const authMethods: string[] = authServerMeta?.token_endpoint_auth_methods_supported ?? []
-		const tokenEndpointAuthMethod = authMethods.includes("none") ? "none" : "client_secret_post"
+		const tokenEndpointAuthMethod = authMethods.includes("none")
+			? "none"
+			: authMethods.includes("client_secret_basic") && !authMethods.includes("client_secret_post")
+				? "client_secret_basic"
+				: "client_secret_post"
 		const grantTypes = selectMcpOAuthGrantTypes(authServerMeta?.grant_types_supported)
 		const configuredScope = options?.scope
 		const scopeConfigured = configuredScope !== undefined
@@ -244,7 +247,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		// Guard against concurrent callers (e.g. redirectToAuthorization + registerClientIfNeeded
 		// called in parallel) both passing the "server not yet started" check and each launching
 		// their own startCallbackServer(), which would bind two ports and lose one handle.
-		if (this._server && !this._closed) return Promise.resolve()
+		if (this._server) return Promise.resolve()
 		if (!this._ensureServerPromise) {
 			this._ensureServerPromise = this._doStartCallbackServer().finally(() => {
 				this._ensureServerPromise = null
@@ -254,7 +257,6 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	}
 
 	private async _doStartCallbackServer(): Promise<void> {
-		this._closed = false
 		// A new listener belongs to a new authorization attempt, so an earlier failure no longer applies.
 		this._unreportedAuthCodeFailure = null
 		if (this._listenerCleanup) {
@@ -364,12 +366,15 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 
 		if (!this._authServerMeta?.registration_endpoint) return // DCR not supported
 
+		assertSafeTokenEndpoint(this._authServerMeta.registration_endpoint as string)
+
 		// For Dynamic Client Registration, we MUST have a stable redirect URI.
 		// Ensure the callback server is started so we have a real port.
 		await this._ensureCallbackServer()
 
 		const response = await fetch(this._authServerMeta.registration_endpoint as string, {
 			method: "POST",
+			redirect: "manual",
 			headers: {
 				"Content-Type": "application/json",
 				Accept: "application/json",
@@ -415,6 +420,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			// Keep credentials when this provider has different or older discovery data.
 			// Only the issuer that issued the refresh token may receive it.
 			if (data.issuer !== this._authServerMeta.issuer) {
+				console.warn("[MCP OAuth] Token refresh deferred: stored and discovered issuers differ")
 				return undefined
 			}
 
@@ -650,15 +656,13 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			params.resource = this._effectiveResourceIndicator
 		}
 
-		// Include client_secret in the body when the auth method is client_secret_post.
-		if (this._tokenEndpointAuthMethod === "client_secret_post" && this._clientInfo.client_secret) {
-			params.client_secret = this._clientInfo.client_secret
-		}
+		const authHeaders = tokenClientAuthentication(params, this._clientInfo, this._tokenEndpointAuthMethod)
 
 		const response = await fetch(this._authServerMeta.token_endpoint as string, {
 			method: "POST",
 			redirect: "manual",
 			headers: {
+				...authHeaders,
 				"Content-Type": "application/x-www-form-urlencoded",
 				Accept: "application/json",
 			},
@@ -694,7 +698,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 
 		const clientInfo = clientInfoOverride ?? this._clientInfo
 		const clientId = clientInfo?.client_id
-		if (!clientId) {
+		if (!clientInfo || !clientId) {
 			throw new Error("No client information — registerClientIfNeeded() must be called first")
 		}
 
@@ -709,17 +713,13 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			params.resource = this._effectiveResourceIndicator
 		}
 
-		if (
-			(clientInfo?.token_endpoint_auth_method ?? this._tokenEndpointAuthMethod) === "client_secret_post" &&
-			clientInfo?.client_secret
-		) {
-			params.client_secret = clientInfo.client_secret
-		}
+		const authHeaders = tokenClientAuthentication(params, clientInfo, this._tokenEndpointAuthMethod)
 
 		const response = await fetch(this._authServerMeta.token_endpoint as string, {
 			method: "POST",
 			redirect: "manual",
 			headers: {
+				...authHeaders,
 				"Content-Type": "application/x-www-form-urlencoded",
 				Accept: "application/json",
 			},
@@ -763,7 +763,6 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		this._unreportedAuthCodeFailure = null
 		const server = this._server
 		if (server) {
-			this._closed = true
 			const cancel = this._cancelCallbackServer ?? (() => {})
 			// Detach before cancelling so the rejection handler does not record the cancellation.
 			this._server = null
@@ -833,5 +832,21 @@ function assertSafeTokenEndpoint(value: string): void {
 		endpoint.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)
 	if ((endpoint.protocol !== "https:" && !loopbackHttp) || endpoint.username || endpoint.password) {
 		throw new Error("Unsafe OAuth token endpoint")
+	}
+}
+
+/** Uses the same registration and method for code exchange and refresh. */
+function tokenClientAuthentication(
+	params: Record<string, string>,
+	client: OAuthClientInformationFull,
+	fallback: string,
+): Record<string, string> {
+	const method = client.token_endpoint_auth_method ?? fallback
+	if (!client.client_secret) return {}
+	if (method === "client_secret_post") params.client_secret = client.client_secret
+	if (method !== "client_secret_basic") return {}
+	const encode = (value: string) => new URLSearchParams({ value }).toString().slice("value=".length)
+	return {
+		Authorization: `Basic ${Buffer.from(`${encode(client.client_id)}:${encode(client.client_secret)}`).toString("base64")}`,
 	}
 }

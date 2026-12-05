@@ -18,11 +18,24 @@ EXTENDS Naturals, Sequences
 \* The first model failed: an older write did not apply its row. The queue now holds each full toggle.
 \* Replay: all six toggle tests fail on the old code and pass on the fix.
 \* Cost: one agent; one corrected model, three sabotage configurations.
+\* Review #2762 follow-up: manual restart used raw URL/client ID templates to clear expanded credentials.
+\* Source: restartConnection reads server.config. Sink: deleteOAuthData must use the expanded identity.
+\* Expect: the raw-key variant fails when either field has a variable; the existing 114 fixed states remain.
+\* Native test: mcp-server-toggle.integration.spec.ts covers literal, URL, client ID, and both variable cases.
+\* Expansion is an oracle. Its native syntax is outside this model; the real helper is used by the test.
+\* Review ratchet: added 1, covered 0, gap 0. The supplied finding came before the invariant.
+\* Result: fixed passes in 114 states; all four failure variants fail. Native MCP suite passes 495 tests.
+\* Replay: URL, client ID, and combined variable cases failed before the fix; the literal case passed.
+\* Cost: one boolean stays TRUE in the fixed model, so it adds no fixed states. No independent defect found.
+\* This model does not prove the code.
+CONSTANTS ExpandRestartIdentity
 CONSTANTS Serialize, Resume, GuardRestart
+VARIABLES clearedIdentity
 VARIABLES disk, flag, queue, sent, row, restart, removed
-vars == <<disk, flag, queue, sent, row, restart, removed>>
+vars == <<clearedIdentity, disk, flag, queue, sent, row, restart, removed>>
 
 Init ==
+    /\ clearedIdentity = TRUE
     /\ disk = FALSE /\ flag = FALSE /\ queue = <<>> /\ sent = 0
     /\ row = "connecting" /\ restart = "none" /\ removed = FALSE
 
@@ -33,7 +46,7 @@ Request(value) ==
     /\ sent < 2 /\ sent' = sent + 1
     /\ queue' = Append(queue, [value |-> value, before |-> flag])
     /\ flag' = IF Serialize THEN flag ELSE (flag \/ value)
-    /\ UNCHANGED <<disk, row, restart, removed>>
+    /\ UNCHANGED <<clearedIdentity, disk, row, restart, removed>>
 
 Without(i) == [j \in 1..(Len(queue) - 1) |-> IF j < i THEN queue[j] ELSE queue[j + 1]]
 
@@ -48,7 +61,7 @@ Commit(i, ok) ==
                  ELSE IF ok /\ row = "disconnected" THEN "connecting"
                  ELSE IF ~ok /\ Resume /\ row = "abandoned" THEN "disconnected"
                  ELSE row
-       /\ UNCHANGED <<sent, restart>>
+       /\ UNCHANGED <<clearedIdentity, sent, restart>>
 
 Write == \E ok \in BOOLEAN :
     \E i \in 1..Len(queue) : (i = 1 \/ ~Serialize) /\ Commit(i, ok)
@@ -57,19 +70,21 @@ Write == \E ok \in BOOLEAN :
 Setup ==
     /\ row = "connecting"
     /\ row' = IF Blocked THEN "abandoned" ELSE "connected"
-    /\ UNCHANGED <<disk, flag, queue, sent, restart, removed>>
+    /\ UNCHANGED <<clearedIdentity, disk, flag, queue, sent, restart, removed>>
 
 RestartBegin ==
     /\ restart = "none" /\ ~Blocked
     /\ restart' = "delay" /\ removed' = FALSE /\ row' = "connecting"
-    /\ UNCHANGED <<disk, flag, queue, sent>>
+    /\ UNCHANGED <<clearedIdentity, disk, flag, queue, sent>>
 
 \* The unguarded restart connects with the config that it read before the delay.
 RestartResume ==
     /\ restart = "delay" /\ restart' = "done"
     /\ IF GuardRestart /\ (removed \/ Blocked)
-       THEN UNCHANGED <<flag, row>>
-       ELSE flag' = FALSE /\ row' = "connecting"
+       THEN UNCHANGED <<clearedIdentity, flag, row>>
+       ELSE /\ flag' = FALSE /\ row' = "connecting"
+            /\ \E variableUrl \in BOOLEAN, variableClient \in BOOLEAN :
+                clearedIdentity' = (ExpandRestartIdentity \/ ~(variableUrl \/ variableClient))
     /\ UNCHANGED <<disk, queue, sent, removed>>
 
 Next == (\E value \in BOOLEAN : Request(value)) \/ Write \/ Setup \/ RestartBegin \/ RestartResume
@@ -83,5 +98,6 @@ TypeOK ==
 Idle == queue = <<>> /\ restart # "delay"
 Consistent == Idle => flag = disk
 DisabledStays == (Idle /\ disk) => row \in {"disconnected", "abandoned"}
+ClearedCredential == clearedIdentity
 NotStuck == (Idle /\ ~disk) => row # "abandoned"
 ====

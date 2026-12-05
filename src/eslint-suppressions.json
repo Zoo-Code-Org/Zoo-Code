@@ -1216,7 +1216,7 @@
 	},
 	"services/mcp/McpHub.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 6
+			"count": 5
 		}
 	},
 	"services/mcp/McpOAuthClientProvider.ts": {
@@ -1231,7 +1231,7 @@
 	},
 	"services/mcp/__tests__/McpHub.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 143
+			"count": 142
 		}
 	},
 	"services/mcp/__tests__/McpOAuthClientProvider.spec.ts": {

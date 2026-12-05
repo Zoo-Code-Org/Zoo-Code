@@ -25,6 +25,9 @@ export type SafeWriteJsonTrace = (event: { stage: SafeWriteJsonTraceStage; detai
  * Options for safeWriteJson function
  */
 export interface SafeWriteJsonOptions {
+	/** Reject resolved targets outside this directory before any write or recovery. */
+	allowedRoot?: string
+
 	/**
 	 * Whether to pretty-print the JSON output with indentation.
 	 * When true, uses tab characters for indentation.
@@ -76,6 +79,13 @@ function createTempFilePath(absoluteFilePath: string, kind: "new" | "bak"): stri
 
 async function safeWriteJson(filePath: string, data: unknown, options?: SafeWriteJsonOptions): Promise<void> {
 	const absoluteFilePath = await resolveFileLockPath(filePath)
+	if (options?.allowedRoot) {
+		const root = await fs.realpath(options.allowedRoot)
+		const relative = path.relative(root, absoluteFilePath)
+		if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+			throw new Error("MCP settings path is outside the workspace")
+		}
+	}
 	let releaseLock = async () => {} // Initialized to a no-op
 
 	// For directory creation
@@ -149,8 +159,8 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 				return undefined
 			})
 		await _streamDataToFile(actualTempNewFilePath, data, options?.prettyPrint, mode)
-		if (mode !== undefined) await fs.chmod(actualTempNewFilePath, mode)
 		await _flushFileToDisk(actualTempNewFilePath)
+		if (mode !== undefined) await fs.chmod(actualTempNewFilePath, mode)
 
 		// Step 2: Commit the replacement with a single atomic rename. The
 		// committed target stays in place until this rename lands, so a
