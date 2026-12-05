@@ -216,6 +216,25 @@ describe("deleted request cost persistence", () => {
 
 		expect(result.totalCost).toBeCloseTo(0.5)
 	})
+
+	// PR #2861 review r4808008548: a deleted record whose cost is missing or
+	// not a number must leave the accumulated cost unchanged (numeric guard).
+	// A legacy api_req_finished record is not a deleted record either: its cost
+	// is merged into api_req_started by consolidateApiRequests, not by this reader.
+	it.each([
+		["a missing cost", { say: "api_req_deleted", text: "{}" }],
+		["a string cost", { say: "api_req_deleted", text: '{"cost":"0.38"}' }],
+		["an api_req_finished record", { say: "api_req_finished", text: '{"cost":0.38}' }],
+	] as const)("ignores %s in the deleted-cost total", (_label, record) => {
+		const messages: ClineMessage[] = [
+			createApiReqMessage(1000, { tokensIn: 100, tokensOut: 50, cost: 0.5 }),
+			{ ts: 1001, type: "say", say: record.say, text: record.text },
+		]
+
+		const result = consolidateTokenUsage(messages)
+
+		expect(result.totalCost).toBeCloseTo(0.5)
+	})
 })
 
 describe("hasTokenUsageChanged", () => {

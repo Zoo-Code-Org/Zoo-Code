@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { checkpointSave, checkpointRestore, checkpointDiff, getCheckpointService } from "../index"
 import { MessageManager } from "../../message-manager"
 import { RepoPerTaskCheckpointService } from "../../../services/checkpoints"
+import { combineApiRequests } from "../../../shared/combineApiRequests"
+import { combineCommandSequences } from "../../../shared/combineCommandSequences"
+import type { ClineMessage } from "@roo-code/types"
 import * as vscode from "vscode"
 
 const RESTORE_HASH = "a".repeat(40)
@@ -230,16 +233,23 @@ describe("Checkpoint functionality", () => {
 					text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.5 }),
 				},
 				{ ts: 2, type: "say", say: "user", text: "Message 1" },
+				// Legacy history shape: the cost sits in the api_req_finished record
+				// that consolidateApiRequests merges into api_req_started.
+				{ ts: 3, type: "say", say: "api_req_started", text: JSON.stringify({ apiProtocol: "anthropic" }) },
 				{
-					ts: 3,
+					ts: 4,
 					type: "say",
-					say: "api_req_started",
+					say: "api_req_finished",
 					text: JSON.stringify({ tokensIn: 200, tokensOut: 100, cost: 0.38 }),
 				},
-				{ ts: 4, type: "say", say: "checkpoint_saved", text: RESTORE_HASH },
+				{ ts: 5, type: "say", say: "checkpoint_saved", text: RESTORE_HASH },
 			]
-			// The real combineMessages passes every say through to the metrics reader.
-			mockTask.combineMessages = vi.fn((messages: unknown) => messages)
+			// The production Task.combineMessages transform. The rewound cost
+			// reaches the reader only through this merge, so an identity double
+			// reads no cost (PR #2861 review r4808008555).
+			mockTask.combineMessages = vi.fn((messages: ClineMessage[]) =>
+				combineApiRequests(combineCommandSequences(messages)),
+			)
 			// Mimic the real Task.say: the record lands in the persisted history.
 			mockTask.say = vi.fn(async (type: string, text?: string) => {
 				mockTask.clineMessages.push({ ts: Date.now(), type: "say", say: type, text })
@@ -255,7 +265,7 @@ describe("Checkpoint functionality", () => {
 			const deleted = mockTask.clineMessages.find((m: { say?: string }) => m.say === "api_req_deleted")
 			expect(deleted).toBeDefined()
 			const deletedText = (deleted as { text?: string }).text ?? ""
-			expect(JSON.parse(deletedText)).toMatchObject({ cost: 0.38 })
+			expect(JSON.parse(deletedText)).toMatchObject({ tokensIn: 200, tokensOut: 100, cost: 0.38 })
 		})
 
 		it("should restore checkpoint for delete operation", async () => {
