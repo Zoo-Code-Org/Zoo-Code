@@ -35,6 +35,7 @@ describe("ExecaTerminalProcess", () => {
 	let mockTerminal: RooTerminal
 	let terminalProcess: ExecaTerminalProcess
 	let originalEnv: NodeJS.ProcessEnv
+	const originalPlatform = process.platform
 
 	beforeEach(() => {
 		streamControl.wait = undefined
@@ -62,6 +63,7 @@ describe("ExecaTerminalProcess", () => {
 
 	afterEach(() => {
 		process.env = originalEnv
+		Object.defineProperty(process, "platform", { value: originalPlatform })
 		clearAllMocks()
 	})
 
@@ -195,7 +197,8 @@ describe("ExecaTerminalProcess", () => {
 			}
 		})
 
-		it("takes one shell snapshot on abort and kills descendants before their root", async () => {
+		it("takes one shell snapshot on abort and kills descendants before their root on Windows", async () => {
+			Object.defineProperty(process, "platform", { value: "win32" })
 			let finish!: () => void
 			streamControl.wait = new Promise<void>((resolve) => {
 				finish = resolve
@@ -238,6 +241,7 @@ describe("ExecaTerminalProcess", () => {
 		})
 
 		it("kills the owned shell even if the bounded lookup rejects", async () => {
+			Object.defineProperty(process, "platform", { value: "win32" })
 			let finish!: () => void
 			streamControl.wait = new Promise<void>((resolve) => {
 				finish = resolve
@@ -251,6 +255,58 @@ describe("ExecaTerminalProcess", () => {
 			} finally {
 				finish()
 				await running
+			}
+		})
+
+		it("keeps the terminal busy until abort cleanup finishes even if the output stream fails", async () => {
+			Object.defineProperty(process, "platform", { value: "win32" })
+			let failOutput!: (error: Error) => void
+			streamControl.wait = new Promise<void>((_, reject) => {
+				failOutput = reject
+			})
+			let finishLookup!: (children: []) => void
+			vi.mocked(getChildProcesses).mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishLookup = resolve
+				}),
+			)
+			const streamError = new Error("output stream failed")
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			const completed = vi.fn()
+			terminalProcess.on("completed", completed)
+			mockTerminal.busy = true
+			const running = terminalProcess.run("long command")
+
+			try {
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				terminalProcess.abort()
+				failOutput(streamError)
+				// Let the rejected iterator reach the catch before releasing the lookup.
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				expect(mockTerminal.busy).toBe(true)
+				expect(completed).not.toHaveBeenCalled()
+			} finally {
+				finishLookup([])
+				await running
+				log.mockRestore()
+			}
+			expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+			expect(completed).toHaveBeenCalledOnce()
+			expect(mockTerminal.busy).toBe(false)
+		})
+
+		it("signals the Unix group rather than relying on the shell still having children", async () => {
+			Object.defineProperty(process, "platform", { value: "linux" })
+			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
+			const running = terminalProcess.run("long command")
+			try {
+				terminalProcess.abort()
+				await running
+				expect(execa).toHaveBeenCalledWith(expect.objectContaining({ detached: true }))
+				expect(kill).toHaveBeenCalledExactlyOnceWith(-mockPid, "SIGKILL")
+				expect(getChildProcesses).not.toHaveBeenCalled()
+			} finally {
+				kill.mockRestore()
 			}
 		})
 

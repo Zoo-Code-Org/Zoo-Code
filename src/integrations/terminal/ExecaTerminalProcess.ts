@@ -7,6 +7,7 @@ import { BaseTerminalProcess } from "./BaseTerminalProcess"
 import { getShell } from "../../utils/shell"
 import { getUtf8LocaleEnv } from "./localeEnv"
 import { getChildProcesses } from "../../utils/processTree"
+import { getErrorCode } from "../../utils/errorCode"
 
 export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private terminalRef: WeakRef<RooTerminal>
@@ -44,6 +45,8 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				shell: BaseTerminal.getExecaShellPath() || getShell(),
 				cwd: this.terminal.getCurrentWorkingDirectory(),
 				all: true,
+				// Unix descendants keep this process group even after their shell exits.
+				detached: process.platform !== "win32",
 				// Ignore stdin to ensure non-interactive mode and prevent hanging
 				stdin: "ignore",
 				env: {
@@ -117,6 +120,8 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 			this.emit("shell_execution_complete", { exitCode: 0 })
 		} catch (error) {
+			// The iterator can fail while the Windows process lookup is still running.
+			await this.abortPromise
 			if (error instanceof ExecaError) {
 				console.error(`[ExecaTerminalProcess#run] shell execution error: ${error.message}`)
 				this.emit("shell_execution_complete", { exitCode: error.exitCode ?? 0, signalName: error.signal })
@@ -152,6 +157,16 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private async killProcessTree(subprocess: ReturnType<typeof execa>): Promise<void> {
 		const shellPid = subprocess.pid
 		if (!shellPid || shellPid === process.pid) return
+
+		if (process.platform !== "win32") {
+			try {
+				process.kill(-shellPid, "SIGKILL")
+				return
+			} catch (error) {
+				if (getErrorCode(error) === "ESRCH") return
+				console.warn(`[ExecaTerminalProcess#abort] Failed to kill process group ${shellPid}:`, error)
+			}
+		}
 
 		try {
 			// Snapshot the shell tree before killing it. Once the shell exits,
