@@ -121,7 +121,7 @@ vi.mock("../../../integrations/misc/extract-text", () => ({
 }))
 
 vi.mock("../../environment/getEnvironmentDetails", () => ({
-	getEnvironmentDetails: vi.fn().mockResolvedValue(""),
+	getEnvironmentDetails: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock("../../ignore/RooIgnoreController")
@@ -196,7 +196,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 	})
 
 	beforeEach(async () => {
-		vi.mocked(getEnvironmentDetails).mockResolvedValue("")
+		vi.mocked(getEnvironmentDetails).mockResolvedValue([])
 		if (!TelemetryService.hasInstance()) {
 			TelemetryService.createInstance([])
 		}
@@ -706,9 +706,9 @@ describe("empty-response history persistence (issue 2691)", () => {
 
 	it("retains the original environment details across a retry", async () => {
 		const task = await createTaskWithSavedToolUse({ autoApprovalEnabled: true })
-		vi.mocked(getEnvironmentDetails)
-			.mockResolvedValueOnce("original environment")
-			.mockResolvedValue("updated environment")
+		const collectEnvironment = vi.mocked(getEnvironmentDetails)
+		const callsBefore = collectEnvironment.mock.calls.length
+		collectEnvironment.mockResolvedValueOnce(["original environment"]).mockResolvedValue(["updated environment"])
 		const firstAttempt = firstAttemptCapturingSavedIdentity(task, [])
 		let retryContent: ApiMessage["content"] | undefined
 		vi.spyOn(task, "attemptApiRequest")
@@ -718,7 +718,8 @@ describe("empty-response history persistence (issue 2691)", () => {
 				setAbortLatch(task, true)
 				return asyncStreamFrom<ApiStreamChunk>([])
 			})
-		await task.recursivelyMakeClineRequests(toolResultUserContent())
+		await task.recursivelyMakeClineRequests(toolResultUserContent(), true)
+		expect(collectEnvironment.mock.calls.slice(callsBefore)).toEqual([[task, true]])
 		expect(retryContent).toContainEqual({ type: "text", text: "original environment" })
 		expect(retryContent).not.toContainEqual({ type: "text", text: "updated environment" })
 	})

@@ -36,6 +36,31 @@ more terminal output
 		expect(older.content).toEqual([text("user request"), oldState, observations])
 	})
 
+	it("retains separately collected observations from both turns", () => {
+		const firstOutput = text(formatEnvironmentBlock("environment_observations", "first terminal output"))
+		const latestOutput = text(formatEnvironmentBlock("environment_observations", "second terminal output"))
+		const latestState = current("latest state")
+		const first: ApiMessage = { role: "user", content: [current("old state"), firstOutput] }
+		const latest: ApiMessage = { role: "user", content: [latestState, latestOutput] }
+		expect(projectEnvironmentHistory([first, latest]).map(({ content }) => content)).toEqual([
+			[firstOutput],
+			[latestState, latestOutput],
+		])
+	})
+
+	it.each([
+		"<environment_details>\n<current_environment>\nexample without closing tags",
+		current("example").text + "\nExplain this example.",
+		"Explain this example.\n" + current("example").text,
+	])("keeps user text with an incomplete or embedded wrapper", (userText) => {
+		const original: ApiMessage = { role: "user", content: [text(userText), current("old state")] }
+		const latest: ApiMessage = { role: "user", content: [current("fresh state")] }
+		expect(projectEnvironmentHistory([original, latest])).toEqual([
+			{ role: "user", content: [text(userText)] },
+			latest,
+		])
+	})
+
 	it("keeps legacy combined blocks intact even when newer current state is present", () => {
 		const older: ApiMessage = {
 			role: "user",

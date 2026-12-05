@@ -56,6 +56,7 @@ import {
 	MIN_CHECKPOINT_TIMEOUT_SECONDS,
 	MAX_MCP_TOOLS_THRESHOLD,
 	countEnabledMcpTools,
+	OPEN_ROUTER_PROMPT_CACHING_MODELS,
 	providerIdentifiers,
 	type MentionSegment,
 } from "@roo-code/types"
@@ -3896,7 +3897,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Add environment details to the existing last user message (which contains the tool_result)
 		// This avoids creating a new user message which would cause consecutive user messages
 		if (this.apiConversationHistory.some((message) => message.role === "user")) {
-			const environmentBlocks = await this.collectEnvironmentDetails(true)
+			const environmentBlocks = await getEnvironmentDetails(this, true)
 			const lastUserMsg = findLast(this.apiConversationHistory, (message) => message.role === "user")
 			if (lastUserMsg) {
 				const content = Array.isArray(lastUserMsg.content) ? lastUserMsg.content : []
@@ -3920,20 +3921,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	// Task Loop
-
-	private async collectEnvironmentDetails(
-		includeFileDetails: boolean,
-		includeObservations = true,
-	): Promise<string[]> {
-		let additionalBlocks: string[] = []
-		const current = await getEnvironmentDetails(this, includeFileDetails, {
-			includeObservations,
-			collectAdditionalBlocks: (blocks) => {
-				additionalBlocks = blocks
-			},
-		})
-		return [current, ...additionalBlocks]
-	}
 
 	/**
 	 * Builds the content blocks for user input. Only user segments expand mentions.
@@ -4109,7 +4096,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isEmptyUserContent,
 			})
 			if (shouldAddUserMessage) {
-				const environmentBlocks = await this.collectEnvironmentDetails(currentIncludeFileDetails)
+				const environmentBlocks = await getEnvironmentDetails(this, currentIncludeFileDetails)
 				await this.addToApiConversationHistory({
 					role: "user",
 					content: [
@@ -5656,7 +5643,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		try {
 			// Generate environment details to include in the condensed summary
-			const environmentDetails = await this.collectEnvironmentDetails(true, false)
+			const environmentDetails = await getEnvironmentDetails(this, true, { includeObservations: false })
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
 
 			// Force aggressive truncation by keeping only 75% of the conversation history
@@ -5922,7 +5909,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// adds overhead - avoid this for the common case where context is below threshold.
 			const contextMgmtEnvironmentDetails =
 				contextManagementWillRun && autoCondenseContext
-					? await this.collectEnvironmentDetails(true, false)
+					? await getEnvironmentDetails(this, true, { includeObservations: false })
 					: undefined
 
 			// Get files read by Roo for code folding - only when context management will run
@@ -5991,7 +5978,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const messagesSinceLastSummary = getMessagesSinceLastSummary(effectiveHistory)
 		// For API only: merge consecutive user messages (excludes summary messages per
 		// mergeConsecutiveApiMessages implementation) without mutating stored history.
-		const projectedHistory = projectEnvironmentHistory(messagesSinceLastSummary)
+		// Cached requests must keep the prefix sent on the preceding turn. Removing an
+		// old snapshot can also remove a text block used for a provider cache breakpoint.
+		const preservesPromptCache =
+			requestModelInfo.supportsPromptCache ||
+			(apiConfiguration.apiProvider === providerIdentifiers.openrouter &&
+				OPEN_ROUTER_PROMPT_CACHING_MODELS.has(this.api.getModel().id))
+		const projectedHistory = preservesPromptCache
+			? messagesSinceLastSummary
+			: projectEnvironmentHistory(messagesSinceLastSummary)
 		const mergedForApi = mergeConsecutiveApiMessages(projectedHistory, { roles: ["user"] })
 		const messagesWithoutImages = maybeRemoveImageBlocks(mergedForApi, this.api)
 		const cleanConversationHistory = this.buildCleanConversationHistory(

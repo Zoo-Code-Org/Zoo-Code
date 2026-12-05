@@ -22,20 +22,10 @@ import { getFullModeDetails } from "./getFullModeDetails"
 export async function getEnvironmentDetails(
 	cline: Task,
 	includeFileDetails = false,
-	{
-		collectAdditionalBlocks,
-		includeObservations = true,
-	}: {
-		collectAdditionalBlocks?: (blocks: string[]) => void
-		includeObservations?: boolean
-	} = {},
-) {
+	{ includeObservations = true }: { includeObservations?: boolean } = {},
+): Promise<string[]> {
 	let details = ""
 	let observations = ""
-	const appendObservation = (section: string) => {
-		if (collectAdditionalBlocks) observations += section
-		else details += section
-	}
 
 	const clineProvider = cline.providerRef.deref()
 	const state = await clineProvider?.getState()
@@ -110,22 +100,16 @@ export async function getEnvironmentDetails(
 
 	if (busyTerminals.length > 0) {
 		// Terminals are cool, let's retrieve their output.
-		const heading = "\n\n# Actively Running Terminals"
-		if (collectAdditionalBlocks) details += heading
-		else terminalDetails += heading
+		details += "\n\n# Actively Running Terminals"
 
 		for (const busyTerminal of busyTerminals) {
 			const cwd = busyTerminal.getCurrentWorkingDirectory()
 			const terminalContext = `\n### Working Directory: \`${cwd}\`\n### Original command: \`${busyTerminal.getLastCommand()}\``
-			const terminalHeader = `\n## Terminal ${busyTerminal.id} (Active)${terminalContext}`
-			if (collectAdditionalBlocks) details += terminalHeader
-			else terminalDetails += terminalHeader
+			details += `\n## Terminal ${busyTerminal.id} (Active)${terminalContext}`
 			const newOutput = includeObservations ? TerminalRegistry.getUnretrievedOutput(busyTerminal.id) : ""
 			if (newOutput) {
-				if (collectAdditionalBlocks) {
-					if (!terminalDetails) terminalDetails += "\n\n# Terminal Output"
-					terminalDetails += `\n## Terminal ${busyTerminal.id}${terminalContext}`
-				}
+				if (!terminalDetails) terminalDetails += "\n\n# Terminal Output"
+				terminalDetails += `\n## Terminal ${busyTerminal.id}${terminalContext}`
 				terminalDetails += `\n### New Output\n${Terminal.compressTerminalOutput(newOutput)}`
 			}
 		}
@@ -176,14 +160,13 @@ export async function getEnvironmentDetails(
 	const recentlyModifiedFiles = includeObservations ? cline.fileContextTracker.getAndClearRecentlyModifiedFiles() : []
 
 	if (recentlyModifiedFiles.length > 0) {
-		appendObservation(
+		observations +=
 			"\n\n# Recently Modified Files\nThese files have been modified since you last accessed them (file was just edited so you may need to re-read it before editing):\n" +
-				recentlyModifiedFiles.join("\n"),
-		)
+			recentlyModifiedFiles.join("\n")
 	}
 
 	if (terminalDetails) {
-		appendObservation(terminalDetails)
+		observations += terminalDetails
 	}
 
 	// Get settings for time and cost display
@@ -269,9 +252,7 @@ export async function getEnvironmentDetails(
 				}
 			}
 		}
-		if (collectAdditionalBlocks)
-			workspaceSnapshot = formatEnvironmentBlock("workspace_snapshot", workspaceDetails.trim())
-		else details += workspaceDetails
+		workspaceSnapshot = formatEnvironmentBlock("workspace_snapshot", workspaceDetails.trim())
 	}
 
 	const todoListEnabled =
@@ -280,13 +261,8 @@ export async function getEnvironmentDetails(
 			: true
 	const reminderSection = todoListEnabled ? formatReminderSection(cline.todoList) : ""
 	const current = `${details.trim()}\n${reminderSection}`
-	if (collectAdditionalBlocks) {
-		const additionalBlocks: string[] = []
-		if (workspaceSnapshot) additionalBlocks.push(workspaceSnapshot)
-		if (observations)
-			additionalBlocks.push(formatEnvironmentBlock("environment_observations", observations.trimStart()))
-		collectAdditionalBlocks(additionalBlocks)
-		return formatEnvironmentBlock("current_environment", current)
-	}
-	return `<environment_details>\n${current}\n</environment_details>`
+	const blocks = [formatEnvironmentBlock("current_environment", current)]
+	if (workspaceSnapshot) blocks.push(workspaceSnapshot)
+	if (observations) blocks.push(formatEnvironmentBlock("environment_observations", observations.trimStart()))
+	return blocks
 }

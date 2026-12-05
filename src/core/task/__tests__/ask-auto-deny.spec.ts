@@ -11,7 +11,7 @@ import { setAbortLatch } from "../../../test-utils/run-state"
 // real collector reaches into the VS Code window API, which this file's
 // lightweight task stub does not model.
 vi.mock("../../environment/getEnvironmentDetails", () => ({
-	getEnvironmentDetails: vi.fn().mockResolvedValue(""),
+	getEnvironmentDetails: vi.fn().mockResolvedValue([]),
 }))
 
 // Blanket auto-deny (`alwaysDenyUnapprovedCommands`) at the Task level: a
