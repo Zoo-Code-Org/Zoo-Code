@@ -34,6 +34,16 @@ describe("command output read display", () => {
 		expect(screen.getByText("(1.0 KB)")).toBeInTheDocument()
 	})
 
+	it("formats byte, kibibyte and mebibyte boundaries in a single read", () => {
+		renderRead(JSON.stringify({ tool: "readCommandOutput", readStart: 1023, readEnd: 1024, totalBytes: 1048576 }))
+		expect(screen.getByText("(1023 B - 1.0 KB of 1.0 MB)")).toBeInTheDocument()
+	})
+
+	it("shows a zero-match search in an individual read", () => {
+		renderRead(JSON.stringify({ tool: "readCommandOutput", searchPattern: "absent", matchCount: 0 }))
+		expect(screen.getByText('(search: "absent" · 0 matches)')).toBeInTheDocument()
+	})
+
 	it("can render a read with no byte metadata", () => {
 		renderRead(JSON.stringify({ tool: "readCommandOutput" }))
 

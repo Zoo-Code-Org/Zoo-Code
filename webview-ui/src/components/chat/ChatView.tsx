@@ -1095,6 +1095,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// Remove the 500-message limit to prevent array index shifting
 		// Virtuoso is designed to efficiently handle large lists through virtualization
 		const newVisibleMessages = modifiedMessages.filter((message) => {
+			if (message.say === "text" && !message.text?.trim() && !message.images?.length) return false
+
 			// Filter out checkpoint_saved messages that should be suppressed
 			if (message.say === "checkpoint_saved") {
 				// Check if this checkpoint has the suppressMessage flag set
@@ -1126,9 +1128,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				]
 				if (message.ask && alwaysHiddenOnceProcessedAsk.includes(message.ask)) return false
 				if (message.say && alwaysHiddenOnceProcessedSay.includes(message.say)) return false
-				if (message.say === "text" && !message.text?.trim() && (message.images?.length ?? 0) === 0) {
-					return false
-				}
 				return true
 			}
 
@@ -1155,9 +1154,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					} else if (message !== last1) {
 						return false
 					}
-					break
-				case "text":
-					if (!message.text?.trim() && (message.images?.length ?? 0) === 0) return false
 					break
 				case "mcp_server_request_started":
 					return false
@@ -1398,8 +1394,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			},
 			isIgnorableBetweenTargets: (msg) =>
 				msg.type === "say" &&
-				((msg.say === "api_req_started" && !safeJsonParse<ClineApiReqInfo>(msg.text)?.streamingFailedMessage) ||
-					(msg.say === "text" && !msg.text?.trim() && !msg.images?.length)),
+				msg.say === "api_req_started" &&
+				!safeJsonParse<ClineApiReqInfo>(msg.text)?.streamingFailedMessage,
 			isBoundary,
 			synthesize: (batch) => {
 				const first = JSON.parse(batch[0].text || "{}") as ClineSayTool
