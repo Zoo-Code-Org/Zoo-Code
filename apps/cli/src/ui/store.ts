@@ -95,6 +95,8 @@ interface CLIActions {
 	// Message actions
 	addMessage: (msg: TUIMessage) => void
 	updateMessage: (id: string, content: string, partial?: boolean) => void
+	/** Remove a rendered message by id (drops any pending stream update for it) */
+	removeMessage: (id: string) => void
 
 	// Task actions
 	setPendingAsk: (ask: PendingAsk | null) => void
@@ -244,6 +246,19 @@ export const useCLIStore = create<CLIState & CLIActions>((set, get) => ({
 			}
 
 			return { messages: updated }
+		}),
+
+	removeMessage: (id) =>
+		set((state) => {
+			if (!state.messages.some((m) => m.id === id)) {
+				return state
+			}
+
+			// A pending debounced stream update for a removed box must not
+			// resurrect stale content in the flush loop.
+			pendingStreamUpdates.delete(id)
+
+			return { messages: state.messages.filter((m) => m.id !== id) }
 		}),
 
 	setPendingAsk: (ask) => set({ pendingAsk: ask }),

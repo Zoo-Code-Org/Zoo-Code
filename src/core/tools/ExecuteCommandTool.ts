@@ -485,9 +485,17 @@ export async function executeCommandInTerminal(
 		lastQueuedCommandOutput = text
 		commandOutputSayChain = commandOutputSayChain
 			.then(async () => {
-				await task.say("command_output", text, undefined, partial, undefined, undefined, {
-					isNonInteractive: true,
-				})
+				await task.say(
+					"command_output",
+					text,
+					undefined,
+					partial,
+					undefined,
+					{ executionId },
+					{
+						isNonInteractive: true,
+					},
+				)
 			})
 			.catch((error) => {
 				console.error("[ExecuteCommandTool] Failed to publish command output:", error)
