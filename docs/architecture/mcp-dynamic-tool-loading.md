@@ -57,8 +57,10 @@ The gate limits advertised definitions; it does not add an execution permission
 boundary. Existing tool authorization still applies to calls by name.
 
 The settings schema and extension-state round trip are implemented for
-`threshold`, `initialK`, `searchTurns`, and `searchK`. SettingsView controls are
-deferred to #583.
+`threshold`, `initialK`, `searchTurns`, and `searchK`. The MCP settings panel
+edits all four through the SettingsView `cachedState` and saves them with
+`updateSettings`. The panel accepts a value only when the host schema accepts it.
+`docs/architecture/tla/McpDynamicLoadSettings.tla` models this round trip.
 
 ## Loading more tools
 

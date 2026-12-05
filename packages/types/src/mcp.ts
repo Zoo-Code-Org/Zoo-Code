@@ -25,20 +25,30 @@ export const mcpDynamicLoadInitialKSchema = z.number().int().min(1)
 export const mcpDynamicLoadSearchTurnsSchema = z.number().int().min(0)
 export const mcpDynamicLoadSearchKSchema = z.number().int().min(1)
 
-/** Apply the same validation to persisted values and direct runtime callers. */
+const mcpDynamicLoadRules = {
+	"mcp.dynamicLoad.searchTurns": [mcpDynamicLoadSearchTurnsSchema, DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS],
+	"mcp.dynamicLoad.threshold": [mcpDynamicLoadThresholdSchema, DEFAULT_MCP_DYNAMIC_LOAD_THRESHOLD],
+	"mcp.dynamicLoad.initialK": [mcpDynamicLoadInitialKSchema, DEFAULT_MCP_DYNAMIC_LOAD_INITIAL_K],
+	"mcp.dynamicLoad.searchK": [mcpDynamicLoadSearchKSchema, DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K],
+} as const
+
+export type McpDynamicLoadKey = keyof typeof mcpDynamicLoadRules
+export type McpDynamicLoadSettings = Record<McpDynamicLoadKey, number>
+
+/** In settings panel order. */
+export const MCP_DYNAMIC_LOAD_KEYS = Object.keys(mcpDynamicLoadRules) as McpDynamicLoadKey[]
+
+export const isMcpDynamicLoadKey = (key: string): key is McpDynamicLoadKey => Object.hasOwn(mcpDynamicLoadRules, key)
+
+/** Spec: McpToolSelectionLifecycle, SharedDefault. getState is the only runtime caller. Readers trust its result. */
 export function resolveMcpDynamicLoadSettings(
-	threshold: unknown,
-	initialK: unknown,
-	searchTurns?: unknown,
-	searchK?: unknown,
-) {
-	return {
-		threshold: mcpDynamicLoadThresholdSchema.safeParse(threshold).data ?? DEFAULT_MCP_DYNAMIC_LOAD_THRESHOLD,
-		initialK: mcpDynamicLoadInitialKSchema.safeParse(initialK).data ?? DEFAULT_MCP_DYNAMIC_LOAD_INITIAL_K,
-		searchTurns:
-			mcpDynamicLoadSearchTurnsSchema.safeParse(searchTurns).data ?? DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS,
-		searchK: mcpDynamicLoadSearchKSchema.safeParse(searchK).data ?? DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K,
-	}
+	values: Partial<Record<McpDynamicLoadKey, unknown>>,
+): McpDynamicLoadSettings {
+	const entries = MCP_DYNAMIC_LOAD_KEYS.map((key) => {
+		const [schema, fallback] = mcpDynamicLoadRules[key]
+		return [key, schema.safeParse(values[key]).data ?? fallback] as const
+	})
+	return Object.fromEntries(entries) as McpDynamicLoadSettings
 }
 
 /**
