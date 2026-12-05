@@ -1,7 +1,7 @@
 import React from "react"
 import { act } from "@testing-library/react"
 import * as diff from "diff"
-import { fireEvent, render, screen } from "@/utils/test-utils"
+import { fireEvent, render, screen, within } from "@/utils/test-utils"
 import type { ClineMessage } from "@roo-code/types"
 import { TranslationProvider } from "@/i18n/__mocks__/TranslationContext"
 import FileChangesPanel from "../components/chat/FileChangesPanel"
@@ -37,16 +37,23 @@ vi.mock("@src/components/common/CodeAccordion", () => ({
 		path,
 		code,
 		isExpanded,
+		diffStats,
 		onToggleExpand,
 	}: {
 		path?: string
 		code?: string
 		isExpanded: boolean
+		diffStats?: { added: number; removed: number }
 		onToggleExpand: () => void
 	}) => (
 		<div data-testid="code-accordian">
 			<span data-testid="accordian-path">{path}</span>
 			<pre data-testid="accordian-code">{code}</pre>
+			{diffStats && (
+				<span data-testid="row-stats">
+					+{diffStats.added} -{diffStats.removed}
+				</span>
+			)}
 			<button type="button" onClick={onToggleExpand} data-testid="accordian-toggle">
 				{isExpanded ? "expanded" : "collapsed"}
 			</button>
@@ -224,6 +231,20 @@ describe("FileChangesPanel", () => {
 		expect(accordianToggle).toHaveTextContent("expanded")
 	})
 
+	it("adds and removes lines per file across all edits", () => {
+		renderPanel([
+			createFileEditMessage("./src/foo.ts", "+first", { added: 4, removed: 1 }),
+			createFileEditMessage("src/foo.ts", "+second", { added: 2, removed: 3 }),
+			createFileEditMessage("src/bar.ts", "-third", { added: 1, removed: 8 }),
+		])
+		fireEvent.click(screen.getByRole("button", { name: /2 file/ }))
+		const [foo, bar] = screen.getAllByTestId("code-accordian")
+		expect(within(foo).getByTestId("accordian-path")).toHaveTextContent("src/foo.ts")
+		expect(within(foo).getByTestId("row-stats")).toHaveTextContent("+6 -4")
+		expect(within(bar).getByTestId("accordian-path")).toHaveTextContent("src/bar.ts")
+		expect(within(bar).getByTestId("row-stats")).toHaveTextContent("+1 -8")
+	})
+
 	it("hides aggregate stats when no diffStats are present", () => {
 		const messages = [createFileEditMessage("src/a.ts", "diff a"), createFileEditMessage("src/b.ts", "diff b")]
 		renderPanel(messages)
@@ -366,6 +387,20 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("the recorded diff")
 		})
 
+		it("groups equivalent paths and reads a single live diff for the file", () => {
+			const first = createEditWithOriginal({ path: "./src/foo.ts", originalContent: "earliest\n" })
+			const next = createEditWithOriginal({ path: "src/foo.ts", originalContent: "intermediate\n" })
+			renderPanel([first, { ...next, ts: TS + 1 }], "task-1")
+
+			expandRow()
+			expect(screen.getAllByTestId("code-accordian")).toHaveLength(1)
+			expect(requestsOfType("readFileContent")).toEqual([{ type: "readFileContent", text: "src/foo.ts" }])
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "latest\n" } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-earliest")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+latest")
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+		})
+
 		it("reuses an expanded diff across renders and stops building it when the panel closes", () => {
 			const edit = createEditWithOriginal({ originalContent: "original\n" })
 			const patch = vi.mocked(diff.createTwoFilesPatch)
@@ -374,6 +409,7 @@ describe("FileChangesPanel", () => {
 				expandRow()
 				respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "latest\n" } })
 				expect(patch).toHaveBeenCalledTimes(1)
+				expect(screen.getByTestId("accordian-code")).toHaveTextContent("+latest")
 				const update: ClineMessage = { type: "say", say: "text", ts: TS + 1, partial: true, text: "thinking" }
 				rerender(
 					<TranslationProvider>
@@ -381,6 +417,7 @@ describe("FileChangesPanel", () => {
 					</TranslationProvider>,
 				)
 				expect(patch).toHaveBeenCalledTimes(1)
+				expect(screen.getByTestId("accordian-code")).toHaveTextContent("+latest")
 				const panel = screen.getByRole("button", { name: /1 file/ })
 				fireEvent.click(panel)
 				rerender(
@@ -395,6 +432,9 @@ describe("FileChangesPanel", () => {
 				fireEvent.click(panel)
 				expect(requestsOfType("readFileContent")).toHaveLength(2)
 				expect(patch).toHaveBeenCalledTimes(1)
+				respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "reopened\n" } })
+				expect(screen.getByTestId("accordian-code")).toHaveTextContent("+reopened")
+				expect(patch).toHaveBeenCalledTimes(2)
 			} finally {
 				patch.mockClear()
 			}

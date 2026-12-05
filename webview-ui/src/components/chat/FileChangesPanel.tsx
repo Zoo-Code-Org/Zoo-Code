@@ -30,7 +30,8 @@ type FileRevision = ReturnType<typeof fileRevision>
 const isCurrentRevision = (cached: FileRevision | undefined, revision: FileRevision) =>
 	cached?.key === revision.key && cached.diff === revision.diff && cached.requestKey === revision.requestKey
 
-const lookupFilePath = (path: string) => (path.startsWith("./") ? path.slice(2) : path)
+// Older messages can include a relative-path prefix. Use a single key for the row, cache, and reads.
+const normalizeFilePath = (path: string) => path.replace(/^(?:\.\/)+/, "")
 
 function FileChangeRow({
 	path,
@@ -73,7 +74,7 @@ function FileChangeRow({
 						? () =>
 								vscode.postMessage({
 									type: "openFile",
-									text: path.startsWith("./") ? path : "./" + path,
+									text: "./" + path,
 								})
 						: undefined
 				}
@@ -125,7 +126,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const byPath = useMemo(() => {
 		const map = new Map<string, FileChangeEntry[]>()
 		for (const entry of fileChanges) {
-			const key = entry.path
+			const key = normalizeFilePath(entry.path)
 			const list = map.get(key) ?? []
 			list.push(entry)
 			map.set(key, list)
@@ -158,12 +159,11 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		(path: string) => {
 			expandedTaskIdRef.current = taskId
 			if (expandedPaths.has(path)) {
-				const lookupPath = lookupFilePath(path)
-				const pending = pendingPathsRef.current.get(lookupPath)
+				const pending = pendingPathsRef.current.get(path)
 				if (pending) pending.invalidated = true
 				setFinalContentByPath((previous) => {
 					const next = { ...previous }
-					delete next[lookupPath]
+					delete next[path]
 					return next
 				})
 			}
@@ -185,14 +185,13 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			if (!entries?.length) continue
 			const first = entries[0]
 			const revision = fileRevision(entries, requestKey)
-			const lookupPath = lookupFilePath(path)
 			if (
 				first.hasOriginalContent &&
-				!isCurrentRevision(finalContentByPath[lookupPath], revision) &&
-				!pendingPathsRef.current.has(lookupPath)
+				!isCurrentRevision(finalContentByPath[path], revision) &&
+				!pendingPathsRef.current.has(path)
 			) {
-				pendingPathsRef.current.set(lookupPath, { ...revision, taskId })
-				vscode.postMessage({ type: "readFileContent", text: lookupPath })
+				pendingPathsRef.current.set(path, { ...revision, taskId })
+				vscode.postMessage({ type: "readFileContent", text: path })
 			}
 			const originalRequestKey = `${taskId ?? ""}|${originalKey(first)}`
 			if (
@@ -287,7 +286,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 					{Array.from(byPath.entries()).map(([path, entries]) => {
 						const originalContent =
 							entries[0].originalContent ?? originalContentByKey[originalKey(entries[0])] ?? undefined
-						const cached = finalContentByPath[lookupFilePath(path)]
+						const cached = finalContentByPath[path]
 						const finalContent = isCurrentRevision(cached, fileRevision(entries, requestKey))
 							? cached?.content
 							: undefined
