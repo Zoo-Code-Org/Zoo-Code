@@ -313,7 +313,12 @@ jobs:
                       const codeRabbitLogin = 'coderabbitai[bot]';
                       const codeRabbitLogins = new Set([codeRabbitLogin, 'coderabbitai']);
                       const codeRabbitActiveLabel = 'coderabbit-review-active';
-                      const codeRabbitEligibleBotLogins = new Set(['zoomote[bot]']);
+                      // CodeRabbit skips bot-authored PRs and no longer approves
+                      // them, so a bot-authored PR can never complete the
+                      // automated-review wait (issue #2867). No bot login is
+                      // eligible today; keep the set so a login can re-enroll
+                      // if automated review for bot PRs returns.
+                      const codeRabbitEligibleBotLogins = new Set([]);
                       // Advisory priority signal only — kept outside stateLabels so it never
                       // replaces or blocks the review-state queue labels.
                       const communityApprovedLabel = 'community-approved';
