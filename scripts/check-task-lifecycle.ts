@@ -7,8 +7,11 @@ import {
 	completeDelegatedChild,
 	delegateTaskToChild,
 	interruptDelegatedChild,
+	repinTaskProfilePin,
+	restoredProfileOriginOf,
 	settleRejectedCreateSubtaskAction,
 } from "../src/core/task-persistence/taskLifecycle"
+import { resolveRestoreProfileActivation } from "../src/core/webview/restore-provider-profile"
 
 const taskIds = ["parent", "child-a", "child-b"] as const
 type TaskId = (typeof taskIds)[number]
@@ -20,6 +23,7 @@ interface Transition {
 	delegation?: { parentId: TaskId }
 	completion?: { childId: TaskId; pendingActionId?: string }
 	settlement?: { taskId: TaskId; actionId: string }
+	restore?: { taskId: TaskId; activeProfileName: string | undefined; pinnedProfileExists: boolean }
 }
 
 interface TraceStep {
@@ -36,7 +40,15 @@ interface WitnessContext {
 const MAX_DEPTH = 12
 const MAX_STATES = 10_000
 const actionIds = ["action-1", "action-2"] as const
-const expectedActions = ["delegate", "interrupt", "complete", "abandon", "stage", "settle-rejected"] as const
+const expectedActions = [
+	"delegate",
+	"interrupt",
+	"complete",
+	"abandon",
+	"stage",
+	"settle-rejected",
+	"restore-repin",
+] as const
 const semanticLandmarks = {
 	"interrupted-child-redelegation": (state: ModelState) =>
 		state.parent?.status === "delegated" &&
@@ -99,6 +111,14 @@ const semanticWitnesses = {
 			canonicalTask(after.pendingAction) === canonicalTask(beforeAction)
 		)
 	},
+	// A delegated child's restore keeps the child's task-local pin (never refreshed
+	// to the global active profile) while the restore transition still ran.
+	"child-restore-keeps-pin": ({ prev, next, transition }: WitnessContext) => {
+		if (transition.restore === undefined) return false
+		const before = prev[transition.restore.taskId]
+		const after = next[transition.restore.taskId]
+		return !!before?.parentTaskId && !!before.apiConfigName && after?.apiConfigName === before.apiConfigName
+	},
 } satisfies Record<string, (context: WitnessContext) => boolean>
 
 function task(id: TaskId, parentTaskId?: TaskId): HistoryItem {
@@ -114,6 +134,9 @@ function task(id: TaskId, parentTaskId?: TaskId): HistoryItem {
 		parentTaskId,
 		rootTaskId: parentTaskId ? "parent" : undefined,
 		childIds: [],
+		// Every task carries the task-local pin a save persists; delegation assigns
+		// children their own task-local profile pin.
+		apiConfigName: "pin-a",
 	}
 }
 
@@ -221,6 +244,34 @@ function transitions(state: ModelState): Transition[] {
 			})
 		}
 	}
+	// Restore: the provider-profile decision for a task whose pin the history item
+	// carries. The environment inputs are the restore-time profile list state: the
+	// resolvable active profile and whether the pinned profile still exists. The
+	// decision is the production resolveRestoreProfileActivation; the persisted
+	// mutation goes through the production repinTaskProfilePin reducer.
+	const restoreInputs = [
+		{ activeProfileName: undefined, pinnedProfileExists: true },
+		{ activeProfileName: "pin-a", pinnedProfileExists: true },
+		{ activeProfileName: "pin-b", pinnedProfileExists: true },
+		{ activeProfileName: "pin-b", pinnedProfileExists: false },
+	] as const
+	for (const id of taskIds) {
+		const record = state[id]
+		if (!record?.apiConfigName) continue
+		for (const input of restoreInputs) {
+			const decision = resolveRestoreProfileActivation({
+				pinnedApiConfigName: record.apiConfigName,
+				activeProfileName: input.activeProfileName,
+				pinnedProfileExists: input.pinnedProfileExists,
+				profileOrigin: restoredProfileOriginOf(record),
+			})
+			result.push({
+				name: `restore-repin(${id}, active=${String(input.activeProfileName)}, exists=${String(input.pinnedProfileExists)})`,
+				next: replace(state, repinTaskProfilePin(record, decision.refreshedApiConfigName)),
+				restore: { taskId: id, ...input },
+			})
+		}
+	}
 	return result
 }
 
@@ -292,7 +343,52 @@ function checkTransitionInvariants(previous: ModelState, transition: Transition)
 		const before = previous[id]
 		const after = transition.next[id]
 		if (before?.status === "completed" && canonicalTask(before) !== canonicalTask(after)) {
-			violations.push(`${id}: completed task changed after ${transition.name}`)
+			// A restore may re-pin a completed record (reopening a finished task from
+			// history), but only through the patch-only reducer: apiConfigName is the
+			// only field a restore-repin may change on a completed task.
+			const repinOnly =
+				transition.restore?.taskId === id &&
+				canonicalTask({ ...before, apiConfigName: after?.apiConfigName }) === canonicalTask(after)
+			if (!repinOnly) {
+				violations.push(`${id}: completed task changed after ${transition.name}`)
+			}
+		}
+	}
+
+	const restore = transition.restore
+	if (restore) {
+		const before = previous[restore.taskId]
+		const after = transition.next[restore.taskId]
+		if (!before || !after) {
+			violations.push(`${restore.taskId}: restore-repin touched a missing record`)
+		} else {
+			const origin = restoredProfileOriginOf(before)
+			// ChildPinStable: a delegated child's restore never re-pins the child to
+			// the global active profile; the task-local pin survives every restore.
+			if (origin === "delegated-child" && after.apiConfigName !== before.apiConfigName) {
+				violations.push(`${restore.taskId}: delegated child's pin was refreshed to the global active profile`)
+			}
+			// UserPinFollowsActive: a user restore keeps the pin or re-pins it to the
+			// active profile exactly.
+			if (
+				origin === "user" &&
+				after.apiConfigName !== before.apiConfigName &&
+				after.apiConfigName !== restore.activeProfileName
+			) {
+				violations.push(`${restore.taskId}: restore re-pinned to a profile that is not the active one`)
+			}
+			// RepinPatchesOnlyPin: the persisted mutation changes only apiConfigName,
+			// so a stale caller copy cannot revert newer token counts or timestamps.
+			const repinned = { ...before, apiConfigName: after.apiConfigName }
+			if (canonicalTask(repinned) !== canonicalTask(after)) {
+				violations.push(`${restore.taskId}: restore-repin changed fields other than apiConfigName`)
+			}
+			for (const otherId of taskIds) {
+				if (otherId === restore.taskId) continue
+				if (canonicalTask(previous[otherId]) !== canonicalTask(transition.next[otherId])) {
+					violations.push(`${otherId}: restore-repin of ${restore.taskId} changed an unrelated record`)
+				}
+			}
 		}
 	}
 
