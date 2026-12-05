@@ -6,6 +6,7 @@ import { renderWithExtensionState, waitFor, act, fireEvent, screen } from "@/uti
 import { vscode } from "@src/utils/vscode"
 
 import ChatView, { ChatViewProps, ChatViewRef } from "../ChatView"
+import { MAX_IMAGES_PER_MESSAGE } from "../constants"
 
 interface ClineMessage {
 	type: "say" | "ask"
@@ -288,6 +289,26 @@ describe("ChatView approval button behavior", () => {
 			)
 		},
 	)
+
+	it("keeps the composer image limit when the extension adds multiple attachments", () => {
+		renderChatView()
+		const selected = Array.from(
+			{ length: MAX_IMAGES_PER_MESSAGE - 1 },
+			(_, index) => "data:image/png;base64," + btoa("selected-" + index),
+		)
+		const first = "data:image/png;base64," + btoa("first")
+		const excess = "data:image/png;base64," + btoa("excess")
+		invoke("setChatBoxMessage", "selected", selected)
+		invoke("setChatBoxMessage", "inserted", [first, excess])
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "newTask",
+				text: "selected inserted",
+				images: [...selected, first],
+			}),
+		)
+	})
 
 	it("appends generated context to the current draft before approving from the extension", async () => {
 		renderChatView()

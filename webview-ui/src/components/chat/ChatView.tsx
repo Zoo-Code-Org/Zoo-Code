@@ -800,7 +800,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			]
 			setInputValue(inputValue + " " + text)
 		}
-		if (images.length > 0) setSelectedImages((existingImages) => [...existingImages, ...images])
+		setSelectedImages((existingImages) => appendImages(existingImages, images, MAX_IMAGES_PER_MESSAGE))
 	})
 
 	const startNewTask = useCallback(() => {
