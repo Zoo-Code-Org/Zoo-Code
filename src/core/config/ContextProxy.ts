@@ -74,6 +74,20 @@ export class ContextProxy {
 
 	private stateCache: GlobalState
 	private secretCache: SecretState
+	// Writes to one key can settle out of order, and `Memento.update` batches: writes
+	// issued before a scheduled flush share one pending promise, so a rejected batch
+	// rejects every caller in that batch at once. Per key this tracks the number given
+	// to each write, how many writes are still in flight, and the newest value that
+	// actually persisted. While a write is in flight the cache optimistically holds the
+	// value that was asked for; a settled write may only correct the mirror while it still speaks for
+	// storage: a rejection when it is the newest one issued or the last one still running, and a
+	// landing when it is the last one still running.
+	// `resetAllState` bumps the generation so a write issued before it cannot repopulate
+	// this bookkeeping when it settles afterwards.
+	private readonly writeSequences = new Map<GlobalStateKey, number>()
+	private readonly outstandingWrites = new Map<GlobalStateKey, number>()
+	private readonly persistedValues = new Map<GlobalStateKey, GlobalState[GlobalStateKey]>()
+	private stateGeneration = 0
 	private _isInitialized = false
 
 	constructor(context: vscode.ExtensionContext) {
@@ -405,28 +419,78 @@ export class ContextProxy {
 			return this.originalContext.globalState.update(key, value)
 		}
 
-		// The cache is updated first, so a read right after the call sees the value. If the store rejects, the cache is
-		// read back from the Memento (`globalState.get`) so that it shows what the Memento holds. This is best effort: a
-		// Memento can keep the attempted value in memory after a rejected update, in which case the cache and the
-		// Memento agree and only the durable copy, which cannot be read, may differ until the key is written again.
-		// The entry of the key is removed when the write is over (if it is still the latest), so the map only holds the
-		// writes that are in flight. An update that throws at once is turned into a rejection, so it is handled the same.
+		// The cache is updated first, so a read right after the call sees the value. Writes of one key can
+		// settle out of order, so a settled write may only correct the mirror while it still speaks for
+		// storage: a rejection corrects it when it is the newest write issued for the key (nothing newer
+		// was asked for) or the last write still running (every newer one has already settled), and a
+		// landing corrects it when it is the last write still running. A rejection falls back to the
+		// newest value that actually persisted for the key; only when nothing has persisted for it does
+		// it read the key back from the Memento (`globalState.get`). This is best effort: a Memento can
+		// keep the attempted value in memory after a rejected update, in which case the cache and the
+		// Memento agree and only the durable copy, which cannot be read, may differ until the key is
+		// written again. The entry of the key is removed when the write is over (if it is still the
+		// latest), so the map only holds the writes that are in flight. An update that throws at once is
+		// turned into a rejection, so it is handled the same.
+		const generation = this.stateGeneration
+		const sequence = (this.writeSequences.get(key) ?? 0) + 1
+		this.writeSequences.set(key, sequence)
+		this.outstandingWrites.set(key, (this.outstandingWrites.get(key) ?? 0) + 1)
 		const owner = {}
 		this.stateWriteOwner.set(key, owner)
 		this.stateCache[key] = value
 		const release = () => {
 			if (this.stateWriteOwner.get(key) === owner) this.stateWriteOwner.delete(key)
 		}
-		return (async () => this.originalContext.globalState.update(key, value))().then(release, (error: unknown) => {
-			try {
-				if (this.stateWriteOwner.get(key) === owner) {
-					this.stateCache[key] = this.originalContext.globalState.get<GlobalState[K]>(key)
-				}
-			} finally {
-				release()
+		// Accounts for this write and reports how many writes of the key are still running.
+		const settleWrite = () => {
+			const standing = (this.outstandingWrites.get(key) ?? 1) - 1
+			if (standing > 0) {
+				this.outstandingWrites.set(key, standing)
+			} else {
+				this.outstandingWrites.delete(key)
 			}
-			throw error
-		})
+			return standing
+		}
+		// A write that settles after `resetAllState` belongs to storage the reset discarded: it may
+		// neither speak for the mirror nor be counted against the writes issued after the reset.
+		const isStale = () => generation !== this.stateGeneration
+		return (async () => this.originalContext.globalState.update(key, value))().then(
+			() => {
+				if (!isStale()) {
+					const lastStanding = settleWrite() === 0
+					this.persistedValues.set(key, value)
+					if (lastStanding) {
+						this.stateCache[key] = value
+					}
+				}
+				release()
+			},
+			(error: unknown) => {
+				try {
+					if (!isStale()) {
+						const lastStanding = settleWrite() === 0
+						if (lastStanding || this.writeSequences.get(key) === sequence) {
+							this.stateCache[key] = this.persistedOrReadBack(key)
+						}
+					}
+				} finally {
+					release()
+				}
+				throw error
+			},
+		)
+	}
+
+	/**
+	 * The value a rejected write of this key falls back to: the newest value that actually persisted
+	 * for it, or - when nothing has persisted for it - the value the Memento itself reports.
+	 */
+	private persistedOrReadBack<K extends GlobalStateKey>(key: K): GlobalState[K] | undefined {
+		// The map only ever holds a value under the very key the write used, so the entry it returns is
+		// a `GlobalState[K]`; the map's own value type is the union over every key.
+		return this.persistedValues.has(key)
+			? (this.persistedValues.get(key) as GlobalState[K] | undefined)
+			: this.originalContext.globalState.get<GlobalState[K]>(key)
 	}
 
 	private getAllGlobalState(): GlobalState {
@@ -719,6 +783,13 @@ export class ContextProxy {
 		// Clear in-memory caches
 		this.stateCache = {}
 		this.secretCache = {}
+		// Nothing is persisted after a reset, so the write bookkeeping must not remember
+		// values that storage no longer holds, and a write issued before the reset must
+		// not repopulate it when it settles afterwards.
+		this.stateGeneration++
+		this.writeSequences.clear()
+		this.outstandingWrites.clear()
+		this.persistedValues.clear()
 
 		await Promise.all([
 			...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
