@@ -1,3 +1,4 @@
+import { getLatestTodo } from "../../../shared/todo"
 import { WebviewFocusTracker } from "../../webview/WebviewFocusTracker"
 // cd src && npx vitest run core/task/__tests__/Task.persistence.spec.ts
 
@@ -1104,6 +1105,58 @@ describe("Task persistence", () => {
 	// ── saveClineMessages ────────────────────────────────────────────────
 
 	describe("saveClineMessages", () => {
+		it.each([undefined, false, true])(
+			"keeps a delegated checklist while a replacement is pending or rejected (partial=%s)",
+			async (partial) => {
+				const seed = [{ id: "seed", content: "Keep the original", status: "pending" as const }]
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "child",
+					initialTodos: seed,
+					startTask: false,
+				})
+				await task.say("text", "child request")
+				const text = JSON.stringify({ tool: "updateTodoList", todos: [] })
+				if (partial) await expect(task.ask("tool", text, true)).rejects.toThrow()
+				const pending = task.ask("tool", text, partial === undefined ? undefined : false)
+				try {
+					await vi.waitFor(() =>
+						expect(mockSaveTaskMessages).toHaveBeenCalledWith(
+							expect.objectContaining({
+								messages: expect.arrayContaining([
+									expect.objectContaining({ ask: "tool", text, isAnswered: false }),
+								]),
+							}),
+						),
+					)
+					expect(getLatestTodo(task.clineMessages)).toEqual(seed)
+				} finally {
+					task.handleWebviewAskResponse("noButtonClicked")
+					await pending
+				}
+				expect(getLatestTodo(task.clineMessages)).toEqual(seed)
+			},
+		)
+
+		it("restores initial child-task todos from its first saved message before any model update", async () => {
+			const initialTodos = [{ id: "initial", content: "Delegated task", status: "in_progress" as const }]
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child",
+				initialTodos,
+				startTask: false,
+			})
+			await task.say("text", "child task request")
+			const saved = JSON.parse(JSON.stringify(task.clineMessages)) as ClineMessage[]
+			const restored = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			await restored.overwriteClineMessages(saved, false)
+			expect(restored.todoList).toEqual(initialTodos)
+			initialTodos[0].content = "Changed elsewhere"
+			expect(task.clineMessages[0]?.initialTodos?.[0]?.content).toBe("Delegated task")
+			expect(saved[0]?.initialTodos?.[0]?.content).toBe("Delegated task")
+		})
 		it("returns true on success", async () => {
 			mockSaveTaskMessages.mockResolvedValueOnce([])
 
