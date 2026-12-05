@@ -54,19 +54,36 @@ describe("getLastAssistantText", () => {
 	})
 })
 
+/** A promise the test settles by hand, to observe the caller while the write is pending. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+	let resolve!: (value: T) => void
+	const promise = new Promise<T>((res) => {
+		resolve = res
+	})
+	return { promise, resolve }
+}
+
 describe("copyLastAssistantResponse", () => {
 	it.each([
 		["success toast", true, "success", "opied"],
 		["error toast", false, "error", "ailed"],
-	] as const)("informs with a %s after the clipboard write resolves", async (_name, copied, type, fragment) => {
+	] as const)("informs with a %s only after the clipboard write settles", async (_name, copied, type, fragment) => {
 		const notify = vi.fn()
-		const copy = vi.fn().mockResolvedValue(copied)
+		const write = deferred<boolean>()
+		const copy = vi.fn().mockReturnValue(write.promise)
 		const messages = [msg("assistant", "the answer")]
 
-		await copyLastAssistantResponse(messages, copy, notify)
+		const pending = copyLastAssistantResponse(messages, copy, notify)
+		await Promise.resolve()
 
+		// The write is pending: the exact text reached the clipboard call and no outcome toast exists.
 		expect(copy).toHaveBeenCalledTimes(1)
 		expect(copy).toHaveBeenCalledWith("the answer")
+		expect(notify).not.toHaveBeenCalled()
+
+		write.resolve(copied)
+		await pending
+
 		expect(notify).toHaveBeenCalledTimes(1)
 		expect(notify).toHaveBeenCalledWith(expect.stringContaining(fragment), type)
 	})

@@ -51,6 +51,15 @@ function Harness(options: UseGlobalInputOptions): null {
 
 const flush = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 50))
 
+/** A promise the test settles by hand, to observe the hook while the write is pending. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+	let resolve!: (value: T) => void
+	const promise = new Promise<T>((res) => {
+		resolve = res
+	})
+	return { promise, resolve }
+}
+
 async function pressCtrlO(options: UseGlobalInputOptions): Promise<void> {
 	const { stdin, unmount } = render(<Harness {...options} />)
 	stdin.write("\x0f")
@@ -66,16 +75,26 @@ describe("useGlobalInput ctrl-o copy last response", () => {
 		mockCopy.mockReset()
 	})
 
-	it("copies the last assistant response and toasts success on Ctrl+O", async () => {
+	it("copies the last assistant response and toasts success only after the write settles", async () => {
 		useCLIStore.setState({
 			messages: [msg("assistant", "first answer"), msg("tool", "out"), msg("assistant", "final answer")],
 		})
-		mockCopy.mockResolvedValue(true)
+		const write = deferred<boolean>()
+		mockCopy.mockReturnValue(write.promise)
 
-		await pressCtrlO(createOptions())
+		const { stdin, unmount } = render(<Harness {...createOptions()} />)
+		stdin.write("\x0f")
+		await flush()
 
+		// The write is pending: the exact text reached the clipboard call and no outcome toast exists.
 		expect(mockCopy).toHaveBeenCalledTimes(1)
 		expect(mockCopy).toHaveBeenCalledWith("final answer")
+		expect(useToastStore.getState().toasts).toHaveLength(0)
+
+		write.resolve(true)
+		await flush()
+		unmount()
+
 		const toasts = useToastStore.getState().toasts
 		expect(toasts).toHaveLength(1)
 		expect(toasts[0]).toMatchObject({ type: "success", message: expect.stringContaining("opied") })
@@ -92,16 +111,61 @@ describe("useGlobalInput ctrl-o copy last response", () => {
 		expect(toasts[0]).toMatchObject({ type: "info" })
 	})
 
-	it("toasts an error when the clipboard write fails", async () => {
+	it("toasts an error only after the clipboard write settles", async () => {
 		useCLIStore.setState({ messages: [msg("assistant", "the answer")] })
-		mockCopy.mockResolvedValue(false)
+		const write = deferred<boolean>()
+		mockCopy.mockReturnValue(write.promise)
 
-		await pressCtrlO(createOptions())
+		const { stdin, unmount } = render(<Harness {...createOptions()} />)
+		stdin.write("\x0f")
+		await flush()
 
 		expect(mockCopy).toHaveBeenCalledWith("the answer")
+		expect(useToastStore.getState().toasts).toHaveLength(0)
+
+		write.resolve(false)
+		await flush()
+		unmount()
+
 		const toasts = useToastStore.getState().toasts
 		expect(toasts).toHaveLength(1)
 		expect(toasts[0]).toMatchObject({ type: "error" })
+	})
+
+	it("queues a second Ctrl+O during a pending write, so the newest capture lands last", async () => {
+		useCLIStore.setState({ messages: [msg("assistant", "first answer")] })
+		const first = deferred<boolean>()
+		const second = deferred<boolean>()
+		mockCopy.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+
+		const { stdin, unmount } = render(<Harness {...createOptions()} />)
+		stdin.write("\x0f")
+		await flush()
+		expect(mockCopy).toHaveBeenCalledTimes(1)
+		expect(mockCopy).toHaveBeenCalledWith("first answer")
+
+		// The transcript grows, then the user presses again while the first write is pending.
+		useCLIStore.setState({ messages: [msg("assistant", "first answer"), msg("assistant", "second answer")] })
+		await flush()
+		stdin.write("\x0f")
+		await flush()
+
+		// The second activation waits for the first write; an independent write could settle first
+		// and let the older capture overwrite the newer one (CliCopyLastResponse Race cfg).
+		expect(mockCopy).toHaveBeenCalledTimes(1)
+
+		first.resolve(true)
+		await flush()
+		await flush()
+		expect(mockCopy).toHaveBeenCalledTimes(2)
+		expect(mockCopy).toHaveBeenLastCalledWith("second answer")
+
+		second.resolve(true)
+		await flush()
+		unmount()
+
+		expect(useToastStore.getState().toasts).toHaveLength(1)
+		expect(useToastStore.getState().toasts[0]).toMatchObject({ type: "success" })
 	})
 
 	it("does nothing on a plain 'o' key press", async () => {

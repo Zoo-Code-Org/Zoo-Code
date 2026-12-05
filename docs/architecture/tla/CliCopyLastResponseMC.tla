@@ -9,13 +9,17 @@ FirstSel(m) ==
     LET S == { i \in 1..Len(m) : Copyable(m[i]) } IN
     IF S = {} THEN "none" ELSE m[MinOf(S)].text
 
-\* Sabotage: resolutions write the clipboard but emit no toast.
+\* Sabotage: the toast shows at the press, before the write settles.
+ToastAtPress == Press(TRUE)
+
+\* Sabotage: the write settles but no toast is emitted.
 SilentResolve ==
-    /\ phase = "resolving"
-    /\ phase' = "idle"
-    /\ clipboard' = IF pendingText /= "none" THEN pendingText ELSE clipboard
-    /\ clipWritten' = IF pendingText /= "none" THEN TRUE ELSE clipWritten
-    /\ informed' = informed
-    /\ UNCHANGED << msgs, pendingText >>
+    IF Len(acts) = 0 THEN FALSE
+    ELSE \E o \in OutcomeOf(acts[1]) : Settle(1, o, FALSE)
+
+\* Sabotage: the round-1 code. Independent writes settle in any order, so an
+\* older capture can be the last write to reach the clipboard.
+RaceResolve ==
+    \E k \in 1..Len(acts) : \E o \in OutcomeOf(acts[k]) : Settle(k, o, TRUE)
 
 ====

@@ -66,6 +66,11 @@ export function useGlobalInput({
 	// Track Ctrl+C presses for "press again to exit" behavior
 	const exitHintTimeout = useRef<NodeJS.Timeout | null>(null)
 
+	// Ctrl+O activations run one at a time, in press order. Each press captures
+	// its text now; its clipboard write starts after the previous one settles,
+	// so the newest capture is always the last write to reach the clipboard.
+	const copyQueueRef = useRef<Promise<void>>(Promise.resolve())
+
 	// Cleanup timeout on unmount
 	useEffect(() => {
 		return () => {
@@ -128,7 +133,9 @@ export function useGlobalInput({
 
 		// Ctrl+O to copy the last assistant response to the clipboard
 		if (matchesGlobalSequence(input, key, "ctrl-o")) {
-			void copyLastAssistantResponse(messages, copyTextToClipboard, showToast)
+			const snapshot = messages
+			const run = (): Promise<void> => copyLastAssistantResponse(snapshot, copyTextToClipboard, showToast)
+			copyQueueRef.current = copyQueueRef.current.then(run, run)
 			return
 		}
 
