@@ -284,10 +284,28 @@ export const providerSettingsSchema = z.object({
 
 export type ProviderSettings = z.infer<typeof providerSettingsSchema>
 
-export const providerSettingsWithIdSchema = providerSettingsSchema.extend({ id: z.string().optional() })
+/**
+ * Write revision of a stored profile record, owned by the manager that writes the record.
+ * Every save of the record raises it, so a reader that captured the record earlier can tell
+ * "nothing wrote while I was away" from "another writer stored a value that looks the same".
+ * Declared on the record rather than kept in a side map because the manager parses every
+ * stored record through `providerSettingsWithIdSchema` (active providers) and through that
+ * schema's `.passthrough()` (retired providers): a field declared here survives both, while
+ * a field one branch kept and the other dropped would make the two branches mean different
+ * things. Records written before this field existed parse without it; readers treat that as
+ * `DEFAULT_PROFILE_RECORD_REVISION`, so an old blob stays usable.
+ */
+export const DEFAULT_PROFILE_RECORD_REVISION = 0
+
+const profileRecordRevisionSchema = z.number().int().nonnegative().optional()
+
+export const providerSettingsWithIdSchema = providerSettingsSchema.extend({
+	id: z.string().optional(),
+	recordRevision: profileRecordRevisionSchema,
+})
 
 export const discriminatedProviderSettingsWithIdSchema = providerSettingsSchemaDiscriminated.and(
-	z.object({ id: z.string().optional() }),
+	z.object({ id: z.string().optional(), recordRevision: profileRecordRevisionSchema }),
 )
 
 export type ProviderSettingsWithId = z.infer<typeof providerSettingsWithIdSchema>

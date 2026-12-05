@@ -126,8 +126,11 @@ vi.mock("@roo-code/cloud", () => ({
 	CloudService: {
 		hasInstance: vi.fn().mockReturnValue(true),
 		get instance() {
+			// dispose() detaches the settings listener through off(), so the double needs it:
+			// without it every teardown of this file fails inside the cloudService cleanup step.
 			return {
 				isAuthenticated: vi.fn().mockReturnValue(false),
+				off: vi.fn(),
 			}
 		},
 	},
@@ -334,11 +337,21 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		})
 	})
 
-	afterEach(() => {
-		if (originalRooCliRuntimeEnv === undefined) {
-			delete process.env.ROO_CLI_RUNTIME
-		} else {
-			process.env.ROO_CLI_RUNTIME = originalRooCliRuntimeEnv
+	afterEach(async () => {
+		// Dispose the provider this test created: a leaked instance stays in the static
+		// registry with the profile pin it activated, and a later test's fresh settings store
+		// cannot resolve that pin - which now (correctly) aborts that test's shared write.
+		// A teardown failure is a test failure: an error here is either an incomplete double or a
+		// cleanup regression, and swallowing it hid both. The environment is restored in finally so a
+		// teardown failure cannot leak ROO_CLI_RUNTIME into the next test.
+		try {
+			await provider?.dispose()
+		} finally {
+			if (originalRooCliRuntimeEnv === undefined) {
+				delete process.env.ROO_CLI_RUNTIME
+			} else {
+				process.env.ROO_CLI_RUNTIME = originalRooCliRuntimeEnv
+			}
 		}
 	})
 
@@ -489,6 +502,290 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				}
 			},
 		)
+		it("takes no extension-state read between the profile writes and the task handler update", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+
+			// The read whose only consumer is the per-mode default sits between this activation's own
+			// shared writes and its postStateToWebview tail, so both are used as seams: the window they
+			// enclose must hold that read on a caller that persists a mode, and must hold none on a caller
+			// that said it will not.
+			const realRefresh = provider.refreshViewLocalStateForUpdatedProfile.bind(provider)
+			const realPostState = provider.postStateToWebview.bind(provider)
+			const realGetState = provider.getState.bind(provider)
+			const events: string[] = []
+			let windowOpen = false
+			vi.spyOn(provider, "refreshViewLocalStateForUpdatedProfile").mockImplementation(
+				async (...args: Parameters<typeof provider.refreshViewLocalStateForUpdatedProfile>) => {
+					events.push("writesSettled")
+					windowOpen = true
+					return realRefresh(...args)
+				},
+			)
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(async () => {
+				windowOpen = false
+				events.push("posted")
+				return realPostState()
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				if (windowOpen) {
+					events.push("stateRead")
+				}
+				return realGetState()
+			})
+
+			await provider.activateProviderProfile(
+				{ name: "new-profile" },
+				{ persistModeConfig: false, persistTaskHistory: false },
+			)
+
+			// Witness that the window existed at all, so an empty window cannot be an artifact of a skipped
+			// activation, then that nothing read the state inside it. The manager has already committed the
+			// profile by then: a caller that will not persist the per-mode default - a task reopened from
+			// history, or a mode switch re-activating the new mode's profile - reads the custom-mode list and
+			// the stored settings for a value it throws away, and a failure inside that read would abort an
+			// activation that needed nothing from it.
+			expect(events).toEqual(["writesSettled", "posted"])
+			expect(setModeConfigSpy).not.toHaveBeenCalled()
+		})
+
+		it("still switches a reopened task onto the activated profile when an unneeded state read fails", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-profile-key",
+			})
+			const currentTask = {
+				taskId: "test-task-id",
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "pre-activation-key" },
+				setTaskApiConfigName: vi.fn<(name: string) => void>(),
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			// Supplies only the members that profile activation touches on the current task.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
+			vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
+			// Arm the failure in the window that opens after this activation's own shared writes have
+			// settled. The read it arms is the one this caller does not need at all, and only that first
+			// read is refused, so the activation's later state post still runs on the real implementation.
+			const stateFailure = new Error("state read refused")
+
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+			const realRefresh = provider.refreshViewLocalStateForUpdatedProfile.bind(provider)
+			const realPostState = provider.postStateToWebview.bind(provider)
+			const realGetState = provider.getState.bind(provider)
+			const events: string[] = []
+			let windowOpen = false
+			vi.spyOn(provider, "refreshViewLocalStateForUpdatedProfile").mockImplementation(
+				async (...args: Parameters<typeof provider.refreshViewLocalStateForUpdatedProfile>) => {
+					windowOpen = true
+					return realRefresh(...args)
+				},
+			)
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(async () => {
+				windowOpen = false
+				events.push("posted")
+				return realPostState()
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				if (windowOpen) {
+					windowOpen = false
+					events.push("stateRead")
+					return Promise.reject(stateFailure)
+				}
+				return realGetState()
+			})
+
+			await provider.activateProviderProfile(
+				{ name: "new-profile" },
+				{ persistModeConfig: false, persistTaskHistory: false, expectedCurrentTaskId: currentTask.taskId },
+			)
+
+			// The switch is the user-visible outcome: the reopened task runs the activated profile's handler,
+			// built from the settings the manager just committed. Only the per-mode default needed that state
+			// read, and this caller said it would not persist one, so a failure there must not undo the switch.
+			expect(currentTask.updateApiConfiguration).toHaveBeenCalledTimes(1)
+			// Exact payload, not just a call count: the handler must be rebuilt from the
+			// settings the manager just committed, never from the task's previous configuration.
+			expect(currentTask.updateApiConfiguration).toHaveBeenCalledWith({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-profile-key",
+			})
+			expect(setModeConfigSpy).not.toHaveBeenCalled()
+		})
+
+		it("persists the mode that stood after the profile commit, not the one that stood before it", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+			await provider.contextProxy.setValue("mode", "code")
+			const realRefresh = provider.refreshViewLocalStateForUpdatedProfile.bind(provider)
+			const realPostState = provider.postStateToWebview.bind(provider)
+			const realGetState = provider.getState.bind(provider)
+			const events: string[] = []
+			let windowOpen = false
+			vi.spyOn(provider, "refreshViewLocalStateForUpdatedProfile").mockImplementation(
+				async (...args: Parameters<typeof provider.refreshViewLocalStateForUpdatedProfile>) => {
+					events.push("writesSettled")
+					windowOpen = true
+					return realRefresh(...args)
+				},
+			)
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(async () => {
+				windowOpen = false
+				events.push("posted")
+				return realPostState()
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				// Another writer moves the mode inside this window: architect replaces code after every shared
+				// write of the activation has settled and before the per-mode default is written, so only a
+				// read taken here can report it.
+				if (windowOpen) {
+					windowOpen = false
+					events.push("stateRead")
+					await provider.contextProxy.setValue("mode", "architect")
+				}
+				return realGetState()
+			})
+
+			await provider.activateProviderProfile({ name: "new-profile" }, { expectedCurrentTaskId: "test-task-id" })
+
+			// The per-mode default is written from the read that runs after this activation's own writes, so
+			// it persists the mode that actually stands then: a read hoisted above the profile commit would
+			// persist code and leave architect unwritten.
+			expect(setModeConfigSpy).toHaveBeenCalledWith("architect", "new-profile-id")
+			expect(events).toEqual(["writesSettled", "stateRead", "posted"])
+		})
+
+		it("moves the task onto the committed profile before rethrowing a failure in the post-commit state read", async () => {
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				name: "new-profile",
+				id: "new-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-profile-key",
+			})
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+			const currentTask = {
+				taskId: "test-task-id",
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "pre-activation-key" },
+				setTaskApiConfigName: vi.fn<(name: string) => void>(),
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			// Supplies only the members that profile activation touches on the current task.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
+			vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
+			const stateFailure = new Error("state read refused")
+			const realRefresh = provider.refreshViewLocalStateForUpdatedProfile.bind(provider)
+			const realPostState = provider.postStateToWebview.bind(provider)
+			const realGetState = provider.getState.bind(provider)
+			const events: string[] = []
+			let windowOpen = false
+			vi.spyOn(provider, "refreshViewLocalStateForUpdatedProfile").mockImplementation(
+				async (...args: Parameters<typeof provider.refreshViewLocalStateForUpdatedProfile>) => {
+					windowOpen = true
+					return realRefresh(...args)
+				},
+			)
+			vi.spyOn(provider, "postStateToWebview").mockImplementation(async () => {
+				windowOpen = false
+				events.push("posted")
+				return realPostState()
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				if (windowOpen) {
+					windowOpen = false
+					events.push("stateRead")
+					return Promise.reject(stateFailure)
+				}
+				return realGetState()
+			})
+
+			const switched = provider.activateProviderProfile(
+				{ name: "new-profile" },
+				{ expectedCurrentTaskId: currentTask.taskId },
+			)
+			await expect(switched).rejects.toBe(stateFailure)
+
+			// Every other failure after the commit puts the task onto the profile the manager already
+			// committed before rethrowing, so a pending message goes out on the activated profile's handler.
+			// A failure in the read that feeds the per-mode default must not be the one exception: without it
+			// the profile is switched while the task still runs the handler of the profile it started on.
+			expect(currentTask.updateApiConfiguration).toHaveBeenCalledTimes(1)
+			// The recovery rebuild carries the committed profile's settings, not the handler
+			// configuration the task started with: the payload is pinned exactly, so a rebuild
+			// that hands back the old settings cannot pass.
+			expect(currentTask.updateApiConfiguration).toHaveBeenCalledWith({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "activated-profile-key",
+			})
+			// Recovery is one-sided as shipped: the handler moves to the committed profile while
+			// the sticky name stays where it was, so reopening the task still selects the old
+			// profile until a later write repairs the pin. Pinned as shipped - finding 4733553927
+			// proposes pairing the two updates, and this assertion moves if that lands.
+			expect(currentTask.setTaskApiConfigName).not.toHaveBeenCalled()
+			expect(setModeConfigSpy).not.toHaveBeenCalled()
+		})
+		it("leaves the rebuild alone for a caller that asked for no task rebuild when the post-commit read fails", async () => {
+			// Arm on the manager's own return: resolving activateProfile IS the commit point,
+			// so every read that runs before it sees the unrefused implementation.
+			let committed = false
+			const events: string[] = []
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation(async () => {
+				committed = true
+				events.push("committed")
+				return { name: "new-profile", id: "new-profile-id", apiProvider: providerIdentifiers.anthropic }
+			})
+			const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+			const currentTask = {
+				taskId: "test-task-id",
+				setTaskApiConfigName: vi.fn<(name: string) => void>(),
+				updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+				emit: vi.fn(),
+			}
+			// Supplies only the members that profile activation touches on the current task.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
+			vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
+			// Refusing every call cannot tell where the failure happened: a hoisted read or an
+			// absent read would look identical to the one this cell is about. Reject only once
+			// the commit seam has been crossed, and record the read, so the assertions below
+			// can tell the committed-then-failed world from the never-read and read-too-early
+			// worlds.
+			const stateFailure = new Error("state read refused")
+			const realGetState = provider.getState.bind(provider)
+			vi.spyOn(provider, "getState").mockImplementation(async () => {
+				events.push("read")
+				if (committed) {
+					throw stateFailure
+				}
+				return realGetState()
+			})
+
+			const switched = provider.activateProviderProfile(
+				{ name: "new-profile" },
+				{ expectedCurrentTaskId: currentTask.taskId, skipCurrentTaskRebuild: true },
+			)
+			await expect(switched).rejects.toBe(stateFailure)
+			// Order, not just outcome: the refused read must run after the manager committed. A
+			// read hoisted above activateProfile would record the pair without ever rejecting
+			// post-commit, and an activation that never reads after committing records no read.
+			expect(events).toEqual(["committed", "read"])
+
+			// The same flag that makes the success path skip the rebuild must make the compensation skip it
+			// too: a caller that asked for no task rebuild when the profile was committed has not asked
+			// for one when the post-commit read failed, and forcing one here would move a task this
+			// activation was told to leave alone.
+			expect(currentTask.updateApiConfiguration).not.toHaveBeenCalled()
+			expect(setModeConfigSpy).not.toHaveBeenCalled()
+		})
 
 		it("should update task's taskApiConfigName property when switching profiles", async () => {
 			// Create a mock task with initial profile
@@ -1136,6 +1433,128 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			expect(logSpy).toHaveBeenCalledWith(
 				expect.stringContaining("Failed to restore API configuration 'failing-profile' for task"),
 			)
+		})
+	})
+
+	describe("deleteProviderProfile", () => {
+		it("removes the stored profile so a dangling mode mapping can no longer re-activate it", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			// Seed the stored profile settings: the default profile plus a child
+			// profile (mirroring the cross-profile subtasks e2e scenario), with the
+			// "ask" mode mapped to the child profile.
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			const childId = await provider.providerSettingsManager.saveConfig("subtask-child-profile", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1-mini",
+			})
+			await provider.providerSettingsManager.setModeConfig("ask", childId)
+
+			// The UI-facing list mirrors the store, as maintained by upsert/activate.
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "subtask-child-profile", id: childId, apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "subtask-child-profile",
+			})
+
+			await provider.deleteProviderProfile({
+				name: "subtask-child-profile",
+				id: childId,
+				apiProvider: providerIdentifiers.openrouter,
+			})
+
+			// The deleted profile's settings are gone from the manager store.
+			const remaining = await provider.providerSettingsManager.listConfig()
+			expect(remaining.some((config) => config.name === "subtask-child-profile")).toBe(false)
+			await expect(
+				provider.providerSettingsManager.getProfile({ name: "subtask-child-profile" }),
+			).rejects.toThrow(/subtask-child-profile.*not found/)
+
+			// The mode mapping still points at the deleted id, but it no longer
+			// resolves to a stored profile, so handleModeSwitch falls through to the
+			// current configuration instead of re-activating the deleted profile.
+			const savedConfigId = await provider.providerSettingsManager.getModeConfigId("ask")
+			expect(savedConfigId).toBe(childId)
+			expect(remaining.find(({ id }) => id === savedConfigId)).toBeUndefined()
+
+			// The context was repointed at the surviving profile.
+			const values = provider.contextProxy.getValues()
+			expect(values.currentApiConfigName).toBe("default")
+			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toEqual(["default"])
+		})
+
+		it("treats an already-gone secret as success so the stale list entry is still pruned", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			// Only the default profile exists in the store: the ghost profile's secret
+			// was already gone (e.g. pruned by an earlier run) but its list entry
+			// survived.
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "ghost-profile", id: "ghost-id", apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "ghost-profile",
+			})
+
+			// The manager's "not found" rejection must not surface to the caller ...
+			await expect(
+				provider.deleteProviderProfile({
+					name: "ghost-profile",
+					id: "ghost-id",
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).resolves.not.toThrow()
+
+			// ... it prunes the stale list entry and repoints the selection.
+			const values = provider.contextProxy.getValues()
+			expect(values.currentApiConfigName).toBe("default")
+			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toEqual(["default"])
+		})
+
+		it("still refuses to delete the last stored profile when a stale list entry remains", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const defaultId = await provider.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "mock-key",
+				openRouterModelId: "openai/gpt-4.1",
+			})
+			// A ghost list entry survives next to the only real profile, so the
+			// provider-level "last profile" guard does not fire: the refusal must come
+			// from the settings store itself.
+			await provider.contextProxy.setValues({
+				listApiConfigMeta: [
+					{ name: "default", id: defaultId, apiProvider: providerIdentifiers.openrouter },
+					{ name: "ghost-profile", id: "ghost-id", apiProvider: providerIdentifiers.openrouter },
+				],
+				currentApiConfigName: "default",
+			})
+
+			await expect(
+				provider.deleteProviderProfile({
+					name: "default",
+					id: defaultId,
+					apiProvider: providerIdentifiers.openrouter,
+				}),
+			).rejects.toThrow("Cannot delete the last remaining configuration")
+
+			// Nothing was repointed or pruned.
+			const values = provider.contextProxy.getValues()
+			expect(values.currentApiConfigName).toBe("default")
+			expect(values.listApiConfigMeta?.map((entry) => entry.name)).toEqual(["default", "ghost-profile"])
 		})
 	})
 })

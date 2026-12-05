@@ -22,10 +22,27 @@
 \* Replay: Task.persistence.spec.ts tests cancel, dispose, abandon and generation changes.
 \* All four tests fail when the callback guard is removed. No false alarm was retained.
 \* The first history invariant follows the review. It is not independent.
+\* Review ratchet: PR 1565 thread 4648093190 adds SubmitSwitch.
+\* Source: Task.submitUserMessage awaits Task.waitForModeInitialization, then calls
+\* ClineProvider.handleModeSwitch. The task's own cancellation state is the guard.
+\* Failure: a submission whose mode initialization was still pending starts the switch after
+\* the task was cancelled or disposed, persisting that task's mode and activating its
+\* mode-linked profile after disposal.
+\* Invariant: NoSwitchAfterCancel covers it; the submit path ORs into switchedAfterCancel.
+\* Expected before the run: SubmitGuard On holds, SubmitGuardOff fails.
+\* Result: NOT RUN on this lane - no JVM here (where java exits 1). Lead re-runs
+\* TLA_JAR=<jar> ./check.sh MentionRequestOrder; the sabotage cfg must fail.
+\* Replay: Task.spec.ts "does not start the mode switch when a cancel lands while mode
+\* initialization is pending" and "...when the task is disposed while mode initialization is
+\* pending". Both fail with the guard removed (handleModeSwitch called once with architect).
+\* Covered: NoSwitchAfterCancel. Added: one action for the submit await window. Gap: 0.
+\* Cost: five TLC configs; TLC itself not measured on this lane.
 VARIABLES aborted, content, row, loop, switchedAfterCancel,
           revoked, newerHistory, preparation, staleReplacement
 
-CONSTANTS HistoryGuard, Guard, Order   \* Guard: "On" or "Off". Order: "RowFirst" or "WaitFirst".
+CONSTANTS HistoryGuard, Guard, Order, SubmitGuard
+\* Guard: the slash-command path reads it before handleModeSwitch. SubmitGuard: the submission
+\* path reads the task's cancellation state after its mode-initialization wait. Each is "On" or "Off".
 
 historyVars == <<revoked, newerHistory, preparation, staleReplacement>>
 vars == <<aborted, content, row, loop, switchedAfterCancel, historyVars>>
@@ -59,6 +76,12 @@ Expand ==
     /\ switchedAfterCancel' = (switchedAfterCancel \/ (aborted /\ Guard = "Off"))
     /\ UNCHANGED <<aborted, row, loop, historyVars>>
 
+\* The submission reaches handleModeSwitch once its pending initialization settles. The guard
+\* reads the task's cancellation state after that wait, so a cancel inside the wait blocks it.
+SubmitSwitch ==
+    /\ switchedAfterCancel' = (switchedAfterCancel \/ (aborted /\ SubmitGuard = "Off"))
+    /\ UNCHANGED <<aborted, content, row, loop, historyVars>>
+
 \* The loop shows the row, then waits. The loop does not run after a cancel.
 ShowRow ==
     /\ ~aborted /\ row = "none"
@@ -85,7 +108,7 @@ Replace == /\ preparation = "pending" /\ preparation' = "done"
                  (newerHistory /\ (HistoryGuard = "Off" \/ ~revoked)))
            /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, revoked, newerHistory>>
 
-Next == Cancel \/ Expand \/ ShowRow \/ Wait \/ Revoke \/ SaveNewer \/ Replace \/ UNCHANGED vars
+Next == Cancel \/ Expand \/ SubmitSwitch \/ ShowRow \/ Wait \/ Revoke \/ SaveNewer \/ Replace \/ UNCHANGED vars
 NoStaleReplacement == ~staleReplacement
 Spec == Init /\ [][Next]_vars
 
