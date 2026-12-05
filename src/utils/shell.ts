@@ -1,5 +1,5 @@
 import { existsSync } from "fs"
-import { userInfo } from "os"
+import { tmpdir, userInfo } from "os"
 import * as path from "path"
 
 import { BaseTerminal } from "../integrations/terminal/BaseTerminal"
@@ -232,6 +232,65 @@ function execaDefaultShellForPlatform(): string {
 		return process.env.COMSPEC || SHELL_PATHS.CMD
 	}
 	return SHELL_PATHS.SH
+}
+
+/**
+ * True when the path is a Windows UNC path (`\\server\share\...`).
+ * Device paths (`\\?\...`, `\\.\...`) are excluded: they are drive-qualified.
+ */
+export function isUncPath(p: string): boolean {
+	return /^\\\\(?![?.\\])/.test(p)
+}
+
+/**
+ * True when the resolved shell is cmd.exe. Mirrors Terminal.isCmdExe without
+ * importing the vscode-dependent Terminal module (issue #2811).
+ */
+export function isCmdExeShellPath(shellPath: string): boolean {
+	return /(^|[/\\])cmd\.exe$/i.test(shellPath)
+}
+
+/**
+ * A local (non-UNC) directory on Windows: the root of the drive Node itself
+ * runs from. cmd.exe cannot retain a UNC directory, so a UNC TEMP must not be
+ * the spawn fallback either (issue #2811).
+ */
+function localWin32FallbackDir(): string {
+	const driveRoot = path.parse(process.execPath).root
+	return isUncPath(driveRoot) ? "C:\\Windows" : driveRoot
+}
+
+/**
+ * Resolves the spawn cwd for an execa command run (issue #2811).
+ * cmd.exe cannot use a UNC path as its current directory: it prints a UNC
+ * error and then runs the command in the Windows directory. For that one
+ * combination the spawn moves to a safe directory and the caller must show
+ * the returned notice, which names the effective directory.
+ */
+export function resolveExecaSpawnCwd(
+	shellPath: string,
+	cwd: string,
+	platform: NodeJS.Platform = process.platform,
+	fallbackCwd: string = tmpdir(),
+): { cwd: string; notice: string | undefined } {
+	const guarded = platform === "win32" && isCmdExeShellPath(shellPath) && isUncPath(cwd)
+
+	if (!guarded) {
+		return { cwd, notice: undefined }
+	}
+
+	// TEMP can itself be a UNC path on Windows; cmd.exe cannot retain that
+	// directory either, so the fallback must be a local directory. The notice
+	// names the directory the command actually runs in.
+	const effectiveCwd = isUncPath(fallbackCwd) ? localWin32FallbackDir() : fallbackCwd
+
+	return {
+		cwd: effectiveCwd,
+		notice:
+			`[Zoo Code] The working directory ${cwd} is a UNC path, which cmd.exe cannot use as ` +
+			`its current directory. The command runs in ${effectiveCwd} instead; use full UNC paths ` +
+			`for workspace files, or switch the terminal profile to PowerShell or Git Bash.\n`,
+	}
 }
 
 // -----------------------------------------------------
