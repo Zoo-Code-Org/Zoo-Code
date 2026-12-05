@@ -1,26 +1,25 @@
 // npx vitest run integrations/terminal/__tests__/ExecaTerminalProcess.spec.ts
 
 const mockPid = 12345
+const streamControl = vi.hoisted(() => ({ wait: undefined as Promise<void> | undefined, pid: 12345, kill: vi.fn() }))
 
 vitest.mock("execa", () => {
-	const mockKill = vitest.fn()
 	const execa = vitest.fn(function (_options: Record<string, unknown>) {
 		return (_template: TemplateStringsArray, ..._args: unknown[]) => ({
-			pid: mockPid,
+			pid: streamControl.pid,
 			iterable: (_opts: Record<string, unknown>) =>
 				(async function* () {
 					yield "test output\n"
+					await streamControl.wait
 				})(),
-			kill: mockKill,
+			kill: streamControl.kill,
 		})
 	})
 	return { execa, ExecaError: class extends Error {} }
 })
 
-vitest.mock("ps-tree", () => ({
-	default: vitest.fn(function (_: number, cb: (error: Error | null, children: readonly { PID: string }[]) => void) {
-		return cb(null, [])
-	}),
+vitest.mock("../../../utils/processTree", () => ({
+	getChildProcesses: vitest.fn().mockResolvedValue([]),
 }))
 
 import { execa } from "execa"
@@ -30,6 +29,7 @@ import { BaseTerminal } from "../BaseTerminal"
 import type { RooTerminal } from "../types"
 
 import { clearAllMocks } from "../../../test-utils/reset"
+import { getChildProcesses } from "../../../utils/processTree"
 
 describe("ExecaTerminalProcess", () => {
 	let mockTerminal: RooTerminal
@@ -37,6 +37,9 @@ describe("ExecaTerminalProcess", () => {
 	let originalEnv: NodeJS.ProcessEnv
 
 	beforeEach(() => {
+		streamControl.wait = undefined
+		streamControl.pid = mockPid
+		streamControl.kill.mockClear()
 		originalEnv = { ...process.env }
 		BaseTerminal.setExecaShellPath(undefined)
 		mockTerminal = {
@@ -176,6 +179,88 @@ describe("ExecaTerminalProcess", () => {
 			await terminalProcess.run("echo test")
 			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.any(Object), mockPid)
 			expect(mockTerminal.setActiveStream).toHaveBeenLastCalledWith(undefined)
+		})
+
+		it("skips process enumeration for commands that already finished", async () => {
+			vi.useFakeTimers()
+			try {
+				await terminalProcess.run("echo test")
+				await vi.advanceTimersByTimeAsync(100)
+				expect(getChildProcesses).not.toHaveBeenCalled()
+				terminalProcess.abort()
+				expect(getChildProcesses).not.toHaveBeenCalled()
+				expect(streamControl.kill).not.toHaveBeenCalled()
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("takes one shell snapshot on abort and kills descendants before their root", async () => {
+			let finish!: () => void
+			streamControl.wait = new Promise<void>((resolve) => {
+				finish = resolve
+			})
+			let resolveLookup!: (children: Array<{ pid: number; parentPid: number }>) => void
+			vi.mocked(getChildProcesses).mockReturnValueOnce(
+				new Promise((resolve) => {
+					resolveLookup = resolve
+				}),
+			)
+			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
+			const running = terminalProcess.run("long command")
+			try {
+				expect(getChildProcesses).not.toHaveBeenCalled()
+				terminalProcess.abort()
+				terminalProcess.abort()
+				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+				expect(streamControl.kill).not.toHaveBeenCalled()
+				expect(kill).not.toHaveBeenCalled()
+
+				resolveLookup([
+					{ pid: mockPid + 1, parentPid: mockPid },
+					{ pid: mockPid + 2, parentPid: mockPid + 1 },
+					{ pid: process.pid, parentPid: mockPid },
+				])
+				await terminalProcess["abortPromise"]
+
+				expect(kill.mock.calls).toEqual([
+					[mockPid + 2, "SIGKILL"],
+					[mockPid + 1, "SIGKILL"],
+				])
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+				expect(kill.mock.invocationCallOrder[1]).toBeLessThan(streamControl.kill.mock.invocationCallOrder[0])
+			} finally {
+				resolveLookup([])
+				finish()
+				await running
+				kill.mockRestore()
+			}
+		})
+
+		it("kills the owned shell even if the bounded lookup rejects", async () => {
+			let finish!: () => void
+			streamControl.wait = new Promise<void>((resolve) => {
+				finish = resolve
+			})
+			vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup failed"))
+			const running = terminalProcess.run("long command")
+			try {
+				terminalProcess.abort()
+				await terminalProcess["abortPromise"]
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+			} finally {
+				finish()
+				await running
+			}
+		})
+
+		it("never sends a kill to the extension host PID", async () => {
+			streamControl.pid = process.pid
+			const running = terminalProcess.run("test")
+			terminalProcess.abort()
+			await running
+			expect(streamControl.kill).not.toHaveBeenCalled()
+			expect(getChildProcesses).not.toHaveBeenCalled()
 		})
 	})
 
