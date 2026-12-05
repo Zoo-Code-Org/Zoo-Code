@@ -39,7 +39,7 @@ import { getModelParams } from "../transform/model-params"
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
-import { handleOpenAIError } from "./utils/error-handler"
+import { azureDeployment404Message, getNumericHttpStatus, handleOpenAIError } from "./utils/error-handler"
 import { applyThoughtSignatures, thoughtSignatureOrigin, ThoughtSignatureReader } from "./utils/thought-signature"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import {
@@ -142,6 +142,25 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				timeout: this.timeoutMs,
 			})
 		}
+	}
+
+	/**
+	 * Sink for every chat-completions error on this handler. On an Azure
+	 * OpenAI endpoint a 404 means the deployment in the URL path (the model
+	 * id) was not found, so the message names it and the endpoint. Every
+	 * other error keeps the generic message.
+	 */
+	private handleCompletionError(error: unknown): Error {
+		const endpoint = (this.options.openAiBaseUrl ?? "").replace(/\/openai\/?$/i, "").replace(/\/$/, "")
+		return handleOpenAIError(error, this.providerName, {
+			messageTransformer: (msg) =>
+				`${this.providerName} completion error: ${azureDeployment404Message(msg, {
+					isAzureOpenAi: isAzureOpenAiBaseUrl(this.options.openAiBaseUrl, this.options.openAiUseAzure),
+					status: getNumericHttpStatus(error),
+					deployment: this.options.openAiModelId ?? "",
+					endpoint,
+				})}`,
+		})
 	}
 
 	override async *createMessage(
@@ -269,7 +288,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					...(isAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {}),
 				})
 			} catch (error) {
-				throw handleOpenAIError(error, this.providerName)
+				throw this.handleCompletionError(error)
 			}
 
 			const matcher = new TagMatcher(
@@ -341,7 +360,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					...(this._isAzureAiInference(modelUrl) ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {}),
 				})
 			} catch (error) {
-				throw handleOpenAIError(error, this.providerName)
+				throw this.handleCompletionError(error)
 			}
 
 			const message = response.choices?.[0]?.message
@@ -577,7 +596,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					isAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {},
 				)
 			} catch (error) {
-				throw handleOpenAIError(error, this.providerName)
+				throw this.handleCompletionError(error)
 			}
 
 			return response.choices?.[0]?.message.content || ""
@@ -646,7 +665,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					...(methodIsAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {}),
 				})
 			} catch (error) {
-				throw handleOpenAIError(error, this.providerName)
+				throw this.handleCompletionError(error)
 			}
 
 			yield* this.handleStreamResponse(stream)
@@ -681,7 +700,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					...(methodIsAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {}),
 				})
 			} catch (error) {
-				throw handleOpenAIError(error, this.providerName)
+				throw this.handleCompletionError(error)
 			}
 
 			const message = response.choices?.[0]?.message

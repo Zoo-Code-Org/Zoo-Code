@@ -3421,4 +3421,142 @@ describe("OpenAiHandler lone surrogate sanitization (#461)", () => {
 		expect(request.stream).toBeUndefined()
 		expectNoLoneSurrogates(request)
 	})
+	describe("Azure deployment 404 error naming", () => {
+		// The shared AzureOpenAI mock exposes no chat surface; these tests need
+		// the request path, so wire the shared mockCreate into it for this block.
+		beforeEach(() => {
+			// Partial double: provides only baseURL and the chat.completions
+			// create surface the request path reads; cast once at the site.
+			// A regular function expression: `new AzureOpenAI(...)` must work.
+			vi.mocked(AzureOpenAI).mockImplementation(function (this: unknown, options?: { baseURL?: string }) {
+				return {
+					baseURL: options?.baseURL ?? "",
+					chat: {
+						completions: {
+							create: mockCreate,
+						},
+					},
+				}
+			} as unknown as typeof AzureOpenAI)
+		})
+
+		afterEach(() => {
+			vi.mocked(AzureOpenAI).mockReset()
+		})
+
+		const azureError = () => Object.assign(new Error("404 Resource not found"), { status: 404 })
+
+		it.each([
+			{ name: "streaming chat", modelId: "my-deployment", streaming: true },
+			{ name: "non-streaming chat", modelId: "my-deployment", streaming: false },
+			{ name: "o-series streaming", modelId: "my-o3-deployment", streaming: true },
+			{ name: "o-series non-streaming", modelId: "my-o3-deployment", streaming: false },
+		])("names the deployment and endpoint on an Azure 404 ($name)", async ({ modelId, streaming }) => {
+			const handler = new OpenAiHandler(
+				makeApiHandlerOptions({
+					openAiApiKey: "test-key",
+					openAiModelId: modelId,
+					openAiBaseUrl: "https://myres.openai.azure.com/",
+					openAiStreamingEnabled: streaming,
+				}),
+			)
+			mockCreate.mockRejectedValueOnce(azureError())
+
+			const run = collectStream(
+				handler.createMessage("system prompt", [
+					{ role: "user", content: [{ type: "text" as const, text: "Hello" }] },
+				]),
+			)
+			await expect(run).rejects.toThrow(
+				`OpenAI completion error: Azure OpenAI could not find deployment "${modelId}"`,
+			)
+			await expect(run).rejects.toThrow("https://myres.openai.azure.com")
+			await expect(run).rejects.toThrow("Azure AI Foundry")
+			await expect(run).rejects.toThrow("404 Resource not found")
+			await expect(run).rejects.toMatchObject({ status: 404 })
+		})
+
+		it("names the deployment on an Azure 404 in completePrompt", async () => {
+			const handler = new OpenAiHandler(
+				makeApiHandlerOptions({
+					openAiApiKey: "test-key",
+					openAiModelId: "my-deployment",
+					openAiBaseUrl: "https://myres.openai.azure.com",
+				}),
+			)
+			mockCreate.mockRejectedValueOnce(azureError())
+
+			const run = handler.completePrompt("Test prompt")
+			await expect(run).rejects.toThrow('could not find deployment "my-deployment"')
+			await expect(run).rejects.toThrow("Azure AI Foundry")
+			await expect(run).rejects.toMatchObject({ status: 404 })
+		})
+
+		it.each([
+			{
+				name: "non-404 status on Azure keeps the generic message",
+				options: { openAiBaseUrl: "https://myres.openai.azure.com", openAiModelId: "my-deployment" },
+				error: () => Object.assign(new Error("rate limited"), { status: 429 }),
+				generic: "OpenAI completion error: rate limited",
+			},
+			{
+				name: "404 on a non-Azure endpoint keeps the generic message",
+				options: { openAiBaseUrl: "https://api.openai.com/v1", openAiModelId: "my-deployment" },
+				error: azureError,
+				generic: "OpenAI completion error: 404 Resource not found",
+			},
+			{
+				name: "404 on an Azure AI Inference endpoint keeps the generic message",
+				options: {
+					openAiBaseUrl: "https://test.services.ai.azure.com",
+					openAiModelId: "my-deployment",
+					azureApiVersion: "2024-05-01-preview",
+				},
+				error: azureError,
+				generic: "OpenAI completion error: 404 Resource not found",
+			},
+			{
+				name: "a 404 text without a numeric status keeps the generic message",
+				options: { openAiBaseUrl: "https://myres.openai.azure.com", openAiModelId: "my-deployment" },
+				error: () => new Error("404 Resource not found"),
+				generic: "OpenAI completion error: 404 Resource not found",
+			},
+		])("scope: $name", async ({ options, error, generic }) => {
+			const handler = new OpenAiHandler(
+				makeApiHandlerOptions({
+					openAiApiKey: "test-key",
+					...options,
+				}),
+			)
+			mockCreate.mockRejectedValueOnce(error())
+
+			const run = collectStream(
+				handler.createMessage("system prompt", [
+					{ role: "user", content: [{ type: "text" as const, text: "Hello" }] },
+				]),
+			)
+			await expect(run).rejects.toThrow(generic)
+		})
+
+		it("names the deployment when Use Azure is set on a non-azure.com host", async () => {
+			const handler = new OpenAiHandler(
+				makeApiHandlerOptions({
+					openAiApiKey: "test-key",
+					openAiModelId: "my-deployment",
+					openAiBaseUrl: "https://example.com/v1",
+					openAiUseAzure: true,
+				}),
+			)
+			mockCreate.mockRejectedValueOnce(azureError())
+
+			const run = collectStream(
+				handler.createMessage("system prompt", [
+					{ role: "user", content: [{ type: "text" as const, text: "Hello" }] },
+				]),
+			)
+			await expect(run).rejects.toThrow('could not find deployment "my-deployment"')
+			await expect(run).rejects.toThrow("https://example.com")
+			await expect(run).rejects.toMatchObject({ status: 404 })
+		})
+	})
 })
