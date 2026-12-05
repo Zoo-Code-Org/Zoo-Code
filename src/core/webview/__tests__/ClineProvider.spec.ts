@@ -4591,25 +4591,74 @@ describe("ClineProvider", () => {
 			threshold: undefined,
 			initialK: undefined,
 			turns: undefined,
+			searchK: undefined,
 			expectedThreshold: 50,
 			expectedK: 30,
 			expectedTurns: 7,
+			expectedSearchK: 10,
 		},
-		{ threshold: 0, initialK: 7, turns: 0, expectedThreshold: 0, expectedK: 7, expectedTurns: 0 },
-		{ threshold: 100, initialK: 20, turns: 3, expectedThreshold: 100, expectedK: 20, expectedTurns: 3 },
-		{ threshold: -1, initialK: NaN, turns: -1, expectedThreshold: 50, expectedK: 30, expectedTurns: 7 },
-		{ threshold: Infinity, initialK: 0, turns: NaN, expectedThreshold: 50, expectedK: 30, expectedTurns: 7 },
+		{
+			threshold: 0,
+			initialK: 7,
+			turns: 0,
+			searchK: 1,
+			expectedThreshold: 0,
+			expectedK: 7,
+			expectedTurns: 0,
+			expectedSearchK: 1,
+		},
+		{
+			threshold: 100,
+			initialK: 20,
+			turns: 3,
+			searchK: 25,
+			expectedThreshold: 100,
+			expectedK: 20,
+			expectedTurns: 3,
+			expectedSearchK: 25,
+		},
+		{
+			threshold: -1,
+			initialK: NaN,
+			turns: -1,
+			searchK: 0,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+		{
+			threshold: Infinity,
+			initialK: 0,
+			turns: NaN,
+			searchK: 1.5,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
 	])(
-		"round-trips MCP routing settings ($threshold, $initialK, $turns)",
-		async ({ threshold, initialK, turns, expectedThreshold, expectedK, expectedTurns }) => {
+		"round-trips MCP routing settings ($threshold, $initialK, $turns, $searchK)",
+		async ({
+			threshold,
+			initialK,
+			turns,
+			searchK,
+			expectedThreshold,
+			expectedK,
+			expectedTurns,
+			expectedSearchK,
+		}) => {
 			await provider.resolveWebviewView(mockWebviewView)
 			await provider.contextProxy.setValue("mcp.dynamicLoad.threshold", threshold)
 			await provider.contextProxy.setValue("mcp.dynamicLoad.initialK", initialK)
 			await provider.contextProxy.setValue("mcp.dynamicLoad.searchTurns", turns)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.searchK", searchK)
 			for (const state of [await provider.getState(), await provider.getStateToPostToWebview()]) {
 				expect(state["mcp.dynamicLoad.threshold"]).toBe(expectedThreshold)
 				expect(state["mcp.dynamicLoad.initialK"]).toBe(expectedK)
 				expect(state["mcp.dynamicLoad.searchTurns"]).toBe(expectedTurns)
+				expect(state["mcp.dynamicLoad.searchK"]).toBe(expectedSearchK)
 			}
 		},
 	)

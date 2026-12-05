@@ -39,7 +39,7 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
-function setup(count: number, savedNames?: string[]) {
+function setup(count: number, savedNames?: string[], state: Record<string, unknown> = {}) {
 	const server: McpServer = {
 		name: "catalog",
 		config: "{}",
@@ -53,7 +53,7 @@ function setup(count: number, savedNames?: string[]) {
 	const provider = {
 		context: makeExtensionContext({ globalStorageUri: makeUri("/test-storage") }),
 		getMcpHub: () => ({ getServers: () => servers }),
-		getState: async () => ({ mode: "code", currentApiConfigName: "default" }),
+		getState: async () => ({ mode: "code", currentApiConfigName: "default", ...state }),
 		log: vi.fn(),
 		postStateToWebviewWithoutClineMessages: vi.fn().mockResolvedValue(undefined),
 	} as unknown as ClineProvider
@@ -142,10 +142,10 @@ describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (inclu
 		const attached = declarations.filter((name) => name.startsWith("mcp--"))
 		expect(attached).toHaveLength(initialK ?? 30)
 		expect(new Set(attached)).toEqual(task.attachedMcpToolNames)
-		expect(declarations.filter((name) => !name.startsWith("mcp--"))).toEqual(names(baseline.tools))
-		expect(declarations).not.toContain("mcp_load")
+		expect(declarations.filter((name) => !name.startsWith("mcp--"))).toEqual([...names(baseline.tools), "mcp_load"])
 		if (includeAllToolsWithRestrictions) {
 			expect(result.allowedFunctionNames?.filter((name) => name.startsWith("mcp--"))).toEqual(attached)
+			expect(result.allowedFunctionNames).toContain("mcp_load")
 		}
 	})
 
@@ -258,5 +258,91 @@ describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (inclu
 		expect(task.initializeAttachedMcpTools).not.toHaveBeenCalled()
 		const callable = result.allowedFunctionNames ?? names(result.tools)
 		expect(callable.some((name) => name.startsWith("mcp--"))).toBe(false)
+	})
+})
+
+describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsWithRestrictions) => {
+	const slackTool = { name: "slack_send", description: "send a slack message" }
+
+	it.each([
+		{ count: 50, searchTurns: undefined, declared: false },
+		{ count: 51, searchTurns: undefined, declared: true },
+		{ count: 100, searchTurns: 0, declared: false },
+		{ count: 100, searchTurns: 1, declared: true },
+	])(
+		"declares mcp_load $declared for $count tools and searchTurns $searchTurns",
+		async ({ count, searchTurns, declared }) => {
+			const { task, options } = setup(count)
+			const result = await buildNativeToolsArrayWithRestrictions({
+				...options,
+				mcpDynamicLoadSearchTurns: searchTurns,
+				includeAllToolsWithRestrictions,
+			})
+			expect(names(result.tools).includes("mcp_load")).toBe(declared)
+			expect(result.allowedFunctionNames?.includes("mcp_load")).toBe(
+				includeAllToolsWithRestrictions ? declared : undefined,
+			)
+			if (!declared) expect(await task.loadMcpTools("slack")).toBeUndefined()
+		},
+	)
+
+	it("does not declare mcp_load when policy disables it", async () => {
+		const { options } = setup(100)
+		const result = await buildNativeToolsArrayWithRestrictions({
+			...options,
+			disabledTools: ["mcp_load"],
+			includeAllToolsWithRestrictions,
+		})
+		expect(names(result.tools).includes("mcp_load")).toBe(includeAllToolsWithRestrictions)
+		expect(result.allowedFunctionNames?.includes("mcp_load")).toBe(
+			includeAllToolsWithRestrictions ? false : undefined,
+		)
+	})
+
+	it("declares a loaded tool in the next build and saves it", async () => {
+		const { server, task, options } = setup(100)
+		server.tools?.push(slackTool)
+		const build = () => buildNativeToolsArrayWithRestrictions({ ...options, includeAllToolsWithRestrictions })
+		const first = await build()
+		expect(names(first.tools)).not.toContain("mcp--catalog--slack_send")
+
+		const matches = await task.loadMcpTools("send a slack message")
+		expect(matches?.[0]).toEqual({
+			name: "mcp--catalog--slack_send",
+			description: slackTool.description,
+			added: true,
+		})
+		expect(task["saveClineMessages"]).toHaveBeenCalledTimes(2)
+
+		const second = await build()
+		expect(names(second.tools)).toContain("mcp--catalog--slack_send")
+		if (includeAllToolsWithRestrictions) expect(second.allowedFunctionNames).toContain("mcp--catalog--slack_send")
+		expect(task.mcpToolStatus.value?.attachedToolNames).toContain("mcp--catalog--slack_send")
+	})
+
+	it.each([
+		{ searchK: undefined, expected: 10 },
+		{ searchK: 2, expected: 2 },
+	])("attaches $expected tools for searchK $searchK", async ({ searchK, expected }) => {
+		const { task, options } = setup(100, undefined, { "mcp.dynamicLoad.searchK": searchK })
+		await buildNativeToolsArrayWithRestrictions({
+			...options,
+			mcpDynamicLoadInitialK: 3,
+			includeAllToolsWithRestrictions,
+		})
+		const matches = await task.loadMcpTools("search tickets")
+		expect(matches).toHaveLength(expected)
+	})
+
+	it("drops a loaded tool that leaves the scope", async () => {
+		const { server, task, options } = setup(100)
+		server.tools?.push(slackTool)
+		const build = () => buildNativeToolsArrayWithRestrictions({ ...options, includeAllToolsWithRestrictions })
+		await build()
+		await task.loadMcpTools("send a slack message")
+		server.tools = server.tools?.filter((tool) => tool !== slackTool)
+		const result = await build()
+		expect(names(result.tools)).not.toContain("mcp--catalog--slack_send")
+		expect(result.allowedFunctionNames ?? []).not.toContain("mcp--catalog--slack_send")
 	})
 })
