@@ -259,6 +259,21 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		inputValueRef.current = inputValue
 	}, [inputValue])
 
+	// Every draft mutation — typed, pasted, dropped, recalled, inserted
+	// programmatically, or an image add/remove — changes one of these two
+	// values, so this single effect restarts the idle-condense countdown for
+	// all of them (individual call sites never need to signal). The host
+	// ignores the signal unless a countdown is armed, so extra signals are
+	// harmless. The first render mirrors pre-existing state, not an edit.
+	const idleDraftResetMountedRef = useRef(false)
+	useEffect(() => {
+		if (!idleDraftResetMountedRef.current) {
+			idleDraftResetMountedRef.current = true
+			return
+		}
+		vscode.postMessage({ type: "idleCondenseReset" })
+	}, [inputValue, selectedImages])
+
 	// Compute whether auto-approval is paused (user is typing in a followup)
 	const isFollowUpAutoApprovalPaused = useMemo(() => {
 		return !!(inputValue && inputValue.trim().length > 0 && clineAsk === "followup")
@@ -815,9 +830,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				setInputValue(inputValue + " " + text)
 			}
 			setSelectedImages([...selectedImages, ...images])
-			// Parent-owned input edits never fire the textarea's onChange, so
-			// the armed idle-condense countdown must be restarted here.
-			vscode.postMessage({ type: "idleCondenseReset" })
 		},
 		[inputValue, selectedImages],
 	)
@@ -1558,9 +1570,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				]
 				inputValueRef.current = currentValue + separator + answer
 				setInputValue(inputValueRef.current)
-				// "Copy to input" rewrites the prompt without a textarea onChange,
-				// so the armed idle-condense countdown must be restarted here.
-				vscode.postMessage({ type: "idleCondenseReset" })
 			} else {
 				// Don't clear the input value when sending a follow-up choice
 				// The message should be sent but the text area should preserve what the user typed

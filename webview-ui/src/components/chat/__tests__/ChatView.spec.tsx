@@ -1845,6 +1845,52 @@ describe("ChatView - Follow-up Suggestions", () => {
 	})
 })
 
+describe("ChatView - idle condense reset signal", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	const idleSignals = () =>
+		vi.mocked(vscode.postMessage).mock.calls.filter(([message]) => message?.type === "idleCondenseReset")
+
+	it("does not signal on mount", () => {
+		renderChatView()
+
+		// Mirroring pre-existing draft state is not an edit; the countdown is
+		// armed by the idle transition, not by opening the chat view.
+		expect(idleSignals()).toHaveLength(0)
+	})
+
+	it("signals once per draft value change", async () => {
+		const { getByTestId } = renderChatView()
+		const input = getByTestId("chat-textarea").querySelector("input")!
+
+		fireEvent.change(input, { target: { value: "h" } })
+		await waitFor(() => expect(idleSignals()).toHaveLength(1))
+
+		// Every keystroke restarts the countdown; the host-side restart is
+		// timer-only, so no throttling is needed here.
+		fireEvent.change(input, { target: { value: "he" } })
+		await waitFor(() => expect(idleSignals()).toHaveLength(2))
+	})
+
+	it("signals when only the selected images change", async () => {
+		const { getByTestId } = renderChatView()
+		// Prove the draft itself stays untouched while the images change.
+		const input = getByTestId("chat-textarea").querySelector("input")!
+		fireEvent.change(input, { target: { value: "keep" } })
+		await waitFor(() => expect(idleSignals()).toHaveLength(1))
+
+		await dispatchExtensionMessage({
+			type: "selectedImages",
+			images: ["data:image/png;base64,aGk="],
+		})
+
+		// Attaching images is a draft mutation: the armed countdown must
+		// restart even though the text never changed.
+		await waitFor(() => expect(idleSignals()).toHaveLength(2))
+		expect(input.value).toBe("keep")
+	})
+})
+
 describe("ChatView - Context Condensing Indicator Tests", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
