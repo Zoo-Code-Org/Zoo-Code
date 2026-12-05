@@ -1,6 +1,8 @@
 import { Bm25Ranker } from "../Bm25Ranker"
 import { ToolRouter } from "../ToolRouter"
 import type { ToolDoc } from "../types"
+import { clearMcpToolAliases, recordMcpToolAlias } from "../../../utils/mcp-name-ledger"
+import { parseMcpToolName } from "../../../utils/mcp-name"
 
 const tools: ToolDoc[] = [
 	{ serverName: "github", toolName: "issues", description: "search tickets" },
@@ -9,6 +11,44 @@ const tools: ToolDoc[] = [
 
 describe("ToolRouter", () => {
 	afterEach(() => vi.restoreAllMocks())
+
+	it("re-indexing releases the previous index's ledger records", async () => {
+		// CR thread 4747545485: a future caller ranking a different tool set
+		// must release the old set's records instead of accumulating
+		// permanent cross-generation conflicts under one function name. The
+		// invalidate path rotates the alias scope, so a colliding pair
+		// advertised afterwards resolves to itself; with the records kept
+		// live the shared name would stay ambiguous.
+		clearMcpToolAliases()
+		const router = ToolRouter.getInstance()
+		let fireServerListChanged: (() => void) | undefined
+		router.registerHub({
+			onServerListChanged(listener) {
+				fireServerListChanged = listener
+				return { dispose: () => undefined }
+			},
+		})
+
+		await router.search("tickets", tools, 1)
+
+		// The old generation's records are live; a colliding record in the
+		// SAME scope makes the shared function name ambiguous right now.
+		recordMcpToolAlias("mcp--github--issues", "someone.else", "issues", router["aliasScopeId"])
+		expect(parseMcpToolName("mcp--github--issues")).toBeNull()
+
+		// The server list changed: the router re-indexes and rotates the
+		// scope, releasing the old generation's records with it.
+		fireServerListChanged?.()
+		await router.search("tickets", tools, 1)
+
+		// The old colliding pair died with the released scope; the fresh
+		// index's own pair is the only live record and resolves.
+		expect(parseMcpToolName("mcp--github--issues")).toStrictEqual({
+			serverName: "github",
+			toolName: "issues",
+		})
+		clearMcpToolAliases()
+	})
 
 	it("shares a process-wide singleton", () => {
 		expect(ToolRouter.getInstance()).toBe(ToolRouter.getInstance())

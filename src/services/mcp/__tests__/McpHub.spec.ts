@@ -14,6 +14,10 @@ import { ServerConfigSchema, McpHub } from "../McpHub"
 import { McpOAuthClientProvider } from "../McpOAuthClientProvider"
 import { OAUTH_FLOW_TIMEOUT_MS } from "../constants"
 import { t } from "../../../i18n"
+import { clearMcpToolAliases, recordMcpToolAlias, resolveMcpToolAlias } from "../../../utils/mcp-name-ledger"
+import { parseMcpToolName } from "../../../utils/mcp-name"
+import { getMcpServerTools } from "../../../core/prompts/tools/native-tools/mcp_server"
+import type { McpServer } from "@roo-code/types"
 
 type McpHubPrivate = {
 	watchMcpSettingsFile: () => Promise<void>
@@ -258,6 +262,177 @@ describe("McpHub", () => {
 		expect(console.error).toHaveBeenCalledWith("[McpHub] Failed to watch MCP settings file:", watcherError)
 		await failingHub.dispose()
 		watchSpy.mockRestore()
+	})
+
+	describe("alias scope rotation", () => {
+		it("keeps the disposed scope when a transport close fires during cleanup", async () => {
+			// The ledger is process-wide: isolate this test's records.
+			clearMcpToolAliases()
+
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					mcpServers: {
+						"dispose-server": {
+							type: "stdio",
+							command: "node",
+							args: ["test.js"],
+						},
+					},
+				}),
+			)
+
+			const stdioModule = await import("@modelcontextprotocol/sdk/client/stdio.js")
+			const StdioClientTransport = stdioModule.StdioClientTransport as ReturnType<typeof vi.fn>
+
+			const mockTransport = {
+				start: vi.fn().mockResolvedValue(undefined),
+				// The SDK fires the hub's onclose handler when the transport
+				// closes. dispose() awaits this close call, so the handler's
+				// notification work runs inside dispose's cleanup window,
+				// exactly like a real transport close during teardown.
+				close: vi.fn(async () => {
+					const onclose = mockTransport.onclose as (() => Promise<void>) | null
+					if (onclose) {
+						await onclose()
+					}
+				}),
+				stderr: {
+					on: vi.fn(),
+				},
+				onerror: null,
+				onclose: null as null | (() => Promise<void>),
+			}
+			StdioClientTransport.mockImplementation(function () {
+				return mockTransport
+			})
+
+			const clientModule = await import("@modelcontextprotocol/sdk/client/index.js")
+			const Client = clientModule.Client as ReturnType<typeof vi.fn>
+			const mockClient = {
+				connect: vi.fn().mockResolvedValue(undefined),
+				close: vi.fn().mockResolvedValue(undefined),
+				getInstructions: vi.fn().mockReturnValue("test instructions"),
+				request: vi.fn().mockResolvedValue({ tools: [], resources: [], resourceTemplates: [] }),
+			}
+			Client.mockImplementation(function () {
+				return mockClient
+			})
+
+			const hub = new McpHub(mockProvider as ClineProvider)
+			await hub.waitUntilReady()
+
+			// The racing build's snapshot: the scope the hub owns now, the
+			// one dispose() will end.
+			const scopeAtBuildTime = hub.getToolAliasScopeId()
+
+			await hub.dispose()
+			expect(mockTransport.close).toHaveBeenCalled()
+
+			// The close ran the hub's onclose handler inside the cleanup
+			// window, and its server-list notification must not rotate to a
+			// fresh scope nobody will end: after disposal the hub's scope
+			// stays the one dispose() ended (CR thread 4729026198).
+			expect(hub.getToolAliasScopeId()).toBe(scopeAtBuildTime)
+
+			// A build that raced past the end records under the scope
+			// dispose() ended; the ledger refuses it, so the pair never
+			// counts as advertised.
+			const functionName = "mcp--dispose-server--test-tool"
+			recordMcpToolAlias(functionName, "dispose-server", "test-tool", hub.getToolAliasScopeId())
+			expect(resolveMcpToolAlias(functionName)).toBeUndefined()
+		})
+
+		it("rotating on a server-list change releases the old pair and the new pair resolves", async () => {
+			// CR thread 4747545534: the rotation on a server-list change must
+			// end the previous generation's scope, so a replaced server's
+			// pair stops being advertised and the replacement's pair
+			// resolves. Without the rotation both pairs stay live and the
+			// shared function name stays ambiguous.
+			clearMcpToolAliases()
+
+			const notify = async (target: McpHubType) =>
+				(
+					target as unknown as { notifyWebviewOfServerChanges: () => Promise<void> }
+				).notifyWebviewOfServerChanges()
+
+			const server = (name: string): McpServer => ({
+				name,
+				config: JSON.stringify({ type: "stdio", command: "node" }),
+				status: "connected" as const,
+				source: "global",
+				tools: [{ name: "tool", description: "t" }],
+			})
+
+			// Generation one: one.server/tool is advertised.
+			mcpHub.connections = [{ type: "disconnected", client: null, transport: null, server: server("one.server") }]
+			await notify(mcpHub)
+			const scopeOne = mcpHub.getToolAliasScopeId()
+			expect(getMcpServerTools(mcpHub)).toHaveLength(1)
+
+			// Generation two: the server renamed; same function name, new pair.
+			mcpHub.connections = [{ type: "disconnected", client: null, transport: null, server: server("oneserver") }]
+			await notify(mcpHub)
+			expect(mcpHub.getToolAliasScopeId()).not.toBe(scopeOne)
+
+			expect(getMcpServerTools(mcpHub)).toHaveLength(1)
+			expect(parseMcpToolName("mcp--oneserver--tool")).toStrictEqual({
+				serverName: "oneserver",
+				toolName: "tool",
+			})
+		})
+
+		it("a status-only change keeps the live scope so an in-flight call still resolves", async () => {
+			// CR thread 4747545543: a status or alwaysAllow change ends the
+			// old serverListKey, but the tools the list advertises are the
+			// same, so the scope must NOT rotate. After a rename, ending the
+			// live scope would leave two lifetime pairs under one name and
+			// refuse an in-flight call until the next build re-recorded it.
+			clearMcpToolAliases()
+
+			const notify = async (target: McpHubType) =>
+				(
+					target as unknown as { notifyWebviewOfServerChanges: () => Promise<void> }
+				).notifyWebviewOfServerChanges()
+
+			const server = (name: string, status: "connected" | "disconnected" | "connecting"): McpServer => ({
+				name,
+				config: JSON.stringify({ type: "stdio", command: "node" }),
+				status,
+				source: "global",
+				tools: [{ name: "tool", description: "t" }],
+			})
+
+			// Generation one: one.server/tool is advertised under scope one.
+			mcpHub.connections = [
+				{ type: "disconnected", client: null, transport: null, server: server("one.server", "connected") },
+			]
+			await notify(mcpHub)
+			getMcpServerTools(mcpHub)
+
+			// Generation two: renamed server, still connected.
+			mcpHub.connections = [
+				{ type: "disconnected", client: null, transport: null, server: server("oneserver", "connected") },
+			]
+			await notify(mcpHub)
+			const scopeTwo = mcpHub.getToolAliasScopeId()
+			getMcpServerTools(mcpHub)
+			expect(parseMcpToolName("mcp--oneserver--tool")).toStrictEqual({
+				serverName: "oneserver",
+				toolName: "tool",
+			})
+
+			// A status flip is not an advertisement change: the scope stays,
+			// and the in-flight call keeps resolving.
+			mcpHub.connections = [
+				{ type: "disconnected", client: null, transport: null, server: server("oneserver", "disconnected") },
+			]
+			await notify(mcpHub)
+			expect(mcpHub.getToolAliasScopeId()).toBe(scopeTwo)
+			expect(parseMcpToolName("mcp--oneserver--tool")).toStrictEqual({
+				serverName: "oneserver",
+				toolName: "tool",
+			})
+		})
 	})
 
 	describe("getMcpSettingsFilePath", () => {

@@ -1,6 +1,6 @@
 import type OpenAI from "openai"
 import { McpHub } from "../../../../services/mcp/McpHub"
-import { buildMcpToolName } from "../../../../utils/mcp-name"
+import { computeMcpToolName, recordMcpToolName } from "../../../../utils/mcp-name"
 import { normalizeToolSchema, type JsonSchema } from "../../../../utils/json-schema"
 
 /**
@@ -37,15 +37,25 @@ export function getMcpServerTools(mcpHub?: McpHub, allowedServers?: string[]): O
 				continue
 			}
 
-			// Build sanitized tool name for API compliance
-			// The name is sanitized to conform to API requirements (e.g., Gemini's function name restrictions)
-			const toolName = buildMcpToolName(server.name, tool.name)
+			// Compute the sanitized tool name for API compliance first. The
+			// build records the ledger pair only after the duplicate skip, so
+			// a name this list never advertises (a duplicate readfile/read.file
+			// pair, first occurrence wins) cannot make the advertised name
+			// ambiguous for the model (CR thread 4747545453). The scope call is
+			// required: a hub without it must fail loudly instead of silently
+			// recording a pair no scope will ever release (CR thread
+			// 4747545471). The records end when the hub's server list changes
+			// and a replaced server's pair stops conflicting with its
+			// replacement (CR thread 4727751392).
+			const toolName = computeMcpToolName(server.name, tool.name)
 
 			// Skip duplicate tool names - first occurrence wins (project servers come before global servers)
 			if (seenToolNames.has(toolName)) {
 				continue
 			}
 			seenToolNames.add(toolName)
+
+			recordMcpToolName(toolName, server.name, tool.name, mcpHub.getToolAliasScopeId())
 
 			const originalSchema = tool.inputSchema as Record<string, unknown> | undefined
 
