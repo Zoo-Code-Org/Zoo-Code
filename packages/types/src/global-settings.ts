@@ -200,16 +200,19 @@ export const globalSettingsSchema = z.object({
 	/**
 	 * Context-window percentage (relative to the condensing context window) at
 	 * or above which an idle condense is allowed to run. Must not exceed the
-	 * effective autoCondenseContextPercent.
+	 * effective autoCondenseContextPercent. Bounded so an imported settings
+	 * file cannot carry a value outside the range the settings UI offers;
+	 * values beyond it are rejected by the import sanitizer like any other
+	 * schema failure.
 	 * @default 50
 	 */
-	idleCondenseContextPercent: z.number().optional(),
+	idleCondenseContextPercent: z.number().min(5).max(100).optional(),
 	/**
 	 * Seconds of waiting-on-user (idle) time before an idle condense runs.
 	 * The countdown restarts when the user types in the prompt input.
 	 * @default 180
 	 */
-	idleCondenseTimeInSeconds: z.number().optional(),
+	idleCondenseTimeInSeconds: z.number().min(0).optional(),
 	/**
 	 * Per-model-profile overrides for idleCondenseContextPercent. A value of -1
 	 * inherits the global idleCondenseContextPercent; values outside
