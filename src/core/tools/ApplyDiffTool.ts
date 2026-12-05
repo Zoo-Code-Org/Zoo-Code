@@ -5,6 +5,7 @@ import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { getReadablePath } from "../../utils/path"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
@@ -171,7 +172,9 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 					toolProgressStatus = task.diffStrategy.getProgressStatus(block, diffResult)
 				}
 
-				const didApprove = await askApproval("tool", completeMessage, toolProgressStatus, isWriteProtected)
+				const didApprove = await askApproval("tool", completeMessage, toolProgressStatus, isWriteProtected, {
+					fileTargets: [resolveApprovalFileTarget(task.cwd, relPath)],
+				})
 
 				if (!didApprove) {
 					return
@@ -216,7 +219,9 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 					toolProgressStatus = task.diffStrategy.getProgressStatus(block, diffResult)
 				}
 
-				const didApprove = await askApproval("tool", completeMessage, toolProgressStatus, isWriteProtected)
+				const didApprove = await askApproval("tool", completeMessage, toolProgressStatus, isWriteProtected, {
+					fileTargets: [resolveApprovalFileTarget(task.cwd, relPath)],
+				})
 
 				if (!didApprove) {
 					await task.diffViewProvider.revertChanges()

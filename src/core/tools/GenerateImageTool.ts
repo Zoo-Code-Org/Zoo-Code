@@ -12,6 +12,7 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { fileExistsAtPath } from "../../utils/fs"
 import { getReadablePath } from "../../utils/path"
+import { IMAGE_EXTENSION_PATTERN, imageWriteTargets } from "./helpers/approvalFileTarget"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { OpenRouterHandler } from "../../api/providers/openrouter"
@@ -161,6 +162,9 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 
 		const fullPath = path.resolve(task.cwd, relPath)
 		const isOutsideWorkspace = isPathOutsideWorkspace(fullPath)
+		// The provider picks the format after the approval, so every file the tool may
+		// write is gated, not the requested path alone.
+		const fileTargets = imageWriteTargets(task.cwd, relPath)
 
 		const sharedMessageProps = {
 			tool: "generateImage" as const,
@@ -179,7 +183,9 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 				...(inputImagePath && { inputImage: getReadablePath(task.cwd, inputImagePath) }),
 			})
 
-			const didApprove = await askApproval("tool", approvalMessage, undefined, isWriteProtected)
+			const didApprove = await askApproval("tool", approvalMessage, undefined, isWriteProtected, {
+				fileTargets,
+			})
 
 			if (!didApprove) {
 				return
@@ -221,7 +227,7 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 			const base64Data = base64Match[2]
 
 			let finalPath = relPath
-			if (!finalPath.match(/\.(png|jpg|jpeg)$/i)) {
+			if (!finalPath.match(IMAGE_EXTENSION_PATTERN)) {
 				finalPath = `${finalPath}.${imageFormat === "jpeg" ? "jpg" : imageFormat}`
 			}
 

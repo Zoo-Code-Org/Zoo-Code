@@ -9,6 +9,7 @@ import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { fileExistsAtPath, createDirectoriesForFile } from "../../utils/fs"
 import { stripLineNumbers, everyLineHasLineNumbers } from "../../integrations/misc/extract-text"
 import { getReadablePath } from "../../utils/path"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { unescapeHtmlEntities } from "../../utils/text-normalization"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
@@ -126,7 +127,9 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 					diffStats: computeDiffStats(unified) || undefined,
 				} satisfies ClineSayTool)
 
-				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+					fileTargets: [resolveApprovalFileTarget(task.cwd, relPath)],
+				})
 
 				if (!didApprove) {
 					return
@@ -157,7 +160,9 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 					diffStats: computeDiffStats(unified) || undefined,
 				} satisfies ClineSayTool)
 
-				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+					fileTargets: [resolveApprovalFileTarget(task.cwd, relPath)],
+				})
 
 				if (!didApprove) {
 					await task.diffViewProvider.revertChanges()

@@ -4,7 +4,7 @@ import type { ClineSayTool } from "@roo-code/types"
 
 import type { ApprovalFileTarget } from "../../../shared/tools"
 import { checkAutoApproval } from "../index"
-import { baseState, CWD, type State } from "./fixtures"
+import { baseState, CWD, setWorkspaceFolders, type State } from "./fixtures"
 
 vi.mock("fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("fs/promises")>()
@@ -28,6 +28,8 @@ function approval(tool: ClineSayTool, state: Partial<State>, fileTargets?: reado
 
 beforeEach(() => {
 	vi.mocked(fs.realpath).mockReset().mockResolvedValue(CWD)
+	// The write branch resolves the real target of a target against the folders.
+	setWorkspaceFolders(CWD)
 })
 
 describe("file targets decide allowlist matches", () => {
@@ -98,9 +100,17 @@ describe("invalid or incomplete file targets ask the user", () => {
 		{ name: "no targets", fileTargets: [] },
 		{ name: "a relative target", fileTargets: [{ absolutePath: "docs/notes.md", isOutsideWorkspace: false }] },
 		{ name: "an empty target", fileTargets: [{ absolutePath: "", isOutsideWorkspace: false }] },
-		{ name: "more targets than named files", fileTargets: [inside("docs/notes.md"), inside("docs/other.md")] },
 	])("asks for $name", async ({ fileTargets }) => {
 		expect(await approval(message, permissive, fileTargets)).toEqual({ decision: "ask" })
+	})
+
+	it("approves extra targets beside every named file", async () => {
+		// A tool that may write a file its message does not name lists that file
+		// too (`generate_image` names every extension candidate, PR 2816). More
+		// targets only make the check stricter.
+		expect(await approval(message, permissive, [inside("docs/notes.md"), inside("docs/other.md")])).toEqual({
+			decision: "approve",
+		})
 	})
 
 	it.each([

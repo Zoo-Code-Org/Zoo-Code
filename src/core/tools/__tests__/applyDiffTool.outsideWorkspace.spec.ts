@@ -5,8 +5,8 @@ import path from "path"
 
 import type { ClineSayTool } from "@roo-code/types"
 
-import type { ToolUse } from "../../../shared/tools"
-import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
+import type { ToolUse, AutoApprovalContext } from "../../../shared/tools"
+import { isPathOutsideWorkspace, isRealPathOutsideWorkspace } from "../../../utils/pathUtils"
 import { checkAutoApproval } from "../../auto-approval"
 import { baseState } from "../../auto-approval/__tests__/fixtures"
 import type { Task } from "../../task/Task"
@@ -39,6 +39,7 @@ vi.mock("../../../utils/path", () => ({
 
 vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn(),
+	isRealPathOutsideWorkspace: vi.fn(),
 }))
 
 vi.mock("../../prompts/responses", () => ({
@@ -150,6 +151,8 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		vi.mocked(isPathOutsideWorkspace).mockReset()
+		// No link escapes the workspace unless a case says so.
+		vi.mocked(isRealPathOutsideWorkspace).mockReset().mockResolvedValue(false)
 		applyDiffTool.resetPartialState()
 		vi.mocked(fs.readFile).mockResolvedValue("old\n")
 		askApproval = vi.fn<ToolCallbacks["askApproval"]>().mockResolvedValue(true)
@@ -197,6 +200,7 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 		])("marks $name the workspace and returns $expected", async ({ relPath, isOutside, expected }) => {
 			const actual = await vi.importActual<typeof import("../../../utils/pathUtils")>("../../../utils/pathUtils")
 			vi.mocked(isPathOutsideWorkspace).mockImplementation(actual.isPathOutsideWorkspace)
+			vi.mocked(isRealPathOutsideWorkspace).mockImplementation(actual.isRealPathOutsideWorkspace)
 
 			await applyDiffTool.execute({ path: relPath, diff: DIFF }, createTask(), {
 				askApproval,
@@ -209,11 +213,16 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 			const payload = JSON.parse(text) as ClineSayTool
 			expect(payload.isOutsideWorkspace).toBe(isOutside)
 
+			// The tool passes the native target through the approval context; the
+			// gate decides on it, so the re-check carries it as the caller does.
+			const context = askApproval.mock.calls[0][4] as AutoApprovalContext | undefined
+
 			const result = await checkAutoApproval({
 				state: { ...baseState, alwaysAllowWrite: true },
 				cwd: CWD,
 				ask: "tool",
 				text,
+				fileTargets: context?.fileTargets,
 			})
 			expect(result).toEqual({ decision: expected })
 		})
@@ -224,10 +233,35 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 			{ ...cases[0], allowOutside: false, expected: "ask" },
 			{ ...cases[0], allowOutside: true, expected: "approve" },
 			{ ...cases[1], allowOutside: false, expected: "approve" },
+			// A link inside the workspace leads outside it. The payload keeps the
+			// lexical verdict, so only the real target can hold the write back.
+			{
+				name: "a file behind a link to outside the workspace",
+				relPath: INSIDE_PATH,
+				isOutside: false,
+				realOutside: true,
+				allowOutside: false,
+				expected: "ask",
+			},
+			{
+				name: "a file behind a link to outside the workspace",
+				relPath: INSIDE_PATH,
+				isOutside: false,
+				realOutside: true,
+				allowOutside: true,
+				expected: "approve",
+			},
 		])(
 			"returns $expected for $name when alwaysAllowWriteOutsideWorkspace is $allowOutside",
-			async ({ relPath, isOutside, allowOutside, expected }) => {
+			async ({ relPath, isOutside, realOutside, allowOutside, expected }) => {
 				const text = await runExecute(relPath, isOutside)
+				if (realOutside !== undefined) {
+					vi.mocked(isRealPathOutsideWorkspace).mockResolvedValue(realOutside)
+				}
+
+				// The tool passes the native target through the approval context;
+				// the gate decides on it, so the re-check carries it as the caller does.
+				const context = askApproval.mock.calls[0][4] as AutoApprovalContext | undefined
 
 				const result = await checkAutoApproval({
 					state: {
@@ -238,6 +272,7 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 					cwd: CWD,
 					ask: "tool",
 					text,
+					fileTargets: context?.fileTargets,
 				})
 
 				expect(result).toEqual({ decision: expected })
