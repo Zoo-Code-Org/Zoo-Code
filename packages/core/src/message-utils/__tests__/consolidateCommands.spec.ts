@@ -5,6 +5,48 @@ import type { ClineMessage } from "@roo-code/types"
 import { consolidateCommands, COMMAND_OUTPUT_STRING } from "../consolidateCommands.js"
 
 describe("consolidateCommands", () => {
+	it.each([
+		[
+			[
+				["say", "ok"],
+				["say", "ok"],
+			],
+			"ok\nok",
+		],
+		[
+			[
+				["ask", "x"],
+				["say", "y"],
+			],
+			"x\ny",
+		],
+		[
+			[
+				["ask", "x"],
+				["say", "x"],
+			],
+			"x",
+		],
+		[[["say", ""]], ""],
+		[
+			[
+				["say", ""],
+				["say", "a"],
+			],
+			"a",
+		],
+	] as const)("joins command chunks %j as %j", (chunks, output) => {
+		const messages: ClineMessage[] = [{ ts: 1, type: "ask", ask: "command", text: "run" }]
+		chunks.forEach(([type, text], index) => {
+			messages.push(
+				type === "ask"
+					? { ts: index + 2, type, ask: "command_output", text }
+					: { ts: index + 2, type, say: "command_output", text },
+			)
+		})
+		expect(consolidateCommands(messages)).toEqual([{ ...messages[0], text: "run\nOutput:" + output }])
+	})
+
 	it("keeps empty output optional and discards output with no matching request", () => {
 		const orphanCommand: ClineMessage = { ts: 1, type: "say", say: "command_output", text: "orphan" }
 		const orphanResponse: ClineMessage = { ts: 2, type: "say", say: "mcp_server_response", text: "orphan" }
