@@ -837,6 +837,49 @@ broken: [
 				consoleErrorSpy.mockRestore()
 			}
 		})
+		it("keeps the quote hint absent when the fence is not first and the description lives in a later block", async () => {
+			const badSkillDir = p(globalSkillsDir, "two-block-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["two-block-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw enoent()
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					return `# junk
+---
+name: two-block-skill
+---
+
+# Later
+---
+description: Use when "TDD"
+---
+tail
+---`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await skillsManager.discoverSkills()
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				// The clean regex stops at the first closing fence, so the description line is never
+				// read and the hint can never fire; a greedy span would read it and hint.
+				expect(logged.filter((line) => line.includes("unescaped double quotes"))).toEqual([])
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
 		it("should skip skills with unterminated frontmatter and a dangling quote (no line hint)", async () => {
 			const badSkillDir = p(globalSkillsDir, "unclosed-skill")
 			const badSkillMd = p(badSkillDir, "SKILL.md")
@@ -1134,6 +1177,59 @@ description: Second skill from symlinked repo
 			const names = skills.map((s) => s.name).sort()
 			expect(names).toEqual(["skill-a", "skill-b"])
 			expect(skills.every((s) => s.source === "global")).toBe(true)
+		})
+
+		it("keeps a symlinked container free of container-failure logs when the hint block cannot throw", async () => {
+			const containerDir = p(globalSkillsDir, "skills")
+			const repoSkillsDir = p("/repo", "skills")
+			const skillADir = p(repoSkillsDir, "skill-a")
+			const skillAMd = p(skillADir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(
+				async (dir: string) => dir === globalSkillsDir || dir === containerDir,
+			)
+			mockRealpath.mockImplementation(async (pathArg: string) => {
+				if (pathArg === globalSkillsDir) return globalSkillsDir
+				if (pathArg === containerDir) return repoSkillsDir
+				return pathArg
+			})
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) return ["skills"]
+				if (dir === repoSkillsDir) return ["skill-a"]
+				return []
+			})
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === containerDir) return { isDirectory: () => true }
+				if (pathArg === skillADir) return { isDirectory: () => true }
+				throw enoent()
+			})
+			mockSymlinks(containerDir)
+			mockFileExists.mockImplementation(async (file: string) => file === skillAMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === skillAMd) {
+					return `---
+name: skill-a
+broken: [
+---
+
+# Skill A`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await skillsManager.discoverSkills()
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				// The description line is absent, so getFrontmatterLine returns undefined and the
+				// optional chain at the hint condition short-circuits: the container scan completes
+				// and never logs a container failure. A mutant that dereferences the undefined
+				// description line would land in the container catch.
+				expect(logged.filter((line) => line.includes("Failed to scan skills container"))).toEqual([])
+				expect(logged.filter((line) => line.includes("Failed to parse skill at"))).toHaveLength(1)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
 		})
 
 		it("should not treat ordinary (non-symlinked) nested directories as containers", async () => {
