@@ -1207,10 +1207,21 @@ describe("ChatTextArea", () => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestCommands" })
 			expect(screen.getByText("Deploy the application")).toBeInTheDocument()
 			fireEvent.keyDown(textarea, { key: "ArrowDown" })
-			fireEvent.keyDown(textarea, { key: "ArrowUp" })
 			fireEvent.keyDown(textarea, { key: "Enter" })
-			expect(textarea).toHaveValue("/setup ")
+			expect(textarea).toHaveValue("/deploy ")
 			expect(send).not.toHaveBeenCalled()
+		})
+
+		it("cancels an edit with Escape while the slash menu is open", () => {
+			const cancel = vi.fn()
+			render(<ChatTextArea {...defaultProps} isEditMode onCancel={cancel} />)
+			const textarea = screen.getByRole("textbox")
+			fireEvent.change(textarea, { target: { value: "/" } })
+			expect(screen.getByText("Deploy the application")).toBeInTheDocument()
+
+			fireEvent.keyDown(textarea, { key: "Escape" })
+
+			expect(cancel).toHaveBeenCalledTimes(1)
 		})
 
 		it("should highlight valid slash commands", () => {

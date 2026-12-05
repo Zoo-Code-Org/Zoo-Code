@@ -1,4 +1,7 @@
-import { renderHook } from "@testing-library/react"
+import { createElement } from "react"
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
+import { render, renderHook } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { useEventCallback } from "../useEventCallback"
 
@@ -20,6 +23,32 @@ describe("useEventCallback", () => {
 		expect(result.current).toBe(original)
 		expect(original("three")).toBe("first:three")
 		expect(first).toHaveBeenLastCalledWith("three")
+	})
+
+	it("lets the first committed callback release its render value", async () => {
+		// Expose collection in a separate realm without adding a flag to every test worker.
+		setFlagsFromString("--expose-gc")
+		const collect: () => void = runInNewContext("gc")
+		setFlagsFromString("--no-expose-gc")
+		let callback: (() => object) | undefined
+		let value: object = {}
+		const previous = new WeakRef(value)
+		function Probe() {
+			const renderValue = value
+			callback = useEventCallback(() => renderValue)
+			return null
+		}
+		const { rerender } = render(createElement(Probe))
+		for (let index = 0; index < 3; index++) {
+			value = {}
+			rerender(createElement(Probe))
+		}
+		expect(callback?.()).toBe(value)
+		await vi.waitFor(() => {
+			collect()
+			expect(previous.deref() === undefined).toBe(true)
+		})
+		expect(callback?.()).toBe(value)
 	})
 
 	it("forwards arguments, promises and errors without swallowing them", async () => {
