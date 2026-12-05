@@ -480,4 +480,176 @@ describe("TerminalRegistry", () => {
 			expect(terminal.taskId).toBeUndefined()
 		})
 	})
+
+	describe("onDidCloseTerminal finalization (#1362)", () => {
+		let closeHandler: (vsceTerminal: vscode.Terminal) => void
+		let startHandler: (e: vscode.TerminalShellExecutionStartEvent) => Promise<void>
+		let endHandler: (e: vscode.TerminalShellExecutionEndEvent) => Promise<void>
+
+		beforeEach(() => {
+			// Reset the initialized flag so we can call initialize() in this block.
+			TerminalRegistry["isInitialized"] = false
+
+			// The global vscode mock doesn't define shell execution event
+			// methods, so add them before spying.
+			type MockWindow = Omit<
+				typeof vscode.window,
+				"onDidStartTerminalShellExecution" | "onDidEndTerminalShellExecution"
+			> &
+				Record<string, unknown>
+			const mockWindow = vscode.window as MockWindow
+			mockWindow.onDidStartTerminalShellExecution ??= () => ({ dispose: () => {} })
+			mockWindow.onDidEndTerminalShellExecution ??= () => ({ dispose: () => {} })
+
+			vi.spyOn(vscode.window, "onDidCloseTerminal").mockImplementation((handler) => {
+				closeHandler = handler
+				return { dispose: vi.fn() }
+			})
+
+			vi.spyOn(vscode.window, "onDidStartTerminalShellExecution").mockImplementation((handler) => {
+				startHandler = handler
+				return { dispose: vi.fn() }
+			})
+
+			vi.spyOn(vscode.window, "onDidEndTerminalShellExecution").mockImplementation((handler) => {
+				endHandler = handler
+				return { dispose: vi.fn() }
+			})
+
+			TerminalRegistry.initialize()
+		})
+
+		afterEach(() => {
+			// Reset so other test blocks aren't affected.
+			TerminalRegistry["isInitialized"] = false
+		})
+
+		// VS Code sets exitStatus before firing onDidCloseTerminal.
+		function markClosed(terminal: Terminal): void {
+			;(terminal.terminal as { exitStatus?: unknown }).exitStatus = { code: undefined }
+		}
+
+		// One chunk, then silence: the command is still running and the stream
+		// never closes on its own.
+		function pendingStream(): AsyncIterable<string> {
+			return (async function* () {
+				yield "partial output"
+				await new Promise<string>(() => {})
+			})()
+		}
+
+		// Let TerminalProcess.run()'s microtasks settle between events.
+		const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+		it("finalizes an attached running command with an unknown exit code when its terminal closes (#1362)", () => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			markClosed(terminal)
+			// TerminalProcess double provides command/emit/hasUnretrievedOutput.
+			const mockProcess = {
+				command: "git rebase -i",
+				emit: vi.fn(),
+				hasUnretrievedOutput: vi.fn().mockReturnValue(false),
+			} as unknown as TerminalProcess
+			terminal.process = mockProcess
+			terminal.busy = true
+			terminal.running = true
+
+			closeHandler(terminal.terminal)
+
+			// The closed terminal can never deliver onDidEndTerminalShellExecution
+			// or a D marker, so the close event itself must deliver the completion
+			// (unknown exit code) that unblocks TerminalProcess.run().
+			expect(mockProcess.emit).toHaveBeenCalledWith(
+				"shell_execution_complete",
+				expect.objectContaining({ exitCode: undefined }),
+			)
+			expect(terminal.busy).toBe(false)
+			expect(terminal.running).toBe(false)
+		})
+
+		it("does not re-finalize an already finished command when its terminal closes", () => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			markClosed(terminal)
+			const mockProcess = {
+				command: "echo done",
+				emit: vi.fn(),
+				hasUnretrievedOutput: vi.fn().mockReturnValue(false),
+			} as unknown as TerminalProcess
+			terminal.process = mockProcess
+			terminal.busy = false
+			terminal.running = false
+
+			closeHandler(terminal.terminal)
+
+			expect(mockProcess.emit).not.toHaveBeenCalled()
+		})
+
+		it("still cleans up the zsh tmp dir of a closing terminal without a command", () => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			markClosed(terminal)
+			terminal.process = undefined
+			terminal.busy = false
+			const cleanupSpy = vi.spyOn(ShellIntegrationManager, "zshCleanupTmpDir")
+
+			closeHandler(terminal.terminal)
+
+			expect(cleanupSpy).toHaveBeenCalledWith(terminal.id)
+		})
+
+		it.each([
+			["start", "end", "close"],
+			["start", "close", "end"],
+			["end", "start", "close"],
+			["end", "close", "start"],
+			["close", "start", "end"],
+			["close", "end", "start"],
+		])("resolves the run promise with exactly one completion for event order %j", async (first, second, third) => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			const mockExecution = {
+				commandLine: { value: "git rebase -i HEAD~3" },
+				read: vi.fn().mockReturnValue(pendingStream()),
+			} as unknown as vscode.TerminalShellExecution
+			vi.mocked(terminal.terminal.shellIntegration!.executeCommand).mockReturnValue(mockExecution)
+
+			const exited = vi.fn()
+			const result = terminal.runCommand("git rebase -i HEAD~3", {
+				onLine: () => {},
+				onCompleted: () => {},
+				onShellExecutionStarted: () => {},
+				onShellExecutionComplete: exited,
+			})
+			// Let TerminalProcess.run() reach its first await point.
+			await flush()
+
+			for (const event of [first, second, third]) {
+				if (event === "start") {
+					await startHandler({
+						terminal: terminal.terminal,
+						execution: mockExecution,
+					} as vscode.TerminalShellExecutionStartEvent)
+				} else if (event === "end") {
+					await endHandler({
+						terminal: terminal.terminal,
+						execution: mockExecution,
+						exitCode: 0,
+					} as vscode.TerminalShellExecutionEndEvent)
+				} else {
+					markClosed(terminal)
+					closeHandler(terminal.terminal)
+				}
+				await flush()
+			}
+
+			// No closed terminal may leave the command awaiting completion: the
+			// merged runCommand promise must resolve without the 5s stream
+			// timeout, with exactly one completion delivery (the one "exited"
+			// status the webview needs).
+			const outcome = await Promise.race([
+				result.then(() => "resolved"),
+				new Promise((resolve) => setTimeout(() => resolve("stuck"), 2_500)),
+			])
+			expect(outcome).toBe("resolved")
+			expect(exited).toHaveBeenCalledTimes(1)
+		})
+	})
 })

@@ -34,13 +34,30 @@ export class TerminalRegistry {
 		// should probably live elsewhere.
 
 		// Register handler for terminal close events to clean up temporary
-		// directories.
+		// directories and finalize any command still attached to the closing
+		// terminal.
 		const closeDisposable = vscode.window.onDidCloseTerminal((vsceTerminal) => {
-			const terminal = this.getTerminalByVSCETerminal(vsceTerminal)
+			// Match by identity without the isClosed() short-circuit: VS Code
+			// sets exitStatus before firing this event, so
+			// getTerminalByVSCETerminal would drop the entry and return
+			// undefined before any finalization could run (#1362).
+			const terminal = this.terminals.find((t) => t instanceof Terminal && t.terminal === vsceTerminal)
 
-			if (terminal) {
-				ShellIntegrationManager.zshCleanupTmpDir(terminal.id)
+			if (!terminal) {
+				return
 			}
+
+			// A terminal that closes while its command is still awaiting
+			// completion will never deliver onDidEndTerminalShellExecution or a
+			// D marker, so deliver the completion here with an unknown exit
+			// code (#1362). Without this the command stays "running" forever
+			// and the task stalls. busy is false once the command already
+			// completed, so this cannot double-finalize.
+			if (terminal.busy && terminal.process) {
+				terminal.shellExecutionComplete(TerminalProcess.interpretExitCode(undefined))
+			}
+
+			ShellIntegrationManager.zshCleanupTmpDir(terminal.id)
 		})
 
 		this.disposables.push(closeDisposable)
