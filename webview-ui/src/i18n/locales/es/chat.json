@@ -335,12 +335,12 @@
 		"title": "Zoo Code {{version}} publicado",
 		"support": "Apoya a Zoo Code dándonos una estrella en <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novedades de Zoo Code v3.98.2",
-			"highlight0": "💫Prueba Zoo Pass con GLM-5.3-Flash ilimitado gratis hasta el 1 de diciembre con cualquier saldo en tu cuenta de Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modelos: Usa Gemini 3.8 Flash y los nuevos modelos Gemini 4 Carbon, Hydrogen y Neon. Configura los niveles de pensamiento xhigh en Gemini.",
-			"highlight2": "🌐 API de Responses: Activa la compatibilidad con la API de Responses para proveedores compatibles con OpenAI. El razonamiento con uso de herramientas funciona en puntos finales que la requieren.",
-			"highlight3": "🔧 Correcciones: Las solicitudes de Gemini en Vertex ya no terminan con un turno del modelo. Las firmas de pensamiento de Gemini se mantienen intactas con LiteLLM. Las tareas de Ollama se condensan en el límite de contexto configurado."
+			"heading": "Novedades de Zoo Code v3.100.0",
+			"highlight0": "💬 Chats largos: Guarda historiales de conversación grandes con mucha menos memoria. Los argumentos de herramientas en streaming grandes y las transcripciones largas siguen siendo ágiles.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Modelos: Usa Z.AI GLM-5.4 con una ventana de contexto de 1M. Dirige los modelos de Azure AI Foundry por nombre de implementación en OpenAI nativo. Se añadió Amazon Ergo 1.0 en Bedrock.",
+			"highlight2": "🔧 Llamadas a herramientas: El razonamiento del proveedor se mantiene intacto a través de las llamadas a herramientas de Bedrock y del proxy de Gemini.",
+			"highlight3": "🛠️ Correcciones: El campo de ventana de contexto sigue siendo editable cuando lo borras."
 		}
 	},
 	"costs": {
