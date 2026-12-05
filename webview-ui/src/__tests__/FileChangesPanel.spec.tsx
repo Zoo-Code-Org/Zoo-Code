@@ -1,11 +1,17 @@
 import React from "react"
 import { act } from "@testing-library/react"
+import * as diff from "diff"
 import { fireEvent, render, screen } from "@/utils/test-utils"
 import type { ClineMessage } from "@roo-code/types"
 import { TranslationProvider } from "@/i18n/__mocks__/TranslationContext"
 import FileChangesPanel from "../components/chat/FileChangesPanel"
 
 const mockPostMessage = vi.fn()
+
+vi.mock("diff", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("diff")>()
+	return { ...actual, createTwoFilesPatch: vi.fn(actual.createTwoFilesPatch) }
+})
 
 vi.mock("@src/utils/vscode", () => ({
 	vscode: {
@@ -335,6 +341,91 @@ describe("FileChangesPanel", () => {
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
 		})
 
+		it("refreshes the current file after a subsequent API request, and when reopening the row", () => {
+			const edit = createEditWithOriginal({ originalContent: "original\n" })
+			const { rerender } = renderPanel([edit], "task-1")
+			expandRow()
+			const reply = (content: string | null) =>
+				respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content } })
+			reply("before write\n")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+before write")
+			const request: ClineMessage = { type: "say", say: "api_req_started", ts: TS + 1 }
+			rerender(
+				<TranslationProvider>
+					<FileChangesPanel clineMessages={[edit, request]} taskId="task-1" />
+				</TranslationProvider>,
+			)
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			reply("after write\n")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+after write")
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			expect(requestsOfType("readFileContent")).toHaveLength(3)
+			reply("")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-original")
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("the recorded diff")
+		})
+
+		it("reuses an expanded diff across renders and stops building it when the panel closes", () => {
+			const edit = createEditWithOriginal({ originalContent: "original\n" })
+			const patch = vi.mocked(diff.createTwoFilesPatch)
+			try {
+				const { rerender } = renderPanel([edit], "task-1")
+				expandRow()
+				respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "latest\n" } })
+				expect(patch).toHaveBeenCalledTimes(1)
+				const update: ClineMessage = { type: "say", say: "text", ts: TS + 1, partial: true, text: "thinking" }
+				rerender(
+					<TranslationProvider>
+						<FileChangesPanel clineMessages={[edit, update]} taskId="task-1" />
+					</TranslationProvider>,
+				)
+				expect(patch).toHaveBeenCalledTimes(1)
+				const panel = screen.getByRole("button", { name: /1 file/ })
+				fireEvent.click(panel)
+				rerender(
+					<TranslationProvider>
+						<FileChangesPanel
+							clineMessages={[edit, { ...update, text: "still thinking" }]}
+							taskId="task-1"
+						/>
+					</TranslationProvider>,
+				)
+				expect(patch).toHaveBeenCalledTimes(1)
+				fireEvent.click(panel)
+				expect(requestsOfType("readFileContent")).toHaveLength(2)
+				expect(patch).toHaveBeenCalledTimes(1)
+			} finally {
+				patch.mockClear()
+			}
+		})
+
+		it("keeps the recorded diff after a null file reply without retrying immediately", () => {
+			renderPanel([createEditWithOriginal({ originalContent: "original\n" })])
+			expandRow()
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: null } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+		})
+
+		it("ignores an old task reply before sending a queued file read for the new task", () => {
+			const messages = [createEditWithOriginal({ originalContent: "original\n" })]
+			const { rerender } = renderPanel(messages, "task-A")
+			expandRow()
+			rerender(
+				<TranslationProvider>
+					<FileChangesPanel clineMessages={messages} taskId="task-B" />
+				</TranslationProvider>,
+			)
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "old task\n" } })
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("old task")
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "new task\n" } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+new task")
+		})
+
 		it("keeps the recorded diff when the original cannot be loaded", () => {
 			renderPanel([createEditWithOriginal({ originalContentLength: 5000 })])
 			expandRow()
@@ -485,6 +576,7 @@ describe("FileChangesPanel", () => {
 					<FileChangesPanel clineMessages={[...first]} taskId="task-A" />
 				</TranslationProvider>,
 			)
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
 			fireEvent.click(screen.getByTestId("accordian-toggle"))
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "new line\n" } })
 
