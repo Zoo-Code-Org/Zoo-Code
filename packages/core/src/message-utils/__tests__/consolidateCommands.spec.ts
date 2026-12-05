@@ -109,6 +109,14 @@ describe("consolidateCommands", () => {
 		])
 	})
 
+	it("refreshes cached MCP request metadata even when its response is unchanged", () => {
+		const request: ClineMessage = { ts: 1, type: "ask", ask: "use_mcp_server", text: '{"server":"old"}' }
+		const response: ClineMessage = { ts: 2, type: "say", say: "mcp_server_response", text: "output" }
+		expect(consolidateCommands([request, response])[0]?.text).toBe('{"server":"old","response":"output"}')
+		request.text = '{"server":"new"}'
+		expect(consolidateCommands([request, response])[0]?.text).toBe('{"server":"new","response":"output"}')
+	})
+
 	it("invalidates cached text when MCP responses and command output shrink", () => {
 		const command: ClineMessage = { ts: 1, type: "ask", ask: "command", text: "run" }
 		const request: ClineMessage = { ts: 2, type: "ask", ask: "use_mcp_server", text: '{"server":"test"}' }
@@ -308,7 +316,7 @@ describe("consolidateCommands", () => {
 			const result = consolidateCommands(messages)
 
 			expect(result.length).toBe(1)
-			expect(result[0]!.ask).toBe("use_mcp_server")
+			expect(result[0]).toEqual(messages[0])
 		})
 
 		it("should handle multiple MCP responses", () => {
