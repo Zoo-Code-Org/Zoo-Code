@@ -5678,6 +5678,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Force aggressive truncation by keeping only 75% of the conversation history.
 			// A disabled auto-condense gates the emergency condense too (issue 2321):
 			// manageContext then falls back to the reversible sliding-window truncation.
+			// The provider already rejected this request, and contextTokens is the previous
+			// usage (an undercount of the rejected prompt), so the fallback truncation must
+			// not be gated on the allowedTokens line (PR 2860 review).
 			const truncateResult = await manageContext({
 				messages: this.apiConversationHistory,
 				totalTokens: contextTokens || 0,
@@ -5686,6 +5689,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				apiHandler: this.api,
 				autoCondenseContext,
 				autoCondenseContextPercent: FORCED_CONTEXT_REDUCTION_PERCENT,
+				forceFallbackTruncation: true,
 				// Pending refresh: read errors are tolerated here too; the refresh request reports them.
 				systemPrompt: this.pendingInstructionRefresh
 					? await this.getSystemPrompt(state, modelInfo, [])

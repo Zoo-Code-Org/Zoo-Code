@@ -3380,7 +3380,9 @@ describe("Cline", () => {
 					ts: index + 1,
 				}))
 
-			const createRestoredTask = async (state: ProviderState) => {
+			// contextTokens is the previous request's usage: the recovery reads it
+			// before the retry, so it never counts the prompt the provider rejected.
+			const createRestoredTask = async (state: ProviderState, contextTokens = 100_000) => {
 				vi.spyOn(mockProvider, "getState").mockResolvedValue(state)
 				const task = new Task({
 					provider: mockProvider,
@@ -3393,7 +3395,7 @@ describe("Cline", () => {
 					totalCost: 0,
 					totalTokensIn: 0,
 					totalTokensOut: 0,
-					contextTokens: 100_000,
+					contextTokens,
 				})
 				vi.spyOn(task.api, "getModel").mockReturnValue({ id: "ctx-model", info: ctxModelInfo })
 				vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
@@ -3433,6 +3435,36 @@ describe("Cline", () => {
 					expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
 					expect(say.mock.calls.some(([type]) => type === "sliding_window_truncation")).toBe(true)
 				}
+			})
+
+			// allowedTokens here is 50_000 * 0.9 - 1_024 = 43_976. The usage count after
+			// a rejection undercounts the prompt (previous usage plus an estimate), so
+			// it can sit below that line while the prompt does not fit. The recovery
+			// must still reduce the history, or the retry resends the rejected prompt
+			// until the retry cap (PR 2860 review).
+			it.each([
+				{ autoCondenseContext: false, label: "auto-condense disabled" },
+				{ autoCondenseContext: true, label: "auto-condense enabled under the forced threshold" },
+			])("truncates below the allowed line with $label", async ({ autoCondenseContext }) => {
+				const { task, say } = await createRestoredTask(providerStateWith({ autoCondenseContext }), 30_000)
+				const summarize = vi.mocked(summarizeConversation)
+				const callsBefore = summarize.mock.calls.length
+
+				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
+
+				// 30_000 of 50_000 is 60%: under the forced 75% threshold, so no condense runs.
+				expect(summarize.mock.calls.length).toBe(callsBefore)
+				expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
+				const truncationCall = say.mock.calls.find(([type]) => type === "sliding_window_truncation")
+				const reported = requireDefined(requireDefined(truncationCall)[8])
+				expect(reported.messagesRemoved).toBe(2)
+				expect(reported.prevContextTokens).toBeLessThan(43_976)
+				const truncatedHistory = requireDefined(
+					vi.mocked(task.overwriteApiConversationHistory).mock.calls.at(-1),
+				)[0]
+				expect(
+					truncatedHistory.filter((message) => message.truncationParent === reported.truncationId),
+				).toHaveLength(2)
 			})
 		})
 

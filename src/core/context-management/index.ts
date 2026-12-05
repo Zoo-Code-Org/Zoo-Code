@@ -287,6 +287,15 @@ export type ContextManagementOptions = {
 	 * (contextWindow - reserved output) instead of the full window. Others leave it undefined.
 	 */
 	useAvailableInputForContextPercent?: boolean
+	/**
+	 * Emergency recovery only (handleContextWindowExceededError): the provider already
+	 * rejected the request for context length, so the fallback truncation runs even when
+	 * the counted tokens sit below allowedTokens. The count is the previous usage plus an
+	 * estimate and can undercount the rejected prompt; without this gate the retry would
+	 * resend the unchanged history until the retry cap (PR 2860 review). The automatic
+	 * trigger leaves it unset: no rejection yet, so the count line decides.
+	 */
+	forceFallbackTruncation?: boolean
 }
 
 export type ContextManagementResult = SummarizeResponse & {
@@ -321,6 +330,7 @@ export async function manageContext({
 	cwd,
 	rooIgnoreController,
 	useAvailableInputForContextPercent,
+	forceFallbackTruncation,
 }: ContextManagementOptions): Promise<ContextManagementResult> {
 	let error: string | undefined
 	let errorDetails: string | undefined
@@ -395,8 +405,10 @@ export async function manageContext({
 		}
 	}
 
-	// Fall back to sliding window truncation if needed
-	if (prevContextTokens > allowedTokens) {
+	// Fall back to sliding window truncation if needed. After a provider rejection
+	// (forceFallbackTruncation) the count is no evidence that the prompt fits, so the
+	// reduction runs regardless of allowedTokens.
+	if (forceFallbackTruncation || prevContextTokens > allowedTokens) {
 		const truncationResult = truncateConversation(messages, 0.5, taskId)
 
 		// Calculate new context tokens after truncation by counting the messages the

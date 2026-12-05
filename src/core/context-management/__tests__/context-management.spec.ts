@@ -685,6 +685,47 @@ describe("Context Management", () => {
 			summarizeSpy.mockRestore()
 		})
 
+		it("should truncate below the allowed line when forceFallbackTruncation is set (PR 2860 review)", async () => {
+			// The recovery after a provider rejection: the count is the previous
+			// usage plus an estimate, so it can sit below allowedTokens while the
+			// prompt does not fit. The rejection, not the count, gates the reduction.
+			vi.clearAllMocks()
+			const summarizeSpy = vi.spyOn(condenseModule, "summarizeConversation")
+
+			const maxTokens = 30000
+			const modelInfo = createModelInfo(100000, maxTokens)
+			const allowedTokens = modelInfo.contextWindow * (1 - TOKEN_BUFFER_PERCENTAGE) - maxTokens // 60000
+			const totalTokens = allowedTokens - 1000
+			const messagesWithSmallContent = [
+				...messages.slice(0, -1),
+				{ ...messages[messages.length - 1], content: "" },
+			]
+
+			const result = await manageContext({
+				messages: messagesWithSmallContent,
+				totalTokens,
+				contextWindow: modelInfo.contextWindow,
+				maxTokens: modelInfo.maxTokens,
+				apiHandler: mockApiHandler,
+				autoCondenseContext: false,
+				autoCondenseContextPercent: 100,
+				systemPrompt: "System prompt",
+				taskId,
+				profileThresholds: {},
+				currentProfileId: "default",
+				forceFallbackTruncation: true,
+			})
+
+			expect(summarizeSpy).not.toHaveBeenCalled()
+			// The count stays below the line: only the forced gate lets this through.
+			expect(result.prevContextTokens).toBeLessThan(allowedTokens)
+			expect(result.truncationId).toBeDefined()
+			expect(result.messagesRemoved).toBe(2)
+			expect(result.messages.length).toBe(6) // 5 original + 1 marker
+
+			summarizeSpy.mockRestore()
+		})
+
 		it("should not call summarizeConversation when autoCondenseContext is false", async () => {
 			// Reset any previous mock calls
 			vi.clearAllMocks()
