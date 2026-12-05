@@ -252,11 +252,42 @@ describe("ChatView approval button behavior", () => {
 		})
 	})
 
-	function invoke(invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick", text?: string) {
+	function invoke(
+		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick",
+		text?: string,
+		images?: string[],
+	) {
 		act(() => {
-			window.dispatchEvent(new MessageEvent("message", { data: { type: "invoke", invoke, text } }))
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "invoke", invoke, text, images } }))
 		})
 	}
+
+	it.each([false, true])(
+		"sends inserted images in order with an existing selection: %s",
+		async (hasSelectedImage) => {
+			renderChatView()
+			const composer = screen.getByRole("textbox")
+			fireEvent.input(composer, { target: { value: "my response" } })
+			const selected = "data:image/png;base64,c2VsZWN0ZWQ="
+			const inserted = "data:image/png;base64,aW5zZXJ0ZWQ="
+			if (hasSelectedImage) {
+				act(() => {
+					window.dispatchEvent(
+						new MessageEvent("message", { data: { type: "selectedImages", images: [selected] } }),
+					)
+				})
+			}
+			invoke("setChatBoxMessage", "editor context", [inserted])
+			fireEvent.keyDown(composer, { key: "Enter" })
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "newTask",
+					text: "my response editor context",
+					images: hasSelectedImage ? [selected, inserted] : [inserted],
+				}),
+			)
+		},
+	)
 
 	it("appends generated context to the current draft before approving from the extension", async () => {
 		renderChatView()
