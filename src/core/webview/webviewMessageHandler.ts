@@ -891,7 +891,8 @@ export const webviewMessageHandler = async (
 					} else if (
 						key === "mcp.dynamicLoad.threshold" ||
 						key === "mcp.dynamicLoad.initialK" ||
-						key === "mcp.dynamicLoad.searchTurns"
+						key === "mcp.dynamicLoad.searchTurns" ||
+						key === "mcp.dynamicLoad.searchK"
 					) {
 						const parsed = globalSettingsSchema.shape[key].safeParse(value)
 						if (!parsed.success) {

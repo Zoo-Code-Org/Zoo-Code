@@ -57,6 +57,7 @@ import {
 	providerIdentifiers,
 	type MentionSegment,
 	attachedMcpToolNamesSchema,
+	resolveMcpDynamicLoadSettings,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -101,7 +102,7 @@ import { SYSTEM_PROMPT } from "../prompts/system"
 import type { InstructionFailureCollector } from "../prompts/sections/custom-instructions"
 import { partitionDisabledToolsForProtocol } from "../prompts/tools/effective-tool-policy"
 import { buildNativeToolsArrayWithRestrictions } from "./build-tools"
-import { McpToolSelection, type McpSelectionLimits } from "./mcpToolSelection"
+import { McpToolSelection, type McpSelectionLimits, type McpToolMatch } from "./mcpToolSelection"
 import { McpToolStatusTracker } from "./mcpToolStatus"
 import type { ToolDoc } from "../../services/tools/types"
 
@@ -441,6 +442,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.pendingInstructionRefresh = true
 		this.instructionRefreshWarned = false
 		this.instructionRefreshGeneration++
+	}
+
+	/** Spec: McpToolSelectionLifecycle Condense. Each condensation path calls this after a summary. */
+	private afterSummary(): void {
+		this.armInstructionRefresh()
+		this.mcpToolSelection.reset()
 	}
 
 	// TaskStatus
@@ -797,6 +804,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const savedMcpToolNames = attachedMcpToolNamesSchema.parse(historyItem?.attachedMcpToolNames)
 		this.mcpToolSelection = new McpToolSelection(
 			savedMcpToolNames,
+			() => this.persistMcpToolSelection(),
 			undefined,
 			historyItem?.mcpToolSelectionEpoch,
 			historyItem?.mcpToolSelectionMessageIndex,
@@ -2854,8 +2862,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			return
 		}
 		if (summary) {
-			this.armInstructionRefresh()
-			this.mcpToolSelection.reset()
+			this.afterSummary()
 		}
 		await this.overwriteApiConversationHistory(messages)
 
@@ -3124,15 +3131,26 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			limits,
 			this.metadata.task ?? "",
 			this.apiConversationHistory,
-			async () => {
-				try {
-					if (!(await this.saveClineMessages(true, true)))
-						throw new Error("Failed to save MCP tool selection")
-				} catch (error) {
-					console.error("[Task] Failed to persist MCP tool selection; keeping in-memory selection:", error)
-				}
-			},
 		)
+	}
+
+	public async loadMcpTools(query: string): Promise<McpToolMatch[] | undefined> {
+		const state = await this.providerRef.deref()?.getState()
+		const { searchK } = resolveMcpDynamicLoadSettings(
+			undefined,
+			undefined,
+			undefined,
+			state?.["mcp.dynamicLoad.searchK"],
+		)
+		return this.mcpToolSelection.load(query, searchK)
+	}
+
+	private async persistMcpToolSelection(): Promise<void> {
+		try {
+			if (!(await this.saveClineMessages(true, true))) throw new Error("Failed to save MCP tool selection")
+		} catch (error) {
+			console.error("[Task] Failed to persist MCP tool selection; keeping in-memory selection:", error)
+		}
 	}
 
 	private async startTask(task?: string, images?: string[]): Promise<void> {
@@ -5723,8 +5741,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (this.abort || this.abandoned) return
 
 			if (truncateResult.summary) {
-				this.armInstructionRefresh()
-				this.mcpToolSelection.reset()
+				this.afterSummary()
 			}
 			if (truncateResult.messages !== this.apiConversationHistory) {
 				await this.overwriteApiConversationHistory(truncateResult.messages)
@@ -6001,8 +6018,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				if (this.abort || this.abandoned) return
 
 				if (truncateResult.summary) {
-					this.armInstructionRefresh()
-					this.mcpToolSelection.reset()
+					this.afterSummary()
 				}
 				if (truncateResult.messages !== this.apiConversationHistory) {
 					await this.overwriteApiConversationHistory(truncateResult.messages)

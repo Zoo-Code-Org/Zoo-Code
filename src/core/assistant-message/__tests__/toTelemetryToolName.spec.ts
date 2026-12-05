@@ -30,6 +30,10 @@ describe("toTelemetryToolName", () => {
 		expect(toTelemetryToolName("mcp_my_server_do_thing", false, undefined)).toBe("use_mcp_tool")
 	})
 
+	it("keeps mcp_load as its own name", () => {
+		expect(toTelemetryToolName("mcp_load", false, undefined)).toBe("mcp_load")
+	})
+
 	it("maps a malformed mcp_ tool name to use_mcp_tool", () => {
 		expect(toTelemetryToolName("mcp_", false, undefined)).toBe("use_mcp_tool")
 	})

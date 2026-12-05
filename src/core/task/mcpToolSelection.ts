@@ -1,4 +1,4 @@
-import { MAX_ATTACHED_DURING_ROLLING, resolveMcpDynamicLoadSettings } from "@roo-code/types"
+import { MAX_ATTACHED_DURING_ROLLING } from "@roo-code/types"
 import { ToolRouter } from "../../services/tools/ToolRouter"
 import type { ToolDoc } from "../../services/tools/types"
 import { buildMcpToolName, isMcpTool, normalizeMcpToolName } from "../../utils/mcp-name"
@@ -9,10 +9,17 @@ const SUPPLEMENTAL_K = 7
 const USER_MESSAGE_TAG = "<user_message>"
 
 type RankFn = (query: string, scope: ToolDoc[], k: number) => Promise<string[]>
+type PersistFn = () => Promise<void>
 
 export interface McpSelectionLimits {
 	initialK: number
 	searchTurns: number
+}
+
+export interface McpToolMatch {
+	name: string
+	description: string
+	added: boolean
 }
 
 interface CatalogEntry {
@@ -25,10 +32,12 @@ interface CatalogEntry {
 export class McpToolSelection {
 	readonly names: Set<string>
 	initialized: boolean
-	private pending?: Promise<void>
+	private pending?: Promise<unknown>
+	private scope: ToolDoc[] = []
 
 	constructor(
-		savedNames?: string[],
+		savedNames: string[] | undefined,
+		private readonly persist: PersistFn,
 		private readonly rank: RankFn = (query, scope, k) => ToolRouter.getInstance().attachInitial(query, scope, k),
 		public epoch = 0,
 		public lastRankedMessage = -1,
@@ -45,17 +54,51 @@ export class McpToolSelection {
 		this.initialized = false
 	}
 
+	/** limits must come from resolveMcpDynamicLoadSettings. */
 	async initialize(
 		scope: ToolDoc[],
 		limits: McpSelectionLimits,
 		taskText: string,
 		history: ApiMessage[],
-		persist: () => Promise<void>,
 	): Promise<void> {
+		await this.serialize(() => {
+			this.scope = scope
+			return this.select(scope, limits, taskText.trim(), history)
+		})
+	}
+
+	/**
+	 * Spec: Load, LoadAddsNew. Rank the unattached tools of the newest gated build, so attached tools cannot
+	 * take every slot. With no new match, rank the whole scope to report the attached matches.
+	 * Returns undefined after a reset.
+	 */
+	async load(query: string, k: number): Promise<McpToolMatch[] | undefined> {
+		return this.serialize(async () => {
+			if (!this.initialized) return undefined
+			const epoch = this.epoch
+			const scope = this.scope
+			const unattached = scope.filter((tool) => !this.names.has(toolName(tool)))
+			const newMatches = await this.rank(query, unattached, k)
+			const ranked = newMatches.length > 0 ? newMatches : await this.rank(query, scope, k)
+			if (this.epoch !== epoch) return undefined
+			const firstByName = new Map<string, ToolDoc>()
+			for (const tool of scope) if (!firstByName.has(toolName(tool))) firstByName.set(toolName(tool), tool)
+			const matches = ranked.flatMap((name) => {
+				const tool = firstByName.get(name)
+				return tool ? [{ name, description: tool.description, added: !this.names.has(name) }] : []
+			})
+			for (const match of matches) this.names.add(match.name)
+			if (matches.some((match) => match.added)) await this.persist()
+			return this.epoch === epoch ? matches : undefined
+		})
+	}
+
+	private async serialize<T>(work: () => Promise<T>): Promise<T> {
 		while (this.pending) await this.pending
-		this.pending = this.select(scope, limits, taskText.trim(), history, persist)
+		const run = work()
+		this.pending = run
 		try {
-			await this.pending
+			return await run
 		} finally {
 			this.pending = undefined
 		}
@@ -66,7 +109,6 @@ export class McpToolSelection {
 		limits: McpSelectionLimits,
 		taskText: string,
 		history: ApiMessage[],
-		persist: () => Promise<void>,
 	): Promise<void> {
 		const epoch = this.epoch
 		let rankedMessage = this.lastRankedMessage
@@ -80,7 +122,7 @@ export class McpToolSelection {
 			!this.initialized || (this.names.size > 0 && !catalog.some((entry) => this.names.has(entry.name)))
 		const { messageIndex, text, turnsSinceSummary } = readUserHistory(history)
 		const query = text || (fullRank ? taskText : "")
-		const { initialK, searchTurns } = resolveMcpDynamicLoadSettings(undefined, limits.initialK, limits.searchTurns)
+		const { initialK, searchTurns } = limits
 		const supplement =
 			!fullRank &&
 			searchTurns > 1 &&
@@ -102,7 +144,7 @@ export class McpToolSelection {
 		for (const name of selected) this.names.add(name)
 		this.lastRankedMessage = rankedMessage
 		this.initialized = true
-		await persist()
+		await this.persist()
 	}
 
 	/** Spec: CapTo. The room is 0 when initialK already exceeds the cap. */
