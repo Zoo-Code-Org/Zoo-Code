@@ -36,6 +36,22 @@ describe("clineMessageSchema autoApprovalDecision", () => {
 	})
 })
 
+describe("clineMessageSchema toolApproval", () => {
+	it.each(["approved", "rejected", "finalized"] as const)("accepts %s", (toolApproval) => {
+		expect(clineMessageSchema.safeParse({ ts: 1, type: "ask", ask: "tool", toolApproval }).success).toBe(true)
+	})
+
+	it("accepts a record without an outcome (asks that predate the field)", () => {
+		expect(clineMessageSchema.safeParse({ ts: 1, type: "ask", ask: "tool" }).success).toBe(true)
+	})
+
+	it("rejects an unknown outcome", () => {
+		expect(clineMessageSchema.safeParse({ ts: 1, type: "ask", ask: "tool", toolApproval: "maybe" }).success).toBe(
+			false,
+		)
+	})
+})
+
 describe("clineMessageSchema instruction refresh warning", () => {
 	it("preserves source paths and error codes in warning text", () => {
 		const message: ClineMessage = {
