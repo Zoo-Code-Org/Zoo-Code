@@ -32,7 +32,7 @@
 		"@types/vscode": "1.100.0",
 		"@vscode/test-electron": "2.5.2",
 		"dotenv-cli": "11.0.0",
-		"glob": "11.1.0",
+		"glob": "14.0.6",
 		"mocha": "11.8.0",
 		"rimraf": "6.0.1"
 	}
