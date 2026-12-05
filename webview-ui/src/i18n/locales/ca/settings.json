@@ -547,6 +547,10 @@
 			"off": "Desactivat",
 			"description": "Torna a enviar al model el raonament anterior en text pla. Automàtic segueix la detecció del model; Activat l'envia sempre; Desactivat no l'envia mai. No activa la generació de raonament ni amaga el raonament al xat."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "Tokens de sortida màxims",
+			"description": "Substitueix el límit de sortida enviat amb cada petició. Un valor igual o superior a la finestra de context s'ignora, i la petició s'envia sense límit de sortida."
+		},
 		"litellmApiKey": "Clau API de LiteLLM",
 		"litellmBaseUrl": "URL base de LiteLLM",
 		"awsCredentials": "Credencials d'AWS",

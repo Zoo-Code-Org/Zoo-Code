@@ -22,6 +22,12 @@ import { Button } from "@src/components/ui"
 import { inputEventTransform } from "../transforms"
 import { ModelPicker } from "../ModelPicker"
 
+const toPositiveInteger = (value: string): number | undefined => {
+	if (!value) return undefined
+	const parsed = Number(value)
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
 type LiteLLMProps = {
 	apiConfiguration: ProviderSettings
 	setApiConfigurationField: (field: keyof ProviderSettings, value: ProviderSettings[keyof ProviderSettings]) => void
@@ -185,6 +191,20 @@ export const LiteLLM = ({
 				errorMessage={modelValidationError}
 				simplifySettings={simplifySettings}
 			/>
+
+			<VSCodeTextField
+				value={apiConfiguration.modelMaxTokens?.toString() ?? ""}
+				onInput={(e) =>
+					setApiConfigurationField("modelMaxTokens", toPositiveInteger((e.target as HTMLInputElement).value))
+				}
+				placeholder={t("settings:placeholders.numbers.maxTokens")}
+				className="w-full"
+				data-testid="litellm-max-output-tokens">
+				<label className="block font-medium mb-1">{t("settings:providers.litellmMaxOutputTokens.label")}</label>
+			</VSCodeTextField>
+			<div className="text-sm text-vscode-descriptionForeground -mt-2">
+				{t("settings:providers.litellmMaxOutputTokens.description")}
+			</div>
 
 			{/* Show prompt caching option if the selected model supports it */}
 			{(() => {

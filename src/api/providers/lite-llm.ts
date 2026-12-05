@@ -47,6 +47,7 @@ import {
 } from "./utils/abort-signal"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import { createTimeoutError, getRequestTimeoutMs } from "./utils/request-timeout"
+import { resolveLiteLLMRequestMaxTokens } from "./utils/litellm-max-tokens"
 
 const LITELLM_DEFAULT_BASE_URL = "http://localhost:4000"
 
@@ -225,8 +226,11 @@ export class LiteLLMHandler extends RouterProvider implements SingleCompletionHa
 			enhancedMessages = openAiMessages
 		}
 
-		// Required by some providers; others default to max tokens allowed
-		const maxTokens: number | undefined = info.maxTokens ?? undefined
+		// Required by some providers; others default to max tokens allowed. A
+		// positive modelMaxTokens profile setting overrides the fetched limit,
+		// and a cap that fills the whole window is omitted: prompt plus output
+		// would exceed the window, so the proxy always rejects such a request.
+		const maxTokens: number | undefined = resolveLiteLLMRequestMaxTokens(this.options, info)
 
 		// Check if this is a GPT-5 model that requires max_completion_tokens instead of max_tokens
 		const usesMaxCompletionTokens = this.isGpt5(modelId) || info.requiresResponsesApi
@@ -464,6 +468,10 @@ export class LiteLLMHandler extends RouterProvider implements SingleCompletionHa
 		const usesMaxCompletionTokens = this.isGpt5(modelId) || info.requiresResponsesApi
 		const reasoningEffort = this.getReasoningEffort(info)
 
+		// Same rule as createMessage: the profile setting overrides the fetched
+		// limit, and a cap that fills the whole window is omitted.
+		const maxTokens: number | undefined = resolveLiteLLMRequestMaxTokens(this.options, info)
+
 		// The absolute deadline is enforced THROUGH the SDK call, not just as a
 		// per-attempt timeout: the SDK's `timeout` option bounds one attempt,
 		// and its default two retries each add a backoff sleep that is not
@@ -493,10 +501,10 @@ export class LiteLLMHandler extends RouterProvider implements SingleCompletionHa
 			}
 
 			// Newer OpenAI models require max_completion_tokens instead of the deprecated max_tokens parameter.
-			if (usesMaxCompletionTokens && info.maxTokens) {
-				requestOptions.max_completion_tokens = info.maxTokens
-			} else if (info.maxTokens) {
-				requestOptions.max_tokens = info.maxTokens
+			if (usesMaxCompletionTokens && maxTokens) {
+				requestOptions.max_completion_tokens = maxTokens
+			} else if (maxTokens) {
+				requestOptions.max_tokens = maxTokens
 			}
 
 			// Build request options with abortSignal and/or timeout. Per the
