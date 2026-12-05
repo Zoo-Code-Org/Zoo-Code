@@ -274,7 +274,10 @@ export async function listCommands(options: BaseListOptions): Promise<void> {
 export async function listModes(options: BaseListOptions): Promise<void> {
 	const format = parseFormat(options.format)
 
-	await withHostAndSignalHandlers(options, { ephemeral: true }, async (host) => {
+	await withHostAndSignalHandlers(options, { ephemeral: false }, async (host) => {
+		// Persistent storage: an ephemeral host reads a fresh temp globalStorage,
+		// where the CustomModesManager sees no custom modes, and the listing
+		// would show only the built-ins.
 		const modes = await requestModes(host)
 
 		if (format === "json") {
