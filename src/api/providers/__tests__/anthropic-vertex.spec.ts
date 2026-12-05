@@ -4,7 +4,7 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import { AnthropicVertex } from "@anthropic-ai/vertex-sdk"
 import { GoogleAuth } from "google-auth-library"
 
-import { VERTEX_1M_CONTEXT_MODEL_IDS } from "@roo-code/types"
+import { VERTEX_1M_CONTEXT_MODEL_IDS, vertexDefaultModelId } from "@roo-code/types"
 
 import { AnthropicVertexHandler } from "../anthropic-vertex"
 import { MAX_TIMEOUT_MS } from "../utils/abort-signal"
@@ -2433,5 +2433,84 @@ describe("VertexHandler", () => {
 				arguments: '"London"}',
 			})
 		})
+	})
+})
+
+describe("AnthropicVertexHandler model resolution", () => {
+	const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "user message" }]
+
+	const stubCreate = (handler: AnthropicVertexHandler, mockCreate: ReturnType<typeof vitest.fn>) => {
+		// The handler's client is private; reach it once here rather than casting at
+		// each call site. `messages.create` is replaced with a plain vitest mock.
+		const client = handler["client"] as unknown as { messages: { create: unknown } }
+		client.messages.create = mockCreate
+	}
+
+	it("stops createMessage with an error that names the provider and requested model ID", async () => {
+		const handler = new AnthropicVertexHandler({
+			apiModelId: "claude-unknown-99",
+			vertexProjectId: "test-project",
+		})
+		const mockCreate = vitest.fn()
+		stubCreate(handler, mockCreate)
+
+		await expect(collectStream(handler.createMessage("system prompt", messages))).rejects.toThrow(
+			'Anthropic Vertex: the selected model "claude-unknown-99" is not in the model registry',
+		)
+
+		expect(mockCreate).not.toHaveBeenCalled()
+	})
+
+	it("stops completePrompt with the same error when the selected model is not in the model list", async () => {
+		const handler = new AnthropicVertexHandler({
+			apiModelId: "claude-unknown-99",
+			vertexProjectId: "test-project",
+		})
+		const mockCreate = vitest.fn()
+		stubCreate(handler, mockCreate)
+
+		await expect(handler.completePrompt("test prompt")).rejects.toThrow(
+			'Anthropic Vertex: the selected model "claude-unknown-99" is not in the model registry',
+		)
+
+		expect(mockCreate).not.toHaveBeenCalled()
+	})
+
+	it("resolves the provider default when no model was selected", async () => {
+		const handler = new AnthropicVertexHandler({ vertexProjectId: "test-project" })
+		const mockCreate = vitest.fn().mockImplementation(async () =>
+			asyncStreamFrom([
+				{
+					type: "message_start",
+					message: { usage: { input_tokens: 10, output_tokens: 5 } },
+				},
+			]),
+		)
+		stubCreate(handler, mockCreate)
+
+		await collectStream(handler.createMessage("system prompt", messages))
+
+		expect(mockCreate).toHaveBeenCalled()
+		expect(mockCreate.mock.calls[0][0]).toMatchObject({ model: vertexDefaultModelId })
+	})
+
+	it("sends a registered model ID unchanged", async () => {
+		const handler = new AnthropicVertexHandler({
+			apiModelId: "claude-3-5-sonnet-v2@20241022",
+			vertexProjectId: "test-project",
+		})
+		const mockCreate = vitest.fn().mockImplementation(async () =>
+			asyncStreamFrom([
+				{
+					type: "message_start",
+					message: { usage: { input_tokens: 10, output_tokens: 5 } },
+				},
+			]),
+		)
+		stubCreate(handler, mockCreate)
+
+		await collectStream(handler.createMessage("system prompt", messages))
+
+		expect(mockCreate.mock.calls[0][0]).toMatchObject({ model: "claude-3-5-sonnet-v2@20241022" })
 	})
 })
