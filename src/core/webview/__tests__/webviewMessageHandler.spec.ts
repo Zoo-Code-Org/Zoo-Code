@@ -129,6 +129,11 @@ const mockClineProvider = {
 	},
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
+	// webviewDidLaunch needs these: setViewStateId registers the echoed pair, and the
+	// launch case reads the mcp hub and the profile list after posting state.
+	setViewStateId: vi.fn(),
+	getMcpHub: vi.fn(),
+	providerSettingsManager: { listConfig: vi.fn().mockResolvedValue(undefined) },
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
 	getTaskWithId: vi.fn(),
@@ -3316,5 +3321,32 @@ describe("updateSettings with the display settings", () => {
 
 		expect(mockClineProvider.log).not.toHaveBeenCalled()
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("constructor", "x")
+	})
+})
+
+describe("webviewMessageHandler - view-state echo on webviewDidLaunch", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mockClineProvider.getState = vi.fn().mockResolvedValue({ apiConfiguration: {} })
+		mockClineProvider.contextProxy.getValue = vi.fn().mockReturnValue(undefined)
+		mockClineProvider.customModesManager.getCustomModes = vi.fn().mockResolvedValue([])
+	})
+
+	it("registers the echoed view id and claim before the state is posted", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: "webviewDidLaunch",
+			viewStateId: "view-1",
+			viewStateClaim: "claim-1",
+		})
+
+		const registered = vi.mocked(mockClineProvider.setViewStateId)
+		expect(registered).toHaveBeenCalledTimes(1)
+		expect(registered).toHaveBeenCalledWith("view-1", "claim-1")
+		// Ordering, not just presence: the state posted on launch is the state of the view
+		// selection the host has adopted, so registering the echo afterwards would post the
+		// default selection and the reloaded webview would show the wrong profile/mode.
+		expect(registered.mock.invocationCallOrder[0]).toBeLessThan(
+			vi.mocked(mockClineProvider.postStateToWebview).mock.invocationCallOrder[0],
+		)
 	})
 })

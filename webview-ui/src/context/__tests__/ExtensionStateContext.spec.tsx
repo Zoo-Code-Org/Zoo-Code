@@ -23,6 +23,22 @@ import {
 	createInitialExtensionState,
 } from "../ExtensionStateContext"
 import { StringCache } from "@/utils/stringCache"
+import { vscode } from "@/utils/vscode"
+
+// An in-memory stand-in for the webview state api: it survives the remount that simulates a
+// reload, which is what the view-state echo has to do.
+const webviewState = vi.hoisted<{ current: unknown }>(() => ({ current: undefined }))
+
+vi.mock("@/utils/vscode", () => ({
+	vscode: {
+		postMessage: vi.fn(),
+		getState: vi.fn(() => webviewState.current),
+		setState: vi.fn((state: unknown) => {
+			webviewState.current = state
+			return state
+		}),
+	},
+}))
 
 const TestComponent = () => {
 	const {
@@ -1139,5 +1155,51 @@ describe("mergeExtensionState", () => {
 			expect(result.clineMessages).toBe(newMessages)
 			expect(result.clineMessagesSeq).toBe(1)
 		})
+	})
+})
+
+describe("view state claim round trip", () => {
+	beforeEach(() => {
+		webviewState.current = undefined
+		vi.mocked(vscode.postMessage).mockClear()
+	})
+
+	const launchMessages = () =>
+		vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map(([message]) => message)
+			.filter((message) => message.type === "webviewDidLaunch")
+
+	it("stores the claim the host delivered and echoes both fields on the next launch", () => {
+		const first = render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		// A fresh webview has nothing stored yet, so it mints its own id: a host-minted id would
+		// not survive the reload, because that reload recreates the host provider too.
+		expect(launchMessages()[0]?.viewStateId).toEqual(expect.any(String))
+
+		const claim: ExtensionMessage = {
+			type: "viewStateClaim",
+			viewStateId: "view-1",
+			viewStateClaim: "claim-1",
+		}
+		act(() => window.dispatchEvent(new MessageEvent("message", { data: claim })))
+		first.unmount()
+
+		// A reload re-runs the launch handshake in a new document; only the webview state
+		// survives it, so the pair has to come back out of there.
+		vi.mocked(vscode.postMessage).mockClear()
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		expect(launchMessages()).toEqual([
+			{ type: "webviewDidLaunch", viewStateId: "view-1", viewStateClaim: "claim-1" },
+		])
 	})
 })

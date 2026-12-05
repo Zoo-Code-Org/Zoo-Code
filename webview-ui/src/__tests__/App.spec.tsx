@@ -153,6 +153,9 @@ vi.mock("@src/i18n/TranslationContext", () => {
 vi.mock("@src/context/ExtensionStateContext", () => ({
 	useExtensionState: () => mockUseExtensionState(),
 	ExtensionStateContextProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+	// The double has no webview state to echo from, which is exactly what the real helper
+	// returns when the webview state api is unavailable.
+	viewStateLaunchMessage: () => ({ type: "webviewDidLaunch" }),
 }))
 
 // Mock environment variables
