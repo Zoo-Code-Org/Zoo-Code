@@ -540,6 +540,25 @@ describe("abort-signal utilities", () => {
 			expect((caught as Error).name).toBe("AbortError")
 			expect((caught as Error).message).toBe("This operation was aborted")
 		})
+
+		it("attaches the signal's own reason as the cause", () => {
+			// The name and message are the caller-facing half of the contract; the cause is the
+			// diagnostic half, so a guard rejection can still say which failure the stop caused.
+			const controller = new AbortController()
+			const reason = new Error("caller gave up before the request")
+			controller.abort(reason)
+
+			let caught: unknown
+			try {
+				throwIfAborted(controller.signal)
+			} catch (error) {
+				caught = error
+			}
+
+			expect((caught as Error).name).toBe("AbortError")
+			expect((caught as Error).message).toBe("This operation was aborted")
+			expect((caught as Error).cause).toBe(reason)
+		})
 	})
 
 	describe("isRequestAborted", () => {
@@ -598,6 +617,25 @@ describe("abort-signal utilities", () => {
 
 		it("interpolates the provider name", () => {
 			expect(createAbortError("Qwen Code").message).toBe("The Qwen Code request was aborted")
+		})
+
+		it("keeps the supplied cause under the contract name and message", () => {
+			const cause = new Error("socket reset by peer")
+			const error = createAbortError("OpenAI", cause)
+
+			expect(error.name).toBe("AbortError")
+			expect(error.message).toBe("The OpenAI request was aborted")
+			expect(error.cause).toBe(cause)
+		})
+
+		it("leaves the cause unset when the caller supplies none", () => {
+			const error = createAbortError("OpenAI")
+
+			expect(error.name).toBe("AbortError")
+			expect(error.message).toBe("The OpenAI request was aborted")
+			// A bare new Error(message, { cause: undefined }) defines the property, so the absence is
+			// asserted rather than compared with undefined.
+			expect("cause" in error).toBe(false)
 		})
 
 		it("returns a fresh error on each call", () => {
