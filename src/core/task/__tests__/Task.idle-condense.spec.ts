@@ -680,8 +680,10 @@ describe("Task idle condensing — reset and cancel", () => {
 		expect(maybeStart).not.toHaveBeenCalled()
 	})
 
-	test("reset re-arms the countdown only while a timer is armed", async () => {
+	test("reset falls back to the full gate only when no armed wait is recorded", async () => {
 		const { task } = buildTask()
+		// A hand-set timer has no recorded wait, so the reset cannot re-arm
+		// synchronously and must run the shared arming path instead.
 		task["idleCondenseTimeoutRef"] = setTimeout(() => {}, 30_000)
 		const maybeStart = vi.fn(async (): Promise<"declined"> => "declined")
 		task["maybeStartIdleCondenseTimer"] = maybeStart
@@ -692,6 +694,31 @@ describe("Task idle condensing — reset and cancel", () => {
 		expect(maybeStart).toHaveBeenCalledTimes(1)
 		// The old countdown was cleared and the stub does not re-arm.
 		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
+	})
+
+	test("reset re-arms with the recorded wait without re-running the gate", async () => {
+		const { task, getState } = buildTask()
+		// Arm through the real path so the wait (30s) is recorded.
+		await task["maybeStartIdleCondenseTimer"]()
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+		const callsAfterArm = getState.mock.calls.length
+		const maybeStart = vi.fn(async (): Promise<"declined"> => "declined")
+		task["maybeStartIdleCondenseTimer"] = maybeStart
+
+		// Two consecutive keystrokes.
+		task.resetIdleCondenseTimer()
+		task.resetIdleCondenseTimer()
+		await vi.advanceTimersByTimeAsync(0)
+
+		// A keystroke costs only timer work: no gate evaluation and therefore
+		// no provider-state read per character typed.
+		expect(maybeStart).not.toHaveBeenCalled()
+		expect(getState.mock.calls.length).toBe(callsAfterArm)
+		// A fresh countdown with the same wait replaced the old one.
+		await vi.advanceTimersByTimeAsync(29_999)
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+		task["cancelIdleCondenseTimer"]()
+		expect(task["idleCondenseArmedSeconds"]).toBeUndefined()
 	})
 
 	test("cancel clears the armed countdown", () => {

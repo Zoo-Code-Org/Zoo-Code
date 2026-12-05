@@ -607,6 +607,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private idleCondenseExpiryEvaluating = false
 	/**
+	 * The wait (seconds) the current countdown was armed with, kept so a
+	 * typing restart can re-arm synchronously instead of re-running the
+	 * gate (and its provider-state read) on every keystroke. The wait can
+	 * only change through a settings save or profile switch, both of which
+	 * re-arm through the full gate, and every countdown firing re-checks the
+	 * gate before condensing — so a restart measured with the stored wait
+	 * cannot condense under stale settings.
+	 */
+	private idleCondenseArmedSeconds?: number
+	/**
 	 * Set while the idle-triggered summarization request is in flight. An idle
 	 * condense runs without the request loop, so its summarization call has no
 	 * request-scoped controller: this task-owned one lets `cancelCurrentRequest`
@@ -2826,6 +2836,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			clearTimeout(this.idleCondenseSettingsRetryRef)
 			this.idleCondenseSettingsRetryRef = undefined
 		}
+		this.idleCondenseArmedSeconds = undefined
 	}
 
 	/**
@@ -2837,11 +2848,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * pending evaluation is invalidated and replaced by a fresh countdown,
 	 * instead of typing silently no-opping while a stale evaluation proceeds
 	 * to condense over the conversation being edited.
+	 *
+	 * The restart re-arms with the wait the countdown was armed with, so a
+	 * keystroke costs only a clear/setTimeout: re-running the full gate per
+	 * keystroke would read provider state (and evaluate model metadata) on
+	 * every character typed. This is safe because the wait can only change
+	 * through paths that re-arm through the full gate (settings save,
+	 * profile switch), and the countdown's firing re-checks the gate before
+	 * condensing.
 	 */
 	public resetIdleCondenseTimer(): void {
 		if (!this.idleCondenseTimeoutRef && !this.idleCondenseExpiryEvaluating) {
 			return
 		}
+		// Capture the wait before the cancel below clears it.
+		const armedSeconds = this.idleCondenseArmedSeconds
 		// Invalidate any expiry evaluation already in flight before restarting:
 		// without this the evaluation would finish its stale gate check and
 		// condense over the conversation the user is currently editing.
@@ -2853,6 +2874,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// (guarded by a still-pending eligible ask). Re-arming now would arm a
 			// second countdown behind the in-flight one.
 			this.idleCondenseRestartAfterLease = true
+			return
+		}
+		if (armedSeconds !== undefined) {
+			this.armIdleCondenseTimeout(armedSeconds)
 			return
 		}
 		void this.maybeStartIdleCondenseTimer()
@@ -3112,6 +3137,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// cancelIdleCondenseTimer and resetIdleCondenseTimer keep working.
 		const maxDelayMs = 2_147_483_647
 		let remainingMs = Math.max(0, seconds) * 1000
+		this.idleCondenseArmedSeconds = Math.max(0, seconds)
 		const armSlice = (): void => {
 			if (remainingMs > maxDelayMs) {
 				remainingMs -= maxDelayMs
