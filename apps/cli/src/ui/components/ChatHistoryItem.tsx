@@ -172,6 +172,11 @@ interface ChatHistoryItemProps {
 }
 
 function ChatHistoryItem({ message }: ChatHistoryItemProps) {
+	// Hide an empty assistant bubble before the "..." placeholder default below
+	// converts the empty content into a literal "..." that reads as a response.
+	if (message.role === "assistant" && !message.content.trim()) {
+		return null
+	}
 	const content = sanitizeContent(message.content || "...")
 
 	switch (message.role) {
