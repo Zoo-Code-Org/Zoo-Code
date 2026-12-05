@@ -5,6 +5,8 @@ import { loadRequiredLanguageParsers } from "../../../tree-sitter/languageParser
 import { parseMarkdown } from "../../../tree-sitter/markdownParser"
 import { readFile } from "fs/promises"
 import { Node } from "web-tree-sitter"
+import { TelemetryService } from "@roo-code/telemetry"
+import { TelemetryEventName } from "@roo-code/types"
 
 import { clearAllMocks } from "../../../../test-utils/reset"
 
@@ -41,6 +43,7 @@ const mockLanguageParser = {
 	js: {
 		parser: {
 			parse: vi.fn((content: string) => ({
+				delete: vi.fn(),
 				rootNode: {
 					text: content,
 					startPosition: { row: 0 },
@@ -68,6 +71,12 @@ describe("CodeParser", () => {
 	})
 
 	describe("parseFile", () => {
+		it("releases parsed trees after extracting code blocks", async () => {
+			await parser.parseFile("test.js", { content: "function example() { return 1 }" })
+			const tree = vi.mocked(mockLanguageParser.js.parser.parse).mock.results.at(-1)?.value
+			expect(tree?.delete).toHaveBeenCalledOnce()
+		})
+
 		it("should return empty array for unsupported extensions", async () => {
 			const result = await parser.parseFile("test.unsupported")
 			expect(result).toEqual([])
@@ -157,18 +166,100 @@ describe("CodeParser", () => {
 	})
 
 	describe("parseContent", () => {
-		it("should wait for pending parser loads", async () => {
-			const pendingLoad = new Promise((resolve) => setTimeout(() => resolve(mockLanguageParser), 100))
-			parser["pendingLoads"].set(".js", pendingLoad as Promise<any>)
+		it.each([false, true])("shares a pending grammar load when failure=%s", async (fails) => {
+			const load = vi.mocked(loadRequiredLanguageParsers)
+			const fixture = await load(["fixture.js"])
+			load.mockClear()
+			let resolve!: (parsers: typeof fixture) => void
+			let reject!: (error: Error) => void
+			const deferred = new Promise<typeof fixture>((accept, decline) => {
+				resolve = accept
+				reject = decline
+			})
+			load.mockReturnValueOnce(deferred)
+			const content = "const value = 123;\n".repeat(30)
+			const completed = vi.fn()
+			const resultsPromise = Promise.all([
+				parser.parseFile("first.js", { content }).then((result) => {
+					completed()
+					return result
+				}),
+				parser.parseFile("second.js", { content }).then((result) => {
+					completed()
+					return result
+				}),
+			])
+			expect(load).toHaveBeenCalledExactlyOnceWith(["first.js"])
+			expect(mockLanguageParser.js.parser.parse).not.toHaveBeenCalled()
+			expect(completed).not.toHaveBeenCalled()
+			if (fails) reject(new Error("WASM load failed"))
+			else resolve(fixture)
+			const results = await resultsPromise
+			expect(completed).toHaveBeenCalledTimes(2)
+			if (fails) {
+				expect(results).toEqual([[], []])
+			} else {
+				expect(results.map((blocks) => blocks[0]?.type)).toEqual(["fallback_chunk", "fallback_chunk"])
+			}
+			expect(mockLanguageParser.js.parser.parse).toHaveBeenCalledTimes(fails ? 0 : 2)
+		})
 
-			const result = await parser["parseContent"]("test.js", "const test = 123", "hash")
-			expect(result).toBeDefined()
+		it("releases the tree if query evaluation throws", async () => {
+			const failure = new Error("Invalid query")
+			mockLanguageParser.js.query.captures.mockImplementationOnce(() => {
+				throw failure
+			})
+
+			await expect(parser.parseFile("test.js", { content: "const value = 123" })).rejects.toThrow(failure)
+			expect(mockLanguageParser.js.parser.parse.mock.results.at(-1)?.value?.delete).toHaveBeenCalledOnce()
 		})
 
 		it("should handle parser load errors", async () => {
 			;(loadRequiredLanguageParsers as any).mockRejectedValue(new Error("Load failed"))
 			const result = await parser["parseContent"]("test.js", "const test = 123", "hash")
 			expect(result).toEqual([])
+		})
+
+		it("skips indexing after a failed load and retries on the next file", async () => {
+			vi.mocked(loadRequiredLanguageParsers).mockRejectedValueOnce(new Error("WASM load failed"))
+			const content = "const value = 123;\n".repeat(30)
+			const first = await parser.parseFile("first.js", { content })
+			const second = await parser.parseFile("second.js", { content })
+			expect(loadRequiredLanguageParsers).toHaveBeenCalledTimes(2)
+			expect(mockLanguageParser.js.parser.parse).toHaveBeenCalledExactlyOnceWith(content)
+			expect(first).toEqual([])
+			expect(second.length).toBeGreaterThan(0)
+		})
+
+		it("reports a grammar load failure once per file extension", async () => {
+			const content = "const value = 123;\n".repeat(30)
+			const jsFailure = new Error("JavaScript grammar unavailable")
+			const pyFailure = new Error("Python grammar unavailable")
+			const load = vi.mocked(loadRequiredLanguageParsers)
+			const telemetry = vi.mocked(TelemetryService.instance.captureEvent)
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				load.mockRejectedValueOnce(jsFailure).mockRejectedValueOnce(jsFailure).mockRejectedValueOnce(pyFailure)
+				await expect(parser.parseFile("first.js", { content })).resolves.toEqual([])
+				await expect(parser.parseFile("second.js", { content })).resolves.toEqual([])
+				expect(load).toHaveBeenCalledTimes(2)
+				expect(log).toHaveBeenCalledExactlyOnceWith("Error loading language parser for first.js:", jsFailure)
+				expect(telemetry).toHaveBeenCalledExactlyOnceWith(
+					TelemetryEventName.CODE_INDEX_ERROR,
+					expect.objectContaining({ error: jsFailure.message, location: "parseContent:loadParser" }),
+				)
+
+				await expect(parser.parseFile("third.py", { content })).resolves.toEqual([])
+				expect(log).toHaveBeenCalledTimes(2)
+				expect(log).toHaveBeenLastCalledWith("Error loading language parser for third.py:", pyFailure)
+				expect(telemetry).toHaveBeenCalledTimes(2)
+				expect(telemetry).toHaveBeenLastCalledWith(
+					TelemetryEventName.CODE_INDEX_ERROR,
+					expect.objectContaining({ error: pyFailure.message, location: "parseContent:loadParser" }),
+				)
+			} finally {
+				log.mockRestore()
+			}
 		})
 
 		it("should return empty array when no parser is available", async () => {
