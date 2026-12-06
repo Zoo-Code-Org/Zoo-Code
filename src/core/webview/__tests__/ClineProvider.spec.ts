@@ -6725,7 +6725,10 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			removeInstalledMarketplaceItem: vi
 				.fn()
 				.mockResolvedValueOnce(undefined)
-				.mockRejectedValueOnce(new Error("remove failed")),
+				.mockImplementationOnce(async () => {
+					vscode.window.showErrorMessage("remove failed")
+					throw new Error("remove failed")
+				}),
 		}
 		const managerArgument = marketplaceManager as unknown as NonNullable<
 			Parameters<typeof webviewMessageHandler>[2]
@@ -6741,11 +6744,13 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			{ type: "removeInstalledMarketplaceItem", mpItem: item, mpInstallOptions: options },
 			managerArgument,
 		)
+		vi.mocked(vscode.window.showErrorMessage).mockClear()
 		await webviewMessageHandler(
 			provider,
 			{ type: "removeInstalledMarketplaceItem", mpItem: item, mpInstallOptions: options },
 			managerArgument,
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1)
 		await webviewMessageHandler(provider, {
 			type: "removeInstalledMarketplaceItem",
 			mpItem: item,
@@ -6875,12 +6880,16 @@ describe("Project MCP Settings", () => {
 		const expectedRooDir = path.join("/test/workspace", ".roo")
 		const expectedMcpPath = path.join(expectedRooDir, "mcp.json")
 
-		// Check that fs.mkdir was called with the correct path
-		expect(mockedFs.mkdir).toHaveBeenCalledWith(expectedRooDir, { recursive: true })
+		// safeWriteJson owns directory creation after it checks the resolved target.
+		expect(mockedFs.mkdir).not.toHaveBeenCalled()
 		expect(pathUtils.getWorkspacePath).toHaveBeenCalled()
 
 		// Verify file was created with default content
-		expect(safeWriteJson).toHaveBeenCalledWith(expectedMcpPath, { mcpServers: {} }, { prettyPrint: true })
+		expect(safeWriteJson).toHaveBeenCalledWith(
+			expectedMcpPath,
+			{ mcpServers: {} },
+			{ prettyPrint: true, allowedRoot: "/test/workspace", merge: expect.any(Function) },
+		)
 
 		// Check that openFile was called
 		expect(openFileSpy).toHaveBeenCalledWith(expectedMcpPath)
@@ -6900,28 +6909,28 @@ describe("Project MCP Settings", () => {
 		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.no_workspace")
 	})
 
-	test("handles openProjectMcpSettings file creation error", async () => {
-		await provider.resolveWebviewView(mockWebviewView)
-		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
+	test.each(["Failed to create directory", "MCP settings path is outside the workspace"])(
+		"handles openProjectMcpSettings error: %s",
+		async (error) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-		// Mock workspace folders
-		;(vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: "/test/workspace" } }]
-		const pathUtils = await import("../../../utils/path")
-		vi.mocked(pathUtils.getWorkspacePath).mockReturnValue("/test/workspace")
+			// Mock workspace folders
+			;(vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: "/test/workspace" } }]
+			const pathUtils = await import("../../../utils/path")
+			vi.mocked(pathUtils.getWorkspacePath).mockReturnValue("/test/workspace")
 
-		// Mock fs functions to fail
-		const fs = await import("fs/promises")
-		const mockedFs = vi.mocked(fs)
-		mockedFs.mkdir.mockRejectedValue(new Error("Failed to create directory"))
+			vi.mocked(safeWriteJson).mockRejectedValueOnce(new Error(error))
 
-		// Trigger openProjectMcpSettings
-		await messageHandler({
-			type: "openProjectMcpSettings",
-		})
+			// Trigger openProjectMcpSettings
+			await messageHandler({
+				type: "openProjectMcpSettings",
+			})
 
-		// Verify the translated error key is surfaced in test mode
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_json")
-	})
+			// Verify the translated error key is surfaced in test mode
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_json")
+		},
+	)
 })
 
 describe("getTelemetryProperties", () => {

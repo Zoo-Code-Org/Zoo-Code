@@ -23,6 +23,8 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 describe("fetchOAuthAuthServerMetadata", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		mockFetch.mockReset()
+		vi.spyOn(console, "warn").mockImplementation(() => {})
 	})
 
 	afterEach(() => {
@@ -31,6 +33,46 @@ describe("fetchOAuthAuthServerMetadata", () => {
 
 	afterAll(() => {
 		global.fetch = originalFetch
+	})
+
+	// Invariant: McpOAuthRefreshToken.BoundEndpoint. Discovery cannot claim another issuer.
+	it.each([
+		["https://auth.example.com", "https://other.example.com", false],
+		["https://auth.example.com/realm/", "https://auth.example.com/realm", true],
+		["https://auth.example.com/realm", "https://auth.example.com/realm/", true],
+		["https://auth.example.com/realm", undefined, false],
+		["https://auth.example.com/realm", "https://auth.example.com/other", false],
+	])("binds discovery %s to issuer %s", async (advertised, issuer, accepted) => {
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
+			resource: "https://example.com/mcp",
+			authorization_servers: [advertised],
+		})
+		mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ issuer }) })
+		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
+		expect(result !== null).toBe(accepted)
+		if (!accepted)
+			expect(console.warn).toHaveBeenCalledWith(
+				"[MCP OAuth] Discovery issuer does not match the requested issuer",
+			)
+	})
+
+	it.each([
+		["https://auth.example.com/realm", true],
+		["http://auth.example.com/realm", false],
+		["http://127.0.0.1:8080/realm", true],
+		["http://[::1]:8080/realm", true],
+		["http://localhost:8080/realm", true],
+		["http://localhost.evil.example/realm", false],
+		["https://user:secret@auth.example.com/realm", false],
+		["file:///tmp/realm", false],
+	])("checks issuer transport %s", async (issuer, accepted) => {
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
+			resource: "https://example.com/mcp",
+			authorization_servers: [issuer],
+		})
+		mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ issuer })))
+		expect((await fetchOAuthAuthServerMetadata("https://example.com/mcp")) !== null).toBe(accepted)
+		expect(mockFetch).toHaveBeenCalledTimes(accepted ? 1 : 0)
 	})
 
 	it("returns null when resource metadata has no authorization_servers", async () => {
