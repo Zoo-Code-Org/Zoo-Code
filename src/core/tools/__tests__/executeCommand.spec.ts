@@ -10,9 +10,19 @@ import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistr
 import { Terminal } from "../../../integrations/terminal/Terminal"
 import { ExecaTerminal } from "../../../integrations/terminal/ExecaTerminal"
 import type { RooTerminalCallbacks } from "../../../integrations/terminal/types"
+import { OutputInterceptor } from "../../../integrations/terminal/OutputInterceptor"
+import { registerCommandOutput } from "../../task-persistence/commandOutputArtifacts"
+
+vitest.mock("../../../utils/storage", () => ({
+	getTaskDirectoryPath: vitest.fn().mockResolvedValue("/storage/tasks/test-task"),
+}))
+vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
+	registerCommandOutput: vitest.fn(),
+}))
 const filesystemMocks = vitest.hoisted(() => ({
 	access: vitest.fn(),
 	stat: vitest.fn(),
+	rename: vitest.fn().mockResolvedValue(undefined),
 }))
 
 // ExecuteCommandTool uses the default import; this suite configures named imports.
@@ -88,6 +98,98 @@ describe("executeCommand", () => {
 	})
 
 	describe("Working Directory Behavior", () => {
+		it("advertises the short reference only after output finalization and registration", async () => {
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+				preview: "preview",
+				totalBytes: 20_000,
+				truncated: true,
+				artifactPath: path.join("/storage/tasks/test-task/command-output", ".cmd-123.tmp"),
+			})
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((output) => output)
+			let finishRegistration!: (id: string) => void
+			vitest.mocked(registerCommandOutput).mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishRegistration = resolve
+				}),
+			)
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				void callbacks.onCompleted("final line", mockProcess)
+				return mockProcess
+			})
+			let returned = false
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "short-output",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			}).then((value) => {
+				returned = true
+				return value
+			})
+			await vitest.waitFor(() => expect(registerCommandOutput).toHaveBeenCalled())
+			expect(returned).toBe(false)
+			const statuses = mockProvider.postMessageToWebview.mock.calls
+				.map(([message]: [{ type: string; text: string }]) => message)
+				.filter((message: { type: string }) => message.type === "commandExecutionStatus")
+				.map((message: { text: string }) => JSON.parse(message.text))
+			expect(statuses.slice(-2)).toEqual([
+				{ executionId: "123", status: "output", output: "final line" },
+				{ executionId: "123", status: "exited", exitCode: 0 },
+			])
+			expect(mockTask.say).toHaveBeenCalledWith(
+				"command_output",
+				"final line",
+				undefined,
+				false,
+				undefined,
+				undefined,
+				{
+					isNonInteractive: true,
+				},
+			)
+			finishRegistration("output-7")
+			const [, result] = await execution
+			expect(result).toContain("Artifact ID: output-7")
+			expect(result).not.toContain("cmd-123.txt")
+		})
+		it.each([true, false])(
+			"handles legacy publication success=%s when short registration fails",
+			async (legacyPublished) => {
+				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+				vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+					preview: "preview",
+					totalBytes: 20_000,
+					truncated: true,
+					artifactPath: path.join("/storage/tasks/test-task/command-output", ".cmd-123.tmp"),
+				})
+				vitest.mocked(registerCommandOutput).mockRejectedValueOnce(new Error("registration unavailable"))
+				if (!legacyPublished) vitest.mocked(fs.rename).mockRejectedValueOnce(new Error("rename unavailable"))
+				mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+					void callbacks.onCompleted("preview", mockProcess)
+					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+					return mockProcess
+				})
+				const [, result] = await executeCommandInTerminal(mockTask, {
+					executionId: "123",
+					toolCallId: "fallback-output",
+					command: "echo test",
+					terminalShellIntegrationDisabled: false,
+				})
+				expect(fs.rename).toHaveBeenCalledWith(
+					path.join("/storage/tasks/test-task/command-output", ".cmd-123.tmp"),
+					path.join("/storage/tasks/test-task/command-output", "cmd-123.txt"),
+				)
+				if (legacyPublished) {
+					expect(result).toContain("Artifact ID: cmd-123.txt")
+				} else {
+					expect(result).toContain("could not be published as a readable artifact")
+					expect(result).not.toContain("Artifact ID:")
+				}
+				expect(result).not.toContain("Artifact ID: output-")
+			},
+		)
 		it("should use terminal.getCurrentWorkingDirectory() in the output message for completed commands", async () => {
 			// Setup: Mock terminal to return a different current working directory
 			const initialCwd = "/test/project"
