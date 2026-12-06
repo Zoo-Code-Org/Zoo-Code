@@ -977,15 +977,18 @@ describe("TerminalRegistry", () => {
 			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
 			terminal["shellIntegrationSeen"] = true
 			dropIntegrationReport(terminal)
-			// Unread output on the live process double, no completed entry:
-			// the process disjunct of hasUnreadOutput.
-			const hasOutput = vi.fn(() => true)
-			terminal.process = {
-				command: "tail -f log",
-				getUnretrievedOutput: vi.fn(() => "tail output"),
-				hasUnretrievedOutput: hasOutput,
-				trimRetrievedOutput: vi.fn(),
-			} as unknown as TerminalProcess
+			// Unread output on the live process slot, no completed entry: the
+			// process disjunct of hasUnreadOutput. A real TerminalProcess with
+			// seeded buffers — the stream pipeline needs a live shell, so only
+			// the private buffer state is synthetic; every output method below
+			// runs the real implementation.
+			const process = Object.create(TerminalProcess.prototype) as TerminalProcess
+			;(process as unknown as { fullOutput: string }).fullOutput = "tail output"
+			;(process as unknown as { lastRetrievedIndex: number }).lastRetrievedIndex = 0
+			;(process as unknown as { terminalRef: WeakRef<Terminal> }).terminalRef = new WeakRef(terminal)
+			;(terminal as unknown as { streamClosed: boolean }).streamClosed = true
+			terminal.process = process
+			expect(process.hasUnretrievedOutput()).toBe(true)
 
 			const second = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
 
@@ -994,8 +997,10 @@ describe("TerminalRegistry", () => {
 			expect(terminal.terminal.dispose).not.toHaveBeenCalled()
 			expect(TerminalRegistry["terminals"]).toContain(terminal)
 
-			// The consumer reads the output: the next selection recycles it.
-			hasOutput.mockReturnValue(false)
+			// The consumer reads the output: the real read path drains the
+			// buffer, and the next selection recycles the terminal.
+			expect(terminal.getUnretrievedOutput()).toBe("tail output")
+			expect(process.hasUnretrievedOutput()).toBe(false)
 			await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
 
 			expect(terminal.terminal.dispose).toHaveBeenCalledTimes(1)
@@ -1018,16 +1023,75 @@ describe("TerminalRegistry", () => {
 				// Cold first command: the wait passes inside this call, the
 				// stream start times out, VS Code never fires the end event.
 				const run = terminal.runCommand("echo hi", makeCallbacks())
-				await vi.advanceTimersByTimeAsync(1_000 + 100)
+				// The call is pending and the terminal busy before the stream
+				// deadline (path rule: check a pending call).
+				const settled = trackSettled(run)
+				expect(terminal.busy).toBe(true)
+				await vi.advanceTimersByTimeAsync(1_000 / 2)
+				expect(terminal.busy).toBe(true)
+				expect(settled.settled).toBe(false)
+				await vi.advanceTimersByTimeAsync(1_000 / 2 + 100)
 				await run
 				expect(terminal.activeShellExecution).toBeDefined()
+				// Not marked lost: the cold retry path stays open.
 				expect(terminal.hasLostShellIntegration()).toBe(false)
 
 				// The shell dies afterwards: the integration report drops.
 				setIntegrationReport(terminal, undefined)
 
-				// One shell-integration timeout after the stall the orphaned
-				// execution no longer protects the dead terminal.
+				// One millisecond before the deferral expires the selection
+				// still retains the terminal: not reused, not disposed.
+				await vi.advanceTimersByTimeAsync(999 - 100)
+				const before = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+				expect(before).not.toBe(terminal)
+				expect(terminal.terminal.dispose).not.toHaveBeenCalled()
+				expect(TerminalRegistry["terminals"]).toContain(terminal)
+
+				// One millisecond later the orphaned execution no longer
+				// protects the dead terminal: the next selection recycles it.
+				await vi.advanceTimersByTimeAsync(1)
+				const after = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+
+				expect(after).not.toBe(terminal)
+				expect(terminal.terminal.dispose).toHaveBeenCalledTimes(1)
+				expect(TerminalRegistry["terminals"]).not.toContain(terminal)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("restarts the deferral when a retry's wait fails with the execution retained", async () => {
+			vi.useFakeTimers()
+			try {
+				vi.spyOn(Terminal, "isActiveShellCmdExe").mockReturnValue(false)
+				vi.spyOn(Terminal, "getShellIntegrationTimeout").mockReturnValue(1_000)
+				const vsce = makeVsceTerminal()
+				const terminal = new Terminal(102, vsce as unknown as vscode.Terminal, "/test/path")
+				TerminalRegistry["terminals"].push(terminal)
+				terminal.taskId = "task"
+				// Cold first command: the stream start times out, VS Code never
+				// fires the end event, the execution stays open.
+				setIntegrationReport(terminal, stalledIntegration())
+				const run = terminal.runCommand("echo hi", makeCallbacks())
+				await vi.advanceTimersByTimeAsync(1_000 + 100)
+				await run
+				expect(terminal.activeShellExecution).toBeDefined()
+
+				// The retry reuses the still-alive terminal, then the shell
+				// integration drops: the wait fails without submitting, the
+				// terminal is marked lost, and the retained execution must
+				// get a fresh deferral.
+				const retry = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+				expect(retry).toBe(terminal)
+				dropIntegrationReport(terminal)
+				const retryRun = terminal.runCommand("echo hi", makeCallbacks())
+				await vi.advanceTimersByTimeAsync(1_000 + 100)
+				await retryRun
+				expect(terminal.activeShellExecution).toBeDefined()
+				expect(terminal.hasLostShellIntegration()).toBe(true)
+
+				// One more timeout: the deferral has expired and the next
+				// selection recycles the dead terminal.
 				await vi.advanceTimersByTimeAsync(1_000)
 				const after = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
 

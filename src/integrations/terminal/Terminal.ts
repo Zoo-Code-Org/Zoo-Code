@@ -165,9 +165,11 @@ export class Terminal extends BaseTerminal {
 			// Every submitted stream start that never confirmed starts the
 			// bounded recycle deferral — on a cold terminal too: its orphaned
 			// execution object must not pin the terminal once the shell later
-			// dies (PR #2862 round 5, Lifecycle Resource Cleanup). The loss
-			// mark stays gated on confirmation (the cold retry path).
-			if (details.commandSubmitted && !integrationImpossible) {
+			// dies (PR #2862 round 5, Lifecycle Resource Cleanup). A wait
+			// failure submits nothing, but an execution retained from the
+			// previous stalled command must restart its deferral (round 6).
+			// The loss mark stays gated on confirmation (the cold retry path).
+			if (!integrationImpossible && (details.commandSubmitted || this.activeShellExecution !== undefined)) {
 				this.stalledExecutionAt = Date.now()
 			}
 

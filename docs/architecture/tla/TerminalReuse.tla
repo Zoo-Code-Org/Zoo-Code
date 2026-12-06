@@ -38,17 +38,16 @@
    fails StalledNotPinnedForever.
    Run each cfg on TerminalReuseMC.tla. The MC module holds the sabotage
    operators.
-   Result: the base cfg passes in 2,025 distinct states (under 10 s;
-   1,089 before the round-3 expired field, 1,369 after it). NoRecycleSweep
-   fails NoDeadIdleAtSelection in 112 states. NoStallSweep fails
-   NoDeadIdleAtSelection in 234 states. NoDeadGate fails
-   NoDeadSelection in 117 states. NoBusyGuard fails BusyTerminalKept
-   in 50 states. NoUnreadGuard fails UnreadOutputKept in 117 states.
-   NoExecutionGuard fails RunningExecutionKept in 118 states.
-   NoConfirmationGate fails MarkedOnlyIfConfirmed in 21 states.
-   NoBoundedRelease fails StalledNotPinnedForever in 239 states. Counts
-   reproduced twice (round-5 numbers; the round-3 cfg family measured
-   108/216/113/50/113/114/21/374 on the pre-round-5 model).
+   Result: the base cfg passes in 2,601 distinct states (under 10 s;
+   1,089 before the round-3 expired field, 1,369 after it, 2,025 at
+   round 5). NoRecycleSweep fails NoDeadIdleAtSelection in 112 states.
+   NoStallSweep fails NoDeadIdleAtSelection in 234 states. NoDeadGate
+   fails NoDeadSelection in 117 states. NoBusyGuard fails
+   BusyTerminalKept in 50 states. NoUnreadGuard fails UnreadOutputKept
+   in 117 states. NoExecutionGuard fails RunningExecutionKept in 118
+   states. NoConfirmationGate fails MarkedOnlyIfConfirmed in 21 states.
+   NoBoundedRelease fails StalledNotPinnedForever in 240 states. Counts
+   reproduced twice (round-6 numbers).
    Review ratchet (PR #2862, CodeRabbit round 1): 2 covered, 2 added, 3 gap.
    Added: overlapping commands, ShellDies during a command, the selection
    gate, BusyTerminalKept, NoDeadSelection as a selection-time property
@@ -87,7 +86,16 @@
    6211060141). Gap: a time-free safety invariant cannot tell a cold
    orphan from a running execution before the deferral fires, so the
    polarity for the cold path is the sabotage-verified unit test
-   (Regression Evidence, review 6211060141). *)
+   (Regression Evidence, review 6211060141).
+   Review ratchet (PR #2862, CodeRabbit round 6): 1 added, 3 gap.
+   Added: WaitFailOrphan models a retry whose wait fails with the
+   execution retained — its deferral restarts on the failure (the
+   unset-stall-clock finding, discussion_r4817267597). Gap: the
+   wait-failure pin has an ExecEnd rescue path, so no time-free safety
+   invariant isolates it; the polarity is the RED-verified retry test.
+   Gap: the real-process output demand, the pending-call check, and
+   the 1 ms cold-retention boundary are test rules
+   (discussion_r4817267603, r4817267606, r4817267610). *)
 
 EXTENDS Naturals, FiniteSets
 
@@ -216,6 +224,20 @@ FailIntegration ==
             THEN registry' = {f \in registry : f.id /= e.id} \cup {[MarkDead(e) EXCEPT !.busy = FALSE, !.exec = s]}
             ELSE registry' = {f \in registry : f.id /= e.id} \cup {[e EXCEPT !.busy = FALSE, !.exec = s]}
 
+(* A retry's integration wait fails without submitting (the report
+   dropped during the wait): the failure releases the terminal and
+   retains the open execution, and the deferral restarts on it — Pick
+   reset the clock when the retry started (PR #2862 round 6).
+   FailIntegration needs the report on, so this failure is its own
+   action. *)
+WaitFailOrphan ==
+    \E e \in registry :
+        /\ e.busy
+        /\ e.exec
+        /\ e.seen
+        /\ e.integ = "off"
+        /\ registry' = {f \in registry : f.id /= e.id} \cup {[e EXCEPT !.busy = FALSE]}
+
 (* The user closes an idle terminal (onDidCloseTerminal removes it). *)
 CloseTerminal ==
     \E e \in registry :
@@ -223,7 +245,7 @@ CloseTerminal ==
         /\ ~e.exec
         /\ registry' = {f \in registry : f.id /= e.id}
 
-Next == RunNew \/ RunReused \/ CompleteCommand \/ ReadOutput \/ ExecEnd \/ Activate \/ ShellDies \/ FailIntegration \/ CloseTerminal \/ DeferralElapses
+Next == RunNew \/ RunReused \/ CompleteCommand \/ ReadOutput \/ ExecEnd \/ Activate \/ ShellDies \/ FailIntegration \/ CloseTerminal \/ DeferralElapses \/ WaitFailOrphan
 
 Spec == Init /\ [][Next]_registry
 
