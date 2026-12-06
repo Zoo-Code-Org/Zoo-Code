@@ -19,14 +19,17 @@
 \* Result: base cfg passes in 24 distinct states (12 initial, one Spawn
 \* step each). NoSpawnGate.cfg fails SpawnShellIsValidated on configured
 \* custom paths. IgnoreSetting.cfg fails AllowlistedSettingSpawnsVerbatim
-\* on allowlisted configured paths.
+\* on allowlisted configured paths. Counts reproduced after the PR 2872
+\* round-1 subscript fix: 24 pass, NoSpawnGate 16, IgnoreSetting 13.
 \* Cost: TLC runs in under 1 second per cfg.
 \* Not modeled: the empty-string setting (the code reads it as unset at both
 \* the spawn-site || and getShell step 2), the detection order inside
 \* getShell (VS Code profile, userInfo, env - it is an oracle), and the
 \* shell reported to the system prompt (PR 1682, out of issue scope).
-\* Review (PR -): 0 covered, 0 added, 0 gap. First version, written with the
-\* fix in one commit.
+\* Review (PR 2872 round 1): 0 covered, 2 added, 0 gap. Added: the Spec
+\* stuttering subscript now names every state variable (thread
+\* 4814011827); the real-code property test covers accepted, rejected,
+\* and unset settings (thread 4814011830).
 
 CONSTANT UserShells   \* every string the setting can carry: listed, custom, bad
 CONSTANT Allowed      \* the validated shells: the model of SHELL_ALLOWLIST
@@ -58,7 +61,7 @@ Next ==
     spawnedShell' = Sink(configured, detected)
     /\ UNCHANGED <<configured, detected>>
 
-Spec == Init /\ [][Next]_spawnedShell
+Spec == Init /\ [][Next]_<<configured, detected, spawnedShell>>
 
 TypeOK ==
     /\ configured \in UserShells \cup {"unset"}

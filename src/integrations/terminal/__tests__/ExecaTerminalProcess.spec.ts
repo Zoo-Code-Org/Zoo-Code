@@ -319,5 +319,35 @@ describe("ExecaTerminalProcess", () => {
 			await terminalProcess.run("echo test")
 			expect(capturedShellOption()).toBe("C:\\Windows\\System32\\cmd.exe")
 		})
+
+		// Property test (docs/architecture/tla/AGENTS.md Procedure 10, from the
+		// SpawnShellIsValidated + AllowlistedSettingSpawnsVerbatim invariant
+		// sentences; PR #2872 round-1 thread 4814011830): for every setting class
+		// (allowlisted, unlisted, unset) on every platform, execa receives exactly
+		// the gated getShell() result - the setting verbatim when allowlisted,
+		// never the raw value when unlisted. Normalize-stable paths only, so the
+		// rows stay green on both CI legs.
+		it.each([
+			{ platform: "linux", setting: "C:\\Program Files\\Git\\bin\\bash.exe", settingClass: "allowlisted" },
+			{ platform: "win32", setting: "C:\\Program Files\\Git\\bin\\bash.exe", settingClass: "allowlisted" },
+			{ platform: "linux", setting: "C:\\Tools\\Git\\bin\\bash.exe", settingClass: "unlisted" },
+			{ platform: "win32", setting: "C:\\Tools\\Git\\bin\\bash.exe", settingClass: "unlisted" },
+			{ platform: "linux", setting: undefined, settingClass: "unset" },
+			{ platform: "win32", setting: undefined, settingClass: "unset" },
+		])(
+			"property: $settingClass execaShellPath on $platform hands execa exactly the gated getShell() result",
+			async ({ platform, setting, settingClass }) => {
+				Object.defineProperty(process, "platform", { value: platform })
+				BaseTerminal.setExecaShellPath(setting)
+				await terminalProcess.run("echo test")
+				const resolved = shellUtils.getShell()
+				expect(capturedShellOption()).toBe(resolved)
+				if (settingClass === "allowlisted") {
+					expect(resolved).toBe(setting)
+				} else if (settingClass === "unlisted") {
+					expect(resolved).not.toBe(setting)
+				}
+			},
+		)
 	})
 })
