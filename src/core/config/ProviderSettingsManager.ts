@@ -402,6 +402,20 @@ export class ProviderSettingsManager {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
 
+				// The schema keeps id optional; an id-less profile lists as ""
+				// and breaks webview selects that use it as a SelectItem value.
+				// Mint and persist a repair so later lists carry real ids.
+				let repaired = false
+				for (const apiConfig of Object.values(providerProfiles.apiConfigs)) {
+					if (!apiConfig.id) {
+						apiConfig.id = this.generateId()
+						repaired = true
+					}
+				}
+				if (repaired) {
+					await this.store(providerProfiles)
+				}
+
 				return Object.entries(providerProfiles.apiConfigs).map(([name, apiConfig]) => ({
 					name,
 					id: apiConfig.id || "",

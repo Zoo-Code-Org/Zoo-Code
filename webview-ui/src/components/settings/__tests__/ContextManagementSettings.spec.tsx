@@ -381,6 +381,26 @@ describe("ContextManagementSettings", () => {
 			expect(screen.getAllByRole("combobox")).toHaveLength(1)
 		})
 
+		it("does not render an empty-value select item for an id-less profile", () => {
+			// A profile listed with id "" would feed SelectItem an empty value,
+			// which Radix rejects at render time (issue #2207).
+			const props = {
+				...autoCondenseProps,
+				listApiConfigMeta: [
+					{ id: "config-1", name: "Config 1" },
+					{ id: "", name: "Ghost Profile" },
+				],
+			}
+			render(<ContextManagementSettings {...props} />)
+
+			// The id-less profile is filtered out of the select entirely.
+			expect(screen.queryByText("Ghost Profile")).not.toBeInTheDocument()
+			// No rendered select item carries an empty value attribute.
+			expect(document.querySelectorAll('[value=""]')).toHaveLength(0)
+			// The real profile still renders.
+			expect(screen.getByText("Config 1")).toBeInTheDocument()
+		})
+
 		it("updates auto condense context percent", () => {
 			const mockSetCachedStateField = vitest.fn()
 			const props = { ...autoCondenseProps, setCachedStateField: mockSetCachedStateField }

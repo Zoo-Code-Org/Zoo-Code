@@ -630,6 +630,62 @@ describe("ProviderSettingsManager", () => {
 			expect(configs).toEqual([])
 		})
 
+		it("repairs an id-less profile at the list boundary and persists the minted id", async () => {
+			// Store and read back through the same mock so the persisted repair
+			// is visible to the next list pass.
+			let stored = JSON.stringify({
+				currentApiConfigName: "default",
+				apiConfigs: {
+					real: { apiProvider: providerIdentifiers.anthropic, id: "real-id" },
+					// A profile persisted without an id (legacy shape) lists as "".
+					ghost: { apiProvider: providerIdentifiers.anthropic },
+				},
+				migrations: { rateLimitSecondsMigrated: true },
+			})
+			mockSecrets.get.mockImplementation(async () => stored)
+			mockSecrets.store.mockImplementation(async (_key: string, value: string) => {
+				stored = value
+			})
+
+			const configs = await providerSettingsManager.listConfig()
+			const ghost = configs.find((config) => config.name === "ghost")
+
+			// Every listed profile carries a usable, non-empty id.
+			expect(ghost?.id).toBeTruthy()
+			expect(configs.find((config) => config.name === "real")?.id).toBe("real-id")
+
+			// The repair is persisted, so the next list returns the same id.
+			const persisted = JSON.parse(stored)
+			expect(persisted.apiConfigs.ghost.id).toBe(ghost?.id)
+			const again = await providerSettingsManager.listConfig()
+			expect(again.find((config) => config.name === "ghost")?.id).toBe(ghost?.id)
+		})
+
+		it.each([
+			["a kept id", { id: "kept" }],
+			["a missing id", {}],
+			["an empty-string id", { id: "" }],
+		] as const)("lists no empty profile id for a stored profile with %s", async (_label, shape) => {
+			let stored = JSON.stringify({
+				currentApiConfigName: "default",
+				apiConfigs: { profile: { apiProvider: providerIdentifiers.anthropic, ...shape } },
+				migrations: { rateLimitSecondsMigrated: true },
+			})
+			mockSecrets.get.mockImplementation(async () => stored)
+			mockSecrets.store.mockImplementation(async (_key: string, value: string) => {
+				stored = value
+			})
+
+			const configs = await providerSettingsManager.listConfig()
+			expect(configs).toHaveLength(1)
+			// NoEmptySelectValue: the webview renders this id as a SelectItem value.
+			expect(configs[0].id).not.toBe("")
+
+			// NoEmptyPersistedIds: the persisted payload carries no empty id either.
+			const persisted = JSON.parse(stored)
+			expect(persisted.apiConfigs.profile.id).toBeTruthy()
+		})
+
 		it("should throw error if reading from secrets fails", async () => {
 			mockSecrets.get.mockRejectedValue(new Error("Read failed"))
 
