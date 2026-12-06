@@ -123,6 +123,7 @@ describe("azureDeployment404Message", () => {
 
 		expect(out).toContain(`could not find deployment "${DEPLOYMENT}"`)
 		expect(out).toContain("at not a url.")
+		expect(out).toContain("Azure AI Foundry")
 		expect(out.endsWith(MSG)).toBe(true)
 	})
 })
