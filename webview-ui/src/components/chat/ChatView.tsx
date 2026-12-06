@@ -1258,6 +1258,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setWasStreaming(isStreaming)
 	}, [isStreaming, lastMessage, wasStreaming, messages.length])
 
+	// ts of the synthesized "condensing" row, held stable for one condense
+	// episode so the row keeps its Virtuoso key across message updates.
+	const condensingRowTsRef = useRef<number | null>(null)
+
 	const groupedMessages = useMemo(() => {
 		const filtered: ClineMessage[] = visibleMessages
 
@@ -1414,12 +1418,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		})
 
 		if (isCondensing) {
+			// The ts keys the row in Virtuoso (computeMessageKey). A fresh
+			// Date.now() per recomputation would remount the row — flickering
+			// the spinner and restarting its animation — on every unrelated
+			// message update while the condense runs, so keep one ts per
+			// condense episode and reset it once the indicator clears.
+			if (condensingRowTsRef.current === null) {
+				condensingRowTsRef.current = Date.now()
+			}
 			result.push({
 				type: "say",
 				say: "condense_context",
-				ts: Date.now(),
+				ts: condensingRowTsRef.current,
 				partial: true,
 			} as ClineMessage)
+		} else {
+			condensingRowTsRef.current = null
 		}
 		return result
 	}, [isCondensing, visibleMessages])

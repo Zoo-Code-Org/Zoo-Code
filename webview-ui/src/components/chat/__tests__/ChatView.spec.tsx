@@ -2110,6 +2110,86 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 		expect(streamingAttr()).toBe("false")
 	})
 
+	it("keeps the synthesized condensing row mounted while messages update", async () => {
+		// The in-progress condense row is synthesized into groupedMessages. Its
+		// list key must stay stable while the condense runs: a fresh ts per
+		// recomputation remounts the row on every unrelated message update,
+		// flickering the spinner and restarting its animation.
+		const { getByTestId, container } = renderChatView()
+
+		const taskTs = Date.now() - 2000
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{ type: "say", say: "task", ts: taskTs, text: "Initial task" },
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ apiProtocol: "anthropic", cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+				{
+					type: "say",
+					say: "api_req_finished",
+					ts: Date.now() - 500,
+					text: JSON.stringify({ cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+			],
+		})
+		await waitFor(() => {
+			expect(getByTestId("chat-textarea")).toBeInTheDocument()
+		})
+		// Allow time for useEvent hook to register the message listener.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 10))
+		})
+
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextStarted", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		const condensingInstance = () => {
+			const row = Array.from(container.querySelectorAll('[data-testid="chat-row"]')).find((candidate) =>
+				(candidate.textContent || "").includes('"say":"condense_context"'),
+			)
+			return row?.getAttribute("data-instance")
+		}
+		await waitFor(() => expect(condensingInstance()).toBeTruthy())
+		const firstInstance = condensingInstance()
+
+		// An unrelated message update recomputes groupedMessages while the
+		// condense is still in flight. The message count is kept equal so the
+		// synthesized row keeps its list index: only its own ts can explain a
+		// key change, which is what the fix pins down.
+		const update = (label: string) =>
+			mockPostMessage({
+				currentTaskId: "test-task-id",
+				clineMessages: [
+					{ type: "say", say: "task", ts: taskTs, text: "Initial task" },
+					{ type: "say", say: "text", ts: Date.now(), text: label },
+				],
+			})
+		update("still running")
+		await waitFor(() => {
+			const rows = Array.from(container.querySelectorAll('[data-testid="chat-row"]'))
+			expect(rows.some((row) => (row.textContent || "").includes("still running"))).toBe(true)
+		})
+		// A second update, guaranteed to be a later clock tick than the first.
+		update("still running too")
+		await waitFor(() => {
+			const rows = Array.from(container.querySelectorAll('[data-testid="chat-row"]'))
+			expect(rows.some((row) => (row.textContent || "").includes("still running too"))).toBe(true)
+		})
+
+		// The condense row must keep its identity across the recomputation.
+		expect(condensingInstance()).toBe(firstInstance)
+	})
+
 	it("posts cancelTask when Stop is clicked during a condense", async () => {
 		// The Stop morph is the user's escape hatch during a condense: clicking
 		// it must reach the extension host (cancelTask) so cancelCurrentRequest
