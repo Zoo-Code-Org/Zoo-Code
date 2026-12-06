@@ -161,11 +161,28 @@ describe("checkpointRestoreHandler", () => {
 	})
 
 	it("does not rehydrate a restored task after navigation during the final save", async () => {
+		let finishSave!: () => void
+		const savePending = new Promise<void>((resolve) => {
+			finishSave = resolve
+		})
+		let signalSaveStarted!: () => void
+		const saveStarted = new Promise<void>((resolve) => {
+			signalSaveStarted = resolve
+		})
 		vi.mocked(saveTaskMessages).mockImplementationOnce(async ({ messages }) => {
-			fixture.providerDouble.getCurrentTask.mockReturnValue(undefined)
+			signalSaveStarted()
+			await savePending
 			return messages
 		})
-		await handleCheckpointRestoreOperation(fixture.config)
+		const operation = handleCheckpointRestoreOperation(fixture.config)
+		try {
+			await saveStarted
+			expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
+			fixture.providerDouble.getCurrentTask.mockReturnValue(undefined)
+		} finally {
+			finishSave()
+			await operation
+		}
 		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledOnce()
 		expect(saveTaskMessages).toHaveBeenCalledOnce()
 		expect(fixture.providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(fixture.task)

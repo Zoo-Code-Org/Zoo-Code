@@ -105,6 +105,20 @@ describe("MessageManager", () => {
 			},
 		)
 
+		it("uses the timestamp cutoff when no legacy API message matches an unambiguous prompt", async () => {
+			const earlierUi = { ts: 100, type: "say", say: "user_feedback", messageId: "earlier", text: "first" }
+			const selectedUi = { ...earlierUi, ts: 200, messageId: "selected", text: "prompt not in API history" }
+			const earlierApi = { ts: 110, role: "user", content: "first" }
+			const laterApi = { ts: 200, role: "user", content: "unrelated tool result" }
+			mockTask.clineMessages = [earlierUi, selectedUi]
+			mockTask.apiConversationHistory = [earlierApi, laterApi]
+
+			await manager.rewindToIndex(1, { apiCutoffTs: 200, apiCutoffMessageId: "selected", skipCleanup: true })
+
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([earlierUi])
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi])
+		})
+
 		it("keeps an earlier, separately saved turn with the same prompt text", async () => {
 			const earlierUi = { ts: 100, type: "say", say: "user_feedback", messageId: "earlier", text: "continue" }
 			const selectedUi = { ...earlierUi, ts: 200, messageId: "selected" }
