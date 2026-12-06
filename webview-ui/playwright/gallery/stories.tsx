@@ -259,6 +259,45 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"grouped-command-output-reads": async () => {
+		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/ChatRow"),
+		])
+		const message: import("@roo-code/types").ClineMessage = {
+			type: "say",
+			say: "tool",
+			ts: 0,
+			text: JSON.stringify({
+				tool: "readCommandOutput",
+				batchCommandOutputReads: [
+					{ readStart: 0, readEnd: 5300, totalBytes: 12000 },
+					{ readStart: 5300, readEnd: 8000, totalBytes: 12000 },
+					{ searchPattern: "warning", matchCount: 3 },
+				],
+			}),
+		}
+		return (
+			<AppProviders>
+				<div className="w-full space-y-4 bg-vscode-editor-background px-[15px] py-[10px] text-vscode-foreground">
+					{[false, true].map((expanded) => (
+						<ChatRowContent
+							key={String(expanded)}
+							message={message}
+							isExpanded={expanded}
+							isLast={false}
+							isStreaming={false}
+							onToggleExpand={() => undefined}
+							onSuggestionClick={() => undefined}
+							onBatchFileResponse={() => undefined}
+							onFollowUpUnmount={() => undefined}
+							isFollowUpAnswered={false}
+						/>
+					))}
+				</div>
+			</AppProviders>
+		)
+	},
 	"ignored-disabled-tools-warning": async () => {
 		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
 			import("../AppProviders"),
