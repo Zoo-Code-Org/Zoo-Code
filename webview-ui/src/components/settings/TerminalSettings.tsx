@@ -234,12 +234,14 @@ export const TerminalSettings = ({
 									id="terminal-execa-shell-path-input"
 									value={execaShellPath || ""}
 									placeholder="/bin/bash"
+									className="w-full"
 									onInput={(event) =>
 										setCachedStateField("execaShellPath", (event.target as HTMLInputElement).value)
 									}
 									data-testid="terminal-execa-shell-path-input"
 								/>
-								<div className="text-vscode-descriptionForeground text-sm mt-1">
+								{/* break-words keeps the long Windows example path inside the panel at narrow widths. */}
+								<div className="text-vscode-descriptionForeground text-sm mt-1 break-words">
 									{t("settings:terminal.execaShellPath.description")}
 								</div>
 							</SearchableSetting>
