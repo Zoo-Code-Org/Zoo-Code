@@ -378,8 +378,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setEnableButtons(!isPartial)
 							// A streaming ask carries a truncated JSON prefix; the
 							// parse must contain that and fall back to the default
-							// buttons instead of crashing the panel.
-							const tool = safeJsonParse<Partial<ClineSayTool>>(lastMessage.text, {}) ?? {}
+							// buttons instead of crashing the panel. The parse
+							// yields undefined for an empty or malformed text.
+							const tool = safeJsonParse<Partial<ClineSayTool>>(lastMessage.text) ?? {}
 							switch (tool.tool) {
 								case "editedExistingFile":
 								case "appliedDiff":
