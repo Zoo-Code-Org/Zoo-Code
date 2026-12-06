@@ -686,133 +686,157 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		// Process each file sequentially (legacy behavior)
 		const results: string[] = []
 
-		for (const entry of fileEntries) {
-			const relPath = entry.path
-			const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
-			const fullPath = fileTarget.absolutePath
+		try {
+			for (const entry of fileEntries) {
+				const relPath = entry.path
+				const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
+				const fullPath = fileTarget.absolutePath
 
-			// RooIgnore validation
-			const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
-			if (!accessAllowed) {
-				await task.say("rooignore_error", relPath)
-				const errorMsg = formatResponse.rooIgnoreError(relPath)
-				results.push(`File: ${relPath}\nError: ${errorMsg}`)
-				// Mirror the native path: a blocked file marks the tool turn as failed.
-				task.didToolFailInCurrentTurn = true
-				continue
-			}
-
-			// Request approval for single file
-			let lineSnippet = ""
-			if (entry.lineRanges && entry.lineRanges.length > 0) {
-				const ranges = entry.lineRanges.map((range: LineRange) => `(lines ${range.start}-${range.end})`)
-				lineSnippet = ranges.join(", ")
-			}
-
-			const completeMessage = JSON.stringify({
-				tool: "readFile",
-				path: getReadablePath(task.cwd, relPath),
-				isOutsideWorkspace: fileTarget.isOutsideWorkspace,
-				content: fileTarget.absolutePath,
-				reason: lineSnippet || undefined,
-			} satisfies ClineSayTool)
-
-			const { response, text, images } = await task.ask("tool", completeMessage, false, undefined, undefined, {
-				fileTargets: [fileTarget],
-			})
-
-			if (response !== "yesButtonClicked") {
-				if (text) await task.say("user_feedback", text, images)
-				markToolRejected(task, toolCallId)
-				results.push(`File: ${relPath}\nStatus: Denied by user`)
-				continue
-			}
-
-			if (text) await task.say("user_feedback", text, images)
-
-			try {
-				// Check if the path is a directory
-				const stats = await fs.stat(fullPath)
-				if (stats.isDirectory()) {
-					const errorMsg = `Cannot read '${relPath}' because it is a directory.`
+				// RooIgnore validation
+				const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
+				if (!accessAllowed) {
+					await task.say("rooignore_error", relPath)
+					const errorMsg = formatResponse.rooIgnoreError(relPath)
 					results.push(`File: ${relPath}\nError: ${errorMsg}`)
-					await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
-					// Mirror the native path: a failed read marks the tool turn as failed.
+					// Mirror the native path: a blocked file marks the tool turn as failed.
 					task.didToolFailInCurrentTurn = true
 					continue
 				}
 
-				const isBinary = await isBinaryFile(fullPath).catch(() => false)
+				// Request approval for single file
+				let lineSnippet = ""
+				if (entry.lineRanges && entry.lineRanges.length > 0) {
+					const ranges = entry.lineRanges.map((range: LineRange) => `(lines ${range.start}-${range.end})`)
+					lineSnippet = ranges.join(", ")
+				}
 
-				if (isBinary) {
-					// Handle binary files (images)
-					const fileExtension = path.extname(relPath).toLowerCase()
-					if (supportsImages && isSupportedImageFormat(fileExtension)) {
-						const state = await task.providerRef.deref()?.getState()
-						const {
-							maxImageFileSize = DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
-							maxTotalImageSize = DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB,
-						} = state ?? {}
-						const validation = await validateImageForProcessing(
-							fullPath,
-							supportsImages,
-							maxImageFileSize,
-							maxTotalImageSize,
-							0, // Legacy path doesn't track cumulative memory
-						)
-						if (!validation.isValid) {
-							results.push(`File: ${relPath}\nNotice: ${validation.notice ?? "Image validation failed"}`)
-							continue
-						}
-						const imageResult = await processImageFile(fullPath)
-						if (imageResult) {
-							results.push(`File: ${relPath}\n[Image file - content processed for vision model]`)
-						}
-					} else {
-						results.push(`File: ${relPath}\nError: Cannot read binary file`)
-					}
+				const completeMessage = JSON.stringify({
+					tool: "readFile",
+					path: getReadablePath(task.cwd, relPath),
+					isOutsideWorkspace: fileTarget.isOutsideWorkspace,
+					content: fileTarget.absolutePath,
+					reason: lineSnippet || undefined,
+				} satisfies ClineSayTool)
+
+				const { response, text, images } = await task.ask(
+					"tool",
+					completeMessage,
+					false,
+					undefined,
+					undefined,
+					{
+						fileTargets: [fileTarget],
+					},
+				)
+
+				if (response !== "yesButtonClicked") {
+					if (text) await task.say("user_feedback", text, images)
+					markToolRejected(task, toolCallId)
+					results.push(`File: ${relPath}\nStatus: Denied by user`)
 					continue
 				}
 
-				// Read text file
-				const rawContent = await fs.readFile(fullPath, "utf8")
+				if (text) await task.say("user_feedback", text, images)
 
-				// Handle line ranges if specified
-				let content: string
-				if (entry.lineRanges && entry.lineRanges.length > 0) {
-					const lines = rawContent.split("\n")
-					const selectedLines: string[] = []
+				try {
+					// Check if the path is a directory
+					const stats = await fs.stat(fullPath)
+					if (stats.isDirectory()) {
+						const errorMsg = `Cannot read '${relPath}' because it is a directory.`
+						results.push(`File: ${relPath}\nError: ${errorMsg}`)
+						await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
+						// Mirror the native path: a failed read marks the tool turn as failed.
+						task.didToolFailInCurrentTurn = true
+						continue
+					}
 
-					for (const range of entry.lineRanges) {
-						// Convert to 0-based index, ranges are 1-based inclusive
-						const startIdx = Math.max(0, range.start - 1)
-						const endIdx = Math.min(lines.length - 1, range.end - 1)
+					const isBinary = await isBinaryFile(fullPath).catch(() => false)
 
-						for (let i = startIdx; i <= endIdx; i++) {
-							selectedLines.push(`${i + 1} | ${lines[i]}`)
+					if (isBinary) {
+						// Handle binary files (images)
+						const fileExtension = path.extname(relPath).toLowerCase()
+						if (supportsImages && isSupportedImageFormat(fileExtension)) {
+							const state = await task.providerRef.deref()?.getState()
+							const {
+								maxImageFileSize = DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
+								maxTotalImageSize = DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB,
+							} = state ?? {}
+							const validation = await validateImageForProcessing(
+								fullPath,
+								supportsImages,
+								maxImageFileSize,
+								maxTotalImageSize,
+								0, // Legacy path doesn't track cumulative memory
+							)
+							if (!validation.isValid) {
+								results.push(
+									`File: ${relPath}\nNotice: ${validation.notice ?? "Image validation failed"}`,
+								)
+								continue
+							}
+							const imageResult = await processImageFile(fullPath)
+							if (imageResult) {
+								results.push(`File: ${relPath}\n[Image file - content processed for vision model]`)
+							}
+						} else {
+							results.push(`File: ${relPath}\nError: Cannot read binary file`)
+						}
+						continue
+					}
+
+					// Read text file
+					const rawContent = await fs.readFile(fullPath, "utf8")
+
+					// Handle line ranges if specified
+					let content: string
+					if (entry.lineRanges && entry.lineRanges.length > 0) {
+						const lines = rawContent.split("\n")
+						const selectedLines: string[] = []
+
+						for (const range of entry.lineRanges) {
+							// Convert to 0-based index, ranges are 1-based inclusive
+							const startIdx = Math.max(0, range.start - 1)
+							const endIdx = Math.min(lines.length - 1, range.end - 1)
+
+							for (let i = startIdx; i <= endIdx; i++) {
+								selectedLines.push(`${i + 1} | ${lines[i]}`)
+							}
+						}
+						content = selectedLines.join("\n")
+					} else {
+						// Read with default limits using slice mode
+						const result = readWithSlice(rawContent, 0, DEFAULT_LINE_LIMIT)
+						content = result.content
+						if (result.wasTruncated) {
+							content += `\n\n[File truncated: showing ${result.returnedLines} of ${result.totalLines} total lines]`
 						}
 					}
-					content = selectedLines.join("\n")
-				} else {
-					// Read with default limits using slice mode
-					const result = readWithSlice(rawContent, 0, DEFAULT_LINE_LIMIT)
-					content = result.content
-					if (result.wasTruncated) {
-						content += `\n\n[File truncated: showing ${result.returnedLines} of ${result.totalLines} total lines]`
-					}
+
+					results.push(`File: ${relPath}\n${content}`)
+
+					// Track file in context
+					await task.fileContextTracker.trackFileContext(relPath, "read_tool")
+				} catch (error) {
+					const errorMsg = error instanceof Error ? error.message : String(error)
+					results.push(`File: ${relPath}\nError: ${errorMsg}`)
+					await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
+					// Mirror the native path: a failed read marks the tool turn as failed.
+					task.didToolFailInCurrentTurn = true
 				}
-
-				results.push(`File: ${relPath}\n${content}`)
-
-				// Track file in context
-				await task.fileContextTracker.trackFileContext(relPath, "read_tool")
-			} catch (error) {
-				const errorMsg = error instanceof Error ? error.message : String(error)
-				results.push(`File: ${relPath}\nError: ${errorMsg}`)
-				await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
-				// Mirror the native path: a failed read marks the tool turn as failed.
-				task.didToolFailInCurrentTurn = true
 			}
+		} catch (error) {
+			// A rejected mid-sequence await (superseded or aborted ask,
+			// failed error say) must not strand the sequence: the main
+			// request loop waits on this completion callback. Mirror
+			// executeNew's catch and always push one result.
+			const errorMsg = error instanceof Error ? error.message : String(error)
+			task.didToolFailInCurrentTurn = true
+			await task.say("error", `Error reading files: ${errorMsg}`).catch(() => {})
+			const partial = results.filter((r) => r.trim().length > 0).join("\n\n---\n\n")
+			pushToolResult(
+				partial ? `${partial}\n\n---\n\nError reading remaining files: ${errorMsg}` : `Error: ${errorMsg}`,
+			)
+			return
 		}
 
 		// Push combined results
