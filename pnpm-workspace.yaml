@@ -9,8 +9,8 @@ catalog:
     "@types/proper-lockfile": 4.1.4
     "@vitest/coverage-v8": 4.1.12
     "@vitest/ui": 4.1.12
-    eslint-plugin-turbo: 2.11.10
+    eslint-plugin-turbo: 2.11.13
     proper-lockfile: 4.1.2
-    turbo: 2.11.10
-    vite: 8.3.5
+    turbo: 2.11.13
+    vite: 8.4.1
     vitest: 4.1.12
