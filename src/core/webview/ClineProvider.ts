@@ -721,27 +721,29 @@ export class ClineProvider
 
 		const backupPath = path.join(await this.getLegacyBackupBasePath(), LEGACY_TASK_HISTORY_BACKUP_FILE)
 
-		// Merge with any existing backup: entries an earlier sweep backed
-		// up (e.g. orphans with no task directory) must survive this write.
-		let toPersist: HistoryItem[]
+		// A corrupt backup may still hold recoverable raw text, and a
+		// transient read error must not risk losing it; the sweep defers
+		// instead of writing over it. The lock-protected merge inside
+		// safeWriteJson re-reads the file under the advisory lock, so a
+		// concurrent sweep cannot merge against the same old content.
 		try {
-			const existingRaw = await fs.readFile(backupPath, "utf8")
-			const existingParsed: unknown = JSON.parse(existingRaw)
-			toPersist = mergeLegacyBackup(
-				legacyHistory,
-				Array.isArray(existingParsed) ? (existingParsed as HistoryItem[]) : [],
-			)
+			JSON.parse(await fs.readFile(backupPath, "utf8"))
 		} catch (error) {
 			if (getErrorCode(error) !== "ENOENT" && getErrorCode(error) !== "ENOTDIR") {
-				// A transient read or a corrupt file must not risk
-				// overwriting the only copy of earlier backup entries; the
-				// next startup retries the sweep.
 				throw error
 			}
-			toPersist = legacyHistory
 		}
 
-		await safeWriteJson(backupPath, toPersist)
+		let toPersist: HistoryItem[] = legacyHistory
+		await safeWriteJson(backupPath, legacyHistory, {
+			merge: (existing, incoming) => {
+				toPersist = mergeLegacyBackup(
+					incoming as HistoryItem[],
+					Array.isArray(existing) ? (existing as HistoryItem[]) : [],
+				)
+				return toPersist
+			},
+		})
 
 		let backup: HistoryItem[] | null = null
 		try {

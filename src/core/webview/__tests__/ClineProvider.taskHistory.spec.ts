@@ -1416,8 +1416,21 @@ describe("ClineProvider legacy taskHistory blob sweep (#1771)", () => {
 			const swj = (swjRef = await import("../../../utils/safeWriteJson"))
 			vi.mocked(swj.safeWriteJson)
 				.mockReset()
-				.mockImplementation(async (p, data) => {
-					memFiles.set(toKey(p), JSON.stringify(data, null, "	"))
+				.mockImplementation(async (p, data, options) => {
+					// Mirror safeWriteJson's merge contract: existing is null
+					// when the file is absent or unparseable; the merge
+					// result replaces the written content.
+					const raw = memFiles.get(toKey(p))
+					let existing: unknown = null
+					if (raw !== undefined) {
+						try {
+							existing = JSON.parse(raw)
+						} catch {
+							existing = null
+						}
+					}
+					const merged = options?.merge ? options.merge(existing, data) : data
+					memFiles.set(toKey(p), JSON.stringify(merged, null, "	"))
 					return undefined as never
 				})
 		}
@@ -1762,11 +1775,17 @@ describe("ClineProvider legacy taskHistory blob sweep (#1771)", () => {
 			const p = await buildProvider({
 				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
 				dirs: [`${TASKS_DIR}/task-a`],
-				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t") },
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	") },
 				beforeFlush: () => {
+					// The merge pre-check read succeeds so the backup write
+					// lands; only the post-write read-back fails.
+					let backupReads = 0
 					vi.mocked(fsMockRef.readFile).mockImplementation(async (p) => {
 						if (toKey(p) === BACKUP_PATH) {
-							throw errno("EIO", toKey(p))
+							backupReads += 1
+							if (backupReads >= 2) {
+								throw errno("EIO", toKey(p))
+							}
 						}
 						const key = toKey(p)
 						const content = memFiles.get(key)
@@ -1779,34 +1798,60 @@ describe("ClineProvider legacy taskHistory blob sweep (#1771)", () => {
 			})
 
 			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			// The backup was written, so this is the read-back keep branch,
+			// not an early defer.
+			expect(memFiles.has(BACKUP_PATH)).toBe(true)
 			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
 			expect(state.taskHistory).toStrictEqual([itemA])
 		})
 
 		it("leaves the blob untouched while the backup write is pending", async () => {
 			const itemA = makeItem("task-a", "A")
-			let pendingSnapshot: HistoryItem[] | undefined
+			let releaseWrite: (() => void) | undefined
 			const p = await buildProvider({
 				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
 				dirs: [`${TASKS_DIR}/task-a`],
-				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t") },
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	") },
 				beforeFlush: () => {
-					vi.mocked(swjRef.safeWriteJson).mockImplementation(async (p, data) => {
-						if (toKey(p) === BACKUP_PATH) {
-							// Observed while the write is still pending: the
-							// blob must still exist at this point.
-							pendingSnapshot = (state.taskHistory as HistoryItem[] | undefined)?.slice()
+					vi.mocked(swjRef.safeWriteJson).mockImplementation(async (p, data, options) => {
+						if (toKey(p) !== BACKUP_PATH) {
+							memFiles.set(toKey(p), JSON.stringify(data, null, "	"))
+							return undefined as never
 						}
-						memFiles.set(toKey(p), JSON.stringify(data, null, "\t"))
+						// Hold the backup write pending: the assertions below
+						// run before this promise resolves.
+						await new Promise<void>((resolve) => {
+							releaseWrite = () => {
+								const raw = memFiles.get(toKey(p))
+								let existing: unknown = null
+								if (raw !== undefined) {
+									try {
+										existing = JSON.parse(raw)
+									} catch {
+										existing = null
+									}
+								}
+								const merged = options?.merge ? options.merge(existing, data) : data
+								memFiles.set(toKey(p), JSON.stringify(merged, null, "	"))
+								resolve()
+							}
+						})
 						return undefined as never
 					})
 				},
 			})
 
-			expect(p["taskHistoryStoreInitialized"]).toBe(true)
-			expect(pendingSnapshot).toStrictEqual([itemA])
+			// The sweep is parked on the pending backup write: the blob
+			// must still be in globalState, untouched.
+			expect(releaseWrite).toBeInstanceOf(Function)
+			expect(state.taskHistory).toStrictEqual([itemA])
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+
+			releaseWrite!()
+			await new Promise((resolve) => setTimeout(resolve, 50))
 			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
 			expect(state.taskHistory).toBeUndefined()
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
 		})
 
 		it("keeps the blob when a task directory access fails", async () => {
