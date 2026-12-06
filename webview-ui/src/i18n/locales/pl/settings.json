@@ -777,7 +777,7 @@
 		},
 		"idleCondensing": {
 			"name": "Kondensacja podczas bezczynności",
-			"description": "Niższy próg kondensacji kontekstu w chwilach bezczynności, dzięki czemu zawsze masz czysty kontekst, gdy wracasz do klawiatury.",
+			"description": "Automatycznie kondensuje kontekst, gdy przekracza określony procent podczas bezczynności zadania.",
 			"thresholdDescription": "Niższy próg kondensacji kontekstu, który obowiązuje tylko wtedy, gdy model jest bezczynny.",
 			"thresholdProfileDescription": "Niestandardowy próg bezczynności tylko dla tego profilu (zastępuje domyślny globalny, ograniczony do progu kondensacji profilu)",
 			"idleTime": {

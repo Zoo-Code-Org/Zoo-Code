@@ -775,7 +775,7 @@
 		},
 		"idleCondensing": {
 			"name": "Boşta sıkıştırma",
-			"description": "Boşta anlarda bağlamı sıkıştırmak için daha düşük bir eşik. Model boştayken bağlam bu yüzdeye ulaştığında sıkıştırılır.",
+			"description": "Görev boştayken bağlam belirli bir yüzdenin üzerindeyse bağlamı otomatik olarak sıkıştırır.",
 			"thresholdDescription": "Yalnızca model boştayken geçerli olan, bağlamı sıkıştırmak için daha düşük bir eşik.",
 			"thresholdProfileDescription": "Yalnızca bu profil için özel boşta eşiği (küresel varsayılanı geçersiz kılar, profilin sıkıştırma eşiğiyle sınırlıdır)",
 			"idleTime": {

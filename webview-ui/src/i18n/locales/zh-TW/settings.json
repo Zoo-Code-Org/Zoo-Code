@@ -811,7 +811,7 @@
 		},
 		"idleCondensing": {
 			"name": "空閒時壓縮",
-			"description": "在空閒時段以更低的閾值壓縮上下文。當模型空閒且上下文達到該百分比時，壓縮上下文。",
+			"description": "當工作空閒且上下文高於某個百分比時，自動壓縮上下文。",
 			"thresholdDescription": "僅在模型空閒時適用的、用於壓縮上下文的更低閾值。",
 			"thresholdProfileDescription": "僅此設定檔的自訂空閒閾值（覆寫全域預設，上限為該設定檔的壓縮閾值）",
 			"idleTime": {

@@ -762,7 +762,7 @@
 		},
 		"idleCondensing": {
 			"name": "Kondensasi saat idle",
-			"description": "Ambang batas lebih rendah untuk mengkondensasi konteks saat idle, sehingga kamu selalu memiliki konteks bersih saat kembali ke keyboard.",
+			"description": "Secara otomatis mengkondensasi konteks jika berada di atas persentase tertentu saat tugas idle.",
 			"thresholdDescription": "Ambang batas lebih rendah untuk mengkondensasi konteks yang hanya berlaku saat model idle.",
 			"thresholdProfileDescription": "Ambang batas idle kustom hanya untuk profil ini (menimpa default global, dibatasi pada ambang kondensasi profil)",
 			"idleTime": {

@@ -776,7 +776,7 @@
 		},
 		"idleCondensing": {
 			"name": "Condensação em ociosidade",
-			"description": "Um limite mais baixo para condensar o contexto durante momentos de ociosidade. O contexto é condensado quando atinge esse percentual enquanto o modelo está ocioso.",
+			"description": "Condensa automaticamente o contexto se ele estiver acima de um certo percentual enquanto a tarefa está ociosa.",
 			"thresholdDescription": "Um limite mais baixo para condensar o contexto, aplicado apenas quando o modelo está ocioso.",
 			"thresholdProfileDescription": "Limite de ociosidade personalizado apenas para este perfil (substitui o padrão global, limitado ao limite de condensação do perfil)",
 			"idleTime": {
