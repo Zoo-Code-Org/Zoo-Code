@@ -654,11 +654,39 @@ describe("ProviderSettingsManager", () => {
 			expect(ghost?.id).toBeTruthy()
 			expect(configs.find((config) => config.name === "real")?.id).toBe("real-id")
 
-			// The repair is persisted, so the next list returns the same id.
+			// The repair persists exactly one write; the idempotent second
+			// list sees the repaired storage and writes nothing more.
+			expect(mockSecrets.store).toHaveBeenCalledTimes(1)
 			const persisted = JSON.parse(stored)
 			expect(persisted.apiConfigs.ghost.id).toBe(ghost?.id)
 			const again = await providerSettingsManager.listConfig()
 			expect(again.find((config) => config.name === "ghost")?.id).toBe(ghost?.id)
+			expect(mockSecrets.store).toHaveBeenCalledTimes(1)
+		})
+
+		it("coordinates a concurrent repair across manager instances so both lists agree on one id", async () => {
+			// Each ClineProvider view owns a manager; two concurrent lists
+			// must not mint diverging ids for the same legacy profile.
+			let stored = JSON.stringify({
+				currentApiConfigName: "default",
+				apiConfigs: { ghost: { apiProvider: providerIdentifiers.anthropic } },
+				migrations: { rateLimitSecondsMigrated: true },
+			})
+			mockSecrets.get.mockImplementation(async () => stored)
+			mockSecrets.store.mockImplementation(async (_key: string, value: string) => {
+				stored = value
+			})
+			const secondManager = new ProviderSettingsManager(mockContext)
+
+			const [first, second] = await Promise.all([
+				providerSettingsManager.listConfig(),
+				secondManager.listConfig(),
+			])
+
+			expect(first[0].id).not.toBe("")
+			expect(first[0].id).toBe(second[0].id)
+			// The second list sees the repaired storage and mints nothing.
+			expect(mockSecrets.store).toHaveBeenCalledTimes(1)
 		})
 
 		it.each([
@@ -680,6 +708,10 @@ describe("ProviderSettingsManager", () => {
 			expect(configs).toHaveLength(1)
 			// NoEmptySelectValue: the webview renders this id as a SelectItem value.
 			expect(configs[0].id).not.toBe("")
+
+			// A repair writes once; a kept id needs no write at all.
+			const expectedWrites = "id" in shape && shape.id ? 0 : 1
+			expect(mockSecrets.store).toHaveBeenCalledTimes(expectedWrites)
 
 			// NoEmptyPersistedIds: the persisted payload carries no empty id either.
 			const persisted = JSON.parse(stored)

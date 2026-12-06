@@ -95,10 +95,13 @@ export class ProviderSettingsManager {
 	}
 
 	// Synchronize readConfig/writeConfig operations to avoid data loss.
-	private _lock = Promise.resolve()
+	// The lock is shared across manager instances: each ClineProvider view
+	// owns one manager, and a repair minted by one list must not diverge
+	// from a concurrent list in another view.
+	private static _lock = Promise.resolve()
 	private lock<T>(cb: () => Promise<T>) {
-		const next = this._lock.then(cb)
-		this._lock = next.catch(() => {}) as Promise<void>
+		const next = ProviderSettingsManager._lock.then(cb)
+		ProviderSettingsManager._lock = next.catch(() => {}) as Promise<void>
 		return next
 	}
 

@@ -4,13 +4,14 @@ import { render, screen, fireEvent, waitFor } from "@/utils/test-utils"
 import { ContextManagementSettings } from "../ContextManagementSettings"
 import { vscode } from "@/utils/vscode"
 
-// Mock the translation hook
-vi.mock("@/hooks/useAppTranslation", () => ({
+// Mock the translation hook at its real source; every other key keeps
+// rendering verbatim, matching the un-mocked behavior the tests assert.
+vi.mock("@/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
-		t: (key: string) => {
-			// Return specific translations for our test cases
-			if (key === "settings:contextManagement.diagnostics.maxMessages.unlimitedLabel") {
-				return "Unlimited"
+		t: (key: string, opts?: Record<string, unknown>) => {
+			if (key === "settings:contextManagement.condensingThreshold.usesGlobal") {
+				// Interpolate so the sentinel assertion observes the threshold.
+				return `(uses global ${String(opts?.["threshold"] ?? "")}%)`
 			}
 			return key
 		},
@@ -403,7 +404,7 @@ describe("ContextManagementSettings", () => {
 
 		it.each([
 			["a per-profile threshold", { "config-1": 65 }, /Config 1 \(65%\)/],
-			["the global-threshold sentinel", { "config-1": -1 }, /Config 1.+uses/s],
+			["the global-threshold sentinel", { "config-1": -1 }, /Config 1 \(uses global 75%\)/],
 		])("renders %s in the profile select item", (_label, thresholds, match) => {
 			// The threshold display rides the same select items that carry
 			// profile ids; every branch of the display must stay reachable.
