@@ -129,14 +129,15 @@ const completedToolAsk = (ts: number): ClineMessage => ({
 	partial: false,
 })
 
-// The host streams the tool ask's JSON argument-by-argument, so every partial
-// push carries a truncated JSON prefix until the ask completes.
+// The host streams the tool ask's JSON argument-by-argument: the first push
+// carries an empty text, every later push a truncated prefix, until the ask
+// completes with the whole JSON object.
 const streamingToolAskPrefixes = (ts: number, full: string): ClineMessage[] =>
-	[1, Math.floor(full.length / 2), full.length - 1].map((cut) => ({
+	["", full.slice(0, 1), full.slice(0, Math.floor(full.length / 2)), full.slice(0, full.length - 1)].map((text) => ({
 		type: "ask",
 		ask: "tool",
 		ts,
-		text: full.slice(0, cut),
+		text,
 		partial: true,
 	}))
 
