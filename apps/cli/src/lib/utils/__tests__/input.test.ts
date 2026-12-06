@@ -79,6 +79,37 @@ describe("globalInputSequences", () => {
 			})
 		})
 
+		describe("Ctrl+O detection", () => {
+			it("should have ctrl-o registered", () => {
+				const seq = GLOBAL_INPUT_SEQUENCES.find((s) => s.id === "ctrl-o")
+				expect(seq).toBeDefined()
+				expect(seq?.description).toContain("opy")
+			})
+
+			it("should match standard Ctrl+O", () => {
+				const result = isGlobalInputSequence("o", createKey({ ctrl: true }))
+				expect(result).toBeDefined()
+				expect(result?.id).toBe("ctrl-o")
+			})
+
+			it("should match CSI u encoding for Ctrl+O", () => {
+				const result = isGlobalInputSequence("\x1b[111;5u", createKey())
+				expect(result).toBeDefined()
+				expect(result?.id).toBe("ctrl-o")
+			})
+
+			it("should match input ending with CSI u sequence", () => {
+				const result = isGlobalInputSequence("[111;5u", createKey())
+				expect(result).toBeDefined()
+				expect(result?.id).toBe("ctrl-o")
+			})
+
+			it("should not match plain 'o' key", () => {
+				const result = isGlobalInputSequence("o", createKey())
+				expect(result).toBeUndefined()
+			})
+		})
+
 		it("should return undefined for non-global sequences", () => {
 			const result = isGlobalInputSequence("a", createKey())
 			expect(result).toBeUndefined()
