@@ -91,11 +91,13 @@ function buildTask({
 	}))
 	// The summarization boundary the real lease calls: every real-lease test
 	// controls (and spies on) the condense outcome here.
-	const summarize = vi.fn(async (): Promise<CondenseStubResult> => ({
-		condensed: true,
-		newContextTokens: 100,
-		prevContextTokens: contextTokens,
-	}))
+	const summarize = vi.fn(
+		async (_signal?: AbortSignal, _automaticTrigger?: boolean): Promise<CondenseStubResult> => ({
+			condensed: true,
+			newContextTokens: 100,
+			prevContextTokens: contextTokens,
+		}),
+	)
 
 	const postMessageToWebview = vi.fn(async (_message: { type: string; text?: string }) => {})
 	const getState = vi.fn(async () => state)
@@ -753,6 +755,18 @@ describe("Task idle condensing — timer expiry", () => {
 
 	afterEach(() => {
 		vi.useRealTimers()
+	})
+
+	test("the expiry condense is recorded as an automatic trigger", async () => {
+		// Telemetry and the summary content must classify an idle condense like
+		// the threshold condense (automatic), not as a manual one.
+		const { task, summarize } = buildTask({ realLease: true })
+
+		await task["maybeStartIdleCondenseTimer"]()
+		await vi.advanceTimersByTimeAsync(30_000)
+
+		expect(summarize).toHaveBeenCalledTimes(1)
+		expect(summarize.mock.calls[0][1]).toBe(true)
 	})
 
 	test("condenses once the idle wait elapses and then stops", async () => {
@@ -1601,6 +1615,25 @@ describe("Task idle condensing — history barrier serializes ask responses", ()
 
 		expect(result.condensed).toBe(true)
 		expect(summarySignal).toBe(controller.signal)
+	})
+
+	test("the lease forwards the automatic-trigger flag, defaulting a manual condense to false", async () => {
+		// The idle caller passes true so the summary and telemetry record an idle
+		// condense as automatic; a manual condense takes the default false.
+		const { task } = buildTask()
+		task["condenseContextWithLease"] = Task.prototype["condenseContextWithLease"].bind(task)
+		task["beginApiWork"] = vi.fn(() => vi.fn())
+		const summarize = vi.fn(async (_signal?: AbortSignal, _automaticTrigger?: boolean) => ({
+			condensed: true,
+			newContextTokens: 100,
+			prevContextTokens: 600,
+		}))
+		task["condenseContextWithActiveApi"] = summarize
+
+		await task["condenseContextWithLease"](async () => true, undefined, true)
+		await task.condenseContext()
+
+		expect(summarize.mock.calls.map(([, automatic]) => automatic)).toEqual([true, false])
 	})
 
 	test("a manual condense gets a task-owned summary signal the cancel aborts", async () => {

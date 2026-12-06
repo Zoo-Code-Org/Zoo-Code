@@ -3216,25 +3216,31 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						return
 					}
 					this.rateLimitClock.recordRequest()
-					result = await this.condenseContextWithLease(async () => {
-						// Give the user the same in-progress cue a manual condense shows:
-						// the "Condensing context..." row with its busy icon. The chat box
-						// keeps the normal press-to-send state, like a manual condense.
-						// Posted under the installed history barrier: a response landing
-						// during the notification's await is held pending by `ask()`
-						// instead of resuming the task mid-condense.
-						await this.providerRef
-							.deref()
-							?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
-						// The notification is an await: re-check that nothing engaged in
-						// the meantime before issuing the summarization request.
-						return !(
-							this.abort ||
-							this.abandoned ||
-							this.activeApiWork > 0 ||
-							this.idleCondenseActivitySeq !== activitySeq
-						)
-					}, abortController.signal)
+					result = await this.condenseContextWithLease(
+						async () => {
+							// Give the user the same in-progress cue a manual condense shows:
+							// the "Condensing context..." row with its busy icon. The chat box
+							// keeps the normal press-to-send state, like a manual condense.
+							// Posted under the installed history barrier: a response landing
+							// during the notification's await is held pending by `ask()`
+							// instead of resuming the task mid-condense.
+							await this.providerRef
+								.deref()
+								?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
+							// The notification is an await: re-check that nothing engaged in
+							// the meantime before issuing the summarization request.
+							return !(
+								this.abort ||
+								this.abandoned ||
+								this.activeApiWork > 0 ||
+								this.idleCondenseActivitySeq !== activitySeq
+							)
+						},
+						abortController.signal,
+						// An idle condense is system-triggered like the threshold condense, so
+						// record it as an automatic trigger in telemetry and the summary.
+						true,
+					)
 				} finally {
 					this.idleCondenseInFlight = false
 					this.idleCondenseAbortController = undefined
@@ -3491,10 +3497,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * `summaryAbortSignal` is forwarded to the summarization call so the idle
 	 * condense's task-owned controller can abort the in-flight request; a manual
 	 * condense forwards none and keeps the current request's signal semantics.
+	 * `automaticTrigger` marks a system-triggered condense (the idle timer) so the
+	 * summary and telemetry record it like the threshold condense, not a manual one.
 	 */
 	private async condenseContextWithLease(
 		onLeaseAcquired?: () => Promise<boolean>,
 		summaryAbortSignal?: AbortSignal,
+		automaticTrigger = false,
 	): Promise<CondenseContextResult> {
 		// Serialize condense work per task: chain behind the previous lease so a
 		// manual and an idle condense can never overlap. Clearing the barrier at
@@ -3572,7 +3581,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				createdAbortController = true
 			}
 			try {
-				const result = await this.condenseContextWithActiveApi(summaryAbortSignal)
+				const result = await this.condenseContextWithActiveApi(summaryAbortSignal, automaticTrigger)
 				if (result.condensed) {
 					// Covers the manual condense button and the idle-triggered condense.
 					this.lastActionWasCondense = true
@@ -3597,7 +3606,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
-	private async condenseContextWithActiveApi(idleSummaryAbortSignal?: AbortSignal): Promise<CondenseContextResult> {
+	private async condenseContextWithActiveApi(
+		idleSummaryAbortSignal?: AbortSignal,
+		automaticTrigger = false,
+	): Promise<CondenseContextResult> {
 		// CRITICAL: Flush any pending tool results before condensing
 		// to ensure tool_use/tool_result pairs are complete in history
 		if (!(await this.flushPendingToolResultsToHistory())) {
@@ -3718,7 +3730,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			apiHandler: this.api,
 			systemPrompt,
 			taskId: this.taskId,
-			isAutomaticTrigger: false,
+			isAutomaticTrigger: automaticTrigger,
 			customCondensingPrompt,
 			metadata,
 			environmentDetails,
