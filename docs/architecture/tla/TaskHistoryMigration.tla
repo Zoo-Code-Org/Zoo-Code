@@ -42,6 +42,9 @@
 (* (safeWriteJson merge callback under the advisory lock), so a peer       *)
 (* sweep cannot erase entries an earlier backup holds. BackupWrite and     *)
 (* ReadBackCheck also explore an io-failure outcome that keeps the blob.   *)
+(* ClearCommit also explores a rejected clear write: shared keeps the      *)
+(* blob, clearFailed marks the retained verified state, and a later        *)
+(* startup re-sweeps it (RetrySweep re-runs the whole chain).              *)
 (*                                                                         *)
 (* Residual race (documented, not fixable at this API level): an entry      *)
 (* that reaches shared storage while the delete request is in flight -      *)
@@ -94,6 +97,26 @@
 (* covers it; a regression test lands in the same commit). Gap:            *)
 (* 4814856631 non-array backup content (the model's backup is a set of     *)
 (* ids; the content-type check lives in the code plus a regression test).  *)
+(* Review ratchet (CR 2873 round 4): 2 covered, 2 added, 2 gap. Added:     *)
+(* 4814737817 (ClearCommit failure branch + the clearFailed escape in      *)
+(* SweptWhenVerifiable; the escape reads a variable set only by that       *)
+(* branch, so it cannot hold vacuously), 4814936082 (lateArrivals and      *)
+(* clearFailed join vars, so [][Next]_vars constrains every declared       *)
+(* variable during stuttering) and 4815042563 (RetrySweep blocked while    *)
+(* sweepPhase = "requested"; the code awaits the delete, so a startup      *)
+(* cannot overlap a pending clear write). Covered: 4814737827 (the backup  *)
+(* read-merge-write already runs inside safeWriteJson's advisory lock via  *)
+(* the merge callback - commit 57fd66ebd closed it before this round; the  *)
+(* model has described BackupWrite as one atomic locked step since round   *)
+(* 2), 4814936085 (test-side: the doubles must use the real writer via     *)
+(* vi.importActual; the pinned behavior is already modeled by the          *)
+(* BackupWrite and ReadBackCheck failure outcomes). Gap: 4814737822 (the   *)
+(* id-less multiplicity of the backup array sits below the set-of-ids      *)
+(* abstraction; mergeLegacyBackup now matches identical id-less records    *)
+(* one-for-one and regression tests pin the repeated merge), 4815042571    *)
+(* (the fallback lookup cache is a read path outside the sweep machine;    *)
+(* getLegacyBackupItem now re-reads after a cached miss, regression test   *)
+(* pins it).                                                               *)
 (***************************************************************************)
 EXTENDS Integers
 
@@ -107,8 +130,8 @@ ResurrectEnabled == FALSE
 
 Ids == {"t1", "t2"}
 
-VARIABLES shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals
-vars == <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened>>
+VARIABLES shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals, clearFailed
+vars == <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals, clearFailed>>
 
 Held(ids, storeSet) == (ids \cap dirs) \subseteq storeSet
 
@@ -132,6 +155,7 @@ Init ==
   /\ compareOk = TRUE
   /\ readHappened = FALSE
   /\ lateArrivals = {}
+  /\ clearFailed = FALSE
 
 (* First startup: initialize the store, migrate entries whose task
    directories exist, set the marker, then open the sweep with a read
@@ -150,7 +174,7 @@ A1 ==
       ELSE /\ sweepPhase' = "none"
            /\ readSnapshot' = readSnapshot
            /\ readHappened' = readHappened)
-  /\ UNCHANGED <<shared, blob, dirs, backup, cleared, verifiedAtClear, peerCleared, clearedSet, appendedAfterRead, backupOk, compareOk, lateArrivals>>
+  /\ UNCHANGED <<shared, blob, dirs, backup, cleared, verifiedAtClear, peerCleared, clearedSet, appendedAfterRead, backupOk, compareOk, lateArrivals, clearFailed>>
 
 (* A startup whose migration fails. The marker stays unset, the blob
    stays, and the next startup retries. *)
@@ -158,16 +182,21 @@ A1MigrationFails ==
   /\ attempts < MaxStartups
   /\ ~initialized
   /\ attempts' = attempts + 1
-  /\ UNCHANGED <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals, clearFailed>>
 
 (* A later startup with the marker already set. Migration is skipped and
    the sweep opens with a fresh read of the cached blob, so entries an
    earlier sweep kept become visible to verification. A fresh cache in a
-   new window sees shared as it is. *)
+   new window sees shared as it is. A startup cannot run while a clear
+   write is pending: the code awaits the delete inside the startup flow,
+   so RetrySweep is blocked while sweepPhase = "requested" and the
+   pending request cannot be dropped by an interleaved retry (CR 2873
+   thread 4815042563). *)
 RetrySweep ==
   /\ attempts < MaxStartups
   /\ initialized
   /\ marker
+  /\ sweepPhase # "requested"
   /\ attempts' = attempts + 1
   /\ store' = store
   /\ blob' = shared
@@ -182,7 +211,7 @@ RetrySweep ==
            /\ appendedAfterRead' = appendedAfterRead
            /\ clearedSet' = clearedSet
            /\ readHappened' = readHappened)
-  /\ UNCHANGED <<shared, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, backupOk, compareOk, lateArrivals>>
+  /\ UNCHANGED <<shared, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, backupOk, compareOk, lateArrivals, clearFailed>>
 
 (* The change notification catches this window's cache up with the
    shared storage. It can run at any time, with any delay. An entry
@@ -193,14 +222,14 @@ SyncCache ==
   /\ blob # shared
   /\ blob' = shared
   /\ appendedAfterRead' = (IF sweepPhase # "none" /\ sweepPhase # "requested" THEN appendedAfterRead \cup (shared \ blob) ELSE appendedAfterRead)
-  /\ UNCHANGED <<shared, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, backupOk, compareOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<shared, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, backupOk, compareOk, readHappened, lateArrivals, clearFailed>>
 
 (* Sweep step 2: verify every read entry against the file store. An
    unconfirmed entry stops the sweep and keeps the blob. *)
 VerifyEntries ==
   /\ sweepPhase = "read"
   /\ sweepPhase' = (IF ~VerifyEnabled \/ Held(readSnapshot, store) THEN "verified" ELSE "none")
-  /\ UNCHANGED <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals, clearFailed>>
 
 (* Sweep step 3: write the backup. The read-merge-write runs as one
    atomic step under the advisory lock (safeWriteJson merge callback),
@@ -218,7 +247,7 @@ BackupWrite ==
         ELSE /\ backup' = backup
              /\ sweepPhase' = "none"
              /\ backupOk' = FALSE)
-  /\ UNCHANGED <<shared, blob, store, dirs, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, compareOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<shared, blob, store, dirs, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, compareOk, readHappened, lateArrivals, clearFailed>>
 
 (* Sweep step 4: read the backup back and compare its content. Without
    the backup requirement the check passes by design; a failed read or a
@@ -231,7 +260,7 @@ ReadBackCheck ==
              /\ backupOk' = TRUE
         ELSE /\ sweepPhase' = "none"
              /\ backupOk' = FALSE)
-  /\ UNCHANGED <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, compareOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, compareOk, readHappened, lateArrivals, clearFailed>>
 
 (* Sweep step 5: compare the cached blob and REQUEST the delete. The
    code runs both in one synchronous sequence, so no action interleaves
@@ -251,7 +280,7 @@ ClearRequest ==
                  /\ clearedSet' = clearedSet
                  /\ verifiedAtClear' = verifiedAtClear
                  /\ sweepPhase' = "none")
-  /\ UNCHANGED <<shared, store, dirs, backup, marker, initialized, peerCleared, attempts, readSnapshot, appendedAfterRead, backupOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<shared, store, dirs, backup, marker, initialized, peerCleared, attempts, readSnapshot, appendedAfterRead, backupOk, readHappened, lateArrivals, clearFailed>>
 
 (* Sweep step 6: the scheduled write reaches shared storage. VS Code
    schedules the storage write, so a downgrade append can land in
@@ -265,7 +294,12 @@ ClearRequest ==
    the merge). *)
 ClearCommit ==
   /\ sweepPhase = "requested"
-  /\ shared' = {}
+  /\ \E ok \in BOOLEAN :
+       (IF ok
+        THEN /\ shared' = {}
+             /\ clearFailed' = clearFailed
+        ELSE /\ shared' = shared
+             /\ clearFailed' = TRUE)
   /\ sweepPhase' = "none"
   /\ UNCHANGED <<blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals>>
 
@@ -278,7 +312,7 @@ PeerClear ==
   /\ shared' = {}
   /\ backup' = (IF PeerMergeEnabled THEN backup \cup shared ELSE shared)
   /\ peerCleared' = TRUE
-  /\ UNCHANGED <<blob, store, dirs, marker, initialized, cleared, verifiedAtClear, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<blob, store, dirs, marker, initialized, cleared, verifiedAtClear, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals, clearFailed>>
 
 (* An old build re-writes the legacy list in shared storage while the
    marker is set. Its entries were never migrated, so they are not held
@@ -291,7 +325,7 @@ DowngradeAppend ==
   /\ \E id \in Ids \ shared :
         /\ shared' = shared \cup {id}
         /\ lateArrivals' = lateArrivals \cup {id}
-        /\ UNCHANGED <<blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened>>
+        /\ UNCHANGED <<blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, clearFailed>>
 
 (* Sabotage only: a buggy variant writes a stale in-memory array back
    after a peer cleared the shared blob. *)
@@ -300,7 +334,7 @@ Resurrect ==
   /\ peerCleared
   /\ shared' = Ids
   /\ blob' = Ids
-  /\ UNCHANGED <<store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals, clearFailed>>
 
 Next ==
   A1 \/ A1MigrationFails \/ RetrySweep \/ SyncCache \/ VerifyEntries \/ BackupWrite
@@ -328,6 +362,7 @@ TypeOK ==
   /\ compareOk \in BOOLEAN
   /\ readHappened \in BOOLEAN
   /\ lateArrivals \subseteq Ids
+  /\ clearFailed \in BOOLEAN
 
 (* No startup that finished a verified migration leaves the blob behind
    without a reason, judged on the shared storage. A blob that survives
@@ -338,7 +373,8 @@ SweptWhenVerifiable ==
     (\/ shared = {}
      \/ ~Held(shared, store)
      \/ (shared # readSnapshot /\ readHappened)
-     \/ shared \subseteq lateArrivals)
+     \/ shared \subseteq lateArrivals
+     \/ clearFailed)   \* CR 2873 thread 4814737817: the clear write failed; the blob stays for a later startup.
 
 (* A sweep only clears after every entry with a task directory is held
    by the file store. *)

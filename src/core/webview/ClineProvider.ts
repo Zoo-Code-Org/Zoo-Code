@@ -801,22 +801,34 @@ export class ClineProvider
 
 	/**
 	 * Read an item from the legacy blob sweep backup, parsed once.
+	 *
+	 * A cached hit stays cached; a cached miss re-reads the file once,
+	 * because a peer window can extend the shared backup after this
+	 * window cached its snapshot.
 	 */
 	private async getLegacyBackupItem(id: string): Promise<HistoryItem | undefined> {
-		if (this.legacyBackupItems === undefined) {
-			try {
-				const backupPath = path.join(await this.getLegacyBackupBasePath(), LEGACY_TASK_HISTORY_BACKUP_FILE)
-				const raw = await fs.readFile(backupPath, "utf8")
-				const parsed: unknown = JSON.parse(raw)
-				this.legacyBackupItems = Array.isArray(parsed) ? (parsed as HistoryItem[]) : null
-			} catch (error) {
-				// A missing backup file is confirmed absence. Any other
-				// failure (e.g. EACCES, EIO) must stay retryable, so keep
-				// the unread state and let the next lookup read again.
-				const code = getErrorCode(error)
-				if (code === "ENOENT" || code === "ENOTDIR") {
-					this.legacyBackupItems = null
-				}
+		if (this.legacyBackupItems !== undefined) {
+			const hit = this.legacyBackupItems?.find((item) => item?.id === id)
+			if (hit !== undefined) {
+				return hit
+			}
+			// A cached miss can be stale: a peer window merges new entries
+			// into the shared backup and clears the blob after this window
+			// cached its snapshot. Read the backup again before confirming
+			// absence (CR 2873 thread 4815042571).
+		}
+		try {
+			const backupPath = path.join(await this.getLegacyBackupBasePath(), LEGACY_TASK_HISTORY_BACKUP_FILE)
+			const raw = await fs.readFile(backupPath, "utf8")
+			const parsed: unknown = JSON.parse(raw)
+			this.legacyBackupItems = Array.isArray(parsed) ? (parsed as HistoryItem[]) : null
+		} catch (error) {
+			// A missing backup file is confirmed absence. Any other
+			// failure (e.g. EACCES, EIO) must stay retryable, so keep
+			// the unread state and let the next lookup read again.
+			const code = getErrorCode(error)
+			if (code === "ENOENT" || code === "ENOTDIR") {
+				this.legacyBackupItems = null
 			}
 		}
 		return this.legacyBackupItems?.find((item) => item?.id === id) ?? undefined

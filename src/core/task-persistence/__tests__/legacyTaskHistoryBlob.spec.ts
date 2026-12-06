@@ -102,4 +102,28 @@ describe("mergeLegacyBackup", () => {
 		const current = [{ id: "t1" }] as HistoryItem[]
 		expect(mergeLegacyBackup(current, [])).toStrictEqual([{ id: "t1" }])
 	})
+
+	it("keeps the backup stable across repeated deferred sweeps with ID-less entries", () => {
+		const orphan = { task: "no-id" } as unknown as HistoryItem
+		const itemA = { id: "t1" } as HistoryItem
+		// Sweep 1 retains the blob, so sweep 2 reads the same current
+		// array and merges against the backup written before.
+		const first = mergeLegacyBackup([orphan, itemA], [orphan])
+		expect(first).toStrictEqual([orphan, itemA])
+		const second = mergeLegacyBackup([orphan, itemA], first)
+		expect(second).toStrictEqual([orphan, itemA])
+	})
+
+	it("preserves the prior-only multiplicity of identical ID-less records", () => {
+		const orphan = { task: "no-id" } as unknown as HistoryItem
+		// The current array holds one copy; a second prior copy survives.
+		expect(mergeLegacyBackup([orphan] as HistoryItem[], [orphan, orphan])).toStrictEqual([orphan, orphan])
+		// A distinct ID-less record never collapses into a matching one.
+		const distinct = { task: "other" } as unknown as HistoryItem
+		expect(mergeLegacyBackup([{ id: "t1" } as HistoryItem, orphan], [orphan, distinct])).toStrictEqual([
+			{ id: "t1" } as HistoryItem,
+			orphan,
+			distinct,
+		])
+	})
 })
