@@ -95,7 +95,11 @@
    invariant isolates it; the polarity is the RED-verified retry test.
    Gap: the real-process output demand, the pending-call check, and
    the 1 ms cold-retention boundary are test rules
-   (discussion_r4817267603, r4817267606, r4817267610). *)
+   (discussion_r4817267603, r4817267606, r4817267610).
+   Review ratchet (PR #2862, CodeRabbit round 7): 0 covered, 0 added,
+   2 gap. Gap: the pending-call checks for both calls of the retry test
+   and the 1 ms retention boundary of the restarted deferral are test
+   rules (discussion_r4817400014, r4817400018). *)
 
 EXTENDS Naturals, FiniteSets
 

@@ -1073,7 +1073,14 @@ describe("TerminalRegistry", () => {
 				// fires the end event, the execution stays open.
 				setIntegrationReport(terminal, stalledIntegration())
 				const run = terminal.runCommand("echo hi", makeCallbacks())
-				await vi.advanceTimersByTimeAsync(1_000 + 100)
+				// Both calls are pending and the terminal busy before their
+				// deadlines (path rule: check a pending call).
+				const settled = trackSettled(run)
+				expect(terminal.busy).toBe(true)
+				await vi.advanceTimersByTimeAsync(1_000 / 2)
+				expect(terminal.busy).toBe(true)
+				expect(settled.settled).toBe(false)
+				await vi.advanceTimersByTimeAsync(1_000 / 2 + 100)
 				await run
 				expect(terminal.activeShellExecution).toBeDefined()
 
@@ -1085,14 +1092,27 @@ describe("TerminalRegistry", () => {
 				expect(retry).toBe(terminal)
 				dropIntegrationReport(terminal)
 				const retryRun = terminal.runCommand("echo hi", makeCallbacks())
-				await vi.advanceTimersByTimeAsync(1_000 + 100)
+				const retrySettled = trackSettled(retryRun)
+				expect(terminal.busy).toBe(true)
+				await vi.advanceTimersByTimeAsync(1_000 / 2)
+				expect(terminal.busy).toBe(true)
+				expect(retrySettled.settled).toBe(false)
+				await vi.advanceTimersByTimeAsync(1_000 / 2 + 100)
 				await retryRun
 				expect(terminal.activeShellExecution).toBeDefined()
 				expect(terminal.hasLostShellIntegration()).toBe(true)
 
-				// One more timeout: the deferral has expired and the next
+				// One millisecond before the restarted deferral expires the
+				// selection still retains the dead terminal.
+				await vi.advanceTimersByTimeAsync(999 - 100)
+				const before = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+				expect(before).not.toBe(terminal)
+				expect(terminal.terminal.dispose).not.toHaveBeenCalled()
+				expect(TerminalRegistry["terminals"]).toContain(terminal)
+
+				// One millisecond later the deferral has expired and the next
 				// selection recycles the dead terminal.
-				await vi.advanceTimersByTimeAsync(1_000)
+				await vi.advanceTimersByTimeAsync(1)
 				const after = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
 
 				expect(after).not.toBe(terminal)
