@@ -129,13 +129,23 @@ vi.mock("../../../services/ripgrep", () => {
 	const nodePath = require("path")
 	const nodeFs = require("fs")
 	const rgRealPath = (() => {
+		// pnpm layout: .pnpm/<name>@<version>/node_modules/<name-without-version>/bin/<rg|rg.exe>.
+		// The platform package is @vscode/ripgrep-<platform>-<arch> (rg.exe on win32).
+		const binName = process.platform === "win32" ? "rg.exe" : "rg"
 		const candidates = [
 			nodePath.resolve("node_modules", ".pnpm"),
 			nodePath.resolve(process.cwd(), "..", "node_modules", ".pnpm"),
 		]
 		const pnpmDir = candidates.find((dir) => nodeFs.existsSync(dir))
-		const pkgDir = nodeFs.readdirSync(pnpmDir).find((e: string) => e.startsWith("@vscode+ripgrep-linux-x64"))
-		return nodePath.join(pnpmDir, pkgDir ?? "", "node_modules", "@vscode", "ripgrep-linux-x64", "bin", "rg")
+		const entries: string[] = nodeFs.readdirSync(pnpmDir)
+		const pkgDir = entries.find((e) => {
+			if (!e.startsWith(`@vscode+ripgrep-${process.platform}-`)) return false
+			const pkgName = e.slice(0, e.lastIndexOf("@")).replace("+", "/")
+			const bin = nodePath.join(pnpmDir, e, "node_modules", pkgName, "bin", binName)
+			return nodeFs.existsSync(bin)
+		})
+		const pkgName = (pkgDir ?? "").slice(0, Math.max(0, (pkgDir ?? "").lastIndexOf("@"))).replace("+", "/")
+		return nodePath.join(pnpmDir, pkgDir ?? "", "node_modules", pkgName, "bin", binName)
 	})()
 	return { getBinPath: vi.fn(async () => rgRealPath) }
 })
