@@ -2517,7 +2517,7 @@ describe("McpHub", () => {
 		})
 	})
 
-	describe("Windows command wrapping", () => {
+	describe("Windows stdio command handling", () => {
 		let StdioClientTransport: ReturnType<typeof vi.fn>
 		let Client: ReturnType<typeof vi.fn>
 
@@ -2540,7 +2540,7 @@ describe("McpHub", () => {
 			})
 		})
 
-		it("should wrap commands with cmd.exe on Windows", async () => {
+		it("should pass commands through to the transport unwrapped on Windows", async () => {
 			// Mock StdioClientTransport
 			const mockTransport = {
 				start: vi.fn().mockResolvedValue(undefined),
@@ -2553,15 +2553,9 @@ describe("McpHub", () => {
 			}
 
 			StdioClientTransport.mockImplementation(function (config: any) {
-				// Verify that cmd.exe wrapping is applied
-				expect(config.command).toBe("cmd.exe")
-				expect(config.args).toEqual([
-					"/c",
-					"npx",
-					"-y",
-					"@modelcontextprotocol/server-filesystem",
-					"/test/path",
-				])
+				// Verify the command reaches the transport unwrapped
+				expect(config.command).toBe("npx")
+				expect(config.args).toEqual(["-y", "@modelcontextprotocol/server-filesystem", "/test/path"])
 				return mockTransport
 			})
 
@@ -2593,11 +2587,11 @@ describe("McpHub", () => {
 			// Wait for initialization
 			await mcpHub.waitUntilReady()
 
-			// Verify StdioClientTransport was called with wrapped command
+			// Verify StdioClientTransport was called with the raw configured command
 			expect(StdioClientTransport).toHaveBeenCalledWith(
 				expect.objectContaining({
-					command: "cmd.exe",
-					args: ["/c", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/test/path"],
+					command: "npx",
+					args: ["-y", "@modelcontextprotocol/server-filesystem", "/test/path"],
 				}),
 			)
 		})
@@ -2730,7 +2724,7 @@ describe("McpHub", () => {
 			)
 		})
 
-		it("should handle npx.ps1 scenario from node version managers", async () => {
+		it("should pass npx.ps1 node-version-manager commands through unwrapped", async () => {
 			// Mock Windows platform
 			Object.defineProperty(process, "platform", {
 				value: "win32",
@@ -2750,17 +2744,10 @@ describe("McpHub", () => {
 				onclose: null,
 			}
 
-			let callCount = 0
 			StdioClientTransport.mockImplementation(function (config: any) {
-				callCount++
-				// First call would fail with ENOENT if not wrapped
-				// Second call should be wrapped with cmd.exe
-				if (callCount === 1) {
-					// This simulates what would happen without wrapping
-					expect(config.command).toBe("cmd.exe")
-					expect(config.args[0]).toBe("/c")
-					expect(config.args[1]).toBe("npx")
-				}
+				// Verify the command reaches the transport unwrapped
+				expect(config.command).toBe("npx")
+				expect(config.args).toEqual(["-y", "@modelcontextprotocol/server-example"])
 				return mockTransport
 			})
 
@@ -2798,11 +2785,11 @@ describe("McpHub", () => {
 			// Wait for initialization
 			await mcpHub.waitUntilReady()
 
-			// Verify that the command was wrapped with cmd.exe
+			// Verify the raw configured command and the injected env survive
 			expect(StdioClientTransport).toHaveBeenCalledWith(
 				expect.objectContaining({
-					command: "cmd.exe",
-					args: ["/c", "npx", "-y", "@modelcontextprotocol/server-example"],
+					command: "npx",
+					args: ["-y", "@modelcontextprotocol/server-example"],
 					env: expect.objectContaining({
 						FNM_DIR: "C:\\Users\\test\\.fnm",
 						FNM_NODE_DIST_MIRROR: "https://nodejs.org/dist",
@@ -2810,6 +2797,124 @@ describe("McpHub", () => {
 					}),
 				}),
 			)
+		})
+
+		// The hub passes every admitted command shape through to the transport
+		// verbatim: it injects no cmd.exe wrapper of its own, so the transport's
+		// spawn classifier sees the real command and escapes what needs escaping.
+		// Under the old wrap every row except the plain cmd.exe one arrived as
+		// ["cmd.exe", ["/c", ...]] unescaped, and cmd.exe quote rules mis-split
+		// spaced or metacharacter paths at startup (issue 2438).
+		type StdioServerFixture = { command: string; args: string[] }
+
+		async function connectThroughTransport(serverConfig: StdioServerFixture): Promise<void> {
+			const mockTransport = {
+				start: vi.fn().mockResolvedValue(undefined),
+				close: vi.fn().mockResolvedValue(undefined),
+				stderr: {
+					on: vi.fn(),
+				},
+				onerror: null,
+				onclose: null,
+			}
+			StdioClientTransport.mockImplementation(function () {
+				return mockTransport
+			})
+			Client.mockImplementation(function () {
+				return {
+					connect: vi.fn().mockResolvedValue(undefined),
+					close: vi.fn().mockResolvedValue(undefined),
+					getInstructions: vi.fn().mockReturnValue("test instructions"),
+					request: vi.fn().mockResolvedValue({ tools: [], resources: [], resourceTemplates: [] }),
+				}
+			})
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					mcpServers: {
+						"wrap-contract-server": serverConfig,
+					},
+				}),
+			)
+
+			const mcpHub = new McpHub(mockProvider as ClineProvider)
+			await mcpHub.waitUntilReady()
+		}
+
+		it.each([
+			[
+				"spaced .exe path with a spaced argument",
+				{
+					command: "C:\\Program Files\\nodejs\\node.exe",
+					args: ["-e", "console.log(1)", "C:\\Users\\John Doe\\x.txt"],
+				},
+			],
+			[
+				"spaced .exe path with space-free arguments",
+				{
+					command: "C:\\Program Files\\nodejs\\node.exe",
+					args: ["--version"],
+				},
+			],
+			[
+				"path containing a cmd metacharacter",
+				{
+					command: "C:\\Users\\John Doe\\Temp\\MCP & tools\\node.exe",
+					args: ["--version"],
+				},
+			],
+			[
+				"spaced .cmd shim path",
+				{
+					command: "C:\\Users\\John Doe\\tools\\serve.cmd",
+					args: ["--port", "8080"],
+				},
+			],
+			[
+				"extensionless shim name",
+				{
+					command: "npx",
+					args: ["-y", "@modelcontextprotocol/server-filesystem", "/test/path"],
+				},
+			],
+			[
+				"user-quoted command",
+				{
+					command: '"C:\\Program Files\\nodejs\\node.exe"',
+					args: ["--version"],
+				},
+			],
+			[
+				"cmd.exe configured by the user",
+				{
+					command: "cmd.exe",
+					args: ["/c", "echo", "test"],
+				},
+			],
+		])("passes %s through to the transport verbatim", async (_label, serverConfig) => {
+			await connectThroughTransport(serverConfig)
+
+			expect(StdioClientTransport).toHaveBeenCalledWith(
+				expect.objectContaining({
+					command: serverConfig.command,
+					args: serverConfig.args,
+				}),
+			)
+		})
+
+		// Issue 2438 case B end to end at the McpHub boundary: a spaced
+		// executable path plus a spaced argument must reach the transport with
+		// the executable intact and no /c wrapper.
+		it("keeps a spaced executable and spaced argument intact without a /c wrapper", async () => {
+			await connectThroughTransport({
+				command: "C:\\Program Files\\nodejs\\node.exe",
+				args: ["-e", "console.log(1)", "C:\\Users\\John Doe\\x.txt"],
+			})
+
+			const call = StdioClientTransport.mock.calls[0][0] as { command: string; args: string[] }
+			expect(call.command).toBe("C:\\Program Files\\nodejs\\node.exe")
+			expect(call.command.toLowerCase()).not.toContain("cmd.exe")
+			expect(call.args).toStrictEqual(["-e", "console.log(1)", "C:\\Users\\John Doe\\x.txt"])
+			expect(call.args[0]).not.toBe("/c")
 		})
 
 		it("should handle case-insensitive cmd command check", async () => {

@@ -677,6 +677,9 @@ importers:
       '@types/clone-deep':
         specifier: 4.0.4
         version: 4.0.4
+      '@types/cross-spawn':
+        specifier: ^6.0.6
+        version: 6.0.6
       '@types/diff':
         specifier: 5.2.3
         version: 5.2.3
@@ -707,6 +710,9 @@ importers:
       ai:
         specifier: 7.0.179
         version: 7.0.179(zod@4.6.7)
+      cross-spawn:
+        specifier: 7.0.6
+        version: 7.0.6
       esbuild-wasm:
         specifier: 0.28.2
         version: 0.28.2
@@ -3354,6 +3360,9 @@ packages:
 
   '@types/clone-deep@4.0.4':
     resolution: {integrity: sha512-vXh6JuuaAha6sqEbJueYdh5zNBPPgG1OYumuz2UvLvriN6ABHDSW8ludREGWJb1MLIzbwZn4q4zUbUCerJTJfA==}
+
+  '@types/cross-spawn@6.0.6':
+    resolution: {integrity: sha512-fXRhhUkG4H3TQk5dBhQ7m/JDdSNHKwR2BBia62lhwEIq9xGiQKLxd6LymNhn47SjXhsUEPmxi+PKw2OkW4LLjA==}
 
   '@types/d3-array@3.2.2':
     resolution: {integrity: sha512-hOLWVbm7uRza0BYXpIIW5pxfrKe0W+D5lrFiAEYR+pb6w3N2SwSMaJbXdUfSEv+dT4MfHBLtn5js0LAWaO6otw==}
@@ -11718,6 +11727,10 @@ snapshots:
       assertion-error: 2.0.1
 
   '@types/clone-deep@4.0.4': {}
+
+  '@types/cross-spawn@6.0.6':
+    dependencies:
+      '@types/node': 22.20.5
 
   '@types/d3-array@3.2.2': {}
 
