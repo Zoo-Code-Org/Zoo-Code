@@ -10,6 +10,7 @@ export interface CheckpointRestoreConfig {
 	provider: ClineProvider
 	currentCline: Task
 	messageTs: number
+	messageId?: string
 	messageIndex: number
 	checkpoint: { hash: string }
 	operation: "delete" | "edit"
@@ -25,7 +26,7 @@ export interface CheckpointRestoreConfig {
  * This consolidates the common logic while handling operation-specific behavior.
  */
 export async function handleCheckpointRestoreOperation(config: CheckpointRestoreConfig): Promise<void> {
-	const { provider, currentCline, messageTs, checkpoint, operation, editData } = config
+	const { provider, currentCline, messageTs, messageId, checkpoint, operation, editData } = config
 
 	let checkpointRestored = false
 	let pendingEditOwner: object | undefined
@@ -60,9 +61,11 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 		// Perform the checkpoint restoration
 		await currentCline.checkpointRestore({
 			ts: messageTs,
+			...(messageId ? { messageId } : {}),
 			commitHash: checkpoint.hash,
 			mode: "restore",
 			operation,
+			...(operation === "delete" ? { reloadTask: false } : {}),
 		})
 
 		checkpointRestored = true
@@ -78,9 +81,8 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 				globalStoragePath: provider.contextProxy.globalStorageUri.fsPath,
 			})
 
-			// Get the updated history item and reinitialize
-			const { historyItem } = await provider.getTaskWithId(currentCline.taskId)
-			await provider.createTaskWithHistoryItem(historyItem)
+			// A task switch while persistence was pending owns the panel now.
+			await provider.restartTaskIfCurrent(currentCline)
 		}
 		// For edit operations, the task cancellation in checkpointRestore
 		// will trigger reinitialization, which will process pendingEditAfterRestore
@@ -94,7 +96,7 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 				error: error instanceof Error ? error.message : String(error),
 			}),
 		)
-		if (operation === "delete" && !checkpointRestored && currentCline.abort) {
+		if (operation === "delete" && currentCline.abort && provider.getCurrentTask() === currentCline) {
 			try {
 				const restart = t("common:checkpoints.restart")
 				const response = await vscode.window.showWarningMessage(
