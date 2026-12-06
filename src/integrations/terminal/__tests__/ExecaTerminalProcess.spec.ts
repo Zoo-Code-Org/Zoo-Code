@@ -295,16 +295,27 @@ describe("ExecaTerminalProcess", () => {
 			expect(mockTerminal.busy).toBe(false)
 		})
 
-		it("signals the Unix group rather than relying on the shell still having children", async () => {
+		it.each([false, true])("signals the Unix group even when the snapshot fails: %s", async (lookupFails) => {
 			Object.defineProperty(process, "platform", { value: "linux" })
+			const child = mockPid + 1
+			if (lookupFails) vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup failed"))
+			else vi.mocked(getChildProcesses).mockResolvedValueOnce([{ pid: child, parentPid: mockPid }])
 			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
 			const running = terminalProcess.run("long command")
 			try {
 				terminalProcess.abort()
 				await running
 				expect(execa).toHaveBeenCalledWith(expect.objectContaining({ detached: true }))
-				expect(kill).toHaveBeenCalledExactlyOnceWith(-mockPid, "SIGKILL")
-				expect(getChildProcesses).not.toHaveBeenCalled()
+				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+				expect(kill.mock.calls).toEqual(
+					lookupFails
+						? [[-mockPid, "SIGKILL"]]
+						: [
+								[child, "SIGKILL"],
+								[-mockPid, "SIGKILL"],
+							],
+				)
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
 			} finally {
 				kill.mockRestore()
 			}

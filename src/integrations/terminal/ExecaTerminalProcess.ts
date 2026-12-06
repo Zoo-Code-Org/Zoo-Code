@@ -158,31 +158,34 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		const shellPid = subprocess.pid
 		if (!shellPid || shellPid === process.pid) return
 
-		if (process.platform !== "win32") {
-			try {
-				process.kill(-shellPid, "SIGKILL")
-				return
-			} catch (error) {
-				if (getErrorCode(error) === "ESRCH") return
-				console.warn(`[ExecaTerminalProcess#abort] Failed to kill process group ${shellPid}:`, error)
-			}
-		}
-
 		try {
-			// Snapshot the shell tree before killing it. Once the shell exits,
-			// sibling processes can be re-parented and disappear from this lookup.
+			// Snapshot descendants while the shell still owns them, including Unix
+			// children that moved into a different process group.
 			const children = await getChildProcesses(shellPid)
 			for (const { pid } of children.reverse()) {
 				if (pid === process.pid || pid === shellPid) continue
 				try {
 					process.kill(pid, "SIGKILL")
 				} catch (error) {
-					console.warn(`[ExecaTerminalProcess#abort] Failed to kill child PID ${pid}:`, error)
+					if (getErrorCode(error) !== "ESRCH") {
+						console.warn(`[ExecaTerminalProcess#abort] Failed to kill child PID ${pid}:`, error)
+					}
 				}
 			}
 		} catch (error) {
 			console.warn(`[ExecaTerminalProcess#abort] Failed to get process tree for PID ${shellPid}:`, error)
 		} finally {
+			if (process.platform !== "win32") {
+				// Reparented descendants no longer show up in the snapshot but
+				// remain in the shell's process group unless they left it explicitly.
+				try {
+					process.kill(-shellPid, "SIGKILL")
+				} catch (error) {
+					if (getErrorCode(error) !== "ESRCH") {
+						console.warn(`[ExecaTerminalProcess#abort] Failed to kill process group ${shellPid}:`, error)
+					}
+				}
+			}
 			try {
 				subprocess.kill("SIGKILL")
 			} catch (error) {
