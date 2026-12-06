@@ -28,6 +28,12 @@ import { CONTEXT_WINDOW_EXCEEDED_STATUS } from "../../core/context/context-manag
 import { BaseProvider } from "./base-provider"
 import { getVsCodeLmModelInfo } from "./vscode-lm-capabilities"
 import { createAbortError, hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
+import {
+	computeCondenseInputBudgetChars,
+	CONDENSE_BUDGET_CHARS_PER_TOKEN,
+	estimateMessagesChars,
+	readToolResultText,
+} from "../utils/condense-input-budget"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 
 /**
@@ -410,39 +416,13 @@ function declaredParamType(schema: Record<string, unknown> | undefined, paramNam
  * details), and only when the request would otherwise exceed the budget.
  */
 
-// Text trimming uses 3 chars/token rather than ~4 for token-dense code and logs.
-// Native image input is counted separately by the host before sending; this budget is text-only.
-const VSCODE_LM_BUDGET_CHARS_PER_TOKEN = 3
-
-/**
- * Fraction of the context window the *entire* input (system prompt + tool schemas + conversation)
- * is allowed to occupy. The remaining headroom absorbs char/token estimation variance and any
- * output/overhead the backend reserves.
- */
-const VSCODE_LM_INPUT_BUDGET_FRACTION = 0.8
+// The condense input budget math is shared with the OpenAI-compatible handler
+// (src/api/utils/condense-input-budget.ts); the local alias keeps the
+// historical name at the call sites below.
+const VSCODE_LM_BUDGET_CHARS_PER_TOKEN = CONDENSE_BUDGET_CHARS_PER_TOKEN
 
 /** A tool_result is never shrunk below this many characters, so a truncated result stays useful. */
 const MIN_TOOL_RESULT_CHARS = 2000
-
-/** Approximate placeholder length; the text-only budget does not measure native image tokens. */
-const IMAGE_PLACEHOLDER_CHARS = 64
-
-function readToolResultText(block: Anthropic.Messages.ContentBlockParam): string | undefined {
-	if (!block || (block as { type?: string }).type !== "tool_result") {
-		return undefined
-	}
-	const content = (block as Anthropic.Messages.ToolResultBlockParam).content
-	if (typeof content === "string") {
-		return content
-	}
-	if (Array.isArray(content)) {
-		return content
-			.filter((part): part is Anthropic.Messages.TextBlockParam => (part as { type?: string })?.type === "text")
-			.map((part) => part.text ?? "")
-			.join("")
-	}
-	return undefined
-}
 
 function writeToolResultText(block: Anthropic.Messages.ContentBlockParam, text: string): void {
 	const toolResult = block as Anthropic.Messages.ToolResultBlockParam
@@ -503,34 +483,10 @@ export function middleOutTruncate(text: string, maxChars: number): string {
 /**
  * Estimated character cost of a whole conversation, using the same accounting as truncation.
  *
- * @internal Exported for focused implementation tests.
+ * Shared implementation lives in api/utils/condense-input-budget.ts; re-exported here for the
+ * focused implementation tests.
  */
-export function estimateMessagesChars(messages: Anthropic.Messages.MessageParam[]): number {
-	return messages.reduce((sum, message) => sum + estimateContentChars(message.content), 0)
-}
-
-function estimateContentChars(content: Anthropic.Messages.MessageParam["content"]): number {
-	if (typeof content === "string") {
-		return content.length
-	}
-	if (!Array.isArray(content)) {
-		return 0
-	}
-	let total = 0
-	for (const block of content) {
-		const type = (block as { type?: string })?.type
-		if (type === "text") {
-			total += (block as Anthropic.Messages.TextBlockParam).text?.length ?? 0
-		} else if (type === "tool_result") {
-			total += readToolResultText(block)?.length ?? 0
-		} else if (type === "tool_use") {
-			total += JSON.stringify((block as Anthropic.Messages.ToolUseBlockParam).input ?? {}).length
-		} else if (type === "image") {
-			total += IMAGE_PLACEHOLDER_CHARS
-		}
-	}
-	return total
-}
+export { estimateMessagesChars }
 
 /**
  * Shrinks oversized `tool_result` payloads (largest first, middle-out) until the conversation fits
@@ -543,7 +499,7 @@ export function truncateToolResultsToFitWindow(
 	messages: Anthropic.Messages.MessageParam[],
 	budgetChars: number,
 ): { messages: Anthropic.Messages.MessageParam[]; remainingChars: number } {
-	const initialTotal = () => messages.reduce((sum, message) => sum + estimateContentChars(message.content), 0)
+	const initialTotal = () => estimateMessagesChars(messages)
 	if (!Number.isFinite(budgetChars) || budgetChars <= 0) {
 		return { messages, remainingChars: initialTotal() }
 	}
@@ -1649,10 +1605,11 @@ export class VsCodeLmHandler extends BaseProvider implements SingleCompletionHan
 			return undefined
 		}
 		const toolSchemaChars = metadata?.tools ? JSON.stringify(metadata.tools).length : 0
-		const rawBudgetChars =
-			contextWindowTokens * VSCODE_LM_INPUT_BUDGET_FRACTION * VSCODE_LM_BUDGET_CHARS_PER_TOKEN -
-			systemPrompt.length -
-			toolSchemaChars
+		const rawBudgetChars = computeCondenseInputBudgetChars(
+			contextWindowTokens,
+			systemPrompt.length,
+			toolSchemaChars,
+		)
 		return { rawBudgetChars, toolSchemaChars }
 	}
 
