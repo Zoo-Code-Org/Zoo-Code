@@ -1645,6 +1645,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return saved
 	}
 
+	private readonly unsavedHistory = new Set<"chat" | "API">()
+
+	/** Show the first failure for each history until a subsequent write succeeds. */
+	private reportHistorySaveFailure(history: "chat" | "API", error: unknown): void {
+		if (this.unsavedHistory.has(history)) return
+		this.unsavedHistory.add(history)
+		const detail = error instanceof Error ? error.message : String(error)
+		void vscode.window?.showErrorMessage?.(`Zoo could not save this task's ${history} history. ${detail}`)
+	}
+
 	/** Persists the current API conversation history to disk, returning false on I/O errors. */
 	private async saveApiConversationHistory(merge = true): Promise<boolean> {
 		try {
@@ -1654,9 +1664,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				globalStoragePath: this.globalStoragePath,
 				merge,
 			})
+			this.unsavedHistory.delete("API")
 			return true
 		} catch (error) {
 			console.error("Failed to save API conversation history:", error)
+			this.reportHistorySaveFailure("API", error)
 			return false
 		}
 	}
@@ -1861,8 +1873,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			})
 		} catch (error) {
 			console.error("Failed to save Roo messages:", error)
+			this.reportHistorySaveFailure("chat", error)
 			return false
 		}
+		this.unsavedHistory.delete("chat")
 
 		try {
 			if (this._taskApiConfigName === undefined) {
@@ -3129,6 +3143,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
 			await this.say("text", task, images)
+			if (this.unsavedHistory.has("chat")) throw new Error("The initial task prompt could not be saved")
 
 			// Check for too many MCP tools and warn the user
 			const { enabledToolCount, enabledServerCount } = await this.getEnabledMcpToolsCount()
@@ -6437,6 +6452,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return cleanConversationHistory
 	}
 	public async checkpointRestore(options: CheckpointRestoreOptions) {
+		if (options.mode === "restore") {
+			// A rewind must be able to persist its histories before changing the workspace.
+			await getTaskDirectoryPath(this.globalStoragePath, this.taskId, { requireWritable: true })
+		}
 		return checkpointRestore(this, options)
 	}
 

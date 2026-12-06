@@ -427,6 +427,36 @@ describe("ClineProvider flicker-free cancel", () => {
 		await provider.dispose()
 	})
 
+	it("aborts immediately and reopens the task from history once storage recovers", async () => {
+		mockTask2.clineMessages = []
+		const cancelCurrentRequest = vi.fn(() => {})
+		mockTask1.cancelCurrentRequest = cancelCurrentRequest
+		seedRegistry(provider, mockTask1)
+		let rejectHistory!: (error: Error) => void
+		vi.spyOn(provider, "getTaskWithId").mockImplementationOnce(
+			() =>
+				new Promise((_, reject) => {
+					rejectHistory = reject
+				}),
+		)
+		const rehydrate = vi.spyOn(provider, "createTaskWithHistoryItem")
+
+		const cancellation = provider.cancelTask()
+		expect(cancelCurrentRequest).toHaveBeenCalledOnce()
+		expect(mockTask1.abortTask).toHaveBeenCalledOnce()
+		expect(mockTask1.abandoned).toBe(true)
+		rejectHistory(new Error("Task storage inaccessible"))
+
+		await expect(cancellation).resolves.toBeUndefined()
+		expect(rehydrate).not.toHaveBeenCalled()
+		expect(provider.getCurrentTask()).toBe(mockTask1)
+
+		await provider.showTaskWithId(mockTask1.taskId)
+
+		expect(provider.getCurrentTask()).toBe(mockTask2)
+		expect(provider["taskRegistry"].length).toBe(1)
+	})
+
 	it("should not remove current task from stack when rehydrating same taskId", async () => {
 		// Setup: Add a task to the registry first
 		seedRegistry(provider, mockTask1)

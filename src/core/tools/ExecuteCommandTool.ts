@@ -451,19 +451,24 @@ export async function executeCommandInTerminal(
 
 	// Create OutputInterceptor if we have storage available
 	if (globalStoragePath) {
-		const taskDir = await getTaskDirectoryPath(globalStoragePath, task.taskId)
-		const storageDir = path.join(taskDir, "command-output")
-		const providerState = await provider?.getState()
-		const terminalOutputPreviewSize =
-			providerState?.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE
-
-		interceptor = new OutputInterceptor({
-			executionId,
-			taskId: task.taskId,
-			command,
-			storageDir,
-			previewSize: terminalOutputPreviewSize,
+		const taskDir = await getTaskDirectoryPath(globalStoragePath, task.taskId).catch((error: unknown) => {
+			console.warn("Could not open command artifact storage. The command will still run.", error)
+			return undefined
 		})
+		if (taskDir) {
+			const storageDir = path.join(taskDir, "command-output")
+			const providerState = await provider?.getState()
+			const terminalOutputPreviewSize =
+				providerState?.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE
+
+			interceptor = new OutputInterceptor({
+				executionId,
+				taskId: task.taskId,
+				command,
+				storageDir,
+				previewSize: terminalOutputPreviewSize,
+			})
+		}
 	}
 
 	let accumulatedOutput = ""
