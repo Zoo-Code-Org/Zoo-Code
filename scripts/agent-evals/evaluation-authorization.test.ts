@@ -16,25 +16,36 @@ const pull = () => ({
 
 describe("evaluation authorization", () => {
 	// EvalWorkflow.SecretsAuthorized: exact tag syntax and protected refs are required.
-	for (const event of ["workflow_dispatch", "push", "pull_request", "pull_request_target"]) {
-		for (const ref of [
-			"refs/heads/main",
-			"refs/heads/release/v3.82.0",
-			"refs/tags/v3.82.0",
-			"refs/tags/vbad",
-			"refs/tags/v3.82.0-rc.1",
-		]) {
-			for (const protectedRef of [false, true])
-				it(`${event}, ${ref}, protected=${protectedRef}`, () => {
-					const expected =
-						protectedRef &&
-						((event === "workflow_dispatch" && ref === "refs/heads/main") ||
-							(["workflow_dispatch", "push"].includes(event) && ref === "refs/tags/v3.82.0"))
-					assert.equal(evaluationRefAllowed(event, ref, protectedRef), expected)
-				})
-		}
-	}
+	for (const [event, ref, protectedRef, allowed] of [
+		["workflow_dispatch", "refs/heads/main", true, true],
+		["workflow_dispatch", "refs/tags/v3.82.0", true, true],
+		["push", "refs/tags/v3.82.0", true, true],
+		["push", "refs/tags/v10.0.0", true, true],
+		["workflow_dispatch", "refs/heads/main", false, false],
+		["push", "refs/tags/v3.82.0", false, false],
+		["push", "refs/heads/main", true, false],
+		["pull_request", "refs/heads/main", true, false],
+		["pull_request_target", "refs/tags/v3.82.0", true, false],
+		["workflow_dispatch", "refs/heads/release/v3.82.0", true, false],
+		["push", "refs/tags/vbad", true, false],
+		["push", "refs/tags/v3.82", true, false],
+		["push", "refs/tags/v3.82.0-rc.1", true, false],
+		["push", "refs/tags/v3.82.0/extra", true, false],
+	] as const)
+		it(`${event}, ${ref}, protected=${protectedRef}: allowed=${allowed}`, () => {
+			assert.equal(evaluationRefAllowed(event, ref, protectedRef), allowed)
+		})
 	// EvalWorkflow.ReleaseReviewed: membership in a PR is not approval of this exact head.
+	it("accepts a merged release PR", () => {
+		assert.equal(
+			releasePullRequest({ ...pull(), state: "closed", merged_at: "2026-12-01T00:00:00Z" }, repository, sha, tag),
+			12,
+		)
+	})
+	for (const merged_at of [1, undefined])
+		it(`rejects a closed release PR with merged_at=${merged_at}`, () => {
+			assert.equal(releasePullRequest({ ...pull(), state: "closed", merged_at }, repository, sha, tag), undefined)
+		})
 	for (const field of ["draft", "head SHA", "head repo", "base repo", "base", "branch", "closed", "number"])
 		it(`checks release PR ${field}`, () => {
 			const candidate = pull()

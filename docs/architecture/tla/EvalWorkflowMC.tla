@@ -6,7 +6,7 @@ Disabled == FALSE
 MCInputs == [event : {"workflow_dispatch", "pull_request", "push"},
              ref : {"main", "tag", "other"},
              protected : BOOLEAN,
-             review : {"head", "headThenComment", "earlier", "none"},
+             review : ReviewValues,
              approved : BOOLEAN,
              startMatches : BOOLEAN,
              clean : BOOLEAN,

@@ -37,6 +37,7 @@ jobs:
                     exit 1
                   fi
 
+                  # reviewDecision stays APPROVED after a push, so a tag also needs an approval of the tagged SHA.
                   review_decision=$(gh api graphql \
                     -f owner="${REPO%%/*}" \
                     -f name="${REPO#*/}" \
@@ -50,12 +51,15 @@ jobs:
                             isDraft
                             merged
                             mergeCommit { oid }
+                            latestOpinionatedReviews(first: 100) { nodes { state commit { oid } } }
                           }
                         }
                       }' \
                     | jq -r --arg sha "$SHA" --arg type "$GITHUB_REF_TYPE" '
                       .data.repository.pullRequest
-                      | if .isDraft == false and (.headRefOid == $sha or ($type != "tag" and .merged and .mergeCommit.oid == $sha))
+                      | (any(.latestOpinionatedReviews.nodes[]?; .state == "APPROVED" and .commit.oid == $sha)) as $approved_at_sha
+                      | if .isDraft == false and (if $type == "tag" then .headRefOid == $sha and $approved_at_sha
+                          else .headRefOid == $sha or (.merged and .mergeCommit.oid == $sha) end)
                         then .reviewDecision // "NONE" else "NONE" end')
 
                   echo "PR #${pr_number} review_decision: ${review_decision}"

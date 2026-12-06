@@ -44,7 +44,7 @@
 \* Result: base passes in 40090 states. StaleApproval fails at a protected tag with an earlier-head approval.
 \* Replay: the counterexample leaked. releaseReviewApproved accepted it until latestReviews bound the SHA.
 \* Code replay: removing latestReviews from the query fails the approved tag workflow test.
-\* Gap: marketplace-publish.yml uses the same decision-only tag check. This spec does not model that workflow.
+\* marketplace-publish.yml had the same decision-only tag check. EvalReleaseOrder now models its fix.
 \* Simplify: releasePullRequest checks the head SHA and draft state. GraphQL no longer reads them again.
 \* ReleaseReviewed needs only an approval of the executed SHA, as GitHub Security Lab advises for TOCTOU.
 \* Cost: one oracle split and one config. About 10 agent minutes.
@@ -56,7 +56,9 @@
 \* Review totals for this round: 0 covered, 2 added, 0 gap.
 \* Simplify: rejected payloads share one branch, so one invalid value replaces nine. Finish only advanced the stage.
 \* headThenComment replaces a boolean and an input rule. Result: same verdicts, base passes in 10704 states.
-EXTENDS Naturals
+\* Simplify: EvalReleaseReview now holds the review values and accept rule. This spec and EvalReleaseOrder shared copies.
+\* Result: same verdicts and state counts for every configuration.
+EXTENDS Naturals, EvalReleaseReview
 
 CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure, CheckReview, CheckReviewCommit, CheckOpinionated
 VARIABLES input, stage
@@ -65,11 +67,8 @@ vars == <<input, stage>>
 AllowedTrigger == input.protected /\
                   ((input.event = "workflow_dispatch" /\ input.ref = "main") \/
                    (input.event \in {"workflow_dispatch", "push"} /\ input.ref = "tag"))
-\* latestReviews gives one APPROVED review per reviewer at its commit. reviewDecision alone ignores the commit.
-\* headThenComment: the head approver later commented. latestReviews then hides the approval.
-ReviewMatches == input.ref # "tag" \/ input.review = "head" \/ (CheckOpinionated /\ input.review = "headThenComment") \/
-                 (~CheckReviewCommit /\ input.review = "earlier")
-HeadApproved == input.ref # "tag" \/ input.review \in {"head", "headThenComment"}
+ReviewMatches == input.ref # "tag" \/ ReviewAccepted(input.review, CheckReviewCommit, CheckOpinionated)
+HeadApproved == input.ref # "tag" \/ ApprovedAtHead(input.review)
 CandidateMatches == input.startMatches /\ input.clean
 PayloadComplete == input.payload = "complete"
 

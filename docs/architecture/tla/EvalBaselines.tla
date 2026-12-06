@@ -55,41 +55,52 @@
 \* Result: base passes in 10624 states. All ten removed-guard configurations fail.
 \* Simplify: Verified, Prepared and Notified replace four copied stage lists.
 \* The derived sets now include applyFailed. The copied lists had missed it. Verdicts are unchanged.
-\* Review ratchet totals: 1 covered, 3 added, 4 gap.
+\* Review ratchet, PR 2809 third round, a finding about this spec: FailedApplyClean read CheckCleanup, not state.
+\* The record variable and the Cleanup action now hold the effect. NoCleanup fails with record = "created".
+\* Result: base passes in 10627 states. Verdicts are unchanged.
+\* Review ratchet totals: 1 covered, 3 added, 4 gap, 1 spec finding.
 \* Review ratchet, PR 2809 CodeRabbit Persistence Integrity: gap. Git publishes records and pointers together.
 \* A partial index.json write in the apply workspace is outside this model. The code now writes it atomically.
 EXTENDS Naturals, EvalBaselineRecord
 CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff, CheckMeasurement, CheckCleanup
-VARIABLES input, stage
-vars == <<input, stage>>
+VARIABLES input, stage, record
+vars == <<input, stage, record>>
 \* measurementCompatible: a measurement pointer exists and its pins match the candidate.
 MeasurementAccepted == ~CheckMeasurement \/ input.kind # "product" \/ input.measurementCompatible
 Init == /\ input \in Inputs
         /\ stage = "read"
+        /\ record = "none"
 Verify == /\ stage = "read"
           /\ stage' = IF AcceptRecord(input.integrity, CheckIntegrity) THEN "verified" ELSE "rejected"
-          /\ UNCHANGED input
+          /\ UNCHANGED <<input, record>>
 Promote == /\ stage = "verified"
            /\ stage' = IF (~CheckAuthority \/ (input.approved /\ input.provenance /\ input.releaseMatches))
                          /\ MeasurementAccepted THEN "prepared" ELSE "promotionRejected"
-           /\ UNCHANGED input
+           /\ UNCHANGED <<input, record>>
 \* Upload completion is external. Failed uploads must never notify the bot.
 Upload == /\ stage = "prepared"
           /\ stage' = IF input.uploadOK THEN "uploaded" ELSE "uploadFailed"
-          /\ UNCHANGED input
+          /\ UNCHANGED <<input, record>>
 Notify == /\ stage \in {"uploaded", "uploadFailed"}
           /\ (~CheckUpload \/ stage = "uploaded")
           /\ stage' = "notified"
-          /\ UNCHANGED input
+          /\ UNCHANGED <<input, record>>
 \* Zoomote checks the artifact digest and current index before opening a PR.
 Propose == /\ stage = "notified"
            /\ stage' = IF (~CheckDigest \/ input.digestMatches) /\ (~CheckPointer \/ input.pointerMatches)
                          /\ (~CheckAppend \/ input.freshIdentity) /\ (~CheckHandoff \/ input.handoffAuthorized)
                          /\ MeasurementAccepted
-                         THEN IF input.indexWriteOK THEN "proposed" ELSE "applyFailed"
+                         THEN IF input.indexWriteOK THEN "proposed" ELSE "indexFailed"
                          ELSE "handoffRejected"
+           \* writeBaselineProposal creates the record with "wx" before it writes the index.
+           /\ record' = IF stage' \in {"proposed", "indexFailed"} THEN "created" ELSE record
            /\ UNCHANGED input
-Next == Verify \/ Promote \/ Upload \/ Notify \/ Propose
+\* The catch block removes only the record that this attempt created.
+Cleanup == /\ stage = "indexFailed"
+           /\ stage' = "applyFailed"
+           /\ record' = IF CheckCleanup THEN "none" ELSE record
+           /\ UNCHANGED input
+Next == Verify \/ Promote \/ Upload \/ Notify \/ Propose \/ Cleanup
 Spec == Init /\ [][Next]_vars
 Verified == stage \notin {"read", "rejected"}
 Prepared == Verified /\ stage \notin {"verified", "promotionRejected"}
@@ -100,7 +111,7 @@ RecordsImmutable == stage = "proposed" => input.freshIdentity
 NotificationAfterUpload == Notified => input.uploadOK
 ProposalBound == stage = "proposed" => (input.digestMatches /\ input.pointerMatches)
 HandoffAuthorized == stage = "proposed" => input.handoffAuthorized
-\* writeBaselineProposal creates the record before the index. Without cleanup a retry fails with EEXIST.
-FailedApplyClean == stage = "applyFailed" => CheckCleanup
+\* A record left by a failed application makes the retry fail with EEXIST.
+FailedApplyClean == stage = "applyFailed" => record = "none"
 ProductMeasured == (input.kind = "product" /\ Prepared) => input.measurementCompatible
 ====

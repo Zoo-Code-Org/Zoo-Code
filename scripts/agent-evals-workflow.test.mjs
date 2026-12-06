@@ -587,7 +587,18 @@ console.log(JSON.stringify(response));
 		}))
 }
 
-for (const state of ["approved", "wrong head", "stale review", "fork", "main merge"]) {
+for (const state of [
+	"approved",
+	"wrong head",
+	"stale review",
+	"earlier approval",
+	"comment after approval",
+	"fork",
+	"main merge",
+	"draft first",
+	"non-main base",
+	"page two",
+]) {
 	it(`checks publish approval on the exact commit: ${state}`, () =>
 		scenario(({ dir, env }) => {
 			const bin = path.join(dir, ".git/bin")
@@ -597,8 +608,20 @@ for (const state of ["approved", "wrong head", "stale review", "fork", "main mer
 				`#!/usr/bin/env node
 const sha = process.env.SHA;
 const state = process.env.CASE;
-if (process.argv[3] === "graphql") console.log(JSON.stringify({data:{repository:{pullRequest:{headRefOid:state === "main merge" ? "b".repeat(40) : sha,reviewDecision:state === "stale review" ? "REVIEW_REQUIRED" : "APPROVED",isDraft:false,merged:state === "main merge",mergeCommit:{oid:sha}}}}}));
-else console.log(JSON.stringify([[{number:1,draft:false,merge_commit_sha:sha,head:{sha:state === "wrong head" || state === "main merge" ? "b".repeat(40) : sha,ref:"release/v3.82.0",repo:{full_name:state === "fork" ? "other/fork" : "Zoo-Code-Org/Zoo-Code"}},base:{ref:"main",repo:{full_name:"Zoo-Code-Org/Zoo-Code"}}}]]));
+const other = "b".repeat(40);
+if (process.argv[3] === "graphql") {
+	// Only PR 1 is approved, so selecting another PR fails the check.
+	const selected = process.argv.includes("number=1");
+	const query = process.argv.find((arg) => arg.startsWith("query=")) ?? "";
+	const pullRequest = {headRefOid:state === "main merge" ? other : sha,reviewDecision:selected && state !== "stale review" ? "APPROVED" : "REVIEW_REQUIRED",isDraft:false,merged:state === "main merge",mergeCommit:{oid:sha}};
+	if (query.includes("latestOpinionatedReviews")) pullRequest.latestOpinionatedReviews = {nodes:[{state:"APPROVED",commit:{oid:state === "earlier approval" ? other : sha}}]};
+	if (query.includes("latestReviews")) pullRequest.latestReviews = {nodes:[{state:state === "comment after approval" ? "COMMENTED" : "APPROVED",commit:{oid:sha}}]};
+	console.log(JSON.stringify({data:{repository:{pullRequest}}}));
+} else {
+	const pull = (number, change = {}) => ({number,draft:false,merge_commit_sha:sha,head:{sha:state === "wrong head" || state === "main merge" ? other : sha,ref:"release/v3.82.0",repo:{full_name:state === "fork" ? "other/fork" : "Zoo-Code-Org/Zoo-Code"}},base:{ref:state === "non-main base" ? "develop" : "main",repo:{full_name:"Zoo-Code-Org/Zoo-Code"}},...change});
+	const pages = state === "draft first" ? [[pull(2, {draft:true}), pull(1)]] : state === "page two" ? [[pull(3, {head:{sha:other,ref:"feature",repo:{full_name:"Zoo-Code-Org/Zoo-Code"}}})], [pull(1)]] : [[pull(1)]];
+	console.log(JSON.stringify(pages));
+}
 `,
 				{ mode: 0o755 },
 			)
@@ -616,7 +639,8 @@ else console.log(JSON.stringify([[{number:1,draft:false,merge_commit_sha:sha,hea
 					GITHUB_REF_NAME: state === "main merge" ? "main" : "v3.82.0",
 				},
 			})
-			assert.equal(checked.status, state === "approved" || state === "main merge" ? 0 : 1, checked.stderr)
+			const approved = ["approved", "comment after approval", "main merge", "draft first", "page two"]
+			assert.equal(checked.status, approved.includes(state) ? 0 : 1, checked.stderr)
 		}))
 }
 
