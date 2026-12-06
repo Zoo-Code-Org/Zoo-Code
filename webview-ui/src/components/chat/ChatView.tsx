@@ -33,6 +33,7 @@ import type {
 import { getCompletionCheckpoint, getSuggestionMode, hasUsableAnswer, isRetiredProvider } from "@roo-code/types"
 
 import { findLast } from "@roo/array"
+import { safeJsonParse } from "@roo/core"
 import {
 	applyEdit,
 	generatedSegments,
@@ -375,7 +376,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setSendingDisabled(isPartial)
 							setClineAsk("tool")
 							setEnableButtons(!isPartial)
-							const tool = JSON.parse(lastMessage.text || "{}") as ClineSayTool
+							// A streaming ask carries a truncated JSON prefix; the
+							// parse must contain that and fall back to the default
+							// buttons instead of crashing the panel.
+							const tool = safeJsonParse<Partial<ClineSayTool>>(lastMessage.text, {}) ?? {}
 							switch (tool.tool) {
 								case "editedExistingFile":
 								case "appliedDiff":
@@ -631,7 +635,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				lastApiReqStarted.text !== undefined &&
 				lastApiReqStarted.say === "api_req_started"
 			) {
-				const cost = JSON.parse(lastApiReqStarted.text).cost
+				// A malformed text (e.g. an empty string) must read as "no
+				// cost yet" rather than crash the streaming derivation.
+				const cost = safeJsonParse<{ cost?: number }>(lastApiReqStarted.text)?.cost
 
 				if (cost === undefined) {
 					return true // API request has not finished yet.
