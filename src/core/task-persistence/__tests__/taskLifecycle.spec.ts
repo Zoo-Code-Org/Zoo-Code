@@ -6,6 +6,7 @@ import {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	parentStillAwaitsChild,
 	settleRejectedCreateSubtaskAction,
 } from "../taskLifecycle"
 
@@ -183,5 +184,47 @@ describe("settleRejectedCreateSubtaskAction", () => {
 		expect(() => delegateTaskToChild(parent, "child")).toThrow(
 			"Invalid task status transition: interrupted → delegated",
 		)
+	})
+})
+
+describe("parentStillAwaitsChild", () => {
+	it("sees a delegated parent awaiting the child", () => {
+		const parent = item("parent", { status: "delegated", awaitingChildId: "child" })
+		const child = item("child", { parentTaskId: "parent" })
+
+		expect(parentStillAwaitsChild(child, (id) => (id === "parent" ? parent : undefined))).toBe(true)
+	})
+
+	it("sees a reopened parent that still awaits the child", () => {
+		const parent = item("parent", { status: "active", awaitingChildId: "child" })
+		const child = item("child", { parentTaskId: "parent" })
+
+		expect(parentStillAwaitsChild(child, (id) => (id === "parent" ? parent : undefined))).toBe(true)
+	})
+
+	it("does not see a parent awaiting a different child", () => {
+		const parent = item("parent", { status: "delegated", awaitingChildId: "other-child" })
+		const child = item("child", { parentTaskId: "parent" })
+
+		expect(parentStillAwaitsChild(child, (id) => (id === "parent" ? parent : undefined))).toBe(false)
+	})
+
+	it("does not see a parent whose awaiting id is unset", () => {
+		const parent = item("parent", { status: "delegated", awaitingChildId: undefined })
+		const child = item("child", { parentTaskId: "parent" })
+
+		expect(parentStillAwaitsChild(child, (id) => (id === "parent" ? parent : undefined))).toBe(false)
+	})
+
+	it("does not see a parent for a top-level task", () => {
+		const child = item("child")
+
+		expect(parentStillAwaitsChild(child, () => undefined)).toBe(false)
+	})
+
+	it("does not see a missing parent record", () => {
+		const child = item("child", { parentTaskId: "parent" })
+
+		expect(parentStillAwaitsChild(child, () => undefined)).toBe(false)
 	})
 })
