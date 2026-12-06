@@ -38,6 +38,7 @@ import { getModelParams } from "../transform/model-params"
 
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
+import { computeCondenseInputBudgetChars, estimateMessagesChars } from "../utils/condense-input-budget"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { handleOpenAIError } from "./utils/error-handler"
 import { applyThoughtSignatures, thoughtSignatureOrigin, ThoughtSignatureReader } from "./utils/thought-signature"
@@ -524,6 +525,44 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			info: this.usesR1Format(id) ? { ...info, preserveReasoning: true } : info,
 			...params,
 		}
+	}
+
+	/**
+	 * Output tokens this handler reserves on its requests. The condensing budget
+	 * subtracts this so the reserve matches what actually goes on the wire.
+	 * Subclasses that compute their own output cap override this.
+	 */
+	protected resolveOutputReserveTokens(modelInfo: ModelInfo): number | undefined {
+		return resolveOpenAiCompatibleMaxTokens(this.options, modelInfo)
+	}
+
+	/**
+	 * Input budget for the condensing request (see summarizeConversation).
+	 * Local OpenAI-compatible endpoints reject an over-window request with a
+	 * bare HTTP 400 (issue #718), so the summarizer request must be built from
+	 * bounded tool-result excerpts. The budget mirrors the vscode-lm handler: a
+	 * fraction of the usable window (context minus the output this handler
+	 * actually reserves) converted to chars, minus the system prompt and the
+	 * tool schemas the request carries.
+	 */
+	measureInputOverageChars(
+		systemPrompt: string,
+		messages: Anthropic.Messages.MessageParam[],
+		metadata?: ApiHandlerCreateMessageMetadata,
+	): number {
+		const { info: modelInfo } = this.getModel()
+		const contextWindow = modelInfo.contextWindow
+		if (!Number.isFinite(contextWindow) || contextWindow <= 0) {
+			return 0
+		}
+		const reservedOutput = this.resolveOutputReserveTokens(modelInfo) ?? 0
+		const toolSchemaChars = metadata?.tools ? JSON.stringify(metadata.tools).length : 0
+		const budgetChars = computeCondenseInputBudgetChars(
+			contextWindow - reservedOutput,
+			systemPrompt.length,
+			toolSchemaChars,
+		)
+		return estimateMessagesChars(messages) - budgetChars
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
