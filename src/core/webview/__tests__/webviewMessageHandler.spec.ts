@@ -937,6 +937,46 @@ describe("webviewMessageHandler - requestLmStudioModels", () => {
 		expect(mockGetLMStudioModels).toHaveBeenCalledWith("")
 		expect(mockGetModels).not.toHaveBeenCalled()
 	})
+
+	it("posts empty models response when no models are found", async () => {
+		mockGetModels.mockResolvedValue({})
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "requestLmStudioModels",
+		})
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "lmStudioModels",
+			lmStudioModels: {},
+		})
+	})
+
+	it("posts empty models response when the fetch fails", async () => {
+		mockGetModels.mockRejectedValue(new Error("Connection refused"))
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "requestLmStudioModels",
+		})
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "lmStudioModels",
+			lmStudioModels: {},
+		})
+	})
+
+	it("posts empty models response for a preview base URL with no models", async () => {
+		mockGetLMStudioModels.mockResolvedValue({})
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "requestLmStudioModels",
+			values: { baseUrl: "http://127.0.0.1:4321" },
+		})
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "lmStudioModels",
+			lmStudioModels: {},
+		})
+	})
 })
 
 describe("webviewMessageHandler - image mentions", () => {

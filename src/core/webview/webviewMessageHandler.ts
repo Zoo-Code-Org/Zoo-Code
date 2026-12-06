@@ -1558,15 +1558,20 @@ export const webviewMessageHandler = async (
 					lmStudioModels = await getModels(lmStudioOptions, handler)
 				}
 
-				if (Object.keys(lmStudioModels).length > 0) {
-					await provider.postMessageToWebview({
-						type: LmStudioModelsMessageType.lmStudioModels,
-						lmStudioModels: lmStudioModels,
-					})
-				}
+				// Always post a response so the webview picker state can
+				// settle - even when no models are found.
+				await provider.postMessageToWebview({
+					type: LmStudioModelsMessageType.lmStudioModels,
+					lmStudioModels: lmStudioModels,
+				})
 			} catch (error) {
-				// Silently fail - user hasn't configured LM Studio yet.
 				console.debug("LM Studio models fetch failed:", error)
+				// Post an empty catalog so the webview does not wait for a
+				// reply that never comes.
+				await provider.postMessageToWebview({
+					type: LmStudioModelsMessageType.lmStudioModels,
+					lmStudioModels: {},
+				})
 			}
 			break
 		}

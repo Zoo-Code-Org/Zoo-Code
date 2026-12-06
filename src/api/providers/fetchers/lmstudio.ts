@@ -58,6 +58,21 @@ export const parseLMStudioModel = (rawModel: LLMInstanceInfo | LLMInfo): ModelIn
 	return modelInfo
 }
 
+export const parseLMStudioRestModels = (probe: { data?: unknown }): Record<string, ModelInfo> => {
+	const restModels: Record<string, ModelInfo> = {}
+	const entries = (probe.data as { data?: unknown } | undefined)?.data
+	if (!Array.isArray(entries)) {
+		return restModels
+	}
+	for (const entry of entries as Array<{ id?: unknown }>) {
+		const id = entry?.id
+		if (typeof id === "string" && id !== "") {
+			restModels[id] = Object.assign({}, lMStudioDefaultModelInfo, { description: id })
+		}
+	}
+	return restModels
+}
+
 export async function getLMStudioModels(
 	baseUrl = "http://localhost:1234",
 	opts?: { signal?: AbortSignal },
@@ -78,7 +93,10 @@ export async function getLMStudioModels(
 
 		// test the connection to LM Studio first
 		// errors will be caught further down
-		await axios.get(`${baseUrl}/v1/models`, { signal: opts?.signal })
+		// The answer also seeds the OpenAI-compatible fallback catalog for a
+		// server whose SDK channel yields nothing.
+		const probe = await axios.get(`${baseUrl}/v1/models`, { signal: opts?.signal })
+		const restCatalog = parseLMStudioRestModels(probe)
 
 		// The SDK's model-list calls expose no cancellation option, so an abort
 		// during them cannot reach the network; releasing the shared cache entry
@@ -96,39 +114,51 @@ export async function getLMStudioModels(
 			console.warn("Failed to list downloaded models, falling back to loaded models only")
 		}
 
-		// Get loaded models for their runtime info (context size)
-		const loadedModels = (await client.llm.listLoaded().then((models: LLM[]) => {
-			return Promise.all(models.map((m) => m.getModelInfo()))
-		})) as Array<LLMInstanceInfo>
+		// Get loaded models for their runtime info (context size). A failure
+		// here keeps the downloaded catalog instead of losing it.
+		try {
+			const loadedModels = (await client.llm.listLoaded().then((models: LLM[]) => {
+				return Promise.all(models.map((m) => m.getModelInfo()))
+			})) as Array<LLMInstanceInfo>
 
-		// Deduplicate: For each loaded model, check if any downloaded model path contains the loaded model's key
-		// This handles cases like loaded "llama-3.1" matching downloaded "Meta/Llama-3.1/Something"
-		// If found, remove the downloaded version and add the loaded model (prefer loaded over downloaded for accurate runtime info)
-		for (const lmstudioModel of loadedModels) {
-			const loadedModelId = lmstudioModel.modelKey.toLowerCase()
+			// Deduplicate: For each loaded model, check if any downloaded model path contains the loaded model's key
+			// This handles cases like loaded "llama-3.1" matching downloaded "Meta/Llama-3.1/Something"
+			// If found, remove the downloaded version and add the loaded model (prefer loaded over downloaded for accurate runtime info)
+			for (const lmstudioModel of loadedModels) {
+				const loadedModelId = lmstudioModel.modelKey.toLowerCase()
 
-			// Find if any downloaded model path contains the loaded model's key as a path segment
-			// Use word boundaries or path separators to avoid false matches like "llama" matching "codellama"
-			const existingKey = Object.keys(models).find((key) => {
-				const keyLower = key.toLowerCase()
-				// Check if the loaded model ID appears as a distinct segment in the path
-				// This matches "llama-3.1" in "Meta/Llama-3.1/Something" but not "llama" in "codellama"
-				return (
-					keyLower.includes(`/${loadedModelId}/`) ||
-					keyLower.includes(`/${loadedModelId}`) ||
-					keyLower.startsWith(`${loadedModelId}/`) ||
-					keyLower === loadedModelId
-				)
-			})
+				// Find if any downloaded model path contains the loaded model's key as a path segment
+				// Use word boundaries or path separators to avoid false matches like "llama" matching "codellama"
+				const existingKey = Object.keys(models).find((key) => {
+					const keyLower = key.toLowerCase()
+					// Check if the loaded model ID appears as a distinct segment in the path
+					// This matches "llama-3.1" in "Meta/Llama-3.1/Something" but not "llama" in "codellama"
+					return (
+						keyLower.includes(`/${loadedModelId}/`) ||
+						keyLower.includes(`/${loadedModelId}`) ||
+						keyLower.startsWith(`${loadedModelId}/`) ||
+						keyLower === loadedModelId
+					)
+				})
 
-			if (existingKey) {
-				// Remove the downloaded version
-				delete models[existingKey]
+				if (existingKey) {
+					// Remove the downloaded version
+					delete models[existingKey]
+				}
+
+				// Add the loaded model (either as replacement or new entry)
+				models[lmstudioModel.modelKey] = parseLMStudioModel(lmstudioModel)
+				modelsWithLoadedDetails.add(lmstudioModel.modelKey)
 			}
+		} catch {
+			console.warn("Failed to list loaded models, keeping the downloaded models")
+		}
 
-			// Add the loaded model (either as replacement or new entry)
-			models[lmstudioModel.modelKey] = parseLMStudioModel(lmstudioModel)
-			modelsWithLoadedDetails.add(lmstudioModel.modelKey)
+		// Fall back to the OpenAI-compatible catalog when the SDK channel
+		// yields nothing. Chat talks to the same endpoint, so those ids are
+		// usable selections.
+		if (Object.keys(models).length === 0 && Object.keys(restCatalog).length > 0) {
+			Object.assign(models, restCatalog)
 		}
 	} catch (error) {
 		// An aborted connection probe must reject instead of falling through to
