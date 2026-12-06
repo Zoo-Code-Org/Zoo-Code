@@ -23,6 +23,10 @@
    output no consumer read yet; ReadOutput releases it for the next sweep.
    RunningExecutionKept - a selection never removes a terminal whose
    submitted execution can still run; ExecEnd releases it.
+   StalledNotPinnedForever - after a selection, no terminal whose stalled
+   execution outlived its bounded deferral stays in the registry: the
+   sweep disposes it even though VS Code never reported the execution's
+   end. A running execution (no stall observed) never expires.
    MarkedOnlyIfConfirmed - only a terminal that was proven before its
    command is marked dead by a failure; a first command that fails stays
    reusable (the retry path).
@@ -30,17 +34,20 @@
    NoStallSweep fail NoDeadIdleAtSelection. NoDeadGate fails
    NoDeadSelection. NoBusyGuard fails BusyTerminalKept. NoUnreadGuard
    fails UnreadOutputKept. NoExecutionGuard fails RunningExecutionKept.
-   NoConfirmationGate fails MarkedOnlyIfConfirmed.
+   NoConfirmationGate fails MarkedOnlyIfConfirmed. NoBoundedRelease
+   fails StalledNotPinnedForever.
    Run each cfg on TerminalReuseMC.tla. The MC module holds the sabotage
    operators.
-   Result: the base cfg passes in 1,089 distinct states (under 10 s).
-   NoRecycleSweep fails NoDeadIdleAtSelection in 108 states.
-   NoStallSweep fails NoDeadIdleAtSelection in 216 states.
-   NoDeadGate fails NoDeadSelection in 113 states.
-   NoBusyGuard fails BusyTerminalKept in 50 states.
-   NoUnreadGuard fails UnreadOutputKept in 113 states.
+   Result: the base cfg passes in 1,369 distinct states (under 10 s;
+   1,089 before the round-3 expired field). NoRecycleSweep fails
+   NoDeadIdleAtSelection in 108 states. NoStallSweep fails
+   NoDeadIdleAtSelection in 216 states. NoDeadGate fails
+   NoDeadSelection in 113 states. NoBusyGuard fails BusyTerminalKept
+   in 50 states. NoUnreadGuard fails UnreadOutputKept in 113 states.
    NoExecutionGuard fails RunningExecutionKept in 114 states.
    NoConfirmationGate fails MarkedOnlyIfConfirmed in 21 states.
+   NoBoundedRelease fails StalledNotPinnedForever in 374 states. Counts
+   reproduced twice.
    Review ratchet (PR #2862, CodeRabbit round 1): 2 covered, 2 added, 3 gap.
    Added: overlapping commands, ShellDies during a command, the selection
    gate, BusyTerminalKept, NoDeadSelection as a selection-time property
@@ -60,7 +67,13 @@
    Covered: a cmd.exe terminal is never confirmed, so FailIntegration never
    marks it (Regression Evidence 1). Covered: both selection gates are
    Reuseable (Regression Evidence 2). Gap: the pending-call rule for the two
-   stream-timeout tests (discussion_r4809292612) is a test rule. *)
+   stream-timeout tests (discussion_r4809292612) is a test rule.
+   Review ratchet (PR #2862, CodeRabbit round 3): 0 covered, 1 added,
+   1 gap. Added: expired, DeferralElapses, StalledNotPinnedForever, the
+   sweep keeps only a non-expired execution, cfg NoBoundedRelease
+   (Lifecycle Resource Cleanup pre-merge check, review 6200865221).
+   Gap: the pending-call rule for the timeout test
+   (discussion_r4809359735) is a test rule, not model behavior. *)
 
 EXTENDS Naturals, FiniteSets
 
@@ -74,12 +87,13 @@ VARIABLE registry   \* set of entries, one per registered VS Code terminal
    confirmedBefore). stalled marks a terminal whose command observed a
    failure the report does not show. unread marks output of a completed
    command that no consumer read yet. exec marks a submitted execution that
-   can still run (Terminal.activeShellExecution is set). busy mirrors
-   RooTerminal.busy. A closed terminal leaves the registry
+   can still run (Terminal.activeShellExecution is set). expired marks a
+   stalled execution whose bounded deferral passed without an end event.
+   busy mirrors RooTerminal.busy. A closed terminal leaves the registry
    (onDidCloseTerminal removes it). *)
 Entry(id) ==
     [id |-> id, integ |-> "off", seen |-> FALSE, confirmed |-> FALSE, busy |-> FALSE, stalled |-> FALSE, unread |-> FALSE,
-        exec |-> FALSE]
+        exec |-> FALSE, expired |-> FALSE]
 
 IsDead(e) == e.seen /\ (e.integ = "off" \/ e.stalled)   \* confirmed once, dead now
 
@@ -90,8 +104,9 @@ Reuseable(e) == ~e.busy /\ ~IsDead(e)
 
 (* The sweep before a selection (recycleTerminal): recycle dead idle
    terminals. Keep busy terminals, terminals that hold unread output, and
-   terminals whose submitted execution can still run. *)
-Sweep(reg) == {e \in reg : ~IsDead(e) \/ e.busy \/ e.unread \/ e.exec}
+   terminals whose submitted execution has not outlived its bounded
+   deferral. *)
+Sweep(reg) == {e \in reg : ~IsDead(e) \/ e.busy \/ e.unread \/ (e.exec /\ ~e.expired)}
 
 (* The marking records an observed integration failure (no_shell_integration
    on a terminal that was confirmed before the command). *)
@@ -137,6 +152,18 @@ ExecEnd ==
         /\ e.exec
         /\ registry' = {f \in registry : f.id /= e.id} \cup {[e EXCEPT !.exec = FALSE]}
 
+(* The bounded deferral for a stalled execution expires (PR #2862 round 3,
+   Lifecycle Resource Cleanup): the stream start timed out, VS Code never
+   reported the execution's end, and one more shell-integration timeout
+   passed. The next sweep disposes the terminal. Only a stalled execution
+   expires; a running one never does. *)
+DeferralElapses ==
+    \E e \in registry :
+        /\ e.exec
+        /\ e.stalled
+        /\ ~e.expired
+        /\ registry' = {f \in registry : f.id /= e.id} \cup {[e EXCEPT !.expired = TRUE]}
+
 (* Shell integration activates (waitForShellIntegration resolves, or an
    adopted terminal reports it): the report turns on and the terminal
    counts as proven. *)
@@ -179,7 +206,7 @@ CloseTerminal ==
         /\ ~e.exec
         /\ registry' = {f \in registry : f.id /= e.id}
 
-Next == RunNew \/ RunReused \/ CompleteCommand \/ ReadOutput \/ ExecEnd \/ Activate \/ ShellDies \/ FailIntegration \/ CloseTerminal
+Next == RunNew \/ RunReused \/ CompleteCommand \/ ReadOutput \/ ExecEnd \/ Activate \/ ShellDies \/ FailIntegration \/ CloseTerminal \/ DeferralElapses
 
 Spec == Init /\ [][Next]_registry
 
@@ -193,6 +220,7 @@ TypeOK ==
         /\ e.stalled \in BOOLEAN
         /\ e.unread \in BOOLEAN
         /\ e.exec \in BOOLEAN
+        /\ e.expired \in BOOLEAN
         /\ (e.integ = "on") => e.seen
         /\ e.stalled => e.seen
         /\ e.confirmed => e.seen
@@ -222,9 +250,18 @@ UnreadOutputKept ==
     [][ Selection => \A e \in registry : e.unread => \E f \in registry' : f.id = e.id /\ f.unread ]_registry
 
 (* The sweep never removes a terminal whose submitted execution can still
-   run: a dispose can stop that command. *)
+   run: a dispose can stop that command. A stalled execution whose deferral
+   expired is not protected (StalledNotPinnedForever). *)
 RunningExecutionKept ==
-    [][ Selection => \A e \in registry : e.exec => \E f \in registry' : f.id = e.id /\ f.exec ]_registry
+    [][ Selection => \A e \in registry : (e.exec /\ ~e.expired) => \E f \in registry' : f.id = e.id /\ f.exec /\ ~f.expired ]_registry
+
+(* After a selection, no abandoned stalled execution pins its terminal in
+   the registry: the sweep disposed it. VS Code staying silent about the
+   execution's end pins nothing forever. Unread output still holds the
+   terminal for its reader (UnreadOutputKept); the next sweep after
+   ReadOutput disposes it. *)
+StalledNotPinnedForever ==
+    [][ Selection => ~\E e \in registry' : e.exec /\ e.expired /\ ~e.unread ]_registry
 
 (* A failure marks only a terminal that was confirmed before its command. *)
 MarkedOnlyIfConfirmed == \A e \in registry : e.stalled => e.confirmed

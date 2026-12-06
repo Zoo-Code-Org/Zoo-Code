@@ -22,6 +22,11 @@ export class Terminal extends BaseTerminal {
 	private shellIntegrationSeen: boolean = false
 	private shellIntegrationLost: boolean = false
 
+	// When this terminal's stream start timed out on a confirmed terminal:
+	// the moment the stall was observed. Starts the bounded recycle deferral
+	// (hasExecutionStallOutlivedDeferral); the next runCommand clears it.
+	private stalledExecutionAt?: number
+
 	constructor(id: number, terminal: vscode.Terminal | undefined, cwd: string) {
 		super("vscode", id, cwd, Terminal.getReuseKey())
 
@@ -100,11 +105,32 @@ export class Terminal extends BaseTerminal {
 		return this.shellIntegrationLost || (this.shellIntegrationSeen && !this.terminal.shellIntegration)
 	}
 
+	/**
+	 * True when the stalled submitted execution has outlived the bounded
+	 * deferral. The stream start timed out on this terminal, so the command
+	 * was submitted but its execution was never confirmed. recycleTerminal
+	 * defers disposal while the execution may still run; VS Code can stay
+	 * silent about the execution's end forever, so the deferral expires
+	 * after one more shell-integration timeout and the next sweep disposes
+	 * the terminal (#704, Lifecycle Resource Cleanup). An execution whose
+	 * stream start never timed out never expires.
+	 */
+	public hasExecutionStallOutlivedDeferral(): boolean {
+		return (
+			this.stalledExecutionAt !== undefined &&
+			Date.now() - this.stalledExecutionAt >= Terminal.getShellIntegrationTimeout()
+		)
+	}
+
 	public override runCommand(command: string, callbacks: RooTerminalCallbacks): RooTerminalProcessResultPromise {
 		// We set busy before the command is running because the terminal may be
 		// waiting on terminal integration, and we must prevent another instance
 		// from selecting the terminal for use during that time.
 		this.busy = true
+
+		// A new command runs on its own stall clock: an old mark must not
+		// expire this command's deferral before its own stream start fails.
+		this.stalledExecutionAt = undefined
 
 		// TRUE only when an earlier command or an adopted report proved this
 		// terminal integrated before this call (#704). A terminal that passes
@@ -134,6 +160,9 @@ export class Terminal extends BaseTerminal {
 			// not replayed.
 			if (confirmedBefore && !integrationImpossible) {
 				this.shellIntegrationLost = true
+				// The submitted execution was never confirmed: start the
+				// bounded recycle deferral for it (#704).
+				this.stalledExecutionAt = Date.now()
 			}
 
 			callbacks.onNoShellIntegration?.(details, process)

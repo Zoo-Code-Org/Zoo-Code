@@ -18,6 +18,10 @@ SweepIgnoresUnread(nm) == {e \in nm : ~IsDead(e) \/ e.busy \/ e.exec}
 \* Sabotage: the sweep ignores a running execution (the terminal is disposed).
 SweepDropsExecution(nm) == {e \in nm : ~IsDead(e) \/ e.busy \/ e.unread}
 
+\* Sabotage: the sweep keeps a stalled execution after its deferral expired
+\* (the sweep before the bounded release).
+SweepKeepsExpired(nm) == {e \in nm : ~IsDead(e) \/ e.busy \/ e.unread \/ e.exec}
+
 \* Sabotage: the selection gate no longer refuses a dead terminal.
 ReuseableNoDeath(e) == ~e.busy
 

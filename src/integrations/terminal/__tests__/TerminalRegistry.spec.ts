@@ -862,7 +862,14 @@ describe("TerminalRegistry", () => {
 				TerminalRegistry["terminals"].push(terminal)
 				terminal.taskId = "task"
 				const run = terminal.runCommand("echo hi", makeCallbacks())
-				await vi.advanceTimersByTimeAsync(Terminal.getShellIntegrationTimeout() + 100)
+				// The call is pending and the terminal busy before the stream
+				// deadline (path rule: check a pending call).
+				const settled = trackSettled(run)
+				expect(terminal.busy).toBe(true)
+				await vi.advanceTimersByTimeAsync(Terminal.getShellIntegrationTimeout() / 2)
+				expect(terminal.busy).toBe(true)
+				expect(settled.settled).toBe(false)
+				await vi.advanceTimersByTimeAsync(Terminal.getShellIntegrationTimeout() / 2 + 100)
 				await run
 				// The stream timed out after executeCommand(): dead and idle,
 				// but the submitted execution is still open.
@@ -884,6 +891,77 @@ describe("TerminalRegistry", () => {
 
 				expect(terminal.terminal.dispose).toHaveBeenCalledTimes(1)
 				expect(TerminalRegistry["terminals"]).not.toContain(terminal)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("recycles a dead terminal once its stalled execution outlives the bounded deferral", async () => {
+			vi.useFakeTimers()
+			try {
+				vi.spyOn(Terminal, "isActiveShellCmdExe").mockReturnValue(false)
+				const vsce = makeVsceTerminal()
+				vsce.shellIntegration = stalledIntegration()
+				const terminal = new Terminal(100, vsce as unknown as vscode.Terminal, "/test/path")
+				TerminalRegistry["terminals"].push(terminal)
+				terminal.taskId = "task"
+				const run = terminal.runCommand("echo hi", makeCallbacks())
+				await vi.advanceTimersByTimeAsync(Terminal.getShellIntegrationTimeout() + 100)
+				await run
+				// VS Code never fires onDidEndTerminalShellExecution here.
+				expect(terminal.activeShellExecution).toBeDefined()
+
+				// Within the deferral the execution still protects the terminal.
+				const during = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+				expect(during).not.toBe(terminal)
+				expect(terminal.terminal.dispose).not.toHaveBeenCalled()
+				expect(TerminalRegistry["terminals"]).toContain(terminal)
+
+				// Past the deferral the execution no longer protects the terminal:
+				// the next selection recycles it like any other dead terminal.
+				await vi.advanceTimersByTimeAsync(60_000)
+				const after = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+
+				expect(after).not.toBe(terminal)
+				expect(terminal.terminal.dispose).toHaveBeenCalledTimes(1)
+				expect(TerminalRegistry["terminals"]).not.toContain(terminal)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("does not let dead terminals pile up across repeated stalled commands", async () => {
+			vi.useFakeTimers()
+			try {
+				vi.spyOn(Terminal, "isActiveShellCmdExe").mockReturnValue(false)
+				const stalled: Terminal[] = []
+
+				for (let attempt = 0; attempt < 3; attempt++) {
+					const terminal = (await TerminalRegistry.getOrCreateTerminal(
+						"/test/path",
+						"task",
+						"vscode",
+					)) as Terminal
+					// Proven before the command; the integration object stays, but its
+					// executeCommand() never starts a stream.
+					terminal["shellIntegrationSeen"] = true
+					setIntegrationReport(terminal, stalledIntegration())
+					const run = terminal.runCommand("echo hi", makeCallbacks())
+					await vi.advanceTimersByTimeAsync(Terminal.getShellIntegrationTimeout() + 100)
+					await run
+					expect(terminal.hasLostShellIntegration()).toBe(true)
+					stalled.push(terminal)
+					await vi.advanceTimersByTimeAsync(60_000)
+				}
+
+				const live = (await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")) as Terminal
+
+				// Every stalled terminal was recycled; only the live one stays registered.
+				expect(stalled).not.toContain(live)
+				for (const terminal of stalled) {
+					expect(terminal.terminal.dispose).toHaveBeenCalledTimes(1)
+				}
+				expect(TerminalRegistry["terminals"]).toStrictEqual([live])
 			} finally {
 				vi.useRealTimers()
 			}

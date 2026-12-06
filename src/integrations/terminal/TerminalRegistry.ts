@@ -408,7 +408,11 @@ export class TerminalRegistry {
 		// releasing this deferral; the next getOrCreateTerminal() sweep then
 		// recycles the terminal (#704). Reuse stays blocked meanwhile by the
 		// hasLostShellIntegration() selection gates.
-		if (terminal instanceof Terminal && terminal.activeShellExecution !== undefined) {
+		if (
+			terminal instanceof Terminal &&
+			terminal.activeShellExecution !== undefined &&
+			!terminal.hasExecutionStallOutlivedDeferral()
+		) {
 			return
 		}
 
