@@ -1357,7 +1357,9 @@ describe("ClineProvider legacy taskHistory blob sweep (#1771)", () => {
 			return err
 		}
 
-		const toKey = (p: unknown): string => (typeof p === "string" ? p : String(p))
+		// Normalize separators: production path.join emits backslashes on
+		// Windows, while the in-memory keys use forward slashes.
+		const toKey = (p: unknown): string => String(p).replace(/\\/g, "/")
 
 		const wireFsMocks = async () => {
 			fsMockRef = await import("fs/promises")
