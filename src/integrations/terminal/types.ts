@@ -46,6 +46,9 @@ export class ShellIntegrationError extends Error {
 export interface RooTerminalProcess extends EventEmitter<RooTerminalProcessEvents> {
 	command: string
 	isHot: boolean
+	// Set by abort() when the user aborts this command; the terminal reads it
+	// to stamp the completion details (issue 833).
+	userAborted: boolean
 	run: (command: string) => Promise<void>
 	continue: () => void
 	abort: () => void
@@ -72,4 +75,7 @@ export interface ExitCodeDetails {
 	signal?: number | undefined
 	signalName?: string
 	coreDumpPossible?: boolean
+	// Set when the user aborted this command (Abort button or command timeout),
+	// so the tool result can tell the model the kill was user-initiated.
+	aborted?: boolean
 }

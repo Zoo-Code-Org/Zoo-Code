@@ -693,9 +693,17 @@ export async function executeCommandInTerminal(
 	if (completed || exitDetails) {
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
 
+		// Issue 833 (CR round 2): after abort() the shell integration can
+		// omit the completion event; TerminalProcess then completes on its
+		// grace timer with exitDetails undefined. Synthesize the flag so both
+		// formatters keep the user-abort framing while the exit status stays
+		// unknown.
+		const effectiveExitDetails =
+			exitDetails === undefined && process.userAborted ? { exitCode: undefined, aborted: true } : exitDetails
+
 		// Use persisted output format when output was truncated and spilled to disk
 		if (persistedResult?.truncated) {
-			return [false, formatPersistedOutput(persistedResult, exitDetails, currentWorkingDir)]
+			return [false, formatPersistedOutput(persistedResult, effectiveExitDetails, currentWorkingDir)]
 		}
 
 		// Use inline format for small outputs (original behavior with exit status).
@@ -705,7 +713,7 @@ export async function executeCommandInTerminal(
 			result += "<VSCE exit code is undefined: terminal output and command execution status is unknown.>"
 		}
 
-		const exitStatus = formatExitStatus(exitDetails)
+		const exitStatus = formatExitStatus(effectiveExitDetails)
 
 		return [
 			false,
@@ -731,8 +739,15 @@ function formatExitStatus(exitDetails: ExitCodeDetails | undefined): string {
 		return "Exit code: <undefined, notify user>"
 	}
 
+	// Issue 833: the model must know when the kill was user-initiated, so it
+	// does not misread the signal as an OOM kill or a crash.
+	let status = ""
+	if (exitDetails.aborted) {
+		status += "The user aborted this command before completion. "
+	}
+
 	if (exitDetails.signalName) {
-		let status = `Process terminated by signal ${exitDetails.signalName}`
+		status += `Process terminated by signal ${exitDetails.signalName}`
 		if (exitDetails.coreDumpPossible) {
 			status += " - core dump possible"
 		}
@@ -740,16 +755,17 @@ function formatExitStatus(exitDetails: ExitCodeDetails | undefined): string {
 	}
 
 	if (exitDetails.exitCode === undefined) {
-		return "Exit code: <undefined, notify user>"
+		return status + "Exit code: <undefined, notify user>"
 	}
 
-	let status = ""
 	if (exitDetails.exitCode !== 0) {
 		status += "Command execution was not successful, inspect the cause and adjust as needed.\n"
 	}
 	status += `Exit code: ${exitDetails.exitCode}`
 	return status
 }
+
+export { formatExitStatus }
 
 /**
  * Format persisted output result for tool response when output was truncated
