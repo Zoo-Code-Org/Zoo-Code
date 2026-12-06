@@ -307,7 +307,7 @@ it("launches file URLs from each supported checkout path", () => {
 })
 
 describe("release evaluation evidence", () => {
-	for (const state of ["first baseline", "corrupt baseline"]) {
+	for (const state of ["first baseline", "corrupt baseline", "missing registry commit"]) {
 		it(`handles ${state} from the exact candidate checkout`, () =>
 			scenario(({ dir, out, result, env }) => {
 				fs.mkdirSync(path.join(dir, "src"))
@@ -332,11 +332,13 @@ describe("release evaluation evidence", () => {
 					GITHUB_RUN_ID: "123",
 					GITHUB_RUN_ATTEMPT: "1",
 					GITHUB_REF: "refs/heads/main",
+					...(state === "missing registry commit" ? {} : { BASELINE_REGISTRY_COMMIT: "d".repeat(40) }),
 				})
 				assert.equal(rendered.status, state === "first baseline" ? 0 : 1, rendered.stderr)
 				if (state === "first baseline") {
 					const report = JSON.parse(fs.readFileSync(path.join(out, "release-report.json"), "utf8"))
 					assert.equal(report.candidate.result.pins.commit, env.CANDIDATE_SHA)
+					assert.equal(report.registryCommit, "d".repeat(40))
 					assert.match(fs.readFileSync(path.join(out, "candidate-report.md"), "utf8"), /No approved baseline/)
 				} else assert.equal(fs.existsSync(path.join(out, "release-evidence.json")), false)
 			}))
@@ -512,7 +514,9 @@ describe("independent tag release evaluation", () => {
 		assert.equal(authorization.run, "node --import tsx scripts/agent-evals/authorize-evaluation.mts")
 		assert.ok(job.steps.indexOf(authorization) < job.steps.indexOf(candidate))
 		assert.equal(authorization.env.IS_PROTECTED_REF, "${{ github.ref_protected }}")
-		assert.doesNotMatch(JSON.stringify(authorization), /FINAL_SMOKE_OPENAI_API_KEY|SOLHEIM_API_KEY/)
+		// EvalWorkflow.ReleaseReviewed: no step before the review check can read a secret.
+		const reviewed = job.steps.slice(0, job.steps.indexOf(authorization) + 1)
+		assert.doesNotMatch(JSON.stringify(reviewed), /secrets\.|FINAL_SMOKE_OPENAI_API_KEY|SOLHEIM_API_KEY/)
 		assert.equal(candidate.if, undefined)
 	})
 })
@@ -523,6 +527,7 @@ for (const state of [
 	"moved tag",
 	"stale review",
 	"earlier approval",
+	"comment after approval",
 	"fork",
 	"wrong version",
 	"main",
@@ -548,7 +553,10 @@ else if (endpoint.includes("/pulls?")) response = [[{number:1,draft:false,state:
 else if (endpoint === "graphql") {
 	const pullRequest = {reviewDecision:state === "stale review" ? "REVIEW_REQUIRED" : "APPROVED"};
 	// GitHub returns only the requested fields.
-	if (process.argv.some((arg) => arg.includes("latestReviews"))) pullRequest.latestReviews = {nodes:[{state:"APPROVED",commit:{oid:state === "earlier approval" ? "b".repeat(40) : sha}}]};
+	const reviewed = {nodes:[{state:"APPROVED",commit:{oid:state === "earlier approval" ? "b".repeat(40) : sha}}]};
+	const query = process.argv.find((arg) => arg.startsWith("query=")) ?? "";
+	if (query.includes("latestOpinionatedReviews")) pullRequest.latestOpinionatedReviews = reviewed;
+	if (query.includes("latestReviews")) pullRequest.latestReviews = state === "comment after approval" ? {nodes:[{state:"COMMENTED",commit:{oid:sha}}]} : reviewed;
 	response = {data:{repository:{pullRequest}}};
 }
 else if (endpoint.includes("git/ref/heads/main")) response = {object:{sha:"c".repeat(40)}};
@@ -573,7 +581,7 @@ console.log(JSON.stringify(response));
 				},
 				new URL("./agent-evals/authorize-evaluation.mts", import.meta.url),
 			)
-			const expected = state === "approved" || state === "main"
+			const expected = ["approved", "comment after approval", "main"].includes(state)
 			assert.equal(authorized.status, expected ? 0 : 1, authorized.stderr)
 			assert.equal(fs.existsSync(path.join(registry, "index.json")), expected)
 		}))

@@ -32,8 +32,18 @@ const authority = (): PromotionAuthority => ({
 describe("baseline integrity and evidence", () => {
 	it("accepts complete evidence and removes transient traces", () => {
 		const input = evidence()
+		Object.assign(input.result.runs[0]!, { trace: { transient: true } })
 		assert.equal(validateEvidence(input).result.runs.length, 15)
 		assert.ok(compactEvidence(input).result.runs.every((run) => !("trace" in run)))
+		assert.ok("trace" in input.result.runs[0]!)
+	})
+	it("keeps a prepared baseline unchanged when the candidate changes later", () => {
+		const input = evidence()
+		const baseline = prepareBaselinePromotion(input, authority())
+		input.result.pins.modelIdentifier = "changed"
+		input.result.runs[0]!.outcome.reason = "changed"
+		input.result.runs[0]!.metrics.durationMs = 1
+		assert.equal(digestValue(baseline.record), baseline.id)
 	})
 	for (const field of ["tokensIn", "tokensOut", "cacheReads", "cacheWrites"] as const) {
 		for (const invalid of [-1, NaN, Infinity])
@@ -129,6 +139,30 @@ describe("stored result comparison", () => {
 		assert.match(report, /Incompatible comparison/)
 		assert.ok(report.includes("repetitions"))
 	})
+	// EvalBaselineReport.ComparisonsCompatible: costs priced with different tables are not comparable.
+	const priced = (priceTableId: string) => {
+		const input = evidence()
+		for (const { metrics } of input.result.runs)
+			metrics.cost.estimated = {
+				available: true,
+				usd: 0.01,
+				priceTableId,
+				priceTableDate: "2026-12-02",
+				cachePricing: "separate",
+			}
+		return input
+	}
+	for (const [candidate, compatible] of [
+		["p1", true],
+		["p2", false],
+		["unpriced", true],
+	] as const)
+		it(`compares price tables: candidate=${candidate}`, () => {
+			const baseline = prepareBaselinePromotion(priced("p1"), authority())
+			const report = renderReleaseComparison(candidate === "unpriced" ? evidence() : priced(candidate), baseline)
+			assert.equal(/Incompatible comparison/.test(report), !compatible)
+			assert.equal(report.includes("priceTables"), !compatible)
+		})
 	it("retains an approved older fixture plan and flags changed suites", async () => {
 		const older = evidence()
 		older.result.pins.suiteDigest = "older-suite"
@@ -180,6 +214,11 @@ describe("stored result comparison", () => {
 		)
 		delete input.result.runs[0]!.metrics.usage.tokensIn
 		assert.match(renderReleaseComparison(input, baseline), /\| Candidate \| 15\/15 \| unavailable/)
+		input.result.runs[1]!.metrics.accounting.status = "partial"
+		assert.match(
+			renderReleaseComparison(input, baseline),
+			/\| Candidate \| 15\/15 \| unavailable \| unavailable \| unavailable \| unavailable \| unavailable \|/,
+		)
 	})
 })
 
@@ -207,6 +246,24 @@ describe("baseline promotion", () => {
 		assert.equal(baseline.record.evidence.result.runs.length, 15)
 		assert.equal(baseline.record.approved.promotionRunId, "456")
 		assert.deepEqual(baseline.record.priceTables, [])
+	})
+	// EvalBaselines.FailedApplyClean: a failed index write removes its new record, so a retry can succeed.
+	it("removes the new record when the index write fails", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "baseline-test-"))
+		try {
+			const baseline = prepareBaselinePromotion(evidence(), authority())
+			await fs.mkdir(path.join(root, "index.json"))
+			await assert.rejects(writeBaselineProposal(root, baseline, { version: 1 }, ["measurement"]))
+			assert.ok(!(await fs.readdir(root)).includes(`${baseline.id}.json`))
+			await fs.rm(path.join(root, "index.json"), { recursive: true })
+			await writeBaselineProposal(root, baseline, { version: 1 }, ["measurement"])
+			assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")), {
+				version: 1,
+				measurement: baseline.id,
+			})
+		} finally {
+			await fs.rm(root, { recursive: true, force: true })
+		}
 	})
 	// EvalBaselines.RecordsImmutable: an existing record refuses another write and keeps pointers.
 	it("refuses an existing identity before changing pointers", async () => {

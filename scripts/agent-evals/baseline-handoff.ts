@@ -52,6 +52,8 @@ export async function postBaselineHandoff(
 			url.password
 		)
 			throw new Error("Invalid webhook")
+		// Without wait=true, Discord can acknowledge a message that it did not save.
+		url.searchParams.set("wait", "true")
 		const result = await send(url, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },

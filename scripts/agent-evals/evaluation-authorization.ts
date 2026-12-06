@@ -34,13 +34,14 @@ export function releasePullRequest(value: unknown, repository: string, sha: stri
 }
 
 // reviewDecision stays APPROVED after a push unless stale reviews are dismissed, so bind an approval to the SHA.
+// latestOpinionatedReviews skips comments, which would otherwise hide an approval.
 export function releaseReviewApproved(value: unknown, sha: string): boolean {
 	return (
 		object(value) &&
 		value.reviewDecision === "APPROVED" &&
-		object(value.latestReviews) &&
-		Array.isArray(value.latestReviews.nodes) &&
-		value.latestReviews.nodes.some(
+		object(value.latestOpinionatedReviews) &&
+		Array.isArray(value.latestOpinionatedReviews.nodes) &&
+		value.latestOpinionatedReviews.nodes.some(
 			(review) =>
 				object(review) && review.state === "APPROVED" && object(review.commit) && review.commit.oid === sha,
 		)

@@ -275,11 +275,12 @@ No baseline exists initially. Establish the first one after reviewing a complete
 
 The product baseline represents the last approved stable release.
 The measurement baseline records the approved model, settings, fixtures, grader, and runner configuration.
-Changed pinned inputs produce an incompatible report. They do not produce a normal comparison table.
+Changed pinned inputs, a changed repetition count, or different price tables on two priced sides produce an incompatible report.
+They do not produce a normal comparison table.
 Review and explicitly select a new measurement baseline when those inputs change.
 The summary shows correctness, input and output tokens, cache counts, tool calls, estimated cost,
 and cost per correct task. Missing or partial accounting stays unavailable.
-`release-report.json` includes the candidate and the selected baseline records for offline review.
+`release-report.json` includes the registry commit, the candidate, and the selected baseline records for offline review.
 `release-evidence.json` contains the compact candidate result and its workflow identity.
 Both files remain artifacts for 90 days. Only explicitly promoted evidence becomes durable.
 Traces and videos are excluded from durable baseline records. The coding runner does not record videos.

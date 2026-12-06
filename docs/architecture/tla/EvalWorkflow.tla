@@ -13,7 +13,7 @@
 \* Assumption: no local actor changes the checkout between its guard and execution.
 \* Expect: the final guards hold. Each removed guard violates its invariant.
 \* Stance: implementation and review findings preceded their corresponding invariant extensions.
-\* Review: 0 covered, 3 added, 0 gap. PR 2781 findings require the final main-only trigger rule.
+\* Review: 0 covered, 5 added, 0 gap. PR 2781 findings require the final main-only trigger rule.
 \* PR 2781: discussion_r4733706220 and discussion_r4733706224.
 \* Runtime finding: job 141531999567 was green despite 15 infrastructure failures.
 \* Replay: the original failed artifact now fails after its report is published.
@@ -48,9 +48,17 @@
 \* Simplify: releasePullRequest checks the head SHA and draft state. GraphQL no longer reads them again.
 \* ReleaseReviewed needs only an approval of the executed SHA, as GitHub Security Lab advises for TOCTOU.
 \* Cost: one oracle split and one config. About 10 agent minutes.
+\* Review ratchet, PR 2809 second CodeRabbit round. Scope: maintainer kept the tag lane for release PRs.
+\* Added ReviewRejectionsJustified, the accept path. latestReviews hid an approval behind a later comment.
+\* Expect: LatestReviews violates it. Result: it does. The workflow test replay rejected an approved tag.
+\* Added: the credential step follows VerifyReview, so ReleaseReviewed now covers SecretsAvailable.
+\* Result: base passes in 53776 states. All ten removed-guard configurations fail.
+\* Review totals for this round: 0 covered, 2 added, 0 gap.
+\* Simplify: rejected payloads share one branch, so one invalid value replaces nine. Finish only advanced the stage.
+\* headThenComment replaces a boolean and an input rule. Result: same verdicts, base passes in 10704 states.
 EXTENDS Naturals
 
-CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure, CheckReview, CheckReviewCommit
+CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure, CheckReview, CheckReviewCommit, CheckOpinionated
 VARIABLES input, stage
 vars == <<input, stage>>
 
@@ -58,8 +66,10 @@ AllowedTrigger == input.protected /\
                   ((input.event = "workflow_dispatch" /\ input.ref = "main") \/
                    (input.event \in {"workflow_dispatch", "push"} /\ input.ref = "tag"))
 \* latestReviews gives one APPROVED review per reviewer at its commit. reviewDecision alone ignores the commit.
-ReviewMatches == input.ref # "tag" \/ input.review = "head" \/ (~CheckReviewCommit /\ input.review = "earlier")
-HeadApproved == input.ref # "tag" \/ input.review = "head"
+\* headThenComment: the head approver later commented. latestReviews then hides the approval.
+ReviewMatches == input.ref # "tag" \/ input.review = "head" \/ (CheckOpinionated /\ input.review = "headThenComment") \/
+                 (~CheckReviewCommit /\ input.review = "earlier")
+HeadApproved == input.ref # "tag" \/ input.review \in {"head", "headThenComment"}
 CandidateMatches == input.startMatches /\ input.clean
 PayloadComplete == input.payload = "complete"
 
@@ -86,11 +96,7 @@ Execute == /\ stage = "reviewed"
            /\ UNCHANGED input
 
 \* Completion can leave no marker, invalid results, or a complete candidate.
-Finish == /\ stage = "running"
-          /\ stage' = "result"
-          /\ UNCHANGED input
-
-Summarize == /\ stage = "result"
+Summarize == /\ stage = "running"
              /\ stage' = IF (~CheckHead \/ input.endMatches) /\ (~CheckReport \/ PayloadComplete)
                           THEN "reported" ELSE "summaryRejected"
              /\ UNCHANGED input
@@ -100,15 +106,17 @@ CheckHealth == /\ stage = "reported"
                /\ stage' = IF ~CheckInfrastructure \/ input.healthy THEN "accepted" ELSE "infrastructureFailed"
                /\ UNCHANGED input
 
-Next == Dispatch \/ Authorize \/ VerifyReview \/ Execute \/ Finish \/ Summarize \/ CheckHealth
+Next == Dispatch \/ Authorize \/ VerifyReview \/ Execute \/ Summarize \/ CheckHealth
 Spec == Init /\ [][Next]_vars
 
 \* An invalid candidate can receive the step environment, but cannot execute.
-SecretsAvailable == stage \in {"ready", "reviewed", "reviewRejected", "guardRejected", "running", "result", "reported", "accepted", "summaryRejected", "infrastructureFailed"}
-ExecutionStarted == stage \in {"running", "result", "reported", "accepted", "summaryRejected", "infrastructureFailed"}
+\* The authorization step has no credential. The credential step starts only after VerifyReview.
+ExecutionStarted == stage \in {"running", "reported", "accepted", "summaryRejected", "infrastructureFailed"}
+SecretsAvailable == ExecutionStarted \/ stage \in {"reviewed", "guardRejected"}
 SecretsAuthorized == SecretsAvailable => (AllowedTrigger /\ input.approved)
 ExecutionTrusted == ExecutionStarted => CandidateMatches
 SummaryBound == stage \in {"reported", "accepted", "infrastructureFailed"} => (PayloadComplete /\ input.endMatches)
 WorkflowHealthy == stage = "accepted" => input.healthy
-ReleaseReviewed == ExecutionStarted => HeadApproved
+ReleaseReviewed == SecretsAvailable => HeadApproved
+ReviewRejectionsJustified == stage = "reviewRejected" => ~HeadApproved
 ====

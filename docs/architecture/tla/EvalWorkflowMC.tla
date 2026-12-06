@@ -6,12 +6,12 @@ Disabled == FALSE
 MCInputs == [event : {"workflow_dispatch", "pull_request", "push"},
              ref : {"main", "tag", "other"},
              protected : BOOLEAN,
-             review : {"head", "earlier", "none"},
+             review : {"head", "headThenComment", "earlier", "none"},
              approved : BOOLEAN,
              startMatches : BOOLEAN,
              clean : BOOLEAN,
              endMatches : BOOLEAN,
              healthy : BOOLEAN,
-             payload : {"complete", "missing", "wrongCommit", "wrongSide", "wrongSuite",
-                        "missingKeys", "duplicateKeys", "unknownOutcome", "invalidMetrics", "mismatchedOutcome"}]
+             \* validateSideResultFile is an oracle. Every rejected payload takes the same branch.
+             payload : {"complete", "invalid"}]
 ====

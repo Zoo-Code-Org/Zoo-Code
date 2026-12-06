@@ -1,6 +1,6 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import { writeFileAtomic } from "./fs-atomic.ts"
+import { safeWriteJson } from "../../src/utils/safeWriteJson.ts"
 import { digestValue } from "./coding-digest.ts"
 import { validateSideResultFile, type SideResultFile } from "./coding-compare.ts"
 import { comparePins } from "./coding-pins.ts"
@@ -115,7 +115,8 @@ export function validateEvidence(value: unknown): EvaluationEvidence {
 // Durable results omit traces. Transient traces and videos remain workflow artifacts.
 export function compactEvidence(evidence: EvaluationEvidence): EvaluationEvidence {
 	validateEvidence(evidence)
-	return {
+	// A copy keeps later changes to the caller's evidence out of a content-addressed baseline.
+	return structuredClone({
 		version: 1,
 		ref: evidence.ref,
 		repetitions: evidence.repetitions,
@@ -137,7 +138,7 @@ export function compactEvidence(evidence: EvaluationEvidence): EvaluationEvidenc
 				}),
 			),
 		},
-	}
+	})
 }
 
 export function validateIndex(value: unknown): BaselineIndex {
@@ -199,6 +200,29 @@ export function validateBaselineRecord(parsed: unknown, id: string): LoadedBasel
 	}
 }
 
+function priceTables(result: SideResultFile): { id: string; date: string }[] {
+	const tables = new Map<string, { id: string; date: string }>()
+	for (const { metrics } of result.runs) {
+		const estimate = metrics.cost.estimated
+		if (estimate.available)
+			tables.set(`${estimate.priceTableId}:${estimate.priceTableDate}`, {
+				id: estimate.priceTableId,
+				date: estimate.priceTableDate,
+			})
+	}
+	return [...tables.values()]
+}
+// A side with no priced runs reports cost as unavailable, so only two priced sides can disagree.
+function priceTablesDiffer(baseline: SideResultFile, candidate: SideResultFile): boolean {
+	const [baselineKeys, candidateKeys] = [baseline, candidate].map((result) =>
+		priceTables(result)
+			.map(({ id, date }) => `${id}:${date}`)
+			.sort()
+			.join("\n"),
+	)
+	return baselineKeys !== "" && candidateKeys !== "" && baselineKeys !== candidateKeys
+}
+
 const cell = (value: string): string => value.replace(/[&<>|`\r\n]/g, (char) => `&#${char.charCodeAt(0)};`)
 function totals(result: SideResultFile): string[] {
 	const metrics = result.runs.map((run) => run.metrics)
@@ -208,8 +232,10 @@ function totals(result: SideResultFile): string[] {
 			? "unavailable"
 			: String(values.reduce<number>((sum, value) => sum + (value ?? 0), 0))
 	}
+	const complete = (read: (metric: (typeof metrics)[number]) => number | undefined) =>
+		total((metric) => (metric.accounting.status === "complete" ? read(metric) : undefined))
 	const tokens = (field: "tokensIn" | "tokensOut" | "cacheReads" | "cacheWrites") =>
-		total((metric) => (metric.accounting.status === "complete" ? metric.usage[field] : undefined))
+		complete((metric) => metric.usage[field])
 	const cost = costPerSuccessfulTask(metrics)
 	const costComplete = metrics.every((metric) => metric.cost.accountingComplete && metric.cost.estimated.available)
 	return [
@@ -218,7 +244,7 @@ function totals(result: SideResultFile): string[] {
 		tokens("tokensOut"),
 		tokens("cacheReads"),
 		tokens("cacheWrites"),
-		total((metric) =>
+		complete((metric) =>
 			metric.toolCalls.totalAttempts.available ? metric.toolCalls.totalAttempts.value : undefined,
 		),
 		costComplete
@@ -250,6 +276,10 @@ export function renderReleaseComparison(candidate: EvaluationEvidence, baseline?
 		if (baseline.record.evidence.repetitions !== candidate.repetitions) {
 			compatibility.compatible = false
 			compatibility.differences.push("repetitions")
+		}
+		if (priceTablesDiffer(baseline.record.evidence.result, candidate.result)) {
+			compatibility.compatible = false
+			compatibility.differences.push("priceTables")
 		}
 		if (!compatibility.compatible)
 			return [
@@ -299,17 +329,9 @@ export function prepareBaselinePromotion(evidence: EvaluationEvidence, authority
 	requireString(authority.promotionRunId, DIGITS)
 	if (authority.releaseUrl !== `https://github.com/${compact.repository}/releases/tag/${authority.releaseTag}`)
 		throw new Error("Invalid release URL")
-	const priceTables = new Map<string, { id: string; date: string }>()
-	for (const { metrics } of compact.result.runs) {
+	for (const { metrics } of compact.result.runs)
 		if (["infrastructure-failure", "grading-failure"].includes(metrics.outcome.outcome))
 			throw new Error("Cannot promote an unhealthy evaluation")
-		const estimate = metrics.cost.estimated
-		if (estimate.available)
-			priceTables.set(`${estimate.priceTableId}:${estimate.priceTableDate}`, {
-				id: estimate.priceTableId,
-				date: estimate.priceTableDate,
-			})
-	}
 	const record: BaselineRecord = {
 		version: 1,
 		evidence: compact,
@@ -319,7 +341,7 @@ export function prepareBaselinePromotion(evidence: EvaluationEvidence, authority
 			releaseTag: authority.releaseTag,
 			releaseUrl: authority.releaseUrl,
 		},
-		priceTables: [...priceTables.values()],
+		priceTables: priceTables(compact.result),
 		unpricedRuns: compact.result.runs.filter(({ metrics }) => !metrics.cost.estimated.available).length,
 		report: renderReleaseComparison(compact),
 	}
@@ -335,12 +357,17 @@ export async function writeBaselineProposal(
 ): Promise<void> {
 	if (digestValue(baseline.record) !== baseline.id) throw new Error("Baseline identity differs")
 	await fs.mkdir(root, { recursive: true })
-	await fs.writeFile(path.join(root, `${baseline.id}.json`), `${JSON.stringify(baseline.record, null, 2)}\n`, {
-		flag: "wx",
-	})
+	const recordPath = path.join(root, `${baseline.id}.json`)
+	// "wx" keeps records immutable. safeWriteJson would replace an existing record.
+	await fs.writeFile(recordPath, `${JSON.stringify(baseline.record, null, 2)}\n`, { flag: "wx" })
 	const next = { ...validateIndex(index) }
 	for (const kind of kinds) next[kind] = baseline.id
-	await writeFileAtomic(path.join(root, "index.json"), `${JSON.stringify(next, null, 2)}\n`)
+	try {
+		await safeWriteJson(path.join(root, "index.json"), next, { prettyPrint: true })
+	} catch (error) {
+		await fs.rm(recordPath, { force: true })
+		throw error
+	}
 }
 
 // GitHub API values are oracles in EvalBaselines. These checks bind their identities.

@@ -47,11 +47,19 @@
 \* Result: base passes in 5312 states. NoMeasurement fails. Null result: no new defect, only a missing test.
 \* Simplify: both callers now share one guard. The kind domain is product or other, because both and measurement agree.
 \* Code replay: removing the guard from applyBaselineProposal fails two kind tests.
-\* Review ratchet totals: 1 covered, 2 added, 1 gap.
+\* Review ratchet, PR 2809 second CodeRabbit round: added FailedApplyClean. An index failure left the record.
+\* Expect: NoCleanup violates it. Result: it does, and the retry test failed with EEXIST before the fix.
+\* Gap: webhook delivery is an oracle. The handoff now sends wait=true, so an unsaved message fails.
+\* Gap: TLA+ values cannot alias. A unit test shows that compactEvidence now copies the caller data.
+\* Gap: release-report.json contents are outside the model. A workflow test checks the registry commit.
+\* Result: base passes in 10624 states. All ten removed-guard configurations fail.
+\* Simplify: Verified, Prepared and Notified replace four copied stage lists.
+\* The derived sets now include applyFailed. The copied lists had missed it. Verdicts are unchanged.
+\* Review ratchet totals: 1 covered, 3 added, 4 gap.
 \* Review ratchet, PR 2809 CodeRabbit Persistence Integrity: gap. Git publishes records and pointers together.
 \* A partial index.json write in the apply workspace is outside this model. The code now writes it atomically.
 EXTENDS Naturals, EvalBaselineRecord
-CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff, CheckMeasurement
+CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff, CheckMeasurement, CheckCleanup
 VARIABLES input, stage
 vars == <<input, stage>>
 \* measurementCompatible: a measurement pointer exists and its pins match the candidate.
@@ -77,16 +85,22 @@ Notify == /\ stage \in {"uploaded", "uploadFailed"}
 Propose == /\ stage = "notified"
            /\ stage' = IF (~CheckDigest \/ input.digestMatches) /\ (~CheckPointer \/ input.pointerMatches)
                          /\ (~CheckAppend \/ input.freshIdentity) /\ (~CheckHandoff \/ input.handoffAuthorized)
-                         /\ MeasurementAccepted THEN "proposed" ELSE "handoffRejected"
+                         /\ MeasurementAccepted
+                         THEN IF input.indexWriteOK THEN "proposed" ELSE "applyFailed"
+                         ELSE "handoffRejected"
            /\ UNCHANGED input
 Next == Verify \/ Promote \/ Upload \/ Notify \/ Propose
 Spec == Init /\ [][Next]_vars
-ReportsVerified == stage \in {"verified", "prepared", "uploaded", "uploadFailed", "notified", "proposed", "handoffRejected", "promotionRejected"} => input.integrity
-PromotionsAuthorized == stage \in {"prepared", "uploaded", "uploadFailed", "notified", "proposed", "handoffRejected"} => (input.approved /\ input.provenance /\ input.releaseMatches)
+Verified == stage \notin {"read", "rejected"}
+Prepared == Verified /\ stage \notin {"verified", "promotionRejected"}
+Notified == Prepared /\ stage \notin {"prepared", "uploaded", "uploadFailed"}
+ReportsVerified == Verified => input.integrity
+PromotionsAuthorized == Prepared => (input.approved /\ input.provenance /\ input.releaseMatches)
 RecordsImmutable == stage = "proposed" => input.freshIdentity
-NotificationAfterUpload == stage \in {"notified", "proposed", "handoffRejected"} => input.uploadOK
+NotificationAfterUpload == Notified => input.uploadOK
 ProposalBound == stage = "proposed" => (input.digestMatches /\ input.pointerMatches)
 HandoffAuthorized == stage = "proposed" => input.handoffAuthorized
-ProductMeasured == (input.kind = "product" /\ stage \in {"prepared", "uploaded", "uploadFailed", "notified", "proposed", "handoffRejected"})
-                   => input.measurementCompatible
+\* writeBaselineProposal creates the record before the index. Without cleanup a retry fails with EEXIST.
+FailedApplyClean == stage = "applyFailed" => CheckCleanup
+ProductMeasured == (input.kind = "product" /\ Prepared) => input.measurementCompatible
 ====

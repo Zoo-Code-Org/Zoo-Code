@@ -88,6 +88,11 @@ describe("verified baseline handoff", () => {
 						),
 						value.baseline.id,
 					)
+					assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")), {
+						version: 1,
+						product: value.baseline.id,
+						measurement: value.baseline.id,
+					})
 					await assert.rejects(applyBaselineProposal(root, value), /index changed/)
 				}
 			} finally {
@@ -180,25 +185,28 @@ describe("Discord baseline notification", () => {
 	it("rejects message injection in metadata", () => {
 		assert.throws(() => baselineHandoffPayload({ ...metadata(), runId: "456\n@everyone" }))
 	})
+	// postBaselineHandoff catches sender errors, so assertions run after the call returns.
 	for (const accepted of [false, true])
 		it(`checks webhook acknowledgement: accepted=${accepted}`, async () => {
-			let calls = 0
+			const calls: { url: URL; init: { method: string; redirect: string; body: string } }[] = []
 			const post = () =>
 				postBaselineHandoff(
 					"https://discord.com/api/webhooks/123/fake-token",
 					metadata(),
 					async (url, init) => {
-						calls++
-						assert.equal(url.hostname, "discord.com")
-						assert.equal(init.redirect, "error")
-						assert.equal(init.method, "POST")
-						assert.deepEqual(JSON.parse(init.body), baselineHandoffPayload(metadata()))
+						calls.push({ url, init })
 						return { ok: accepted }
 					},
 				)
 			if (accepted) await post()
 			else await assert.rejects(post(), /Baseline handoff failed/)
-			assert.equal(calls, 1)
+			assert.equal(calls.length, 1)
+			const { url, init } = calls[0]!
+			assert.equal(url.hostname, "discord.com")
+			assert.equal(url.searchParams.get("wait"), "true")
+			assert.equal(init.redirect, "error")
+			assert.equal(init.method, "POST")
+			assert.deepEqual(JSON.parse(init.body), baselineHandoffPayload(metadata()))
 		})
 	it("keeps the webhook token out of transport failure diagnostics", async () => {
 		await assert.rejects(
@@ -209,12 +217,15 @@ describe("Discord baseline notification", () => {
 		)
 	})
 	it("refuses another destination without sending", async () => {
+		let calls = 0
 		await assert.rejects(
 			postBaselineHandoff("https://example.com/api/webhooks/123/private-token", metadata(), async () => {
-				assert.fail("must not send")
+				calls++
+				return { ok: true }
 			}),
 			/Baseline handoff failed/,
 		)
+		assert.equal(calls, 0)
 	})
 })
 

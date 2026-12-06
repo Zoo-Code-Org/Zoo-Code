@@ -5,6 +5,7 @@ import { CODING_SUITE_ID, codingRepetitionPlan } from "./coding-suite.ts"
 import { DEFAULT_REPETITIONS } from "./coding-stats.ts"
 import { resolveCommit } from "./coding-trust.ts"
 import { writeFileAtomic } from "./fs-atomic.ts"
+import { safeWriteJson } from "../../src/utils/safeWriteJson.ts"
 import {
 	BASELINE_ROOT,
 	compactEvidence,
@@ -89,6 +90,8 @@ async function main(): Promise<number> {
 			runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? "",
 			result,
 		})
+		const registryCommit = process.env.BASELINE_REGISTRY_COMMIT ?? ""
+		if (!/^[0-9a-f]{40}$/.test(registryCommit)) throw new Error("Missing baseline registry commit")
 		const root = path.resolve(process.env.BASELINE_DIRECTORY ?? BASELINE_ROOT)
 		const index = validateIndex(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")))
 		const baselines: Record<string, unknown> = {}
@@ -102,10 +105,11 @@ async function main(): Promise<number> {
 				renderReleaseComparison(evidence, baseline),
 			)
 		}
-		await writeFileAtomic(path.join(out, "release-evidence.json"), JSON.stringify(evidence, null, 2))
-		await writeFileAtomic(
+		await safeWriteJson(path.join(out, "release-evidence.json"), evidence, { prettyPrint: true })
+		await safeWriteJson(
 			path.join(out, "release-report.json"),
-			JSON.stringify({ version: 1, candidate: evidence, baselines }, null, 2),
+			{ version: 1, registryCommit, candidate: evidence, baselines },
+			{ prettyPrint: true },
 		)
 	}
 	const markdown = lines.join("\n")
