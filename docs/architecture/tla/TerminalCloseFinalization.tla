@@ -31,9 +31,12 @@
 (*      delivers completion without settling; settlement happens later,    *)
 (*      at initialization recovery (the setup continuation) or at run()'s  *)
 (*      finalize loop. Delivery and settlement are tracked separately.     *)
-(*   CloseFinalizes(phase) is the close-handler gate under test. The fixed *)
-(*   gate finalizes every attached phase; each sabotage cfg replaces it    *)
-(*   with one weakened gate.                                               *)
+(*   CloseFinalizes(phase) is the close-handler gate under test;           *)
+(*   DeliverCompletion(phase) is the completion sink's process check       *)
+(*   (BaseTerminal.shellExecutionComplete emits only when this.process     *)
+(*   is set). The model keeps both layers because each one alone blocks    *)
+(*   a delivery to a detached command. Each sabotage cfg replaces one or   *)
+(*   both with a weakened predicate.                                       *)
 (*                                                                         *)
 (* Invariants (each is the opposite of one failure):                       *)
 (*   NoStuckClosedCommand  : a closed terminal never still holds an        *)
@@ -45,15 +48,20 @@
 (*                           continuation settles it instead.              *)
 (*                                                                         *)
 (* Cost (TLC 2026-12-06): base cfg pass, 9 distinct states, <1s; each      *)
-(* sabotage cfg <1s (6-9 states).                                          *)
+(* sabotage cfg <1s (6-8 states).                                          *)
 (* Findings (sabotage runs on the weakened gates):                         *)
 (*   NoFinalize         violates NoStuckClosedCommand on                   *)
 (*                      Attach -> CloseTerminal -- the #1362 trace.        *)
-(*   NoAttachmentGuard  violates FinalizesAtMostOnce on                    *)
-(*                      Attach -> EndEvent -> CloseTerminal: EndEvent      *)
-(*                      detached the command (shellExecutionComplete       *)
-(*                      cleared process), and the gate finalizes any       *)
-(*                      known command instead of an attached one.          *)
+(*   NoAttachmentCheck  violates FinalizesAtMostOnce on                    *)
+(*                      Attach -> ListenerReady -> EndEvent ->             *)
+(*                      CloseTerminal: the attachment check is removed     *)
+(*                      from the whole close path (gate AND sink), so a    *)
+(*                      command EndEvent detached is completed a second    *)
+(*                      time. One layer alone blocks it -- removing only   *)
+(*                      the gate conjunct (PR #2871 round 1) or only the   *)
+(*                      sink check leaves the other layer holding; that    *)
+(*                      redundancy is why the source checks process in     *)
+(*                      both places.                                       *)
 (*   NoSetupFinalize    violates NoStuckClosedCommand on                   *)
 (*                      Attach -> CloseTerminal: the gate misses the       *)
 (*                      setup phase, so a close during shell setup leaves  *)
@@ -61,25 +69,29 @@
 (*                      can settle it through the fallback -- the          *)
 (*                      PR #2871 Major trace.                              *)
 (*   No false alarms; the fixed base gate passes all invariants.          *)
-(* Ratchet (PR #2871 review round 1): covered 2, added 1, gap 0.           *)
+(* Ratchet (PR #2871 review round 2): covered 2, added 2, gap 0.           *)
 (*   covered: the CR minor on .tla:46 -- attachment is now a phase fact,   *)
 (*   separate from completion history (delivered); the CR minor on         *)
 (*   .tla:68 -- an initialization phase ("setup") models the gap between   *)
 (*   attachment and listener readiness, and close-event delivery is        *)
 (*   tracked independently of promise settlement (settled).                *)
 (*   added: SubmittedOnlyWhenOpen -- the CR Major thread on                *)
-(*   TerminalRegistry.ts:57.                                               *)
+(*   TerminalRegistry.ts:57; the sink process check DeliverCompletion +    *)
+(*   the compound NoAttachmentCheck sabotage -- the CR round-2 reply on    *)
+(*   thread .tla:46 (comment 4814344529).                                  *)
 (***************************************************************************)
 EXTENDS Naturals
 
-(* The close-handler gate under test. Overridden per cfg; the module       *)
-(* carries the fixed gate and each sabotage predicate.                     *)
+(* The close-handler gate and the completion sink check. Overridden per    *)
+(* cfg; the module carries the fixed predicates and each sabotage one.     *)
 CONSTANT CloseFinalizes(_)
+CONSTANT DeliverCompletion(_)
 
 FixedCloseFinalize(phase) == phase \in {"setup", "active"}
+FixedDeliver(phase) == phase \in {"setup", "active"}
 NoFinalize(phase) == FALSE
-NoAttachmentGuard(phase) == phase /= "none"
 NoSetupFinalize(phase) == phase = "active"
+NoAttachmentCheck(phase) == TRUE
 
 VARIABLES
   term,      \* "open" | "closed"
@@ -136,16 +148,19 @@ SetupRecovery ==
 
 (* The onDidCloseTerminal handler: with the fix, a terminal that closes   *)
 (* while a command is attached finalizes it (unknown exit code); a        *)
-(* detached or unattached command is left alone. The close delivers       *)
-(* completion to the UI without settling the run promise; settlement      *)
-(* follows at recovery.                                                   *)
+(* detached or unattached command is left alone -- the gate checks        *)
+(* attachment and the sink (shellExecutionComplete) checks the live       *)
+(* process again. The close delivers completion to the UI without         *)
+(* settling the run promise; settlement follows at recovery.              *)
 CloseTerminal ==
   /\ term = "open"
   /\ term' = "closed"
   /\ IF CloseFinalizes(phase)
-       THEN /\ phase' = "finalized"
-            /\ delivered' = delivered + 1
-            /\ UNCHANGED settled
+       THEN (/\ IF DeliverCompletion(phase)
+                  THEN /\ phase' = "finalized"
+                       /\ delivered' = delivered + 1
+                       /\ UNCHANGED settled
+                  ELSE /\ UNCHANGED <<phase, delivered, settled>>)
        ELSE /\ UNCHANGED <<phase, delivered, settled>>
 
 (* Initialization recovery: the pending setup continuation settles a      *)
