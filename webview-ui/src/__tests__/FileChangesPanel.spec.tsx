@@ -387,6 +387,23 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("the recorded diff")
 		})
 
+		it("normalizes only the leading relative path prefix", () => {
+			const plain = createEditWithOriginal({ path: "./src/foo.ts", originalContent: "foo\n" })
+			const internalParent = createEditWithOriginal({ path: "src/../bar.ts", originalContent: "bar\n" })
+			renderPanel([plain, { ...internalParent, ts: TS + 1 }], "task-1")
+
+			fireEvent.click(screen.getByRole("button", { name: /2 file/ }))
+			expect(screen.getAllByTestId("accordian-path").map((item) => item.textContent)).toEqual([
+				"src/foo.ts",
+				"src/../bar.ts",
+			])
+			for (const row of screen.getAllByTestId("accordian-toggle")) fireEvent.click(row)
+			expect(requestsOfType("readFileContent")).toEqual([
+				{ type: "readFileContent", text: "src/foo.ts" },
+				{ type: "readFileContent", text: "src/../bar.ts" },
+			])
+		})
+
 		it("groups equivalent paths and reads a single live diff for the file", () => {
 			const first = createEditWithOriginal({ path: "./src/foo.ts", originalContent: "earliest\n" })
 			const next = createEditWithOriginal({ path: "src/foo.ts", originalContent: "intermediate\n" })
