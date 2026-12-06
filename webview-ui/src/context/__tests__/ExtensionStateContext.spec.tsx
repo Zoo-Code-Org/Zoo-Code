@@ -1235,6 +1235,50 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("transcript").textContent).toBe("b:second")
 	})
 
+	it("updates only the matching transcript ID, with a timestamp fallback for legacy rows", () => {
+		const post = vi.spyOn(vscode, "postMessage")
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+		render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		const legacy: ClineMessage = { ts: 1, type: "say", say: "text", text: "legacy" }
+		const first = { ...legacy, messageId: "first", text: "first" }
+		const second = { ...legacy, messageId: "second", text: "second" }
+		receive({
+			type: "state",
+			state: {
+				currentTaskId: "task",
+				clineMessagesSeq: 1,
+				clineMessages: [legacy, first, second],
+			},
+		})
+		const update = (clineMessage: ClineMessage): ExtensionMessage => ({
+			type: "messageUpdated",
+			clineMessageTaskId: "task",
+			clineMessage,
+		})
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: update({ ...first, text: "first updated" }) }))
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: update({ ...second, messageId: "unknown", text: "wrong update" }),
+				}),
+			)
+			window.dispatchEvent(new MessageEvent("message", { data: update({ ...legacy, text: "legacy updated" }) }))
+		})
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining("unknown message ts=1"))
+		expect(screen.getByTestId("transcript")).toHaveTextContent("task:legacy updated|first updated|second")
+		receive({
+			type: "state",
+			state: { currentTaskId: "task", clineMessagesSeq: 2 },
+			clineMessagesDelta: { taskId: "task", baseSeq: 1, baseLength: 3, length: 3, updates: [] },
+		})
+		expect(screen.getByTestId("transcript")).toHaveTextContent("task:legacy updated|first updated|second")
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+	})
+
 	it("applies back-to-back deltas against the committed baseline before React rerenders", () => {
 		const post = vi.spyOn(vscode, "postMessage")
 		render(

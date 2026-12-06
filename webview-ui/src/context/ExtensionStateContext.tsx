@@ -539,38 +539,32 @@ export const ExtensionStateContextProvider: React.FC<{
 					break
 				}
 				case "messageUpdated": {
-					if (message.clineMessageTaskId && message.clineMessageTaskId !== currentTaskIdRef.current) break
-					const clineMessage = message.clineMessage!
-					const messageIndex = findLastIndex(messagesRef.current, (item) => item.ts === clineMessage.ts)
+					const { clineMessage, clineMessageTaskId } = message
+					if (!clineMessage || (clineMessageTaskId && clineMessageTaskId !== currentTaskIdRef.current)) break
+
+					const messages = messagesRef.current
+					const messageIndex = findLastIndex(messages, (item) =>
+						clineMessage.messageId === undefined
+							? item.messageId === undefined && item.ts === clineMessage.ts
+							: item.messageId === clineMessage.messageId,
+					)
 					if (messageIndex === -1) {
 						recordDiagnosticsUnknownMessageUpdate()
-					}
-					if (messageIndex !== -1) {
-						messageCache.intern(clineMessage)
-						messagesRef.current = messagesRef.current.map((item, index) =>
-							index === messageIndex ? clineMessage : item,
-						)
-					}
-					setState((prevState) => {
-						// worth noting it will never be possible for a more up-to-date message to be sent here or in normal messages post since the presentAssistantContent function uses lock
-						if (message.clineMessageTaskId && message.clineMessageTaskId !== prevState.currentTaskId)
-							return prevState
-						const lastIndex = findLastIndex(prevState.clineMessages, (msg) => msg.ts === clineMessage.ts)
-						if (lastIndex !== -1) {
-							const newClineMessages = [...prevState.clineMessages]
-							newClineMessages[lastIndex] = clineMessage
-							return { ...prevState, clineMessages: newClineMessages }
-						}
-						// Log a warning if messageUpdated arrives for a timestamp not in the
-						// frontend's clineMessages. With the seq guard and cloud event isolation
-						// (layers 1+2), this should not happen under normal conditions. If it
-						// does, it signals a state synchronization issue worth investigating.
 						console.warn(
-							`[messageUpdated] Received update for unknown message ts=${clineMessage.ts}, dropping. ` +
-								`Frontend has ${prevState.clineMessages.length} messages.`,
+							"[messageUpdated] Received update for unknown message ts=" +
+								clineMessage.ts +
+								", dropping. Frontend has " +
+								messages.length +
+								" messages.",
 						)
-						return prevState
-					})
+						break
+					}
+
+					messageCache.intern(clineMessage)
+					const updatedMessages = messages.slice()
+					updatedMessages[messageIndex] = clineMessage
+					messagesRef.current = updatedMessages
+					setState((prevState) => ({ ...prevState, clineMessages: updatedMessages }))
 					break
 				}
 				case "skills": {
