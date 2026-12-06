@@ -118,7 +118,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Shared batch accumulators (protected by mutex)
 		let currentBatchBlocks: CodeBlock[] = []
 		let currentBatchTexts: string[] = []
-		let currentBatchFileInfos: { filePath: string; fileHash: string; isNew: boolean }[] = []
+		let currentBatchFileInfos: { filePath: string; fileHash: string }[] = []
 		const activeBatchPromises = new Set<Promise<void>>()
 		let pendingBatchCount = 0
 
@@ -150,7 +150,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 					// Check against cache
 					const cachedFileHash = this.cacheManager.getHash(filePath)
-					const isNewFile = !cachedFileHash
 					if (cachedFileHash === currentFileHash) {
 						// File is unchanged
 						skippedCount++
@@ -236,7 +235,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 								currentBatchFileInfos.push({
 									filePath,
 									fileHash: currentFileHash,
-									isNew: isNewFile,
 								})
 							} finally {
 								release()
@@ -389,7 +387,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 	private async processBatch(
 		batchBlocks: CodeBlock[],
 		batchTexts: string[],
-		batchFileInfos: { filePath: string; fileHash: string; isNew: boolean }[],
+		batchFileInfos: { filePath: string; fileHash: string }[],
 		scanWorkspace: string,
 		onError?: (error: Error) => void,
 		onBlocksIndexed?: (indexedCount: number) => void,
@@ -404,13 +402,11 @@ export class DirectoryScanner implements IDirectoryScanner {
 			attempts++
 			try {
 				// --- Deletion Step ---
-				const uniqueFilePaths = [
-					...new Set(
-						batchFileInfos
-							.filter((info) => !info.isNew) // Only modified files (not new)
-							.map((info) => info.filePath),
-					),
-				]
+				// Delete by file path before upserting every batched file: a
+				// cache-miss file ("new") can still hold stale points in the
+				// store after a cache loss, and they must not survive (#2401).
+				// For a genuinely new file the filter delete matches nothing.
+				const uniqueFilePaths = [...new Set(batchFileInfos.map((info) => info.filePath))]
 				if (uniqueFilePaths.length > 0) {
 					try {
 						await this.qdrantClient.deletePointsByMultipleFilePaths(uniqueFilePaths)
