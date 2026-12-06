@@ -866,6 +866,10 @@
 			"description": "Secara default Zoo Code menggunakan shell yang dikonfigurasi VS Code. Pilih profil shell dari daftar untuk memilih profil shell berbasis jalur yang diekspos oleh VS Code. Profil hanya sumber (mis., entri PowerShell bawaan) tidak dapat tercantum di sini. <0>Pelajari lebih lanjut</0>",
 			"configureButton": "Pilih profil default di VS Code",
 			"noProfiles": "(tidak ada profil berbasis jalur di terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell Terminal Inline",
+			"description": "Path absolut ke executable shell tempat Terminal Inline menjalankan perintah, misalnya /bin/bash atau C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Kosongkan untuk menggunakan shell yang dilaporkan VS Code sebagai default."
 		}
 	},
 	"advancedSettings": {

@@ -868,6 +868,10 @@
 			"description": "Per impostazione predefinita Zoo Code usa la shell configurata in VS Code. Seleziona un profilo shell dall'elenco per scegliere un profilo shell con percorso esposto da VS Code. I profili solo sorgente (es. la voce PowerShell integrata) non possono essere elencati qui. <0>Ulteriori informazioni</0>",
 			"configureButton": "Scegli il profilo predefinito in VS Code",
 			"noProfiles": "(nessun profilo con percorso trovato in terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell del terminale in linea",
+			"description": "Percorso assoluto dell'eseguibile shell in cui il terminale in linea esegue i comandi, ad esempio /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Lascia vuoto per usare la shell che VS Code segnala come predefinita."
 		}
 	},
 	"advancedSettings": {

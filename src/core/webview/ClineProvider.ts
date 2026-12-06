@@ -1301,6 +1301,7 @@ export class ClineProvider
 				terminalPowershellCounter = false,
 				terminalZdotdir = false,
 				terminalProfile,
+				execaShellPath,
 				ttsEnabled,
 				ttsSpeed,
 			}) => {
@@ -1314,6 +1315,7 @@ export class ClineProvider
 				Terminal.setPowershellCounter(terminalPowershellCounter)
 				Terminal.setTerminalZdotdir(terminalZdotdir)
 				Terminal.setTerminalProfile(terminalProfile)
+				Terminal.setExecaShellPath(execaShellPath)
 				setTtsEnabled(ttsEnabled ?? false)
 				setTtsSpeed(ttsSpeed ?? 1)
 			},
@@ -3260,6 +3262,7 @@ export class ClineProvider
 			terminalZshP10k,
 			terminalZdotdir,
 			terminalProfile,
+			execaShellPath,
 			mcpEnabled,
 			currentApiConfigName,
 			listApiConfigMeta,
@@ -3441,6 +3444,7 @@ export class ClineProvider
 			terminalZshP10k: terminalZshP10k ?? false,
 			terminalZdotdir: terminalZdotdir ?? false,
 			terminalProfile,
+			execaShellPath,
 			mcpEnabled: mcpEnabled ?? true,
 			currentApiConfigName: currentTask ? currentTaskApiConfigName : currentApiConfigName,
 			listApiConfigMeta: listApiConfigMeta ?? [],
@@ -3684,6 +3688,7 @@ export class ClineProvider
 			terminalZshP10k: stateValues.terminalZshP10k ?? false,
 			terminalZdotdir: stateValues.terminalZdotdir ?? false,
 			terminalProfile: stateValues.terminalProfile,
+			execaShellPath: stateValues.execaShellPath,
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,

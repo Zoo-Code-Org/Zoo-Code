@@ -1273,6 +1273,20 @@ describe("ClineProvider", () => {
 		setTerminalProfileSpy.mockRestore()
 	})
 
+	test("resolveWebviewView hydrates the saved execaShellPath into the process-wide Terminal state", async () => {
+		const setExecaShellPathSpy = vi.spyOn(Terminal, "setExecaShellPath").mockImplementation(() => {})
+		// Seed the persisted setting so the real getState() returns it during hydration.
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+
+		await provider.resolveWebviewView(mockWebviewView)
+		// The hydration runs in a getState().then(...) callback, so flush microtasks.
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(setExecaShellPathSpy).toHaveBeenCalledWith("/bin/zsh")
+
+		setExecaShellPathSpy.mockRestore()
+	})
+
 	test("resolveWebviewView sets up webview correctly", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 

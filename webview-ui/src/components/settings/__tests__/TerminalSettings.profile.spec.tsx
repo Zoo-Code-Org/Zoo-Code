@@ -49,6 +49,9 @@ vi.mock("@vscode/webview-ui-toolkit/react", () => ({
 		</label>
 	),
 	VSCodeLink: ({ children }: any) => <a>{children}</a>,
+	VSCodeTextField: ({ value, onInput, placeholder, "data-testid": dataTestId }: any) => (
+		<input type="text" value={value ?? ""} placeholder={placeholder} onInput={onInput} data-testid={dataTestId} />
+	),
 }))
 
 // Helper used by the Select mock to render SelectItem children as buttons.
@@ -185,6 +188,42 @@ describe("TerminalSettings unified profile dropdown", () => {
 	it("hides profile section when terminalShellIntegrationDisabled is undefined (defaults to inline mode)", () => {
 		render(<TerminalSettings setCachedStateField={vi.fn()} />)
 		expect(screen.queryByTestId("terminal-profile-dropdown")).not.toBeInTheDocument()
+	})
+
+	it("shows the Inline Terminal shell input when inline/Execa execution is active", () => {
+		render(
+			<TerminalSettings
+				terminalShellIntegrationDisabled={true}
+				execaShellPath="/bin/bash"
+				setCachedStateField={vi.fn()}
+			/>,
+		)
+		const input = screen.getByTestId("terminal-execa-shell-path-input")
+		expect(input).toBeInTheDocument()
+		expect(input).toHaveValue("/bin/bash")
+	})
+
+	it("shows the Inline Terminal shell input when terminalShellIntegrationDisabled is undefined (inline default)", () => {
+		render(<TerminalSettings setCachedStateField={vi.fn()} />)
+		expect(screen.getByTestId("terminal-execa-shell-path-input")).toBeInTheDocument()
+	})
+
+	it("hides the Inline Terminal shell input when the VS Code terminal is active", () => {
+		render(<TerminalSettings terminalShellIntegrationDisabled={false} setCachedStateField={vi.fn()} />)
+		expect(screen.queryByTestId("terminal-execa-shell-path-input")).not.toBeInTheDocument()
+	})
+
+	it("buffers typed Inline Terminal shell paths into cached state", () => {
+		const setCachedStateField = vi.fn()
+		render(
+			<TerminalSettings
+				terminalShellIntegrationDisabled={true}
+				execaShellPath=""
+				setCachedStateField={setCachedStateField}
+			/>,
+		)
+		fireEvent.input(screen.getByTestId("terminal-execa-shell-path-input"), { target: { value: "/usr/bin/zsh" } })
+		expect(setCachedStateField).toHaveBeenCalledWith("execaShellPath", "/usr/bin/zsh")
 	})
 
 	it("shows no-profiles hint when profile list is empty after load", () => {
