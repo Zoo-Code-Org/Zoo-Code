@@ -973,6 +973,72 @@ describe("TerminalRegistry", () => {
 			}
 		})
 
+		it("keeps a dead terminal holding unread live-process output until a consumer reads it", async () => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			terminal["shellIntegrationSeen"] = true
+			dropIntegrationReport(terminal)
+			// Unread output on the live process double, no completed entry:
+			// the process disjunct of hasUnreadOutput.
+			const hasOutput = vi.fn(() => true)
+			terminal.process = {
+				command: "tail -f log",
+				getUnretrievedOutput: vi.fn(() => "tail output"),
+				hasUnretrievedOutput: hasOutput,
+				trimRetrievedOutput: vi.fn(),
+			} as unknown as TerminalProcess
+
+			const second = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+
+			// The reader has not come: the terminal is deferred, not selected.
+			expect(second).not.toBe(terminal)
+			expect(terminal.terminal.dispose).not.toHaveBeenCalled()
+			expect(TerminalRegistry["terminals"]).toContain(terminal)
+
+			// The consumer reads the output: the next selection recycles it.
+			hasOutput.mockReturnValue(false)
+			await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+
+			expect(terminal.terminal.dispose).toHaveBeenCalledTimes(1)
+			expect(TerminalRegistry["terminals"]).not.toContain(terminal)
+		})
+
+		it("recycles a cold terminal whose orphaned execution outlives the deferral", async () => {
+			vi.useFakeTimers()
+			try {
+				vi.spyOn(Terminal, "isActiveShellCmdExe").mockReturnValue(false)
+				vi.spyOn(Terminal, "getShellIntegrationTimeout").mockReturnValue(1_000)
+				const vsce = makeVsceTerminal()
+				const terminal = new Terminal(101, vsce as unknown as vscode.Terminal, "/test/path")
+				TerminalRegistry["terminals"].push(terminal)
+				// The integration activates before the command but the terminal
+				// is cold: it was constructed without a report, so the wait
+				// passes INSIDE this command and confirmedBefore stays false.
+				setIntegrationReport(terminal, stalledIntegration())
+				terminal.taskId = "task"
+				// Cold first command: the wait passes inside this call, the
+				// stream start times out, VS Code never fires the end event.
+				const run = terminal.runCommand("echo hi", makeCallbacks())
+				await vi.advanceTimersByTimeAsync(1_000 + 100)
+				await run
+				expect(terminal.activeShellExecution).toBeDefined()
+				expect(terminal.hasLostShellIntegration()).toBe(false)
+
+				// The shell dies afterwards: the integration report drops.
+				setIntegrationReport(terminal, undefined)
+
+				// One shell-integration timeout after the stall the orphaned
+				// execution no longer protects the dead terminal.
+				await vi.advanceTimersByTimeAsync(1_000)
+				const after = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+
+				expect(after).not.toBe(terminal)
+				expect(terminal.terminal.dispose).toHaveBeenCalledTimes(1)
+				expect(TerminalRegistry["terminals"]).not.toContain(terminal)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
 		it("never marks a cmd.exe terminal: the shortcut's failure is a platform property", async () => {
 			vi.spyOn(Terminal, "isActiveShellCmdExe").mockReturnValue(true)
 			const vsce = makeVsceTerminal()

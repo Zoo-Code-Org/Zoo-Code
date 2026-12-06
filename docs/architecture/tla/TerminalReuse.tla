@@ -38,16 +38,17 @@
    fails StalledNotPinnedForever.
    Run each cfg on TerminalReuseMC.tla. The MC module holds the sabotage
    operators.
-   Result: the base cfg passes in 1,369 distinct states (under 10 s;
-   1,089 before the round-3 expired field). NoRecycleSweep fails
-   NoDeadIdleAtSelection in 108 states. NoStallSweep fails
-   NoDeadIdleAtSelection in 216 states. NoDeadGate fails
-   NoDeadSelection in 113 states. NoBusyGuard fails BusyTerminalKept
-   in 50 states. NoUnreadGuard fails UnreadOutputKept in 113 states.
-   NoExecutionGuard fails RunningExecutionKept in 114 states.
+   Result: the base cfg passes in 2,025 distinct states (under 10 s;
+   1,089 before the round-3 expired field, 1,369 after it). NoRecycleSweep
+   fails NoDeadIdleAtSelection in 112 states. NoStallSweep fails
+   NoDeadIdleAtSelection in 234 states. NoDeadGate fails
+   NoDeadSelection in 117 states. NoBusyGuard fails BusyTerminalKept
+   in 50 states. NoUnreadGuard fails UnreadOutputKept in 117 states.
+   NoExecutionGuard fails RunningExecutionKept in 118 states.
    NoConfirmationGate fails MarkedOnlyIfConfirmed in 21 states.
-   NoBoundedRelease fails StalledNotPinnedForever in 374 states. Counts
-   reproduced twice.
+   NoBoundedRelease fails StalledNotPinnedForever in 239 states. Counts
+   reproduced twice (round-5 numbers; the round-3 cfg family measured
+   108/216/113/50/113/114/21/374 on the pre-round-5 model).
    Review ratchet (PR #2862, CodeRabbit round 1): 2 covered, 2 added, 3 gap.
    Added: overlapping commands, ShellDies during a command, the selection
    gate, BusyTerminalKept, NoDeadSelection as a selection-time property
@@ -77,7 +78,16 @@
    Review ratchet (PR #2862, CodeRabbit round 4): 0 covered, 0 added,
    1 gap. Gap: the exact-deferral-boundary test rule (1 ms before and
    after expiry, discussion_r4816998303) is a test rule, not model
-   behavior. *)
+   behavior.
+   Review ratchet (PR #2862, CodeRabbit round 5): 1 added, 1 gap.
+   Added: DeferralElapses expires every open execution, not only a
+   confirmed terminal's (the cold retry path leaves an orphaned
+   execution that pins a later-dead terminal), and Pick restarts the
+   deferral clock on reuse (Lifecycle Resource Cleanup, review
+   6211060141). Gap: a time-free safety invariant cannot tell a cold
+   orphan from a running execution before the deferral fires, so the
+   polarity for the cold path is the sabotage-verified unit test
+   (Regression Evidence, review 6211060141). *)
 
 EXTENDS Naturals, FiniteSets
 
@@ -91,8 +101,8 @@ VARIABLE registry   \* set of entries, one per registered VS Code terminal
    confirmedBefore). stalled marks a terminal whose command observed a
    failure the report does not show. unread marks output of a completed
    command that no consumer read yet. exec marks a submitted execution that
-   can still run (Terminal.activeShellExecution is set). expired marks a
-   stalled execution whose bounded deferral passed without an end event.
+   can still run (Terminal.activeShellExecution is set). expired marks an
+   execution whose bounded deferral passed without an end event.
    busy mirrors RooTerminal.busy. A closed terminal leaves the registry
    (onDidCloseTerminal removes it). *)
 Entry(id) ==
@@ -117,8 +127,9 @@ Sweep(reg) == {e \in reg : ~IsDead(e) \/ e.busy \/ e.unread \/ (e.exec /\ ~e.exp
 MarkDead(e) == [e EXCEPT !.stalled = TRUE]
 
 (* The command starts on the terminal. confirmed captures whether the
-   terminal was proven before this command. *)
-Pick(e) == [e EXCEPT !.busy = TRUE, !.confirmed = e.seen]
+   terminal was proven before this command. The deferral clock restarts:
+   the new command's stall is measured on its own. *)
+Pick(e) == [e EXCEPT !.busy = TRUE, !.confirmed = e.seen, !.expired = FALSE]
 
 Init == registry = {}
 
@@ -156,15 +167,17 @@ ExecEnd ==
         /\ e.exec
         /\ registry' = {f \in registry : f.id /= e.id} \cup {[e EXCEPT !.exec = FALSE]}
 
-(* The bounded deferral for a stalled execution expires (PR #2862 round 3,
-   Lifecycle Resource Cleanup): the stream start timed out, VS Code never
-   reported the execution's end, and one more shell-integration timeout
-   passed. The next sweep disposes the terminal. Only a stalled execution
-   expires; a running one never does. *)
+(* The bounded deferral for a submitted execution expires (PR #2862
+   rounds 3 and 5, Lifecycle Resource Cleanup): the stream start timed
+   out, VS Code never reported the execution's end, and one more
+   shell-integration timeout passed. The next sweep disposes the
+   terminal. Every stream-start timeout expires, on a cold terminal too;
+   a running execution never does. The deferral is consulted only for an
+   idle terminal (the sweep checks busy first). *)
 DeferralElapses ==
     \E e \in registry :
         /\ e.exec
-        /\ e.stalled
+        /\ ~e.busy
         /\ ~e.expired
         /\ registry' = {f \in registry : f.id /= e.id} \cup {[e EXCEPT !.expired = TRUE]}
 
@@ -259,13 +272,14 @@ UnreadOutputKept ==
 RunningExecutionKept ==
     [][ Selection => \A e \in registry : (e.exec /\ ~e.expired) => \E f \in registry' : f.id = e.id /\ f.exec /\ ~f.expired ]_registry
 
-(* After a selection, no abandoned stalled execution pins its terminal in
-   the registry: the sweep disposed it. VS Code staying silent about the
-   execution's end pins nothing forever. Unread output still holds the
-   terminal for its reader (UnreadOutputKept); the next sweep after
-   ReadOutput disposes it. *)
+(* After a selection, no abandoned execution pins a DEAD terminal in the
+   registry: the sweep disposed it. VS Code staying silent about the
+   execution's end pins nothing forever. An alive cold terminal whose
+   deferral expired stays on the retry path (MarkedOnlyIfConfirmed), and
+   unread output still holds the terminal for its reader
+   (UnreadOutputKept); the next sweep after ReadOutput disposes it. *)
 StalledNotPinnedForever ==
-    [][ Selection => ~\E e \in registry' : e.exec /\ e.expired /\ ~e.unread ]_registry
+    [][ Selection => ~\E e \in registry' : IsDead(e) /\ e.exec /\ e.expired /\ ~e.unread ]_registry
 
 (* A failure marks only a terminal that was confirmed before its command. *)
 MarkedOnlyIfConfirmed == \A e \in registry : e.stalled => e.confirmed
