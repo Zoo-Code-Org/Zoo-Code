@@ -16,9 +16,13 @@
 //   5. updateLimits keeps n but applies the new limits on the next call.
 //   6. Escalation: once soft blocked, repeating the same call reaches a hard
 //      block within (hard - n) more calls, so a soft block never repeats forever.
+//   7. Same-path read streak (#2141): reads of one file at different anchors
+//      count toward the same streak (np). The decision reads max(n, np), so
+//      same-path reads can never execute past the hard limit, and non-read
+//      calls reset np.
 
 import type { ToolName } from "@roo-code/types"
-import { normalizeToolRepetitionSoftLimit } from "@roo-code/types"
+import { isLegacyReadFileParams, normalizeToolRepetitionSoftLimit, type ReadFileToolParams } from "@roo-code/types"
 
 import type { ToolUse } from "../../../shared/tools"
 import { ToolRepetitionDetector } from "../ToolRepetitionDetector"
@@ -187,5 +191,158 @@ describe("ToolRepetitionDetector exhaustive model check", () => {
 		expect(HARD_VALUES).toEqual(expect.arrayContaining([0, 1, UNLIMITED]))
 		expect(SOFT_VALUES).toEqual(expect.arrayContaining([0, 1]))
 		expect(SWITCH_HARD_VALUES).toEqual(expect.arrayContaining([0, UNLIMITED]))
+	})
+})
+
+// ===== Same-path read streak (#2141) =====
+//
+// The exact-match generator above only repeats or swaps two full calls, so
+// its exact streak and its path streak always agree. This section enumerates
+// calls that differ only in their positional arguments (a moving anchor line),
+// which is the #2141 loop, and checks the detector against the same oracle
+// the TLA model RepeatReadGuard.tla encodes.
+
+type CallEvent = "readA1" | "readA2" | "readB" | "readLegacyA" | "writeA1" | "writeA2"
+
+const PATH_CALLS: Record<CallEvent, ToolUse> = {
+	readA1: {
+		type: "tool_use",
+		name: "read_file",
+		params: {},
+		partial: false,
+		nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 1 } },
+	} as unknown as ToolUse,
+	readA2: {
+		type: "tool_use",
+		name: "read_file",
+		params: {},
+		partial: false,
+		nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 2 } },
+	} as unknown as ToolUse,
+	readB: {
+		type: "tool_use",
+		name: "read_file",
+		params: {},
+		partial: false,
+		nativeArgs: { path: "b.txt", mode: "indentation", indentation: { anchor_line: 1 } },
+	} as unknown as ToolUse,
+	readLegacyA: {
+		type: "tool_use",
+		name: "read_file",
+		params: {},
+		partial: false,
+		nativeArgs: {
+			files: [{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] }],
+			_legacyFormat: true,
+		},
+	} as unknown as ToolUse,
+	writeA1: {
+		type: "tool_use",
+		name: "write_to_file",
+		params: {},
+		partial: false,
+		nativeArgs: { path: "a.txt", content: "one" },
+	} as unknown as ToolUse,
+	writeA2: {
+		type: "tool_use",
+		name: "write_to_file",
+		params: {},
+		partial: false,
+		nativeArgs: { path: "a.txt", content: "two" },
+	} as unknown as ToolUse,
+}
+
+const pathOf = (block: ToolUse): string | null => {
+	if (block.name !== "read_file") {
+		return null
+	}
+	// ToolUse is generic over every tool name, so the args union needs
+	// narrowing to the read_file shape.
+	const args = block.nativeArgs as unknown as ReadFileToolParams | undefined
+	if (!args) {
+		return null
+	}
+	if (isLegacyReadFileParams(args)) {
+		const first = args.files[0]
+		return typeof first?.path === "string" ? first.path : null
+	}
+	return typeof args.path === "string" ? args.path : null
+}
+
+const PATH_LIMITS: Limits[] = [
+	[2, 3],
+	[2, 5],
+	[1, 3],
+	[0, 3],
+	[2, 0],
+	[0, 0],
+	[2, UNLIMITED],
+]
+
+function callSequences(maxLength: number): CallEvent[][] {
+	const result: CallEvent[][] = [[]]
+	let frontier: CallEvent[][] = [[]]
+	for (let length = 1; length <= maxLength; length++) {
+		frontier = frontier.flatMap((seq) => (Object.keys(PATH_CALLS) as CallEvent[]).map((e) => [...seq, e]))
+		result.push(...frontier)
+	}
+	return result
+}
+
+function checkPathTrace(initial: Limits, events: CallEvent[]) {
+	const detector = new ToolRepetitionDetector(...initial)
+	const [soft, hard] = initial
+	const hardEnabled = isHardEnabled(hard)
+	const effectiveSoft = normalizeToolRepetitionSoftLimit(soft, hard)
+
+	let previous: ToolUse | null = null
+	let n = 0
+	let previousReadPath: string | null = null
+	let np = 0
+
+	for (let i = 0; i < events.length; i++) {
+		const current = PATH_CALLS[events[i]]
+		n = previous === current ? n + 1 : 0
+
+		const readPath = pathOf(current)
+		if (readPath !== null && previousReadPath === readPath) {
+			np += 1
+		} else {
+			np = 0
+			previousReadPath = readPath
+		}
+
+		const expected: Action =
+			hardEnabled && (n >= hard || np >= hard)
+				? "hard_block"
+				: effectiveSoft > 0 && (n >= effectiveSoft || np >= effectiveSoft)
+					? "soft_block"
+					: "allow"
+		const actual = detector.check({ ...current }).action
+
+		if (actual !== expected) {
+			throw new Error(
+				`path-streak property violated at step ${i}: expected ${expected} got ${actual}\n` +
+					`  limits=[${initial}] n=${n} np=${np} events=${events.join(",")}`,
+			)
+		}
+
+		previous = current
+		if (actual === "hard_block") {
+			n = 0
+			np = 0
+			previous = null
+			previousReadPath = null
+		}
+	}
+}
+
+describe("ToolRepetitionDetector same-path streak model check", () => {
+	it("never lets same-path reads at different anchors run past the hard limit", () => {
+		for (const limits of PATH_LIMITS) {
+			for (const events of callSequences(5)) {
+				checkPathTrace(limits, events)
+			}
+		}
 	})
 })
