@@ -859,7 +859,7 @@
 		"idleCondensing": {
 			"name": "Idle condensing",
 			"description": "Automatically condense the context if it is above a certain percentage while the task is idle.",
-			"thresholdDescription": "A threshold to condense the context that applies only when the model is idle.",
+			"thresholdDescription": "Threshold to condense the context while the task is idle.",
 			"thresholdProfileDescription": "Custom idle threshold for this profile only (overrides global default, capped at the profile's condensing threshold)",
 			"idleTime": {
 				"label": "Idle time",

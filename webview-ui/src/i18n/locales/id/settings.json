@@ -763,7 +763,7 @@
 		"idleCondensing": {
 			"name": "Kondensasi saat idle",
 			"description": "Secara otomatis mengkondensasi konteks jika berada di atas persentase tertentu saat tugas idle.",
-			"thresholdDescription": "Ambang batas lebih rendah untuk mengkondensasi konteks yang hanya berlaku saat model idle.",
+			"thresholdDescription": "Ambang batas untuk mengkondensasi konteks saat tugas idle.",
 			"thresholdProfileDescription": "Ambang batas idle kustom hanya untuk profil ini (menimpa default global, dibatasi pada ambang kondensasi profil)",
 			"idleTime": {
 				"label": "Waktu idle",

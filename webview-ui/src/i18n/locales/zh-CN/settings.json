@@ -775,7 +775,7 @@
 		"idleCondensing": {
 			"name": "空闲时压缩",
 			"description": "当任务空闲且上下文高于某个百分比时，自动压缩上下文。",
-			"thresholdDescription": "仅在模型空闲时适用的、用于压缩上下文的更低阈值。",
+			"thresholdDescription": "任务空闲时压缩上下文的阈值。",
 			"thresholdProfileDescription": "仅此配置文件的自定义空闲阈值（覆盖全局默认值，上限为该配置文件的压缩阈值）",
 			"idleTime": {
 				"label": "空闲时间",

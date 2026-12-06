@@ -776,7 +776,7 @@
 		"idleCondensing": {
 			"name": "Komprimierung im Leerlauf",
 			"description": "Komprimiert den Kontext automatisch, wenn er im Leerlauf über einem bestimmten Prozentsatz liegt.",
-			"thresholdDescription": "Ein niedrigerer Schwellenwert zum Komprimieren des Kontexts, der nur gilt, wenn das Modell im Leerlauf ist.",
+			"thresholdDescription": "Schwellenwert zum Komprimieren des Kontexts im Leerlauf der Aufgabe.",
 			"thresholdProfileDescription": "Benutzerdefinierter Leerlauf-Schwellenwert nur für dieses Profil (überschreibt globalen Standard, begrenzt auf den Komprimierungsschwellenwert des Profils)",
 			"idleTime": {
 				"label": "Leerlaufzeit",

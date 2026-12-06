@@ -775,7 +775,7 @@
 		"idleCondensing": {
 			"name": "Nén khi nhàn rỗi",
 			"description": "Tự động nén ngữ cảnh nếu vượt quá một tỷ lệ phần trăm nhất định khi tác vụ nhàn rỗi.",
-			"thresholdDescription": "Ngưỡng thấp hơn để nén ngữ cảnh, chỉ áp dụng khi mô hình nhàn rỗi.",
+			"thresholdDescription": "Ngưỡng để nén ngữ cảnh khi tác vụ nhàn rỗi.",
 			"thresholdProfileDescription": "Ngưỡng nhàn rỗi tùy chỉnh chỉ cho hồ sơ này (ghi đè mặc định toàn cục, giới hạn ở ngưỡng nén của hồ sơ)",
 			"idleTime": {
 				"label": "Thời gian nhàn rỗi",

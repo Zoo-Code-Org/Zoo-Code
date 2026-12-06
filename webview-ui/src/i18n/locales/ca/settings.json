@@ -777,7 +777,7 @@
 		"idleCondensing": {
 			"name": "Condensació en repòs",
 			"description": "Condensa automàticament el context si supera un cert percentatge mentre la tasca està inactiva.",
-			"thresholdDescription": "Un llindar més baix per condensar el context que s'aplica només quan el model està inactiu.",
+			"thresholdDescription": "Llindar per condensar el context mentre la tasca està inactiva.",
 			"thresholdProfileDescription": "Llindar de repòs personalitzat només per a aquest perfil (substitueix el per defecte global, limitat al llindar de condensació del perfil)",
 			"idleTime": {
 				"label": "Temps de repòs",
