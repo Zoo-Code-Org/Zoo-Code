@@ -104,6 +104,9 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	// Streaming replaces the messages array repeatedly. Keep the reader's expanded
 	// rows and scroll position until the task itself changes.
 	useEffect(() => {
+		// Keep pending reads tracked until the path-only reply arrives, but never reuse
+		// their contents after a task switch, even if the user returns to the original task.
+		for (const request of pendingPathsRef.current.values()) request.invalidated = true
 		setExpandedPaths(new Set())
 		setFinalContentByPath({})
 	}, [taskId])
@@ -191,7 +194,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				!pendingPathsRef.current.has(path)
 			) {
 				pendingPathsRef.current.set(path, { ...revision, taskId })
-				vscode.postMessage({ type: "readFileContent", text: path })
+				vscode.postMessage({ type: "readFileContent", text: path, ...(taskId !== undefined ? { taskId } : {}) })
 			}
 			const originalRequestKey = `${taskId ?? ""}|${originalKey(first)}`
 			if (

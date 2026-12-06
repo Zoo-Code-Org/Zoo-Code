@@ -399,8 +399,8 @@ describe("FileChangesPanel", () => {
 			])
 			for (const row of screen.getAllByTestId("accordian-toggle")) fireEvent.click(row)
 			expect(requestsOfType("readFileContent")).toEqual([
-				{ type: "readFileContent", text: "src/foo.ts" },
-				{ type: "readFileContent", text: "src/../bar.ts" },
+				{ type: "readFileContent", text: "src/foo.ts", taskId: "task-1" },
+				{ type: "readFileContent", text: "src/../bar.ts", taskId: "task-1" },
 			])
 		})
 
@@ -411,7 +411,9 @@ describe("FileChangesPanel", () => {
 
 			expandRow()
 			expect(screen.getAllByTestId("code-accordian")).toHaveLength(1)
-			expect(requestsOfType("readFileContent")).toEqual([{ type: "readFileContent", text: "src/foo.ts" }])
+			expect(requestsOfType("readFileContent")).toEqual([
+				{ type: "readFileContent", text: "src/foo.ts", taskId: "task-1" },
+			])
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "latest\n" } })
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-earliest")
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+latest")
@@ -556,7 +558,7 @@ describe("FileChangesPanel", () => {
 			expect(requests[1]).toMatchObject({ taskId: "task-1" })
 		})
 
-		it("does not send a duplicate request when switching A -> B -> A before the first response arrives", () => {
+		it("discards an old final read after switching A -> B -> A and keeps the original request", () => {
 			const messages = [createEditWithOriginal({ originalContentLength: 5000 })]
 			const panel = (taskId: string) => (
 				<TranslationProvider>
@@ -573,12 +575,18 @@ describe("FileChangesPanel", () => {
 
 			expect(requestsOfType("readOriginalContent").filter((m) => m.taskId === "task-A")).toHaveLength(1)
 
-			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "new line\n" } })
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "stale final line\n" } })
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
 			respond({
 				type: "originalContent",
 				originalContentInfo: { ts: TS, taskId: "task-A", content: "old line\n" },
 			})
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("stale final line")
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "current final line\n" } })
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-old line")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+current final line")
 		})
 
 		it("requests again after a response that arrived for a task that is no longer current", () => {

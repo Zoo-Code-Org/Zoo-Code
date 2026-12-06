@@ -61,6 +61,7 @@ vi.mock("../../mentions/resolveImageMentions", () => ({
 
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
+import type { Task } from "../../task/Task"
 import * as fs from "fs/promises"
 
 const MOCK_CWD = "/mock/workspace/project"
@@ -96,13 +97,14 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 	beforeEach(() => {
 		vi.clearAllMocks()
 		vi.mocked(fs.readFile).mockResolvedValue("file content here")
-		vi.mocked(mockProvider.getCurrentTask).mockReturnValue({ cwd: MOCK_CWD } as any)
+		vi.mocked(mockProvider.getCurrentTask).mockReturnValue({ cwd: MOCK_CWD, taskId: "active-task" } as Task)
 	})
 
 	it("allows reading a file within the workspace using a relative path", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
 			text: "src/index.ts",
+			taskId: "active-task",
 		})
 
 		expect(fs.readFile).toHaveBeenCalled()
@@ -115,6 +117,20 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 				}),
 			}),
 		)
+	})
+
+	it("does not read from the new task when a previous task's request arrives late", async () => {
+		await webviewMessageHandler(mockProvider, {
+			type: "readFileContent",
+			text: "src/index.ts",
+			taskId: "previous-task",
+		})
+
+		expect(fs.readFile).not.toHaveBeenCalled()
+		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "fileContent",
+			fileContent: { path: "src/index.ts", content: null, error: "Task is no longer current" },
+		})
 	})
 
 	it("blocks path traversal with ../", async () => {
