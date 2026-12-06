@@ -3558,5 +3558,31 @@ describe("OpenAiHandler lone surrogate sanitization (#461)", () => {
 			await expect(run).rejects.toThrow("https://example.com")
 			await expect(run).rejects.toMatchObject({ status: 404 })
 		})
+
+		// The endpoint URL settings admit can carry credentials; the surfaced
+		// message names a display-only endpoint and never echoes them, while the
+		// request URL is unchanged (PR 2870 review thread 4813886824).
+		it("redacts credentials from the displayed endpoint on an Azure 404", async () => {
+			const handler = new OpenAiHandler(
+				makeApiHandlerOptions({
+					openAiApiKey: "test-key",
+					openAiModelId: "my-deployment",
+					openAiBaseUrl: "https://gateway.example/openai/v1/?token=SECRET",
+					openAiUseAzure: true,
+				}),
+			)
+			mockCreate.mockRejectedValueOnce(azureError())
+
+			const error = await collectStream(
+				handler.createMessage("system prompt", [
+					{ role: "user", content: [{ type: "text" as const, text: "Hello" }] },
+				]),
+			).catch((e: unknown) => e as Error)
+
+			expect((error as Error).message).toContain('could not find deployment "my-deployment"')
+			expect((error as Error).message).toContain("https://gateway.example/openai/v1/")
+			expect((error as Error).message).not.toContain("SECRET")
+			expect(error).toMatchObject({ status: 404 })
+		})
 	})
 })

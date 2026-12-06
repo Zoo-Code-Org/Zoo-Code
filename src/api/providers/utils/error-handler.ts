@@ -169,11 +169,26 @@ export function handleOpenAIError(
 }
 
 /**
- * The message body for an Azure OpenAI chat-completions 404: the URL path
- * named a deployment (the model id doubles as the deployment) that the
- * endpoint does not have, so the body names that deployment and the endpoint.
- * Every non-Azure source, non-404 status, and empty deployment keeps the
- * original body; the caller wraps it with the provider error prefix.
+ * Display-only form of an endpoint URL: userinfo, query parameters and
+ * fragments are dropped, host and path stay for diagnosis. Input that does
+ * not parse as a URL is returned unchanged.
+ */
+function displayEndpointUrl(raw: string): string {
+	try {
+		const url = new URL(raw)
+		return `${url.origin}${url.pathname}`
+	} catch {
+		return raw
+	}
+}
+
+/**
+ * The message body for an Azure OpenAI chat-completions 404: the request
+ * named a deployment (the model id doubles as the deployment name) that the
+ * endpoint does not have, so the body names that deployment and the endpoint
+ * in display-only form. Credentials in the endpoint URL never reach the
+ * message. Every non-Azure source, non-404 status, and empty deployment
+ * keeps the original body; the caller wraps it with the provider prefix.
  */
 export function azureDeployment404Message(
 	msg: string,
@@ -181,7 +196,7 @@ export function azureDeployment404Message(
 ): string {
 	if (!ctx.isAzureOpenAi || ctx.status !== 404 || !ctx.deployment) return msg
 	return (
-		`Azure OpenAI could not find deployment "${ctx.deployment}" at ${ctx.endpoint}. ` +
+		`Azure OpenAI could not find deployment "${ctx.deployment}" at ${displayEndpointUrl(ctx.endpoint)}. ` +
 		"Enter the deployment name from Azure AI Foundry, not the model name. " +
 		`Original error: ${msg}`
 	)

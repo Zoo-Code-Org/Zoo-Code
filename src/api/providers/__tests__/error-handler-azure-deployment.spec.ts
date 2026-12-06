@@ -57,4 +57,57 @@ describe("azureDeployment404Message", () => {
 			expect(out).toStrictEqual(MSG)
 		}
 	})
+
+	// Endpoint URLs that pass settings validation can carry credentials; the
+	// displayed endpoint must keep host and path but never echo them (PR 2870
+	// review thread 4813886824).
+	const secretCases = [
+		{
+			name: "query credentials",
+			endpoint: "https://gateway.example/openai/v1/?token=SECRET",
+			sanitized: "https://gateway.example/openai/v1/",
+			secret: "token=SECRET",
+		},
+		{
+			name: "userinfo credentials",
+			endpoint: "https://user:pass@gateway.example/openai/v1",
+			sanitized: "https://gateway.example/openai/v1",
+			secret: "user:pass",
+		},
+		{
+			name: "a fragment",
+			endpoint: "https://gateway.example/openai/v1#frag",
+			sanitized: "https://gateway.example/openai/v1",
+			secret: "#frag",
+		},
+	]
+
+	it.each(secretCases)(
+		"redacts $name from the displayed endpoint on an Azure 404",
+		({ endpoint, sanitized, secret }) => {
+			const out = azureDeployment404Message(MSG, {
+				isAzureOpenAi: true,
+				status: 404,
+				deployment: DEPLOYMENT,
+				endpoint,
+			})
+
+			expect(out).toContain(`could not find deployment "${DEPLOYMENT}"`)
+			expect(out).toContain(sanitized)
+			expect(out).not.toContain(secret)
+			expect(out).toContain("Azure AI Foundry")
+			expect(out.endsWith(MSG)).toBe(true)
+		},
+	)
+
+	it("keeps the generic body for a secret-bearing endpoint on a non-404 status", () => {
+		const out = azureDeployment404Message(MSG, {
+			isAzureOpenAi: true,
+			status: 429,
+			deployment: DEPLOYMENT,
+			endpoint: "https://gateway.example/openai/v1/?token=SECRET",
+		})
+
+		expect(out).toStrictEqual(MSG)
+	})
 })

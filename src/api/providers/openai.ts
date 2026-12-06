@@ -146,9 +146,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 	/**
 	 * Sink for every chat-completions error on this handler. On an Azure
-	 * OpenAI endpoint a 404 means the deployment in the URL path (the model
-	 * id) was not found, so the message names it and the endpoint. Every
-	 * other error keeps the generic message.
+	 * OpenAI endpoint a 404 means the model id (which doubles as the
+	 * deployment name) was not found, so the message names it and a
+	 * display-only endpoint. Every other error keeps the generic message.
 	 */
 	private handleCompletionError(error: unknown): Error {
 		const endpoint = (this.options.openAiBaseUrl ?? "").replace(/\/openai\/?$/i, "").replace(/\/$/, "")
