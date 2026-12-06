@@ -773,6 +773,11 @@ describe("TerminalRegistry", () => {
 
 			it("does not drop a live command when a foreign end event arrives during setup", async () => {
 				Terminal.setShellIntegrationTimeout(500)
+				// Fake timers before runCommand: a worker pause must not
+				// expire the 500ms setup deadline before the foreign end
+				// event and the activation below run (same timing approach
+				// as the close-recovery test above).
+				vi.useFakeTimers()
 				let fireShellIntegrationChange: ((e: { terminal: vscode.Terminal }) => void) | undefined
 				vi.spyOn(vscode.window, "onDidChangeTerminalShellIntegration").mockImplementation((handler) => {
 					fireShellIntegrationChange = handler as typeof fireShellIntegrationChange
@@ -798,7 +803,7 @@ describe("TerminalRegistry", () => {
 				// command; mark the rejection handled, the assertions below
 				// decide the outcome.
 				result.catch(() => {})
-				await flush()
+				await vi.advanceTimersByTimeAsync(0)
 
 				// A superseded execution's end event arrives while the
 				// command still waits for shell integration: the waiting
@@ -809,29 +814,32 @@ describe("TerminalRegistry", () => {
 					execution: { commandLine: { value: "superseded command" } },
 					exitCode: 0,
 				} as vscode.TerminalShellExecutionEndEvent)
-				await flush()
+				await vi.advanceTimersByTimeAsync(0)
 
-				// Shell integration activates on the still-open terminal;
-				// the live command must be submitted, never settled as
-				// completed by its own setup continuation.
+				// Shell integration activates on the still-open terminal
+				// while the setup deadline is still pending; the live
+				// command must be submitted, never settled as completed by
+				// its own setup continuation.
 				;(terminal.terminal as { shellIntegration?: unknown }).shellIntegration = {
 					executeCommand,
 				}
 				fireShellIntegrationChange?.({ terminal: terminal.terminal })
-				await new Promise((resolve) => setTimeout(resolve, 120))
-				await flush()
+				await vi.advanceTimersByTimeAsync(120)
 
 				expect(executeCommand).toHaveBeenCalledTimes(1)
 				expect(onNoShellIntegration).not.toHaveBeenCalled()
 				expect(exited).not.toHaveBeenCalled()
 
 				// The command is live: its real close afterwards completes
-				// it exactly once.
+				// it exactly once. Advance past the setup deadline: the
+				// close delivered the completion and the promise settles
+				// with it.
 				markClosed(terminal)
 				closeHandler(terminal.terminal)
+				await vi.advanceTimersByTimeAsync(200)
 				const outcome = await Promise.race([
 					result.then(() => "resolved" as const),
-					new Promise((resolve) => setTimeout(() => resolve("stuck"), 500)),
+					vi.advanceTimersByTimeAsync(500).then(() => "stuck" as const),
 				])
 				expect(outcome).toBe("resolved")
 				expect(exited).toHaveBeenCalledTimes(1)
