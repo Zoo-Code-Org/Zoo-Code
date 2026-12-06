@@ -211,7 +211,8 @@ type CallEvent = "readA1" | "readA2" | "readB" | "readLegacyA" | "readLegacyAC" 
 // the production extraction, or a mirrored bug in both would pass unnoticed.
 // The multi-file legacy fixtures pin the first-entry rule from both sides:
 // readLegacyAC ([a.txt, c.txt]) keys on a.txt, readLegacyCA ([c.txt, a.txt])
-// keys on c.txt.
+// keys on c.txt. Every block is a typed literal: the compiler, not an
+// assertion, checks the fixture shapes.
 const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> = {
 	readA1: {
 		block: {
@@ -220,7 +221,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			params: {},
 			partial: false,
 			nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 1 } },
-		} as unknown as ToolUse,
+		},
 		pathKey: "a.txt",
 	},
 	readA2: {
@@ -230,7 +231,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			params: {},
 			partial: false,
 			nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 2 } },
-		} as unknown as ToolUse,
+		},
 		pathKey: "a.txt",
 	},
 	readB: {
@@ -240,7 +241,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			params: {},
 			partial: false,
 			nativeArgs: { path: "b.txt", mode: "indentation", indentation: { anchor_line: 1 } },
-		} as unknown as ToolUse,
+		},
 		pathKey: "b.txt",
 	},
 	readLegacyA: {
@@ -253,7 +254,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 				files: [{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] }],
 				_legacyFormat: true,
 			},
-		} as unknown as ToolUse,
+		},
 		pathKey: "a.txt",
 	},
 	readLegacyAC: {
@@ -269,7 +270,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 				],
 				_legacyFormat: true,
 			},
-		} as unknown as ToolUse,
+		},
 		pathKey: "a.txt",
 	},
 	readLegacyCA: {
@@ -285,7 +286,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 				],
 				_legacyFormat: true,
 			},
-		} as unknown as ToolUse,
+		},
 		pathKey: "c.txt",
 	},
 	writeA1: {
@@ -295,7 +296,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			params: {},
 			partial: false,
 			nativeArgs: { path: "a.txt", content: "one" },
-		} as unknown as ToolUse,
+		},
 		pathKey: null,
 	},
 	writeA2: {
@@ -305,7 +306,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			params: {},
 			partial: false,
 			nativeArgs: { path: "a.txt", content: "two" },
-		} as unknown as ToolUse,
+		},
 		pathKey: null,
 	},
 }
