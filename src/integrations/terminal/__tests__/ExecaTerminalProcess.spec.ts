@@ -9,7 +9,7 @@ vitest.mock("execa", () => {
 	class MockExecaError extends Error {
 		signal?: string
 	}
-	type ExecaTestMode = "legacy" | "stream" | "sigkill"
+	type ExecaTestMode = "legacy" | "stream" | "sigkill" | "throwPlain"
 	const readMode = (): ExecaTestMode => {
 		const slot = globalThis as unknown as { __execaModeSpec833?: ExecaTestMode }
 		return slot.__execaModeSpec833 ?? "legacy"
@@ -33,6 +33,15 @@ vitest.mock("execa", () => {
 					const error = new MockExecaError("killed")
 					error.signal = "SIGKILL"
 					throw error
+				})()
+			}
+			if (mode === "throwPlain") {
+				return (async function* () {
+					yield "starting\n"
+					await sleep(150)
+					// A plain Error, not an ExecaError: the non-execa branch of the
+					// error handler in run().
+					throw new Error("iterable exploded")
 				})()
 			}
 			return (async function* () {
@@ -306,7 +315,7 @@ describe("ExecaTerminalProcess", () => {
 		})
 	})
 	describe("user abort exit details (issue 833)", () => {
-		const setMode = (mode: "legacy" | "stream" | "sigkill") => {
+		const setMode = (mode: "legacy" | "stream" | "sigkill" | "throwPlain") => {
 			;(globalThis as unknown as { __execaModeSpec833?: string }).__execaModeSpec833 = mode
 		}
 
@@ -366,6 +375,37 @@ describe("ExecaTerminalProcess", () => {
 			})
 			await terminalProcess.run("sleep 60")
 			expect(received[0].signalName).toBe("SIGKILL")
+			expect(received[0].aborted).toBe(false)
+		})
+
+		it("stamps the abort on a plain-Error iterable failure after abort (exitCode 1)", async () => {
+			setMode("throwPlain")
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			const runPromise = terminalProcess.run("sleep 60")
+			await new Promise((resolve) => setTimeout(resolve, 40))
+			// The call is still pending: no completion event and the flag is unset.
+			expect(received).toHaveLength(0)
+			expect(terminalProcess.userAborted).toBe(false)
+			terminalProcess.abort()
+			expect(terminalProcess.userAborted).toBe(true)
+			await runPromise
+			expect(received).toHaveLength(1)
+			expect(received[0].exitCode).toBe(1)
+			expect(received[0].aborted).toBe(true)
+		})
+
+		it("stamps aborted false on a plain-Error iterable failure without an abort", async () => {
+			setMode("throwPlain")
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			await terminalProcess.run("sleep 60")
+			expect(received).toHaveLength(1)
+			expect(received[0].exitCode).toBe(1)
 			expect(received[0].aborted).toBe(false)
 		})
 	})

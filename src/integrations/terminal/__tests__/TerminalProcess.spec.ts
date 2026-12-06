@@ -959,6 +959,21 @@ describe("TerminalProcess", () => {
 			expect(received).toHaveLength(1)
 			expect(received[0]).toStrictEqual({ exitCode: 0, aborted: false })
 		})
+
+		it("keeps an explicit aborted true in the exit details when the process was not aborted", () => {
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			// The details flag survives the merge even when the process flag
+			// is unset: the provider already stamped the abort.
+			expect(terminalProcess.userAborted).toBe(false)
+
+			mockTerminalInfo.shellExecutionComplete({ exitCode: 0, aborted: true })
+
+			expect(received).toHaveLength(1)
+			expect(received[0]).toStrictEqual({ exitCode: 0, aborted: true })
+		})
 	})
 
 	describe("getUnretrievedOutput", () => {

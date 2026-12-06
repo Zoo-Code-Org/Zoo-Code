@@ -24,46 +24,58 @@
 \* Failure 4 (PR 2853 CR round 1): the completion re-emit in
 \* BaseTerminal.shellExecutionComplete drops the process flag, so a user
 \* abort never reaches the framing on the VSCE provider path.
+\* Failure 5 (PR 2853 CR round 3): the shell integration omits the
+\* completion event after an abort; TerminalProcess completes on its grace
+\* timer with no exit details. The tool must synthesize the flag from the
+\* process state before the framing, or the result loses the abort.
 \* Variants are framing overrides: NoMarker is the code before the fix.
 \* AlwaysMark marks every result. SignalSuppresses marks only results without
 \* a signal name. NoStamp is the pre-fix re-emit that forwards the exit
 \* details verbatim.
-\* Domain: five completion shapes (codeUndef, ok, fail, sig, sigCore) for the
-\* emitted details; the dead event is the det = "none" state. The history bit
-\* pre records an abort that fired before completion; the wording of the exit
-\* statement is an oracle, the branch selection is the behavior.
+\* Domain: five completion shapes (codeUndef, ok, fail, sig, sigCore) for
+\* emitted details, plus the no-details completion CompleteAbsent; the dead
+\* event is the det = "none" state. The history bit pre records an abort
+\* that fired before completion; emitted says which completion path ran.
+\* The wording of the exit statement is an oracle, the branch selection is
+\* the behavior.
 \* Expectation before the run: FixedFraming holds all five invariants in the
 \* ordered model. NoMarker and SignalSuppresses fail AbortedIsNamed
 \* (SignalSuppresses on an aborted + signal state). AlwaysMark fails
 \* NoFalseAbort on a non-aborted state. NoStamp fails UserAbortCarriesFlag on
-\* an abort-before-completion trace.
-\* Result (measured, TLC 1.7.4): FixedFraming holds (52 distinct states).
+\* an abort-before-completion trace. NoFallback fails UserAbortCarriesFlag
+\* on the Abort -> CompleteAbsent trace (the pre-fix tool synthesized no
+\* abort flag for a user-aborted command with no emitted details).
+\* Result (measured, TLC 1.7.4): FixedFraming holds (58 distinct states).
 \* NoMarker fails AbortedIsNamed on shape codeUndef, details flag TRUE.
 \* SignalSuppresses fails AbortedIsNamed on shape sig, details flag TRUE.
 \* AlwaysMark fails NoFalseAbort on shape codeUndef, details flag FALSE.
 \* NoStamp fails UserAbortCarriesFlag on the Abort -> Complete(codeUndef)
-\* trace with details flag FALSE, abort flag TRUE. No false counterexamples.
+\* trace with details flag FALSE, abort flag TRUE. NoFallback fails
+\* UserAbortCarriesFlag (19 states) on the Abort -> CompleteAbsent trace.
+\* No false counterexamples.
 \* Replay: the pre-fix tests executeCommandTool.spec.ts and
 \* ExecaTerminalProcess.spec.ts fail on the abort cases and pass the signal
 \* cases; after the fix both pass. The null result: no reachable input beyond
 \* the issue shape was found.
 \* Cost: TLC under one second per cfg. Agent time about ten minutes.
-\* Review ratchet: 2 covered, 3 added, 0 gaps (PR 2853 CR round 1 threads:
+\* Review ratchet: 1 covered, 4 added, 0 gaps (PR 2853 CR round 1 threads:
 \* Regression Evidence adds UserAbortCarriesFlag and the process-flag input;
 \* pending-call thread pins the stamp ordering the same input models. Round 2
 \* thread 4809231507 adds the ordered Abort/Complete/Frame actions. Thread
 \* 4809231509 (explicit aborted-false table row) is covered by NoFalseAbort,
-\* which already pins the no-marker failure the row guards. The round-2
-\* outside-diff finding (keep the abort framing when the completion event
-\* lacks exit details) is covered by the codeUndef slice of AbortedIsNamed;
-\* the tool-side fallback ships with a unit test in the same commit.)
+\* which already pins the no-marker failure the row guards. Round 3 thread
+\* 4816354841 adds CompleteAbsent: a completion with NO emitted details and
+\* the tool-side synthesis (Fallback) the framing reads; it also corrects
+\* this header's round-2 claim that the codeUndef slice covered the
+\* outside-diff fallback - removing the fallback left every invariant
+\* standing, so the coverage claim was false and the path is now modeled.
 \* TLC checks this model, not implementation correctness.
 
 EXTENDS Naturals
 
 CONSTANT Framing(_)   \* the framing operator under test, overridden by every cfg
 
-VARIABLES live, uflag, pre, det, out
+VARIABLES live, uflag, pre, emitted, det, out
 
 \* Exit shapes of an emitted completion event.
 \* codeUndef: exitCode undefined, no signal. ok: exit code 0.
@@ -102,10 +114,19 @@ Stamp(s, a, u) == [kind |-> "some", shape |-> s, aborted |-> a \/ u]
 \* The code before the fix: the re-emit forwarded the exit details verbatim.
 NoStampMerge(s, a, u) == [kind |-> "some", shape |-> s, aborted |-> a]
 
+\* The tool synthesizes details for a completion that carries none (the
+\* grace-timer path after an abort): unknown exit, flag from the process.
+Fallback(u) == [kind |-> "some", shape |-> "codeUndef", aborted |-> u]
+
+\* The code before the fix: absent details framed as no abort known, so the
+\* result lost the user-abort statement on the grace-timer path.
+NoFallbackMerge(u) == [kind |-> "some", shape |-> "codeUndef", aborted |-> FALSE]
+
 TypeOK ==
     /\ live \in BOOLEAN
     /\ uflag \in BOOLEAN
     /\ pre \in BOOLEAN
+    /\ emitted \in BOOLEAN
     /\ det.kind \in {"none", "some"}
     /\ det.kind = "none" \/ (det.shape \in ExitShape /\ det.aborted \in BOOLEAN)
     /\ out.kind \in {"none", "some"}
@@ -119,15 +140,16 @@ Init ==
     /\ live = TRUE
     /\ uflag = FALSE
     /\ pre = FALSE
+    /\ emitted = FALSE
     /\ det = DetNone
     /\ out = OutNone
 
 \* The Abort button or the command timeout aborts a live command.
-Abort == live = TRUE /\ uflag' = TRUE /\ pre' = TRUE /\ UNCHANGED <<live, det, out>>
+Abort == live = TRUE /\ uflag' = TRUE /\ pre' = TRUE /\ UNCHANGED <<live, emitted, det, out>>
 
 \* An abort() after completion stamps the process field, but the terminal
 \* has released the process, so the sink never reads it: a stutter.
-DeadAbort == live = FALSE /\ uflag' = TRUE /\ UNCHANGED <<live, pre, det, out>>
+DeadAbort == live = FALSE /\ uflag' = TRUE /\ UNCHANGED <<live, pre, emitted, det, out>>
 
 \* The shell execution completes: the emitted details carry the process
 \* flag stamped at this moment; the command stops being live.
@@ -136,6 +158,17 @@ Complete(s, a) ==
     /\ det.kind = "none"
     /\ det' = Stamp(s, a, uflag)
     /\ live' = FALSE
+    /\ emitted' = TRUE
+    /\ UNCHANGED <<uflag, pre, out>>
+
+\* The shell integration never emitted the completion event: TerminalProcess
+\* completes on its grace timer and the tool synthesizes the details.
+CompleteAbsent ==
+    live = TRUE
+    /\ det.kind = "none"
+    /\ det' = Fallback(uflag)
+    /\ live' = FALSE
+    /\ emitted' = FALSE
     /\ UNCHANGED <<uflag, pre, out>>
 
 \* formatExitStatus frames the emitted details once.
@@ -143,11 +176,13 @@ Frame ==
     det.kind = "some"
     /\ out.kind = "none"
     /\ out' = Framing(det)
-    /\ UNCHANGED <<live, uflag, pre, det>>
+    /\ UNCHANGED <<live, uflag, pre, emitted, det>>
 
-Next == Abort \/ DeadAbort \/ (\E s \in ExitShape, a \in BOOLEAN : Complete(s, a)) \/ Frame
+Next ==
+    Abort \/ DeadAbort \/ (\E s \in ExitShape, a \in BOOLEAN : Complete(s, a))
+        \/ CompleteAbsent \/ Frame
 
-Spec == Init /\ [][Next]_<<live, uflag, pre, det, out>>
+Spec == Init /\ [][Next]_<<live, uflag, pre, emitted, det, out>>
 
 \* Failure 1: a framed user-aborted command names the user abort.
 AbortedIsNamed == (out.kind = "none") \/ (~det.aborted) \/ out.marked
@@ -159,9 +194,10 @@ NoFalseAbort == (out.kind = "none") \/ det.aborted \/ (~out.marked)
 \* The abort statement is added in front of the exit statement.
 KeepsExitStatement == (out.kind = "none") \/ (out.exit = ExitStmt(det.shape))
 
-\* Failure 4: an abort that fired before completion reaches the emitted
-\* details, so the framing names it even when the raw exit flag is FALSE.
-\* A late-only abort (pre FALSE) demands nothing.
+\* Failure 4: an abort that fired before completion (pre) reaches the
+\* details on EITHER completion path - stamped emitted details or the
+\* synthesized fallback - so the framing can name it. A late-only abort
+\* (pre FALSE, after the terminal released the process) demands nothing.
 UserAbortCarriesFlag == (det.kind = "none") \/ (~pre) \/ det.aborted
 
 ====

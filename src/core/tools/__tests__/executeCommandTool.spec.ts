@@ -1344,8 +1344,9 @@ describe("executeCommandTool", () => {
 		// CR round 2 regression: after abort() the shell integration can omit the
 		// completion event; TerminalProcess completes on its grace timer with
 		// exitDetails undefined. The tool must keep the user-abort framing even
-		// though no exit details were emitted.
-		const setupGraceTimerAbortTerminal = async () => {
+		// though no exit details were emitted. userAborted omits the flag when
+		// undefined, so the negative cases cover both false and unset.
+		const setupGraceTimerAbortTerminal = async (userAborted?: boolean) => {
 			const { TerminalRegistry } = await import("../../../integrations/terminal/TerminalRegistry")
 			;(TerminalRegistry.getOrCreateTerminal as ReturnType<typeof vitest.fn>).mockImplementation(async () => ({
 				runCommand: vitest.fn((_cmd: string, callbacks: RooTerminalCallbacks) => {
@@ -1353,18 +1354,21 @@ describe("executeCommandTool", () => {
 					// No onShellExecutionComplete: the shell integration never
 					// emitted the completion event.
 					void callbacks.onCompleted?.("", proc as unknown as RooTerminalProcess)
-					return Object.assign(proc, {
+					const procShape: Record<string, unknown> = {
 						continue: () => {},
 						abort: () => {},
-						userAborted: true,
-					})
+					}
+					if (userAborted !== undefined) {
+						procShape.userAborted = userAborted
+					}
+					return Object.assign(proc, procShape)
 				}),
 				getCurrentWorkingDirectory: vitest.fn().mockReturnValue("/test/workspace"),
 			}))
 		}
 
 		it("keeps the user abort framing when the completion event is omitted after abort", async () => {
-			await setupGraceTimerAbortTerminal()
+			await setupGraceTimerAbortTerminal(true)
 			await runTool()
 			expect(mockPushToolResult).toHaveBeenCalled()
 			const result = mockPushToolResult.mock.calls[0][0] as string
@@ -1373,5 +1377,18 @@ describe("executeCommandTool", () => {
 			expect(result).toContain("Exit code: <undefined, notify user>")
 			expect(result).toContain("exitDetails == undefined")
 		})
+
+		it.each([false, undefined])(
+			"does not claim a user abort when a %s-flagged command completes without exit details",
+			async (flag) => {
+				await setupGraceTimerAbortTerminal(flag)
+				await runTool()
+				expect(mockPushToolResult).toHaveBeenCalled()
+				const result = mockPushToolResult.mock.calls[0][0] as string
+				expect(result).not.toContain("The user aborted this command")
+				expect(result).toContain("Exit code: <undefined, notify user>")
+				expect(result).toContain("exitDetails == undefined")
+			},
+		)
 	})
 })
