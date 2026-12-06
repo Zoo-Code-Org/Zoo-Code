@@ -19,10 +19,12 @@
 //   7. Same-path read streak (#2141): reads of one file at different anchors
 //      count toward the same streak (np). The decision reads max(n, np), so
 //      same-path reads can never execute past the hard limit, and non-read
-//      calls reset np.
+//      calls reset np. The expected path keys live in the fixture metadata,
+//      never in a copy of the production extraction, and the multi-file
+//      legacy fixtures pin the first-entry rule from both orders.
 
 import type { ToolName } from "@roo-code/types"
-import { isLegacyReadFileParams, normalizeToolRepetitionSoftLimit, type ReadFileToolParams } from "@roo-code/types"
+import { normalizeToolRepetitionSoftLimit } from "@roo-code/types"
 
 import type { ToolUse } from "../../../shared/tools"
 import { ToolRepetitionDetector } from "../ToolRepetitionDetector"
@@ -202,71 +204,110 @@ describe("ToolRepetitionDetector exhaustive model check", () => {
 // which is the #2141 loop, and checks the detector against the same oracle
 // the TLA model RepeatReadGuard.tla encodes.
 
-type CallEvent = "readA1" | "readA2" | "readB" | "readLegacyA" | "writeA1" | "writeA2"
+type CallEvent = "readA1" | "readA2" | "readB" | "readLegacyA" | "readLegacyAC" | "readLegacyCA" | "writeA1" | "writeA2"
 
-const PATH_CALLS: Record<CallEvent, ToolUse> = {
+// pathKey is hand-written fixture metadata: the streak key the detector is
+// CONTRACTED to derive from the block. The oracle must not derive it through
+// the production extraction, or a mirrored bug in both would pass unnoticed.
+// The multi-file legacy fixtures pin the first-entry rule from both sides:
+// readLegacyAC ([a.txt, c.txt]) keys on a.txt, readLegacyCA ([c.txt, a.txt])
+// keys on c.txt.
+const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> = {
 	readA1: {
-		type: "tool_use",
-		name: "read_file",
-		params: {},
-		partial: false,
-		nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 1 } },
-	} as unknown as ToolUse,
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 1 } },
+		} as unknown as ToolUse,
+		pathKey: "a.txt",
+	},
 	readA2: {
-		type: "tool_use",
-		name: "read_file",
-		params: {},
-		partial: false,
-		nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 2 } },
-	} as unknown as ToolUse,
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 2 } },
+		} as unknown as ToolUse,
+		pathKey: "a.txt",
+	},
 	readB: {
-		type: "tool_use",
-		name: "read_file",
-		params: {},
-		partial: false,
-		nativeArgs: { path: "b.txt", mode: "indentation", indentation: { anchor_line: 1 } },
-	} as unknown as ToolUse,
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "b.txt", mode: "indentation", indentation: { anchor_line: 1 } },
+		} as unknown as ToolUse,
+		pathKey: "b.txt",
+	},
 	readLegacyA: {
-		type: "tool_use",
-		name: "read_file",
-		params: {},
-		partial: false,
-		nativeArgs: {
-			files: [{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] }],
-			_legacyFormat: true,
-		},
-	} as unknown as ToolUse,
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: {
+				files: [{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] }],
+				_legacyFormat: true,
+			},
+		} as unknown as ToolUse,
+		pathKey: "a.txt",
+	},
+	readLegacyAC: {
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: {
+				files: [
+					{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] },
+					{ path: "c.txt", lineRanges: [{ start: 3, end: 4 }] },
+				],
+				_legacyFormat: true,
+			},
+		} as unknown as ToolUse,
+		pathKey: "a.txt",
+	},
+	readLegacyCA: {
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: {
+				files: [
+					{ path: "c.txt", lineRanges: [{ start: 3, end: 4 }] },
+					{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] },
+				],
+				_legacyFormat: true,
+			},
+		} as unknown as ToolUse,
+		pathKey: "c.txt",
+	},
 	writeA1: {
-		type: "tool_use",
-		name: "write_to_file",
-		params: {},
-		partial: false,
-		nativeArgs: { path: "a.txt", content: "one" },
-	} as unknown as ToolUse,
+		block: {
+			type: "tool_use",
+			name: "write_to_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "a.txt", content: "one" },
+		} as unknown as ToolUse,
+		pathKey: null,
+	},
 	writeA2: {
-		type: "tool_use",
-		name: "write_to_file",
-		params: {},
-		partial: false,
-		nativeArgs: { path: "a.txt", content: "two" },
-	} as unknown as ToolUse,
-}
-
-const pathOf = (block: ToolUse): string | null => {
-	if (block.name !== "read_file") {
-		return null
-	}
-	// ToolUse is generic over every tool name, so the args union needs
-	// narrowing to the read_file shape.
-	const args = block.nativeArgs as unknown as ReadFileToolParams | undefined
-	if (!args) {
-		return null
-	}
-	if (isLegacyReadFileParams(args)) {
-		const first = args.files[0]
-		return typeof first?.path === "string" ? first.path : null
-	}
-	return typeof args.path === "string" ? args.path : null
+		block: {
+			type: "tool_use",
+			name: "write_to_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "a.txt", content: "two" },
+		} as unknown as ToolUse,
+		pathKey: null,
+	},
 }
 
 const PATH_LIMITS: Limits[] = [
@@ -295,7 +336,7 @@ function checkPathTrace(initial: Limits, events: CallEvent[]) {
 	const hardEnabled = isHardEnabled(hard)
 	const effectiveSoft = normalizeToolRepetitionSoftLimit(soft, hard)
 
-	let previous: ToolUse | null = null
+	let previous: { block: ToolUse; pathKey: string | null } | null = null
 	let n = 0
 	let previousReadPath: string | null = null
 	let np = 0
@@ -304,7 +345,7 @@ function checkPathTrace(initial: Limits, events: CallEvent[]) {
 		const current = PATH_CALLS[events[i]]
 		n = previous === current ? n + 1 : 0
 
-		const readPath = pathOf(current)
+		const readPath = current.pathKey
 		if (readPath !== null && previousReadPath === readPath) {
 			np += 1
 		} else {
@@ -318,7 +359,7 @@ function checkPathTrace(initial: Limits, events: CallEvent[]) {
 				: effectiveSoft > 0 && (n >= effectiveSoft || np >= effectiveSoft)
 					? "soft_block"
 					: "allow"
-		const actual = detector.check({ ...current }).action
+		const actual = detector.check({ ...current.block }).action
 
 		if (actual !== expected) {
 			throw new Error(
