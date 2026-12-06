@@ -61,10 +61,21 @@ describe("getStorageBasePath - customStoragePath", () => {
 		await expect(getStorageBasePath(defaultPath, true)).rejects.toThrow(
 			"Configured Zoo storage path is unavailable",
 		)
-		expect(showErrorSpy).toHaveBeenCalledTimes(1)
-		const firstArg = showErrorSpy.mock.calls[0][0]
-		expect(typeof firstArg).toBe("string")
+		expect(showErrorSpy).not.toHaveBeenCalled()
 	})
+	it("still reports the default-path fallback for non-history callers", async () => {
+		vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue(
+			makeWorkspaceConfiguration({ customStoragePath: "/test/optional-storage" }),
+		)
+		const showError = vi.spyOn(vscode.window, "showErrorMessage").mockResolvedValue(undefined)
+		const { access } = await import("fs/promises")
+		const { getStorageBasePath } = await import("../storage")
+		vi.mocked(access).mockRejectedValueOnce(new Error("Storage unavailable"))
+
+		await expect(getStorageBasePath(defaultPath)).resolves.toBe(defaultPath)
+		expect(showError).toHaveBeenCalledOnce()
+	})
+
 	it("returns the default path when customStoragePath is an empty string and does not touch fs", async () => {
 		vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue(
 			makeWorkspaceConfiguration({ customStoragePath: "" }),
@@ -106,7 +117,7 @@ describe("getStorageBasePath - customStoragePath", () => {
 			"Configured Zoo storage path is unavailable",
 		)
 		expect(vi.mocked(fsPromises.access)).not.toHaveBeenCalled()
-		expect(showErrorSpy).toHaveBeenCalledTimes(1)
+		expect(showErrorSpy).not.toHaveBeenCalled()
 	})
 
 	it("passes the correct permission flags (R_OK | W_OK | X_OK) to fs.access", async () => {
@@ -152,6 +163,6 @@ describe("getStorageBasePath - customStoragePath", () => {
 		await expect(getStorageBasePath(defaultPath, true)).rejects.toThrow(
 			"Configured Zoo storage path is unavailable",
 		)
-		expect(showErrorSpy).toHaveBeenCalledTimes(1)
+		expect(showErrorSpy).not.toHaveBeenCalled()
 	})
 })
