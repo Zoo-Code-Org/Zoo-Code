@@ -1,5 +1,7 @@
 // npx vitest services/marketplace/__tests__/MarketplaceManager.spec.ts
 
+import * as vscode from "vscode"
+import { t } from "../../../i18n"
 import type { MarketplaceItem } from "@roo-code/types"
 
 import { MarketplaceManager } from "../MarketplaceManager"
@@ -274,6 +276,22 @@ describe("MarketplaceManager", () => {
 	})
 
 	describe("removeInstalledMarketplaceItem", () => {
+		it("shows the reason when removal fails", async () => {
+			const item: MarketplaceItem = {
+				id: "test",
+				name: "Test",
+				description: "Test",
+				type: "mode",
+				content: "test",
+			}
+			vi.spyOn(manager["installer"], "removeItem").mockRejectedValueOnce(new Error("outside the workspace"))
+			await expect(manager.removeInstalledMarketplaceItem(item)).rejects.toThrow("outside the workspace")
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1)
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+				t("marketplace:installation.removeError", { itemName: "Test", errorMessage: "outside the workspace" }),
+			)
+		})
+
 		it("should remove a mode item", async () => {
 			const item: MarketplaceItem = {
 				id: "test-mode",

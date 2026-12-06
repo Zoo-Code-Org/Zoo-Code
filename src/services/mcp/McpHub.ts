@@ -46,7 +46,7 @@ import {
 } from "./constants"
 import { SecretStorageService } from "./SecretStorageService"
 import { McpOAuthFlow, type McpOAuthFlowOutcome } from "./McpOAuthFlow"
-import { McpOAuthClientProvider } from "./McpOAuthClientProvider"
+import { McpOAuthClientProvider, UnsafeOAuthEndpointError } from "./McpOAuthClientProvider"
 import { arePathsEqual, getWorkspacePath } from "../../utils/path"
 import { injectVariables } from "../../utils/config"
 import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
@@ -232,8 +232,8 @@ export class McpHub {
 		this.watchProjectMcpFile().catch(console.error)
 		this.setupWorkspaceFoldersWatcher()
 		this.initializationPromise = Promise.all([
-			this.initializeGlobalMcpServers(),
-			this.initializeProjectMcpServers(),
+			this.withConfigOperation("global", () => this.initializeMcpServers("global")),
+			this.withConfigOperation("project", () => this.initializeMcpServers("project")),
 		]).then(() => {})
 	}
 
@@ -427,6 +427,7 @@ export class McpHub {
 				const errorMessages = result.error.issues
 					.map((err) => `${err.path.join(".")}: ${err.message}`)
 					.join("\n")
+				console.error(t("mcp:errors.invalid_settings_validation", { errorMessages }))
 				vscode.window.showErrorMessage(t("mcp:errors.invalid_settings_validation", { errorMessages }))
 				return
 			}
@@ -663,10 +664,6 @@ export class McpHub {
 		}
 	}
 
-	private async initializeGlobalMcpServers(): Promise<void> {
-		await this.initializeMcpServers("global")
-	}
-
 	// Get project-level MCP configuration path
 	private async getProjectMcpPath(): Promise<string | null> {
 		const workspacePath = this.providerRef.deref()?.cwd ?? getWorkspacePath()
@@ -679,11 +676,6 @@ export class McpHub {
 		} catch {
 			return null
 		}
-	}
-
-	// Initialize project-level MCP servers
-	private async initializeProjectMcpServers(): Promise<void> {
-		await this.initializeMcpServers("project")
 	}
 
 	/**
@@ -905,8 +897,10 @@ export class McpHub {
 				if (!skipDiscovery && !oauthClientId) {
 					try {
 						await authProvider.registerClientIfNeeded()
-					} catch {
-						// Registration may not be supported — the SDK will attempt its own.
+					} catch (error) {
+						console.error("[MCP OAuth] Client registration failed:", error)
+						if (error instanceof UnsafeOAuthEndpointError) throw error
+						// The SDK can retry a supported registration endpoint.
 					}
 				}
 
@@ -1088,9 +1082,13 @@ export class McpHub {
 			await pendingAuthProvider?.close()
 			// Update status with error
 			const connection = this.findConnection(name, source)
-			if (connection && isCurrentAttempt()) {
-				connection.server.status = "disconnected"
-				this.appendErrorMessage(connection, error instanceof Error ? error.message : `${error}`)
+			if (isCurrentAttempt()) {
+				if (connection) {
+					connection.server.status = "disconnected"
+					this.appendErrorMessage(connection, error instanceof Error ? error.message : `${error}`)
+				} else if (error instanceof UnsafeOAuthEndpointError) {
+					this.addStoppedConnection(name, config, source, error.message)
+				}
 			}
 			throw error
 		}

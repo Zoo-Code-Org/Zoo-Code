@@ -1,6 +1,9 @@
 // npx vitest core/webview/__tests__/webviewMessageHandler.spec.ts
 
 import type { Mock } from "vitest"
+import { safeWriteJson, SKIP_JSON_WRITE } from "../../../utils/safeWriteJson"
+
+vi.mock("../../../utils/safeWriteJson", () => ({ safeWriteJson: vi.fn(), SKIP_JSON_WRITE: Symbol("skip-json-write") }))
 
 // Mock dependencies - must come before imports
 vi.mock("../../../api/providers/fetchers/modelCache")
@@ -1878,18 +1881,33 @@ describe("webviewMessageHandler - message dialog preferences", () => {
 })
 
 describe("webviewMessageHandler - mcpEnabled", () => {
-	let mockMcpHub: any
+	let mockMcpHub: { handleMcpEnabledChange: Mock<(enabled: boolean) => Promise<void>> }
 
 	beforeEach(() => {
 		vi.clearAllMocks()
 
 		// Create a mock McpHub instance
 		mockMcpHub = {
-			handleMcpEnabledChange: vi.fn().mockResolvedValue(undefined),
+			handleMcpEnabledChange: vi.fn<(enabled: boolean) => Promise<void>>().mockResolvedValue(undefined),
 		}
 
 		// Ensure provider exposes getMcpHub and returns our mock
-		;(mockClineProvider as any).getMcpHub = vi.fn().mockReturnValue(mockMcpHub)
+		mockClineProvider.getMcpHub = vi.fn().mockReturnValue(mockMcpHub)
+	})
+
+	it.each([true, false])("saves mcpEnabled=%s before the Hub reads it", async (enabled) => {
+		let stored = !enabled
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockImplementationOnce(async (key, value) => {
+			expect(key).toBe("mcpEnabled")
+			stored = Boolean(value)
+		})
+		mockMcpHub.handleMcpEnabledChange.mockImplementationOnce(async () => {
+			expect(stored).toBe(enabled)
+		})
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { mcpEnabled: enabled },
+		})
 	})
 
 	it("delegates enable=true to McpHub and posts updated state", async () => {
@@ -1898,7 +1916,7 @@ describe("webviewMessageHandler - mcpEnabled", () => {
 			updatedSettings: { mcpEnabled: true },
 		})
 
-		expect((mockClineProvider as any).getMcpHub).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.getMcpHub).toHaveBeenCalledTimes(1)
 		expect(mockMcpHub.handleMcpEnabledChange).toHaveBeenCalledTimes(1)
 		expect(mockMcpHub.handleMcpEnabledChange).toHaveBeenCalledWith(true)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
@@ -1910,21 +1928,21 @@ describe("webviewMessageHandler - mcpEnabled", () => {
 			updatedSettings: { mcpEnabled: false },
 		})
 
-		expect((mockClineProvider as any).getMcpHub).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.getMcpHub).toHaveBeenCalledTimes(1)
 		expect(mockMcpHub.handleMcpEnabledChange).toHaveBeenCalledTimes(1)
 		expect(mockMcpHub.handleMcpEnabledChange).toHaveBeenCalledWith(false)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
 	})
 
 	it("handles missing McpHub instance gracefully and still posts state", async () => {
-		;(mockClineProvider as any).getMcpHub = vi.fn().mockReturnValue(undefined)
+		mockClineProvider.getMcpHub = vi.fn().mockReturnValue(undefined)
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "updateSettings",
 			updatedSettings: { mcpEnabled: true },
 		})
 
-		expect((mockClineProvider as any).getMcpHub).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.getMcpHub).toHaveBeenCalledTimes(1)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
 	})
 })
@@ -3318,3 +3336,49 @@ describe("updateSettings with the display settings", () => {
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("constructor", "x")
 	})
 })
+
+// Every MCP write action must show the rejected path reason to the user.
+it.each([
+	["deleteMcpServer", "deleteServer"],
+	["updateMcpTimeout", "updateServerTimeout"],
+	["toggleMcpServer", "toggleServerDisabled"],
+	["toggleToolAlwaysAllow", "toggleToolAlwaysAllow"],
+	["toggleToolEnabledForPrompt", "toggleToolEnabledForPrompt"],
+] as const)("shows a write failure for %s", async (type, method) => {
+	const failure = vi.fn().mockRejectedValueOnce(new Error("MCP settings path is outside the workspace"))
+	// The Hub double supplies only the mutation used by this message.
+	mockClineProvider.getMcpHub = vi.fn().mockReturnValue({ [method]: failure })
+	vi.mocked(vscode.window.showErrorMessage).mockClear()
+	await webviewMessageHandler(mockClineProvider, {
+		type,
+		timeout: 30,
+		serverName: "local",
+		source: "project",
+		toolName: "tool",
+		disabled: true,
+	})
+	expect(failure).toHaveBeenCalledTimes(1)
+	expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("outside the workspace"))
+})
+
+// The existence check can finish before another writer creates the file.
+it.each([null, { mcpServers: { existing: { command: "keep" } }, extra: true }])(
+	"keeps a competing settings file during default creation: %j",
+	async (existing) => {
+		const folders = vscode.workspace.workspaceFolders
+		Object.assign(vscode.workspace, { workspaceFolders: [{ uri: { fsPath: "/mock/workspace" } }] })
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValueOnce(false)
+		vi.mocked(safeWriteJson).mockClear().mockResolvedValueOnce(undefined)
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "openProjectMcpSettings" })
+			expect(safeWriteJson).toHaveBeenCalledTimes(1)
+			const [, incoming, options] = vi.mocked(safeWriteJson).mock.calls[0]
+			expect(options?.merge).toBeTypeOf("function")
+			expect(options?.merge?.(existing, incoming)).toEqual(
+				existing === null ? { mcpServers: {} } : SKIP_JSON_WRITE,
+			)
+		} finally {
+			Object.assign(vscode.workspace, { workspaceFolders: folders })
+		}
+	},
+)

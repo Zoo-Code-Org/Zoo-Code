@@ -184,8 +184,8 @@ describe("McpOAuthClientProvider", () => {
 		async (method) => {
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
 			await provider.saveClientInformation({
-				client_id: "client",
-				client_secret: "secret",
+				client_id: "client: +&",
+				client_secret: "secret: +&",
 				token_endpoint_auth_method: method,
 				redirect_uris: [],
 			})
@@ -200,10 +200,10 @@ describe("McpOAuthClientProvider", () => {
 				else await provider.refreshAccessToken("refresh")
 				const request = mockFetch.mock.calls.at(-1)?.[1] as RequestInit
 				const body = new URLSearchParams(String(request.body))
-				expect(body.get("client_secret")).toBe(method === "client_secret_post" ? "secret" : null)
+				expect(body.get("client_secret")).toBe(method === "client_secret_post" ? "secret: +&" : null)
 				expect(new Headers(request.headers).get("Authorization")).toBe(
 					method === "client_secret_basic"
-						? `Basic ${Buffer.from("client:secret").toString("base64")}`
+						? `Basic ${Buffer.from("client%3A+%2B%26:secret%3A+%2B%26").toString("base64")}`
 						: null,
 				)
 			}
@@ -1279,7 +1279,7 @@ describe("McpOAuthClientProvider", () => {
 			const refresh =
 				request === "refresh" ? provider.refreshAccessToken("secret") : provider.exchangeCodeForTokens("code")
 			if (accepted) await refresh
-			else await expect(refresh).rejects.toThrow("Unsafe OAuth token endpoint")
+			else await expect(refresh).rejects.toThrow("Unsafe OAuth endpoint")
 			expect(mockFetch.mock.calls.length).toBe(accepted ? 1 : 0)
 			if (accepted)
 				expect(mockFetch).toHaveBeenCalledWith(endpoint, expect.objectContaining({ redirect: "manual" }))

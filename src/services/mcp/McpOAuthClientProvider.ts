@@ -162,7 +162,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		}
 
 		// Extract auth-method preferences.
-		// Only pick methods we actually implement: "none" or "client_secret_post".
+		// Supported methods: "none", "client_secret_post", and "client_secret_basic".
 		const authMethods: string[] = authServerMeta?.token_endpoint_auth_methods_supported ?? []
 		const tokenEndpointAuthMethod = authMethods.includes("none")
 			? "none"
@@ -825,13 +825,15 @@ class RefreshTokenRejectedError extends Error {
 	}
 }
 
+export class UnsafeOAuthEndpointError extends Error {}
+
 /** Checks transport before a token request sends credentials. */
 function assertSafeTokenEndpoint(value: string): void {
 	const endpoint = new URL(value)
 	const loopbackHttp =
 		endpoint.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)
 	if ((endpoint.protocol !== "https:" && !loopbackHttp) || endpoint.username || endpoint.password) {
-		throw new Error("Unsafe OAuth token endpoint")
+		throw new UnsafeOAuthEndpointError("Unsafe OAuth endpoint")
 	}
 }
 

@@ -138,7 +138,9 @@ vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
 	StreamableHTTPClientTransport: vi.fn(),
 }))
 
-vi.mock("../McpOAuthClientProvider", () => ({
+vi.mock("../McpOAuthClientProvider", async (importOriginal) => ({
+	UnsafeOAuthEndpointError: (await importOriginal<typeof import("../McpOAuthClientProvider")>())
+		.UnsafeOAuthEndpointError,
 	McpOAuthClientProvider: {
 		create: vi.fn(),
 		isKnownNonOAuth: vi.fn().mockReturnValue(false),
@@ -646,7 +648,7 @@ describe("McpHub", () => {
 			})
 
 			// Mock the config file read BEFORE creating McpHub to avoid racing
-			// the constructor's initializeGlobalMcpServers()
+			// the constructor's initial global load
 			vi.mocked(fs.readFile).mockResolvedValue(
 				JSON.stringify({
 					mcpServers: {
@@ -678,7 +680,7 @@ describe("McpHub", () => {
 
 		it("should create disconnected connections for disabled servers", async () => {
 			// Mock the config file read BEFORE creating McpHub to avoid racing
-			// the constructor's initializeGlobalMcpServers()
+			// the constructor's initial global load
 			vi.mocked(fs.readFile).mockResolvedValue(
 				JSON.stringify({
 					mcpServers: {
