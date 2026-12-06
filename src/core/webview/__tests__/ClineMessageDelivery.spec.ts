@@ -67,6 +67,26 @@ describe("incremental transcript delivery", () => {
 		expect(delivery.prepare({ ...state, clineMessagesSeq: 5 })?.clineMessagesDelta?.baseSeq).toBe(4)
 	})
 
+	it.each(["clineMessages", "currentTaskId", "clineMessagesSeq"] as const)(
+		"clears the previous baseline when %s is unavailable",
+		(missing) => {
+			const delivery = new ClineMessageDelivery()
+			const state = { currentTaskId: "task", clineMessagesSeq: 1, clineMessages: [message(1)] }
+			delivery.prepare(state)
+			const incomplete = { ...state, clineMessagesSeq: 2, [missing]: undefined }
+			expect(delivery.prepare(incomplete)).toEqual({ type: "state", state: incomplete })
+			const recovered = { ...state, clineMessagesSeq: 3, clineMessages: [message(1), message(2)] }
+			expect(delivery.prepare(recovered)).toEqual({ type: "state", state: recovered })
+			expect(delivery.prepare({ ...recovered, clineMessagesSeq: 4 })?.clineMessagesDelta).toEqual({
+				taskId: "task",
+				baseSeq: 3,
+				baseLength: 2,
+				length: 2,
+				updates: [],
+			})
+		},
+	)
+
 	it("fully syncs on task switches, shrinking history and explicit recovery", () => {
 		const delivery = new ClineMessageDelivery()
 		const state = { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [message(1), message(2)] }

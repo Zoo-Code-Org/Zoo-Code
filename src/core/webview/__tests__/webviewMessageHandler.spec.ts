@@ -729,6 +729,30 @@ describe("webviewMessageHandler - Copilot authentication", () => {
 	})
 })
 
+describe("webviewMessageHandler - transcript recovery", () => {
+	it("requests a full snapshot when the webview cannot apply an update", async () => {
+		const post = vi.mocked(mockClineProvider.postStateToWebview)
+		post.mockClear()
+		let release!: () => void
+		post.mockReturnValueOnce(
+			new Promise<void>((resolve) => {
+				release = resolve
+			}),
+		)
+		const completed = vi.fn()
+		const request = webviewMessageHandler(mockClineProvider, { type: "requestClineMessagesSync" }).then(completed)
+		try {
+			expect(post).toHaveBeenCalledExactlyOnceWith()
+			await Promise.resolve()
+			expect(completed).not.toHaveBeenCalled()
+		} finally {
+			release()
+			await request
+		}
+		expect(completed).toHaveBeenCalledOnce()
+	})
+})
+
 describe("webviewMessageHandler - theme fixture probes", () => {
 	const originalProbeSetting = process.env.ROO_CODE_THEME_FIXTURE_PROBE
 	const themeFixture = {

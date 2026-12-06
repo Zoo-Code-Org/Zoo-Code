@@ -3662,6 +3662,45 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessagesSeq)).toEqual([2])
 	})
 
+	test.each([false, true])(
+		"negotiates incremental transcript delivery (supports deltas=%s)",
+		async (supportsDeltas) => {
+			const task = new Task(defaultTaskOptions)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+			provider.supportsClineMessagesDelta = supportsDeltas
+			const base = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+			const first: ExtensionState = {
+				...base,
+				currentTaskId: task.taskId,
+				clineMessages: [{ ts: 1, type: "say", say: "text", text: "first" }],
+			}
+			const appended = { ts: 2, type: "say", say: "text", text: "second" } as const
+			const second = { ...first, clineMessages: [...first.clineMessages, appended] }
+			vi.spyOn(provider, "getStateToPostToWebview").mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+			await provider.postStateToWebviewWithoutTaskHistory()
+			await provider.postStateToWebviewWithoutTaskHistory()
+			expect(post).toHaveBeenCalledTimes(2)
+			expect(post.mock.calls[0]?.[0].state?.clineMessages).toEqual(first.clineMessages)
+			expect(post.mock.calls[0]?.[0].clineMessagesDelta).toBeUndefined()
+			const update = post.mock.calls[1]?.[0]
+			if (supportsDeltas) {
+				expect(update?.state?.clineMessages).toBeUndefined()
+				expect(update?.clineMessagesDelta).toEqual({
+					taskId: task.taskId,
+					baseSeq: 1,
+					baseLength: 1,
+					length: 2,
+					updates: [{ index: 1, message: appended }],
+				})
+			} else {
+				expect(update?.state?.clineMessages).toEqual(second.clineMessages)
+				expect(update?.clineMessagesDelta).toBeUndefined()
+			}
+		},
+	)
+
 	test.each([true, false])("drops a pending transcript from a replaced instance (full=%s)", async (full) => {
 		const retired = new Task(defaultTaskOptions)
 		const replacement = new Task(defaultTaskOptions)
@@ -3681,7 +3720,10 @@ describe("ClineProvider", () => {
 			release = resolve
 		})
 		const owner = vi.spyOn(provider, "getCurrentTask").mockReturnValue(retired)
-		vi.spyOn(provider, "getStateToPostToWebview").mockReturnValueOnce(pendingState).mockResolvedValueOnce(fresh)
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockReturnValueOnce(pendingState)
+			.mockResolvedValueOnce({ ...older, currentTaskId: "wrong-task" })
+			.mockResolvedValueOnce(fresh)
 		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 		const postState = () => (full ? provider.postStateToWebview() : provider.postStateToWebviewWithoutTaskHistory())
 
@@ -3689,6 +3731,8 @@ describe("ClineProvider", () => {
 		owner.mockReturnValue(replacement)
 		release(older)
 		await pending
+		expect(post).not.toHaveBeenCalled()
+		await postState()
 		expect(post).not.toHaveBeenCalled()
 		await postState()
 		expect(post).toHaveBeenCalledExactlyOnceWith(
