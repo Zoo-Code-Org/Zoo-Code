@@ -1312,6 +1312,19 @@ export class TaskHistoryStore {
 	// ────────────────────────────── Private: Path helpers ──────────────────────────────
 
 	/**
+	 * Check whether a task directory exists without reading its files.
+	 */
+	async hasTaskDir(taskId: string): Promise<boolean> {
+		try {
+			const tasksDir = await this.getTasksDir()
+			await fs.access(path.join(tasksDir, taskId))
+			return true
+		} catch {
+			return false
+		}
+	}
+
+	/**
 	 * Get the tasks base directory path, resolving custom storage paths.
 	 */
 	private async getTasksDir(): Promise<string> {
