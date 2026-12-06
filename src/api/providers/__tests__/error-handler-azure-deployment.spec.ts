@@ -110,4 +110,19 @@ describe("azureDeployment404Message", () => {
 
 		expect(out).toStrictEqual(MSG)
 	})
+
+	// Input that does not parse as a URL cannot be sanitized; the sanitizer
+	// hands it back unchanged instead of dropping the endpoint from the fix.
+	it("keeps an endpoint that is not a URL verbatim on an Azure 404", () => {
+		const out = azureDeployment404Message(MSG, {
+			isAzureOpenAi: true,
+			status: 404,
+			deployment: DEPLOYMENT,
+			endpoint: "not a url",
+		})
+
+		expect(out).toContain(`could not find deployment "${DEPLOYMENT}"`)
+		expect(out).toContain("at not a url.")
+		expect(out.endsWith(MSG)).toBe(true)
+	})
 })
