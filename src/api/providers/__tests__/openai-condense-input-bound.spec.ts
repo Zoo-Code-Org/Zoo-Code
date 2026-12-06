@@ -10,7 +10,7 @@ import { describe, it, expect, vitest, beforeEach } from "vitest"
 import { OpenAiHandler } from "../openai"
 import { summarizeConversation } from "../../../core/condense"
 import type { ApiMessage } from "../../../core/task-persistence/apiMessages"
-import { makeApiHandlerOptions } from "../../../test-utils/api"
+import { makeApiHandlerOptions, makeCreateMessageMetadata } from "../../../test-utils/api"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { openAiModelInfoSaneDefaults, type ModelInfo } from "@roo-code/types"
 import type { Anthropic } from "@anthropic-ai/sdk"
@@ -189,6 +189,109 @@ describe("OpenAI-compatible condense input budget", () => {
 		// Pairing preserved: one bounded tool-result text per original result.
 		expect(countToolResultTexts(request)).toBe(resultCount)
 		expect(serverAdmits(request)).toBe(true)
+	})
+
+	it("reports no overage without a usable configured window", () => {
+		const modelInfo: ModelInfo = {
+			...openAiModelInfoSaneDefaults,
+			contextWindow: 0,
+			maxTokens: 8_192,
+			supportsPromptCache: false,
+		}
+		const handler = new OpenAiHandler(
+			makeApiHandlerOptions({
+				openAiBaseUrl: "http://127.0.0.1:8000/v1",
+				openAiApiKey: "test-key",
+				openAiModelId: "local-model",
+				openAiCustomModelInfo: modelInfo,
+			}),
+		)
+		const messages: Anthropic.Messages.MessageParam[] = [
+			{ role: "user", content: [{ type: "text", text: `[Tool Result]\n${"A".repeat(80_000)}` }] },
+		]
+
+		expect(handler.measureInputOverageChars?.("summarize", messages, undefined)).toBe(0)
+	})
+
+	it("skips the output reserve when includeMaxTokens is off and counts tool schemas", () => {
+		const modelInfo: ModelInfo = {
+			...openAiModelInfoSaneDefaults,
+			contextWindow: 32_768,
+			maxTokens: 8_192,
+			supportsPromptCache: false,
+		}
+		const sharedOptions = {
+			openAiBaseUrl: "http://127.0.0.1:8000/v1",
+			openAiApiKey: "test-key",
+			openAiModelId: "local-model",
+			openAiCustomModelInfo: modelInfo,
+		}
+		const messages: Anthropic.Messages.MessageParam[] = [
+			{ role: "user", content: [{ type: "text", text: `[Tool Result]\n${"A".repeat(80_000)}` }] },
+		]
+		const tools = [
+			{ type: "function" as const, function: { name: "read_file", parameters: { type: "object" as const } } },
+		]
+		const metadata = makeCreateMessageMetadata({ tools })
+
+		const withReserve = new OpenAiHandler(makeApiHandlerOptions(sharedOptions))
+		const withoutReserve = new OpenAiHandler(makeApiHandlerOptions({ ...sharedOptions, includeMaxTokens: false }))
+
+		// Turning the reserve off frees exactly the reserved output tokens' share of the budget.
+		expect(
+			(withoutReserve.measureInputOverageChars?.("summarize", messages, undefined) ?? 0) -
+				(withReserve.measureInputOverageChars?.("summarize", messages, undefined) ?? 0),
+		).toBeCloseTo(-8_192 * 2.4, 1)
+		// Tool schemas shrink the budget by exactly their serialized size.
+		expect(
+			(withReserve.measureInputOverageChars?.("summarize", messages, metadata) ?? 0) -
+				(withReserve.measureInputOverageChars?.("summarize", messages, undefined) ?? 0),
+		).toBe(JSON.stringify(tools).length)
+	})
+
+	it.each([
+		["an image block", { type: "image", source: { type: "base64", media_type: "image/png", data: "" } }, 64],
+		["a tool_use block", { type: "tool_use", id: "t", name: "n", input: { path: "a" } }, 12],
+		[
+			"a structured tool_result",
+			{
+				type: "tool_result",
+				tool_use_id: "t",
+				content: [
+					{ type: "text", text: "part" },
+					{ type: "image", source: { type: "base64", media_type: "image/png", data: "" } },
+				],
+			},
+			4,
+		],
+		["a text part without text", { type: "tool_result", tool_use_id: "t", content: [{ type: "text" }] }, 0],
+		["a tool_result without content", { type: "tool_result", tool_use_id: "t", content: null }, 0],
+	])("the estimate counts %s as its placeholder share", (_kind, block, expectedChars) => {
+		const handler = makeLocalHandler()
+		const base: Anthropic.Messages.MessageParam[] = [{ role: "user", content: [{ type: "text", text: "ab" }] }]
+		const withBlock: Anthropic.Messages.MessageParam[] = [
+			...base,
+			{ role: "user", content: [block as unknown as Anthropic.Messages.ContentBlockParam] },
+		]
+
+		expect(
+			(handler.measureInputOverageChars?.("summarize", withBlock, undefined) ?? 0) -
+				(handler.measureInputOverageChars?.("summarize", base, undefined) ?? 0),
+		).toBe(expectedChars)
+	})
+
+	it("the estimate ignores a message without string or array content", () => {
+		const handler = makeLocalHandler()
+		const empty: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "ab" }]
+		const noContent = [
+			{ role: "user", content: "ab" },
+			{ role: "user", content: null },
+		] as unknown as Anthropic.Messages.MessageParam[]
+
+		expect(
+			(handler.measureInputOverageChars?.("summarize", noContent, undefined) ?? 0) -
+				(handler.measureInputOverageChars?.("summarize", empty, undefined) ?? 0),
+		).toBe(0)
 	})
 
 	it("keeps the condense request text-only while chat completions keeps tool messages", async () => {
