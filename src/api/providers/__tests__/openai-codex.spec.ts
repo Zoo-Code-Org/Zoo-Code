@@ -30,6 +30,62 @@ function createCompletedStream() {
 	])
 }
 
+describe("OpenAiCodexHandler model resolution", () => {
+	afterEach(() => {
+		vitest.restoreAllMocks()
+	})
+
+	it("stops createMessage with an error that names the provider and requested model ID", async () => {
+		const handler = new OpenAiCodexHandler({ apiModelId: "not-a-real-model" })
+		const mockCreate = vitest.fn()
+		Reflect.set(handler, "client", { responses: { create: mockCreate } })
+		vitest.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
+
+		await expect(collectStream(handler.createMessage("System prompt", []))).rejects.toThrow(
+			'OpenAI Codex: the selected model "not-a-real-model" is not in the model registry',
+		)
+
+		expect(mockCreate).not.toHaveBeenCalled()
+	})
+
+	it("stops completePrompt with the same error when the selected model is not in the model list", async () => {
+		const handler = new OpenAiCodexHandler({ apiModelId: "not-a-real-model" })
+		const mockCreate = vitest.fn()
+		Reflect.set(handler, "client", { responses: { create: mockCreate } })
+		vitest.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
+
+		await expect(handler.completePrompt("Test prompt")).rejects.toThrow(
+			'OpenAI Codex: the selected model "not-a-real-model" is not in the model registry',
+		)
+
+		expect(mockCreate).not.toHaveBeenCalled()
+	})
+
+	it("resolves the provider default when no model was selected", async () => {
+		const handler = new OpenAiCodexHandler({})
+		const mockCreate = vitest.fn().mockResolvedValue(createCompletedStream())
+		Reflect.set(handler, "client", { responses: { create: mockCreate } })
+		vitest.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
+
+		await collectStream(handler.createMessage("System prompt", []))
+
+		expect(mockCreate).toHaveBeenCalled()
+		const [body] = mockCreate.mock.calls[0]
+		expect(body).toMatchObject({ model: "gpt-5.6-sol" })
+	})
+
+	it("sends a registered model ID unchanged", async () => {
+		const handler = new OpenAiCodexHandler({ apiModelId: "gpt-5.1-codex" })
+		const mockCreate = vitest.fn().mockResolvedValue(createCompletedStream())
+		Reflect.set(handler, "client", { responses: { create: mockCreate } })
+		vitest.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
+
+		await collectStream(handler.createMessage("System prompt", []))
+
+		expect(mockCreate.mock.calls[0][0]).toMatchObject({ model: "gpt-5.1-codex" })
+	})
+})
+
 describe("OpenAiCodexHandler.getModel", () => {
 	it.each(["gpt-5.1", "gpt-5", "gpt-5.1-codex", "gpt-5-codex", "gpt-5-codex-mini", "gpt-5.3-codex-spark"])(
 		"should return specified model when a valid model id is provided: %s",
@@ -1097,7 +1153,7 @@ describe("OpenAiCodexHandler Responses Lite requests", () => {
 		expect(mockFetch).toHaveBeenCalledTimes(1)
 	})
 
-	it.each(["gpt-5.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna-alias"])(
+	it.each(["gpt-5.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-luna"])(
 		"does not apply Luna behavior to %s",
 		async (apiModelId) => {
 			const handler = new OpenAiCodexHandler({ apiModelId })

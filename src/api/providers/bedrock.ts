@@ -59,6 +59,7 @@ import { getSystemProxyUrl } from "../../utils/networkProxy"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { mergeAbortSignalAndTimeout } from "./utils/abort-signal"
 import { OutputTokenLimitError } from "./utils/output-token-limit-error"
+import { assertModelResolved } from "./utils/model-resolution"
 
 /************************************************************************************
  *
@@ -434,6 +435,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		},
 	): ApiStream {
 		const modelConfig = this.getModel()
+		this.validateModelResolution()
 		this.validateInferenceProfile(modelConfig.ergoRoute)
 		const usePromptCache = Boolean(
 			(this.options.awsUsePromptCache ?? true) && this.supportsAwsPromptCache(modelConfig),
@@ -903,8 +905,39 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		}
 	}
 
+	/**
+	 * Stops the request when an explicitly selected model ID cannot be resolved
+	 * in the Bedrock registry. A missing selection still resolves the provider
+	 * default, and a non-foundation-model ARN passes through as the request ID,
+	 * so registry state only affects its metadata.
+	 */
+	private validateModelResolution(): void {
+		if (this.options.awsCustomArn) {
+			if (this.arnInfo.modelType !== "foundation-model") {
+				// The ARN itself is the request ID; keep the passthrough.
+				return
+			}
+			// A foundation-model ARN selects the model it names, like the dropdown.
+			const arnModelId = this.arnInfo.modelId as string
+			assertModelResolved(
+				this.providerName,
+				this.options.awsCustomArn,
+				this.parseBaseModelId(arnModelId) in bedrockModels,
+			)
+			return
+		}
+
+		const requestedModelId = this.options.apiModelId
+		assertModelResolved(
+			this.providerName,
+			requestedModelId,
+			!requestedModelId || this.parseBaseModelId(requestedModelId) in bedrockModels,
+		)
+	}
+
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		const modelConfig = this.getModel()
+		this.validateModelResolution()
 		this.validateInferenceProfile(modelConfig.ergoRoute)
 		try {
 			const inferenceConfig: BedrockInferenceConfig = {
@@ -1225,7 +1258,13 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		const baseModelId = this.parseBaseModelId(modelId) as BedrockModelId
 
 		let model
-		if (baseModelId in bedrockModels) {
+		if (!modelId) {
+			// No model was selected: the provider default is the correct resolution.
+			model = {
+				id: bedrockDefaultModelId,
+				info: JSON.parse(JSON.stringify(bedrockModels[bedrockDefaultModelId])),
+			}
+		} else if (baseModelId in bedrockModels) {
 			//Do a deep copy of the model info so that later in the code the model id and maxTokens can be set.
 			// The bedrockModels array is a constant and updating the model ID from the returned invokedModelID value
 			// in a prompt router response isn't possible on the constant.
