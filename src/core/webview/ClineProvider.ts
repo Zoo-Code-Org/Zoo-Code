@@ -341,8 +341,6 @@ export class ClineProvider
 
 	private readonly taskTitleService: TaskTitleService
 	private taskHistoryStoreInitialized = false
-	/** Storage root of the legacy blob sweep backup, resolved once. */
-	private legacyBackupPath: string | undefined
 	/** Parsed legacy blob backup; undefined = not read yet, null = absent or unparsable. */
 	private legacyBackupItems: HistoryItem[] | null | undefined
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
@@ -789,14 +787,15 @@ export class ClineProvider
 	}
 
 	/**
-	 * Storage root for the legacy blob backup, resolved once per provider.
+	 * Storage root for the legacy blob backup, resolved per access.
+	 *
+	 * getStorageBasePath re-reads the custom storage setting on every
+	 * call, so a runtime root change is picked up instead of pinning the
+	 * first resolution (CR 2873 thread 4816587009).
 	 */
 	private async getLegacyBackupBasePath(): Promise<string> {
-		if (!this.legacyBackupPath) {
-			const { getStorageBasePath } = await import("../../utils/storage")
-			this.legacyBackupPath = await getStorageBasePath(this.contextProxy.globalStorageUri.fsPath)
-		}
-		return this.legacyBackupPath
+		const { getStorageBasePath } = await import("../../utils/storage")
+		return getStorageBasePath(this.contextProxy.globalStorageUri.fsPath)
 	}
 
 	/**
@@ -819,7 +818,11 @@ export class ClineProvider
 		}
 		try {
 			const backupPath = path.join(await this.getLegacyBackupBasePath(), LEGACY_TASK_HISTORY_BACKUP_FILE)
-			const raw = await fs.readFile(backupPath, "utf8")
+			// A replacement interrupted between its two renames keeps the
+			// committed content in a recovery file; this read retries the
+			// transient absence and restores it under the writer's lock
+			// (CR 2873 thread 4816587011).
+			const raw = await readFileWithMissingRetry(backupPath)
 			const parsed: unknown = JSON.parse(raw)
 			this.legacyBackupItems = Array.isArray(parsed) ? (parsed as HistoryItem[]) : null
 		} catch (error) {
@@ -2292,11 +2295,22 @@ export class ClineProvider
 			task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 
 			try {
-				// Update the task history with the new mode first.
-				const taskHistoryItem = await this.getTaskHistoryItem(task.taskId)
+				// Update the task history with the new mode first. A
+				// store-held item is updated field-only under the store
+				// lock, so a cost saved between the lookup and this write
+				// is not reverted by the older snapshot (CR 2873 thread
+				// 4816587015).
+				if (this.taskHistoryStore.get(task.taskId)) {
+					await this.taskHistoryStore.atomicReadAndUpdate(task.taskId, (current) => ({
+						...current,
+						mode: newMode,
+					}))
+				} else {
+					const taskHistoryItem = await this.getTaskHistoryItem(task.taskId)
 
-				if (taskHistoryItem) {
-					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
+					if (taskHistoryItem) {
+						await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
+					}
 				}
 
 				// Only update the task's mode after successful persistence.
@@ -2675,10 +2689,21 @@ export class ClineProvider
 			// been persisted into taskHistory (it will be captured on the next save).
 			task.setTaskApiConfigName(apiConfigName)
 
-			const taskHistoryItem = await this.getTaskHistoryItem(task.taskId)
+			// Store-held items are updated field-only under the store
+			// lock; a token or cost saved between the lookup and this
+			// write must not be reverted by the older snapshot (CR 2873
+			// thread 4816587015).
+			if (this.taskHistoryStore.get(task.taskId)) {
+				await this.taskHistoryStore.atomicReadAndUpdate(task.taskId, (current) => ({
+					...current,
+					apiConfigName,
+				}))
+			} else {
+				const taskHistoryItem = await this.getTaskHistoryItem(task.taskId)
 
-			if (taskHistoryItem) {
-				await this.updateTaskHistory({ ...taskHistoryItem, apiConfigName })
+				if (taskHistoryItem) {
+					await this.updateTaskHistory({ ...taskHistoryItem, apiConfigName })
+				}
 			}
 		} catch (error) {
 			// If persistence fails, log the error but don't fail the profile switch.
@@ -2958,7 +2983,14 @@ export class ClineProvider
 
 		// A peer window may have swept the blob while this provider's startup failed;
 		// the sweep backup keeps the fallback working in that window.
-		return this.getLegacyBackupItem(id)
+		const backupItem = await this.getLegacyBackupItem(id)
+		// Initialization can complete while the backup read awaits; the
+		// file store is authoritative once it does (CR 2873 thread
+		// 4816587019).
+		if (this.taskHistoryStoreInitialized) {
+			return this.taskHistoryStore.get(id)
+		}
+		return backupItem
 	}
 
 	async getTaskWithId(id: string): Promise<{

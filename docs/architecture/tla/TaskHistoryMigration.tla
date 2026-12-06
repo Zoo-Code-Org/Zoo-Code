@@ -117,6 +117,23 @@
 (* (the fallback lookup cache is a read path outside the sweep machine;    *)
 (* getLegacyBackupItem now re-reads after a cached miss, regression test   *)
 (* pins it).                                                               *)
+(* Review ratchet (CR 2873 round 5): 1 covered, 1 added, 4 gap. Added:     *)
+(* 4816587007 (the input domain admits marker = TRUE at startup: Init      *)
+(* draws the marker and A1 skips the migration update, so the model also   *)
+(* checks the keep-when-unverified order on already-migrated inputs).      *)
+(* Covered: 4816471340 (Windows drive-anchor normalization of the test     *)
+(* fixture root; the model has no path strings, and the harness fix landed *)
+(* in commit 73475ef88 with the platform jobs green). Gap: 4816587009      *)
+(* (the custom storage root is a setting read outside the sweep machine;   *)
+(* the backup root is resolved per access and a regression test pins the   *)
+(* runtime change), 4816587011 (interrupted-replacement recovery is the    *)
+(* writer's domain; getLegacyBackupItem reads through                      *)
+(* readFileWithMissingRetry and a recovery-file regression test pins it),  *)
+(* 4816587015 (mode/profile persistence writes a full-item snapshot        *)
+(* outside the sweep machine; the store-held path updates the field under  *)
+(* the store lock and regression tests pin the preserved cost), 4816587019 *)
+(* (the fallback authority recheck is a read-ordering rule outside the     *)
+(* sweep machine; a regression test pins it).                              *)
 (***************************************************************************)
 EXTENDS Integers
 
@@ -141,7 +158,7 @@ Init ==
   /\ store \in SUBSET Ids
   /\ dirs \in SUBSET Ids
   /\ backup = {}
-  /\ marker = FALSE
+  /\ marker \in BOOLEAN
   /\ initialized = FALSE
   /\ cleared = FALSE
   /\ verifiedAtClear = FALSE
@@ -159,14 +176,16 @@ Init ==
 
 (* First startup: initialize the store, migrate entries whose task
    directories exist, set the marker, then open the sweep with a read
-   of the cached blob. *)
+   of the cached blob. A provider can also start with the marker
+   already set; migration is skipped and the store stays empty, so the
+   sweep keeps the unverified blob (CR 2873 thread 4816587007). *)
 A1 ==
   /\ attempts < MaxStartups
   /\ ~initialized
   /\ attempts' = attempts + 1
   /\ marker' = TRUE
   /\ initialized' = TRUE
-  /\ store' = store \cup (blob \cap dirs)
+  /\ store' = (IF marker THEN store ELSE store \cup (blob \cap dirs))
   /\ (IF SweepEnabled /\ blob # {}
       THEN /\ sweepPhase' = "read"
            /\ readSnapshot' = blob
