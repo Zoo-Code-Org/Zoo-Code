@@ -12,6 +12,12 @@ export interface RooTerminal {
 	process?: RooTerminalProcess
 	getCurrentWorkingDirectory(): string
 	isClosed: () => boolean
+	/**
+	 * True when this terminal can no longer run shell-integrated commands:
+	 * the integration was confirmed before but is gone or marked dead now.
+	 * Used by TerminalRegistry to recycle the terminal instead of reusing it.
+	 */
+	hasLostShellIntegration: () => boolean
 	runCommand: (command: string, callbacks: RooTerminalCallbacks) => RooTerminalProcessResultPromise
 	setActiveStream(stream: AsyncIterable<string> | undefined, pid?: number): void
 	shellExecutionComplete(exitDetails: ExitCodeDetails): void
