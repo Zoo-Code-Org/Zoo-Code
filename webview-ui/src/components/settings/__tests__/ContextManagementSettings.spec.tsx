@@ -401,6 +401,22 @@ describe("ContextManagementSettings", () => {
 			expect(screen.getByText("Config 1")).toBeInTheDocument()
 		})
 
+		it.each([
+			["a per-profile threshold", { "config-1": 65 }, /Config 1 \(65%\)/],
+			["the global-threshold sentinel", { "config-1": -1 }, /Config 1.+uses/s],
+		])("renders %s in the profile select item", (_label, thresholds, match) => {
+			// The threshold display rides the same select items that carry
+			// profile ids; every branch of the display must stay reachable.
+			const props = {
+				...autoCondenseProps,
+				listApiConfigMeta: [{ id: "config-1", name: "Config 1" }],
+				profileThresholds: thresholds,
+			}
+			render(<ContextManagementSettings {...props} />)
+
+			expect(screen.getByText(match)).toBeInTheDocument()
+		})
+
 		it("updates auto condense context percent", () => {
 			const mockSetCachedStateField = vitest.fn()
 			const props = { ...autoCondenseProps, setCachedStateField: mockSetCachedStateField }
