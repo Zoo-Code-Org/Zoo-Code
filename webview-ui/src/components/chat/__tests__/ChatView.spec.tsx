@@ -257,6 +257,7 @@ interface ChatTextAreaProps {
 	selectedImages?: string[]
 	shouldDisableImages?: boolean
 	isStreaming?: boolean
+	onStop?: () => void
 }
 
 const mockInputRef = React.createRef<HTMLInputElement>()
@@ -277,6 +278,9 @@ vi.mock("../ChatTextArea", () => {
 
 		return (
 			<div data-testid="chat-textarea">
+				<button data-testid="mock-stop" onClick={() => props.onStop?.()}>
+					stop
+				</button>
 				<input
 					ref={mockInputRef}
 					type="text"
@@ -2104,6 +2108,50 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 			await new Promise((resolve) => setTimeout(resolve, 0))
 		})
 		expect(streamingAttr()).toBe("false")
+	})
+
+	it("posts cancelTask when Stop is clicked during a condense", async () => {
+		// The Stop morph is the user's escape hatch during a condense: clicking
+		// it must reach the extension host (cancelTask) so cancelCurrentRequest
+		// aborts the in-flight summary through the task-owned controller.
+		const { getByTestId } = renderChatView()
+
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 2000, text: "Initial task" },
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ apiProtocol: "anthropic", cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByTestId("chat-textarea")).toBeInTheDocument()
+		})
+
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextStarted", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		const input = getByTestId("chat-textarea").querySelector("input")!
+		expect(input.getAttribute("data-is-streaming")).toBe("true")
+
+		vscodePostMessageMock.cleanup()
+
+		await act(async () => {
+			fireEvent.click(getByTestId("mock-stop"))
+		})
+
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "cancelTask" })
 	})
 
 	it("ignores condense cues tagged with another task's id", async () => {

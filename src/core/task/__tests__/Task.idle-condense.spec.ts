@@ -3,6 +3,7 @@ import type { ClineAsk, ClineMessage, ModelInfo, TokenUsage } from "@roo-code/ty
 
 import { AutoApprovalHandler } from "../../auto-approval"
 import type { ContextManagementResult } from "../../context-management"
+import { MessageQueueService } from "../../message-queue/MessageQueueService"
 import type { ApiMessage } from "../../task-persistence/apiMessages"
 
 import { Task } from "../Task"
@@ -1678,6 +1679,31 @@ describe("Task idle condensing — history barrier serializes ask responses", ()
 		expect(beginApiWork).not.toHaveBeenCalled()
 		expect(task["lastActionWasCondense"]).toBe(false)
 		expect(task["condenseHistoryBarrier"]).toBeUndefined()
+	})
+
+	test("a false verdict with a queued message drains the queue", async () => {
+		// The webview queues prompts typed during a condense. If the idle
+		// condense then aborts because the user engaged (the false verdict
+		// path), the task continues waiting with the message still queued:
+		// nothing else drains it until the next request, so the lease must
+		// hand the queued message back by processing the queue.
+		const { task } = buildTask()
+		task["condenseContextWithLease"] = Task.prototype["condenseContextWithLease"].bind(task)
+		task["beginApiWork"] = vi.fn(() => vi.fn())
+		task["condenseContextWithActiveApi"] = vi.fn()
+		// Object.create skips the constructor, so install the real queue the
+		// lease hands back to; submitting the drained message is out of scope.
+		// defineProperty because messageQueueService is readonly on the class.
+		Object.defineProperty(task, "messageQueueService", { value: new MessageQueueService() })
+		task["submitQueuedMessage"] = vi.fn()
+		task.messageQueueService.addMessage("queued during condense")
+		const processQueuedMessages = vi.spyOn(task, "processQueuedMessages")
+
+		const result = await task["condenseContextWithLease"](async () => false)
+
+		expect(result.condensed).toBe(false)
+		expect(processQueuedMessages).toHaveBeenCalledTimes(1)
+		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 })
 

@@ -3574,6 +3574,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// The caller invalidated this condense under the barrier (the user
 				// engaged or work started during the cue's await): release without
 				// touching history and without marking the condense as the last action.
+				// Drain any prompt the user queued while the Stop button was up:
+				// the task keeps waiting for a response that may never come, so
+				// without this the queued message sits until some later turn
+				// (processQueuedMessages stays silent while a direct response
+				// already landed, so an answer in flight is never overwritten).
+				this.processQueuedMessages()
 				return { condensed: false, prevContextTokens: this.getTokenUsage().contextTokens }
 			}
 			// Deferred claim for every path that did not install above: the
