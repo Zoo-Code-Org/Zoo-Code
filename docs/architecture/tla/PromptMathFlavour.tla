@@ -66,8 +66,8 @@ MathStillRenders == emitted = "math" => rendered = "math"
 \* variant that removes "math" from Admissible passes MathStillRenders vacuously,
 \* because the antecedent never becomes true. Escaped prose stays valid in every
 \* variant. Ratchet added for PR #2874 review round 1, thread on
-\* PromptMathFlavour.tla:53. It is a PROPERTY, not an invariant: it reads only the
-\* constant domain, so as a per-state invariant TLC would flag it false in Init.
+\* PromptMathFlavour.tla:53. A PROPERTY, so the claim is about whole behaviors:
+\* math stays admissible at every point of every reachable behavior.
 MathRemainsPossible == []("math" \in Admissible(Variant))
 
 ====
