@@ -911,6 +911,45 @@ describe("Task idle condensing — timer expiry", () => {
 		])
 	})
 
+	test("a manual condense completing during the idle run skips the idle summary", async () => {
+		// The idle expiry passed the gate before the manual condense finished, so
+		// the run must not issue a second summary right after the user paid for
+		// one: the lease serializes the two, but only the last-action-was-a-condense
+		// flag marks that another condense already landed. The staleness re-check
+		// under the barrier must see it.
+		const { task, summarize } = buildTask({ realLease: true })
+		let release: (result: CondenseStubResult) => void = () => {}
+		summarize.mockImplementationOnce(
+			() =>
+				new Promise<CondenseStubResult>((resolve) => {
+					release = resolve
+				}),
+		)
+
+		// A manual condense is in flight (first summarize call, unresolved).
+		const manual = task.condenseContext()
+		await vi.advanceTimersByTimeAsync(0)
+		expect(summarize).toHaveBeenCalledTimes(1)
+
+		// The idle countdown expires while the manual summary still runs: the
+		// gate passes (no condense has completed yet), so the idle lease queues
+		// behind the manual one.
+		await task["maybeStartIdleCondenseTimer"]()
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(task["idleCondenseInFlight"]).toBe(true)
+
+		// The manual condense completes, marking the condense as the last action;
+		// the queued idle lease then acquires under the barrier.
+		release({ condensed: true, newContextTokens: 100, prevContextTokens: 600 })
+		await manual
+		await vi.advanceTimersByTimeAsync(0)
+
+		// The idle run must abort at the staleness re-check instead of issuing a
+		// redundant second summarization request.
+		expect(summarize).toHaveBeenCalledTimes(1)
+		expect(task["idleCondenseInFlight"]).toBe(false)
+	})
+
 	test("a cancel aborts the in-flight idle summarization request", async () => {
 		// The idle path runs without the request loop, so its summarization call
 		// has no request-scoped controller: the expiry run hands the lease a

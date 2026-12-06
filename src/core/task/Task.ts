@@ -3196,6 +3196,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.abort ||
 					this.abandoned ||
 					this.activeApiWork > 0 ||
+					this.lastActionWasCondense ||
 					this.idleCondenseActivitySeq !== activitySeq
 				) {
 					return
@@ -3230,11 +3231,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								.deref()
 								?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
 							// The notification is an await: re-check that nothing engaged in
-							// the meantime before issuing the summarization request.
+							// the meantime before issuing the summarization request. A manual
+							// condense can also land while this idle lease queues behind it;
+							// the lease serializes the two, so without the last-action check
+							// the idle pass would summarize again right after the user paid
+							// for a condense.
 							return !(
 								this.abort ||
 								this.abandoned ||
 								this.activeApiWork > 0 ||
+								this.lastActionWasCondense ||
 								this.idleCondenseActivitySeq !== activitySeq
 							)
 						},
