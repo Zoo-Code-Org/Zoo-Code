@@ -333,6 +333,35 @@ describe("code index restart durability (#2401)", () => {
 		expect(session2.embedder.createEmbeddings).not.toHaveBeenCalled()
 	}, 60000)
 
+	it("fully replaces points of a changed file spanning multiple batches", async () => {
+		const lines1 = Array.from(
+			{ length: 65 },
+			(_, i) => `export function big1_${i}(x: number): number { return x + ${i} }`,
+		)
+		const lines2 = Array.from(
+			{ length: 65 },
+			(_, i) => `export function big2_${i}(x: number): number { return x - ${i} }`,
+		)
+		const BIG_V1 = `${lines1.join("\n")}\n`
+		const BIG_V2 = `${lines2.join("\n")}\n`
+		// 65 blocks at threshold 30 stream as 3 batches: 30 + 30 + 5, and only
+		// the final batch carries the file metadata. The purge must not land
+		// after the earlier batches' upserts, or their points are lost.
+		await fs.writeFile(path.join(harness.workspacePath, "big.ts"), BIG_V1)
+
+		const store = makeFakeStore(harness.workspacePath)
+		const session1 = await runSession(store)
+		await session1.cacheManager.flush()
+		expect(store.points.size).toBe(65)
+
+		await fs.writeFile(path.join(harness.workspacePath, "big.ts"), BIG_V2)
+		await runSession(store)
+		const v2Hashes = (await makeFakeParser().parseFile("big.ts", { content: BIG_V2 })).map((b) => b.segmentHash)
+		// The store must hold exactly the file's full current block set: no
+		// block lost to a late purge, no stale block left behind.
+		expect(survivingSegmentHashes(store).sort()).toStrictEqual([...v2Hashes].sort())
+	}, 60000)
+
 	it("purges stale points of a changed file even when the cache lost the file", async () => {
 		await fs.writeFile(path.join(harness.workspacePath, "a.ts"), FILE_V1)
 
@@ -349,12 +378,10 @@ describe("code index restart durability (#2401)", () => {
 		}
 
 		await runSession(store)
-		const v2Hashes = new Set(
-			(await makeFakeParser().parseFile("a.ts", { content: FILE_V2 })).map((b) => b.segmentHash),
-		)
-		for (const hash of survivingSegmentHashes(store)) {
-			expect(v2Hashes.has(hash!), `stale point with hash ${hash} survived the re-index`).toBe(true)
-		}
+		const v2Hashes = (await makeFakeParser().parseFile("a.ts", { content: FILE_V2 })).map((b) => b.segmentHash)
+		// The scan must REPLACE the file's points, not only purge or only
+		// partially rewrite them: every stale hash gone, every v2 hash present.
+		expect(survivingSegmentHashes(store).sort()).toStrictEqual([...v2Hashes].sort())
 	}, 60000)
 
 	it("purges stale points of a changed file when the cache entry is intact", async () => {
@@ -366,11 +393,9 @@ describe("code index restart durability (#2401)", () => {
 
 		await fs.writeFile(path.join(harness.workspacePath, "a.ts"), FILE_V2)
 		await runSession(store)
-		const v2Hashes = new Set(
-			(await makeFakeParser().parseFile("a.ts", { content: FILE_V2 })).map((b) => b.segmentHash),
-		)
-		for (const hash of survivingSegmentHashes(store)) {
-			expect(v2Hashes.has(hash!), `stale point with hash ${hash} survived the re-index`).toBe(true)
-		}
+		const v2Hashes = (await makeFakeParser().parseFile("a.ts", { content: FILE_V2 })).map((b) => b.segmentHash)
+		// The scan must REPLACE the file's points: every stale hash gone,
+		// every v2 hash present, nothing else left over.
+		expect(survivingSegmentHashes(store).sort()).toStrictEqual([...v2Hashes].sort())
 	}, 60000)
 })

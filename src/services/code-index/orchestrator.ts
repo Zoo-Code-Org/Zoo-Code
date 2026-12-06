@@ -161,6 +161,12 @@ export class CodeIndexOrchestrator {
 				// Persist the hash cache now: a shutdown before the debounced save
 				// would lose the scan's result and re-embed unchanged code (#2401).
 				await this.cacheManager.flush()
+				// A stop during the flush must not bring the watcher back up.
+				if (signal.aborted) {
+					this.stopWatcher()
+					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+					return
+				}
 
 				await this._startWatcher()
 
@@ -179,6 +185,12 @@ export class CodeIndexOrchestrator {
 				// Persist the hash cache now: a shutdown before the debounced save
 				// would lose the scan's result and re-embed unchanged code (#2401).
 				await this.cacheManager.flush()
+				// A stop during the flush must not bring the watcher back up.
+				if (signal.aborted) {
+					this.stopWatcher()
+					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+					return
+				}
 
 				await this._startWatcher()
 

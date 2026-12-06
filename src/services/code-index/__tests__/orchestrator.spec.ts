@@ -623,4 +623,31 @@ describe("CodeIndexOrchestrator - stopIndexing", () => {
 		// Collection should NOT be cleared on user-initiated stop
 		expect(vectorStore.clearCollection).not.toHaveBeenCalled()
 	})
+
+	it.each([false, true])(
+		"does not start the watcher when stopIndexing lands during the completion flush (incremental: %s)",
+		async (incremental) => {
+			vectorStore.initialize.mockResolvedValue(false)
+			vectorStore.hasIndexedData.mockResolvedValue(incremental)
+			scanner.scanDirectory.mockResolvedValue({ stats: { processed: 0, skipped: 0 }, totalBlockCount: 0 })
+			// The stop arrives while the completion flush is pending, after the
+			// scan already returned successfully.
+			cacheManager.flush.mockImplementation(async () => {
+				orchestratorRef.stopIndexing()
+			})
+			const orchestratorRef = new CodeIndexOrchestrator(
+				configManager,
+				stateManager,
+				workspacePath,
+				cacheManager,
+				vectorStore,
+				scanner,
+				fileWatcher,
+			)
+			await orchestratorRef.startIndexing()
+			expect(fileWatcher.initialize).not.toHaveBeenCalled()
+			expect(vectorStore.markIndexingComplete).not.toHaveBeenCalled()
+			expect(orchestratorRef.state).toBe("Standby")
+		},
+	)
 })

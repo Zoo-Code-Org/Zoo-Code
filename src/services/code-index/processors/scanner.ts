@@ -119,8 +119,89 @@ export class DirectoryScanner implements IDirectoryScanner {
 		let currentBatchBlocks: CodeBlock[] = []
 		let currentBatchTexts: string[] = []
 		let currentBatchFileInfos: { filePath: string; fileHash: string }[] = []
-		const activeBatchPromises = new Set<Promise<void>>()
+		const activeBatchPromises = new Set<Promise<boolean>>()
 		let pendingBatchCount = 0
+		// Per-file batch bookkeeping: the file-wide purge rides the file's
+		// first batch, batches of one file run in dispatch order, and the file
+		// hash is recorded only when every batch of the file has succeeded.
+		const purgePending = new Set<string>()
+		const fileInfoDispatched = new Set<string>()
+		const batchCountByFile = new Map<string, number>()
+		const failedFiles = new Set<string>()
+		const fileChains = new Map<string, Promise<boolean>>()
+		const fileHashByPath = new Map<string, string>()
+
+		// Dispatch the current accumulators as one batch. The caller holds the
+		// mutex. Batches sharing a file run in dispatch order, so the file-wide
+		// purge (first batch) can never land after a later upsert of that file.
+		const dispatchBatch = () => {
+			const batchBlocks = [...currentBatchBlocks]
+			const batchTexts = [...currentBatchTexts]
+			const batchFileInfos = [...currentBatchFileInfos]
+			currentBatchBlocks = []
+			currentBatchTexts = []
+			currentBatchFileInfos = []
+			const batchFiles = [...new Set(batchBlocks.map((block) => block.file_path))]
+			const purgeList = batchFiles.filter((filePath) => {
+				if (purgePending.has(filePath)) return false
+				purgePending.add(filePath)
+				return true
+			})
+			for (const filePath of batchFiles) {
+				batchCountByFile.set(filePath, (batchCountByFile.get(filePath) ?? 0) + 1)
+			}
+			for (const info of batchFileInfos) {
+				fileInfoDispatched.add(info.filePath)
+			}
+			pendingBatchCount++
+			const previous = Promise.all(
+				batchFiles.map((filePath) => fileChains.get(filePath) ?? Promise.resolve(true)),
+			)
+			const batchPromise = batchLimiter(async () => {
+				await previous
+				return this.processBatch(
+					batchBlocks,
+					batchTexts,
+					batchFileInfos,
+					purgeList,
+					scanWorkspace,
+					onError,
+					onBlocksIndexed,
+				)
+			})
+			const settle = (success: boolean) => {
+				for (const filePath of batchFiles) {
+					if (!success) failedFiles.add(filePath)
+					const remaining = (batchCountByFile.get(filePath) ?? 1) - 1
+					batchCountByFile.set(filePath, remaining)
+					if (remaining === 0 && !failedFiles.has(filePath) && fileInfoDispatched.has(filePath)) {
+						const fileHash = fileHashByPath.get(filePath)
+						if (fileHash !== undefined) {
+							this.cacheManager.updateHash(filePath, fileHash)
+						}
+					}
+				}
+			}
+			activeBatchPromises.add(batchPromise)
+			void batchPromise.then(
+				(success) => settle(success === true),
+				() => settle(false),
+			)
+			const cleanupBatch = () => {
+				activeBatchPromises.delete(batchPromise)
+				pendingBatchCount--
+			}
+			void batchPromise.then(cleanupBatch, cleanupBatch)
+			for (const filePath of batchFiles) {
+				fileChains.set(
+					filePath,
+					batchPromise.then(
+						(success) => success === true,
+						() => false,
+					),
+				)
+			}
+		}
 
 		// Initialize block counter
 		let totalBlockCount = 0
@@ -190,36 +271,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 											await Promise.race(activeBatchPromises)
 										}
 
-										// Copy current batch data and clear accumulators
-										const batchBlocks = [...currentBatchBlocks]
-										const batchTexts = [...currentBatchTexts]
-										const batchFileInfos = [...currentBatchFileInfos]
-										currentBatchBlocks = []
-										currentBatchTexts = []
-										currentBatchFileInfos = []
-
-										// Increment pending batch count
-										pendingBatchCount++
-
-										// Queue batch processing
-										const batchPromise = batchLimiter(() =>
-											this.processBatch(
-												batchBlocks,
-												batchTexts,
-												batchFileInfos,
-												scanWorkspace,
-												onError,
-												onBlocksIndexed,
-											),
-										)
-										activeBatchPromises.add(batchPromise)
-
-										// Clean up completed promises to prevent memory accumulation
-										const cleanupBatch = () => {
-											activeBatchPromises.delete(batchPromise)
-											pendingBatchCount--
-										}
-										void batchPromise.then(cleanupBatch, cleanupBatch)
+										dispatchBatch()
 									}
 								} finally {
 									release()
@@ -232,6 +284,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 							const release = await mutex.acquire()
 							try {
 								totalBlockCount += fileBlockCount
+								fileHashByPath.set(filePath, currentFileHash)
 								currentBatchFileInfos.push({
 									filePath,
 									fileHash: currentFileHash,
@@ -287,34 +340,11 @@ export class DirectoryScanner implements IDirectoryScanner {
 		if (currentBatchBlocks.length > 0) {
 			const release = await mutex.acquire()
 			try {
-				// Copy current batch data and clear accumulators
-				const batchBlocks = [...currentBatchBlocks]
-				const batchTexts = [...currentBatchTexts]
-				const batchFileInfos = [...currentBatchFileInfos]
-				currentBatchBlocks = []
-				currentBatchTexts = []
-				currentBatchFileInfos = []
-
-				// Increment pending batch count for final batch
-				pendingBatchCount++
-
-				// Queue final batch processing
-				const batchPromise = batchLimiter(() =>
-					this.processBatch(batchBlocks, batchTexts, batchFileInfos, scanWorkspace, onError, onBlocksIndexed),
-				)
-				activeBatchPromises.add(batchPromise)
-
-				// Clean up completed promises to prevent memory accumulation
-				const cleanupBatch = () => {
-					activeBatchPromises.delete(batchPromise)
-					pendingBatchCount--
-				}
-				void batchPromise.then(cleanupBatch, cleanupBatch)
+				dispatchBatch()
 			} finally {
 				release()
 			}
 		}
-
 		// Wait for all batch processing to complete
 		await Promise.all(activeBatchPromises)
 
@@ -388,11 +418,12 @@ export class DirectoryScanner implements IDirectoryScanner {
 		batchBlocks: CodeBlock[],
 		batchTexts: string[],
 		batchFileInfos: { filePath: string; fileHash: string }[],
+		purgeFilePaths: string[],
 		scanWorkspace: string,
 		onError?: (error: Error) => void,
 		onBlocksIndexed?: (indexedCount: number) => void,
-	): Promise<void> {
-		if (batchBlocks.length === 0) return
+	): Promise<boolean> {
+		if (batchBlocks.length === 0) return true
 
 		let attempts = 0
 		let success = false
@@ -402,11 +433,14 @@ export class DirectoryScanner implements IDirectoryScanner {
 			attempts++
 			try {
 				// --- Deletion Step ---
-				// Delete by file path before upserting every batched file: a
+				// Delete each file's points before its first batch upserts: a
 				// cache-miss file ("new") can still hold stale points in the
 				// store after a cache loss, and they must not survive (#2401).
 				// For a genuinely new file the filter delete matches nothing.
-				const uniqueFilePaths = [...new Set(batchFileInfos.map((info) => info.filePath))]
+				// The scan dispatches the purge exactly once per file, in the
+				// file's first batch, so a later batch can never erase the
+				// points an earlier batch of the same file just wrote.
+				const uniqueFilePaths = purgeFilePaths
 				if (uniqueFilePaths.length > 0) {
 					try {
 						await this.qdrantClient.deletePointsByMultipleFilePaths(uniqueFilePaths)
@@ -467,10 +501,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 				await this.qdrantClient.upsertPoints(points)
 				onBlocksIndexed?.(batchBlocks.length)
 
-				// Update hashes for successfully processed files in this batch
-				for (const fileInfo of batchFileInfos) {
-					await this.cacheManager.updateHash(fileInfo.filePath, fileInfo.fileHash)
-				}
+				// The file hash is recorded once every batch of the file has
+				// succeeded (scan-level settle), not per batch.
 				success = true
 			} catch (error) {
 				lastError = error as Error
@@ -510,5 +542,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 				)
 			}
 		}
+		return success
 	}
 }
