@@ -1,9 +1,12 @@
 --------------------------- MODULE TerminalCloseFinalization ---------------------------
 (***************************************************************************)
 (* Failure this spec prevents:                                             *)
-(*   Closing a terminal mid-command leaves the command's running state and *)
-(*   promise unresolved, so the task stalls on a terminal that no longer   *)
-(*   exists. (#1362)                                                       *)
+(*   1. Closing a terminal mid-command leaves the command's running state  *)
+(*      and promise unresolved, so the task stalls on a terminal that no   *)
+(*      longer exists. (#1362)                                             *)
+(*   2. A command that the close handler finalized starts again later      *)
+(*      through shell setup or the execa fallback (PR #2871 review,        *)
+(*      Major thread on TerminalRegistry.ts:57).                           *)
 (*                                                                         *)
 (* Source (function/event): TerminalRegistry.initialize()'s                *)
 (*   onDidCloseTerminal handler. The handler decides whether a closing     *)
@@ -14,26 +17,58 @@
 (*   "exited" command status that clears the Running card.                 *)
 (*                                                                         *)
 (* Model: one registry terminal and its attached command.                  *)
-(*   term  : "open" | "closed"  -- VS Code sets exitStatus at close.       *)
-(*   cmd   : "none" | "running" | "finalized" -- attached command.         *)
-(*   emits : completion deliveries so far (0, 1 or 2).                     *)
-(*   CloseFinalizes(cmd) is the close-handler gate under test. The fixed   *)
-(*   gate finalizes an attached, unfinished command; each sabotage         *)
-(*   variant drops exactly one guard conjunct.                             *)
+(*   term     : "open" | "closed"  -- VS Code sets exitStatus at close.    *)
+(*   phase    : command state.                                             *)
+(*       "none"     : no command attached.                                 *)
+(*       "setup"    : attached, awaiting shell integration. runCommand     *)
+(*                    set busy and attached the process, but the run       *)
+(*                    promise listener is not installed yet.               *)
+(*       "active"   : command submitted; run() awaits completion.          *)
+(*       "finalized": completion delivered; process detached.              *)
+(*   delivered: "exited" status deliveries to the UI (0..2; the fixed      *)
+(*              system reaches at most 1).                                 *)
+(*   settled  : whether the run promise has settled. The close handler     *)
+(*      delivers completion without settling; settlement happens later,    *)
+(*      at initialization recovery (the setup continuation) or at run()'s  *)
+(*      finalize loop. Delivery and settlement are tracked separately.     *)
+(*   CloseFinalizes(phase) is the close-handler gate under test. The fixed *)
+(*   gate finalizes every attached phase; each sabotage cfg replaces it    *)
+(*   with one weakened gate.                                               *)
 (*                                                                         *)
 (* Invariants (each is the opposite of one failure):                       *)
-(*   NoStuckClosedCommand : a closed terminal never still holds an         *)
-(*                          unfinished attached command.                   *)
-(*   FinalizesAtMostOnce  : a command is never completed twice.            *)
+(*   NoStuckClosedCommand  : a closed terminal never still holds an        *)
+(*                           attached, unfinished command.                 *)
+(*   FinalizesAtMostOnce   : a command is never completed twice.           *)
+(*   SubmittedOnlyWhenOpen : a submitted command exists only on an open    *)
+(*                           terminal: a command its terminal closed is    *)
+(*                           never submitted afterwards; the setup         *)
+(*                           continuation settles it instead.              *)
 (*                                                                         *)
-(* Cost (TLC 2026-12-05): base cfg pass, 5 distinct states, <1s.           *)
-(* Findings (sabotage runs on the unfixed gates, i.e. the pre-fix model):  *)
-(*   NoFinalize        violates NoStuckClosedCommand on                    *)
-(*                     Attach -> CloseTerminal -- the #1362 trace.         *)
-(*   NoUnfinishedGuard violates FinalizesAtMostOnce on                     *)
-(*                     Attach -> EndEvent -> CloseTerminal.                *)
-(*   No false alarms; the fixed base gate passes both invariants.          *)
-(* Ratchet: covered 0, added 0, gap 0 (first version).                     *)
+(* Cost (TLC 2026-12-06): base cfg pass, 9 distinct states, <1s; each      *)
+(* sabotage cfg <1s (6-9 states).                                          *)
+(* Findings (sabotage runs on the weakened gates):                         *)
+(*   NoFinalize         violates NoStuckClosedCommand on                   *)
+(*                      Attach -> CloseTerminal -- the #1362 trace.        *)
+(*   NoAttachmentGuard  violates FinalizesAtMostOnce on                    *)
+(*                      Attach -> EndEvent -> CloseTerminal: EndEvent      *)
+(*                      detached the command (shellExecutionComplete       *)
+(*                      cleared process), and the gate finalizes any       *)
+(*                      known command instead of an attached one.          *)
+(*   NoSetupFinalize    violates NoStuckClosedCommand on                   *)
+(*                      Attach -> CloseTerminal: the gate misses the       *)
+(*                      setup phase, so a close during shell setup leaves  *)
+(*                      the command attached and its late setup result     *)
+(*                      can settle it through the fallback -- the          *)
+(*                      PR #2871 Major trace.                              *)
+(*   No false alarms; the fixed base gate passes all invariants.          *)
+(* Ratchet (PR #2871 review round 1): covered 2, added 1, gap 0.           *)
+(*   covered: the CR minor on .tla:46 -- attachment is now a phase fact,   *)
+(*   separate from completion history (delivered); the CR minor on         *)
+(*   .tla:68 -- an initialization phase ("setup") models the gap between   *)
+(*   attachment and listener readiness, and close-event delivery is        *)
+(*   tracked independently of promise settlement (settled).                *)
+(*   added: SubmittedOnlyWhenOpen -- the CR Major thread on                *)
+(*   TerminalRegistry.ts:57.                                               *)
 (***************************************************************************)
 EXTENDS Naturals
 
@@ -41,77 +76,111 @@ EXTENDS Naturals
 (* carries the fixed gate and each sabotage predicate.                     *)
 CONSTANT CloseFinalizes(_)
 
-FixedCloseFinalize(cmdState) == cmdState = "running"
-NoFinalize(cmdState) == FALSE
-NoUnfinishedGuard(cmdState) == cmdState /= "none"
+FixedCloseFinalize(phase) == phase \in {"setup", "active"}
+NoFinalize(phase) == FALSE
+NoAttachmentGuard(phase) == phase /= "none"
+NoSetupFinalize(phase) == phase = "active"
 
 VARIABLES
-  term,     \* "open" | "closed"
-  cmd,      \* "none" | "running" | "finalized"
-  emits     \* completion deliveries, bounded by the actions below
+  term,      \* "open" | "closed"
+  phase,     \* "none" | "setup" | "active" | "finalized"
+  delivered, \* "exited" deliveries to the UI
+  settled    \* has the run promise settled
 
 TypeOK ==
   /\ term \in {"open", "closed"}
-  /\ cmd \in {"none", "running", "finalized"}
-  /\ emits \in {0, 1, 2}
+  /\ phase \in {"none", "setup", "active", "finalized"}
+  /\ delivered \in {0, 1, 2}
+  /\ settled \in {TRUE, FALSE}
 
 Init ==
   /\ term = "open"
-  /\ cmd = "none"
-  /\ emits = 0
+  /\ phase = "none"
+  /\ delivered = 0
+  /\ settled = FALSE
 
-(* Terminal.runCommand: busy set, process attached, command awaiting       *)
-(* completion.                                                            *)
+(* Terminal.runCommand: busy set, process attached, shell-integration     *)
+(* wait pending.                                                          *)
 Attach ==
   /\ term = "open"
-  /\ cmd = "none"
-  /\ cmd' = "running"
-  /\ UNCHANGED <<term, emits>>
+  /\ phase = "none"
+  /\ phase' = "setup"
+  /\ settled' = FALSE
+  /\ UNCHANGED <<term, delivered>>
 
-(* setActiveStream: VS Code confirmed the command started. Oracle — it    *)
-(* changes no modelled fact, but must not run on a closed terminal.       *)
-StreamStart ==
+(* TerminalProcess.run() installed the completion listener and the        *)
+(* command was submitted. Only an open terminal can reach this.           *)
+ListenerReady ==
   /\ term = "open"
-  /\ cmd = "running"
-  /\ UNCHANGED <<term, cmd, emits>>
+  /\ phase = "setup"
+  /\ phase' = "active"
+  /\ UNCHANGED <<term, delivered, settled>>
 
 (* onDidEndTerminalShellExecution: the normal completion path.            *)
 EndEvent ==
   /\ term = "open"
-  /\ cmd = "running"
-  /\ cmd' = "finalized"
-  /\ emits' = emits + 1
+  /\ phase = "active"
+  /\ phase' = "finalized"
+  /\ delivered' = delivered + 1
+  /\ settled' = TRUE
   /\ UNCHANGED term
 
+(* The setup wait resolves or rejects on an open terminal: the            *)
+(* recovery settles the promise with no second "exited" delivery.         *)
+SetupRecovery ==
+  /\ term = "open"
+  /\ phase = "setup"
+  /\ phase' = "finalized"
+  /\ settled' = TRUE
+  /\ UNCHANGED <<term, delivered>>
+
 (* The onDidCloseTerminal handler: with the fix, a terminal that closes   *)
-(* while a command is attached and unfinished finalizes it (unknown exit  *)
-(* code); a finished or unattached command is left alone.                 *)
+(* while a command is attached finalizes it (unknown exit code); a        *)
+(* detached or unattached command is left alone. The close delivers       *)
+(* completion to the UI without settling the run promise; settlement      *)
+(* follows at recovery.                                                   *)
 CloseTerminal ==
   /\ term = "open"
   /\ term' = "closed"
-  /\ IF CloseFinalizes(cmd)
-       THEN /\ cmd' = "finalized"
-            /\ emits' = emits + 1
-       ELSE /\ UNCHANGED cmd
-            /\ UNCHANGED emits
+  /\ IF CloseFinalizes(phase)
+       THEN /\ phase' = "finalized"
+            /\ delivered' = delivered + 1
+            /\ UNCHANGED settled
+       ELSE /\ UNCHANGED <<phase, delivered, settled>>
+
+(* Initialization recovery: the pending setup continuation settles a      *)
+(* finalized command instead of starting it; run()'s finalize loop        *)
+(* settles a command the close finalized while active.                    *)
+RecoverySettles ==
+  /\ phase = "finalized"
+  /\ settled = FALSE
+  /\ settled' = TRUE
+  /\ UNCHANGED <<term, phase, delivered>>
 
 Next ==
   \/ Attach
-  \/ StreamStart
+  \/ ListenerReady
   \/ EndEvent
+  \/ SetupRecovery
   \/ CloseTerminal
+  \/ RecoverySettles
 
 Spec ==
-  Init /\ [][Next]_<<term, cmd, emits>>
+  Init /\ [][Next]_<<term, phase, delivered, settled>>
 
 (* Opposite of: closing a terminal mid-command leaves the command's       *)
 (* running state and promise unresolved forever.                          *)
 NoStuckClosedCommand ==
-  ~(term = "closed" /\ cmd = "running")
+  ~(term = "closed" /\ (phase = "setup" \/ phase = "active"))
 
 (* Opposite of: a finished command receives a second completion delivery  *)
 (* (double "exited" status).                                              *)
 FinalizesAtMostOnce ==
-  emits <= 1
+  delivered <= 1
+
+(* Opposite of: a command the close finalized starts again through setup  *)
+(* or the execa fallback.                                                 *)
+SubmittedOnlyWhenOpen ==
+  ~(term = "closed" /\ phase = "active")
 
 =============================================================================

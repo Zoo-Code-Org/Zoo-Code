@@ -123,6 +123,10 @@ export class Terminal extends BaseTerminal {
 				// customised startup that suppresses the OSC 633;A marker).
 				this.waitForShellIntegration(Terminal.getShellIntegrationTimeout())
 					.then(() => {
+						if (this.settleIfFinalized(process)) {
+							return
+						}
+
 						// Clean up temporary directory if shell integration is available, zsh did its job:
 						ShellIntegrationManager.zshCleanupTmpDir(this.id)
 
@@ -131,6 +135,10 @@ export class Terminal extends BaseTerminal {
 					})
 					.catch(() => {
 						console.log(`[Terminal ${this.id}] Shell integration not available. Command execution aborted.`)
+
+						if (this.settleIfFinalized(process)) {
+							return
+						}
 
 						// Clean up temporary directory if shell integration is not available
 						ShellIntegrationManager.zshCleanupTmpDir(this.id)
@@ -144,6 +152,32 @@ export class Terminal extends BaseTerminal {
 		})
 
 		return mergePromise(process, promise)
+	}
+
+	/**
+	 * Settles a command that its closing terminal already finalized while the
+	 * shell-integration wait was pending, and reports whether it did.
+	 *
+	 * onDidCloseTerminal finalizes an attached command through
+	 * shellExecutionComplete(), which clears this.process. When the pending
+	 * setup continuation resumes afterwards, this.process no longer points at
+	 * the command: the terminal is gone, so the command must not be submitted
+	 * to it, and the late setup result must not raise the no-shell-integration
+	 * fallback — that fallback throws ShellIntegrationError with
+	 * commandSubmitted=false, which sends a command the close already
+	 * finalized back through the execa fallback (PR #2871 review). The close
+	 * has already delivered the completion to the UI, so settle the caller
+	 * with completed + continue here, at initialization recovery.
+	 */
+	private settleIfFinalized(process: TerminalProcess): boolean {
+		if (this.process === process) {
+			return false
+		}
+
+		process.emit("completed", "<terminal closed before the command was submitted>")
+		process.continue()
+
+		return true
 	}
 
 	/**
