@@ -3662,6 +3662,42 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessagesSeq)).toEqual([2])
 	})
 
+	test.each([true, false])("drops a pending transcript from a replaced instance (full=%s)", async (full) => {
+		const retired = new Task(defaultTaskOptions)
+		const replacement = new Task(defaultTaskOptions)
+		expect(retired.taskId).toBe(replacement.taskId)
+		const base = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+		const older: ExtensionState = {
+			...base,
+			currentTaskId: retired.taskId,
+			clineMessages: [{ ts: 1, type: "say", say: "text", text: "old" }],
+		}
+		const fresh: ExtensionState = {
+			...older,
+			clineMessages: [{ ts: 1, type: "say", say: "text", text: "new" }],
+		}
+		let release!: (state: ExtensionState) => void
+		const pendingState = new Promise<ExtensionState>((resolve) => {
+			release = resolve
+		})
+		const owner = vi.spyOn(provider, "getCurrentTask").mockReturnValue(retired)
+		vi.spyOn(provider, "getStateToPostToWebview").mockReturnValueOnce(pendingState).mockResolvedValueOnce(fresh)
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		const postState = () => (full ? provider.postStateToWebview() : provider.postStateToWebviewWithoutTaskHistory())
+
+		const pending = postState()
+		owner.mockReturnValue(replacement)
+		release(older)
+		await pending
+		expect(post).not.toHaveBeenCalled()
+		await postState()
+		expect(post).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				state: expect.objectContaining({ clineMessages: fresh.clineMessages }),
+			}),
+		)
+	})
+
 	test.each([
 		[
 			"postStateToWebviewWithoutTaskHistory",

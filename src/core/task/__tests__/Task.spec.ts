@@ -5064,6 +5064,38 @@ describe("Cline", () => {
 		})
 	})
 
+	it("keeps late incremental messages from a replaced task instance out of the webview", async () => {
+		const historyItem = {
+			id: "restored-task",
+			number: 1,
+			ts: 1,
+			task: "test task",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+		}
+		const options = { provider: mockProvider, apiConfiguration: mockApiConfig, historyItem, startTask: false }
+		const retired = new Task(options)
+		const replacement = new Task(options)
+		expect(retired.taskId).toBe(replacement.taskId)
+		const emitted = vi.fn()
+		retired.on(RooCodeEventName.Message, emitted)
+		vi.spyOn(mockProvider, "getCurrentTask").mockReturnValue(replacement)
+		const post = vi.mocked(mockProvider.postMessageToWebview)
+		const late: ClineMessage = { ts: 1, type: "say", say: "text", text: "old partial" }
+		const fresh = { ...late, text: "new partial" }
+
+		await getTaskTestAccess(retired).updateClineMessage(late)
+		expect(emitted).toHaveBeenCalledWith({ action: "updated", message: late })
+		expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ clineMessage: late }))
+		await getTaskTestAccess(replacement).updateClineMessage(fresh)
+		expect(post).toHaveBeenCalledWith({
+			type: "messageUpdated",
+			clineMessageTaskId: replacement.taskId,
+			clineMessage: fresh,
+		})
+	})
+
 	describe("partial message update throttling", () => {
 		function createStreamingTask() {
 			// Task mutates one ClineMessage across deltas and finalization, so snapshot the

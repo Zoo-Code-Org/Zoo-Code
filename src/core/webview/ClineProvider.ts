@@ -3057,8 +3057,9 @@ export class ClineProvider
 
 	async postStateToWebview() {
 		const clineMessagesSeq = ++this.clineMessagesSeq
+		const owner = this.getCurrentTask()
 		const state = await this.getStateToPostToWebview()
-		if (state.currentTaskId !== this.getCurrentTask()?.taskId) return
+		if (owner !== this.getCurrentTask() || state.currentTaskId !== owner?.taskId) return
 		state.clineMessagesSeq = clineMessagesSeq
 		const message = this.clineMessageDelivery.prepare(state, true)
 		if (message) await this.postMessageToWebview(message)
@@ -3074,8 +3075,9 @@ export class ClineProvider
 	 */
 	async postStateToWebviewWithoutTaskHistory(): Promise<void> {
 		const clineMessagesSeq = ++this.clineMessagesSeq
+		const owner = this.getCurrentTask()
 		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
-		if (state.currentTaskId !== this.getCurrentTask()?.taskId) return
+		if (owner !== this.getCurrentTask() || state.currentTaskId !== owner?.taskId) return
 		state.clineMessagesSeq = clineMessagesSeq
 		const message = this.clineMessageDelivery.prepare(state, !this.supportsClineMessagesDelta)
 		if (!message) return

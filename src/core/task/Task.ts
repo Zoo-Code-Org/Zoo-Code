@@ -1826,7 +1826,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async updateClineMessage(message: ClineMessage) {
 		const provider = this.providerRef.deref()
-		if (provider?.getCurrentTask()?.taskId === this.taskId) {
+		if (provider?.getCurrentTask() === this) {
 			await provider.postMessageToWebview({
 				type: "messageUpdated",
 				clineMessage: message,
