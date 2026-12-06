@@ -10,10 +10,35 @@ export interface AutoApprovalResult {
 	approvalCount?: number | string
 }
 
+// Floating-point comparison tolerance for the cost limit, shared by the
+// interactive check and the read-only probe so both trigger at the same point.
+const COST_LIMIT_EPSILON = 0.0001
+
 export class AutoApprovalHandler {
 	private lastResetMessageIndex: number = 0
 	private consecutiveAutoApprovedRequestsCount: number = 0
 	private consecutiveAutoApprovedCost: number = 0
+
+	/**
+	 * Number of API requests since the last reset, including the request being
+	 * checked. The single source of the counting for both the interactive
+	 * limit checks and the read-only `wouldExceedLimits` probe.
+	 */
+	private requestCountAfterReset(messages: ClineMessage[]): number {
+		return (
+			messages
+				.slice(this.lastResetMessageIndex)
+				.filter((msg) => msg.type === "say" && msg.say === "api_req_started").length + 1
+		)
+	}
+
+	/**
+	 * Total cost of the messages since the last reset, the single source for
+	 * both the interactive cost limit and the read-only `wouldExceedLimits` probe.
+	 */
+	private costAfterReset(messages: ClineMessage[]): number {
+		return getApiMetrics(messages.slice(this.lastResetMessageIndex)).totalCost
+	}
 
 	/**
 	 * Check if auto-approval limits have been reached and handle user approval if needed
@@ -51,10 +76,7 @@ export class AutoApprovalHandler {
 		const maxRequests = state?.allowedMaxRequests || Infinity
 
 		// Calculate request count from messages after the last reset point
-		const messagesAfterReset = messages.slice(this.lastResetMessageIndex)
-		// Count API request messages (simplified - you may need to adjust based on your message structure)
-		this.consecutiveAutoApprovedRequestsCount =
-			messagesAfterReset.filter((msg) => msg.type === "say" && msg.say === "api_req_started").length + 1 // +1 for the current request being checked
+		this.consecutiveAutoApprovedRequestsCount = this.requestCountAfterReset(messages)
 
 		if (this.consecutiveAutoApprovedRequestsCount > maxRequests) {
 			const { response } = await askForApproval(
@@ -99,12 +121,9 @@ export class AutoApprovalHandler {
 		const maxCost = state?.allowedMaxCost || Infinity
 
 		// Calculate total cost from messages after the last reset point
-		const messagesAfterReset = messages.slice(this.lastResetMessageIndex)
-		this.consecutiveAutoApprovedCost = getApiMetrics(messagesAfterReset).totalCost
+		this.consecutiveAutoApprovedCost = this.costAfterReset(messages)
 
-		// Use epsilon for floating-point comparison to avoid precision issues
-		const EPSILON = 0.0001
-		if (this.consecutiveAutoApprovedCost > maxCost + EPSILON) {
+		if (this.consecutiveAutoApprovedCost > maxCost + COST_LIMIT_EPSILON) {
 			const { response } = await askForApproval(
 				"auto_approval_max_req_reached",
 				JSON.stringify({ count: maxCost.toFixed(2), type: "cost" }),
@@ -136,25 +155,19 @@ export class AutoApprovalHandler {
 
 	/**
 	 * Read-only budget probe: true when issuing one more request would exceed
-	 * the configured request-count or
-	 * cost limits. Mirrors the counting math of checkRequestLimit/checkCostLimit
-	 * — the slice since the last reset, the +1 for the request being checked, and
-	 * the cost epsilon — but records nothing and never asks, so callers such as
-	 * the idle-condense gate can decline silently without popping the
-	 * auto-approval prompt from the background.
+	 * the configured request-count or cost limits. Shares the counting helpers
+	 * with checkRequestLimit/checkCostLimit (same slice since the last reset,
+	 * same +1 for the request being checked, same cost epsilon) but records
+	 * nothing and never asks, so callers such as the idle-condense gate can
+	 * decline silently without popping the auto-approval prompt from the
+	 * background.
 	 */
 	wouldExceedLimits(state: GlobalState | undefined, messages: ClineMessage[]): boolean {
-		const messagesAfterReset = messages.slice(this.lastResetMessageIndex)
-
-		const requestCount =
-			messagesAfterReset.filter((msg) => msg.type === "say" && msg.say === "api_req_started").length + 1
-		if (requestCount > (state?.allowedMaxRequests || Infinity)) {
+		if (this.requestCountAfterReset(messages) > (state?.allowedMaxRequests || Infinity)) {
 			return true
 		}
 
-		// Use epsilon for floating-point comparison to avoid precision issues
-		const EPSILON = 0.0001
-		return getApiMetrics(messagesAfterReset).totalCost > (state?.allowedMaxCost || Infinity) + EPSILON
+		return this.costAfterReset(messages) > (state?.allowedMaxCost || Infinity) + COST_LIMIT_EPSILON
 	}
 
 	/**
