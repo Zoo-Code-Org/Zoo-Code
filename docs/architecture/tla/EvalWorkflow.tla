@@ -13,7 +13,7 @@
 \* Assumption: no local actor changes the checkout between its guard and execution.
 \* Expect: the final guards hold. Each removed guard violates its invariant.
 \* Stance: implementation and review findings preceded their corresponding invariant extensions.
-\* Review: 0 covered, 2 added, 0 gap. Both findings require the final main-only trigger rule.
+\* Review: 0 covered, 3 added, 0 gap. PR 2781 findings require the final main-only trigger rule.
 \* PR 2781: discussion_r4733706220 and discussion_r4733706224.
 \* Runtime finding: job 141531999567 was green despite 15 infrastructure failures.
 \* Replay: the original failed artifact now fails after its report is published.
@@ -33,19 +33,33 @@
 \* Cost: about 9 additional agent minutes shared across this simplification.
 \* Tag extension result: base passes in 26888 states; all seven guard-removal configs fail.
 \* Code replay: removing protected-ref or fresh-review guards fails the matching properties.
-\* Properties also reject fork PRs, moved tags, changed heads, drafts, and stale approvals.
+\* Properties also reject fork PRs, moved tags, changed heads, and drafts.
 \* Cost: one bounded input-domain extension and eight TLC configurations; elapsed time was not measured.
 \* No unexpected TLC defect was found. Environment rules and real secret forwarding need live validation.
+\* Review ratchet, PR 2809 CodeRabbit Security Boundaries: added. The boolean review oracle hid the approved commit.
+\* Failure: reviewDecision stays APPROVED after a push, so an approval of an earlier head passes.
+\* Expect: StaleApproval, the decision-only guard, violates ReleaseReviewed. The head-bound guard holds.
+\* review: head or earlier names the commit of an APPROVED latest review. none covers no approval or REVIEW_REQUIRED.
+\* Simplify: both guards reject REVIEW_REQUIRED for every approval commit, so one field replaces two and an input rule.
+\* Result: base passes in 40090 states. StaleApproval fails at a protected tag with an earlier-head approval.
+\* Replay: the counterexample leaked. releaseReviewApproved accepted it until latestReviews bound the SHA.
+\* Code replay: removing latestReviews from the query fails the approved tag workflow test.
+\* Gap: marketplace-publish.yml uses the same decision-only tag check. This spec does not model that workflow.
+\* Simplify: releasePullRequest checks the head SHA and draft state. GraphQL no longer reads them again.
+\* ReleaseReviewed needs only an approval of the executed SHA, as GitHub Security Lab advises for TOCTOU.
+\* Cost: one oracle split and one config. About 10 agent minutes.
 EXTENDS Naturals
 
-CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure, CheckReview
+CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure, CheckReview, CheckReviewCommit
 VARIABLES input, stage
 vars == <<input, stage>>
 
 AllowedTrigger == input.protected /\
                   ((input.event = "workflow_dispatch" /\ input.ref = "main") \/
                    (input.event \in {"workflow_dispatch", "push"} /\ input.ref = "tag"))
-ReviewMatches == input.ref # "tag" \/ input.reviewed
+\* latestReviews gives one APPROVED review per reviewer at its commit. reviewDecision alone ignores the commit.
+ReviewMatches == input.ref # "tag" \/ input.review = "head" \/ (~CheckReviewCommit /\ input.review = "earlier")
+HeadApproved == input.ref # "tag" \/ input.review = "head"
 CandidateMatches == input.startMatches /\ input.clean
 PayloadComplete == input.payload = "complete"
 
@@ -96,5 +110,5 @@ SecretsAuthorized == SecretsAvailable => (AllowedTrigger /\ input.approved)
 ExecutionTrusted == ExecutionStarted => CandidateMatches
 SummaryBound == stage \in {"reported", "accepted", "infrastructureFailed"} => (PayloadComplete /\ input.endMatches)
 WorkflowHealthy == stage = "accepted" => input.healthy
-ReleaseReviewed == ExecutionStarted => ReviewMatches
+ReleaseReviewed == ExecutionStarted => HeadApproved
 ====

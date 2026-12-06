@@ -11,6 +11,8 @@
 \* No unexpected defect was found. Runtime report validation and its positive-path tests are unchanged.
 \* Cost: one extracted model, four configurations, and one shared predicate. Time was not measured.
 \* The extracted invariants preceded the runtime simplification.
+\* Review ratchet, PR 2809 CodeRabbit Regression Evidence: covered. The compatible oracle includes repetitions.
+\* A repetition-count test now exercises that input. Review ratchet: 1 covered, 0 added, 0 gap.
 EXTENDS Naturals, EvalBaselineRecord
 CONSTANTS Inputs, CheckIntegrity, CheckCompatibility, CheckHistory
 VARIABLES input, stage

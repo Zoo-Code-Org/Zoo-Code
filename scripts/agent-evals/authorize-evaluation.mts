@@ -38,7 +38,7 @@ if (ref.startsWith("refs/tags/")) {
 			"-F",
 			`number=${number}`,
 			"-f",
-			"query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid reviewDecision isDraft}}}",
+			"query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision latestReviews(first:100){nodes{state commit{oid}}}}}}",
 		)
 		const record = response as { data?: { repository?: { pullRequest?: unknown } } }
 		if (releaseReviewApproved(record.data?.repository?.pullRequest, sha)) {

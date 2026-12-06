@@ -1,5 +1,6 @@
 import fs from "node:fs/promises"
 import path from "node:path"
+import { writeFileAtomic } from "./fs-atomic.ts"
 import { digestValue } from "./coding-digest.ts"
 import { validateSideResultFile, type SideResultFile } from "./coding-compare.ts"
 import { comparePins } from "./coding-pins.ts"
@@ -339,7 +340,7 @@ export async function writeBaselineProposal(
 	})
 	const next = { ...validateIndex(index) }
 	for (const kind of kinds) next[kind] = baseline.id
-	await fs.writeFile(path.join(root, "index.json"), `${JSON.stringify(next, null, 2)}\n`)
+	await writeFileAtomic(path.join(root, "index.json"), `${JSON.stringify(next, null, 2)}\n`)
 }
 
 // GitHub API values are oracles in EvalBaselines. These checks bind their identities.

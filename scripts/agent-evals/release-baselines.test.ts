@@ -119,6 +119,16 @@ describe("stored result comparison", () => {
 			candidate.result.pins.runnerEnvironment[field] = "changed"
 			assert.match(renderReleaseComparison(candidate, baseline), /Incompatible comparison/)
 		})
+	// EvalBaselineReport.ComparisonsCompatible: a different repetition count is not comparable.
+	it("flags a different repetition count", () => {
+		const baseline = prepareBaselinePromotion(evidence(), authority())
+		const candidate = evidence()
+		candidate.repetitions = 2
+		candidate.result.runs = candidate.result.runs.filter(({ repIndex }) => repIndex < 2)
+		const report = renderReleaseComparison(candidate, baseline)
+		assert.match(report, /Incompatible comparison/)
+		assert.ok(report.includes("repetitions"))
+	})
 	it("retains an approved older fixture plan and flags changed suites", async () => {
 		const older = evidence()
 		older.result.pins.suiteDigest = "older-suite"

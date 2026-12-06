@@ -40,10 +40,22 @@
 \* Replays detect removed digest, pointer, and route guards, and a restored whole-main freshness requirement.
 \* No unexpected TLC defect was found. The consumer still needs a private checkout and protected PR review.
 \* Cost: one split model, eight configurations, and four code replays. Time was not measured.
+\* Review ratchet, PR 2809 CodeRabbit Regression Evidence: added ProductMeasured. The model had no baseline kind.
+\* Failure: a product pointer is written with no measurement baseline, or with incompatible measurement pins.
+\* Source: requireCompatibleMeasurement in promote-baseline.mts and applyBaselineProposal. Sink: the product pointer.
+\* Expect: the guard holds. NoMeasurement, the removed guard, violates ProductMeasured.
+\* Result: base passes in 5312 states. NoMeasurement fails. Null result: no new defect, only a missing test.
+\* Simplify: both callers now share one guard. The kind domain is product or other, because both and measurement agree.
+\* Code replay: removing the guard from applyBaselineProposal fails two kind tests.
+\* Review ratchet totals: 1 covered, 2 added, 1 gap.
+\* Review ratchet, PR 2809 CodeRabbit Persistence Integrity: gap. Git publishes records and pointers together.
+\* A partial index.json write in the apply workspace is outside this model. The code now writes it atomically.
 EXTENDS Naturals, EvalBaselineRecord
-CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff
+CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff, CheckMeasurement
 VARIABLES input, stage
 vars == <<input, stage>>
+\* measurementCompatible: a measurement pointer exists and its pins match the candidate.
+MeasurementAccepted == ~CheckMeasurement \/ input.kind # "product" \/ input.measurementCompatible
 Init == /\ input \in Inputs
         /\ stage = "read"
 Verify == /\ stage = "read"
@@ -51,7 +63,7 @@ Verify == /\ stage = "read"
           /\ UNCHANGED input
 Promote == /\ stage = "verified"
            /\ stage' = IF (~CheckAuthority \/ (input.approved /\ input.provenance /\ input.releaseMatches))
-                         THEN "prepared" ELSE "promotionRejected"
+                         /\ MeasurementAccepted THEN "prepared" ELSE "promotionRejected"
            /\ UNCHANGED input
 \* Upload completion is external. Failed uploads must never notify the bot.
 Upload == /\ stage = "prepared"
@@ -65,7 +77,7 @@ Notify == /\ stage \in {"uploaded", "uploadFailed"}
 Propose == /\ stage = "notified"
            /\ stage' = IF (~CheckDigest \/ input.digestMatches) /\ (~CheckPointer \/ input.pointerMatches)
                          /\ (~CheckAppend \/ input.freshIdentity) /\ (~CheckHandoff \/ input.handoffAuthorized)
-                         THEN "proposed" ELSE "handoffRejected"
+                         /\ MeasurementAccepted THEN "proposed" ELSE "handoffRejected"
            /\ UNCHANGED input
 Next == Verify \/ Promote \/ Upload \/ Notify \/ Propose
 Spec == Init /\ [][Next]_vars
@@ -75,4 +87,6 @@ RecordsImmutable == stage = "proposed" => input.freshIdentity
 NotificationAfterUpload == stage \in {"notified", "proposed", "handoffRejected"} => input.uploadOK
 ProposalBound == stage = "proposed" => (input.digestMatches /\ input.pointerMatches)
 HandoffAuthorized == stage = "proposed" => input.handoffAuthorized
+ProductMeasured == (input.kind = "product" /\ stage \in {"prepared", "uploaded", "uploadFailed", "notified", "proposed", "handoffRejected"})
+                   => input.measurementCompatible
 ====

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { digestValue, sha256Hex } from "./coding-digest.ts"
-import { comparePins } from "./coding-pins.ts"
+import { comparePins, type SidePins } from "./coding-pins.ts"
 import {
 	loadBaseline,
 	validateBaselineRecord,
@@ -75,20 +75,21 @@ export function validateHandoffSource(value: unknown, repository: string): strin
 	return value.head_sha
 }
 
+// EvalBaselines.ProductMeasured: only an explicit measurement promotion may change the measurement inputs.
+export async function requireCompatibleMeasurement(root: string, index: BaselineIndex, pins: SidePins): Promise<void> {
+	if (!index.measurement) throw new Error("Establish a measurement baseline first")
+	const measurement = await loadBaseline(root, index.measurement)
+	if (!comparePins(measurement.record.evidence.result.pins, pins).compatible)
+		throw new Error("A new measurement baseline needs explicit approval")
+}
+
 // EvalBaselines.ProposalBound: unrelated main changes are safe; changed baseline pointers require a new proposal.
 export async function applyBaselineProposal(root: string, proposal: BaselineProposal): Promise<void> {
 	const current = validateIndex(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")))
 	if (digestValue(current) !== digestValue(proposal.beforeIndex))
 		throw new Error("Baseline index changed; request a new proposal")
-	if (proposal.kind === "product") {
-		if (!current.measurement) throw new Error("Establish a measurement baseline first")
-		const measurement = await loadBaseline(root, current.measurement)
-		if (
-			!comparePins(measurement.record.evidence.result.pins, proposal.baseline.record.evidence.result.pins)
-				.compatible
-		)
-			throw new Error("A new measurement baseline needs explicit approval")
-	}
+	if (proposal.kind === "product")
+		await requireCompatibleMeasurement(root, current, proposal.baseline.record.evidence.result.pins)
 	await writeBaselineProposal(
 		root,
 		proposal.baseline,

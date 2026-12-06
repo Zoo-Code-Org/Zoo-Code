@@ -6,7 +6,7 @@ import path from "node:path"
 import { describe, it } from "node:test"
 import { evidence } from "./baseline-test-fixture.ts"
 import { digestValue, sha256Hex } from "./coding-digest.ts"
-import { prepareBaselinePromotion } from "./release-baselines.ts"
+import { prepareBaselinePromotion, writeBaselineProposal, type BaselineIndex } from "./release-baselines.ts"
 import {
 	applyBaselineProposal,
 	parseBaselineProposal,
@@ -94,6 +94,71 @@ describe("verified baseline handoff", () => {
 				await fs.rm(root, { recursive: true, force: true })
 			}
 		})
+})
+
+// EvalBaselines.ProductMeasured: a product pointer needs a compatible measurement baseline.
+describe("baseline kind pointers", () => {
+	const seedMeasurement = async (root: string, modelIdentifier: string): Promise<BaselineIndex> => {
+		const measured = evidence()
+		measured.runId = "122"
+		measured.result.pins.modelIdentifier = modelIdentifier
+		const baseline = prepareBaselinePromotion(measured, {
+			approved: true,
+			provenance: true,
+			releaseCommit: "a".repeat(40),
+			releaseTag: "v3.82.0",
+			releaseUrl: "https://github.com/Zoo-Code-Org/Zoo-Code/releases/tag/v3.82.0",
+			actor: "maintainer",
+			promotionRunId: "455",
+		})
+		await writeBaselineProposal(root, baseline, { version: 1 }, ["measurement"])
+		return { version: 1, measurement: baseline.id }
+	}
+	for (const [state, expected] of [
+		["no measurement", /Establish a measurement baseline first/],
+		["incompatible measurement", /needs explicit approval/],
+		["compatible measurement", undefined],
+	] as const)
+		it(`applies a product pointer with ${state}`, async () => {
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "baseline-kind-"))
+			try {
+				const index =
+					state === "no measurement"
+						? { version: 1 as const }
+						: await seedMeasurement(root, state === "compatible measurement" ? "model" : "older-model")
+				if (state === "no measurement") await fs.writeFile(path.join(root, "index.json"), JSON.stringify(index))
+				const before = await fs.readFile(path.join(root, "index.json"), "utf8")
+				const value = { ...proposal(), kind: "product" as const, beforeIndex: index }
+				if (expected) {
+					await assert.rejects(applyBaselineProposal(root, value), expected)
+					assert.equal(await fs.readFile(path.join(root, "index.json"), "utf8"), before)
+					assert.ok(!(await fs.readdir(root)).includes(`${value.baseline.id}.json`))
+				} else {
+					await applyBaselineProposal(root, value)
+					assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")), {
+						...index,
+						product: value.baseline.id,
+					})
+				}
+			} finally {
+				await fs.rm(root, { recursive: true, force: true })
+			}
+		})
+	it("moves only the measurement pointer for a measurement proposal", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "baseline-kind-"))
+		try {
+			const index = { ...(await seedMeasurement(root, "older-model")), product: "c".repeat(64) }
+			await fs.writeFile(path.join(root, "index.json"), JSON.stringify(index))
+			const value = { ...proposal(), kind: "measurement" as const, beforeIndex: index }
+			await applyBaselineProposal(root, value)
+			assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")), {
+				...index,
+				measurement: value.baseline.id,
+			})
+		} finally {
+			await fs.rm(root, { recursive: true, force: true })
+		}
+	})
 })
 
 describe("Discord baseline notification", () => {

@@ -33,6 +33,16 @@ export function releasePullRequest(value: unknown, repository: string, sha: stri
 	return value.number
 }
 
+// reviewDecision stays APPROVED after a push unless stale reviews are dismissed, so bind an approval to the SHA.
 export function releaseReviewApproved(value: unknown, sha: string): boolean {
-	return object(value) && value.headRefOid === sha && value.reviewDecision === "APPROVED" && value.isDraft === false
+	return (
+		object(value) &&
+		value.reviewDecision === "APPROVED" &&
+		object(value.latestReviews) &&
+		Array.isArray(value.latestReviews.nodes) &&
+		value.latestReviews.nodes.some(
+			(review) =>
+				object(review) && review.state === "APPROVED" && object(review.commit) && review.commit.oid === sha,
+		)
+	)
 }

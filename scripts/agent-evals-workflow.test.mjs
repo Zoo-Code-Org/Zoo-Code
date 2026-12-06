@@ -158,7 +158,9 @@ function scenario(run) {
 				})),
 			),
 		}
-		const env = { ...process.env, CANDIDATE_SHA: sha, EVAL_OUT: out, GITHUB_STEP_SUMMARY: summary }
+		// Actions sets GITHUB_REPOSITORY, which switches the summary to baseline comparison.
+		const { GITHUB_REPOSITORY: _repository, ...hostEnv } = process.env
+		const env = { ...hostEnv, CANDIDATE_SHA: sha, EVAL_OUT: out, GITHUB_STEP_SUMMARY: summary }
 		run({ dir, out, summary, result, env })
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true })
@@ -520,7 +522,7 @@ for (const state of [
 	"unprotected",
 	"moved tag",
 	"stale review",
-	"changed PR head",
+	"earlier approval",
 	"fork",
 	"wrong version",
 	"main",
@@ -543,7 +545,12 @@ const state = process.env.CASE;
 let response;
 if (endpoint.includes("commits/v")) response = {sha: state === "moved tag" ? "b".repeat(40) : sha};
 else if (endpoint.includes("/pulls?")) response = [[{number:1,draft:false,state:"open",head:{sha,ref:"release/v3.82.0",repo:{full_name:state === "fork" ? "other/fork" : "Zoo-Code-Org/Zoo-Code"}},base:{ref:"main",repo:{full_name:"Zoo-Code-Org/Zoo-Code"}}}]];
-else if (endpoint === "graphql") response = {data:{repository:{pullRequest:{headRefOid:state === "changed PR head" ? "b".repeat(40) : sha,reviewDecision:state === "stale review" ? "REVIEW_REQUIRED" : "APPROVED",isDraft:false}}}};
+else if (endpoint === "graphql") {
+	const pullRequest = {reviewDecision:state === "stale review" ? "REVIEW_REQUIRED" : "APPROVED"};
+	// GitHub returns only the requested fields.
+	if (process.argv.some((arg) => arg.includes("latestReviews"))) pullRequest.latestReviews = {nodes:[{state:"APPROVED",commit:{oid:state === "earlier approval" ? "b".repeat(40) : sha}}]};
+	response = {data:{repository:{pullRequest}}};
+}
 else if (endpoint.includes("git/ref/heads/main")) response = {object:{sha:"c".repeat(40)}};
 else if (endpoint.includes("index.json?ref=")) response = {encoding:"base64",content:Buffer.from('{"version":1}').toString("base64")};
 else process.exit(1);

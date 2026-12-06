@@ -49,13 +49,30 @@ describe("evaluation authorization", () => {
 			if (field === "number") candidate.number = -1
 			assert.equal(releasePullRequest(candidate, repository, sha, tag), undefined)
 		})
-	for (const change of ["head", "review", "draft"])
-		it(`requires a fresh release review: ${change}`, () => {
-			const review = { headRefOid: sha, reviewDecision: "APPROVED", isDraft: false }
-			assert.equal(releaseReviewApproved(review, sha), true)
-			if (change === "head") review.headRefOid = "b".repeat(40)
-			if (change === "review") review.reviewDecision = "REVIEW_REQUIRED"
-			if (change === "draft") review.isDraft = true
-			assert.equal(releaseReviewApproved(review, sha), false)
+	// EvalWorkflow.ReleaseReviewed: a tag runs only with an approving review on the tagged commit.
+	const review = (approvals: { state: string; oid: string }[]) => ({
+		reviewDecision: "APPROVED",
+		latestReviews: { nodes: approvals.map(({ state, oid }) => ({ state, commit: { oid } })) },
+	})
+	it("accepts an approval of the exact head", () => {
+		assert.equal(releaseReviewApproved(review([{ state: "APPROVED", oid: sha }]), sha), true)
+	})
+	const earlier = "b".repeat(40)
+	for (const [name, value] of [
+		["review required", { ...review([{ state: "APPROVED", oid: sha }]), reviewDecision: "REVIEW_REQUIRED" }],
+		["approval of an earlier head", review([{ state: "APPROVED", oid: earlier }])],
+		[
+			"comment on the head",
+			review([
+				{ state: "COMMENTED", oid: sha },
+				{ state: "APPROVED", oid: earlier },
+			]),
+		],
+		["no reviews", review([])],
+		["missing reviews", { reviewDecision: "APPROVED" }],
+		["malformed review", { ...review([]), latestReviews: { nodes: [null] } }],
+	] as const)
+		it(`rejects a release review with ${name}`, () => {
+			assert.equal(releaseReviewApproved(value, sha), false)
 		})
 })

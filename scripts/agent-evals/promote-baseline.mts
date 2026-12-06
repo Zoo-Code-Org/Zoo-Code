@@ -5,7 +5,6 @@ import path from "node:path"
 import os from "node:os"
 import {
 	BASELINE_ROOT,
-	loadBaseline,
 	prepareBaselinePromotion,
 	validateEvidence,
 	validateIndex,
@@ -13,9 +12,8 @@ import {
 	validatePublishedRelease,
 } from "./release-baselines.ts"
 import { sha256Hex } from "./coding-digest.ts"
-import { parseBaselineProposal, type BaselineProposal } from "./baseline-proposal.ts"
+import { parseBaselineProposal, requireCompatibleMeasurement, type BaselineProposal } from "./baseline-proposal.ts"
 import { safeWriteJson } from "../../src/utils/safeWriteJson.ts"
-import { comparePins } from "./coding-pins.ts"
 
 const exec = promisify(execFile)
 const run = async (...args: string[]): Promise<string> =>
@@ -76,12 +74,7 @@ try {
 	if (!isObject(pkg) || pkg.version !== evidence.extensionVersion) throw new Error("Extension version differs")
 	const root = path.resolve(BASELINE_ROOT)
 	const index = validateIndex(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")))
-	if (kind === "product" && index.measurement) {
-		const measurement = await loadBaseline(root, index.measurement)
-		if (!comparePins(measurement.record.evidence.result.pins, evidence.result.pins).compatible)
-			throw new Error("Promote a new measurement baseline explicitly with both or measurement")
-	}
-	if (kind === "product" && !index.measurement) throw new Error("Establish a measurement baseline first")
+	if (kind === "product") await requireCompatibleMeasurement(root, index, evidence.result.pins)
 	const baseline = prepareBaselinePromotion(evidence, {
 		approved: true,
 		provenance: true,
