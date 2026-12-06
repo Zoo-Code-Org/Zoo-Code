@@ -1381,9 +1381,16 @@ describe("ClineProvider legacy taskHistory blob sweep (#1771)", () => {
 			return err
 		}
 
-		// Normalize separators: production path.join emits backslashes on
-		// Windows, while the in-memory keys use forward slashes.
-		const toKey = (p: unknown): string => String(p).replace(/\\/g, "/")
+		// Normalize separators and the drive anchor: production path.join
+		// emits backslashes on Windows, and the real safeWriteJson resolves
+		// fixture paths against the working drive (path.resolve in
+		// utils/safeWriteJson.ts), so a "/test/..." fixture arrives with a
+		// "D:" prefix on windows CI. The in-memory keys stay forward-slash,
+		// drive-less.
+		const toKey = (p: unknown): string =>
+			String(p)
+				.replace(/\\/g, "/")
+				.replace(/^[A-Za-z]:/, "")
 
 		const wireFsMocks = async () => {
 			renameGate = undefined
