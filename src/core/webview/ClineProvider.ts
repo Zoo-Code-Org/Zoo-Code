@@ -727,7 +727,14 @@ export class ClineProvider
 		// safeWriteJson re-reads the file under the advisory lock, so a
 		// concurrent sweep cannot merge against the same old content.
 		try {
-			JSON.parse(await fs.readFile(backupPath, "utf8"))
+			const parsed: unknown = JSON.parse(await fs.readFile(backupPath, "utf8"))
+			if (!Array.isArray(parsed)) {
+				// Valid JSON that is not an array is malformed backup
+				// content; the merge would treat it as empty and overwrite
+				// possibly recoverable entries. Defer instead.
+				this.log("[initializeTaskHistoryStore] Keeping legacy taskHistory blob: backup file is malformed")
+				return
+			}
 		} catch (error) {
 			if (getErrorCode(error) !== "ENOENT" && getErrorCode(error) !== "ENOTDIR") {
 				throw error

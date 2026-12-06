@@ -26,8 +26,11 @@
 (*                                                                         *)
 (* Model: a startup runs initialize and migration in one action. The       *)
 (* sweep is a chain of separate actions - SweepRead via A1 and             *)
-(* RetrySweep, VerifyEntries, BackupWrite, ReadBackCheck, CompareBlob,     *)
-(* ClearBlob - because the code awaits between them. The globalState       *)
+(* RetrySweep, VerifyEntries, BackupWrite, ReadBackCheck, ClearRequest,    *)
+(* ClearCommit - because the code awaits between them, and the storage     *)
+(* write of the delete request lands later still. The compare and the      *)
+(* delete request run in one synchronous sequence, so they are one         *)
+(* action (ClearRequest). The globalState       *)
 (* key is modeled as two variables: `shared` is the shared storage all     *)
 (* windows write, `blob` is this window's cached view that `get`           *)
 (* returns (VS Code extHostMemento). SyncCache models the change           *)
@@ -41,14 +44,15 @@
 (* ReadBackCheck also explore an io-failure outcome that keeps the blob.   *)
 (*                                                                         *)
 (* Residual race (documented, not fixable at this API level): an entry      *)
-(* appended to shared after the compare but before the delete request      *)
-(* reaches shared storage is removed without a backup. VS Code Memento     *)
-(* has no compare-and-delete primitive (extHostMemento.ts: update          *)
-(* schedules an unconditional write), so the guard can only cover entries  *)
-(* the cache has already seen. The compare and the delete request are      *)
-(* adjacent synchronous calls, which is the smallest window the API        *)
-(* allows. A later startup re-reads shared through a fresh cache and       *)
-(* sweeps any entry that arrives later.                                    *)
+(* that reaches shared storage while the delete request is in flight -      *)
+(* between ClearRequest and ClearCommit - is removed without a backup,      *)
+(* whether it arrived before the compare (hidden by the stale cache) or     *)
+(* in the request window. VS Code Memento has no compare-and-delete         *)
+(* primitive (extHostMemento.ts: update schedules an unconditional write),  *)
+(* so the guard can only cover entries whose notification reached the cache *)
+(* before the compare. The window is the smallest the API allows, and a     *)
+(* later startup's fresh cache re-reads shared and sweeps anything that     *)
+(* arrived later.                                                           *)
 (*                                                                         *)
 (* Constants: SweepEnabled, VerifyEnabled, BackupEnabled,                  *)
 (* CompareGuardEnabled and PeerMergeEnabled guard the fix.                 *)
@@ -73,16 +77,23 @@
 (* named invariant only. State counts are in the PR evidence.              *)
 (* Cost: about 2 minutes for all seven configs on 4 cores.                 *)
 (* Review ratchet (CR 2873 round 2): 1 covered, 3 added, 2 gap.            *)
-(* Added: 4814652338 (DowngradeAppend at MaxStartups; compare and delete   *)
-(* split into two actions), 4814651913 (cached view vs shared storage      *)
-(* with delayed notification), 4814653507 (backup read-merge-write under   *)
-(* the advisory lock, modeled atomic). Covered: 4814651541 (test-side      *)
+(* Added: 4814652338 (DowngradeAppend at MaxStartups), 4814651913 (cached  *)
+(* view vs shared storage with delayed notification), 4814653507 (backup   *)
+(* read-merge-write under the advisory lock, modeled atomic). Covered:     *)
+(* 4814651541 (test-side      *)
 (* precision fixes; the behavior they pin is already modeled by the        *)
 (* ReadBackCheck failure outcome and the BackupWrite ordering). Gap:       *)
 (* the documented residual race above (no CAS primitive on Memento),       *)
 (* 4814458155 (test-suite setup, no modeled behavior), 4814458167          *)
 (* (fallback read retry is a read-resilience path outside the sweep        *)
 (* machine; a regression test pins it).                                    *)
+(* Review ratchet (CR 2873 round 3): 1 covered, 1 added, 1 gap. Added:     *)
+(* 4814856207 + 4814856220 (the scheduled storage write is its own         *)
+(* ClearCommit step, with the request-window append). Covered: 4814856631  *)
+(* two-sweep interleaving (BackupWrite's atomic locked merge already       *)
+(* covers it; a regression test lands in the same commit). Gap:            *)
+(* 4814856631 non-array backup content (the model's backup is a set of     *)
+(* ids; the content-type check lives in the code plus a regression test).  *)
 (***************************************************************************)
 EXTENDS Integers
 
@@ -174,11 +185,14 @@ RetrySweep ==
   /\ UNCHANGED <<shared, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, backupOk, compareOk, lateArrivals>>
 
 (* The change notification catches this window's cache up with the
-   shared storage. It can run at any time, with any delay. *)
+   shared storage. It can run at any time, with any delay. An entry
+   that becomes visible while the sweep is still before its compare is
+   one the guard protects; after the delete request it is part of the
+   documented residual race, so it is not flagged. *)
 SyncCache ==
   /\ blob # shared
   /\ blob' = shared
-  /\ appendedAfterRead' = (IF sweepPhase # "none" THEN appendedAfterRead \cup (shared \ blob) ELSE appendedAfterRead)
+  /\ appendedAfterRead' = (IF sweepPhase # "none" /\ sweepPhase # "requested" THEN appendedAfterRead \cup (shared \ blob) ELSE appendedAfterRead)
   /\ UNCHANGED <<shared, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, sweepPhase, readSnapshot, clearedSet, backupOk, compareOk, readHappened, lateArrivals>>
 
 (* Sweep step 2: verify every read entry against the file store. An
@@ -219,29 +233,41 @@ ReadBackCheck ==
              /\ backupOk' = FALSE)
   /\ UNCHANGED <<shared, blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, compareOk, readHappened, lateArrivals>>
 
-(* Sweep step 5: compare the cached blob with the array the sweep read
-   and request the delete. The code runs both in one synchronous
-   sequence, so no action interleaves between them; the delete removes
-   the shared key while the compare sees only this window's cache, and
-   a shared-only append that the cache has not synced is the documented
-   residual race. *)
-ClearBlob ==
+(* Sweep step 5: compare the cached blob and REQUEST the delete. The
+   code runs both in one synchronous sequence, so no action interleaves
+   between them; update() also flips this window's cache at once. *)
+ClearRequest ==
   /\ sweepPhase = "checked"
   /\ LET ok == (~CompareGuardEnabled \/ blob = readSnapshot)
      IN /\ compareOk' = ok
         /\ (IF ok
-            THEN /\ shared' = {}
-                 /\ blob' = {}
+            THEN /\ blob' = {}
                  /\ cleared' = TRUE
                  /\ clearedSet' = blob
                  /\ verifiedAtClear' = Held(blob, store)
-            ELSE /\ shared' = shared
-                 /\ blob' = blob
+                 /\ sweepPhase' = "requested"
+            ELSE /\ blob' = blob
                  /\ cleared' = cleared
                  /\ clearedSet' = clearedSet
-                 /\ verifiedAtClear' = verifiedAtClear)
+                 /\ verifiedAtClear' = verifiedAtClear
+                 /\ sweepPhase' = "none")
+  /\ UNCHANGED <<shared, store, dirs, backup, marker, initialized, peerCleared, attempts, readSnapshot, appendedAfterRead, backupOk, readHappened, lateArrivals>>
+
+(* Sweep step 6: the scheduled write reaches shared storage. VS Code
+   schedules the storage write, so a downgrade append can land in
+   shared between the request and this step; such an entry is removed
+   without a backup. That is the documented residual race: an append
+   that only ever lives in shared between the request and the commit is
+   invisible to this window's cache, so no compare can protect it and
+   Memento offers no compare-and-delete primitive. The next startup's
+   fresh cache re-reads shared and sweeps anything that arrives later
+   (a cleared entry re-appended by the downgrade is backed up again by
+   the merge). *)
+ClearCommit ==
+  /\ sweepPhase = "requested"
+  /\ shared' = {}
   /\ sweepPhase' = "none"
-  /\ UNCHANGED <<store, dirs, backup, marker, initialized, peerCleared, attempts, readSnapshot, appendedAfterRead, backupOk, readHappened, lateArrivals>>
+  /\ UNCHANGED <<blob, store, dirs, backup, marker, initialized, cleared, verifiedAtClear, peerCleared, attempts, readSnapshot, clearedSet, appendedAfterRead, backupOk, compareOk, readHappened, lateArrivals>>
 
 (* A peer window completed its own verified sweep between our actions.
    It deletes the shared blob and merges what it saw into the shared
@@ -278,7 +304,7 @@ Resurrect ==
 
 Next ==
   A1 \/ A1MigrationFails \/ RetrySweep \/ SyncCache \/ VerifyEntries \/ BackupWrite
-  \/ ReadBackCheck \/ ClearBlob \/ PeerClear \/ DowngradeAppend \/ Resurrect
+  \/ ReadBackCheck \/ ClearRequest \/ ClearCommit \/ PeerClear \/ DowngradeAppend \/ Resurrect
 
 Spec == Init /\ [][Next]_vars
 
@@ -294,7 +320,7 @@ TypeOK ==
   /\ verifiedAtClear \in BOOLEAN
   /\ peerCleared \in BOOLEAN
   /\ attempts \leq MaxStartups
-  /\ sweepPhase \in {"none", "read", "verified", "backed", "checked"}
+  /\ sweepPhase \in {"none", "read", "verified", "backed", "checked", "requested"}
   /\ readSnapshot \subseteq Ids
   /\ clearedSet \subseteq Ids
   /\ appendedAfterRead \subseteq Ids

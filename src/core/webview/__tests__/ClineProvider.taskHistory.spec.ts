@@ -1744,6 +1744,57 @@ describe("ClineProvider legacy taskHistory blob sweep (#1771)", () => {
 			expect(backup).toStrictEqual([itemA, itemOld])
 		})
 
+		it("keeps the blob when the backup file is not an array", async () => {
+			const itemA = makeItem("task-a", "A")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	"),
+					// Valid JSON that is not an array: the sweep must not
+					// treat it as empty and overwrite recoverable content.
+					[BACKUP_PATH]: JSON.stringify({ junk: true }, null, "	"),
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toStrictEqual([itemA])
+			// The malformed file is preserved for recovery.
+			expect(memFiles.get(BACKUP_PATH)).toContain("junk")
+		})
+
+		it("keeps entries an earlier sweep backed up when a second sweep runs", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemB = makeItem("task-b", "B")
+			// First window sweeps [itemA] and writes the backup.
+			await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	"),
+				},
+			})
+			const firstBackup = memFiles.get(BACKUP_PATH)
+			expect(firstBackup).toBeDefined()
+
+			// A second window sweeps [itemB] against the same storage; its
+			// merge must keep the first window's entry.
+			const second = await buildProvider({
+				globalState: { taskHistory: [itemB], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-b`],
+				files: {
+					[`${TASKS_DIR}/task-b/history_item.json`]: JSON.stringify(itemB, null, "	"),
+					[BACKUP_PATH]: firstBackup!,
+				},
+			})
+
+			expect(second["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			const backup = JSON.parse(memFiles.get(BACKUP_PATH) ?? "[]") as HistoryItem[]
+			expect(backup).toStrictEqual([itemB, itemA])
+		})
+
 		it("keeps the blob when the backup read-back does not match", async () => {
 			const itemA = makeItem("task-a", "A")
 			const itemB = makeItem("task-b", "B")
