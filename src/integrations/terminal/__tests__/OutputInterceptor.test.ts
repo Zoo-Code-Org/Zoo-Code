@@ -1,7 +1,8 @@
 import * as fs from "fs"
 import * as path from "path"
-import type { Mock } from "vitest"
-import { vi, describe, it, expect, beforeEach, afterEach } from "vitest"
+import * as os from "node:os"
+import { Writable } from "node:stream"
+import { vi, describe, it, expect, beforeEach, afterEach, type MockInstance } from "vitest"
 
 import { clearAllMocks, restoreGlobals } from "../../../test-utils/reset"
 import { OutputInterceptor } from "../OutputInterceptor"
@@ -27,9 +28,8 @@ vi.mock("fs", () => ({
 }))
 
 describe("OutputInterceptor", () => {
-	// WriteStream double provides write()/end(callback)/on() mocks.
-	type MockWriteStream = fs.WriteStream & { write: Mock; end: Mock; on: Mock }
-	let mockWriteStream: MockWriteStream
+	let writeSpy: MockInstance<Writable["write"]>
+	let endSpy: MockInstance<Writable["end"]>
 	let storageDir: string
 
 	beforeEach(() => {
@@ -37,18 +37,12 @@ describe("OutputInterceptor", () => {
 
 		storageDir = path.normalize("/tmp/test-storage")
 
-		// Setup mock write stream with callback support for end()
-		mockWriteStream = {
-			write: vi.fn(),
-			end: vi.fn((callback?: () => void) => {
-				// Immediately call the callback to simulate stream flush completing
-				if (callback) callback()
-			}),
-			on: vi.fn(),
-		} as unknown as MockWriteStream
-
+		const stream = new Writable({ write: (_data, _encoding, callback) => callback() })
+		writeSpy = vi.spyOn(stream, "write")
+		endSpy = vi.spyOn(stream, "end")
 		vi.mocked(fs.existsSync).mockReturnValue(true)
-		vi.mocked(fs.createWriteStream).mockReturnValue(mockWriteStream)
+		// Match Node's writable-stream behavior without allocating a file for each buffer test.
+		vi.mocked(fs.createWriteStream).mockReturnValue(stream as fs.WriteStream)
 	})
 
 	afterEach(() => {
@@ -98,7 +92,7 @@ describe("OutputInterceptor", () => {
 			interceptor.write(chunk) // 6KB - should trigger spill
 			expect(interceptor.hasSpilledToDisk()).toBe(true)
 			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, "cmd-12345.txt"))
-			expect(mockWriteStream.write).toHaveBeenCalled()
+			expect(writeSpy).toHaveBeenCalled()
 		})
 
 		it("should truncate preview after spilling to disk using head/tail split", async () => {
@@ -140,13 +134,13 @@ describe("OutputInterceptor", () => {
 			expect(interceptor.hasSpilledToDisk()).toBe(true)
 
 			// Clear mock to track next write
-			mockWriteStream.write.mockClear()
+			writeSpy.mockClear()
 
 			// Write another chunk - should go directly to disk
 			const nextChunk = "y".repeat(1000)
 			interceptor.write(nextChunk)
 
-			expect(mockWriteStream.write).toHaveBeenCalledWith(nextChunk)
+			expect(writeSpy).toHaveBeenCalledWith(nextChunk)
 		})
 	})
 
@@ -254,7 +248,7 @@ describe("OutputInterceptor", () => {
 
 			// The write stream should receive the head buffer content first
 			// (spillToDisk writes head + tail that existed at spill time)
-			expect(mockWriteStream.write).toHaveBeenCalled()
+			expect(writeSpy).toHaveBeenCalled()
 			// Verify that we're writing to disk
 			expect(interceptor.hasSpilledToDisk()).toBe(true)
 		})
@@ -272,6 +266,101 @@ describe("OutputInterceptor", () => {
 			const expectedPath = path.join(storageDir, `cmd-${executionId}.txt`)
 			expect(interceptor.getArtifactPath()).toBe(expectedPath)
 		})
+	})
+
+	it("keeps complete UTF-8 characters and accurate omission counts at both preview edges", async () => {
+		const interceptor = new OutputInterceptor({
+			executionId: "12345",
+			taskId: "task-1",
+			command: "test",
+			storageDir,
+			previewSize: "small",
+		})
+		const emoji = String.fromCodePoint(0x1f642)
+		const head = "a".repeat(2559)
+		const tail = "b".repeat(2557)
+		const dropped = emoji + "middle" + emoji
+		interceptor.write(head + dropped + tail)
+		interceptor.write("z")
+		const result = await interceptor.finalize()
+		expect(result.preview).toBe(head + "\n[..." + Buffer.byteLength(dropped) + " bytes omitted...]\n" + tail + "z")
+		expect(result.totalBytes).toBe(Buffer.byteLength(head + dropped + tail + "z"))
+	})
+
+	it("evicts complete UTF-8 characters when an incremental write rolls the preview tail", async () => {
+		const interceptor = new OutputInterceptor({
+			executionId: "12345",
+			taskId: "task-1",
+			command: "test",
+			storageDir,
+			previewSize: "small",
+		})
+		const head = "a".repeat(2560)
+		const tail = "b".repeat(2556)
+		interceptor.write(head + String.fromCodePoint(0x1f642) + tail)
+		interceptor.write("z")
+		const result = await interceptor.finalize()
+		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
+	})
+
+	describe("failed artifact writes", () => {
+		it.each(["create directory", "open stream", "write stream"] as const)(
+			"keeps the preview when it cannot %s before command completion",
+			async (operation) => {
+				const realFs = await vi.importActual<typeof fs>("fs")
+				const directory = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-output-spill-"))
+				try {
+					const blocker = path.join(directory, "not-a-directory")
+					await realFs.promises.writeFile(blocker, "keep this file")
+					const outputDir =
+						operation === "create directory"
+							? path.join(blocker, "output")
+							: operation === "write stream"
+								? directory
+								: blocker
+					const interceptor = new OutputInterceptor({
+						executionId: "12345",
+						taskId: "task-1",
+						command: "test",
+						storageDir: outputDir,
+						previewSize: "small",
+					})
+					let closed: Promise<void> | undefined
+					if (operation === "create directory") {
+						vi.mocked(fs.existsSync).mockReturnValueOnce(false)
+						vi.mocked(fs.mkdirSync).mockImplementationOnce((directory, options) =>
+							realFs.mkdirSync(directory, options),
+						)
+					} else {
+						vi.mocked(fs.createWriteStream).mockImplementationOnce((file) => {
+							const stream = realFs.createWriteStream(file)
+							closed = new Promise<void>((resolve) => stream.once("close", resolve))
+							if (operation === "write stream") {
+								vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+								stream.once("open", () => stream.destroy(new Error("Disk became unavailable")))
+							}
+							return stream
+						})
+					}
+					const output = "head " + "a".repeat(6000)
+					expect(() => interceptor.write(output)).not.toThrow()
+					await closed
+					interceptor.write(" final line")
+					const result = await interceptor.finalize()
+					expect(result).toMatchObject({
+						truncated: true,
+						artifactPath: null,
+						totalBytes: Buffer.byteLength(output + " final line"),
+					})
+					expect(result.preview).toContain("head ")
+					expect(result.preview.endsWith(" final line")).toBe(true)
+					expect(await realFs.promises.readFile(blocker, "utf8")).toBe("keep this file")
+					expect(await realFs.promises.readdir(directory)).toEqual(["not-a-directory"])
+				} finally {
+					await realFs.promises.rm(directory, { recursive: true, force: true })
+				}
+			},
+		)
 	})
 
 	describe("finalize() method", () => {
@@ -330,7 +419,7 @@ describe("OutputInterceptor", () => {
 			interceptor.write("x".repeat(6000))
 			await interceptor.finalize()
 
-			expect(mockWriteStream.end).toHaveBeenCalled()
+			expect(endSpy).toHaveBeenCalled()
 		})
 
 		it("should include correct metadata (artifactId, size, truncated flag)", async () => {
