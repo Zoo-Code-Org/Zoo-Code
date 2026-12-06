@@ -33,3 +33,15 @@ export function planLegacyBlobSweep(
 
 	return { action: "clear" }
 }
+
+/**
+ * Merge the current legacy array with an earlier sweep's backup.
+ *
+ * Entries only the earlier backup holds (e.g. orphans with no task
+ * directory) must survive the write; current entries win on an id clash.
+ */
+export function mergeLegacyBackup(current: HistoryItem[], prior: HistoryItem[]): HistoryItem[] {
+	const currentIds = new Set(current.map((item) => item?.id).filter((id): id is string => Boolean(id)))
+	const keptPrior = prior.filter((item) => !item?.id || !currentIds.has(item.id))
+	return [...current, ...keptPrior]
+}

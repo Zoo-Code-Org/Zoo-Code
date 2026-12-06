@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { HistoryItem } from "@roo-code/types"
-import { planLegacyBlobSweep } from "../legacyTaskHistoryBlob"
+import { mergeLegacyBackup, planLegacyBlobSweep } from "../legacyTaskHistoryBlob"
 
 // pnpm --filter zoo-code test core/task-persistence/__tests__/legacyTaskHistoryBlob.spec.ts
 
@@ -76,5 +76,30 @@ describe("planLegacyBlobSweep", () => {
 		const entries = [{ id: "t1" }, { task: "no-id" }] as unknown as HistoryItem[]
 		const decision = planLegacyBlobSweep(entries, new Set(["t1"]), new Set<string>(), true)
 		expect(decision).toStrictEqual({ action: "clear" })
+	})
+})
+
+describe("mergeLegacyBackup", () => {
+	it("keeps prior-only entries behind the current array", () => {
+		const current = [{ id: "t1" }, { id: "t2" }] as HistoryItem[]
+		const prior = [{ id: "t1" }, { id: "t9" }] as HistoryItem[]
+		expect(mergeLegacyBackup(current, prior)).toStrictEqual([{ id: "t1" }, { id: "t2" }, { id: "t9" }])
+	})
+
+	it("lets the current array win on an id clash", () => {
+		const current = [{ id: "t1", task: "fresh" }] as HistoryItem[]
+		const prior = [{ id: "t1", task: "stale" }, { id: "t8" }] as HistoryItem[]
+		expect(mergeLegacyBackup(current, prior)).toStrictEqual([{ id: "t1", task: "fresh" }, { id: "t8" }])
+	})
+
+	it("keeps id-less prior entries like any other backup content", () => {
+		const current = [{ id: "t1" }] as HistoryItem[]
+		const prior = [{ task: "no-id" }] as HistoryItem[]
+		expect(mergeLegacyBackup(current, prior)).toStrictEqual([{ id: "t1" }, { task: "no-id" }])
+	})
+
+	it("returns the current array unchanged when the prior backup is empty", () => {
+		const current = [{ id: "t1" }] as HistoryItem[]
+		expect(mergeLegacyBackup(current, [])).toStrictEqual([{ id: "t1" }])
 	})
 })

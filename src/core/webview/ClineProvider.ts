@@ -153,7 +153,12 @@ import {
 	interruptDelegatedChild,
 	LifecycleTransitionError,
 } from "../task-persistence"
-import { LEGACY_TASK_HISTORY_BACKUP_FILE, planLegacyBlobSweep } from "../task-persistence/legacyTaskHistoryBlob"
+import {
+	LEGACY_TASK_HISTORY_BACKUP_FILE,
+	mergeLegacyBackup,
+	planLegacyBlobSweep,
+} from "../task-persistence/legacyTaskHistoryBlob"
+import { getErrorCode } from "../../utils/errorCode"
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
 import deepEqual from "fast-deep-equal"
@@ -715,7 +720,28 @@ export class ClineProvider
 		}
 
 		const backupPath = path.join(await this.getLegacyBackupBasePath(), LEGACY_TASK_HISTORY_BACKUP_FILE)
-		await safeWriteJson(backupPath, legacyHistory)
+
+		// Merge with any existing backup: entries an earlier sweep backed
+		// up (e.g. orphans with no task directory) must survive this write.
+		let toPersist: HistoryItem[]
+		try {
+			const existingRaw = await fs.readFile(backupPath, "utf8")
+			const existingParsed: unknown = JSON.parse(existingRaw)
+			toPersist = mergeLegacyBackup(
+				legacyHistory,
+				Array.isArray(existingParsed) ? (existingParsed as HistoryItem[]) : [],
+			)
+		} catch (error) {
+			if (getErrorCode(error) !== "ENOENT" && getErrorCode(error) !== "ENOTDIR") {
+				// A transient read or a corrupt file must not risk
+				// overwriting the only copy of earlier backup entries; the
+				// next startup retries the sweep.
+				throw error
+			}
+			toPersist = legacyHistory
+		}
+
+		await safeWriteJson(backupPath, toPersist)
 
 		let backup: HistoryItem[] | null = null
 		try {
@@ -725,7 +751,7 @@ export class ClineProvider
 		} catch {
 			backup = null
 		}
-		if (!backup || !deepEqual(backup, legacyHistory)) {
+		if (!backup || !deepEqual(backup, toPersist)) {
 			this.log("[initializeTaskHistoryStore] Keeping legacy taskHistory blob: backup read-back did not match")
 			return
 		}
@@ -736,11 +762,20 @@ export class ClineProvider
 			return
 		}
 
+		// A downgrade can append entries while the awaits above run; the
+		// backup does not hold them, so the sweep keeps the blob for the
+		// next startup when the blob changed after the read.
+		const current = this.context.globalState.get<HistoryItem[]>("taskHistory") ?? []
+		if (!deepEqual(current, legacyHistory)) {
+			this.log("[initializeTaskHistoryStore] Keeping legacy taskHistory blob: it changed during the sweep")
+			return
+		}
+
 		// VS Code defines update(key, undefined) as removal; the delete is
 		// idempotent across windows that run the same verified sweep.
 		await this.context.globalState.update("taskHistory", undefined)
 		this.log(
-			`[initializeTaskHistoryStore] Removed the legacy taskHistory blob; ${legacyHistory.length} entries are backed up in ${LEGACY_TASK_HISTORY_BACKUP_FILE}`,
+			`[initializeTaskHistoryStore] Removed the legacy taskHistory blob; ${toPersist.length} entries are backed up in ${LEGACY_TASK_HISTORY_BACKUP_FILE}`,
 		)
 	}
 
@@ -765,8 +800,14 @@ export class ClineProvider
 				const raw = await fs.readFile(backupPath, "utf8")
 				const parsed: unknown = JSON.parse(raw)
 				this.legacyBackupItems = Array.isArray(parsed) ? (parsed as HistoryItem[]) : null
-			} catch {
-				this.legacyBackupItems = null
+			} catch (error) {
+				// A missing backup file is confirmed absence. Any other
+				// failure (e.g. EACCES, EIO) must stay retryable, so keep
+				// the unread state and let the next lookup read again.
+				const code = getErrorCode(error)
+				if (code === "ENOENT" || code === "ENOTDIR") {
+					this.legacyBackupItems = null
+				}
 			}
 		}
 		return this.legacyBackupItems?.find((item) => item?.id === id) ?? undefined

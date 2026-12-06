@@ -1315,12 +1315,19 @@ export class TaskHistoryStore {
 	 * Check whether a task directory exists without reading its files.
 	 */
 	async hasTaskDir(taskId: string): Promise<boolean> {
+		const tasksDir = await this.getTasksDir()
 		try {
-			const tasksDir = await this.getTasksDir()
 			await fs.access(path.join(tasksDir, taskId))
 			return true
-		} catch {
-			return false
+		} catch (error) {
+			// Absence makes the entry an orphan. Any other failure (e.g.
+			// EACCES, EIO) must not make the sweep treat an existing
+			// directory as gone, so the caller keeps the blob instead.
+			const code = getErrorCode(error)
+			if (code === "ENOENT" || code === "ENOTDIR") {
+				return false
+			}
+			throw error
 		}
 	}
 

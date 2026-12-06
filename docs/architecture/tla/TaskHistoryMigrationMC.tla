@@ -5,4 +5,6 @@ NoSweepEnabled == FALSE
 NoVerifyEnabled == FALSE
 NoBackupEnabled == FALSE
 StaleResurrectEnabled == TRUE
+NoCompareGuardEnabled == FALSE
+PeerOverwriteEnabled == FALSE
 ====
