@@ -51,6 +51,8 @@ import {
 	DEFAULT_TOOL_REPETITION_SOFT_LIMIT,
 	normalizeToolRepetitionSoftLimit,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
+	DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+	DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 	MAX_CHECKPOINT_TIMEOUT_SECONDS,
 	MIN_CHECKPOINT_TIMEOUT_SECONDS,
 	MAX_MCP_TOOLS_THRESHOLD,
@@ -2958,7 +2960,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		state: { idleCondenseTimeInSeconds?: number; profileIdleCondenseTimes?: Record<string, number> },
 		currentProfileId: string,
 	): number {
-		const globalSeconds = state.idleCondenseTimeInSeconds ?? 180
+		const globalSeconds = state.idleCondenseTimeInSeconds ?? DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS
 		const profileSeconds = state.profileIdleCondenseTimes?.[currentProfileId]
 		if (profileSeconds === undefined || profileSeconds === -1) {
 			return Math.max(0, globalSeconds)
@@ -3064,7 +3066,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			label: "condense threshold",
 		})
 		const idlePercentSetting = computeEffectiveCondenseThreshold({
-			globalPercent: state?.idleCondenseContextPercent ?? 50,
+			globalPercent: state?.idleCondenseContextPercent ?? DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
 			profileThresholds: state?.profileIdleThresholds ?? {},
 			currentProfileId,
 			label: "idle condense threshold",
@@ -3275,17 +3277,27 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	/**
+	 * Milliseconds remaining in the provider rate-limit window since the last
+	 * recorded request: 0 when no limit is configured, no request has been
+	 * recorded yet, or the window already elapsed. The single source of the
+	 * window math for both the interactive request loop and the idle summary.
+	 */
+	private rateLimitWindowWaitMs(): number {
+		const rateLimitSeconds = this.apiConfiguration?.rateLimitSeconds ?? 0
+		const lastRequestTime = this.rateLimitClock.getLastRequestTime()
+		if (rateLimitSeconds <= 0 || !lastRequestTime) {
+			return 0
+		}
+		return Math.max(0, rateLimitSeconds * 1000 - (performance.now() - lastRequestTime))
+	}
+
+	/**
 	 * Silent rate-limit pause for the idle summary: resolves true once the
 	 * `rateLimitSeconds` window since the last recorded request has elapsed, or
 	 * false when the signal aborts first. No countdown say — the task is idle.
 	 */
 	private waitForRateLimitWindow(signal: AbortSignal): Promise<boolean> {
-		const rateLimitSeconds = this.apiConfiguration?.rateLimitSeconds ?? 0
-		const lastRequestTime = this.rateLimitClock.getLastRequestTime()
-		if (rateLimitSeconds <= 0 || !lastRequestTime) {
-			return Promise.resolve(true)
-		}
-		const waitMs = Math.max(0, rateLimitSeconds * 1000 - (performance.now() - lastRequestTime))
+		const waitMs = this.rateLimitWindowWaitMs()
 		if (waitMs <= 0) {
 			return Promise.resolve(true)
 		}
@@ -6738,17 +6750,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private async maybeWaitForProviderRateLimit(retryAttempt: number): Promise<void> {
 		const rateLimitSeconds = this.apiConfiguration?.rateLimitSeconds ?? 0
-
-		const lastRequestTime = this.rateLimitClock.getLastRequestTime()
-		if (rateLimitSeconds <= 0 || !lastRequestTime) {
+		const rateLimitDelay = Math.ceil(Math.min(rateLimitSeconds, this.rateLimitWindowWaitMs() / 1000))
+		if (rateLimitDelay <= 0) {
 			return
 		}
-
-		const now = performance.now()
-		const timeSinceLastRequest = now - lastRequestTime
-		const rateLimitDelay = Math.ceil(
-			Math.min(rateLimitSeconds, Math.max(0, rateLimitSeconds * 1000 - timeSinceLastRequest) / 1000),
-		)
 
 		// Only show the countdown UX on the first attempt. Retry flows have their own delay messaging.
 		if (rateLimitDelay > 0 && retryAttempt === 0) {

@@ -118,6 +118,23 @@ export const MAX_CHECKPOINT_TIMEOUT_SECONDS = 60
 export const DEFAULT_CHECKPOINT_TIMEOUT_SECONDS = 15
 
 /**
+ * Default for `idleCondenseContext`: idle condensing is opt-in.
+ */
+export const DEFAULT_IDLE_CONDENSE_CONTEXT = false
+
+/**
+ * Default for `idleCondenseContextPercent`: the context-window percentage at
+ * or above which an idle condense may run.
+ */
+export const DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT = 50
+
+/**
+ * Default for `idleCondenseTimeInSeconds`: seconds the task must wait on the
+ * user before an idle condense runs.
+ */
+export const DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS = 180
+
+/**
  * GlobalSettings
  */
 

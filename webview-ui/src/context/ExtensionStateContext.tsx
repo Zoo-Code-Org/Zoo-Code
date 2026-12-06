@@ -25,6 +25,9 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WRITE_DELAY_MS,
+	DEFAULT_IDLE_CONDENSE_CONTEXT,
+	DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+	DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 } from "@roo-code/types"
 
 import { findLastIndex } from "@roo/array"
@@ -313,9 +316,9 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	autoCondenseContext: true,
 	autoCondenseContextPercent: 100,
 	profileThresholds: {},
-	idleCondenseContext: false,
-	idleCondenseContextPercent: 50,
-	idleCondenseTimeInSeconds: 180,
+	idleCondenseContext: DEFAULT_IDLE_CONDENSE_CONTEXT,
+	idleCondenseContextPercent: DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+	idleCondenseTimeInSeconds: DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 	profileIdleThresholds: {},
 	profileIdleCondenseTimes: {},
 	codebaseIndexConfig: {
@@ -693,9 +696,9 @@ export const ExtensionStateContextProvider: React.FC<{
 		profileThresholds: state.profileThresholds ?? {},
 		profileIdleThresholds: state.profileIdleThresholds ?? {},
 		profileIdleCondenseTimes: state.profileIdleCondenseTimes ?? {},
-		idleCondenseContext: state.idleCondenseContext ?? false,
-		idleCondenseContextPercent: state.idleCondenseContextPercent ?? 50,
-		idleCondenseTimeInSeconds: state.idleCondenseTimeInSeconds ?? 180,
+		idleCondenseContext: state.idleCondenseContext ?? DEFAULT_IDLE_CONDENSE_CONTEXT,
+		idleCondenseContextPercent: state.idleCondenseContextPercent ?? DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+		idleCondenseTimeInSeconds: state.idleCondenseTimeInSeconds ?? DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 		alwaysAllowFollowupQuestions,
 		followupAutoApproveTimeoutMs,
 		taskSyncEnabled: state.taskSyncEnabled,
