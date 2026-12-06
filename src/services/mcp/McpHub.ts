@@ -6,7 +6,7 @@ import * as vscode from "vscode"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import ReconnectingEventSource from "reconnecting-eventsource"
 import {
 	CallToolResultSchema,
@@ -202,6 +202,7 @@ export class McpHub {
 	private initializationPromise: Promise<void>
 	private secretStorage?: SecretStorageService
 	private reauthPromises: Map<string, Promise<void>> = new Map()
+	private sessionRecoveryPromises: Map<string, Promise<void>> = new Map()
 	private _oauthWatchers: Map<string, { unsubscribe: () => void; abortHandle: NodeJS.Timeout }> = new Map()
 
 	constructor(provider: ClineProvider, secretStorage?: SecretStorageService) {
@@ -2351,6 +2352,93 @@ export class McpHub {
 					}
 					throw retryError
 				}
+			}
+
+			// Session expiry (MCP spec 2025-06-18): a 404 for a request that carried
+			// an Mcp-Session-Id means the server dropped the session. Rebuild the
+			// connection once and retry once. A 404 on a transport without a
+			// session id is a server/endpoint error and surfaces unchanged.
+			if (
+				error instanceof StreamableHTTPError &&
+				error.code === 404 &&
+				connection.transport instanceof StreamableHTTPClientTransport &&
+				connection.transport.sessionId
+			) {
+				// Another caller may already be rebuilding this server (its
+				// connectToServer may have removed the stale entry while the
+				// re-initialize handshake is still in flight). Wait on the
+				// shared recovery instead of failing while it completes.
+				if (this.findConnection(serverName, source) === connection) {
+					await this.recoverExpiredSession(serverName, source)
+				} else {
+					const recoveryKey = `${serverName}:${source || connection.server.source || "global"}`
+					const inFlight = this.sessionRecoveryPromises.get(recoveryKey)
+					if (inFlight) {
+						await inFlight.catch(() => undefined)
+					}
+				}
+				const newConnection = this.findConnection(serverName, source)
+				if (
+					!newConnection ||
+					newConnection.type !== "connected" ||
+					newConnection.server.status === "disconnected"
+				) {
+					throw new Error(`Failed to reconnect to server ${serverName} after session expiry`)
+				}
+				return await newConnection.client.request(
+					{
+						method: "tools/call",
+						params: {
+							name: toolName,
+							arguments: toolArguments,
+						},
+					},
+					CallToolResultSchema,
+					{
+						timeout,
+					},
+				)
+			}
+			throw error
+		}
+	}
+
+	/**
+	 * Rebuilds a streamable-http connection whose server session expired, once
+	 * per server even when concurrent tool calls expire together. Goes through
+	 * connectToServer (which deletes the stale connection), never through
+	 * restartConnection: stored OAuth data must survive the recovery.
+	 */
+	private async recoverExpiredSession(serverName: string, source?: "global" | "project"): Promise<void> {
+		const connection = this.findConnection(serverName, source)
+		const recoveryKey = `${serverName}:${source || connection?.server.source || "global"}`
+		let recoveryPromise = this.sessionRecoveryPromises.get(recoveryKey)
+		if (!recoveryPromise) {
+			recoveryPromise = this.rebuildExpiredSession(serverName, source).finally(() => {
+				this.sessionRecoveryPromises.delete(recoveryKey)
+			})
+			this.sessionRecoveryPromises.set(recoveryKey, recoveryPromise)
+		}
+		await recoveryPromise
+	}
+
+	private async rebuildExpiredSession(serverName: string, source?: "global" | "project"): Promise<void> {
+		const connection = this.findConnection(serverName, source)
+		if (!connection) {
+			return
+		}
+		// "connecting" keeps the transport onclose handler from marking the
+		// server disconnected while the rebuild tears the old transport down.
+		connection.server.status = "connecting"
+		await this.notifyWebviewOfServerChanges()
+		try {
+			const validatedConfig = this.validateServerConfig(JSON.parse(connection.server.config), serverName)
+			await this.connectToServer(serverName, validatedConfig, connection.server.source || "global")
+		} catch (error) {
+			const failedConnection = this.findConnection(serverName, source)
+			if (failedConnection && failedConnection.type === "connected") {
+				failedConnection.server.status = "disconnected"
+				this.appendErrorMessage(failedConnection, error instanceof Error ? error.message : `${error}`)
 			}
 			throw error
 		}
