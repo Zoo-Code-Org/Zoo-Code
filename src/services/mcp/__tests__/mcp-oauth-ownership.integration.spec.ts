@@ -43,6 +43,7 @@ function deferred() {
 type Row = { name: string; status: string; error?: string; disabled?: boolean }
 
 type HarnessOptions = {
+	unsafeRegistration?: boolean
 	variableUrl?: boolean
 	/** Holds or fails an authorized JSON-RPC request. A number is the HTTP status to send. */
 	onRequest?: (method: string, token: string) => Promise<number | void>
@@ -76,7 +77,9 @@ async function startHarness(options: HarnessOptions = {}) {
 					issuer: base,
 					authorization_endpoint: `${base}/authorize`,
 					token_endpoint: `${base}/token`,
-					registration_endpoint: `${base}/register`,
+					registration_endpoint: options.unsafeRegistration
+						? "http://unsafe.example/register"
+						: `${base}/register`,
 					response_types_supported: ["code"],
 					grant_types_supported: ["authorization_code"],
 					code_challenge_methods_supported: ["S256"],
@@ -135,7 +138,7 @@ async function startHarness(options: HarnessOptions = {}) {
 	if (!address || typeof address === "string") throw new Error("Missing server address")
 	base = `http://127.0.0.1:${address.port}`
 	const url = `${base}/mcp`
-	const oauth = options.knownNonOAuth ? undefined : { clientId: "static-client" }
+	const oauth = options.knownNonOAuth || options.unsafeRegistration ? undefined : { clientId: "static-client" }
 	if (options.knownNonOAuth) McpOAuthClientProvider.markNonOAuth(url)
 	const previousServerUrl = process.env.MCP_REVIEW_PATH
 	if (options.variableUrl) process.env.MCP_REVIEW_PATH = "mcp"
@@ -158,7 +161,7 @@ async function startHarness(options: HarnessOptions = {}) {
 	// The store double supplies only the OAuth storage API used by the real provider.
 	const storage = {
 		hasOAuthData: vi.fn(async (key: string) => values.has(key)),
-		getOAuthData: async (key: string) => values.get(key),
+		getOAuthData: vi.fn(async (key: string) => values.get(key)),
 		saveOAuthData: async (key: string, data: StoredMcpOAuthData) => {
 			values.set(key, data)
 			for (const listener of listeners) listener()
@@ -662,6 +665,48 @@ describe("OAuth ownership through the HTTP boundary", () => {
 			await Promise.all(joined)
 			await harness.settle()
 			expect(hub.connections[0]?.server.status).toBe("disconnected")
+		} finally {
+			await harness.close()
+		}
+	}, 30000)
+	it("stops before SDK transport creation after unsafe registration", async () => {
+		const harness = await startHarness({ unsafeRegistration: true })
+		try {
+			await harness.hub.waitUntilReady()
+			expect(harness.hub.connections[0].server.status).toBe("disconnected")
+			expect(harness.hub.connections[0].server.error).toContain("Unsafe OAuth endpoint")
+			expect(harness.count("initialize")).toBe(0)
+			expect(harness.count("token")).toBe(0)
+		} finally {
+			await harness.close()
+		}
+	})
+	it.each([false, true])("retains the raw URL after OAuth with negative cache=%s", async (knownNonOAuth) => {
+		const harness = await startHarness({ variableUrl: true, knownNonOAuth })
+		try {
+			await harness.hub.waitUntilReady()
+			await harness.settle()
+			expect(harness.hub.connections[0].server.status).toBe("connected")
+			expect(harness.count("token")).toBeGreaterThan(0)
+			expect(harness.values.has(harness.url)).toBe(true)
+			expect(harness.storage.getOAuthData.mock.calls.every(([key]) => key === harness.url)).toBe(true)
+			expect(JSON.parse(harness.hub.connections[0].server.config).url).toContain("${env:MCP_REVIEW_PATH}")
+		} finally {
+			await harness.close()
+		}
+	})
+	it("keeps the raw config after a connect-time token retry", async () => {
+		const harness = await startHarness({
+			variableUrl: true,
+			savedToken: "stale",
+			onRequest: async (_method, token) => (token === "stale" ? 401 : undefined),
+		})
+		try {
+			await harness.hub.waitUntilReady()
+			await vi.waitFor(() => expect(harness.hub.connections[0]?.server.status).toBe("disconnected"), {
+				timeout: 20000,
+			})
+			expect(JSON.parse(harness.hub.connections[0].server.config).url).toContain("${env:MCP_REVIEW_PATH}")
 		} finally {
 			await harness.close()
 		}

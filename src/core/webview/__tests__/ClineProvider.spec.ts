@@ -7491,7 +7491,7 @@ describe("Project MCP Settings", () => {
 		expect(safeWriteJson).toHaveBeenCalledWith(
 			expectedMcpPath,
 			{ mcpServers: {} },
-			{ prettyPrint: true, allowedRoot: "/test/workspace" },
+			{ prettyPrint: true, allowedRoot: "/test/workspace", merge: expect.any(Function) },
 		)
 
 		// Check that openFile was called

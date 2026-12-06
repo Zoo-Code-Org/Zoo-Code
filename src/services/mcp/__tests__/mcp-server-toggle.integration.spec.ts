@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "fs/promises"
 import { tmpdir } from "os"
 import { join } from "path"
 import delay from "delay"
+import * as vscode from "vscode"
 
 import type { ClineProvider } from "../../../core/webview/ClineProvider"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
@@ -15,25 +16,37 @@ vi.mock("../../../utils/safeWriteJson", async (importOriginal) => {
 vi.mock("delay", () => ({ default: vi.fn(async () => {}) }))
 vi.mock("vscode", () => ({
 	workspace: {
-		createFileSystemWatcher: () => ({
+		createFileSystemWatcher: vi.fn(() => ({
 			onDidChange: vi.fn(),
 			onDidCreate: vi.fn(),
 			onDidDelete: vi.fn(),
 			dispose: vi.fn(),
-		}),
+		})),
 		onDidSaveTextDocument: () => ({ dispose: vi.fn() }),
 		onDidChangeWorkspaceFolders: () => ({ dispose: vi.fn() }),
 		workspaceFolders: [],
 	},
+	RelativePattern: vi.fn(),
+	Disposable: { from: vi.fn(() => ({ dispose: vi.fn() })) },
 	window: { showErrorMessage: vi.fn(), showInformationMessage: vi.fn(), showWarningMessage: vi.fn() },
 }))
 
 /** Starts a real hub with one stdio server that exits at once, so no test needs a live server. */
-async function startHub() {
+async function startHub(
+	onStarting?: (hub: McpHub, settings: string) => Promise<void>,
+	initialSource: "global" | "project" = "global",
+) {
 	const directory = await mkdtemp(join(tmpdir(), "mcp-toggle-"))
 	const settings = join(directory, "mcp_settings.json")
 	const config = { command: process.execPath, args: ["-e", ""] }
 	await writeFile(settings, JSON.stringify({ mcpServers: { local: { ...config, disabled: true } } }))
+	let initialSettings = settings
+	if (initialSource === "project") {
+		await mkdir(join(directory, ".roo"))
+		initialSettings = join(directory, ".roo", "mcp.json")
+		await writeFile(initialSettings, await readFile(settings))
+		await writeFile(settings, JSON.stringify({ mcpServers: {} }))
+	}
 	// The extension double supplies settings, panel updates, and the extension version.
 	const provider = {
 		cwd: directory,
@@ -43,6 +56,7 @@ async function startHub() {
 		context: { extension: { packageJSON: { version: "1" } } },
 	} as unknown as ClineProvider
 	const hub = new McpHub(provider)
+	await onStarting?.(hub, initialSettings)
 	await hub.waitUntilReady()
 	return {
 		hub,
@@ -663,6 +677,170 @@ it.each(["local", "local:project", "local:global"])("keeps removal sources separ
 		expect(harness.hub["connectionRemovals"].get(`${name}:global`)).toBe(globalRevision)
 		expect(harness.hub["connectionRemovals"].get(`${name}:project`)).toBe(1)
 	} finally {
+		await harness.close()
+	}
+})
+
+// Each refresh must use both source queues and replace every row exactly once.
+it("refreshes both files with new rows after pending source work", async () => {
+	const harness = await startHub()
+	try {
+		const project = join(harness.directory, ".roo", "mcp.json")
+		await mkdir(join(harness.directory, ".roo"))
+		await writeFile(project, JSON.stringify({ mcpServers: { local: { command: "project", disabled: true } } }))
+		await harness.hub["updateProjectMcpServers"]()
+		const old = [...harness.hub.connections]
+		expect(old).toHaveLength(2)
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const pending = harness.hub["withConfigOperation"]("global", () => gate)
+		const refresh = harness.hub.refreshAllConnections()
+		await Promise.resolve()
+		expect(harness.hub.connections).toEqual(old)
+		release()
+		await pending
+		await refresh
+		expect(harness.hub.connections).toHaveLength(2)
+		expect(harness.hub.connections.map((entry) => entry.server.source).sort()).toEqual(["global", "project"])
+		for (const entry of harness.hub.connections) expect(old).not.toContain(entry)
+	} finally {
+		await harness.close()
+	}
+})
+
+it("reloads project settings from the file", async () => {
+	const harness = await startHub()
+	try {
+		await mkdir(join(harness.directory, ".roo"))
+		const project = join(harness.directory, ".roo", "mcp.json")
+		for (const command of ["first", "second"]) {
+			await writeFile(project, JSON.stringify({ mcpServers: { local: { command, disabled: true } } }))
+			await harness.hub["updateProjectMcpServers"]()
+			const rows = harness.hub.connections.filter((entry) => entry.server.source === "project")
+			expect(rows).toHaveLength(1)
+			expect(JSON.parse(rows[0].server.config).command).toBe(command)
+		}
+	} finally {
+		await harness.close()
+	}
+})
+
+it("queues project deletion behind a pending apply", async () => {
+	const harness = await startHub()
+	try {
+		await mkdir(join(harness.directory, ".roo"))
+		const project = join(harness.directory, ".roo", "mcp.json")
+		await writeFile(project, JSON.stringify({ mcpServers: { local: { command: "project", disabled: true } } }))
+		await harness.hub["updateProjectMcpServers"]()
+		vi.stubEnv("NODE_ENV", "development")
+		Object.assign(vscode.workspace, {
+			workspaceFolders: [{ uri: { fsPath: harness.directory }, name: "test", index: 0 }],
+		})
+		let deleted: (() => Promise<void>) | undefined
+		vi.mocked(vscode.workspace.createFileSystemWatcher).mockReturnValueOnce({
+			ignoreCreateEvents: false,
+			ignoreChangeEvents: false,
+			ignoreDeleteEvents: false,
+			onDidChange: vi.fn(),
+			onDidCreate: vi.fn(),
+			onDidDelete: vi.fn((listener) => {
+				deleted = listener as () => Promise<void>
+				return { dispose: vi.fn() }
+			}),
+			dispose: vi.fn(),
+		})
+		await harness.hub["watchProjectMcpFile"]()
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const pending = harness.hub["withConfigOperation"]("project", () => gate)
+		await rm(project)
+		const deletion = deleted!()
+		await Promise.resolve()
+		expect(harness.hub.connections.some((entry) => entry.server.source === "project")).toBe(true)
+		release()
+		await pending
+		await deletion
+		expect(harness.hub.connections.map((entry) => entry.server.source)).toEqual(["global"])
+	} finally {
+		vi.unstubAllEnvs()
+		Object.assign(vscode.workspace, { workspaceFolders: [] })
+		vi.restoreAllMocks()
+		await harness.close()
+	}
+})
+
+// Startup reads an old file while a watcher receives a newer empty file.
+it.each(["global", "project"] as const)("applies an edit after the first %s load finishes", async (source) => {
+	const original = McpHub.prototype.updateServerConnections
+	let release!: () => void
+	const gate = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	let held = false
+	const update = vi.spyOn(McpHub.prototype, "updateServerConnections").mockImplementation(async function (
+		this: McpHub,
+		...args: Parameters<McpHub["updateServerConnections"]>
+	) {
+		const [, currentSource] = args
+		if (currentSource === source && !held) {
+			held = true
+			await gate
+		}
+		await original.call(this, ...args)
+	})
+	let harness: Awaited<ReturnType<typeof startHub>> | undefined
+	try {
+		harness = await startHub(async (hub, settings) => {
+			await vi.waitFor(() => expect(held).toBe(true))
+			await writeFile(settings, JSON.stringify({ mcpServers: {} }))
+			const edit = hub["handleConfigFileChange"](settings, source)
+			// If startup has no queue, the newer apply finishes before the old load.
+			await new Promise((resolve) => setTimeout(resolve, 30))
+			release()
+			await edit
+		}, source)
+		expect(harness.hub.connections).toEqual([])
+	} finally {
+		release()
+		update.mockRestore()
+		await harness?.close()
+	}
+})
+
+// A project reload must wait for earlier work in the same source queue.
+it("queues project reload behind pending source work", async () => {
+	const harness = await startHub()
+	let release!: () => void
+	const gate = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	try {
+		await mkdir(join(harness.directory, ".roo"))
+		const project = join(harness.directory, ".roo", "mcp.json")
+		await writeFile(project, JSON.stringify({ mcpServers: { local: { command: "project", disabled: true } } }))
+		// Resolve the location without I/O so the test can observe queue entry after one microtask.
+		harness.hub["getProjectMcpPath"] = async () => project
+		const apply = harness.hub["applyConfigFileChange"].bind(harness.hub)
+		let applied = false
+		harness.hub["applyConfigFileChange"] = async (...args) => {
+			applied = true
+			await apply(...args)
+		}
+		const pending = harness.hub["withConfigOperation"]("project", () => gate)
+		const reload = harness.hub["updateProjectMcpServers"]()
+		await Promise.resolve()
+		expect(applied).toBe(false)
+		release()
+		await pending
+		await reload
+		expect(applied).toBe(true)
+		expect(harness.hub.connections.filter((entry) => entry.server.source === "project")).toHaveLength(1)
+	} finally {
+		release()
 		await harness.close()
 	}
 })
