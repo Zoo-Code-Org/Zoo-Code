@@ -2,10 +2,8 @@ import type { ClineMessage, TodoItem } from "@roo-code/types"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
 import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
-import { restoreTodoListForTask, setPendingTodoList, updateTodoListTool } from "../UpdateTodoListTool"
+import { restoreTodoListForTask, updateTodoListTool } from "../UpdateTodoListTool"
 import { newTaskTool } from "../NewTaskTool"
-import { webviewMessageHandler } from "../../webview/webviewMessageHandler"
-import type { ClineProvider } from "../../webview/ClineProvider"
 
 function fixture(taskId = "task") {
 	const state = {
@@ -71,71 +69,29 @@ describe("native TODO calls", () => {
 		expect(state.didToolFailInCurrentTurn).toBe(true)
 	})
 
-	it("isolates pending approval edits across concurrent tasks and releases them afterwards", async () => {
-		const a = fixture("a"),
-			b = fixture("b")
-		let approveA!: (approved: boolean) => void
-		let approveB!: (approved: boolean) => void
-		a.callbacks.askApproval.mockReturnValueOnce(
-			new Promise((resolve) => {
-				approveA = resolve
-			}),
-		)
-		b.callbacks.askApproval.mockReturnValueOnce(
-			new Promise((resolve) => {
-				approveB = resolve
-			}),
-		)
-		const first = updateTodoListTool.execute({ todos: "[ ] Task A" }, a.task, a.callbacks)
-		const second = updateTodoListTool.execute({ todos: "[ ] Task B" }, b.task, b.callbacks)
-		expect(setPendingTodoList(a.task, [{ id: "edit", content: "Edited A", status: "in_progress" }])).toBe(true)
-		approveB(true)
-		await second
-		approveA(true)
-		await first
-		expect(a.state.todoList[0]?.content).toBe("Edited A")
-		expect(b.state.todoList[0]?.content).toBe("Task B")
-		expect(setPendingTodoList(a.task, [])).toBe(false)
-		expect(setPendingTodoList(b.task, [])).toBe(false)
-	})
-
-	it("keeps the list when approval is declined or throws, and rejects invalid approval edits", async () => {
+	it("keeps the list when approval is declined or throws", async () => {
 		const { state, task, callbacks } = fixture()
-		callbacks.askApproval.mockImplementationOnce(async () => {
-			expect(setPendingTodoList(task, [{ content: "bad", status: "done" }])).toBe(false)
-			return false
-		})
+		callbacks.askApproval.mockResolvedValueOnce(false)
 		await updateTodoListTool.execute({ todos: "[ ] Replacement" }, task, callbacks)
 		expect(state.todoList[0]?.id).toBe("existing")
-		expect(setPendingTodoList(task, [])).toBe(false)
 		callbacks.askApproval.mockRejectedValueOnce(new Error("approval failed"))
 		await updateTodoListTool.execute({ todos: "[ ] Replacement" }, task, callbacks)
 		expect(state.todoList[0]?.id).toBe("existing")
-		expect(setPendingTodoList(task, [])).toBe(false)
 	})
 
 	it.each([
-		{ taskId: "old-task", expected: "Original" },
-		{ taskId: "active", expected: "Edited" },
-	])("routes approval edits for $taskId without applying them to another task", async ({ taskId, expected }) => {
-		const { task, state, callbacks } = fixture("active")
-		let approve!: (accepted: boolean) => void
-		callbacks.askApproval.mockReturnValueOnce(
-			new Promise((resolve) => {
-				approve = resolve
-			}),
+		Array.from({ length: 101 }, () => ({ content: "Task" })),
+		"[ ] " + "x".repeat(12_001),
+		[{ content: "x".repeat(6_000) }, { content: "x".repeat(6_001) }],
+	])("rejects an oversized replacement before approval (%#)", async (todos) => {
+		const { state, task, callbacks } = fixture()
+		const previous = state.todoList
+		await updateTodoListTool.execute({ todos }, task, callbacks)
+		expect(state.todoList).toBe(previous)
+		expect(callbacks.askApproval).not.toHaveBeenCalled()
+		expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+			expect.stringContaining("100 items and 12000 content characters"),
 		)
-		const update = updateTodoListTool.execute({ todos: "[ ] Original" }, task, callbacks)
-		// This handler branch only reads the current Task; it needs no VS Code surface.
-		const host = { getCurrentTask: () => task } as unknown as ClineProvider
-		await webviewMessageHandler(host, {
-			type: "updateTodoList",
-			taskId,
-			payload: { todos: [{ content: "Edited", status: "pending" }] },
-		})
-		approve(true)
-		await update
-		expect(state.todoList[0]?.content).toBe(expected)
 	})
 
 	it("previews native arguments without changing accepted state", async () => {

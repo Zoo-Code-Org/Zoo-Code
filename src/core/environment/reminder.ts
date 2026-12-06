@@ -19,7 +19,9 @@ export function formatReminderSection(todoList?: TodoItem[], canUpdate = true): 
 		"",
 		"REMINDERS",
 		"",
-		"Below is your current list of reminders for this task. Keep them updated as you progress.",
+		canUpdate
+			? "Below is your current list of reminders for this task. Keep them updated as you progress."
+			: "Below is your current list of reminders for this task.",
 		"",
 	]
 

@@ -2489,6 +2489,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.askResponseImages = images
 		this.askResponseSegments = segments
 
+		// Only the current ask may be acknowledged by this response. A later
+		// approval must not promote an older rejected tool proposal.
+		const respondingAsk = findLast(
+			this.clineMessages,
+			(message) => message.type === "ask" && message.ts === this.lastMessageTs && message.partial !== true,
+		)
+
 		// Create a checkpoint whenever the user sends a message.
 		// Use allowEmpty=true to ensure a checkpoint is recorded even if there are no file changes.
 		// Suppress the checkpoint_saved chat row for this particular checkpoint to keep the timeline clean.
@@ -2496,39 +2503,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			void this.checkpointSave(false, true)
 		}
 
-		// Mark the last follow-up question as answered
-		if (askResponse === "messageResponse" || askResponse === "yesButtonClicked") {
-			// Find the last unanswered follow-up message using findLastIndex
-			const lastFollowUpIndex = findLastIndex(
-				this.clineMessages,
-				(msg) => msg.type === "ask" && msg.ask === "followup" && !msg.isAnswered,
-			)
-
-			if (lastFollowUpIndex !== -1) {
-				// Mark this follow-up as answered
-				this.clineMessages[lastFollowUpIndex].isAnswered = true
-				// Save the updated messages
-				this.saveClineMessages().catch((error) => {
-					console.error("Failed to save answered follow-up state:", error)
-				})
-			}
-		}
-
-		// Mark the last tool-approval ask as answered when user approves (or auto-approval)
-		if (askResponse === "yesButtonClicked") {
-			const lastToolAskIndex = findLastIndex(
-				this.clineMessages,
-				(msg) => msg.type === "ask" && msg.ask === "tool" && !msg.isAnswered,
-			)
-			if (lastToolAskIndex !== -1) {
-				this.clineMessages[lastToolAskIndex].isAnswered = true
-				void this.updateClineMessage(this.clineMessages[lastToolAskIndex]).catch((error) => {
+		const answersFollowUp = respondingAsk?.ask === "followup" && askResponse === "messageResponse"
+		const approvesAsk = askResponse === "yesButtonClicked"
+		if (
+			respondingAsk &&
+			!respondingAsk.isAnswered &&
+			(answersFollowUp || (approvesAsk && (respondingAsk.ask === "tool" || respondingAsk.ask === "followup")))
+		) {
+			respondingAsk.isAnswered = true
+			if (respondingAsk.ask === "tool") {
+				void this.updateClineMessage(respondingAsk).catch((error) => {
 					console.error("[Task#handleWebviewAskResponse] updateClineMessage failed:", error)
 				})
-				this.saveClineMessages().catch((error) => {
-					console.error("Failed to save answered tool-ask state:", error)
-				})
 			}
+			void this.saveClineMessages().catch((error) => {
+				console.error("Failed to save answered ask state:", error)
+			})
 		}
 	}
 

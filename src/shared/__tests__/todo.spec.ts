@@ -45,6 +45,31 @@ describe("getLatestTodo", () => {
 		).toEqual([])
 	})
 
+	it("falls back to the previous accepted list when newer saved items fail validation", () => {
+		const malformed = JSON.stringify({
+			tool: "updateTodoList",
+			todos: [{ id: "b", content: "Broken", status: "unknown" }],
+		})
+		expect(
+			getLatestTodo([
+				todoAsk(1, original, { isAnswered: true }),
+				todoAsk(2, [], { text: malformed, isAnswered: true }),
+				todoAsk(3, [], { text: malformed }),
+			]),
+		).toEqual(original)
+	})
+
+	it("still restores a historical user edit", () => {
+		const edited = [{ id: "b", content: "Changed in the old editor", status: "pending" }] satisfies TodoItem[]
+		const message: ClineMessage = {
+			ts: 2,
+			type: "say",
+			say: "user_edit_todos",
+			text: JSON.stringify({ tool: "updateTodoList", todos: edited }),
+		}
+		expect(getLatestTodo([todoAsk(1, original, { isAnswered: true }), message])).toEqual(edited)
+	})
+
 	it("retains a legacy saved list when no answered list is available", () => {
 		expect(getLatestTodo([todoAsk(1, original), todoAsk(2, [], { partial: true })])).toEqual(original)
 	})

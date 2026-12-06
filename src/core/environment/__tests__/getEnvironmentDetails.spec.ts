@@ -411,6 +411,7 @@ describe("getEnvironmentDetails", () => {
 		const result = await getEnvironmentDetails(cline as Task)
 		expect(result).toContain("Finish the active task")
 		expect(result).toContain("In Progress")
+		expect(result).not.toContain("Keep them updated")
 		expect(result).not.toContain("call the `update_todo_list` tool")
 	})
 

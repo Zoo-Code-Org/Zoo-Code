@@ -1,7 +1,20 @@
-import { parseMarkdownChecklist, parseTodoListInput, TODO_ARGUMENT_EXAMPLE } from "../todoChecklist"
+import {
+	parseMarkdownChecklist,
+	parseTodoListInput,
+	parseTodoListPreview,
+	TODO_ARGUMENT_EXAMPLE,
+} from "../todoChecklist"
 import updateTodoTool from "../../prompts/tools/native-tools/update_todo_list"
 
 describe("TODO input contract", () => {
+	it("keeps an incomplete checklist preview bounded", () => {
+		expect(parseTodoListPreview("[ ] Finished line\n[-]")).toEqual([
+			expect.objectContaining({ content: "Finished line" }),
+		])
+		expect(parseTodoListPreview("[ ] task\n".repeat(101))).toEqual([])
+		expect(parseTodoListPreview("[ ] " + "a".repeat(12001))).toEqual([])
+		expect(parseTodoListPreview("[ ] " + " ".repeat(100001) + "task")).toEqual([])
+	})
 	it("accepts the exact JSON example advertised in the native schema", () => {
 		const args: unknown = JSON.parse(TODO_ARGUMENT_EXAMPLE)
 		if (!args || typeof args !== "object" || !("todos" in args)) throw new Error("invalid example")
@@ -15,7 +28,7 @@ describe("TODO input contract", () => {
 	})
 
 	it("accepts long checklist text, issue numbers, URLs, Unicode and standard bullet prefixes", () => {
-		const content = "#17: clickable Apply/Listing URLs https://example.com/?a=1&b=2 — 日本語 ".repeat(1_000)
+		const content = "#17: clickable Apply/Listing URLs https://example.com/?a=1&b=2 — 日本語 ".repeat(150)
 		const todos = parseTodoListInput(`- [x] Prior work\n* [-] ${content}\n+ [ ] Run tests`)
 		expect(todos).toHaveLength(3)
 		expect(todos[1]?.content).toBe(content.trim())

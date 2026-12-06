@@ -16,11 +16,13 @@ export function getLatestTodo(clineMessages: ClineMessage[]): TodoItem[] {
 		}
 		try {
 			const item = JSON.parse(msg.text ?? "{}") as { tool?: unknown; todos?: unknown }
-			if (item.tool !== "updateTodoList" || !Array.isArray(item.todos)) continue
-			if (isEdit || msg.isAnswered === true) return item.todos as TodoItem[]
+			if (item.tool !== "updateTodoList") continue
+			const list = todoItemSchema.array().safeParse(item.todos)
+			if (!list.success) continue
+			if (isEdit || msg.isAnswered === true) return list.data
 			// Older saved tasks did not always stamp isAnswered. Use one only if
 			// no accepted list can be found, so a new pending ask cannot clear it.
-			legacyList ??= item.todos as TodoItem[]
+			legacyList ??= list.data
 		} catch {
 			// Ignore malformed tool text and continue to the previous accepted list.
 		}
