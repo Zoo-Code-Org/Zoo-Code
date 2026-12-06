@@ -73,7 +73,11 @@
    sweep keeps only a non-expired execution, cfg NoBoundedRelease
    (Lifecycle Resource Cleanup pre-merge check, review 6200865221).
    Gap: the pending-call rule for the timeout test
-   (discussion_r4809359735) is a test rule, not model behavior. *)
+   (discussion_r4809359735) is a test rule, not model behavior.
+   Review ratchet (PR #2862, CodeRabbit round 4): 0 covered, 0 added,
+   1 gap. Gap: the exact-deferral-boundary test rule (1 ms before and
+   after expiry, discussion_r4816998303) is a test rule, not model
+   behavior. *)
 
 EXTENDS Naturals, FiniteSets
 

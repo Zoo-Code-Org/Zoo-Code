@@ -900,26 +900,32 @@ describe("TerminalRegistry", () => {
 			vi.useFakeTimers()
 			try {
 				vi.spyOn(Terminal, "isActiveShellCmdExe").mockReturnValue(false)
+				// A known timeout pins the deferral boundary: the stall is
+				// recorded when the stream-start timeout fires (t=1000), the
+				// deferral lasts exactly one more timeout (expiry t=2000).
+				vi.spyOn(Terminal, "getShellIntegrationTimeout").mockReturnValue(1_000)
 				const vsce = makeVsceTerminal()
 				vsce.shellIntegration = stalledIntegration()
 				const terminal = new Terminal(100, vsce as unknown as vscode.Terminal, "/test/path")
 				TerminalRegistry["terminals"].push(terminal)
 				terminal.taskId = "task"
 				const run = terminal.runCommand("echo hi", makeCallbacks())
-				await vi.advanceTimersByTimeAsync(Terminal.getShellIntegrationTimeout() + 100)
+				await vi.advanceTimersByTimeAsync(1_000 + 100)
 				await run
 				// VS Code never fires onDidEndTerminalShellExecution here.
 				expect(terminal.activeShellExecution).toBeDefined()
 
-				// Within the deferral the execution still protects the terminal.
-				const during = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
-				expect(during).not.toBe(terminal)
+				// One millisecond before the deferral expires the execution
+				// still protects the terminal.
+				await vi.advanceTimersByTimeAsync(999 - 100)
+				const before = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
+				expect(before).not.toBe(terminal)
 				expect(terminal.terminal.dispose).not.toHaveBeenCalled()
 				expect(TerminalRegistry["terminals"]).toContain(terminal)
 
-				// Past the deferral the execution no longer protects the terminal:
-				// the next selection recycles it like any other dead terminal.
-				await vi.advanceTimersByTimeAsync(60_000)
+				// One millisecond later the deferral has expired: the next
+				// selection recycles it like any other dead terminal.
+				await vi.advanceTimersByTimeAsync(1)
 				const after = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
 
 				expect(after).not.toBe(terminal)
