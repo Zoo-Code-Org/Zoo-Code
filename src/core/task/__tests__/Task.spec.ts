@@ -84,7 +84,9 @@ type TaskTestAccess = {
 		requestModelInfo: ModelInfo,
 	) => Array<{ role: string; content: unknown } | { type: "reasoning"; encrypted_content: string }>
 	attemptApiRequestWithActiveApi: () => AsyncGenerator<ApiStreamChunk>
-	condenseContextWithActiveApi: () => Promise<void>
+	condenseContextWithActiveApi: () => Promise<{ condensed: boolean; prevContextTokens: number }>
+	overwriteApiConversationHistoryDurable: (newHistory: ApiMessage[]) => Promise<boolean>
+	saveApiConversationHistory: (merge?: boolean) => Promise<boolean>
 	retiredApis: Set<unknown>
 }
 
@@ -195,6 +197,9 @@ vi.mock("vscode", () => {
 
 	return {
 		TabInputTextDiff: vi.fn(),
+		RelativePattern: vi.fn(function (base, pattern) {
+			return { base, pattern }
+		}),
 		CodeActionKind: {
 			QuickFix: { value: "quickfix" },
 			RefactorRewrite: { value: "refactor.rewrite" },
@@ -2211,7 +2216,10 @@ describe("Cline", () => {
 			const oldDispose = disposableApi(task)
 			let release!: () => void
 			vi.spyOn(getTaskTestAccess(task), "condenseContextWithActiveApi").mockImplementation(
-				() => new Promise<void>((resolve) => (release = resolve)),
+				() =>
+					new Promise<{ condensed: boolean; prevContextTokens: number }>((resolve) => {
+						release = () => resolve({ condensed: false, prevContextTokens: 0 })
+					}),
 			)
 
 			const condensing = task.condenseContext()
@@ -3416,6 +3424,233 @@ describe("Cline", () => {
 			expect(metadata?.mode).toBe("ask")
 		})
 
+		// Regression: a delegated task that keeps a provider profile different from
+		// the provider's current selection must resolve profile-scoped condense
+		// thresholds for the task, not for the global selection. A 55k/128k context
+		// sits above the child profile's 40% threshold and below the global
+		// profile's 90% threshold, so whether the normal request path condenses
+		// reveals which profile's threshold the threshold check used.
+		async function createProfileSplitCondenseTask() {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({
+					mode: "code",
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 0,
+					autoCondenseContext: true,
+					autoCondenseContextPercent: 100,
+					profileThresholds: { "profile-global": 90, "profile-child": 40 },
+					currentApiConfigName: "global-profile",
+					listApiConfigMeta: [
+						{ id: "profile-global", name: "global-profile" },
+						{ id: "profile-child", name: "child-profile" },
+					],
+				}),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			await task.getTaskMode()
+			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 55_000,
+			})
+			vi.spyOn(task.api, "getModel").mockReturnValue({
+				id: mockApiConfig.apiModelId!,
+				info: {
+					supportsImages: false,
+					supportsPromptCache: true,
+					contextWindow: 128_000,
+					maxTokens: 4096,
+					inputPrice: 0.3,
+					outputPrice: 1.5,
+				} as ModelInfo,
+			})
+			task.apiConversationHistory = [
+				{ role: "user", content: [{ type: "text", text: "test message" }], ts: Date.now() },
+			]
+			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			const stream = (async function* () {
+				yield { type: "text", text: "response" } as ApiStreamChunk
+			})()
+			vi.spyOn(task.api, "createMessage").mockReturnValue(stream)
+			// The summarizeConversation module mock is never cleared, so pin the
+			// call count this request starts from.
+			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+			return { task, summarizeCallsBefore }
+		}
+
+		it("condenses the normal request path with the task's own profile threshold when it keeps another profile", async () => {
+			const { task, summarizeCallsBefore } = await createProfileSplitCondenseTask()
+			// A delegated child kept a different provider profile than the
+			// provider's current selection: its 40% threshold must win.
+			task["taskApiConfigReady"] = Promise.resolve()
+			task["_taskApiConfigName"] = "child-profile"
+
+			await task.attemptApiRequest(0).next()
+
+			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore + 1)
+		})
+
+		it("keeps the provider's current profile threshold for the normal request path when the task has no own profile", async () => {
+			const { task, summarizeCallsBefore } = await createProfileSplitCondenseTask()
+
+			// Accept path for the fallback: the task initializes to the provider's
+			// current profile ("profile-global", 90%), so the ~43% context stays
+			// below the threshold and no condense runs.
+			await task.attemptApiRequest(0).next()
+
+			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore)
+		})
+
+		// Regression: the overflow-recovery path must resolve profile-scoped
+		// condense thresholds from the task's own provider profile, like the normal
+		// request path. A 55k/128k context (~43%) sits below the provider's current
+		// profile threshold (90%) but above the task's kept child profile (40%), so
+		// whether overflow recovery summarizes reveals whose threshold it used.
+		async function createProfileSplitOverflowTask() {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({
+					mode: "code",
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 0,
+					autoCondenseContext: true,
+					autoCondenseContextPercent: 100,
+					profileThresholds: { "profile-global": 90, "profile-child": 40 },
+					currentApiConfigName: "global-profile",
+					listApiConfigMeta: [
+						{ id: "profile-global", name: "global-profile" },
+						{ id: "profile-child", name: "child-profile" },
+					],
+				}),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			await task.getTaskMode()
+			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 55_000,
+			})
+			// Keep the last-message estimate at zero so prevContextTokens stays the
+			// recorded 55k (~43% of 128k): below the provider profile's 90% but above
+			// the task's 40%.
+			vi.spyOn(task.api, "countTokens").mockResolvedValue(0)
+			const overflowModelInfo: ModelInfo = {
+				contextWindow: 128_000,
+				maxTokens: 4096,
+				supportsPromptCache: true,
+			}
+			vi.spyOn(task.api, "getModel").mockReturnValue({
+				id: mockApiConfig.apiModelId!,
+				info: overflowModelInfo,
+			})
+			task.apiConversationHistory = [
+				{ role: "user", content: [{ type: "text", text: "test message" }], ts: Date.now() },
+			]
+			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			const say = vi.spyOn(task, "say").mockResolvedValue(undefined)
+			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+			return { task, say, summarizeCallsBefore, overflowModelInfo }
+		}
+
+		it("condenses overflow recovery with the task's own profile threshold when it keeps another profile", async () => {
+			const { task, summarizeCallsBefore, overflowModelInfo } = await createProfileSplitOverflowTask()
+			// A delegated child kept a different provider profile than the provider's
+			// current selection: recovery must use its 40% threshold (43% > 40) even
+			// though the recorded token count is below the provider's 90% threshold.
+			task["taskApiConfigReady"] = Promise.resolve()
+			task["_taskApiConfigName"] = "child-profile"
+
+			await getTaskTestAccess(task).handleContextWindowExceededError(overflowModelInfo)
+
+			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore + 1)
+		})
+
+		it("keeps the provider's current profile threshold for overflow recovery when the task has no own profile", async () => {
+			const { task, summarizeCallsBefore, overflowModelInfo } = await createProfileSplitOverflowTask()
+
+			// Accept path for the fallback: the task uses the provider's current
+			// profile ("profile-global", 90%), so the ~43% context stays below the
+			// threshold and overflow recovery does not summarize.
+			await getTaskTestAccess(task).handleContextWindowExceededError(overflowModelInfo)
+
+			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore)
+		})
+
+		// Regression: when the task's saved provider profile was deleted, the
+		// lookup must fall back to the
+		// provider's current profile, not to "default". A 55k/128k context (~43%)
+		// sits above the provider profile's 40% threshold but below the unrelated
+		// "default" profile's 90%, so whether the request condenses reveals which
+		// fallback the lookup took.
+		it("falls back to the provider's current profile threshold when the task's saved profile was deleted", async () => {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({
+					mode: "code",
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 0,
+					autoCondenseContext: true,
+					autoCondenseContextPercent: 100,
+					profileThresholds: { "profile-global": 40, default: 90 },
+					currentApiConfigName: "global-profile",
+					listApiConfigMeta: [{ id: "profile-global", name: "global-profile" }],
+				}),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			await task.getTaskMode()
+			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+			vi.spyOn(task, "getTokenUsage").mockReturnValue({
+				totalCost: 0,
+				totalTokensIn: 0,
+				totalTokensOut: 0,
+				contextTokens: 55_000,
+			})
+			vi.spyOn(task.api, "getModel").mockReturnValue({
+				id: mockApiConfig.apiModelId!,
+				info: {
+					supportsImages: false,
+					supportsPromptCache: true,
+					contextWindow: 128_000,
+					maxTokens: 4096,
+					inputPrice: 0.3,
+					outputPrice: 1.5,
+				} as ModelInfo,
+			})
+			task.apiConversationHistory = [
+				{ role: "user", content: [{ type: "text", text: "test message" }], ts: Date.now() },
+			]
+			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			const stream = (async function* () {
+				yield { type: "text", text: "response" } as ApiStreamChunk
+			})()
+			vi.spyOn(task.api, "createMessage").mockReturnValue(stream)
+			// The task remembers a profile name that is no longer in the profile list.
+			task["taskApiConfigReady"] = Promise.resolve()
+			task["_taskApiConfigName"] = "deleted-profile"
+
+			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+			await task.attemptApiRequest(0).next()
+
+			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore + 1)
+		})
+
 		it("condenses with an undefined state snapshot when the provider is gone", async () => {
 			const task = new Task({
 				provider: mockProvider,
@@ -3447,7 +3682,11 @@ describe("Cline", () => {
 				newContextTokens: 1,
 				condenseId: "condense-id",
 			})
-			const overwriteSpy = vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			// Manual condense persists the replacement through the durable overwrite, so the
+			// test seams the durable method itself and reports success.
+			const overwriteSpy = vi
+				.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable")
+				.mockResolvedValue(true)
 			vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
 
 			await expect(task.condenseContext()).resolves.toBeUndefined()
@@ -3752,7 +3991,7 @@ describe("Cline", () => {
 			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
 				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
 			])
-			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable").mockResolvedValue(true)
 			vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 			vi.mocked(summarizeConversation).mockResolvedValueOnce({
 				messages: task.apiConversationHistory,
@@ -3812,6 +4051,7 @@ describe("Cline", () => {
 					{ sourcePath: "/workspace/.roorules", code: "EACCES" },
 				])
 				vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+				vi.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable").mockResolvedValue(true)
 				vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 				task["pendingInstructionRefresh"] = false
 				task["instructionRefreshWarned"] = true
@@ -3874,6 +4114,7 @@ describe("Cline", () => {
 		it.each(["manual", "recovery"] as const)("arms refresh only for a successful %s summary", async (trigger) => {
 			const { task, saySpy } = await armRefreshRequest([])
 			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable").mockResolvedValue(true)
 			vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 			for (const summary of ["", "fresh summary"]) {
 				task["pendingInstructionRefresh"] = false
@@ -6187,6 +6428,87 @@ describe("Cline", () => {
 			expect(task.cancellationGeneration).toBe(2)
 		})
 
+		it("stops durable-overwrite retries once disposal lands during the backoff sleep", async () => {
+			// The condense path's history replacement must not keep writing (nor
+			// schedule further attempts) after the task is disposed: disposal cuts
+			// the backoff short, the aborted attempt reports as not durable, and the
+			// in-memory history rolls back instead of lingering unsaved.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const previousHistory = task["apiConversationHistory"]
+			const replacement: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "condensed summary" }], ts: 1 },
+			]
+
+			vi.useFakeTimers()
+			try {
+				// Every save attempt fails, so the loop would keep backing off.
+				const saveSpy = vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(false)
+				const overwriting = getTaskTestAccess(task).overwriteApiConversationHistoryDurable(replacement)
+
+				// Let the failed initial write settle so the loop parks in its first
+				// backoff sleep; with fake timers no retry can slip in behind us.
+				await vi.advanceTimersByTimeAsync(0)
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				expect(task["durableOverwriteSleepResolve"]).toBeDefined()
+
+				await task.dispose()
+
+				await expect(overwriting).resolves.toBe(false)
+				// Disposal cut the backoff short and the cancelled re-check stopped
+				// the loop: no further save attempt.
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				// The aborted attempt is not a durable save: the in-memory history
+				// rolls back to the pre-overwrite state.
+				expect(task["apiConversationHistory"]).toBe(previousHistory)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("skips the durable-overwrite rollback when a rewind lands during the retry window", async () => {
+			// Every save attempt fails, and a rewind lands while the loop backs
+			// off. The rollback must not restore
+			// the pre-condense snapshot over the newer rewound history.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const replacement: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "condensed summary" }], ts: 1 },
+			]
+			const rewoundHistory: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "kept after rewind" }], ts: 2 },
+			]
+
+			vi.useFakeTimers()
+			try {
+				const saveSpy = vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(false)
+				const overwriting = getTaskTestAccess(task).overwriteApiConversationHistoryDurable(replacement)
+
+				// Park in the first backoff, then land the rewind during the retry window.
+				await vi.advanceTimersByTimeAsync(0)
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				await task.overwriteApiConversationHistory(rewoundHistory, false)
+				const afterRewind = task["apiConversationHistory"]
+
+				// Run every remaining backoff: all saves fail, so the call ends not durable.
+				await vi.advanceTimersByTimeAsync(100 + 500 + 1500)
+				await expect(overwriting).resolves.toBe(false)
+
+				// The newer rewound history survives: the stale rollback was skipped.
+				expect(task["apiConversationHistory"]).toBe(afterRewind)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
 		it("flushes pending state before TaskAborted and disposal while queue state is intact", async () => {
 			const task = new Task({
 				provider: mockProvider,
@@ -6447,7 +6769,10 @@ describe("Cline", () => {
 				expect(cancelSpy).toHaveBeenCalled()
 			})
 			describe("abortSignal", () => {
-				it("should pass AbortController signal to condenseContext metadata when a current request exists", async () => {
+				it("should pass the task-owned condense signal to condenseContext metadata, not the request's", async () => {
+					// A manual condense runs under its own lease-owned controller so a
+					// Stop click aborts the summary even while an unrelated request
+					// controller exists; the lease clears the controller when it ends.
 					const task = new Task({
 						provider: mockProvider,
 						apiConfiguration: mockApiConfig,
@@ -6458,14 +6783,36 @@ describe("Cline", () => {
 					task.currentRequestAbortController = new AbortController()
 					vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
 
+					// Capture the signals at call time: the shared mock resolves
+					// immediately, so the lease's finally clears the field before an
+					// awaited assertion could read it.
+					let summarySignal: AbortSignal | undefined
+					let metadataSignal: AbortSignal | undefined
+					vi.mocked(summarizeConversation).mockImplementationOnce(async (options) => {
+						summarySignal = options.abortSignal
+						metadataSignal = options.metadata?.abortSignal
+						return {
+							messages: [
+								{ role: "user", content: [{ type: "text", text: "continued" }], ts: Date.now() },
+							],
+							summary: "summary",
+							cost: 0,
+							newContextTokens: 1,
+						}
+					})
+
 					await task.condenseContext()
 
-					expect(summarizeConversation).toHaveBeenCalled()
-					const [options] = vi.mocked(summarizeConversation).mock.calls.at(-1)!
-					expect(options.metadata?.abortSignal).toBe(task.currentRequestAbortController!.signal)
+					expect(summarySignal).toBeDefined()
+					expect(metadataSignal).toBe(summarySignal)
+					expect(metadataSignal).not.toBe(task.currentRequestAbortController!.signal)
+					expect(task["condenseAbortController"]).toBeUndefined()
 				})
 
-				it("should omit abortSignal from condenseContext metadata when no current request exists", async () => {
+				it("should always provide an abortSignal in condenseContext metadata, even with no current request", async () => {
+					// The lease creates a task-owned controller for every manual
+					// condense, so the summarization call is abortable regardless of
+					// whether a request-loop controller exists.
 					const task = new Task({
 						provider: mockProvider,
 						apiConfiguration: mockApiConfig,
@@ -6475,12 +6822,24 @@ describe("Cline", () => {
 
 					vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
 
+					// Captured at call time for the same reason as the test above.
+					let summarySignal: AbortSignal | undefined
+					vi.mocked(summarizeConversation).mockImplementationOnce(async (options) => {
+						summarySignal = options.abortSignal
+						return {
+							messages: [
+								{ role: "user", content: [{ type: "text", text: "continued" }], ts: Date.now() },
+							],
+							summary: "summary",
+							cost: 0,
+							newContextTokens: 1,
+						}
+					})
+
 					await task.condenseContext()
 
-					expect(summarizeConversation).toHaveBeenCalled()
-					const [options] = vi.mocked(summarizeConversation).mock.calls.at(-1)!
-					expect(options.metadata).toBeDefined()
-					expect("abortSignal" in (options.metadata ?? {})).toBe(false)
+					expect(summarySignal).toBeDefined()
+					expect(task["condenseAbortController"]).toBeUndefined()
 				})
 
 				it("should pass AbortController signal to createMessage metadata", async () => {
@@ -8397,6 +8756,9 @@ describe("Cline", () => {
 			})
 			vi.mocked(SYSTEM_PROMPT).mockReturnValueOnce(promptGate)
 			vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+			// The durable overwrite retries with real sleeps, which would never fire once
+			// the test freezes the clock; seam it to succeed so condense completes.
+			vi.spyOn(getTaskTestAccess(task), "overwriteApiConversationHistoryDurable").mockResolvedValue(true)
 			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
 			vi.useFakeTimers()
@@ -9595,6 +9957,237 @@ describe("Queued message processing after condense", () => {
 			{ text: "queued text", source: "user" },
 		])
 		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it("drains the queue after a condense whose summarization failed", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+		// Hold the summarization request pending so the ordering is observable:
+		// the drain must not submit while the (about-to-fail) condense still runs.
+		let settleSummarize!: (result: Awaited<ReturnType<typeof summarizeConversation>>) => void
+		const summarizePending = new Promise<Awaited<ReturnType<typeof summarizeConversation>>>((resolve) => {
+			settleSummarize = resolve
+		})
+		vi.mocked(summarizeConversation).mockReturnValueOnce(summarizePending)
+
+		vi.useFakeTimers()
+		const condensing = task.condenseContext()
+		// Flush the promise chain so the condense reaches its summarize await,
+		// then queue a message mid-condense.
+		await vi.advanceTimersByTimeAsync(0)
+		task.messageQueueService.addMessage("queued after failure")
+
+		// The condense has not settled (summarize is still pending), so the drain
+		// has not fired.
+		expect(submitSpy).not.toHaveBeenCalled()
+
+		// The summarize request fails, so the condense reports the error and
+		// returns without replacing the history.
+		settleSummarize({
+			messages: [{ role: "user", content: [{ type: "text", text: "unchanged" }], ts: Date.now() }],
+			summary: "",
+			cost: 0,
+			error: "Condensing failed: rate limited",
+		})
+		await condensing
+
+		vi.runAllTimers()
+		vi.useRealTimers()
+
+		// The failure path must still deliver the queued message: nothing else
+		// will trigger a submit, so skipping the drain strands the user's prompt.
+		expect(submitSpy).toHaveBeenCalledWith("queued after failure", undefined, undefined, undefined, undefined)
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it("rolls back, reports the error, and drains the queue when the durable condense write fails", async () => {
+		// Every save attempt fails, so the durable overwrite returns false: the
+		// in-memory history must roll back to its pre-condense state, the user
+		// must see a condense_context_error row, and the queued message must
+		// still be submitted.
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		// The module-mocked summarizeConversation succeeds, so the failure is
+		// isolated to the persistence write the condense commits through.
+		const preCondenseHistory = task.apiConversationHistory
+		// Every save attempt (initial plus the backoff retries) fails; install
+		// before the condense starts so no write slips through with the real save.
+		const saveSpy = vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(false)
+
+		vi.useFakeTimers()
+		const condensing = task.condenseContext()
+		// Let the condense reach its summarize await, then queue a message so the
+		// failure-path drain has something to deliver.
+		await vi.advanceTimersByTimeAsync(0)
+		task.messageQueueService.addMessage("queued after write failure")
+
+		// Advance through the durable-overwrite retry sleeps so it settles at false.
+		await vi.runAllTimersAsync()
+		await condensing
+		vi.useRealTimers()
+
+		// Initial write plus the three backoff retries, none durable.
+		expect(saveSpy).toHaveBeenCalledTimes(4)
+		// Rollback: the live history is the pre-condense array again, so the
+		// unsaved summary cannot leak into a later merging write.
+		expect(task.apiConversationHistory).toBe(preCondenseHistory)
+		// The user sees the persistence error, and only it (no success row).
+		expect(saySpy).toHaveBeenCalledWith(
+			"condense_context_error",
+			"common:errors.condense_failed",
+			undefined,
+			false,
+			undefined,
+			undefined,
+			{ isNonInteractive: true },
+		)
+		expect(saySpy.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
+		// The rolled-back condense must not strand the queued prompt.
+		expect(submitSpy).toHaveBeenCalledWith("queued after write failure", undefined, undefined, undefined, undefined)
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it("stops before summarizing when the pending tool-result flush fails", async () => {
+		// A failed flush means history is unpersisted or pair-incomplete, so a
+		// summary built on it would be rejected for dangling tool_use blocks:
+		// the condense must stop, report the failure, and drain the queue.
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
+		const flushSpy = vi.spyOn(task, "flushPendingToolResultsToHistory").mockResolvedValue(false)
+		const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+		task.messageQueueService.addMessage("queued after flush failure")
+
+		// Fake timers so the drain's setTimeout(0) is observable deterministically.
+		vi.useFakeTimers()
+		await task.condenseContext()
+		vi.runAllTimers()
+		vi.useRealTimers()
+
+		expect(flushSpy).toHaveBeenCalled()
+		// The failure is surfaced (not a silent revert) and no summarization
+		// request is issued against the incomplete history.
+		expect(saySpy).toHaveBeenCalledWith(
+			"condense_context_error",
+			"common:errors.condense_failed",
+			undefined,
+			false,
+			undefined,
+			undefined,
+			{ isNonInteractive: true },
+		)
+		expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore)
+		// The failed condense must not strand the queued prompt.
+		expect(submitSpy).toHaveBeenCalledWith("queued after flush failure", undefined, undefined, undefined, undefined)
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it("stops silently when the tool-result flush fails on a cancelled task", async () => {
+		// The flush reports false when the task aborts mid-flush; the condense
+		// must stop without an error row (a cancel never surfaces one) and
+		// without summarizing.
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+		// Mirror flushPendingToolResultsToHistory's abort branch: `abort` is a
+		// getter on the prototype, so shadow it with a writable own property.
+		Object.defineProperty(task, "abort", { value: true, configurable: true, writable: true })
+		vi.spyOn(task, "flushPendingToolResultsToHistory").mockResolvedValue(false)
+
+		await task.condenseContext()
+
+		expect(saySpy).not.toHaveBeenCalled()
+		expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore)
+	})
+
+	it("discards a condense summary when a rewind replaces the history mid-summarize", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+		})
+
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
+		// Hold the summarization request pending so a rewind can land mid-summarize.
+		let settleSummarize!: (result: Awaited<ReturnType<typeof summarizeConversation>>) => void
+		const summarizePending = new Promise<Awaited<ReturnType<typeof summarizeConversation>>>((resolve) => {
+			settleSummarize = resolve
+		})
+		vi.mocked(summarizeConversation).mockReturnValueOnce(summarizePending)
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		// The summarizeConversation module mock is never cleared, so pin the
+		// call count this condense starts from.
+		const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
+
+		const condensing = task.condenseContext()
+		// Wait until the summarize request has actually started, so the condense
+		// has already snapshotted the history revision it guards.
+		await vi.waitFor(() =>
+			expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore + 1),
+		)
+
+		// A rewind (or any history replacement) lands while the summary request
+		// runs: the summary was built from the pre-rewind snapshot, so committing
+		// it would resurrect what the rewind removed.
+		const rewoundHistory: ApiMessage[] = [
+			{ role: "user", content: [{ type: "text", text: "kept after rewind" }], ts: Date.now() },
+		]
+		await task.overwriteApiConversationHistory(rewoundHistory)
+
+		settleSummarize({
+			messages: [{ role: "user", content: [{ type: "text", text: "stale summary" }], ts: Date.now() }],
+			summary: "stale summary",
+			cost: 0,
+			newContextTokens: 10,
+			condenseId: "stale-condense-id",
+		})
+		await condensing
+
+		// The rewound history survives untouched: no stale summary commit.
+		const firstTexts = task.apiConversationHistory.map((message) => {
+			const content = message.content
+			const firstBlock = Array.isArray(content) ? content[0] : undefined
+			return typeof firstBlock === "object" && firstBlock !== null && "text" in firstBlock
+				? firstBlock.text
+				: content
+		})
+		expect(firstTexts).toEqual(["kept after rewind"])
+		expect(saySpy.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
 	})
 
 	it("retries a drain that an edit blocked, once the edit commits", async () => {
