@@ -1,4 +1,5 @@
 import * as path from "path"
+import matter from "gray-matter"
 
 // Use vi.hoisted to ensure mocks are available during hoisting
 const {
@@ -82,6 +83,20 @@ vi.mock("fs/promises", () => ({
 vi.mock("os", () => ({
 	homedir: mockHomedir,
 }))
+
+// Keep the real gray-matter parser by default, but let individual tests script
+// the failure shape (e.g. a non-Error throw) to exercise recordDiagnostic's
+// defensive fallbacks (see issue #859). vi.importActual resolves the CJS module
+// to a namespace that exposes the parser as `default`, which the module's
+// declared `export =` type does not carry, so the namespace is bridged through
+// `unknown` once; the double assertion then bridges the mock back to the
+// module's declared type.
+vi.mock("gray-matter", async () => {
+	const actual = await vi.importActual("gray-matter")
+	const realParse = (actual as { default: typeof matter }).default
+	const parse = Object.assign(vi.fn(realParse), actual) as unknown as typeof matter
+	return { default: parse }
+})
 
 // Mock vscode
 vi.mock("vscode", () => ({
@@ -227,6 +242,74 @@ describe("SkillsManager", () => {
 			)
 		},
 	)
+
+	it("should rewrite modeSlugs via gray-matter serialization without reflowing the description", async () => {
+		const skillDir = p(globalSkillsDir, "modes-skill")
+		const skillMd = p(skillDir, "SKILL.md")
+		// Longer than js-yaml's default 80-column fold width: the dump options pin
+		// the single-line shape, so a dropped lineWidth folds the value and fails below.
+		const description =
+			'Use when implementing features. Triggers on: "TDD", "test-driven development", "red-green-refactor"'
+		const originalContent = `---
+name: modes-skill
+description: '${description}'
+---
+
+# Modes Skill
+
+## Instructions
+
+Body here.`
+
+		// Initial discovery so the skill is registered.
+		mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+		mockRealpath.mockImplementation(async (value: string) => value)
+		mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["modes-skill"] : []))
+		mockStat.mockImplementation(async (pathArg: string) => {
+			if (pathArg === skillDir) {
+				return { isDirectory: () => true }
+			}
+			throw new Error("Not found")
+		})
+		mockFileExists.mockImplementation(async (file: string) => file === skillMd)
+		mockReadFile.mockResolvedValue(originalContent)
+		mockWriteFile.mockResolvedValue(undefined)
+
+		await skillsManager.discoverSkills()
+		expect(skillsManager.getAllSkills()).toHaveLength(1)
+
+		// Apply a mode restriction; the file is rewritten with the new slugs.
+		await skillsManager.updateSkillModes("modes-skill", "global", ["code"])
+
+		expect(mockWriteFile).toHaveBeenCalledTimes(1)
+		const rewritten = String(mockWriteFile.mock.calls[0][1])
+		const parsed = matter(rewritten)
+		// The description survives the round-trip exactly and stays quoted.
+		expect(parsed.data.description).toBe(description)
+		expect(rewritten).toContain(`description: '${description}'`)
+		// The new modeSlugs were written and the body is preserved.
+		expect(parsed.data.modeSlugs).toEqual(["code"])
+		expect(rewritten).toContain("Body here.")
+		// lineWidth: -1 keeps the value on a single line: without it js-yaml folds
+		// a description this long across several lines, so pin the exact line and
+		// the absence of any continuation.
+		const descriptionLine = rewritten.split("\n").find((line) => line.startsWith("description:"))
+		expect(descriptionLine).toBe(`description: '${description}'`)
+		expect(rewritten).not.toContain("> ")
+
+		// Clearing the restriction removes modeSlugs from the frontmatter.
+		// The rewrite re-reads the file, so the read mock has to serve what the previous
+		// rewrite actually staged; while it still returned the pre-edit content the
+		// assertion below passed even if production stopped deleting the key.
+		mockReadFile.mockResolvedValue(rewritten)
+
+		await skillsManager.updateSkillModes("modes-skill", "global", [])
+
+		const rewritten2 = String(mockWriteFile.mock.calls[1][1])
+		const parsed2 = matter(rewritten2)
+		expect(parsed2.data.modeSlugs).toBeUndefined()
+		expect(parsed2.data.description).toBe(description)
+	})
 
 	describe("discoverSkills", () => {
 		it("should discover skills from global directory", async () => {
@@ -511,6 +594,386 @@ description: Invalid name format
 			expect(skills).toHaveLength(0)
 		})
 
+		it("should skip skills with invalid YAML frontmatter and log the real cause (issue #859)", async () => {
+			const badSkillDir = p(globalSkillsDir, "test-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => {
+				return dir === globalSkillsDir
+			})
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				return dir === globalSkillsDir ? ["test-skill"] : []
+			})
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					return `---
+name: test-skill
+description: Use when implementing features. Triggers on: "TDD", "test-driven development"
+---
+
+# Test Skill
+
+Instructions here.`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				// The skill is skipped...
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+
+				// ...and the real cause (a YAML syntax error) is reported instead
+				// of the misleading "missing required 'name' field" message.
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("YAMLException"))).toBe(true)
+				expect(logged.some((line) => line.includes("missing required 'name' field"))).toBe(false)
+				// The unescaped-double-quotes hint points at the exact problem.
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(true)
+				// The parse-failure log and the hint's second sentence are part of the
+				// reported cause, not decoration: pin both.
+				expect(logged.some((line) => line.includes("Failed to parse skill at"))).toBe(true)
+				expect(logged.some((line) => line.includes("Wrap the value in single quotes"))).toBe(true)
+
+				// The structured diagnostic captures the parse failure location.
+				const diagnostics = skillsManager.getSkillDiagnostics()
+				expect(diagnostics).toHaveLength(1)
+				expect(diagnostics[0].path).toBe(badSkillMd)
+				expect(diagnostics[0].source).toBe("global")
+				expect(typeof diagnostics[0].message).toBe("string")
+				expect(diagnostics[0].line).toBe(3)
+				// The column is reported 1-based from the parser mark: an off-by-one
+				// mutation would still pass a >= 2 floor only if the mark is >= 3;
+				// pin the floor so a -1 mutation fails.
+				expect(typeof diagnostics[0].column).toBe("number")
+				expect(diagnostics[0].column).toBe(57)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("should keep the quote hint when the description line has whitespace before the colon", async () => {
+			const badSkillDir = p(globalSkillsDir, "ws-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["ws-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					return `---
+name: ws-skill
+description  : Use when implementing features. Triggers on: "TDD"
+---
+
+# Ws Skill`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+				// Property test for the escaped line pattern (FrontmatterKeyMatch.tla,
+				// NoBroadening): the literal key with optional whitespace and a colon
+				// still matches, so the hint points at line 3.
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(true)
+				const diagnostics = skillsManager.getSkillDiagnostics()
+				expect(diagnostics).toHaveLength(1)
+				expect(diagnostics[0].line).toBe(3)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("should log a distinct YAML error for other malformed frontmatter (no quote hint)", async () => {
+			const badSkillDir = p(globalSkillsDir, "broken-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => {
+				return dir === globalSkillsDir
+			})
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				return dir === globalSkillsDir ? ["broken-skill"] : []
+			})
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					return `---
+name broken-skill
+description: Missing colon makes this invalid YAML
+---
+
+# Broken skill`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("YAMLException"))).toBe(true)
+				expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+				// The unescaped-quotes hint only applies when the description line
+				// actually contains double quotes.
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(false)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("should skip a skill whose frontmatter has no description line (raw lookup misses)", async () => {
+			const badSkillDir = p(globalSkillsDir, "no-desc-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["no-desc-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					// A frontmatter with a YAML error and NO description line: the raw
+					// lookup misses (index -1), so the hint path must stay quiet instead
+					// of reading line -1 or undefined.line.
+					return `---
+name no-desc-skill
+description
+broken: [
+---
+
+# No Description`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("YAMLException"))).toBe(true)
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(false)
+				// The undefined description line must short-circuit the hint condition: a mutant
+				// that dereferences it throws inside the parse catch and lands in the outer load
+				// catch, which is observable here.
+				expect(logged.filter((line) => line.includes("Failed to load skill at"))).toEqual([])
+				expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("should keep the quote hint for CRLF frontmatter", async () => {
+			const badSkillDir = p(globalSkillsDir, "crlf-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["crlf-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					// CRLF line endings: the frontmatter matcher tolerates them, so the
+					// raw lookup still finds the description line and the hint fires.
+					return `---\r\nname crlf-skill\r\ndescription: Use when "TDD"\r\n---\r\n\r\n# Crlf`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("YAMLException"))).toBe(true)
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(true)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+		it("keeps the quote hint absent when the fence is not first even though the first block carries the quoted description", async () => {
+			const badSkillDir = p(globalSkillsDir, "two-block-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["two-block-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw enoent()
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					return `# junk
+---
+description: Use when "TDD"
+---
+
+# Later
+---
+tail
+---`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await skillsManager.discoverSkills()
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				// The clean regex is anchored, so a file that does not open with --- yields no
+				// frontmatter and never hints; an unanchored span would match the second fence,
+				// read the quoted description inside it and hint on the parse error.
+				expect(logged.filter((line) => line.includes("unescaped double quotes"))).toEqual([])
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("keeps a direct skill with an unresolvable description line inside the parse-failure surface", async () => {
+			const badSkillDir = p(globalSkillsDir, "solo-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["solo-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw enoent()
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					return `---
+name: solo-skill
+broken: [
+---
+
+# Solo`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await skillsManager.discoverSkills()
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				// The parse failure is recorded and logged once. The description line is absent, so
+				// the hint condition must short-circuit on the undefined lookup instead of
+				// dereferencing it: a mutant that dereferences throws inside the parse catch and
+				// lands in the OUTER load catch ("Failed to load skill at"), which is the
+				// distinguishing observable below.
+				expect(logged.filter((line) => line.includes("Failed to parse skill at"))).toHaveLength(1)
+				expect(logged.filter((line) => line.includes("Failed to load skill at"))).toEqual([])
+				expect(logged.filter((line) => line.includes("Failed to scan skills directory"))).toEqual([])
+				expect(logged.filter((line) => line.includes("Failed to scan skills container"))).toEqual([])
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("should skip skills with unterminated frontmatter and a dangling quote (no line hint)", async () => {
+			const badSkillDir = p(globalSkillsDir, "unclosed-skill")
+			const badSkillMd = p(badSkillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => {
+				return dir === globalSkillsDir
+			})
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				return dir === globalSkillsDir ? ["unclosed-skill"] : []
+			})
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === badSkillDir) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === badSkillMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === badSkillMd) {
+					// Unterminated frontmatter: the opening --- is never closed, and the
+					// dangling double quote makes gray-matter throw. The raw-line lookup
+					// cannot find a closing delimiter, so no quote hint is possible.
+					return `---
+name: unclosed-skill
+description: "unclosed quote
+rest of the file`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				expect(skillsManager.getAllSkills()).toHaveLength(0)
+
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("YAMLException"))).toBe(true)
+				expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+				// Without a closing frontmatter delimiter there is no line to hint at.
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(false)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
 		it("should skip skills with name longer than 64 characters (spec compliance)", async () => {
 			const longName = "a".repeat(65)
 			const longDir = p(globalSkillsDir, longName)
@@ -761,6 +1224,59 @@ description: Second skill from symlinked repo
 			const names = skills.map((s) => s.name).sort()
 			expect(names).toEqual(["skill-a", "skill-b"])
 			expect(skills.every((s) => s.source === "global")).toBe(true)
+		})
+
+		it("keeps a symlinked container free of container-failure logs when the hint block cannot throw", async () => {
+			const containerDir = p(globalSkillsDir, "skills")
+			const repoSkillsDir = p("/repo", "skills")
+			const skillADir = p(repoSkillsDir, "skill-a")
+			const skillAMd = p(skillADir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(
+				async (dir: string) => dir === globalSkillsDir || dir === containerDir,
+			)
+			mockRealpath.mockImplementation(async (pathArg: string) => {
+				if (pathArg === globalSkillsDir) return globalSkillsDir
+				if (pathArg === containerDir) return repoSkillsDir
+				return pathArg
+			})
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) return ["skills"]
+				if (dir === repoSkillsDir) return ["skill-a"]
+				return []
+			})
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === containerDir) return { isDirectory: () => true }
+				if (pathArg === skillADir) return { isDirectory: () => true }
+				throw enoent()
+			})
+			mockSymlinks(containerDir)
+			mockFileExists.mockImplementation(async (file: string) => file === skillAMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === skillAMd) {
+					return `---
+name: skill-a
+broken: [
+---
+
+# Skill A`
+				}
+				throw new Error("File not found")
+			})
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await skillsManager.discoverSkills()
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				// The description line is absent, so getFrontmatterLine returns undefined and the
+				// optional chain at the hint condition short-circuits: the container scan completes
+				// and never logs a container failure. A mutant that dereferences the undefined
+				// description line would land in the container catch.
+				expect(logged.filter((line) => line.includes("Failed to scan skills container"))).toEqual([])
+				expect(logged.filter((line) => line.includes("Failed to parse skill at"))).toHaveLength(1)
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
 		})
 
 		it("should not treat ordinary (non-symlinked) nested directories as containers", async () => {
@@ -2148,6 +2664,108 @@ Instructions`)
 			expect(writeCall[1]).toContain("- code")
 		})
 
+		it("round-trips the issue description and mode slugs through YAML frontmatter", async () => {
+			mockDirectoryExists.mockResolvedValue(false)
+			mockRealpath.mockImplementation(async (p: string) => p)
+			mockReaddir.mockResolvedValue([])
+			mockFileExists.mockResolvedValue(false)
+			mockMkdir.mockResolvedValue(undefined)
+			mockWriteFile.mockResolvedValue(undefined)
+			const description = 'Triggers on: "TDD", "test-driven development"'
+
+			await skillsManager.createSkill("tdd-skill", "global", description, ["code", "debug"])
+
+			const generatedContent = mockWriteFile.mock.calls[0][1] as string
+			const parsed = matter(generatedContent)
+			expect(parsed.data).toEqual({
+				name: "tdd-skill",
+				description,
+				modeSlugs: ["code", "debug"],
+			})
+			expect(parsed.content).toBe("\n# Tdd Skill\n\n## Instructions\n\nAdd your skill instructions here.\n")
+		})
+
+		it.each([
+			["colon-space", "Use when: tests fail"],
+			["quotes", "Use \"red-green-refactor\" and 'small steps'"],
+			["hash", "Use tests # not comments"],
+			["leading punctuation", "- Start from a failing test"],
+			["multiline", "First line\nSecond line: with # and quotes"],
+		])("preserves YAML-sensitive %s descriptions", async (_caseName, description) => {
+			mockDirectoryExists.mockResolvedValue(false)
+			mockRealpath.mockImplementation(async (p: string) => p)
+			mockReaddir.mockResolvedValue([])
+			mockFileExists.mockResolvedValue(false)
+			mockMkdir.mockResolvedValue(undefined)
+			mockWriteFile.mockResolvedValue(undefined)
+
+			await skillsManager.createSkill("yaml-sensitive", "global", description)
+
+			const generatedContent = mockWriteFile.mock.calls[0][1] as string
+			expect(matter(generatedContent).data.description).toBe(description)
+		})
+
+		it("should escape double quotes in the description so the created skill loads (issue #859)", async () => {
+			mockDirectoryExists.mockResolvedValue(false)
+			mockRealpath.mockImplementation(async (p: string) => p)
+			mockReaddir.mockResolvedValue([])
+			mockFileExists.mockResolvedValue(false)
+			mockMkdir.mockResolvedValue(undefined)
+			mockWriteFile.mockResolvedValue(undefined)
+
+			// Deliberately longer than js-yaml's default 80-column fold width: without
+			// lineWidth: -1 the serializer wraps this into a rolled scalar.
+			const description =
+				'Use when implementing features. Triggers on: "TDD", "test-driven development", "red-green-refactor" and "refactoring" workflows'
+			const createdPath = await skillsManager.createSkill("test-skill", "global", description)
+
+			// The written frontmatter must be valid YAML that round-trips the
+			// description, with the raw value quoted instead of unescaped.
+			const writtenContent = String(mockWriteFile.mock.calls[0][1])
+			const parsed = matter(writtenContent)
+			expect(parsed.data.name).toBe("test-skill")
+			expect(parsed.data.description).toBe(description)
+			expect(writtenContent).toContain(`description: '${description}'`)
+
+			// Re-discovery loads the created skill instead of silently skipping it.
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["test-skill"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === p(globalSkillsDir, "test-skill")) {
+					return { isDirectory: () => true }
+				}
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === createdPath)
+			mockReadFile.mockImplementation(async (file: string) =>
+				file === createdPath ? writtenContent : Promise.reject(new Error("File not found")),
+			)
+
+			await skillsManager.discoverSkills()
+
+			const skills = skillsManager.getAllSkills()
+			expect(skills).toHaveLength(1)
+			expect(skills[0].name).toBe("test-skill")
+			expect(skills[0].description).toBe(description)
+		})
+
+		it("should quote descriptions that would otherwise parse as YAML non-strings", async () => {
+			mockDirectoryExists.mockResolvedValue(false)
+			mockRealpath.mockImplementation(async (p: string) => p)
+			mockReaddir.mockResolvedValue([])
+			mockFileExists.mockResolvedValue(false)
+			mockMkdir.mockResolvedValue(undefined)
+			mockWriteFile.mockResolvedValue(undefined)
+
+			await skillsManager.createSkill("flag-skill", "global", "yes")
+
+			const writtenContent = String(mockWriteFile.mock.calls[0][1])
+			const parsed = matter(writtenContent)
+			// Without quoting, js-yaml resolves "yes" to a boolean and the skill
+			// is rejected with a misleading "missing required 'description' field".
+			expect(typeof parsed.data.description).toBe("string")
+			expect(parsed.data.description).toBe("yes")
+		})
 		it("should create a project skill", async () => {
 			mockDirectoryExists.mockResolvedValue(false)
 			mockRealpath.mockImplementation(async (p: string) => p)
@@ -2241,6 +2859,471 @@ Instructions`)
 
 			expect(created).toBe(rooSkillMd)
 			expect(mockWriteFile).toHaveBeenCalledWith(rooSkillMd, expect.any(String), "utf-8")
+		})
+	})
+
+	describe("skill diagnostics", () => {
+		it("reports malformed YAML with location while retaining valid skills", async () => {
+			const validSkillDir = p(globalSkillsDir, "valid-skill")
+			const malformedSkillDir = p(globalSkillsDir, "malformed-skill")
+			const validSkillPath = p(validSkillDir, "SKILL.md")
+			const malformedSkillPath = p(malformedSkillDir, "SKILL.md")
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["valid-skill", "malformed-skill"] : [],
+			)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) =>
+				[validSkillPath, malformedSkillPath].includes(file),
+			)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === validSkillPath) {
+					return "---\nname: valid-skill\ndescription: Still visible\n---\nValid instructions"
+				}
+				return '---\nname: malformed-skill\ndescription: Triggers on: "TDD"\n---\nBroken instructions'
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([
+				expect.objectContaining({ name: "valid-skill", description: "Still visible" }),
+			])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				expect.objectContaining({
+					path: malformedSkillPath,
+					source: "global",
+					message: expect.any(String),
+					line: 3,
+					column: expect.any(Number),
+				}),
+			])
+		})
+
+		it("serializes overlapping scans so an older scan cannot append stale diagnostics", async () => {
+			const skillDir = p(globalSkillsDir, "flaky-skill")
+			const skillPath = p(skillDir, "SKILL.md")
+			const staleContent = `---
+name: flaky-skill
+description: "Broken "quote" frontmatter
+---
+
+Body.`
+			const goodContent = `---
+name: flaky-skill
+description: Healthy after repair
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["flaky-skill"] : []))
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+
+			// What this row proves is queue-ordered publication: passes run in the order they
+			// were requested, so a pass requested while an earlier pass is still reading runs
+			// after that pass published, and the later pass' result is the one that survives.
+			// The first read is parked to hold the earlier pass mid-request. Nothing about the
+			// later pass is observable before the earlier one publishes - discoverSkills queues
+			// a pass before it issues any filesystem call - so the queue at SkillsManager.ts:212
+			// is what this row guards: removing it reddens the row, while running the two scans
+			// one after the other leaves it green.
+			let resolveFirstRead!: (content: string) => void
+			const firstRead = new Promise<string>((resolve) => {
+				resolveFirstRead = resolve
+			})
+			let reads = 0
+			let publishedWhileQueued: ReturnType<typeof skillsManager.getSkillDiagnostics> = []
+			mockReadFile.mockImplementation(async () => {
+				reads += 1
+				if (reads === 2) {
+					// The pass that queued behind the stale one sees whatever the stale pass
+					// already published; serialisation is what makes it the stale diagnostics.
+					publishedWhileQueued = skillsManager.getSkillDiagnostics()
+				}
+				return reads === 1 ? firstRead : goodContent
+			})
+
+			const first = skillsManager.discoverSkills()
+			const second = skillsManager.discoverSkills()
+			// Release the parked read only once it is observably in flight, so a pass really is
+			// queued behind it when it resolves; releasing it in the same tick as the two calls
+			// above leaves nothing queued and the ordering asserted below was never contested.
+			await vi.waitFor(() => expect(mockReadFile.mock.calls.length).toBe(1))
+			resolveFirstRead(staleContent)
+			await Promise.all([first, second])
+
+			expect(publishedWhileQueued).toEqual([expect.objectContaining({ path: skillPath, source: "global" })])
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([
+				expect.objectContaining({ name: "flaky-skill", description: "Healthy after repair" }),
+			])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([])
+		})
+
+		it("does not expose a half-built snapshot to a reader while a scan is in progress", async () => {
+			const stablePath = p(globalSkillsDir, "stable-skill", "SKILL.md")
+			const slowPath = p(globalSkillsDir, "slow-skill", "SKILL.md")
+			const stableContent = `---
+name: stable-skill
+description: Stable before the scan
+---
+
+Body.`
+			const slowContent = `---
+name: slow-skill
+description: Loaded after the scan completes
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			// The second scan sees an extra skill, and that skill's read is parked, so
+			// the reader runs while the scan is mid-flight. Committing incrementally
+			// would let the reader see the scan after the clear but before the slow
+			// skill was loaded.
+			let entries = ["stable-skill"]
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? entries : []))
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === stablePath || file === slowPath)
+			let resolveSlowRead!: (content: string) => void
+			const slowRead = new Promise<string>((resolve) => {
+				resolveSlowRead = resolve
+			})
+			mockReadFile.mockImplementation(async (file: string) => (file === slowPath ? slowRead : stableContent))
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillsMetadata()).toHaveLength(1)
+
+			// Slow skill first: the reader runs after the scan started but before any of
+			// its own skills were added, so an incremental commit would show an empty list.
+			entries = ["slow-skill", "stable-skill"]
+			const scan = skillsManager.discoverSkills()
+			await vi.waitFor(() => expect(mockReadFile.mock.calls.map((c) => c[0])).toContain(slowPath))
+			expect(skillsManager.getSkillsMetadata()).toHaveLength(1)
+			expect(skillsManager.getSkillDiagnostics()).toEqual([])
+
+			resolveSlowRead(slowContent)
+			await scan
+
+			expect(skillsManager.getSkillsMetadata()).toHaveLength(2)
+		})
+		it("does not hint at unescaped quotes when the parse error is on another line", async () => {
+			const skillDir = p(globalSkillsDir, "hint-skill")
+			const skillPath = p(skillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["hint-skill"] : []))
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			// The description is a valid single-quoted value that itself contains
+			// double quotes; the YAML error is on the unclosed name line instead,
+			// so the unescaped-quotes hint must not fire.
+			mockReadFile.mockResolvedValue(`---
+name: "unclosed
+description: 'Triggers on "TDD" - valid quotes'
+---
+
+Body.`)
+
+			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			try {
+				await skillsManager.discoverSkills()
+
+				const logged = consoleErrorSpy.mock.calls.map((call) => call.join(" "))
+				expect(logged.some((line) => line.includes("unescaped double quotes"))).toBe(false)
+				expect(skillsManager.getSkillDiagnostics()).toEqual([
+					expect.objectContaining({ path: skillPath, source: "global", line: 4 }),
+				])
+			} finally {
+				consoleErrorSpy.mockRestore()
+			}
+		})
+
+		it("keeps reporting the same malformed skill on a re-scan (gray-matter cache must not swallow the error)", async () => {
+			const skillDir = p(globalSkillsDir, "cached-bad-skill")
+			const skillPath = p(skillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["cached-bad-skill"] : []))
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReadFile.mockResolvedValue(`---
+name: cached-bad-skill
+description: "Broken "quote" description
+---
+
+Body.`)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillsMetadata()).toEqual([])
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+
+			// A re-scan of the identical (unchanged) content must keep reporting the
+			// parse failure. gray-matter keeps a global content-keyed cache that it
+			// populates before parsing, so without bypassing it the first throw is
+			// cached with an empty data object and every later parse of the same
+			// content silently returns that object instead of re-throwing - which
+			// would resurface the misleading "missing required 'name' field" symptom
+			// from issue #859.
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillsMetadata()).toEqual([])
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+			expect(skillsManager.getSkillDiagnostics()[0]).toEqual(
+				expect.objectContaining({ path: skillPath, source: "global" }),
+			)
+		})
+
+		it("records a diagnostic from a non-Error parse failure without location details", async () => {
+			const skillDir = p(globalSkillsDir, "raw-error-skill")
+			const skillPath = p(skillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["raw-error-skill"] : []))
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReadFile.mockResolvedValue(`---
+name: raw-error-skill
+description: Healthy
+---
+
+Body.`)
+			// Script a parse failure that is a plain string (no YAML reason, no
+			// mark, not an Error) so every defensive fallback in recordDiagnostic
+			// is exercised.
+			vi.mocked(matter).mockImplementationOnce(() => {
+				throw "gray-matter exploded"
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				{
+					path: skillPath,
+					source: "global",
+					message: "gray-matter exploded",
+					line: undefined,
+					column: undefined,
+				},
+			])
+		})
+
+		it("keeps a parse diagnostic when a later scan cannot read its skill's root", async () => {
+			const skillDir = p(globalSkillsDir, "hidden-after-outage")
+			const skillPath = p(skillDir, "SKILL.md")
+			const malformed = `---
+name: hidden-after-outage
+description: Triggers on: "TDD"
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (value: string) => value)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["hidden-after-outage"] : [],
+			)
+			mockReadFile.mockResolvedValue(malformed)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+
+			// The next pass cannot read the root at all. The skill was never published,
+			// so the parse diagnostic the earlier pass earned is the only thing the user
+			// still knows about that folder; clearing it loses the warning while the
+			// cause is still there (see row 4774087427).
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				return []
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				expect.objectContaining({ path: skillPath, source: "global", line: 3 }),
+			])
+		})
+
+		it("keeps only the diagnostic under the root that failed to read", async () => {
+			const brokenDir = p(globalSkillsDir, "still-broken")
+			const brokenPath = p(brokenDir, "SKILL.md")
+			const repairedDir = p(globalAgentsSkillsDir, "repaired-skill")
+			const repairedPath = p(repairedDir, "SKILL.md")
+			const malformedFor = (name: string) => `---
+name: ${name}
+description: Triggers on: "TDD"
+---
+
+Body.`
+			const repaired = `---
+name: repaired-skill
+description: Healthy after repair
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(
+				async (dir: string) => dir === globalSkillsDir || dir === globalAgentsSkillsDir,
+			)
+			mockRealpath.mockImplementation(async (value: string) => value)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === brokenPath || file === repairedPath)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) return ["still-broken"]
+				if (dir === globalAgentsSkillsDir) return ["repaired-skill"]
+				return []
+			})
+			mockReadFile.mockImplementation(async (file: string) =>
+				file === repairedPath ? malformedFor("repaired-skill") : malformedFor("still-broken"),
+			)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(2)
+
+			// The second pass reads the .agents root and finds its skill repaired, so that
+			// diagnostic has earned its release, while the .roo root cannot be read at all,
+			// so its diagnostic must survive. A blanket keep and a blanket clear both fail
+			// here, which is what makes this row the per-path half of the contract.
+			mockReadFile.mockImplementation(async (file: string) =>
+				file === repairedPath ? repaired : malformedFor("still-broken"),
+			)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				if (dir === globalAgentsSkillsDir) return ["repaired-skill"]
+				return []
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([
+				expect.objectContaining({ name: "repaired-skill", description: "Healthy after repair" }),
+			])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				expect.objectContaining({ path: brokenPath, source: "global" }),
+			])
+		})
+
+		it("clears the retained diagnostic once a later scan reads the repaired skill", async () => {
+			const skillDir = p(globalSkillsDir, "repaired-after-outage")
+			const skillPath = p(skillDir, "SKILL.md")
+			const malformed = `---
+name: repaired-after-outage
+description: Triggers on: "TDD"
+---
+
+Body.`
+			const repaired = `---
+name: repaired-after-outage
+description: Healthy after repair
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (value: string) => value)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["repaired-after-outage"] : [],
+			)
+			mockReadFile.mockResolvedValue(malformed)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+
+			// An unreadable root keeps the diagnostic (the row above proves which roots
+			// qualify); this is the other half: the retention is not permanent.
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				return []
+			})
+			await skillsManager.discoverSkills()
+
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["repaired-after-outage"] : [],
+			)
+			mockReadFile.mockResolvedValue(repaired)
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([
+				expect.objectContaining({ name: "repaired-after-outage", description: "Healthy after repair" }),
+			])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([])
+		})
+		it("keeps a parse diagnostic whose container target lies outside the failed root", async () => {
+			// .roo/skills/shared -> /repo/skills, with one malformed SKILL.md inside. The
+			// diagnostic is recorded under the target path, not under the skills root.
+			const containerDir = p(globalSkillsDir, "shared")
+			const repoSkillsDir = p("/repo", "skills")
+			const skillDir = p(repoSkillsDir, "broken-in-container")
+			const skillMd = p(skillDir, "SKILL.md")
+			const malformed = `---
+name: broken-in-container
+description: Triggers on: "TDD"
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(
+				async (dir: string) => dir === globalSkillsDir || dir === containerDir,
+			)
+			mockRealpath.mockImplementation(async (pathArg: string) => {
+				if (pathArg === globalSkillsDir) return globalSkillsDir
+				if (pathArg === containerDir) return repoSkillsDir
+				return pathArg
+			})
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === containerDir) return { isDirectory: () => true }
+				if (pathArg === skillDir) return { isDirectory: () => true }
+				throw enoent()
+			})
+			mockSymlinks(containerDir)
+			mockFileExists.mockImplementation(async (file: string) => file === skillMd)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) return ["shared"]
+				if (dir === repoSkillsDir) return ["broken-in-container"]
+				return []
+			})
+			mockReadFile.mockResolvedValue(malformed)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+
+			// The next pass cannot read the skills root. The container is still kept, because
+			// its link path sits under the failed root, so its target path becomes a kept
+			// container. The diagnostic lives under that target, which sits under no failed
+			// path, so retention must consult kept containers too, as the skill-retention
+			// check right above already does (see row 4776975282).
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				return []
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				expect.objectContaining({ path: skillMd, source: "global", line: 3 }),
+			])
 		})
 	})
 
