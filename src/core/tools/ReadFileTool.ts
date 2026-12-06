@@ -831,7 +831,11 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			// executeNew's catch and always push one result.
 			const errorMsg = error instanceof Error ? error.message : String(error)
 			task.didToolFailInCurrentTurn = true
-			await task.say("error", `Error reading files: ${errorMsg}`).catch(() => {})
+			await task
+				.say("error", `Error reading files: ${errorMsg}`, undefined, undefined, undefined, undefined, {
+					isNonInteractive: true,
+				})
+				.catch(() => {})
 			const partial = results.filter((r) => r.trim().length > 0).join("\n\n---\n\n")
 			pushToolResult(
 				partial ? `${partial}\n\n---\n\nError reading remaining files: ${errorMsg}` : `Error: ${errorMsg}`,

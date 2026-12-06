@@ -1,27 +1,37 @@
 ---- MODULE MultiFileReadCompletion ----
 \* Source: ReadFileTool.executeLegacy per-file task.ask await (multi-file
-\* legacy read_file call).
+\* legacy read_file call). Also its outer-catch error say (Task.say).
 \* Sink: pushToolResult, the one completion callback the main request loop
-\* waits on (userMessageContentReady / hasCompleteToolResultsForCurrentTurn).
+\* waits on, and Task.ask's supersede check on lastMessageTs.
 \* Failure: a multi-file read sequence stalls instead of completing, so the
-\* task appears hung with no completion callback (issue #1902).
-\* Invariants: NoStrandedRead - no reachable trace strands the sequence
-\* without a pushed result. ResultPushedAtMostOnce - the callback fires once.
-\* Expected: base cfg passes (rejected ask absorbed by the error-completion
-\* branch, the fix). NoGuard cfg fails NoStrandedRead - it models the pre-fix
-\* code where an AskIgnoredError/abort escape leaves no successor that pushes
-\* a result. DoublePush cfg fails ResultPushedAtMostOnce - the exactly-once
-\* guard.
-\* Predicted before the run: base holds with a few dozen states; NoGuard
-\* violates NoStrandedRead at the first rejected ask; DoublePush violates
-\* ResultPushedAtMostOnce at the second push.
-\* Findings: base pass 6 states; NoGuard fail 3 states (NoStrandedRead);
-\* DoublePush fail 6 states (ResultPushedAtMostOnce). Counterexample replay:
-\* the strand trace matches the RED unit test (superseded ask on a later
-\* file, no pushToolResult). False alarm check: CompleteNormally from
-\* nextFile = MaxFiles + 1 mirrors the loop exit, no impossible inputs.
-\* Ratchet: 0 covered, 0 added, 0 gap (first version).
-\* Cost: about ten agent minutes; TLC runs under five seconds.
+\* task appears hung with no completion callback (issue #1902); or an error
+\* say takes over the timestamp of a newer pending approval ask, which
+\* Task.ask rejects with AskIgnoredError "superseded".
+\* Invariants: NoStrandedRead - no trace strands the sequence without a
+\* pushed result. ResultPushedAtMostOnce - the callback fires once.
+\* LoopDoneImpliesPushed - past the last ask the result is already pushed;
+\* pending asks stay outside this guarantee. NoErrorSaySupersede - an error
+\* say never supersedes a waiting approval ask.
+\* Run each cfg on MultiFileReadCompletionMC.tla. The MC module holds the
+\* sabotage values. Base cfg passes; each Variant cfg fails its named one.
+\* Expected: base pass; NoGuard fails NoStrandedRead; DoublePush fails
+\* ResultPushedAtMostOnce; NoPush fails LoopDoneImpliesPushed; InteractiveSay
+\* fails NoErrorSaySupersede.
+\* Predicted before the run: base holds in a few dozen states; each sabotage
+\* violates exactly its named invariant.
+\* Findings: round 1 base pass 6 states; NoGuard fail 3 states
+\* (NoStrandedRead); DoublePush fail 6 states (ResultPushedAtMostOnce).
+\* Round 2 (PR 2878): loop-exit push merged into the last ask answer (thread
+\* 4815431125); other-ask supersede model added (thread 4815431138); sabotage
+\* values moved to the MC module (thread 4815431119).
+\* Ratchet (PR 2878 round 2): 0 covered, 3 added (NoErrorSaySupersede thread
+\* 4815431138, LoopDoneImpliesPushed thread 4815431125, MC module thread
+\* 4815431119), 3 gap (threads 4815431127, 4815431131, 4815431133 are
+\* test-realism findings the model cannot express; fixed in the vitest spec).
+\* Cost: TLC under five seconds per cfg.
+\* Round 2 run: base pass 10 states; NoGuard fail 3 (NoStrandedRead);
+\* DoublePush fail 8 (ResultPushedAtMostOnce); NoPush fail 6
+\* (LoopDoneImpliesPushed); InteractiveSay fail 9 (NoErrorSaySupersede).
 
 EXTENDS Naturals
 
@@ -37,32 +47,57 @@ VARIABLES
     pushed,
     \* run = asks still issuing, complete = result pushed, stranded = the
     \* pre-fix stall: a rejected ask with no branch that ever pushes.
-    mode
+    mode,
+    \* A newer approval ask from another tool is waiting on the user.
+    otherAskPending,
+    \* Sticky: an error say updated lastMessageTs while that ask waited.
+    otherAskSuperseded
 
-vars == <<nextFile, pushed, mode>>
+vars == <<nextFile, pushed, mode, otherAskPending, otherAskSuperseded>>
 
-\* The shipped fix: a rejected mid-sequence ask is absorbed and the
-\* sequence still completes with an error result.
+\* Shipped behavior. The MC module holds the sabotage replacements.
 RepairOnReject == TRUE
-\* Sabotage override: the pre-fix behavior, where the rejection escapes.
-NoRepairOnReject == FALSE
+DoublePushGuard == FALSE
+PushWhenLoopDone == TRUE
+InteractiveErrorSay == FALSE
 
 TypeOK ==
     /\ mode \in {"run", "complete", "stranded"}
     /\ nextFile \in 1..(MaxFiles + 1)
     /\ pushed \in 0..2
+    /\ otherAskPending \in BOOLEAN
+    /\ otherAskSuperseded \in BOOLEAN
 
 NoStrandedRead == mode # "stranded"
 
 ResultPushedAtMostOnce == pushed <= 1
 
-\* A per-file ask comes back answered (approved or denied by user or
-\* policy); both continue the loop, so the read step is the oracle here.
+\* The loop exit never sits unresolved: once the last ask is answered the
+\* result is already pushed. Unresolved asks are outside this guarantee.
+LoopDoneImpliesPushed ==
+    (nextFile = MaxFiles + 1) => (pushed >= 1 /\ mode = "complete")
+
+\* An error notification never supersedes a newer pending approval.
+NoErrorSaySupersede == ~otherAskSuperseded
+
+\* A mid-loop per-file ask comes back answered (approved or denied by user
+\* or policy); both continue the loop, so the read step is the oracle here.
 AnswerAsk ==
     /\ mode = "run"
-    /\ nextFile <= MaxFiles
+    /\ nextFile < MaxFiles
     /\ nextFile' = nextFile + 1
-    /\ UNCHANGED <<pushed, mode>>
+    /\ UNCHANGED <<pushed, mode, otherAskPending, otherAskSuperseded>>
+
+\* The last ask's answer exits the loop and pushes the combined result in
+\* the same step: pushToolResult runs synchronously after the loop in code.
+FinishOnLastAsk ==
+    /\ mode = "run"
+    /\ nextFile = MaxFiles
+    /\ PushWhenLoopDone
+    /\ nextFile' = MaxFiles + 1
+    /\ pushed' = 1
+    /\ mode' = "complete"
+    /\ UNCHANGED <<otherAskPending, otherAskSuperseded>>
 
 \* The fix under test: a rejected ask (AskIgnoredError "superseded", task
 \* abort) is caught and the accumulated results are pushed as one error
@@ -73,7 +108,7 @@ AbsorbRejectAndComplete ==
     /\ RepairOnReject
     /\ pushed' = 1
     /\ mode' = "complete"
-    /\ UNCHANGED nextFile
+    /\ UNCHANGED <<nextFile, otherAskPending, otherAskSuperseded>>
 
 \* Sabotage only: the pre-fix escape - nothing ever completes the sequence.
 StrandOnReject ==
@@ -81,21 +116,15 @@ StrandOnReject ==
     /\ nextFile <= MaxFiles
     /\ ~RepairOnReject
     /\ mode' = "stranded"
-    /\ UNCHANGED <<nextFile, pushed>>
+    /\ UNCHANGED <<nextFile, pushed, otherAskPending, otherAskSuperseded>>
 
-\* Every per-file ask was answered; the loop exits and pushes the combined
-\* result once.
-CompleteNormally ==
+\* Sabotage only: the loop exit forgets the push.
+ForgetPushOnLoopDone ==
     /\ mode = "run"
-    /\ nextFile = MaxFiles + 1
-    /\ pushed' = 1
-    /\ mode' = "complete"
-    /\ UNCHANGED nextFile
-
-\* Sabotage control: FALSE in the module, so the base model never double
-\* pushes; the DoublePush cfg maps it to EnableDoublePush.
-DoublePushGuard == FALSE
-EnableDoublePush == TRUE
+    /\ nextFile = MaxFiles
+    /\ ~PushWhenLoopDone
+    /\ nextFile' = MaxFiles + 1
+    /\ UNCHANGED <<pushed, mode, otherAskPending, otherAskSuperseded>>
 
 \* Sabotage only: the completion callback fires twice. Guarded by a
 \* FALSE operator so only the cfg override enables it.
@@ -103,19 +132,39 @@ DoublePush ==
     /\ mode = "complete"
     /\ DoublePushGuard
     /\ pushed' = 2
-    /\ UNCHANGED <<nextFile, mode>>
+    /\ UNCHANGED <<nextFile, mode, otherAskPending, otherAskSuperseded>>
+
+\* A newer approval ask from another tool starts waiting on the user.
+OtherAskStarts ==
+    /\ ~otherAskPending
+    /\ otherAskPending' = TRUE
+    /\ UNCHANGED <<nextFile, pushed, mode, otherAskSuperseded>>
+
+\* The error say fires while that ask waits. Non-interactive says leave the
+\* ask's timestamp alone; an interactive say takes it over.
+ErrorSayWhileOtherPending ==
+    /\ otherAskPending
+    /\ (IF InteractiveErrorSay
+        THEN otherAskSuperseded' = TRUE
+        ELSE UNCHANGED otherAskSuperseded)
+    /\ UNCHANGED <<nextFile, pushed, mode, otherAskPending>>
 
 Init ==
     /\ mode = "run"
     /\ nextFile = 1
     /\ pushed = 0
+    /\ otherAskPending = FALSE
+    /\ otherAskSuperseded = FALSE
 
 Next ==
     \/ AnswerAsk
+    \/ FinishOnLastAsk
     \/ AbsorbRejectAndComplete
     \/ StrandOnReject
-    \/ CompleteNormally
+    \/ ForgetPushOnLoopDone
     \/ DoublePush
+    \/ OtherAskStarts
+    \/ ErrorSayWhileOtherPending
 
 Spec == Init /\ [][Next]_vars
 ====
