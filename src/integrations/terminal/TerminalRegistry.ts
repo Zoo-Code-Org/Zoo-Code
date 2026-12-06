@@ -175,13 +175,20 @@ export class TerminalRegistry {
 						// synchronous call in TerminalProcess.run). If a process is
 						// waiting for completion, deliver the signal so it doesn't
 						// hang forever. See #489 / #622.
-						if (process) {
+						// A process whose own execution has not started yet is still
+						// waiting for shell integration, so every end event now
+						// belongs to a superseded execution. Completing it would
+						// detach a live command and make the late setup continuation
+						// settle it as completed -- the command would never run
+						// (PR #2871 review). Leave it attached; its continuation
+						// decides between submitting and the fallback.
+						if (process instanceof TerminalProcess && process.ownExecution !== undefined) {
 							console.info(
 								"[TerminalRegistry] End event arrived before running=true (race); delivering completion signal",
 								{ terminalId: terminal.id, exitCode: e.exitCode },
 							)
 							terminal.shellExecutionComplete(exitDetails)
-						} else {
+						} else if (!process) {
 							terminal.busy = false
 						}
 
