@@ -1301,6 +1301,7 @@ describe("executeCommandTool", () => {
 			["no details", undefined],
 			["undefined exit code", { exitCode: undefined }],
 			["successful exit", { exitCode: 0 }],
+			["explicit aborted false", { exitCode: 0, aborted: false }],
 			["failed exit", { exitCode: 1 }],
 			["signal kill", { exitCode: undefined, signalName: "SIGKILL" }],
 			["signal core dump", { exitCode: undefined, signalName: "SIGSEGV", coreDumpPossible: true }],
@@ -1338,6 +1339,39 @@ describe("executeCommandTool", () => {
 		])("keeps the %s exit statement under the abort marker", (_name, details, exitStatement) => {
 			const status = executeCommandModule.formatExitStatus(details)
 			expect(status).toContain(exitStatement)
+		})
+
+		// CR round 2 regression: after abort() the shell integration can omit the
+		// completion event; TerminalProcess completes on its grace timer with
+		// exitDetails undefined. The tool must keep the user-abort framing even
+		// though no exit details were emitted.
+		const setupGraceTimerAbortTerminal = async () => {
+			const { TerminalRegistry } = await import("../../../integrations/terminal/TerminalRegistry")
+			;(TerminalRegistry.getOrCreateTerminal as ReturnType<typeof vitest.fn>).mockImplementation(async () => ({
+				runCommand: vitest.fn((_cmd: string, callbacks: RooTerminalCallbacks) => {
+					const proc = Promise.resolve()
+					// No onShellExecutionComplete: the shell integration never
+					// emitted the completion event.
+					void callbacks.onCompleted?.("", proc as unknown as RooTerminalProcess)
+					return Object.assign(proc, {
+						continue: () => {},
+						abort: () => {},
+						userAborted: true,
+					})
+				}),
+				getCurrentWorkingDirectory: vitest.fn().mockReturnValue("/test/workspace"),
+			}))
+		}
+
+		it("keeps the user abort framing when the completion event is omitted after abort", async () => {
+			await setupGraceTimerAbortTerminal()
+			await runTool()
+			expect(mockPushToolResult).toHaveBeenCalled()
+			const result = mockPushToolResult.mock.calls[0][0] as string
+			expect(result).toContain("The user aborted this command before completion.")
+			// The exit status stays unknown: the fallback must not invent one.
+			expect(result).toContain("Exit code: <undefined, notify user>")
+			expect(result).toContain("exitDetails == undefined")
 		})
 	})
 })
