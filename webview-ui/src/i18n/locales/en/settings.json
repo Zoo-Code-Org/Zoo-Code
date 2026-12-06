@@ -940,6 +940,10 @@
 			"configureButton": "Choose default profile in VS Code",
 			"noProfiles": "(no path-based profiles found in terminal.integrated.profiles)",
 			"description": "Zoo Code uses the shell configured in VS Code by default. Select a specific terminal profile to override this. Only path-based profiles from terminal.integrated.profiles are listed here. <0>Learn more</0>"
+		},
+		"execaShellPath": {
+			"label": "Inline Terminal shell",
+			"description": "Absolute path to the shell executable that the Inline Terminal runs commands in, for example /bin/bash or C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leave empty to use the shell that VS Code reports as the default."
 		}
 	},
 	"advancedSettings": {

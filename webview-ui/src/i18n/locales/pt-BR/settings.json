@@ -868,6 +868,10 @@
 			"description": "Por padrão, o Zoo Code usa o shell configurado no VS Code. Selecione um perfil de shell na lista para escolher um perfil de shell com caminho exposto pelo VS Code. Perfis somente de fonte (ex.: a entrada integrada do PowerShell) não podem ser listados aqui. <0>Saiba mais</0>",
 			"configureButton": "Escolher perfil padrão no VS Code",
 			"noProfiles": "(nenhum perfil com caminho encontrado em terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell do Terminal Inline",
+			"description": "Caminho absoluto do executável de shell no qual o Terminal Inline executa comandos, por exemplo /bin/bash ou C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixe em branco para usar o shell que o VS Code reporta como padrão."
 		}
 	},
 	"advancedSettings": {

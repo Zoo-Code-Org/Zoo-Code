@@ -431,6 +431,7 @@ describe("SettingsView - Change Detection Fix", () => {
 		terminalZshP10k: false,
 		terminalZdotdir: false,
 		terminalProfile: undefined,
+		execaShellPath: undefined,
 		writeDelayMs: 0,
 		showRooIgnoredFiles: false,
 		maxReadFileLine: -1,

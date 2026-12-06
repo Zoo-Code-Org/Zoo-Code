@@ -866,6 +866,10 @@
 			"description": "Theo mặc định Zoo Code sử dụng shell được cấu hình trong VS Code. Chọn một hồ sơ shell từ danh sách để chọn hồ sơ shell dựa trên đường dẫn được VS Code cung cấp. Các hồ sơ chỉ nguồn (ví dụ: mục PowerShell tích hợp) không thể được liệt kê ở đây. <0>Tìm hiểu thêm</0>",
 			"configureButton": "Chọn hồ sơ mặc định trong VS Code",
 			"noProfiles": "(không tìm thấy hồ sơ dựa trên đường dẫn trong terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell của Terminal nội tuyến",
+			"description": "Đường dẫn tuyệt đối tới tệp thực thi shell mà Terminal nội tuyến chạy lệnh trong đó, ví dụ /bin/bash hoặc C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Để trống để sử dụng shell mà VS Code báo cáo là mặc định."
 		}
 	},
 	"advancedSettings": {

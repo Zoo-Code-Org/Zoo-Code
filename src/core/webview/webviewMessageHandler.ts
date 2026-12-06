@@ -886,7 +886,10 @@ export const webviewMessageHandler = async (
 							TerminalRegistry.closeIdleTerminals()
 						}
 					} else if (key === "execaShellPath") {
-						Terminal.setExecaShellPath(value as string | undefined)
+						// Normalize in the setter: trim and treat empty as unset so the
+						// webview's "" clear sentinel works the same as terminalProfile.
+						Terminal.setExecaShellPath(typeof value === "string" ? value : undefined)
+						newValue = Terminal.getExecaShellPath()
 					} else if (key === "mcpEnabled") {
 						newValue = value ?? true
 						const mcpHub = provider.getMcpHub()
