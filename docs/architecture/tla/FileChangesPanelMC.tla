@@ -13,7 +13,9 @@ LastUnanswered(stg, ans, opened) ==
 
 \* The completed partial ask restores its id only while it needs approval.
 PendingAfterCompleteFixed(a, d) == IF d = "none" THEN a ELSE "none"
-PendingAfterCompleteNone(a, d) == "none"
+\* NoPendingRestore: feedback alone loses the id. Completion keeps what pending is
+\* now, so a feedback-cleared id stays lost and the no-feedback control passes.
+PendingAfterCompleteNone(a, d) == pending
 
 \* Fixed. Each site stamps its own outcome.
 OutcomeOfFixed(e) ==

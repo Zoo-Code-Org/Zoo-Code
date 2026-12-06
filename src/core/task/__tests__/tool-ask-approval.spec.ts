@@ -19,9 +19,23 @@ vi.mock("../../environment/getEnvironmentDetails", () => ({
 	getEnvironmentDetails: vi.fn().mockResolvedValue(""),
 }))
 
+// The policy seam: every test keeps the real rules through this mock except the
+// auto-denial test, which overrides the decision in one place and resets it below.
+type CheckAutoApproval = typeof import("../../auto-approval").checkAutoApproval
+const policySeam = globalThis as { __toolAskPolicy?: CheckAutoApproval }
+vi.mock("../../auto-approval", async (importOriginal) => {
+	const actual = await importOriginal<{ checkAutoApproval: CheckAutoApproval }>()
+	return {
+		...actual,
+		checkAutoApproval: async (...args: Parameters<CheckAutoApproval>) =>
+			policySeam.__toolAskPolicy ? policySeam.__toolAskPolicy(...args) : actual.checkAutoApproval(...args),
+	}
+})
+
 // A policy seam replaced in one test must not decide the next test's ask.
 afterEach(() => {
 	vi.restoreAllMocks()
+	policySeam.__toolAskPolicy = undefined
 })
 
 /** The parts of the provider that `Task.ask` reaches for. */
@@ -122,6 +136,24 @@ describe("Task.ask stamps the outcome of an automatically resolved tool ask", ()
 		expect(message.isAnswered).toBe(true)
 		expect(message.autoApprovalDecision).toBe("approve")
 		expect(message.toolApproval).toBe("approved")
+	})
+
+	it("marks an automatically denied edit answered, denied and rejected", async () => {
+		// No shipped rule denies a tool ask today (checkAutoApproval returns approve or
+		// ask for tools), so the seam forces the denial the deny branch must survive:
+		// the record must carry the outcome the panel filter excludes (#2504).
+		policySeam.__toolAskPolicy = async () => ({ decision: "deny" })
+		const task = buildTask(buildProvider({ autoApprovalEnabled: true }))
+		await attachQueue(task)
+
+		const result = await task.ask("tool", EDIT_ASK, false)
+
+		expect(result.response).toBe("noButtonClicked")
+		expect(task["clineMessages"][0]).toMatchObject({
+			isAnswered: true,
+			autoApprovalDecision: "deny",
+			toolApproval: "rejected",
+		})
 	})
 
 	it("preserves approval metadata when a partial edit completes under automatic approval", async () => {
@@ -226,6 +258,23 @@ describe("Task.handleWebviewAskResponse stamps the approval on the pending tool 
 		expect(pending.toolApproval).toBe("rejected")
 		expect(task["updateClineMessage"]).toHaveBeenCalledWith(pending)
 		expect(task["saveClineMessages"]).toHaveBeenCalledTimes(2)
+	})
+})
+
+describe("Task.supersedePendingAsk", () => {
+	it("clears the pending id so a later approval does not stamp the superseded ask", async () => {
+		const task = buildTask(buildProvider({}))
+		const superseded = toolAsk(1)
+		await task["addToClineMessages"](superseded)
+		task["lastMessageTs"] = 1
+
+		task.supersedePendingAsk()
+
+		expect(task["pendingAskMessageId"]).toBeUndefined()
+		task.handleWebviewAskResponse("yesButtonClicked")
+		expect(superseded.isAnswered).toBeUndefined()
+		expect("toolApproval" in superseded).toBe(false)
+		expect(task["updateClineMessage"]).not.toHaveBeenCalled()
 	})
 })
 

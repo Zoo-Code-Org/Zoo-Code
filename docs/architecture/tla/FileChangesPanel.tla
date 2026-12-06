@@ -19,11 +19,12 @@ Hooks (overridden per cfg): OutcomeOf(event), ApproveTarget(pending, stage, answ
 PendingAfterComplete(ask, decision) and PanelAccepts(outcome). FileChangesPanelMC.tla holds settings.
 Variants. AnsweredOnly is the sink before the fix (isAnswered alone). NoOutcome is a
 record without toolApproval. StaleTarget uses the last unanswered ask in opening order.
-NoPendingRestore omits the pending id when a partial ask becomes complete.
+NoPendingRestore loses a pending id that feedback cleared; completion cannot restore it.
 Run: java -cp <jar> tlc2.TLC -metadir <dir> -config <Spec[.Variant].cfg> FileChangesPanelMC.tla
 Expect before the run: AnsweredOnly and NoOutcome fail on a finalized ask. StaleTarget
 fails after a rejected edit and a command approval. NoPendingRestore fails after feedback,
-completion and approval. The fixed model holds all invariants.
+completion and approval; the no-feedback completion control holds. The fixed model holds
+all invariants.
 Replay: webview-ui/src/__tests__/fileChangesFromMessages.spec.ts (a finalized ask and an
 rejected ask were listed) and src/core/task/__tests__/tool-ask-approval.spec.ts
 (the old approval lookup stamped a rejected ask instead of the pending ask).
@@ -36,11 +37,17 @@ for them; the data cannot tell approved from finalized), say "tool" rows, non-ed
 the edit itself (an approved ask is the panel contract, not the write).
 Tests: fileChangesFromMessages.spec.ts has the truth table of the filter (unit + property).
 tool-ask-approval.spec.ts pins the three sites and the approval lookup.
-Cost: base 49 distinct states; AnsweredOnly 6, NoOutcome 6, NoPendingRestore 12,
+Cost: base 49 distinct states; AnsweredOnly 6, NoOutcome 6, NoPendingRestore 31,
 StaleTarget 19. Agent time is not measured.
 Review ratchet r1: covered 0, added 2, gap 2. Opening order (4811166857) and pending
 id restoration (4811166866) extend the model. Test producer wiring (4811166862) and
 mixed-output ordering (4811166872) are test-specific and outside this model.
+Review ratchet r2: covered 0, added 1, gap 1. NoPendingRestore fidelity (4812021656):
+the variant now preserves the pending id of a no-feedback completion, so it fails only
+on the feedback trace. The Regression Evidence auto-denial demand (review 6204388677)
+is a gap: checkAutoApproval returns approve or ask for a "tool" ask, so no deny
+decision is reachable and the model keeps Decisions = {none, approve}; the demanded
+unit test pins the defensive deny branch in tool-ask-approval.spec.ts.
 *)
 ---- MODULE FileChangesPanel ----
 EXTENDS Naturals, FiniteSets, Sequences

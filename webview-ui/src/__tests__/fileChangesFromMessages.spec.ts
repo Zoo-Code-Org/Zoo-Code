@@ -346,6 +346,12 @@ describe("fileChangesFromMessages", () => {
 			expect(fileChangesFromMessages([edit({ toolApproval: "rejected" })])).toEqual([])
 		})
 
+		it("excludes the record of an automatic policy denial (the Task.ask deny stamp)", () => {
+			expect(fileChangesFromMessages([edit({ toolApproval: "rejected", autoApprovalDecision: "deny" })])).toEqual(
+				[],
+			)
+		})
+
 		it("keeps an answered edit whose record predates the outcome", () => {
 			expect(fileChangesFromMessages([edit({})])).toHaveLength(1)
 		})
