@@ -813,7 +813,7 @@
 		},
 		"advanced": {
 			"label": "터미널 설정: 고급",
-			"description": "이 설정은 '인라인 터미널 사용'이 비활성화된 경우에만 적용됩니다. VS Code 터미널에만 영향을 미치며 IDE를 다시 시작해야 할 수 있습니다."
+			"description": "이 섹션의 인라인 터미널 설정은 '인라인 터미널 사용'이 활성화된 경우에만 적용됩니다. 이 섹션의 다른 설정은 비활성화된 경우에만 적용됩니다. 해당 설정은 VS Code 터미널에만 영향을 미치며 IDE를 다시 시작해야 할 수 있습니다."
 		},
 		"outputPreviewSize": {
 			"label": "명령 출력 미리보기 크기",
@@ -869,7 +869,7 @@
 		},
 		"execaShellPath": {
 			"label": "인라인 터미널 셸",
-			"description": "인라인 터미널이 명령을 실행하는 셸 실행 파일의 절대 경로입니다. 예: /bin/bash 또는 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code가 기본값으로 보고하는 셸을 사용하려면 비워 두십시오."
+			"description": "인라인 터미널이 명령을 실행하는 셸 실행 파일의 절대 경로입니다. 예: /bin/bash 또는 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code의 기본 셸이 아니라 플랫폼 기본 셸을 사용하려면 비워 두십시오. 플랫폼 기본 셸은 Linux와 macOS에서는 /bin/sh이고, Windows에서는 cmd.exe입니다."
 		}
 	},
 	"advancedSettings": {

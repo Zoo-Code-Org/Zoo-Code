@@ -815,7 +815,7 @@
 		},
 		"advanced": {
 			"label": "Configuració del terminal: Avançat",
-			"description": "Aquests paràmetres només s'apliquen quan 'Utilitza terminal en línia' està desactivat. Només afecten el terminal de VS Code i poden requerir reiniciar l'IDE."
+			"description": "Els paràmetres del terminal en línia d'aquesta secció només s'apliquen quan 'Utilitza terminal en línia' està activat. La resta de paràmetres d'aquesta secció només s'apliquen quan està desactivat. Aquests paràmetres només afecten el terminal de VS Code i poden requerir reiniciar l'IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Mida de la previsualització de la sortida d'ordres",
@@ -871,7 +871,7 @@
 		},
 		"execaShellPath": {
 			"label": "Shell del terminal en línia",
-			"description": "Camí absolut de l'executable de shell en què el terminal en línia executa les comandes, per exemple /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixa-ho buit per utilitzar el shell que VS Code informa com a predeterminat."
+			"description": "Camí absolut de l'executable de shell en què el terminal en línia executa les comandes, per exemple /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixa-ho buit per utilitzar el shell predeterminat de la plataforma, no el shell predeterminat de VS Code. El shell predeterminat de la plataforma és /bin/sh a Linux i macOS, i cmd.exe a Windows."
 		}
 	},
 	"advancedSettings": {

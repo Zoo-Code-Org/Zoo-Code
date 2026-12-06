@@ -887,7 +887,7 @@
 		},
 		"advanced": {
 			"label": "Terminal Settings: Advanced",
-			"description": "These settings apply only when 'Use Inline Terminal' is disabled. They affect the VS Code terminal only and may require restarting the IDE."
+			"description": "The Inline Terminal settings in this section apply only when 'Use Inline Terminal' is enabled. The other settings here apply only when it is disabled. Those settings affect the VS Code terminal only and may require restarting the IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Command output preview size",
@@ -943,7 +943,7 @@
 		},
 		"execaShellPath": {
 			"label": "Inline Terminal shell",
-			"description": "Absolute path to the shell executable that the Inline Terminal runs commands in, for example /bin/bash or C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leave empty to use the shell that VS Code reports as the default."
+			"description": "Absolute path to the shell executable that the Inline Terminal runs commands in, for example /bin/bash or C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leave empty to use the platform default shell, not the VS Code default shell. The platform default is /bin/sh on Linux and macOS, and cmd.exe on Windows."
 		}
 	},
 	"advancedSettings": {

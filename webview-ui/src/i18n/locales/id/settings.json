@@ -813,7 +813,7 @@
 		},
 		"advanced": {
 			"label": "Pengaturan Terminal: Lanjutan",
-			"description": "Pengaturan ini hanya berlaku ketika 'Gunakan Terminal Inline' dinonaktifkan. Hanya mempengaruhi terminal VS Code dan mungkin memerlukan restart IDE."
+			"description": "Pengaturan Terminal Inline di bagian ini hanya berlaku ketika 'Gunakan Terminal Inline' diaktifkan. Pengaturan lain di bagian ini hanya berlaku ketika pengaturan itu dinonaktifkan. Pengaturan tersebut hanya memengaruhi terminal VS Code dan mungkin memerlukan restart IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Ukuran pratinjau keluaran perintah",
@@ -869,7 +869,7 @@
 		},
 		"execaShellPath": {
 			"label": "Shell Terminal Inline",
-			"description": "Path absolut ke executable shell tempat Terminal Inline menjalankan perintah, misalnya /bin/bash atau C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Kosongkan untuk menggunakan shell yang dilaporkan VS Code sebagai default."
+			"description": "Path absolut ke executable shell tempat Terminal Inline menjalankan perintah, misalnya /bin/bash atau C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Kosongkan untuk menggunakan shell default platform, bukan shell default VS Code. Shell default platform adalah /bin/sh di Linux dan macOS, dan cmd.exe di Windows."
 		}
 	},
 	"advancedSettings": {

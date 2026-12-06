@@ -813,7 +813,7 @@
 		},
 		"advanced": {
 			"label": "终端设置：高级",
-			"description": "这些设置仅在「使用内联终端」禁用时适用。仅影响 VS Code 终端，可能需要重启 IDE。"
+			"description": "此部分中的内联终端设置仅在「使用内联终端」启用时适用。此部分中的其他设置仅在它禁用时适用。这些设置仅影响 VS Code 终端，可能需要重启 IDE。"
 		},
 		"outputPreviewSize": {
 			"label": "命令输出预览大小",
@@ -869,7 +869,7 @@
 		},
 		"execaShellPath": {
 			"label": "内联终端 shell",
-			"description": "内联终端运行命令所用的 shell 可执行文件的绝对路径，例如 /bin/bash 或 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。留空则使用 VS Code 报告为默认的 shell。"
+			"description": "内联终端运行命令所用的 shell 可执行文件的绝对路径，例如 /bin/bash 或 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。留空则使用平台的默认 shell，而不是 VS Code 的默认 shell。平台的默认 shell 在 Linux 和 macOS 上是 /bin/sh，在 Windows 上是 cmd.exe。"
 		}
 	},
 	"advancedSettings": {

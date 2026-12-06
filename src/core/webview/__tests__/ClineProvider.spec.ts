@@ -1287,6 +1287,28 @@ describe("ClineProvider", () => {
 		setExecaShellPathSpy.mockRestore()
 	})
 
+	test("getStateToPostToWebview returns the saved execaShellPath", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+
+		const state = await provider.getStateToPostToWebview()
+
+		expect(state.execaShellPath).toBe("/bin/zsh")
+	})
+
+	test("getStateToPostToWebview returns an empty string when execaShellPath is unset", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+		// An unset override has no key to project. The state must still carry the
+		// field, because JSON.stringify drops undefined keys and the webview would
+		// then keep the path it last received.
+		await provider.contextProxy.setValue("execaShellPath", undefined)
+
+		const state = await provider.getStateToPostToWebview()
+
+		expect(state.execaShellPath).toBe("")
+	})
+
 	test("resolveWebviewView sets up webview correctly", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 

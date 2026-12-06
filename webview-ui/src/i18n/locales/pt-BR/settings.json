@@ -815,7 +815,7 @@
 		},
 		"advanced": {
 			"label": "Configurações do Terminal: Avançado",
-			"description": "Estas configurações só se aplicam quando 'Usar Terminal Inline' está desativado. Afetam apenas o terminal do VS Code e podem exigir reiniciar o IDE."
+			"description": "As configurações do Terminal Inline nesta seção só se aplicam quando 'Usar Terminal Inline' está ativado. As demais configurações desta seção só se aplicam quando ele está desativado. Essas configurações afetam apenas o terminal do VS Code e podem exigir reiniciar o IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Tamanho da visualização da saída de comandos",
@@ -871,7 +871,7 @@
 		},
 		"execaShellPath": {
 			"label": "Shell do Terminal Inline",
-			"description": "Caminho absoluto do executável de shell no qual o Terminal Inline executa comandos, por exemplo /bin/bash ou C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixe em branco para usar o shell que o VS Code reporta como padrão."
+			"description": "Caminho absoluto do executável de shell no qual o Terminal Inline executa comandos, por exemplo /bin/bash ou C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixe em branco para usar o shell padrão da plataforma, e não o shell padrão do VS Code. O shell padrão da plataforma é /bin/sh no Linux e no macOS, e cmd.exe no Windows."
 		}
 	},
 	"advancedSettings": {

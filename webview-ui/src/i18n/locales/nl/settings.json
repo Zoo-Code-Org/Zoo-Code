@@ -814,7 +814,7 @@
 		},
 		"advanced": {
 			"label": "Terminalinstellingen: Geavanceerd",
-			"description": "Deze instellingen gelden alleen wanneer 'Inline Terminal gebruiken' is uitgeschakeld. Ze beïnvloeden alleen de VS Code-terminal en kunnen een IDE-herstart vereisen."
+			"description": "De Inline Terminal-instellingen in dit deel gelden alleen wanneer 'Inline Terminal gebruiken' is ingeschakeld. De overige instellingen hier gelden alleen wanneer het is uitgeschakeld. Deze instellingen hebben alleen invloed op de VS Code-terminal en kunnen een IDE-herstart vereisen."
 		},
 		"outputPreviewSize": {
 			"label": "Grootte opdrachtuitvoer voorvertoning",
@@ -870,7 +870,7 @@
 		},
 		"execaShellPath": {
 			"label": "Shell voor Inline Terminal",
-			"description": "Absoluut pad naar de shell-toepassing waarin de Inline Terminal commando's uitvoert, bijvoorbeeld /bin/bash of C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Laat leeg om de shell te gebruiken die VS Code als standaard meldt."
+			"description": "Absoluut pad naar de shell-toepassing waarin de Inline Terminal commando's uitvoert, bijvoorbeeld /bin/bash of C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Laat leeg om de standaardshell van het platform te gebruiken, niet de standaardshell van VS Code. De standaardshell van het platform is /bin/sh op Linux en macOS, en cmd.exe op Windows."
 		}
 	},
 	"advancedSettings": {

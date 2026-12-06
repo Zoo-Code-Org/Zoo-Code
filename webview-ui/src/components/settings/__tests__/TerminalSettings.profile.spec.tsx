@@ -205,7 +205,30 @@ describe("TerminalSettings unified profile dropdown", () => {
 
 	it("shows the Inline Terminal shell input when terminalShellIntegrationDisabled is undefined (inline default)", () => {
 		render(<TerminalSettings setCachedStateField={vi.fn()} />)
-		expect(screen.getByTestId("terminal-execa-shell-path-input")).toBeInTheDocument()
+		const input = screen.getByTestId("terminal-execa-shell-path-input")
+		expect(input).toBeInTheDocument()
+		// An unset override must render empty, not a nonempty fallback.
+		expect(input).toHaveValue("")
+	})
+
+	it("clears the Inline Terminal shell input when a saved path is removed", () => {
+		const { rerender } = render(
+			<TerminalSettings
+				terminalShellIntegrationDisabled={true}
+				execaShellPath="/bin/bash"
+				setCachedStateField={vi.fn()}
+			/>,
+		)
+		expect(screen.getByTestId("terminal-execa-shell-path-input")).toHaveValue("/bin/bash")
+
+		rerender(
+			<TerminalSettings
+				terminalShellIntegrationDisabled={true}
+				execaShellPath={undefined}
+				setCachedStateField={vi.fn()}
+			/>,
+		)
+		expect(screen.getByTestId("terminal-execa-shell-path-input")).toHaveValue("")
 	})
 
 	it("hides the Inline Terminal shell input when the VS Code terminal is active", () => {

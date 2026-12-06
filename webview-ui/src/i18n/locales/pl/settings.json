@@ -816,7 +816,7 @@
 		},
 		"advanced": {
 			"label": "Ustawienia terminala: Zaawansowane",
-			"description": "Te ustawienia mają zastosowanie tylko gdy 'Użyj terminala wbudowanego' jest wyłączone. Dotyczą tylko terminala VS Code i mogą wymagać ponownego uruchomienia IDE."
+			"description": "Ustawienia terminala wbudowanego w tej sekcji mają zastosowanie tylko wtedy, gdy opcja 'Użyj terminala wbudowanego' jest włączona. Pozostałe ustawienia w tej sekcji mają zastosowanie tylko wtedy, gdy jest ona wyłączona. Te ustawienia dotyczą tylko terminala VS Code i mogą wymagać ponownego uruchomienia IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Rozmiar podglądu wyjścia polecenia",
@@ -872,7 +872,7 @@
 		},
 		"execaShellPath": {
 			"label": "Powłoka terminala wbudowanego",
-			"description": "Bezwzględna ścieżka do pliku wykonywalnego powłoki, w którym terminal wbudowany uruchamia polecenia, na przykład /bin/bash lub C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Pozostaw puste, aby użyć powłoki, którą VS Code zgłasza jako domyślną."
+			"description": "Bezwzględna ścieżka do pliku wykonywalnego powłoki, w którym terminal wbudowany uruchamia polecenia, na przykład /bin/bash lub C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Pozostaw puste, aby użyć domyślnej powłoki platformy, a nie domyślnej powłoki VS Code. Domyślną powłoką platformy jest /bin/sh w systemach Linux i macOS oraz cmd.exe w systemie Windows."
 		}
 	},
 	"advancedSettings": {

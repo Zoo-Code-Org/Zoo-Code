@@ -1301,7 +1301,6 @@ export class ClineProvider
 				terminalPowershellCounter = false,
 				terminalZdotdir = false,
 				terminalProfile,
-				execaShellPath,
 				ttsEnabled,
 				ttsSpeed,
 			}) => {
@@ -1315,7 +1314,10 @@ export class ClineProvider
 				Terminal.setPowershellCounter(terminalPowershellCounter)
 				Terminal.setTerminalZdotdir(terminalZdotdir)
 				Terminal.setTerminalProfile(terminalProfile)
-				Terminal.setExecaShellPath(execaShellPath)
+				// getState() snapshots its settings before it awaits. If another webview
+				// saves this setting during those awaits, the snapshot holds the older
+				// value. Read the current value here so hydration cannot roll it back.
+				Terminal.setExecaShellPath(this.contextProxy.getValue("execaShellPath"))
 				setTtsEnabled(ttsEnabled ?? false)
 				setTtsSpeed(ttsSpeed ?? 1)
 			},
@@ -3688,7 +3690,7 @@ export class ClineProvider
 			terminalZshP10k: stateValues.terminalZshP10k ?? false,
 			terminalZdotdir: stateValues.terminalZdotdir ?? false,
 			terminalProfile: stateValues.terminalProfile,
-			execaShellPath: stateValues.execaShellPath,
+			execaShellPath: stateValues.execaShellPath ?? "",
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,

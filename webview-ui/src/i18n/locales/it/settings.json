@@ -815,7 +815,7 @@
 		},
 		"advanced": {
 			"label": "Impostazioni terminale: Avanzate",
-			"description": "Queste impostazioni si applicano solo quando 'Usa terminale in linea' è disabilitato. Influenzano solo il terminale VS Code e possono richiedere il riavvio dell'IDE."
+			"description": "Le impostazioni del terminale in linea di questa sezione si applicano solo quando 'Usa terminale in linea' è abilitato. Le altre impostazioni di questa sezione si applicano solo quando è disabilitato. Queste impostazioni influenzano solo il terminale VS Code e possono richiedere il riavvio dell'IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Dimensione anteprima output comandi",
@@ -871,7 +871,7 @@
 		},
 		"execaShellPath": {
 			"label": "Shell del terminale in linea",
-			"description": "Percorso assoluto dell'eseguibile shell in cui il terminale in linea esegue i comandi, ad esempio /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Lascia vuoto per usare la shell che VS Code segnala come predefinita."
+			"description": "Percorso assoluto dell'eseguibile shell in cui il terminale in linea esegue i comandi, ad esempio /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Lascia vuoto per usare la shell predefinita della piattaforma, non la shell predefinita di VS Code. La shell predefinita della piattaforma è /bin/sh su Linux e macOS, e cmd.exe su Windows."
 		}
 	},
 	"advancedSettings": {

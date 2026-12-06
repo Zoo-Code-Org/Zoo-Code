@@ -814,7 +814,7 @@
 		},
 		"advanced": {
 			"label": "Terminal-Einstellungen: Erweitert",
-			"description": "Diese Einstellungen gelten nur, wenn 'Inline-Terminal verwenden' deaktiviert ist. Sie betreffen nur das VS Code-Terminal und können einen IDE-Neustart erfordern."
+			"description": "Die Einstellungen zum Inline-Terminal in diesem Bereich gelten nur, wenn 'Inline-Terminal verwenden' aktiviert ist. Die übrigen Einstellungen hier gelten nur, wenn es deaktiviert ist. Diese Einstellungen betreffen nur das VS Code-Terminal und können einen IDE-Neustart erfordern."
 		},
 		"outputPreviewSize": {
 			"label": "Befehlsausgabe-Vorschaugröße",
@@ -870,7 +870,7 @@
 		},
 		"execaShellPath": {
 			"label": "Shell für das Inline-Terminal",
-			"description": "Absoluter Pfad zur Shell-Datei, in der das Inline-Terminal Befehle ausführt, zum Beispiel /bin/bash oder C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leer lassen, um die Shell zu verwenden, die VS Code als Standard meldet."
+			"description": "Absoluter Pfad zur Shell-Datei, in der das Inline-Terminal Befehle ausführt, zum Beispiel /bin/bash oder C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leer lassen, um die Standard-Shell der Plattform zu verwenden, nicht die Standard-Shell von VS Code. Die Standard-Shell der Plattform ist /bin/sh unter Linux und macOS und cmd.exe unter Windows."
 		}
 	},
 	"advancedSettings": {

@@ -813,7 +813,7 @@
 		},
 		"advanced": {
 			"label": "Cài đặt Terminal: Nâng cao",
-			"description": "Các cài đặt này chỉ áp dụng khi 'Sử dụng Terminal nội tuyến' bị tắt. Chỉ ảnh hưởng đến terminal VS Code và có thể yêu cầu khởi động lại IDE."
+			"description": "Các cài đặt Terminal nội tuyến trong phần này chỉ áp dụng khi 'Sử dụng Terminal nội tuyến' được bật. Các cài đặt khác trong phần này chỉ áp dụng khi nó bị tắt. Những cài đặt đó chỉ ảnh hưởng đến terminal VS Code và có thể yêu cầu khởi động lại IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Kích thước xem trước đầu ra lệnh",
@@ -869,7 +869,7 @@
 		},
 		"execaShellPath": {
 			"label": "Shell của Terminal nội tuyến",
-			"description": "Đường dẫn tuyệt đối tới tệp thực thi shell mà Terminal nội tuyến chạy lệnh trong đó, ví dụ /bin/bash hoặc C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Để trống để sử dụng shell mà VS Code báo cáo là mặc định."
+			"description": "Đường dẫn tuyệt đối tới tệp thực thi shell mà Terminal nội tuyến chạy lệnh trong đó, ví dụ /bin/bash hoặc C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Để trống để sử dụng shell mặc định của nền tảng, không phải shell mặc định của VS Code. Shell mặc định của nền tảng là /bin/sh trên Linux và macOS, và cmd.exe trên Windows."
 		}
 	},
 	"advancedSettings": {
