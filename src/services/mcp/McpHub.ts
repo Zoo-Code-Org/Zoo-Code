@@ -779,9 +779,9 @@ export class McpHub {
 				// that classifier, so the raw line hits cmd.exe quote rules and a
 				// path with a space plus a spaced argument or a metacharacter (&)
 				// starts truncated ("C:\Program") and the server never connects. Bare
-				// names keep today's resolution: an unresolved name keeps the shell
-				// route (cmd.exe searches the config cwd first), a name resolved on
-				// PATH spawns directly instead.
+				// names keep the shell route: an unresolved name goes to cmd.exe,
+				// which does the same cwd/PATH lookup the old wrap did; a name
+				// resolved on PATH spawns directly instead.
 				transport = new StdioClientTransport({
 					command: configInjected.command,
 					args: configInjected.args,

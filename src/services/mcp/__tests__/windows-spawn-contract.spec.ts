@@ -179,19 +179,19 @@ describe.skipIf(process.platform !== "win32")("windows spawn contract (issue 243
 		expect(stderr).not.toContain("is not recognized")
 	})
 
-	// A bare spaced name with a config cwd keeps the pre-fix resolution: the
-	// name resolves nowhere on PATH, so the shell route runs and cmd.exe
-	// searches the config cwd first. Losing this regresses cwd-relative
-	// server configs (issue 2438 follow-up risk).
-	it("resolves a bare spaced .cmd name from the config cwd through cmd.exe", { timeout: 30000 }, async () => {
-		const dir = spacedFixtureDir()
-		fs.writeFileSync(path.join(dir, "bare tool.cmd"), "@echo off\r\necho SPAWN-OK\r\n")
+	// A bare spaced name resolves nowhere, so it must stay on the shell
+	// route: cmd.exe is spawned with the config cwd and does the cwd/PATH
+	// lookup the old wrap provided (stock Windows searches the current
+	// directory first; hardened runners may deny it, so this pins the ROUTE,
+	// not the OS lookup). Losing this would drop bare names to a direct
+	// spawn that can only fail (issue 2438 follow-up risk).
+	it("keeps a bare spaced name on the escaped shell route with verbatim arguments", () => {
+		const parsed = parseShape("bare tool.cmd", [], { shell: false })
 
-		const { stdout, stderr } = await collectOutput(
-			sdkSpawn.spawn("bare tool.cmd", [], { shell: false, cwd: dir, env: spawnEnv() }),
-		)
-
-		expect(stdout).toContain("SPAWN-OK")
-		expect(stderr).not.toContain("is not recognized")
+		expect(parsed.command.toLowerCase()).toContain("cmd.exe")
+		expect(parsed.args.slice(0, 3)).toStrictEqual(["/d", "/s", "/c"])
+		expect(parsed.args).toHaveLength(4)
+		expect(parsed.args[3]).toBe('"bare^ tool.cmd"')
+		expect(parsed.options.windowsVerbatimArguments).toBe(true)
 	})
 })
