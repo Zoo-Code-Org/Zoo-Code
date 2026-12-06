@@ -23,6 +23,26 @@ describe("ask messages", () => {
 })
 
 describe("clineMessageSchema autoApprovalDecision", () => {
+	it("preserves initial task todos through persisted message validation", () => {
+		const initialTodos = [{ id: "first", content: "Initial task", status: "pending" }]
+		expect(clineMessageSchema.parse({ ts: 1, type: "say", say: "text", initialTodos }).initialTodos).toEqual(
+			initialTodos,
+		)
+	})
+	it.each([
+		{ content: "Missing ID", status: "pending" },
+		{ id: "bad", content: "Invalid status", status: "unknown" },
+	])("rejects an invalid initial todo (%j)", (todo) => {
+		expect(clineMessageSchema.safeParse({ ts: 1, type: "say", say: "text", initialTodos: [todo] }).success).toBe(
+			false,
+		)
+	})
+
+	it("accepts older messages with no initial todos", () => {
+		const message = { ts: 1, type: "say", say: "text" }
+		expect(clineMessageSchema.parse(message)).toEqual(message)
+	})
+
 	it.each(["approve", "deny"] as const)("accepts %s", (autoApprovalDecision) => {
 		expect(clineMessageSchema.safeParse({ ts: 1, type: "ask", ask: "command", autoApprovalDecision }).success).toBe(
 			true,

@@ -9475,6 +9475,30 @@ describe("Cline", () => {
 			expect(consoleErrorSpy).toHaveBeenCalledWith("[Task#ask] updateClineMessage failed:", boom)
 		})
 
+		it.each(["command", "use_mcp_server", "api_req_failed", "mistake_limit_reached", "resume_task"] as const)(
+			"does not approve an earlier todo replacement when answering %s",
+			(ask) => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				const rejected: Task["clineMessages"][number] = {
+					ts: 1,
+					type: "ask",
+					ask: "tool",
+					partial: false,
+					isAnswered: false,
+					text: JSON.stringify({ tool: "updateTodoList", todos: [] }),
+				}
+				task.clineMessages.push(rejected, { ts: 2, type: "ask", ask })
+				task.lastMessageTs = 2
+				task.handleWebviewAskResponse("yesButtonClicked")
+				expect(rejected.isAnswered).toBe(false)
+			},
+		)
+
 		it("logs (instead of crashing) when updateClineMessage rejects from handleWebviewAskResponse", async () => {
 			// Pins the .catch arm on the fire-and-forget updateClineMessage call
 			// in handleWebviewAskResponse when marking a tool ask as answered.
@@ -9493,7 +9517,7 @@ describe("Cline", () => {
 				startTask: false,
 			})
 
-			// Seed an unanswered tool ask so the lastToolAskIndex branch fires.
+			// Seed the current unanswered tool ask.
 			task.clineMessages.push({
 				ts: Date.now() - 1,
 				type: "ask",
@@ -9502,6 +9526,7 @@ describe("Cline", () => {
 				partial: false,
 			})
 
+			task["lastMessageTs"] = task.clineMessages.at(-1)?.ts
 			task.handleWebviewAskResponse("yesButtonClicked")
 			await flushMicrotasks()
 

@@ -1715,6 +1715,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async addToClineMessages(message: ClineMessage) {
 		message.messageId ??= crypto.randomUUID()
+		// A delegated task can restart before its first update_todo_list call. Keep
+		// the supplied list in the same durable history as subsequent accepted edits.
+		if (this.clineMessages.length === 0 && this.todoList?.length) {
+			message.initialTodos = this.todoList.map((todo) => ({ ...todo }))
+		}
 		this.clineMessages.push(message)
 		const provider = this.providerRef.deref()
 		// Unanswered asks must reach the webview before Message listeners can respond against its state.
@@ -2003,6 +2008,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				})
 		const isAutoAnswered = approval.decision === "approve" || approval.decision === "deny"
 		const autoApprovalDecision = isAutoAnswered ? approval.decision : undefined
+		const isAnswered = isAutoAnswered ? true : type === "tool" ? false : undefined
 
 		// Re-check: an abort during the getState/checkAutoApproval awaits must not post an ask row.
 		if (this.abort) {
@@ -2066,8 +2072,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
 					lastMessage.isProtected = isProtected
-					if (isAutoAnswered) {
-						lastMessage.isAnswered = true
+					if (isAnswered !== undefined) {
+						lastMessage.isAnswered = isAnswered
 						lastMessage.autoApprovalDecision = autoApprovalDecision
 					}
 					this.cancelPendingPartialMessageUpdate()
@@ -2089,7 +2095,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						ask: type,
 						text,
 						isProtected,
-						isAnswered: isAutoAnswered || undefined,
+						isAnswered,
 						autoApprovalDecision,
 					})
 				}
@@ -2107,7 +2113,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				ask: type,
 				text,
 				isProtected,
-				isAnswered: isAutoAnswered || undefined,
+				isAnswered,
 				autoApprovalDecision,
 			})
 		}
@@ -2491,6 +2497,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.askResponseImages = images
 		this.askResponseSegments = segments
 
+		// Only the current ask may be acknowledged by this response. A later
+		// approval must not promote an older rejected tool proposal.
+		const respondingAsk = findLast(
+			this.clineMessages,
+			(message) => message.type === "ask" && message.ts === this.lastMessageTs && message.partial !== true,
+		)
+
 		// Create a checkpoint whenever the user sends a message.
 		// Use allowEmpty=true to ensure a checkpoint is recorded even if there are no file changes.
 		// Suppress the checkpoint_saved chat row for this particular checkpoint to keep the timeline clean.
@@ -2498,39 +2511,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			void this.checkpointSave(false, true)
 		}
 
-		// Mark the last follow-up question as answered
-		if (askResponse === "messageResponse" || askResponse === "yesButtonClicked") {
-			// Find the last unanswered follow-up message using findLastIndex
-			const lastFollowUpIndex = findLastIndex(
-				this.clineMessages,
-				(msg) => msg.type === "ask" && msg.ask === "followup" && !msg.isAnswered,
-			)
-
-			if (lastFollowUpIndex !== -1) {
-				// Mark this follow-up as answered
-				this.clineMessages[lastFollowUpIndex].isAnswered = true
-				// Save the updated messages
-				this.saveClineMessages().catch((error) => {
-					console.error("Failed to save answered follow-up state:", error)
-				})
-			}
-		}
-
-		// Mark the last tool-approval ask as answered when user approves (or auto-approval)
-		if (askResponse === "yesButtonClicked") {
-			const lastToolAskIndex = findLastIndex(
-				this.clineMessages,
-				(msg) => msg.type === "ask" && msg.ask === "tool" && !msg.isAnswered,
-			)
-			if (lastToolAskIndex !== -1) {
-				this.clineMessages[lastToolAskIndex].isAnswered = true
-				void this.updateClineMessage(this.clineMessages[lastToolAskIndex]).catch((error) => {
+		const answersFollowUp = respondingAsk?.ask === "followup" && askResponse === "messageResponse"
+		const approvesAsk = askResponse === "yesButtonClicked"
+		if (
+			respondingAsk &&
+			!respondingAsk.isAnswered &&
+			(answersFollowUp || (approvesAsk && (respondingAsk.ask === "tool" || respondingAsk.ask === "followup")))
+		) {
+			respondingAsk.isAnswered = true
+			if (respondingAsk.ask === "tool") {
+				void this.updateClineMessage(respondingAsk).catch((error) => {
 					console.error("[Task#handleWebviewAskResponse] updateClineMessage failed:", error)
 				})
-				this.saveClineMessages().catch((error) => {
-					console.error("Failed to save answered tool-ask state:", error)
-				})
 			}
+			void this.saveClineMessages().catch((error) => {
+				console.error("Failed to save answered ask state:", error)
+			})
 		}
 	}
 
@@ -3124,7 +3120,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.apiConversationHistory = []
 
 			// The todo list is already set in the constructor if initialTodos were provided
-			// No need to add any messages - the todoList property is already set
+			// addToClineMessages saves it with the first message below.
 
 			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
