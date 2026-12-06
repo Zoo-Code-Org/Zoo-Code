@@ -3986,6 +3986,14 @@ describe("Cline", () => {
 					vi.clearAllMocks()
 				})
 
+				beforeEach(() => {
+					// Mention expansion uses a saved start. The storage path is covered separately.
+					const save = vi
+						.spyOn(getTaskTestAccess(Task.prototype), "saveClineMessages")
+						.mockResolvedValue(true)
+					return () => save.mockRestore()
+				})
+
 				it.each([
 					{
 						label: "all generated",
