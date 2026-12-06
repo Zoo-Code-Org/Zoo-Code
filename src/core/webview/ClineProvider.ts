@@ -153,8 +153,16 @@ import {
 	interruptDelegatedChild,
 	LifecycleTransitionError,
 } from "../task-persistence"
+import {
+	LEGACY_TASK_HISTORY_BACKUP_FILE,
+	mergeLegacyBackup,
+	planLegacyBlobSweep,
+} from "../task-persistence/legacyTaskHistoryBlob"
+import { getErrorCode } from "../../utils/errorCode"
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
+import deepEqual from "fast-deep-equal"
+import { safeWriteJson } from "../../utils/safeWriteJson"
 import { TaskTitleService } from "../task-title/TaskTitleService"
 import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
@@ -330,8 +338,11 @@ export class ClineProvider
 
 	private recentTasksCache?: string[]
 	public readonly taskHistoryStore: TaskHistoryStore
+
 	private readonly taskTitleService: TaskTitleService
 	private taskHistoryStoreInitialized = false
+	/** Parsed legacy blob backup; undefined = not read yet, null = absent or unparsable. */
+	private legacyBackupItems: HistoryItem[] | null | undefined
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
 	private historyTaskCreationQueue = Promise.resolve()
@@ -648,6 +659,14 @@ export class ClineProvider
 				type: "initialize",
 				elapsedMs: Date.now() - startedAt,
 			})
+			try {
+				await this.sweepLegacyTaskHistoryBlob()
+			} catch (error) {
+				// Keep the legacy blob; the next startup retries the sweep.
+				this.log(
+					`[initializeTaskHistoryStore] Legacy blob sweep deferred: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
 		} catch (error) {
 			this.diagnosticsRecorder.record({
 				boundary: "task-history",
@@ -657,6 +676,165 @@ export class ClineProvider
 			})
 			this.log(`[initializeTaskHistoryStore] Error: ${error instanceof Error ? error.message : String(error)}`)
 		}
+	}
+
+	/**
+	 * Remove the legacy globalState taskHistory blob after a verified migration.
+	 *
+	 * The delete runs only when the file-backed store holds every entry whose
+	 * task directory exists and a backup file holds the full array. Orphan
+	 * entries have no task directory; the backup preserves them. Any failure
+	 * keeps the blob, and the next startup retries. A second window that
+	 * already cleared the blob makes this a no-op.
+	 */
+	private async sweepLegacyTaskHistoryBlob(): Promise<void> {
+		const legacyHistory = this.context.globalState.get<HistoryItem[]>("taskHistory") ?? []
+		if (legacyHistory.length === 0) {
+			return
+		}
+
+		const storeHeldIds = new Set<string>()
+		const orphanIds = new Set<string>()
+		for (const item of legacyHistory) {
+			if (!item?.id) {
+				// Migration skipped entries without an id; the backup preserves them.
+				continue
+			}
+			if (!(await this.taskHistoryStore.hasTaskDir(item.id))) {
+				orphanIds.add(item.id)
+				continue
+			}
+			if (this.taskHistoryStore.get(item.id)) {
+				storeHeldIds.add(item.id)
+			}
+		}
+
+		const preflight = planLegacyBlobSweep(legacyHistory, storeHeldIds, orphanIds, false)
+		if (preflight.action === "keep" && preflight.reason === "unverified-entries") {
+			this.log(
+				`[initializeTaskHistoryStore] Keeping legacy taskHistory blob (unverified-entries: ${preflight.unverifiedIds.join(", ")})`,
+			)
+			return
+		}
+
+		const backupPath = path.join(await this.getLegacyBackupBasePath(), LEGACY_TASK_HISTORY_BACKUP_FILE)
+
+		// A corrupt backup may still hold recoverable raw text, and a
+		// transient read error must not risk losing it; the sweep defers
+		// instead of writing over it. The lock-protected merge inside
+		// safeWriteJson re-reads the file under the advisory lock, so a
+		// concurrent sweep cannot merge against the same old content.
+		try {
+			const parsed: unknown = JSON.parse(await fs.readFile(backupPath, "utf8"))
+			if (!Array.isArray(parsed)) {
+				// Valid JSON that is not an array is malformed backup
+				// content; the merge would treat it as empty and overwrite
+				// possibly recoverable entries. Defer instead.
+				this.log("[initializeTaskHistoryStore] Keeping legacy taskHistory blob: backup file is malformed")
+				return
+			}
+		} catch (error) {
+			if (getErrorCode(error) !== "ENOENT" && getErrorCode(error) !== "ENOTDIR") {
+				throw error
+			}
+		}
+
+		let toPersist: HistoryItem[] = legacyHistory
+		await safeWriteJson(backupPath, legacyHistory, {
+			merge: (existing, incoming) => {
+				toPersist = mergeLegacyBackup(
+					incoming as HistoryItem[],
+					Array.isArray(existing) ? (existing as HistoryItem[]) : [],
+				)
+				return toPersist
+			},
+		})
+
+		let backup: HistoryItem[] | null = null
+		try {
+			const raw = await fs.readFile(backupPath, "utf8")
+			const parsed: unknown = JSON.parse(raw)
+			backup = Array.isArray(parsed) ? (parsed as HistoryItem[]) : null
+		} catch {
+			backup = null
+		}
+		if (!backup || !deepEqual(backup, toPersist)) {
+			this.log("[initializeTaskHistoryStore] Keeping legacy taskHistory blob: backup read-back did not match")
+			return
+		}
+
+		const decision = planLegacyBlobSweep(legacyHistory, storeHeldIds, orphanIds, true)
+		if (decision.action !== "clear") {
+			this.log(`[initializeTaskHistoryStore] Keeping legacy taskHistory blob (${decision.reason})`)
+			return
+		}
+
+		// A downgrade can append entries while the awaits above run; the
+		// backup does not hold them, so the sweep keeps the blob for the
+		// next startup when the blob changed after the read.
+		const current = this.context.globalState.get<HistoryItem[]>("taskHistory") ?? []
+		if (!deepEqual(current, legacyHistory)) {
+			this.log("[initializeTaskHistoryStore] Keeping legacy taskHistory blob: it changed during the sweep")
+			return
+		}
+
+		// VS Code defines update(key, undefined) as removal; the delete is
+		// idempotent across windows that run the same verified sweep.
+		await this.context.globalState.update("taskHistory", undefined)
+		this.log(
+			`[initializeTaskHistoryStore] Removed the legacy taskHistory blob; ${toPersist.length} entries are backed up in ${LEGACY_TASK_HISTORY_BACKUP_FILE}`,
+		)
+	}
+
+	/**
+	 * Storage root for the legacy blob backup, resolved per access.
+	 *
+	 * getStorageBasePath re-reads the custom storage setting on every
+	 * call, so a runtime root change is picked up instead of pinning the
+	 * first resolution (CR 2873 thread 4816587009).
+	 */
+	private async getLegacyBackupBasePath(): Promise<string> {
+		const { getStorageBasePath } = await import("../../utils/storage")
+		return getStorageBasePath(this.contextProxy.globalStorageUri.fsPath)
+	}
+
+	/**
+	 * Read an item from the legacy blob sweep backup, parsed once.
+	 *
+	 * A cached hit stays cached; a cached miss re-reads the file once,
+	 * because a peer window can extend the shared backup after this
+	 * window cached its snapshot.
+	 */
+	private async getLegacyBackupItem(id: string): Promise<HistoryItem | undefined> {
+		if (this.legacyBackupItems !== undefined) {
+			const hit = this.legacyBackupItems?.find((item) => item?.id === id)
+			if (hit !== undefined) {
+				return hit
+			}
+			// A cached miss can be stale: a peer window merges new entries
+			// into the shared backup and clears the blob after this window
+			// cached its snapshot. Read the backup again before confirming
+			// absence (CR 2873 thread 4815042571).
+		}
+		try {
+			const backupPath = path.join(await this.getLegacyBackupBasePath(), LEGACY_TASK_HISTORY_BACKUP_FILE)
+			// A replacement interrupted between its two renames keeps the
+			// committed content in a recovery file; this read retries the
+			// transient absence and restores it under the writer's lock
+			// (CR 2873 thread 4816587011).
+			const raw = await readFileWithMissingRetry(backupPath)
+			const parsed: unknown = JSON.parse(raw)
+			this.legacyBackupItems = Array.isArray(parsed) ? (parsed as HistoryItem[]) : null
+		} catch (error) {
+			// A missing backup file is confirmed absence. Any other
+			// failure (e.g. EACCES, EIO) must stay retryable, so keep
+			// the unread state and let the next lookup read again.
+			const code = getErrorCode(error)
+			if (code === "ENOENT" || code === "ENOTDIR") {
+				this.legacyBackupItems = null
+			}
+		}
+		return this.legacyBackupItems?.find((item) => item?.id === id) ?? undefined
 	}
 
 	/**
@@ -2117,11 +2295,22 @@ export class ClineProvider
 			task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 
 			try {
-				// Update the task history with the new mode first.
-				const taskHistoryItem = this.getTaskHistoryItem(task.taskId)
+				// Update the task history with the new mode first. A
+				// store-held item is updated field-only under the store
+				// lock, so a cost saved between the lookup and this write
+				// is not reverted by the older snapshot (CR 2873 thread
+				// 4816587015).
+				if (this.taskHistoryStore.get(task.taskId)) {
+					await this.taskHistoryStore.atomicReadAndUpdate(task.taskId, (current) => ({
+						...current,
+						mode: newMode,
+					}))
+				} else {
+					const taskHistoryItem = await this.getTaskHistoryItem(task.taskId)
 
-				if (taskHistoryItem) {
-					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
+					if (taskHistoryItem) {
+						await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
+					}
 				}
 
 				// Only update the task's mode after successful persistence.
@@ -2500,10 +2689,21 @@ export class ClineProvider
 			// been persisted into taskHistory (it will be captured on the next save).
 			task.setTaskApiConfigName(apiConfigName)
 
-			const taskHistoryItem = this.getTaskHistoryItem(task.taskId)
+			// Store-held items are updated field-only under the store
+			// lock; a token or cost saved between the lookup and this
+			// write must not be reverted by the older snapshot (CR 2873
+			// thread 4816587015).
+			if (this.taskHistoryStore.get(task.taskId)) {
+				await this.taskHistoryStore.atomicReadAndUpdate(task.taskId, (current) => ({
+					...current,
+					apiConfigName,
+				}))
+			} else {
+				const taskHistoryItem = await this.getTaskHistoryItem(task.taskId)
 
-			if (taskHistoryItem) {
-				await this.updateTaskHistory({ ...taskHistoryItem, apiConfigName })
+				if (taskHistoryItem) {
+					await this.updateTaskHistory({ ...taskHistoryItem, apiConfigName })
+				}
 			}
 		} catch (error) {
 			// If persistence fails, log the error but don't fail the profile switch.
@@ -2767,7 +2967,7 @@ export class ClineProvider
 
 	// Task history
 
-	private getTaskHistoryItem(id: string): HistoryItem | undefined {
+	private async getTaskHistoryItem(id: string): Promise<HistoryItem | undefined> {
 		const historyItem = this.taskHistoryStore.get(id)
 
 		// Once initialization and migration succeed, the file-backed store is authoritative.
@@ -2776,7 +2976,21 @@ export class ClineProvider
 			return historyItem
 		}
 
-		return (this.getGlobalState("taskHistory") ?? []).find((item) => item.id === id)
+		const legacyItem = (this.getGlobalState("taskHistory") ?? []).find((item) => item.id === id)
+		if (legacyItem) {
+			return legacyItem
+		}
+
+		// A peer window may have swept the blob while this provider's startup failed;
+		// the sweep backup keeps the fallback working in that window.
+		const backupItem = await this.getLegacyBackupItem(id)
+		// Initialization can complete while the backup read awaits; the
+		// file store is authoritative once it does (CR 2873 thread
+		// 4816587019).
+		if (this.taskHistoryStoreInitialized) {
+			return this.taskHistoryStore.get(id)
+		}
+		return backupItem
 	}
 
 	async getTaskWithId(id: string): Promise<{
@@ -2786,7 +3000,7 @@ export class ClineProvider
 		uiMessagesFilePath: string
 		apiConversationHistory: Anthropic.MessageParam[]
 	}> {
-		const historyItem = this.getTaskHistoryItem(id)
+		const historyItem = await this.getTaskHistoryItem(id)
 
 		if (!historyItem) {
 			throw new Error("Task not found")
@@ -2820,11 +3034,11 @@ export class ClineProvider
 		historyItem: HistoryItem
 		aggregatedCosts: AggregatedCosts
 	}> {
-		const historyItem = this.getTaskHistoryItem(taskId)
+		const historyItem = await this.getTaskHistoryItem(taskId)
 		if (!historyItem) throw new Error("Task not found")
 
 		const aggregatedCosts = await aggregateTaskCostsRecursive(taskId, async (id: string) => {
-			const item = this.getTaskHistoryItem(id)
+			const item = await this.getTaskHistoryItem(id)
 			if (!item) throw new Error("Task not found")
 			return item
 		})
