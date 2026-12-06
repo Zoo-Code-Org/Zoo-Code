@@ -14,7 +14,9 @@
 \* OpenAI-compatible endpoints and fails with 400, so long tasks cannot condense.
 \* Each message stands for one flattened tool-result text and its raw char
 \* count. A trimmed result keeps an excerpt (trimMiddle keeps a head and a
-\* tail plus a marker, so a sent text is never empty).
+\* tail plus a marker, so a sent text is never empty). The excerpt size covers
+\* the truncation marker, which costs about 70 chars, so a trimmed result
+\* keeps a size the real reducer can reach.
 \* Invariant RequestWithinBudget: a built request never exceeds the endpoint
 \* input budget.
 \* Invariant PairsPreserved: a built request keeps one tool-result text for
@@ -35,10 +37,15 @@
 \* seconds per cfg. Agent time is not measured.
 \* Result: SummarizerRequestBound.cfg (Fixed) holds all three invariants with
 \* 16 distinct states. Unfixed violates RequestWithinBudget with 12 states
-\* (three huge results send 180 chars against a budget of 100). DropPair
+\* (three big results send 15000 chars against a budget of 6000). DropPair
 \* violates PairsPreserved with 12 states and keeps RequestWithinBudget.
-\* Findings: added 2 (RequestWithinBudget, PairsPreserved), covered 0, gap 1
-\* (the exact endpoint admission rule is endpoint-specific and stays a gap).
+\* Findings: added 3, covered 0, gap 2. The two added invariants are
+\* RequestWithinBudget and PairsPreserved. PR 2879 review round 1 added the
+\* reachable excerpt size (the first cfg trimmed a 60-char result to 8, below
+\* the real marker cost) and left one gap: the per-subclass output reserve
+\* (DeepSeek caps its output to a share of the context) is abstracted into the
+\* constant Budget here, and the exact endpoint admission rule is
+\* endpoint-specific, so both stay gaps.
 EXTENDS Naturals, Sequences
 
 CONSTANTS MaxMsgs, Sizes, Budget, Excerpt, Variant

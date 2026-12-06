@@ -8,6 +8,7 @@
 import { describe, it, expect, vitest, beforeEach } from "vitest"
 
 import { OpenAiHandler } from "../openai"
+import { DeepSeekHandler } from "../deepseek"
 import { summarizeConversation } from "../../../core/condense"
 import type { ApiMessage } from "../../../core/task-persistence/apiMessages"
 import { makeApiHandlerOptions, makeCreateMessageMetadata } from "../../../test-utils/api"
@@ -292,6 +293,24 @@ describe("OpenAI-compatible condense input budget", () => {
 			(handler.measureInputOverageChars?.("summarize", noContent, undefined) ?? 0) -
 				(handler.measureInputOverageChars?.("summarize", empty, undefined) ?? 0),
 		).toBe(0)
+	})
+
+	it("reserves the computed DeepSeek output cap, not the raw model ceiling", () => {
+		// deepseek-v4-pro advertises 384k output on a 1M window; the DeepSeek
+		// request path sends the 20%-of-context cap (200k) computed in
+		// getModelParams, so the condense budget must subtract that value.
+		const handler = new DeepSeekHandler(
+			makeApiHandlerOptions({
+				apiModelId: "deepseek-v4-pro",
+				deepSeekApiKey: "test-key",
+			}),
+		)
+		const messages: Anthropic.Messages.MessageParam[] = [
+			{ role: "user", content: [{ type: "text", text: `[Tool Result]\n${"A".repeat(80_000)}` }] },
+		]
+
+		// est 80,014 chars - ((1,000,000 - 200,000) * 2.4 - len("summarize"))
+		expect(handler.measureInputOverageChars?.("summarize", messages, undefined)).toBe(-1_839_977)
 	})
 
 	it("keeps the condense request text-only while chat completions keeps tool messages", async () => {

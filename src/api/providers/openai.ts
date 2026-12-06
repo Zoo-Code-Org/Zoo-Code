@@ -528,6 +528,15 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 	}
 
 	/**
+	 * Output tokens this handler reserves on its requests. The condensing budget
+	 * subtracts this so the reserve matches what actually goes on the wire.
+	 * Subclasses that compute their own output cap override this.
+	 */
+	protected resolveOutputReserveTokens(modelInfo: ModelInfo): number | undefined {
+		return resolveOpenAiCompatibleMaxTokens(this.options, modelInfo)
+	}
+
+	/**
 	 * Input budget for the condensing request (see summarizeConversation).
 	 * Local OpenAI-compatible endpoints reject an over-window request with a
 	 * bare HTTP 400 (issue #718), so the summarizer request must be built from
@@ -546,7 +555,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		if (!Number.isFinite(contextWindow) || contextWindow <= 0) {
 			return 0
 		}
-		const reservedOutput = resolveOpenAiCompatibleMaxTokens(this.options, modelInfo) ?? 0
+		const reservedOutput = this.resolveOutputReserveTokens(modelInfo) ?? 0
 		const toolSchemaChars = metadata?.tools ? JSON.stringify(metadata.tools).length : 0
 		const budgetChars = computeCondenseInputBudgetChars(
 			contextWindow - reservedOutput,
