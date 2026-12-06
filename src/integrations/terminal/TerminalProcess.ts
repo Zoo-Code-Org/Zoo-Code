@@ -475,6 +475,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 
 			// Emit any remaining output before completing.
 			this.emitRemainingBufferIfListening()
+			this.finishBackgroundOutputCapture()
 
 			// fullOutput begins after C marker so we only need to trim off D marker
 			// (if D exists, see VSCode bug# 237208):
@@ -737,7 +738,9 @@ export class TerminalProcess extends BaseTerminalProcess {
 		outputToProcess = outputToProcess.slice(0, endIndex)
 
 		// Clean and return output
-		return this.stripCursorSequences(this.removeVSCodeShellIntegration(outputToProcess))
+		return this.captureBackgroundOutput(
+			this.stripCursorSequences(this.removeVSCodeShellIntegration(outputToProcess)),
+		)
 	}
 
 	private emitRemainingBufferIfListening() {

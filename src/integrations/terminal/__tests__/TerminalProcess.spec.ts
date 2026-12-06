@@ -796,6 +796,25 @@ describe("TerminalProcess", () => {
 	})
 
 	describe("continue", () => {
+		it("archives background output retrieved by the task and leaves the final chunk available", () => {
+			const capture = vi.fn()
+			const foreground = vi.fn()
+			terminalProcess.on("line", foreground)
+			terminalProcess.on("background_output", capture)
+			terminalProcess["fullOutput"] = "start\n"
+			terminalProcess.continue()
+			expect(foreground).toHaveBeenCalledWith("start\n")
+
+			terminalProcess["fullOutput"] += "background\n"
+			expect(terminalProcess.getUnretrievedOutput()).toBe("background\n")
+			terminalProcess["fullOutput"] += "final line\n"
+			terminalProcess["finishBackgroundOutputCapture"]()
+			expect(capture.mock.calls).toEqual([["background\n"], ["final line\n"]])
+			expect(terminalProcess.getUnretrievedOutput()).toBe("final line\n")
+			expect(capture).toHaveBeenCalledTimes(2)
+			expect(foreground).toHaveBeenCalledTimes(1)
+		})
+
 		it("stops listening and emits continue event", () => {
 			const continueSpy = vi.fn()
 			terminalProcess.on("continue", continueSpy)

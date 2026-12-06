@@ -3,14 +3,12 @@ import type OpenAI from "openai"
 /**
  * Native tool definition for read_command_output.
  *
- * Retrieve paged task artifacts, including truncated command output and
- * oversized tool results or completed tool-call arguments.
+ * Retrieve or search truncated command output saved as task artifacts.
  */
 
-const READ_COMMAND_OUTPUT_DESCRIPTION = `Retrieve persisted task output in small pages. Use this tool when:
-1. The execute_command result shows "[OUTPUT TRUNCATED - Full output saved to artifact: output-1]"
-2. A tool result or completed tool-call argument says its full content was retained as an artifact
-3. You need to search or inspect more than the preview
+const READ_COMMAND_OUTPUT_DESCRIPTION = `Retrieve saved command output in small pages. Use this tool when:
+1. The execute_command result shows "Artifact ID: output-1"
+2. You need to search or inspect more than the command output preview
 
 Use artifact_id="list" to discover saved outputs. List mode shows 20 references at a time. Use the next offset if provided. Use "latest" only when you want the most recent output. References such as output-1 are stable within this task; legacy cmd-*.txt filenames also work.
 

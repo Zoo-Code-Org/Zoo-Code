@@ -44,6 +44,20 @@ describe("task command output references", () => {
 		expect(await registerCommandOutput(directory, { content: "next" })).toBe("output-2")
 	})
 
+	it("moves a newly finished artifact without publishing a duplicate legacy reference", async () => {
+		const source = path.join(directory, ".cmd-123.tmp")
+		await fs.writeFile(source, "complete background output")
+		await fs.writeFile(path.join(directory, "cmd-456.txt"), "older saved output")
+		expect(await listCommandOutputs(directory)).toEqual(["cmd-456.txt"])
+		const id = await registerCommandOutput(directory, { file: source, move: true })
+		expect(await listCommandOutputs(directory)).toEqual(expect.arrayContaining([id, "cmd-456.txt"]))
+		expect(await listCommandOutputs(directory)).toHaveLength(2)
+		expect(await fs.readFile(path.join(directory, artifactFileName(id)!), "utf8")).toBe(
+			"complete background output",
+		)
+		await expect(fs.stat(source)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
 	it("lists legacy and short references together and ignores unrelated files", async () => {
 		await fs.writeFile(path.join(directory, "cmd-456.txt"), "second")
 		await fs.writeFile(path.join(directory, "cmd-123.txt"), "first")

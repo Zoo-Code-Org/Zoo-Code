@@ -18,7 +18,7 @@ export function artifactFileName(id: string): string | undefined {
 /** Reserve a short, task-local name atomically, without replacing another output. */
 export function registerCommandOutput(
 	outputDir: string,
-	source: { file: string } | { content: string },
+	source: { file: string; move?: boolean } | { content: string },
 ): Promise<string> {
 	const directory = path.resolve(outputDir)
 	const operations = pending.get(directory) ?? new Set<Promise<string>>()
@@ -29,7 +29,7 @@ export function registerCommandOutput(
 		try {
 			if ("content" in source) {
 				await fs.writeFile(temporary, source.content, { flag: "wx" })
-			} else {
+			} else if (!source.move) {
 				try {
 					await fs.link(source.file, temporary)
 				} catch (error) {
@@ -44,7 +44,8 @@ export function registerCommandOutput(
 				const next = files.reduce((max, file) => Math.max(max, Number(shortName.exec(file)?.[1] ?? 0)), 0) + 1
 				if (!Number.isSafeInteger(next)) throw new Error("Command output reference range exhausted")
 				const id = `output-${next}`
-				await fs.rename(temporary, path.join(directory, `${id}.txt`))
+				const staged = "file" in source && source.move ? source.file : temporary
+				await fs.rename(staged, path.join(directory, `${id}.txt`))
 				return id
 			})
 		} finally {
