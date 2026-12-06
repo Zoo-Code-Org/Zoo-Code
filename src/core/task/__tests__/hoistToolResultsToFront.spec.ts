@@ -57,6 +57,30 @@ describe("hoistToolResultsToFront", () => {
 		])
 	})
 
+	// Repeated other blocks: a repair that keeps only the first image/text
+	// would silently drop valid feedback or environment text.
+	it("preserves repeated other blocks across interleaved results", () => {
+		const raw: Block[] = [
+			toolResult("tooluse_A"),
+			{ type: "text", text: "feedback one" },
+			imageBlock(),
+			toolResult("tooluse_B"),
+			{ type: "text", text: "environment details" },
+		]
+		const before = [...raw]
+
+		const sent = hoistToolResultsToFront(raw)
+
+		expect(raw).toStrictEqual(before)
+		expect(sent).toStrictEqual([
+			toolResult("tooluse_A"),
+			toolResult("tooluse_B"),
+			{ type: "text", text: "feedback one" },
+			imageBlock(),
+			{ type: "text", text: "environment details" },
+		])
+	})
+
 	it("returns well-ordered content unchanged", () => {
 		const raw: Block[] = [toolResult("tooluse_A"), { type: "text", text: "follow-up" }]
 		const before = [...raw]
