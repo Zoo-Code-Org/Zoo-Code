@@ -355,8 +355,12 @@ export function MultilineTextInput({
 				// included) deletes backward.
 				if (key.delete && !key.backspace && isForwardDeleteSequence(rawSequence)) {
 					if (currentCursorIndex < currentValue.length) {
+						// Advance by the full code point: a high surrogate means
+						// the character is a surrogate pair.
+						const nextUnit = currentValue.charAt(currentCursorIndex)
+						const step = nextUnit.charCodeAt(0) >= 0xd800 && nextUnit.charCodeAt(0) <= 0xdbff ? 2 : 1
 						const newValue =
-							currentValue.slice(0, currentCursorIndex) + currentValue.slice(currentCursorIndex + 1)
+							currentValue.slice(0, currentCursorIndex) + currentValue.slice(currentCursorIndex + step)
 						// Update refs immediately for next keystroke
 						valueRef.current = newValue
 						cursorIndexRef.current = currentCursorIndex

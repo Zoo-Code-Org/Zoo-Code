@@ -131,8 +131,12 @@ export type ForwardedStdin = PassThrough & {
 /**
  * Build the Ink stdin: a PassThrough that mirrors `source` (usually
  * process.stdin) while recording each raw chunk BEFORE the mirror
- * receives it. Ink reads only the mirror, so every dispatch is preceded
- * by its chunk's record by construction. Raw mode, ref and unref are
+ * receives it. Chunks are forwarded ONE AT A TIME: the next queued
+ * chunk is recorded and written only after Ink's pump has drained the
+ * tee (readableLength 0), so a record can never be overwritten before
+ * its dispatch consumes it. A multi-keypress chunk still splits inside
+ * Ink; its later dispatches read an empty record and fall back to
+ * backward delete, the safe direction. Raw mode, ref and unref are
  * delegated to the real stdin.
  */
 export function createForwardingStdin(source: RawStdinSource): ForwardedStdin {
@@ -153,16 +157,74 @@ export function createForwardingStdin(source: RawStdinSource): ForwardedStdin {
 	tee.on("error", (err: Error) => {
 		console.error("[CLI] stdin stream error:", err)
 	})
+	const queue: string[] = []
+	let sourceEnded = false
+	let pumping = false
+	let busySpins = 0
+	// Single pump loop: write one queued chunk (recording it first), then
+	// wait until Ink's pump has drained the tee before releasing the next.
+	// One chunk in flight at a time keeps each record aligned with its own
+	// dispatch; a multi-keypress chunk still splits inside Ink and its
+	// later dispatches read an empty record (backward, the safe direction).
+	const pump = (): void => {
+		setImmediate(() => {
+			if (tee.destroyed) return
+			if (tee.readableLength > 0) {
+				// The current chunk is not drained yet. Bounded spin, then
+				// resume on the next readable if a reader is slow.
+				busySpins += 1
+				if (busySpins > 1000) {
+					busySpins = 0
+					tee.once("readable", () => pump())
+					return
+				}
+				pump()
+				return
+			}
+			busySpins = 0
+			if (queue.length > 0) {
+				const next = queue.shift() as string
+				recordRawSequence(next)
+				tee.write(next)
+				pump()
+				return
+			}
+			pumping = false
+			if (sourceEnded && !tee.writableEnded) {
+				// Grace turn: the source may still deliver pending data
+				// events after its end event. Close only once they landed.
+				setImmediate(() => {
+					if (tee.destroyed || tee.writableEnded) return
+					if (queue.length > 0 || tee.readableLength > 0) {
+						if (!pumping) {
+							pumping = true
+							pump()
+						}
+						return
+					}
+					tee.end()
+				})
+			}
+		})
+	}
 	source.on("data", (...args: unknown[]) => {
 		const chunk = args[0]
 		const text = typeof chunk === "string" ? chunk : (chunk as Buffer).toString("latin1")
-		recordRawSequence(text)
-		if (!tee.destroyed) {
-			tee.write(typeof chunk === "string" ? chunk : (chunk as Buffer))
+		queue.push(text)
+		if (!pumping) {
+			pumping = true
+			pump()
 		}
 	})
 	source.once("end", () => {
-		tee.end()
+		// Let any queued chunks flush first; the pump ends the tee when the
+		// queue is empty and the tee is drained. A pending data event lands
+		// before the pump's first tick, so starting a chain here is safe.
+		sourceEnded = true
+		if (!pumping && !tee.destroyed && !tee.writableEnded) {
+			pumping = true
+			pump()
+		}
 	})
 	// Forward stream death (tty loss, EIO) and mirror close so Ink's pump
 	// never waits on a source that is already gone.
@@ -171,8 +233,13 @@ export function createForwardingStdin(source: RawStdinSource): ForwardedStdin {
 		tee.destroy(err instanceof Error ? err : undefined)
 	})
 	source.once("close", () => {
-		if (!tee.destroyed && !tee.writableEnded) {
-			tee.end()
+		// The source closes as soon as its own data is consumed, which can
+		// happen before the pump has written anything. The pump's terminal
+		// branch owns tee termination; just mark and let it finish.
+		sourceEnded = true
+		if (!pumping && !tee.destroyed && !tee.writableEnded) {
+			pumping = true
+			pump()
 		}
 	})
 	return tee

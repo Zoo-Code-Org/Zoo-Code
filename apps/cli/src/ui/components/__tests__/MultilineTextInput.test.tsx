@@ -37,14 +37,18 @@ async function typeSequence(initial: string, steps: string[]): Promise<string> {
 			/>
 		)
 	}
-	const { stdin } = render(<Harness />)
-	await sleep(30)
-	for (const step of steps) {
-		// Production wires stdin through createForwardingStdin, which records
-		// each chunk before Ink receives it. Mirror that order here.
-		recordRawSequence(step)
-		stdin.write(step)
-		await sleep(60)
+	const { stdin, unmount } = render(<Harness />)
+	try {
+		await sleep(30)
+		for (const step of steps) {
+			// Production wires stdin through createForwardingStdin, which records
+			// each chunk before Ink receives it. Mirror that order here.
+			recordRawSequence(step)
+			stdin.write(step)
+			await sleep(60)
+		}
+	} finally {
+		unmount()
 	}
 	return latest
 }
@@ -78,6 +82,12 @@ describe("MultilineTextInput delete routing (issue #2840)", () => {
 
 		it("ESC[3~ is a no-op at end of line", async () => {
 			expect(await typeSequence("abc", ["\x1b[3~"])).toBe("abc")
+		})
+
+		it("ESC[3~ removes a full surrogate pair (emoji), not half of it", async () => {
+			// Move the cursor onto the emoji, then forward delete must
+			// remove both code units of the pair and leave "x".
+			expect(await typeSequence("😀x", [LEFT, LEFT, LEFT, "\x1b[3~"])).toBe("x")
 		})
 	})
 
