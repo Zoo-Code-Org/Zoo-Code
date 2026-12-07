@@ -782,8 +782,24 @@ export class McpHub {
 				// names keep the shell route: an unresolved name goes to cmd.exe,
 				// which does the same cwd/PATH lookup the old wrap did; a name
 				// resolved on PATH spawns directly instead.
+				// Strip ONE surrounding double-quote pair from the command: users
+				// quoted spaced paths for the old cmd.exe /c wrap, but the raw
+				// name is what cross-spawn resolves, and a name carrying quote
+				// chars never resolves (the quotes would leak into the OS
+				// command; PR 2884 round-1 review). Surrounding whitespace is
+				// trimmed first so a trailing space cannot defeat the quote
+				// check; no resolvable executable name carries leading or
+				// trailing whitespace or quotes. The transport re-quotes what
+				// needs quoting.
+				const configuredCommand = configInjected.command.trim()
+				const command =
+					configuredCommand.length >= 2 &&
+					configuredCommand.startsWith('"') &&
+					configuredCommand.endsWith('"')
+						? configuredCommand.slice(1, -1)
+						: configuredCommand
 				transport = new StdioClientTransport({
-					command: configInjected.command,
+					command,
 					args: configInjected.args,
 					cwd: configInjected.cwd,
 					env: {

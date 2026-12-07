@@ -2877,13 +2877,6 @@ describe("McpHub", () => {
 				},
 			],
 			[
-				"user-quoted command",
-				{
-					command: '"C:\\Program Files\\nodejs\\node.exe"',
-					args: ["--version"],
-				},
-			],
-			[
 				"cmd.exe configured by the user",
 				{
 					command: "cmd.exe",
@@ -2897,6 +2890,67 @@ describe("McpHub", () => {
 				expect.objectContaining({
 					command: serverConfig.command,
 					args: serverConfig.args,
+				}),
+			)
+		})
+
+		// A user-quoted command was quoted for the OLD cmd.exe /c wrap. The
+		// transport resolves the raw name (cross-spawn which.sync), and a name
+		// carrying quote chars never resolves, so the hub strips ONE
+		// surrounding quote pair; the transport re-quotes what needs quoting
+		// (PR 2884 round-1 review, McpHub.ts quoted-path comment).
+		it("strips one surrounding quote pair so the transport can resolve the command", async () => {
+			await connectThroughTransport({
+				command: '"C:\\Program Files\\nodejs\\node.exe"',
+				args: ["--version"],
+			})
+
+			expect(StdioClientTransport).toHaveBeenCalledWith(
+				expect.objectContaining({
+					command: "C:\\Program Files\\nodejs\\node.exe",
+					args: ["--version"],
+				}),
+			)
+		})
+
+		// Contract edges of the strip: surrounding whitespace must not defeat
+		// the check; exactly ONE pair is removed (no recursive unwrap); a
+		// single-sided quote is not a pair and passes through byte-identical
+		// (PR 2884 round-2 pre-ship dry run, predicted minors).
+		it("strips a quoted command even when it carries surrounding whitespace", async () => {
+			await connectThroughTransport({
+				command: '  "C:\\Program Files\\nodejs\\node.exe"  ',
+				args: ["--version"],
+			})
+
+			expect(StdioClientTransport).toHaveBeenCalledWith(
+				expect.objectContaining({
+					command: "C:\\Program Files\\nodejs\\node.exe",
+					args: ["--version"],
+				}),
+			)
+		})
+
+		it("strips exactly one quote pair from a double-wrapped command", async () => {
+			await connectThroughTransport({
+				command: '""C:\\Program Files\\nodejs\\node.exe""',
+				args: ["--version"],
+			})
+
+			const call = StdioClientTransport.mock.calls[0][0] as { command: string; args: string[] }
+			expect(call.command).toBe('"C:\\Program Files\\nodejs\\node.exe"')
+		})
+
+		it("passes a single-sided quote through byte-identical", async () => {
+			await connectThroughTransport({
+				command: '"C:\\Program Files\\nodejs\\node.exe',
+				args: ["--version"],
+			})
+
+			expect(StdioClientTransport).toHaveBeenCalledWith(
+				expect.objectContaining({
+					command: '"C:\\Program Files\\nodejs\\node.exe',
+					args: ["--version"],
 				}),
 			)
 		})

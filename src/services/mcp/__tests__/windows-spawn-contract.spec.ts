@@ -101,20 +101,33 @@ describe.skipIf(process.platform !== "win32")("windows spawn contract (issue 243
 		return env
 	}
 
-	function collectOutput(child: child_process.ChildProcess): Promise<{ stdout: string; stderr: string }> {
+	function collectOutput(
+		child: child_process.ChildProcess,
+		timeoutMs = 20000,
+	): Promise<{ stdout: string; stderr: string }> {
 		const stdout: Buffer[] = []
 		const stderr: Buffer[] = []
 		child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk))
 		child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk))
 		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error("spawn fixture timed out after 20s")), 20000)
+			let timedOut = false
+			const timer = setTimeout(() => {
+				timedOut = true
+				// Terminate the hung fixture; settle only after close so the
+				// pipes drain before afterEach removes the fixture directory.
+				child.kill()
+			}, timeoutMs)
 			child.on("error", (error) => {
 				clearTimeout(timer)
 				reject(error)
 			})
 			child.on("close", () => {
 				clearTimeout(timer)
-				resolve({ stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() })
+				if (timedOut) {
+					reject(new Error(`spawn fixture timed out after ${timeoutMs}ms`))
+				} else {
+					resolve({ stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() })
+				}
 			})
 		})
 	}
@@ -154,18 +167,24 @@ describe.skipIf(process.platform !== "win32")("windows spawn contract (issue 243
 		expect(parsed.options.windowsVerbatimArguments).toBe(true)
 	})
 
-	it("spawns a spaced .exe with a spaced argument and reads its output", { timeout: 30000 }, async () => {
+	it("spawns a spaced .exe with a spaced argument intact in the child's argv", { timeout: 30000 }, async () => {
 		const dir = spacedFixtureDir()
 		const exe = path.join(dir, "node copy.exe")
 		fs.copyFileSync(process.execPath, exe)
 		const spacedArg = path.join(dir, "some file.txt")
 
 		const { stdout } = await collectOutput(
-			sdkSpawn.spawn(exe, ["--version", spacedArg], { shell: false, env: spawnEnv() }),
+			sdkSpawn.spawn(exe, ["-p", "JSON.stringify(process.argv)", spacedArg], { shell: false, env: spawnEnv() }),
 		)
 
-		// The full spaced executable ran: no "is not recognized" mis-split.
-		expect(stdout.trim()).toBe(process.version)
+		// The child reports its own argv, so a lost or split argument changes
+		// the array shape instead of hiding in a marker line (PR 2884 round-1
+		// finding 4819283860). The full spaced executable ran: no "is not
+		// recognized" mis-split.
+		const argv = JSON.parse(stdout.trim()) as unknown[]
+		expect(argv).toHaveLength(2)
+		expect(String(argv[0]).toLowerCase()).toBe(exe.toLowerCase())
+		expect(argv[1]).toBe(spacedArg)
 	})
 
 	it("spawns a spaced .cmd shim through cmd.exe and reads its output", { timeout: 30000 }, async () => {
@@ -177,6 +196,40 @@ describe.skipIf(process.platform !== "win32")("windows spawn contract (issue 243
 
 		expect(stdout).toContain("SPAWN-OK")
 		expect(stderr).not.toContain("is not recognized")
+	})
+
+	// Issue 2438 includes a path with the cmd metacharacter '&'. The McpHub
+	// mock suite covers the shape; this drives the REAL spawn pipeline with
+	// it (PR 2884 round-1 finding 4819283857).
+	it("spawns an executable under a path containing '&' and reads its output", { timeout: 30000 }, async () => {
+		const dir = path.join(
+			os.tmpdir(),
+			"zoo mcp spawn",
+			`MCP & tools-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+		)
+		fs.mkdirSync(dir, { recursive: true })
+		madeDirs.push(dir)
+		const exe = path.join(dir, "node copy.exe")
+		fs.copyFileSync(process.execPath, exe)
+
+		const { stdout } = await collectOutput(
+			sdkSpawn.spawn(exe, ["-p", "'AMP-OK'"], { shell: false, env: spawnEnv() }),
+		)
+
+		expect(stdout.trim()).toBe("AMP-OK")
+	})
+
+	// A hung child must not outlive the test: the collect helper terminates
+	// it on timeout and settles after close, so afterEach can remove the
+	// fixture directory (PR 2884 round-1 finding 4819283854).
+	it("terminates a hung fixture child when the collect timeout expires", { timeout: 15000 }, async () => {
+		const child = sdkSpawn.spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+			shell: false,
+			env: spawnEnv(),
+		})
+
+		await expect(collectOutput(child, 500)).rejects.toThrow("spawn fixture timed out after 500ms")
+		expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
 	})
 
 	// A bare spaced name resolves nowhere, so it must stay on the shell
