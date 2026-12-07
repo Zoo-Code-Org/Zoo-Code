@@ -107,6 +107,30 @@ function annotateAlertBlockquote(node: any): void {
  */
 export const MAX_MARKDOWN_NESTING_DEPTH = 100
 
+// Minimal structural mdast shapes for the flattening helpers. The webview
+// bundle does not import remark's type packages, so the cap models the node
+// family it touches and stays structurally compatible with the parser AST.
+interface MdastNode {
+	type: string
+	value?: string
+	alt?: string | null
+	identifier?: string
+	url?: string
+	title?: string | null
+	children?: MdastNode[]
+}
+
+type MdastTextNode = { type: "text"; value: string }
+
+// Replacement nodes the boundary may emit; each keeps its parent's content
+// contract (list items hold blocks, rows hold cells, cells hold inline).
+type MdastReplacementNode =
+	| MdastTextNode
+	| { type: "paragraph"; children: [MdastTextNode] }
+	| { type: "tableCell"; children: [MdastTextNode] }
+	| { type: "listItem"; children: [{ type: "paragraph"; children: [MdastTextNode] }] }
+	| { type: "tableRow"; children: [{ type: "tableCell"; children: [MdastTextNode] }] }
+
 // Parents whose children must stay block nodes. A list is handled apart:
 // its children must stay list items.
 const BLOCK_PARENTS = new Set(["root", "blockquote", "footnoteDefinition", "listItem"])
@@ -125,12 +149,12 @@ const INLINE_PARENTS = new Set([
 	"tableCell",
 ])
 
-function textOf(node: any): string {
+function textOf(node: MdastNode | undefined): string {
 	// Iterative on purpose: the subtree under the cap boundary can itself be
 	// thousands of levels deep, and a recursive walk would overflow the same
 	// stack this cap exists to protect.
 	const out: string[] = []
-	const stack: any[] = [node]
+	const stack: (MdastNode | string | undefined)[] = [node]
 
 	while (stack.length > 0) {
 		const current = stack.pop()
@@ -149,18 +173,36 @@ function textOf(node: any): string {
 			continue
 		}
 
+		// A hard line break carries neither value nor children.
+		if (current.type === "break") {
+			out.push("\n")
+			continue
+		}
+
+		// Images carry their text alternative in alt, not in value.
+		if ((current.type === "image" || current.type === "imageReference") && typeof current.alt === "string") {
+			out.push(current.alt)
+			continue
+		}
+
 		const children = Array.isArray(current.children) ? current.children : []
 
 		if (INLINE_PARENTS.has(current.type)) {
 			for (let i = children.length - 1; i >= 0; i--) {
-				stack.push(children[i])
+				const child = children[i]
+				if (child) {
+					stack.push(child)
+				}
 			}
 			continue
 		}
 
 		// Block children join with line breaks.
 		for (let i = children.length - 1; i >= 0; i--) {
-			stack.push(children[i])
+			const child = children[i]
+			if (child) {
+				stack.push(child)
+			}
 			if (i > 0) {
 				stack.push("\n")
 			}
@@ -170,8 +212,8 @@ function textOf(node: any): string {
 	return out.join("")
 }
 
-function flattenChild(child: any, parent: any): any {
-	const textNode = { type: "text", value: textOf(child) }
+function flattenChild(child: MdastNode, parent: MdastNode | undefined): MdastReplacementNode {
+	const textNode: MdastTextNode = { type: "text", value: textOf(child) }
 
 	if (parent?.type === "list") {
 		// A list keeps list-item children; the flat text rides in one item.
@@ -188,24 +230,87 @@ function flattenChild(child: any, parent: any): any {
 		return { type: "tableCell", children: [textNode] }
 	}
 
-	if (BLOCK_PARENTS.has(parent?.type)) {
+	if (BLOCK_PARENTS.has(parent?.type ?? "")) {
 		return { type: "paragraph", children: [textNode] }
 	}
 
 	return textNode
 }
 
-function capTreeDepth(node: any, maxDepth: number, depth = 0): void {
+// Definitions may only join a boundary whose content model can hold them.
+// A list wraps each definition in its own list item; inline content and
+// tables never hold definitions in a real parse, so those boundaries drop
+// nothing that a parser could have produced.
+function hoistedDefinitions(definitions: MdastNode[], parentType: string | undefined): MdastNode[] {
+	if (definitions.length === 0) {
+		return []
+	}
+
+	if (parentType === "list") {
+		return definitions.map((definition) => ({ type: "listItem", children: [definition] }))
+	}
+
+	const forbidsDefinitions =
+		INLINE_PARENTS.has(parentType ?? "") ||
+		parentType === "table" ||
+		parentType === "tableRow" ||
+		parentType === "tableCell"
+
+	return forbidsDefinitions ? [] : definitions
+}
+
+function definitionsOf(node: MdastNode | undefined): MdastNode[] {
+	// Definitions apply document-wide, so flattening must not eat them. The
+	// walk stays iterative and keeps document order.
+	const found: MdastNode[] = []
+	if (!node) {
+		return found
+	}
+
+	const stack: MdastNode[] = [node]
+
+	while (stack.length > 0) {
+		const current = stack.pop()
+
+		if (!current) {
+			continue
+		}
+
+		if (current.type === "definition") {
+			found.push(current)
+			continue
+		}
+
+		const children = Array.isArray(current.children) ? current.children : []
+		for (let i = children.length - 1; i >= 0; i--) {
+			const child = children[i]
+			if (child) {
+				stack.push(child)
+			}
+		}
+	}
+
+	return found
+}
+
+function capTreeDepth(node: MdastNode | undefined, maxDepth: number, depth = 0): void {
 	const children = node?.children
 
-	if (!Array.isArray(children) || children.length === 0) {
+	if (!node || !Array.isArray(children) || children.length === 0) {
 		return
 	}
 
 	if (depth >= maxDepth) {
+		// Hoist nested link definitions before the flatten: the converter
+		// collects definitions from the whole tree, and keeping document
+		// order preserves first-definition precedence for duplicates.
+		const definitions = hoistedDefinitions(
+			children.flatMap((child: MdastNode) => definitionsOf(child)),
+			node.type,
+		)
 		// Keep every parent-child type contract: list items stay list items,
 		// block quotes keep block content, inline parents get plain text.
-		node.children = children.map((child: any) => flattenChild(child, node))
+		node.children = [...children.map((child: MdastNode) => flattenChild(child, node)), ...definitions]
 		return
 	}
 

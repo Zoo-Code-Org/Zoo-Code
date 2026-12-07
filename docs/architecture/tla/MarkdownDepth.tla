@@ -9,18 +9,25 @@
 \* Model: one render decision per input chain depth. The parser and the DOM
 \* stay oracles; only the chain depth is modeled.
 \* Measured floor: node 26 crashes remark-rehype between 2500 and 3000 quote
-\* levels; the reporter's Chromium crashed on nested lists. Cap+1 = 6 model
-\* levels stand for MAX_MARKDOWN_NESTING_DEPTH + 2 real levels (100 + 2),
-\* two orders of magnitude below the measured floor.
+\* levels; the reporter's Chromium crashed on nested lists. Cap + 3 = 8 model
+\* levels stand for MAX_MARKDOWN_NESTING_DEPTH + 3 real levels (100 + 3): a
+\* boundary list keeps its listItem -> paragraph -> text wrappers, so the
+\* deepest sink path touches real AST level 103. Two orders of magnitude
+\* below the measured floor.
 \* Expectation before the run: IdentityDepth fails NoStackOverflow at chain
-\* depths 7..8; DropTailKept fails NoSilentDrop at depths 6..8; OvercapDepth
+\* depths 9..12; DropTailKept fails NoSilentDrop at depths 6..12; OvercapDepth
 \* fails NoLegitRewrite at depth 5. The fixed model passes all four checks.
 \* Findings: the identity trace is the issue crash itself (unbounded chain).
-\* Results: base 9 states pass all four; all three sabotages fail the named
+\* Results: base 13 states pass all four; all three sabotages fail the named
 \* invariant only. Cost: about one minute total, one agent, no delegates.
 \* Simplification: outDepth and tailKept are functions of inDepth, the model
 \* holds one decision action, and no extra state variable remains.
-\* Ratchet: 0 covered, 0 added, 0 gaps (first version, no review yet).
+\* Ratchet: 3 covered (PR #2887 CR round: break, image alt, and foreign link
+\* definitions stay inside the NoSilentDrop kept-tail abstraction), 2 added
+\* (FixedCapDepth wrapper bound Cap + 3 with Budget 8; sabotage cfgs renamed
+\* to the MarkdownDepth prefix so check.sh runs them), 2 gaps (typed AST
+\* helpers and the multi-child inline fixture are unit-level, no modeled
+\* state).
 \* TLC checks this model, not implementation correctness.
 EXTENDS Naturals
 CONSTANTS MaxInput, Cap, Budget, CapDepth(_), TailKept(_)
