@@ -561,7 +561,7 @@
 		"awsGlobalInferenceDescription": "Mengizinkan pemrosesan di wilayah AWS komersial di seluruh dunia. Jika kedua opsi diaktifkan, perutean global diutamakan untuk model yang didukung. Nonaktifkan ini jika pemrosesan harus tetap dalam cakupan geografis tertentu.",
 		"awsRequestModelId": "ID model / ARN permintaan:",
 		"awsArnRouting": "ARN yang dipilih mengendalikan perutean; kotak centang ini tidak menimpanya. Profil aplikasi mewarisi perutean model/profil dasarnya. Periksa tujuannya di AWS sebelum digunakan.",
-		"awsBundledModels": "Pemilih model di bawah adalah daftar bawaan yang belum diverifikasi, bukan pemeriksaan ketersediaan akun/wilayah. Segarkan katalog regional untuk memilih model AWS atau profil inferensi berdasarkan ARN.",
+		"awsBundledModels": "Pemilih model di bawah adalah daftar bawaan yang belum diverifikasi, bukan pemeriksaan ketersediaan akun/wilayah.",
 		"awsCatalogRefresh": "Segarkan katalog AWS regional",
 		"awsCatalogLoading": "Memuat katalog AWS regional…",
 		"awsCatalogDescription": "Mengkueri bidang kontrol AWS wilayah yang dipilih menggunakan kredensial/profil IAM saat ini. Memerlukan bedrock:ListFoundationModels dan bedrock:ListInferenceProfiles; kunci API Bedrock tidak didukung. Daftar tidak menjamin izin pemanggilan atau dukungan alat.",

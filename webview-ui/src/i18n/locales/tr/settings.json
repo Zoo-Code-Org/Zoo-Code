@@ -562,7 +562,7 @@
 		"awsGlobalInferenceDescription": "Dünya çapındaki ticari AWS bölgelerinde işlemeye izin verir. Her iki seçenek de etkinse desteklenen modellerde küresel yönlendirme önceliklidir. İşlemenin belirli bir coğrafi alanda kalması gerekiyorsa bunu kapalı tutun.",
 		"awsRequestModelId": "İstek model kimliği / ARN:",
 		"awsArnRouting": "Seçilen ARN yönlendirmeyi belirler; bu onay kutuları onu geçersiz kılmaz. Uygulama profilleri temel model/profilin yönlendirmesini devralır. Kullanmadan önce AWS'de hedeflerini kontrol edin.",
-		"awsBundledModels": "Aşağıdaki model seçici, hesap/bölge kullanılabilirlik kontrolü değil, paketlenmiş ve doğrulanmamış bir listedir. ARN ile bir AWS modeli veya çıkarım profili seçmek için bölgesel kataloğu yenileyin.",
+		"awsBundledModels": "Aşağıdaki model seçici, hesap/bölge kullanılabilirlik kontrolü değil, paketlenmiş ve doğrulanmamış bir listedir.",
 		"awsCatalogRefresh": "Bölgesel AWS kataloğunu yenile",
 		"awsCatalogLoading": "Bölgesel AWS kataloğu yükleniyor…",
 		"awsCatalogDescription": "Geçerli IAM kimlik bilgileriniz/profilinizle seçilen bölgenin AWS kontrol düzlemini sorgular. bedrock:ListFoundationModels ve bedrock:ListInferenceProfiles gerektirir; Bedrock API anahtarları desteklenmez. Listeler çağırma iznini veya araç desteğini garanti etmez.",

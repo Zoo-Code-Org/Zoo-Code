@@ -562,7 +562,7 @@
 		"awsGlobalInferenceDescription": "Staat verwerking toe in commerciële AWS-regio's wereldwijd. Als beide opties zijn ingeschakeld, heeft globale routering voorrang voor ondersteunde modellen. Schakel dit uit als verwerking binnen een specifiek geografisch gebied moet blijven.",
 		"awsRequestModelId": "Model-ID / ARN van de aanvraag:",
 		"awsArnRouting": "De geselecteerde ARN bepaalt de routering; deze selectievakjes overschrijven die niet. Applicatieprofielen erven de routering van hun onderliggende model/profiel. Controleer de bestemmingen in AWS vóór gebruik.",
-		"awsBundledModels": "De modelkiezer hieronder is een meegeleverde, ongecontroleerde lijst, geen beschikbaarheidscontrole voor het account/de regio. Vernieuw de regionale catalogus om een AWS-model of inferentieprofiel via ARN te selecteren.",
+		"awsBundledModels": "De modelkiezer hieronder is een meegeleverde, ongecontroleerde lijst, geen beschikbaarheidscontrole voor het account/de regio.",
 		"awsCatalogRefresh": "Regionale AWS-catalogus vernieuwen",
 		"awsCatalogLoading": "Regionale AWS-catalogus laden…",
 		"awsCatalogDescription": "Bevraagt het AWS-besturingsvlak van de geselecteerde regio met je huidige IAM-inloggegevens/profiel. Vereist bedrock:ListFoundationModels en bedrock:ListInferenceProfiles; Bedrock-API-sleutels worden niet ondersteund. Vermeldingen garanderen geen aanroeprechten of ondersteuning voor tools.",

@@ -200,35 +200,37 @@ it("releases the client if a later profile page fails instead of returning parti
 	expect(destroy).toHaveBeenCalledOnce()
 })
 
-it.each(["foundations", "profiles"])(
-	"stops pending %s discovery after 30 seconds and releases the client",
-	async (operation) => {
-		const timeout = new AbortController()
-		const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal)
-		const pending = vi.fn(
-			(signal: AbortSignal) =>
-				new Promise<never>((_resolve, reject) => {
-					signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-				}),
-		)
-		send.mockImplementation((_command: unknown, { abortSignal }: { abortSignal: AbortSignal }) =>
-			operation === "foundations" ? pending(abortSignal) : Promise.resolve({}),
-		)
-		pages.mockImplementation(async function* (_config, _input, { abortSignal }: { abortSignal: AbortSignal }) {
-			yield {}
-			await pending(abortSignal)
-		})
-		try {
-			const rejected = expect(getBedrockCatalog({ awsRegion: "eu-west-3" })).rejects.toThrow("timed out")
-			await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce())
-			expect(destroy).not.toHaveBeenCalled()
-			timeout.abort(new Error("timed out"))
-			await rejected
-			expect(timeoutSpy).toHaveBeenCalledWith(30_000)
-			expect(pending.mock.calls[0][0]).toBe(timeout.signal)
-			expect(destroy).toHaveBeenCalledOnce()
-		} finally {
-			timeoutSpy.mockRestore()
-		}
-	},
-)
+it.each([
+	["foundations", "a foundation request", true],
+	["profiles", "a profile page", true],
+	// Credential resolution runs before the request and does not see the request signal.
+	["foundations", "a credential wait", false],
+])("stops %s discovery during %s after 30 seconds and releases the client", async (operation, _wait, cancellable) => {
+	const timeout = new AbortController()
+	const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal)
+	const pending = vi.fn(
+		(signal: AbortSignal) =>
+			new Promise<never>((_resolve, reject) => {
+				if (cancellable) signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+			}),
+	)
+	send.mockImplementation((_command: unknown, { abortSignal }: { abortSignal: AbortSignal }) =>
+		operation === "foundations" ? pending(abortSignal) : Promise.resolve({}),
+	)
+	pages.mockImplementation(async function* (_config, _input, { abortSignal }: { abortSignal: AbortSignal }) {
+		yield {}
+		await pending(abortSignal)
+	})
+	try {
+		const rejected = expect(getBedrockCatalog({ awsRegion: "eu-west-3" })).rejects.toThrow("timed out")
+		await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce())
+		expect(destroy).not.toHaveBeenCalled()
+		timeout.abort(new Error("timed out"))
+		await rejected
+		expect(timeoutSpy).toHaveBeenCalledWith(30_000)
+		expect(pending.mock.calls[0][0]).toBe(timeout.signal)
+		expect(destroy).toHaveBeenCalledOnce()
+	} finally {
+		timeoutSpy.mockRestore()
+	}
+})

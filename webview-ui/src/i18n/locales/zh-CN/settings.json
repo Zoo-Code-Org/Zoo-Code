@@ -561,7 +561,7 @@
 		"awsGlobalInferenceDescription": "允许在全球的商业 AWS 区域中处理。当两个选项都启用时，支持的模型优先使用全局路由。如果处理必须保持在特定地理范围内，请关闭此选项。",
 		"awsRequestModelId": "请求模型 ID / ARN：",
 		"awsArnRouting": "所选 ARN 控制路由；这些复选框不会覆盖它。应用程序配置文件继承其底层模型/配置文件的路由。使用前请在 AWS 中检查其目标区域。",
-		"awsBundledModels": "下方的模型选择器是内置的未经验证的列表，并非账户/区域可用性检查。刷新区域目录可通过 ARN 选择 AWS 模型或推理配置文件。",
+		"awsBundledModels": "下方的模型选择器是内置的未经验证的列表，并非账户/区域可用性检查。",
 		"awsCatalogRefresh": "刷新区域 AWS 目录",
 		"awsCatalogLoading": "正在加载区域 AWS 目录…",
 		"awsCatalogDescription": "使用当前 IAM 凭证/配置文件查询所选区域的 AWS 控制平面。需要 bedrock:ListFoundationModels 和 bedrock:ListInferenceProfiles；不支持 Bedrock API 密钥。列出条目不保证调用权限或工具支持。",

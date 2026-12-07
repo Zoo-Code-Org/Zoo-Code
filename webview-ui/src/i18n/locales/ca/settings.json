@@ -563,7 +563,7 @@
 		"awsGlobalInferenceDescription": "Permet el processament en regions comercials d'AWS de tot el món. Si les dues opcions estan activades, l'encaminament global té prioritat per als models compatibles. Desactiva aquesta opció si el processament ha de romandre en una zona geogràfica concreta.",
 		"awsRequestModelId": "ID del model / ARN de la sol·licitud:",
 		"awsArnRouting": "L'ARN seleccionat controla l'encaminament; aquestes caselles no el substitueixen. Els perfils d'aplicació hereten l'encaminament del model/perfil subjacent. Comprova les seves destinacions a AWS abans d'utilitzar-lo.",
-		"awsBundledModels": "El selector inferior és una llista inclosa sense verificar, no una comprovació de disponibilitat del compte/regió. Actualitza el catàleg regional per seleccionar un model AWS o perfil d'inferència per ARN.",
+		"awsBundledModels": "El selector inferior és una llista inclosa sense verificar, no una comprovació de disponibilitat del compte/regió.",
 		"awsCatalogRefresh": "Actualitzar el catàleg regional d'AWS",
 		"awsCatalogLoading": "S'està carregant el catàleg regional d'AWS…",
 		"awsCatalogDescription": "Consulta el pla de control d'AWS de la regió seleccionada amb les credencials/perfil IAM actuals. Requereix bedrock:ListFoundationModels i bedrock:ListInferenceProfiles; no admet claus API de Bedrock. Les entrades no garanteixen permís d'invocació ni compatibilitat amb eines.",

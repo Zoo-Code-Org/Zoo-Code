@@ -19,46 +19,54 @@ export async function getBedrockCatalog(options: ProviderSettings): Promise<Bedr
 		requestHandler: getBedrockProxyRequestHandler(),
 	})
 	const abortSignal = AbortSignal.timeout(30_000)
+	// The signal also ends a wait on credentials (for example a hung credential_process), which the SDK does not cancel.
+	const timedOut = new Promise<never>((_resolve, reject) =>
+		abortSignal.addEventListener("abort", () => reject(abortSignal.reason), { once: true }),
+	)
 	try {
-		const { modelSummaries = [] } = await client.send(new ListFoundationModelsCommand({}), { abortSignal })
-		const isUsable = (model: (typeof modelSummaries)[number]) =>
-			!!model.outputModalities?.includes("TEXT") &&
-			!!model.responseStreamingSupported &&
-			model.modelLifecycle?.status !== "LEGACY"
-		// Profiles for a model AWS does not list here stay visible; only known unusable models hide a profile.
-		const unusableModelIds = new Set(
-			modelSummaries.flatMap((model) => (model.modelId && !isUsable(model) ? [model.modelId] : [])),
-		)
-		const result: BedrockCatalogEntry[] = modelSummaries.flatMap((model) =>
-			isUsable(model) && model.modelArn && model.inferenceTypesSupported?.includes("ON_DEMAND")
-				? [{ arn: model.modelArn, name: model.modelName ?? model.modelId ?? model.modelArn, kind: "regional" }]
-				: [],
-		)
-		for await (const page of paginateListInferenceProfiles({ client }, {}, { abortSignal })) {
-			for (const profile of page.inferenceProfileSummaries ?? []) {
-				// Profiles also exist for embedding and video models.
-				const models = profile.models ?? []
-				if (
-					!profile.inferenceProfileArn ||
-					profile.status !== "ACTIVE" ||
-					!models.length ||
-					models.some(({ modelArn }) => unusableModelIds.has(modelIdOf(modelArn) ?? ""))
-				)
-					continue
-				result.push({
-					arn: profile.inferenceProfileArn,
-					name: profile.inferenceProfileName ?? profile.inferenceProfileId ?? profile.inferenceProfileArn,
-					kind:
-						profile.type === "APPLICATION"
-							? "application"
-							: profile.inferenceProfileId?.startsWith("global.")
-								? "global"
-								: "geographic",
-				})
-			}
-		}
-		return result.sort((a, b) => a.name.localeCompare(b.name))
+		return await Promise.race([listCatalog(client, abortSignal), timedOut])
 	} finally {
 		client.destroy()
 	}
+}
+
+async function listCatalog(client: BedrockClient, abortSignal: AbortSignal): Promise<BedrockCatalogEntry[]> {
+	const { modelSummaries = [] } = await client.send(new ListFoundationModelsCommand({}), { abortSignal })
+	const isUsable = (model: (typeof modelSummaries)[number]) =>
+		!!model.outputModalities?.includes("TEXT") &&
+		!!model.responseStreamingSupported &&
+		model.modelLifecycle?.status !== "LEGACY"
+	// Profiles for a model AWS does not list here stay visible; only known unusable models hide a profile.
+	const unusableModelIds = new Set(
+		modelSummaries.flatMap((model) => (model.modelId && !isUsable(model) ? [model.modelId] : [])),
+	)
+	const result: BedrockCatalogEntry[] = modelSummaries.flatMap((model) =>
+		isUsable(model) && model.modelArn && model.inferenceTypesSupported?.includes("ON_DEMAND")
+			? [{ arn: model.modelArn, name: model.modelName ?? model.modelId ?? model.modelArn, kind: "regional" }]
+			: [],
+	)
+	for await (const page of paginateListInferenceProfiles({ client }, {}, { abortSignal })) {
+		for (const profile of page.inferenceProfileSummaries ?? []) {
+			// Profiles also exist for embedding and video models.
+			const models = profile.models ?? []
+			if (
+				!profile.inferenceProfileArn ||
+				profile.status !== "ACTIVE" ||
+				!models.length ||
+				models.some(({ modelArn }) => unusableModelIds.has(modelIdOf(modelArn) ?? ""))
+			)
+				continue
+			result.push({
+				arn: profile.inferenceProfileArn,
+				name: profile.inferenceProfileName ?? profile.inferenceProfileId ?? profile.inferenceProfileArn,
+				kind:
+					profile.type === "APPLICATION"
+						? "application"
+						: profile.inferenceProfileId?.startsWith("global.")
+							? "global"
+							: "geographic",
+			})
+		}
+	}
+	return result.sort((a, b) => a.name.localeCompare(b.name))
 }

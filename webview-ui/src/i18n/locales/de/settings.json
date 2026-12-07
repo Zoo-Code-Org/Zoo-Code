@@ -562,7 +562,7 @@
 		"awsGlobalInferenceDescription": "Erlaubt die Verarbeitung in kommerziellen AWS-Regionen weltweit. Sind beide Optionen aktiviert, hat globales Routing für unterstützte Modelle Vorrang. Deaktiviere dies, wenn die Verarbeitung auf ein bestimmtes geografisches Gebiet beschränkt bleiben muss.",
 		"awsRequestModelId": "Modell-ID / ARN der Anfrage:",
 		"awsArnRouting": "Die ausgewählte ARN bestimmt das Routing; diese Kontrollkästchen überschreiben es nicht. Anwendungsprofile übernehmen das Routing ihres zugrunde liegenden Modells/Profils. Prüfe dessen Zielregionen vor der Verwendung in AWS.",
-		"awsBundledModels": "Die Modellauswahl unten ist eine mitgelieferte, ungeprüfte Liste, keine Verfügbarkeitsprüfung für Konto/Region. Aktualisiere den regionalen Katalog, um ein AWS-Modell oder Inferenzprofil per ARN auszuwählen.",
+		"awsBundledModels": "Die Modellauswahl unten ist eine mitgelieferte, ungeprüfte Liste, keine Verfügbarkeitsprüfung für Konto/Region.",
 		"awsCatalogRefresh": "Regionalen AWS-Katalog aktualisieren",
 		"awsCatalogLoading": "Regionaler AWS-Katalog wird geladen…",
 		"awsCatalogDescription": "Fragt die AWS-Steuerungsebene der ausgewählten Region mit deinen aktuellen IAM-Zugangsdaten/deinem Profil ab. Erfordert bedrock:ListFoundationModels und bedrock:ListInferenceProfiles; Bedrock-API-Schlüssel werden nicht unterstützt. Einträge garantieren weder Aufrufberechtigung noch Werkzeugunterstützung.",

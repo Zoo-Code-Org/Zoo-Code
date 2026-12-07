@@ -125,37 +125,31 @@ it.each([
 	{ config: credentialsConfig, change: { awsSessionToken: "rotated-session" } },
 ])("ignores stale catalog replies after connection settings change: $change", ({ config, change }) => {
 	const onSelect = vi.fn()
+	const reply = (requestId: string | undefined, arn: string) =>
+		act(() =>
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: BedrockModelsMessageType.bedrockModels,
+						requestId,
+						bedrockModels: [{ arn, name: arn, kind: "global" }],
+					},
+				}),
+			),
+		)
 	const { rerender } = render(<BedrockCatalog apiConfiguration={config} onSelect={onSelect} />)
 	fireEvent.click(screen.getByRole("button"))
 	const first = vi.mocked(vscode.postMessage).mock.calls[0][0]
 	expect(first.apiConfiguration).toEqual(expect.objectContaining(config))
 	rerender(<BedrockCatalog apiConfiguration={{ ...config, ...change }} onSelect={onSelect} />)
 	expect(screen.getByRole("button")).toBeEnabled()
-	act(() =>
-		window.dispatchEvent(
-			new MessageEvent("message", {
-				data: {
-					type: BedrockModelsMessageType.bedrockModels,
-					requestId: first.requestId,
-					bedrockModels: [{ arn: "old", name: "Stale", kind: "global" }],
-				},
-			}),
-		),
-	)
-	expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+	// The second request is pending, so only the requestId comparison rejects the old reply.
 	fireEvent.click(screen.getByRole("button"))
 	const second = vi.mocked(vscode.postMessage).mock.calls[1][0]
-	act(() =>
-		window.dispatchEvent(
-			new MessageEvent("message", {
-				data: {
-					type: BedrockModelsMessageType.bedrockModels,
-					requestId: second.requestId,
-					bedrockModels: [{ arn: "new", name: "Current", kind: "geographic" }],
-				},
-			}),
-		),
-	)
+	reply(first.requestId, "old")
+	expect(screen.getByRole("button")).toBeDisabled()
+	expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+	reply(second.requestId, "new")
 	fireEvent.change(screen.getByRole("combobox"), { target: { value: "new" } })
 	expect(onSelect).toHaveBeenCalledWith("new")
 	expect(vscode.postMessage).toHaveBeenCalledTimes(2)
