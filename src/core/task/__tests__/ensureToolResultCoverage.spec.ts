@@ -94,6 +94,40 @@ describe("ensureToolResultCoverage", () => {
 		})
 	})
 
+	it("leaves a trailing tool_use assistant without a following turn untouched", () => {
+		const assistant = assistantWithTools(["toolu_a"])
+		const shaped = ensureToolResultCoverage([assistant])
+
+		expect(shaped[0]).toBe(assistant)
+		expect(shaped).toHaveLength(1)
+	})
+
+	it("fills a null-content user turn with the injected results", () => {
+		const shaped = ensureToolResultCoverage([
+			assistantWithTools(["toolu_a"]),
+			{ role: "user", content: null as unknown as string },
+		])
+
+		expect(shaped[1]).toEqual({
+			role: "user",
+			content: [{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED }],
+		})
+	})
+
+	it("ignores tool_use blocks that carry no id", () => {
+		const shaped = ensureToolResultCoverage([
+			{
+				role: "assistant",
+				content: [
+					{ type: "tool_use", name: "list_files", input: {} } as unknown as Anthropic.ToolUseBlockParam,
+				],
+			},
+			userTurn([envDetails]),
+		])
+
+		expect(shaped[1].content).toStrictEqual([envDetails])
+	})
+
 	it("never mutates the input messages", () => {
 		const next = userTurn([envDetails])
 		const history = [assistantWithTools(["toolu_a"]), next]
