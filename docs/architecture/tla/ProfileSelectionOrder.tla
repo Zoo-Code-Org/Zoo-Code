@@ -15,24 +15,37 @@
 \* deleteConfig re-points a selection left outside the store, in the same turn.
 \* Constants: FuseActivate TRUE commits read, existence check and selection write as one
 \* turn; FALSE keeps the two-turn gap. DeleteRepoints TRUE re-points a dead selection on
-\* delete; FALSE leaves the stored selection unchanged.
+\* delete; FALSE leaves the stored selection unchanged. SyncRepoints TRUE repairs the
+\* selection inside the cloud-sync turn; FALSE leaves it unchanged.
 \* Expect SplitActivate to fail NoDangling on Start(i, p), Remove(j, p), Commit(i).
 \* Expect LeaveDangling to fail NoDangling on Remove(i, sel).
+\* Expect SyncDangling to fail NoDangling on CloudSync({"q"}) from cfgs={"p","q"},
+\* sel="p": the cloud replaces the whole set and the repair is dropped.
 \* Result: base holds (4 states). SplitActivate fails NoDangling (27 states).
-\* LeaveDangling fails NoDangling (3 states). Each run takes under 5 seconds.
+\* LeaveDangling fails NoDangling (3 states). SyncDangling fails NoDangling.
+\* Each run takes under 5 seconds.
 \* Replay: the SplitActivate counterexample is the issue trace. The tests in
 \* ProviderSettingsSelectionOrder.spec.ts fail on the unfixed manager (the
 \* first suite version lost 6 of 7 tests there; one walk seed never removes
-\* the selected profile) and all pass after the fix. Ratchet: first version,
-\* 0 covered, 0 added, 0 gap.
+\* the selected profile) and all pass after the fix.
+\* Ratchet: round 1, PR #2895 review 2026-12-07, thread ProfileSelectionOrder.tla
+\* L76: 1 added - the CloudSync action replaces the whole set (cfgs {"p"} to
+\* {"q"}, sel to "q"); the Cardinality guard models only deleteConfig now, which
+\* really refuses the last profile. 2 covered - the pending-activation stale
+\* commit and the empty-name fallback dangling selection are NoDangling
+\* counterexamples the first version already explores. 2 gap - preserving the
+\* exact name on removal of a different profile and id-lookup acceptance are
+\* test-strength findings: NoDangling holds under an always-reset mutant, and
+\* the model takes profile lookup as an oracle input.
 \* The model explores every interleaving. Per-instance locks only prune schedules, so an
 \* invariant that holds under all interleavings holds under both lock disciplines.
 \* Not modeled: saveConfig content writes, the mode map and the context proxy state.
 \* They do not read or write the selection. Legacy stores with a dead selection heal on
 \* the next delete; Init starts from a consistent store.
-\* Remove\'s Cardinality guard is faithful for both removal paths: deleteConfig refuses
-\* the last profile, and the cloud sync backstops an emptied set with a default
-\* profile, so the stored set is never empty when the re-point runs.
+\* Remove's Cardinality guard is faithful for deleteConfig: it refuses the last
+\* profile. The cloud path is not a shrink: syncCloudProfiles can replace every
+\* profile with the cloud's report, so CloudSync models the whole-set swap and
+\* repairs the selection in the same turn, like the code's ensureLiveSelection.
 \* Separate windows are separate processes: each turn re-reads the store and every
 \* commit writes the whole document, so the stored selection stays live at rest. A
 \* concurrent cross-process write can still lose a whole update; that race predates
@@ -46,6 +59,7 @@ vars == <<cfgs, sel, act, actT>>
 
 FuseActivate == TRUE
 DeleteRepoints == TRUE
+SyncRepoints == TRUE
 
 Init == /\ cfgs = Names /\ sel = "p" /\ act = [a \in Agents |-> "idle"] /\ actT = [a \in Agents |-> "p"]
 
@@ -80,9 +94,21 @@ Remove(i, n) ==
 		ELSE sel)
 	/\ UNCHANGED <<act, actT>>
 
+\* The cloud sync replaces the whole set with the cloud's report and repairs the
+\* selection in the same turn. The report is an input: any nonempty subset of
+\* Names (the code backstops an emptied set with a default profile).
+CloudSync(newSet) ==
+	/\ newSet /= cfgs
+	/\ cfgs' = newSet
+	/\ sel' = (IF sel \notin newSet /\ SyncRepoints
+		THEN CHOOSE x \in newSet : TRUE
+		ELSE sel)
+	/\ UNCHANGED <<act, actT>>
+
 Next == (\E i \in Agents, n \in Names : Start(i, n))
 	\/ (\E i \in Agents : Commit(i))
 	\/ (\E i \in Agents, n \in Names : Remove(i, n))
+	\/ (\E newSet \in {s \in SUBSET Names : s /= {}} : CloudSync(newSet))
 
 Spec == Init /\ [][Next]_vars
 

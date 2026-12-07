@@ -33,18 +33,26 @@ interface SharedSecrets {
 	}
 	read: () => ProviderProfiles | undefined
 	holdNextGet: () => () => void
+	// True while a get() is parked on the armed hold.
+	heldRead: () => boolean
+	getCallCount: () => number
 }
 
 function makeSharedSecrets(): SharedSecrets {
 	let content: string | undefined = undefined
 	let heldWait: Promise<void> | undefined = undefined
+	let parked = false
+	let getCalls = 0
 
 	const secrets = {
 		get: vi.fn(async (_key: string): Promise<string | undefined> => {
+			getCalls += 1
 			if (heldWait) {
 				const wait = heldWait
 				heldWait = undefined
+				parked = true
 				await wait
+				parked = false
 			}
 			return content
 		}),
@@ -59,6 +67,8 @@ function makeSharedSecrets(): SharedSecrets {
 	return {
 		secrets: secrets as unknown as SharedSecrets["secrets"],
 		read: () => (content === undefined ? undefined : (JSON.parse(content) as ProviderProfiles)),
+		heldRead: () => parked,
+		getCallCount: () => getCalls,
 		// Parks the first get() call after arming until the returned release runs.
 		holdNextGet: () => {
 			let release!: () => void
@@ -112,21 +122,43 @@ describe("ProviderSettingsManager selection ordering (issue 2778)", () => {
 		await seedProfiles(managerA, ["p", "q"])
 
 		const release = store.holdNextGet()
-		// Instance B starts an activation of "p"; its read is held inside the
-		// store so the test controls when it completes. On the unfixed manager
-		// each instance had its own queue and the activation spanned two turns,
-		// so A's removal interleaved between B's read turn and B's commit turn
-		// and the stale commit dangled the selection. After the fix the static
-		// queue serializes the two turns: this test pins that order and the
-		// live selection it leaves.
-		const activation = managerB.activateProfile({ name: "p" })
-		// Instance A removes "p"; it queues behind B's held turn.
-		const removal = managerA.deleteConfig("p")
-		release()
+		try {
+			// Instance B starts an activation of "p"; the test parks its store
+			// read so it observes the pending call instead of racing it. On the
+			// unfixed manager each instance had its own queue and the activation
+			// spanned two turns, so A's removal interleaved between B's read
+			// turn and B's commit turn: the stale commit dangled the selection
+			// or restored "p" after the removal.
+			const activation = managerB.activateProfile({ name: "p" })
+			await vi.waitFor(() => expect(store.heldRead()).toBe(true))
 
-		await expect(activation).resolves.toMatchObject({ name: "p" })
-		await removal
-		expectLiveSelection(store)
+			// Instance A removes "p". While B's read is parked, A must not read
+			// the store or settle: the shared queue holds its whole turn back.
+			const removal = managerA.deleteConfig("p")
+			let removalSettled = false
+			void removal.then(
+				() => (removalSettled = true),
+				() => (removalSettled = true),
+			)
+			const readsBeforeRemoval = store.getCallCount()
+			await new Promise((resolve) => setTimeout(resolve, 0))
+
+			expect(store.getCallCount()).toBe(readsBeforeRemoval)
+			expect(removalSettled).toBe(false)
+
+			release()
+
+			await expect(activation).resolves.toMatchObject({ name: "p" })
+			await removal
+			const after = store.read()
+			// The removal wins the order: "p" is gone. A stale whole-document
+			// commit from B would restore "p" here, and a removal that ran
+			// before B's commit would leave the selection dangling on "p".
+			expect(Object.hasOwn(after?.apiConfigs ?? {}, "p")).toBe(false)
+			expectLiveSelection(store)
+		} finally {
+			release()
+		}
 	})
 
 	it("re-points the selection in the same commit when a removal takes the selected profile", async () => {
@@ -135,6 +167,38 @@ describe("ProviderSettingsManager selection ordering (issue 2778)", () => {
 		expectLiveSelection(store)
 
 		await managerA.deleteConfig("p")
+		expectLiveSelection(store)
+	})
+
+	it("preserves a live selection when a removal takes a different profile", async () => {
+		// Three seeded profiles: the preserved selection "r" differs from the
+		// first remaining key ("default"), so an unconditional reset-to-first
+		// repair cannot pass this test.
+		await seedProfiles(managerA, ["p", "q", "r"])
+		await managerA.activateProfile({ name: "r" })
+		expect(store.read()?.currentApiConfigName).toBe("r")
+
+		await managerA.deleteConfig("p")
+
+		expect(store.read()?.currentApiConfigName).toBe("r")
+		expectLiveSelection(store)
+	})
+
+	it("preserves a live selection when a cloud sync removes a different profile", async () => {
+		await seedProfiles(managerA, ["p", "q", "r"])
+		await managerA.activateProfile({ name: "r" })
+
+		// Publish all three to the cloud, then drop "p" from the cloud report:
+		// the sync removes it and must leave the live selection on "r".
+		const cloud = (id: string) =>
+			({ id, apiProvider: providerIdentifiers.anthropic }) as unknown as ProviderSettings & { id: string }
+		await managerA.syncCloudProfiles({ p: cloud("id-p"), q: cloud("id-q"), r: cloud("id-r") }, undefined)
+		await managerA.syncCloudProfiles({ q: cloud("id-q"), r: cloud("id-r") }, undefined)
+
+		const after = store.read()
+		// The sync really removed "p"; the preservation is not a no-op pass.
+		expect(Object.hasOwn(after?.apiConfigs ?? {}, "p")).toBe(false)
+		expect(after?.currentApiConfigName).toBe("r")
 		expectLiveSelection(store)
 	})
 
@@ -158,6 +222,25 @@ describe("ProviderSettingsManager selection ordering (issue 2778)", () => {
 		expect(store.read()).toStrictEqual(before)
 	})
 
+	it("resolves an existing profile by id through getProfile and activates it", async () => {
+		await seedProfiles(managerA, ["p", "q"])
+
+		// The acceptance side of the id branches: a lookup through the real
+		// manager resolves the profile, and the activation persists it.
+		const got = await managerB.getProfile({ id: "id-q" })
+		expect(got.name).toBe("q")
+		expect(got.id).toBe("id-q")
+		expect(got.apiProvider).toBe(providerIdentifiers.anthropic)
+		// A lookup must not commit: the stored selection is unchanged.
+		expect(store.read()?.currentApiConfigName).toBe("default")
+
+		const activated = await managerB.activateProfile({ id: "id-q" })
+		expect(activated.name).toBe("q")
+		expect(activated.id).toBe("id-q")
+		expect(store.read()?.currentApiConfigName).toBe("q")
+		expectLiveSelection(store)
+	})
+
 	it("re-points the selection when a profile named like a prototype key is removed", async () => {
 		await seedProfiles(managerA, ["p", "q", "constructor"])
 		await managerA.activateProfile({ name: "constructor" })
@@ -166,6 +249,26 @@ describe("ProviderSettingsManager selection ordering (issue 2778)", () => {
 		// "constructor" reads Object.prototype through the parse round trip, so an
 		// inherited-key check would skip the re-point and store a dead selection.
 		await managerA.deleteConfig("constructor")
+		expectLiveSelection(store)
+	})
+
+	it("repairs the selection onto an empty-named profile after a removal", async () => {
+		// import() stores whole documents and the schema admits "" as a profile
+		// key: a real store can hold profiles "" and "p" with the selection on
+		// "p". The empty name is falsy, so a truthiness check on the fallback
+		// skips the repair and keeps the removed name "p".
+		await managerA.import({
+			currentApiConfigName: "p",
+			apiConfigs: {
+				"": { id: "id-empty", apiProvider: providerIdentifiers.anthropic },
+				p: { id: "id-p", apiProvider: providerIdentifiers.anthropic },
+			} as unknown as ProviderProfiles["apiConfigs"],
+		})
+
+		await managerA.deleteConfig("p")
+
+		// The only remaining profile is named "": the repair must select it.
+		expect(store.read()?.currentApiConfigName).toBe("")
 		expectLiveSelection(store)
 	})
 

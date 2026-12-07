@@ -486,7 +486,13 @@ export class ProviderSettingsManager {
 	private ensureLiveSelection(providerProfiles: ProviderProfiles): void {
 		const fallback = Object.keys(providerProfiles.apiConfigs)[0]
 
-		if (!Object.hasOwn(providerProfiles.apiConfigs, providerProfiles.currentApiConfigName) && fallback) {
+		// "undefined" only when the set is empty; an empty profile name is a
+		// valid key (import admits it), so the fallback check must not test
+		// truthiness of the name.
+		if (
+			!Object.hasOwn(providerProfiles.apiConfigs, providerProfiles.currentApiConfigName) &&
+			fallback !== undefined
+		) {
 			providerProfiles.currentApiConfigName = fallback
 		}
 	}
