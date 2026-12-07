@@ -125,7 +125,7 @@ describe("ensureToolResultCoverage", () => {
 			userTurn([envDetails]),
 		])
 
-		expect(shaped[1].content).toStrictEqual([envDetails])
+		expect((shaped[1] as Anthropic.Messages.MessageParam).content).toStrictEqual([envDetails])
 	})
 
 	it("never mutates the input messages", () => {
