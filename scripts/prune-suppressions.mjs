@@ -128,18 +128,17 @@ function runPrune({
 		}
 		const beforeParsed = JSON.parse(beforeBytes.toString("utf8"))
 		const mergedBytes = Buffer.from(serializeCanonical(mergeScoped(beforeParsed, afterParsed)), "utf8")
+		// Compare against the current bytes in BOTH branches: a ledger that
+		// changed while ESLint ran must be neither written nor reported as
+		// unchanged.
+		const currentBytes = fs.readFileSync(ledgerPath)
+		if (!currentBytes.equals(beforeBytes)) {
+			stderr.write(`${ledgerRelativePath}: ledger changed while ESLint ran; not writing (re-run the command)\n`)
+			return exitStatus === 0 ? 1 : exitStatus
+		}
 		if (mergedBytes.equals(beforeBytes)) {
 			stdout.write(`prune-suppressions: no ledger change\n`)
 		} else {
-			// Two overlapping runs in one checkout would race the whole write
-			// window; the last writer would silently drop the other's prune.
-			const currentBytes = fs.readFileSync(ledgerPath)
-			if (!currentBytes.equals(beforeBytes)) {
-				stderr.write(
-					`${ledgerRelativePath}: ledger changed while ESLint ran; not writing (re-run the command)\n`,
-				)
-				return exitStatus === 0 ? 1 : exitStatus
-			}
 			// Replace atomically: a temp file next to the ledger (same
 			// filesystem) renamed over it, so a crash never truncates the
 			// ledger and a concurrent reader never sees a partial write.

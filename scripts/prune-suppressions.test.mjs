@@ -317,4 +317,153 @@ describe("prune command on a real ESLint run", () => {
 			fs.rmSync(fixtureRoot, { recursive: true, force: true })
 		}
 	})
+
+	it("refuses to report no-change when the ledger changed mid-run", () => {
+		const fixtureRoot = makeFixture()
+		const realReadFileSync = fs.readFileSync
+		let ledgerReads = 0
+		try {
+			// The values are current, so the merge is a no-op; the run must
+			// still refuse when the file changed under it.
+			const seeded = {
+				"bad.js": { "no-unused-vars": { count: 1 } },
+				"other.js": { "no-unused-vars": { count: 7 } },
+			}
+			const ledgerPath = writeLedger(fixtureRoot, seeded)
+			const seededBytes = realReadFileSync(ledgerPath)
+			fs.readFileSync = (filePath, ...args) => {
+				if (String(filePath) === ledgerPath) {
+					ledgerReads += 1
+					if (ledgerReads > 1) {
+						return Buffer.from('{"concurrent.js":{"no-unused-vars":{"count":9}}}')
+					}
+				}
+				return realReadFileSync(filePath, ...args)
+			}
+			const output = captureOutput()
+			const status = runPrune({
+				repoRoot: fixtureRoot,
+				eslintPath: eslintBin,
+				fileArgs: ["bad.js"],
+				stdout: output,
+				stderr: output,
+			})
+			assert.equal(status, 1, `expected the changed-ledger guard to fail the run, got ${status}`)
+			assert.match(output.text(), /ledger changed while ESLint ran/)
+			assert.ok(!/no ledger change/.test(output.text()), "a raced run must not report no ledger change")
+			assert.ok(realReadFileSync(ledgerPath).equals(seededBytes), "the raced run must not write the ledger")
+		} finally {
+			fs.readFileSync = realReadFileSync
+			fs.rmSync(fixtureRoot, { recursive: true, force: true })
+		}
+	})
+
+	it("reports unreadable prune output and leaves the ledger untouched", () => {
+		const fixtureRoot = makeFixture()
+		try {
+			const seeded = {
+				"bad.js": { "no-unused-vars": { count: 1 } },
+				"other.js": { "no-unused-vars": { count: 7 } },
+			}
+			const ledgerPath = writeLedger(fixtureRoot, seeded)
+			const seededBytes = fs.readFileSync(ledgerPath)
+			// A fake ESLint that exits 0 but corrupts the temp ledger it was
+			// pointed at via --suppressions-location.
+			const fakeEslint = path.join(fixtureRoot, "fake-eslint-unreadable.cjs")
+			fs.writeFileSync(
+				fakeEslint,
+				'const fs = require("node:fs")\n' +
+					'const flag = process.argv.find((a) => a.startsWith("--suppressions-location="))\n' +
+					'fs.writeFileSync(flag.slice("--suppressions-location=".length), "not json", "utf8")\n',
+				"utf8",
+			)
+			const output = captureOutput()
+			const status = runPrune({
+				repoRoot: fixtureRoot,
+				eslintPath: fakeEslint,
+				fileArgs: ["bad.js"],
+				stdout: output,
+				stderr: output,
+			})
+			assert.equal(status, 1, `expected exit 1, got ${status}: ${output.text()}`)
+			assert.match(output.text(), /prune output unreadable/)
+			assert.ok(
+				fs.readFileSync(ledgerPath).equals(seededBytes),
+				"unreadable prune output must not touch the ledger",
+			)
+		} finally {
+			fs.rmSync(fixtureRoot, { recursive: true, force: true })
+		}
+	})
+
+	it("reports a failed ESLint spawn and leaves the ledger untouched", () => {
+		const fixtureRoot = makeFixture()
+		const realExecPath = process.execPath
+		try {
+			const seeded = {
+				"bad.js": { "no-unused-vars": { count: 1 } },
+				"other.js": { "no-unused-vars": { count: 7 } },
+			}
+			const ledgerPath = writeLedger(fixtureRoot, seeded)
+			const seededBytes = fs.readFileSync(ledgerPath)
+			Object.defineProperty(process, "execPath", {
+				value: path.join(fixtureRoot, "no-such-node"),
+				configurable: true,
+			})
+			const output = captureOutput()
+			const status = runPrune({
+				repoRoot: fixtureRoot,
+				eslintPath: eslintBin,
+				fileArgs: ["bad.js"],
+				stdout: output,
+				stderr: output,
+			})
+			assert.equal(status, 1, `expected exit 1, got ${status}`)
+			assert.match(output.text(), /ESLint run failed/)
+			assert.ok(fs.readFileSync(ledgerPath).equals(seededBytes), "a failed spawn must not touch the ledger")
+		} finally {
+			Object.defineProperty(process, "execPath", { value: realExecPath, configurable: true })
+			fs.rmSync(fixtureRoot, { recursive: true, force: true })
+		}
+	})
+
+	it("passes caller flags after the defaults so the caller value wins", () => {
+		const fixtureRoot = makeFixture()
+		try {
+			const seeded = {
+				"bad.js": { "no-unused-vars": { count: 1 } },
+				"other.js": { "no-unused-vars": { count: 7 } },
+			}
+			const ledgerPath = writeLedger(fixtureRoot, seeded)
+			const seededBytes = fs.readFileSync(ledgerPath)
+			const argvRecordPath = path.join(fixtureRoot, "argv-record.json")
+			// A fake ESLint that records its arguments and leaves the temp
+			// ledger untouched, so the merge is a no-op.
+			const fakeEslint = path.join(fixtureRoot, "fake-eslint-argv.cjs")
+			fs.writeFileSync(
+				fakeEslint,
+				'const fs = require("node:fs")\n' +
+					`fs.writeFileSync(${JSON.stringify(argvRecordPath)}, JSON.stringify(process.argv.slice(2)))\n`,
+				"utf8",
+			)
+			const output = captureOutput()
+			const status = runPrune({
+				repoRoot: fixtureRoot,
+				eslintPath: fakeEslint,
+				fileArgs: ["--max-warnings=1", "bad.js"],
+				stdout: output,
+				stderr: output,
+			})
+			assert.equal(status, 0, `expected exit 0, got ${status}: ${output.text()}`)
+			const recorded = JSON.parse(fs.readFileSync(argvRecordPath, "utf8"))
+			const defaultWarning = recorded.indexOf("--max-warnings=0")
+			const callerWarning = recorded.indexOf("--max-warnings=1")
+			assert.ok(defaultWarning !== -1, `the default flag must be set: ${JSON.stringify(recorded)}`)
+			assert.ok(callerWarning !== -1, `the caller flag must be forwarded: ${JSON.stringify(recorded)}`)
+			assert.ok(defaultWarning < callerWarning, "the caller flag must come after the default so the caller wins")
+			assert.ok(fs.readFileSync(ledgerPath).equals(seededBytes), "the argv probe must not affect the ledger")
+		} finally {
+			fs.rmSync(fixtureRoot, { recursive: true, force: true })
+		}
+	})
 })
