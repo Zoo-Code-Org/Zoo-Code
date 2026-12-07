@@ -11,6 +11,9 @@ let nextChatViewInstance = 0
 vi.mock("@src/utils/vscode", () => ({
 	vscode: {
 		postMessage: vi.fn(),
+		// useTaskSearch persists the All choice via getState/setState.
+		getState: vi.fn(),
+		setState: vi.fn(),
 	},
 }))
 
