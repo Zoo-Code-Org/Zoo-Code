@@ -632,18 +632,29 @@ describe("ChatView - Sound Playing Tests", () => {
 		async (isProtected) => {
 			renderChatView()
 			const text = "Zoo could not save the initial task prompt."
+			const task: ClineMessage = { type: "say", say: "task", ts: 1, text: "Initial task" }
+			const failure: import("@roo-code/types").ClineMessage = {
+				type: "ask",
+				ask: "api_req_failed",
+				ts: 3,
+				text,
+				isProtected,
+			}
+			const showsFailure = () =>
+				screen.queryAllByTestId("chat-row").some((row) => row.textContent?.includes(text))
+			mockPostMessage({ clineMessages: [task, failure] })
+			await screen.findByRole("button", { name: "chat:retry.title" })
+			await waitFor(() => expect(showsFailure()).toBe(isProtected))
+
 			mockPostMessage({
 				clineMessages: [
-					{ type: "say", say: "task", ts: 1, text: "Initial task" },
-					{ type: "ask", ask: "api_req_failed", ts: 2, text, isProtected },
+					task,
+					{ type: "say", say: "text", ts: 2, text: "Updated chat snapshot" },
+					{ ...failure },
 				],
 			})
-			await screen.findByRole("button", { name: "chat:retry.title" })
-			await waitFor(() =>
-				expect(screen.queryAllByTestId("chat-row").some((row) => row.textContent?.includes(text))).toBe(
-					isProtected,
-				),
-			)
+			await screen.findByText(/Updated chat snapshot/)
+			expect(showsFailure()).toBe(isProtected)
 		},
 	)
 

@@ -1117,6 +1117,8 @@ describe("Task persistence", () => {
 		})
 		mockProvider.cancelTask = vi.fn().mockResolvedValue(undefined)
 		const guard = vi.mocked(getTaskDirectoryPath)
+		const storageReady = createDeferred<string>()
+		if (mode === "restore") guard.mockReturnValueOnce(storageReady.promise)
 		const restore = vi.spyOn(task.checkpointService, "restoreCheckpoint").mockImplementation(async (hash) => {
 			expect(hash).toBe(commitHash)
 			if (mode === "restore") {
@@ -1135,7 +1137,19 @@ describe("Task persistence", () => {
 			{ ts: 3, role: "assistant", content: "rewind" },
 		]
 
-		await task.checkpointRestore({ ts: 2, commitHash, mode })
+		const restoring = task.checkpointRestore({ ts: 2, commitHash, mode })
+		try {
+			if (mode === "restore") {
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				expect(guard).toHaveBeenCalledOnce()
+				expect(restore).not.toHaveBeenCalled()
+				expect(mockSaveTaskMessages).not.toHaveBeenCalled()
+				expect(mockSaveApiMessages).not.toHaveBeenCalled()
+			}
+		} finally {
+			storageReady.resolve(os.tmpdir())
+			await restoring
+		}
 
 		expect(restore).toHaveBeenCalledOnce()
 		expect(mockProvider.cancelTask).toHaveBeenCalledOnce()

@@ -1110,12 +1110,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}
 			}
 
+			// Pre-request failures own their row and stay visible across state snapshots.
+			if (message.ask === "api_req_failed") return message.isProtected === true
+
 			if (everVisibleMessagesTsRef.current.has(message.ts)) {
-				const alwaysHiddenOnceProcessedAsk: ClineAsk[] = [
-					"api_req_failed",
-					"resume_task",
-					"resume_completed_task",
-				]
+				const alwaysHiddenOnceProcessedAsk: ClineAsk[] = ["resume_task", "resume_completed_task"]
 				const alwaysHiddenOnceProcessedSay = [
 					"api_req_finished",
 					"api_req_retried",
@@ -1134,8 +1133,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "completion_result":
 					if (message.text === "") return false
 					break
-				case "api_req_failed":
-					return message.isProtected === true
 				case "resume_task":
 				case "resume_completed_task":
 					return false
