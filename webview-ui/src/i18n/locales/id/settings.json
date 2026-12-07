@@ -442,6 +442,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Gunakan base URL kustom",
+		"useCustomDeploymentName": "Gunakan nama deployment kustom",
+		"openAiNativeDeploymentName": "Nama deployment",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Dikirim sebagai model dalam permintaan API menggantikan model yang dipilih. Gunakan saat endpoint Anda mengalamatkan model berdasarkan nama deployment, seperti Azure AI Foundry. Kemampuan dan harga tetap berasal dari model yang dipilih.",
 		"useReasoning": "Aktifkan reasoning",
 		"customHeaders": "Header Kustom",
 		"headerName": "Nama header",
@@ -1033,7 +1037,9 @@
 		"modelNotAllowed": "Model '{{model}}' tidak diizinkan untuk provider '{{provider}}' oleh organisasi kamu",
 		"profileInvalid": "Profil ini berisi provider atau model yang tidak diizinkan oleh organisasi kamu",
 		"qwenCodeOauthPath": "Kamu harus memberikan jalur kredensial OAuth yang valid",
-		"zooGatewaySignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Gateway."
+		"zooGatewaySignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Gateway.",
+		"bedrockErgoArnInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\" atau gunakan ARN di Wilayah AS dengan \"{{crossRegionOption}}\".",
+		"bedrockErgoInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\", atau pilih Wilayah AS dengan \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Masukkan API Key...",

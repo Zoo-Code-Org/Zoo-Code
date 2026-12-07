@@ -11,7 +11,7 @@
 	},
 	"api/providers/__tests__/base-openai-compatible-provider-timeout.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 5
+			"count": 4
 		}
 	},
 	"api/providers/__tests__/base-openai-compatible-provider.spec.ts": {
@@ -34,11 +34,6 @@
 			"count": 7
 		}
 	},
-	"api/providers/__tests__/bedrock-inference-profiles.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 27
-		}
-	},
 	"api/providers/__tests__/bedrock-native-tools.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 19
@@ -51,7 +46,7 @@
 	},
 	"api/providers/__tests__/bedrock.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 37
+			"count": 33
 		}
 	},
 	"api/providers/__tests__/deepseek.spec.ts": {
@@ -201,7 +196,7 @@
 	},
 	"api/providers/bedrock.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 32
+			"count": 31
 		}
 	},
 	"api/providers/deepseek.ts": {

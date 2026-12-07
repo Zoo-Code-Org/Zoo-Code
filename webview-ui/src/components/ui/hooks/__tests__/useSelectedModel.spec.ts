@@ -746,6 +746,36 @@ describe("useSelectedModel", () => {
 		)
 	})
 
+	it.each([
+		[undefined, true, false, 1, 3],
+		[undefined, false, true, 1.1, 3.3],
+		["foundation-model/amazon.ergo-1.0", false, true, 1.1, 3.3],
+		["inference-profile/global.amazon.ergo-1.0", false, true, 1, 3],
+		["inference-profile/us.amazon.ergo-1.0", true, false, 1.1, 3.3],
+		["application-inference-profile/example", false, false, 1.1, 3.3],
+		["prompt-router/example", false, false, 1.1, 3.3],
+	] as const)(
+		"shows Ergo prices for %s with Global=%s and cross-region=%s",
+		(resource, awsUseGlobalInference, awsUseCrossRegionInference, inputPrice, outputPrice) => {
+			mockUseRouterModels.mockReturnValue(createRouterModelsResult({}))
+			mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
+			const { result } = renderHook(
+				() =>
+					useSelectedModel({
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: resource ? "custom-arn" : "amazon.ergo-1.0",
+						awsCustomArn: resource ? `arn:aws:bedrock:us-east-1:123456789012:${resource}` : undefined,
+						awsCustomArnBaseModelId: "amazon.ergo-1.0",
+						awsRegion: resource ? "eu-west-1" : "us-east-1",
+						awsUseGlobalInference,
+						awsUseCrossRegionInference,
+					}),
+				{ wrapper: createWrapper() },
+			)
+			expect(result.current.info).toMatchObject({ inputPrice, outputPrice })
+		},
+	)
+
 	describe("bedrock provider with 1M context", () => {
 		beforeEach(() => {
 			mockUseRouterModels.mockReturnValue(createRouterModelsResult({ openrouter: {}, requesty: {}, litellm: {} }))
@@ -2257,6 +2287,36 @@ describe("useSelectedModel", () => {
 
 			expect(result.current.id).toBe("glm-5.3")
 			expect(result.current.info).toEqual(getZAiModels("international_api")["glm-5.3"])
+		})
+
+		it("resolves GLM-5.4 to its 1M context window instead of the 128k sane defaults", () => {
+			// Regression: the context-window bar and the condense gate share this info;
+			// an unknown GLM id used to fall back to openAiModelInfoSaneDefaults (128k).
+			const internationalCoding = renderHook(
+				() =>
+					useSelectedModel({
+						apiProvider: providerIdentifiers.zai,
+						apiModelId: "glm-5.4",
+						zaiApiLine: "international_coding",
+					}),
+				{ wrapper: createWrapper() },
+			)
+			expect(internationalCoding.result.current.id).toBe("glm-5.4")
+			expect(internationalCoding.result.current.info).toEqual(getZAiModels("international_coding")["glm-5.4"])
+			expect(internationalCoding.result.current.info?.contextWindow).toBe(1_000_000)
+
+			const chinaCoding = renderHook(
+				() =>
+					useSelectedModel({
+						apiProvider: providerIdentifiers.zai,
+						apiModelId: "glm-5.4",
+						zaiApiLine: "china_coding",
+					}),
+				{ wrapper: createWrapper() },
+			)
+			expect(chinaCoding.result.current.id).toBe("glm-5.4")
+			expect(chinaCoding.result.current.info).toEqual(getZAiModels("china_coding")["glm-5.4"])
+			expect(chinaCoding.result.current.info?.inputPrice).toBe(0.68)
 		})
 
 		it("displays the configured model ID with sane defaults when it is not in the API line catalog", () => {

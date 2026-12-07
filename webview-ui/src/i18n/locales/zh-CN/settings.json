@@ -442,6 +442,10 @@
 			}
 		},
 		"useCustomBaseUrl": "使用自定义基础 URL",
+		"useCustomDeploymentName": "使用自定义部署名称",
+		"openAiNativeDeploymentName": "部署名称",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "在 API 请求中作为模型发送，而不是所选模型。当您的端点按部署名称（如 Azure AI Foundry）寻址模型时使用。功能和定价仍来自所选模型。",
 		"useReasoning": "启用推理",
 		"customHeaders": "自定义标头",
 		"headerName": "标头名称",
@@ -1033,7 +1037,9 @@
 		"modelNotAllowed": "模型 '{{model}}' 不允许用于提供商 '{{provider}}'，您的组织不允许",
 		"profileInvalid": "此配置文件包含您的组织不允许的提供商或模型",
 		"qwenCodeOauthPath": "您必须提供有效的 OAuth 凭证路径",
-		"zooGatewaySignIn": "请登录 Zoo Code 以使用 Zoo Gateway。"
+		"zooGatewaySignIn": "请登录 Zoo Code 以使用 Zoo Gateway。",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 需要启用“{{globalOption}}”，或使用美国区域的 ARN 并启用“{{crossRegionOption}}”。",
+		"bedrockErgoInference": "Amazon Ergo 1.0 需要启用“{{globalOption}}”，或选择美国区域并启用“{{crossRegionOption}}”。"
 	},
 	"placeholders": {
 		"apiKey": "请输入 API 密钥...",

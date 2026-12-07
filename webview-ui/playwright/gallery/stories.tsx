@@ -99,6 +99,42 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"bedrock-ergo-settings": async () => {
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/ApiOptions"),
+			import("@roo-code/types"),
+		])
+		const initialConfig: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.bedrock,
+			apiModelId: "custom-arn",
+			awsRegion: "us-east-1",
+			awsCustomArn: "arn:aws:bedrock:us-east-1::foundation-model/amazon.ergo-1.0",
+		}
+		function ErgoSettings() {
+			const [config, setConfig] = useState(initialConfig)
+			const [error, setError] = useState<string>()
+			return (
+				<div className="w-[480px] p-4 bg-vscode-editor-background text-vscode-foreground">
+					<ApiOptions
+						uriScheme="vscode"
+						apiConfiguration={config}
+						setApiConfigurationField={(field, value) =>
+							setConfig((previous) => ({ ...previous, [field]: value }))
+						}
+						errorMessage={error}
+						setErrorMessage={setError}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration: initialConfig }}>
+				<ErgoSettings />
+			</AppProviders>
+		)
+	},
+
 	"bedrock-custom-arn": async ({ baseModelId = "" }) => {
 		const [{ AppProviders }, { BedrockCustomArn }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),
@@ -357,6 +393,11 @@ export const stories: Record<string, Story> = {
 		const { OpenAICodexFixture } =
 			await import("@/components/settings/providers/__tests__/OpenAICodex.visual.fixture")
 		return <OpenAICodexFixture />
+	},
+	"openai-native-deployment-name": async () => {
+		const { OpenAIDeploymentNameFixture } =
+			await import("@/components/settings/providers/__tests__/OpenAI.visual.fixture")
+		return <OpenAIDeploymentNameFixture />
 	},
 	"openai-compatible-azure": async () => {
 		const { OpenAICompatibleAzureFixture } =

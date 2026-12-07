@@ -443,6 +443,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Benutzerdefinierte Basis-URL verwenden",
+		"useCustomDeploymentName": "Benutzerdefinierten Bereitstellungsnamen verwenden",
+		"openAiNativeDeploymentName": "Bereitstellungsname",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Wird in API-Anfragen anstelle des ausgewählten Modells als Modell gesendet. Verwenden Sie diese Option, wenn Ihr Endpunkt Modelle über einen Bereitstellungsnamen adressiert, etwa Azure AI Foundry. Funktionen und Preise stammen weiterhin vom ausgewählten Modell.",
 		"useReasoning": "Reasoning aktivieren",
 		"customHeaders": "Benutzerdefinierte Headers",
 		"headerName": "Header-Name",
@@ -1036,7 +1040,9 @@
 		"modelNotAllowed": "Modell '{{model}}' ist für Anbieter '{{provider}}' von deiner Organisation nicht erlaubt",
 		"profileInvalid": "Dieses Profil enthält einen Anbieter oder ein Modell, das von deiner Organisation nicht erlaubt ist",
 		"qwenCodeOauthPath": "Du musst einen gültigen OAuth-Anmeldedaten-Pfad angeben",
-		"zooGatewaySignIn": "Melde dich bei Zoo Code an, um Zoo Gateway zu verwenden."
+		"zooGatewaySignIn": "Melde dich bei Zoo Code an, um Zoo Gateway zu verwenden.",
+		"bedrockErgoArnInference": "Für Amazon Ergo 1.0 musst du „{{globalOption}}“ aktivieren oder eine ARN aus einer US-Region mit „{{crossRegionOption}}“ verwenden.",
+		"bedrockErgoInference": "Wähle für Amazon Ergo 1.0 „{{globalOption}}“ oder eine US-Region mit „{{crossRegionOption}}“."
 	},
 	"placeholders": {
 		"apiKey": "API-Schlüssel eingeben...",

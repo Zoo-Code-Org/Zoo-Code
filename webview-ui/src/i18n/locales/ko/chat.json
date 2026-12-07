@@ -329,12 +329,12 @@
 		"title": "Zoo Code {{version}} 출시",
 		"support": "<githubLink>GitHub</githubLink>에서 별표를 눌러 Zoo Code를 응원해 주세요.",
 		"release": {
-			"heading": "Zoo Code v3.98.2의 새로운 기능",
-			"highlight0": "💫Zoo Gateway 계정에 금액에 관계없이 잔액이 있으면 12월 1일까지 GLM-5.3-Flash를 무제한으로 사용하는 Zoo Pass를 무료로 체험할 수 있습니다.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 모델: Gemini 3.8 Flash와 새로운 Gemini 4 Carbon, Hydrogen, Neon 모델을 사용하세요. Gemini에서 xhigh 사고 수준을 설정할 수 있습니다.",
-			"highlight2": "🌐 Responses API: OpenAI Compatible 제공업체에서 Responses API 지원을 사용할 수 있습니다. 도구 사용이 포함된 추론이 이를 요구하는 엔드포인트에서도 작동합니다.",
-			"highlight3": "🔧 수정: Vertex Gemini 요청이 더 이상 모델 턴으로 끝나지 않습니다. LiteLLM을 통해서도 Gemini 사고 서명이 손상되지 않습니다. Ollama 작업이 설정된 컨텍스트 한도에서 압축됩니다."
+			"heading": "Zoo Code v3.100.0의 새로운 기능",
+			"highlight0": "💬 긴 채팅: 큰 대화 기록을 훨씬 적은 메모리로 저장하세요. 큰 스트리밍 도구 인자와 긴 트랜스크립트도 응답성을 유지합니다.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 모델: 1M 컨텍스트 윈도우를 갖춘 Z.AI GLM-5.4를 사용하세요. 네이티브 OpenAI에서 Azure AI Foundry 모델을 배포 이름으로 지정할 수 있습니다. Bedrock에 Amazon Ergo 1.0을 추가했습니다.",
+			"highlight2": "🔧 도구 호출: Bedrock과 Gemini 프록시 도구 호출을 통해서도 제공업체 추론이 손상되지 않습니다.",
+			"highlight3": "🛠️ 수정: 컨텍스트 윈도우 필드는 지워도 편집 가능합니다."
 		}
 	},
 	"costs": {

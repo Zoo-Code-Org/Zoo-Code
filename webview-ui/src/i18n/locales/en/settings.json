@@ -516,6 +516,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Use custom base URL",
+		"useCustomDeploymentName": "Use custom deployment name",
+		"openAiNativeDeploymentName": "Deployment name",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Sent as the model in API requests instead of the selected model. Use it when your endpoint addresses models by deployment name, such as Azure AI Foundry. Capabilities and pricing still come from the selected model.",
 		"useReasoning": "Enable reasoning",
 		"customHeaders": "Custom Headers",
 		"headerName": "Header name",
@@ -1109,7 +1113,9 @@
 		"modelNotAllowed": "Model '{{model}}' is not allowed for provider '{{provider}}' by your organization",
 		"profileInvalid": "This profile contains a provider or model that is not allowed by your organization",
 		"qwenCodeOauthPath": "You must provide a valid OAuth credentials path.",
-		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway."
+		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway.",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or an ARN in a US region with \"{{crossRegionOption}}\".",
+		"bedrockErgoInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or a US region with \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Enter API Key...",
