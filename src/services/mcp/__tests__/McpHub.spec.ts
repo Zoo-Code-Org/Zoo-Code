@@ -2031,23 +2031,64 @@ describe("McpHub", () => {
 				expect(newClient.request).toHaveBeenCalledTimes(2)
 			})
 
-			it("does not delete stored OAuth data during recovery", async () => {
+			it("does not delete stored OAuth data during recovery (real reconnect path)", async () => {
 				const secretStorage = {
+					hasOAuthData: vi.fn().mockResolvedValue(false),
 					deleteOAuthData: vi.fn().mockResolvedValue(undefined),
 				} as unknown as SecretStorageService
 				const hub = new McpHub(mockProvider as ClineProvider, secretStorage)
 				await hub.waitUntilReady()
 
+				// Exercise the REAL connectToServer: only the SDK and storage
+				// boundaries are mocked, so an OAuth deletion inside the
+				// reconnect helper would fail this test.
+				const streamableModule = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+				const TransportCtor = streamableModule.StreamableHTTPClientTransport as ReturnType<typeof vi.fn>
+				const clientModule = await import("@modelcontextprotocol/sdk/client/index.js")
+				const ClientCtor = clientModule.Client as ReturnType<typeof vi.fn>
+
+				// Per-instance mock transports; Object.create keeps the
+				// recovery guard's `instanceof` check true.
+				const transports: { close: Mock }[] = []
+				TransportCtor.mockReset()
+				TransportCtor.mockImplementation(function () {
+					const instance = Object.create(StreamableHTTPClientTransport.prototype as object) as unknown as {
+						close: Mock
+					}
+					instance.close = vi.fn().mockResolvedValue(undefined)
+					transports.push(instance)
+					return instance as unknown as StreamableHTTPClientTransport
+				})
+				ClientCtor.mockImplementation(function () {
+					return {
+						connect: vi.fn().mockResolvedValue(undefined),
+						close: vi.fn().mockResolvedValue(undefined),
+						getInstructions: vi.fn(),
+						request: vi.fn().mockResolvedValue({ tools: [], resources: [], resourceTemplates: [] }),
+					} as unknown as Client
+				})
+				const mockAuthProvider = {
+					registerClientIfNeeded: vi.fn().mockResolvedValue(undefined),
+					close: vi.fn().mockResolvedValue(undefined),
+				}
+				vi.mocked(McpOAuthClientProvider.create).mockResolvedValue(
+					mockAuthProvider as unknown as McpOAuthClientProvider,
+				)
+
 				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
 				hub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
 
-				const newClient = { request: vi.fn().mockResolvedValue({ ok: true }), close: vi.fn() }
-				vi.spyOn(hub as unknown as McpHubPrivate, "connectToServer").mockImplementation(async () => {
-					hub.connections = [makeConnection(newClient, makeTransport("sess-new"))]
-				})
-
 				await hub.callTool("http-server", "search", { q: "x" })
 
+				// Proof the reconnect ran through the real helper: discovery
+				// created a provider for the server URL and registered it.
+				expect(McpOAuthClientProvider.create).toHaveBeenCalledWith(
+					"https://mcp.example.com/mcp",
+					secretStorage,
+					"http-server",
+					expect.objectContaining({ skipDiscovery: false }),
+				)
+				expect(mockAuthProvider.registerClientIfNeeded).toHaveBeenCalledTimes(1)
 				expect(secretStorage.deleteOAuthData).not.toHaveBeenCalled()
 				expect(window.showInformationMessage).not.toHaveBeenCalled()
 			})
@@ -2195,6 +2236,294 @@ describe("McpHub", () => {
 				await expect(mcpHub.callTool("http-server", "search", { q: "x" })).rejects.toThrow(
 					"Failed to reconnect to server http-server after session expiry",
 				)
+			})
+
+			it("does not dispatch the retry on a replacement that is still connecting", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				// OAuth-pending rebuild: connectToServer resolves while the
+				// replacement is still "connecting"; dispatching tools/call on
+				// that client would hit an initialize that never completed.
+				const pendingClient = { request: vi.fn().mockResolvedValue({ ok: true }), close: vi.fn() }
+				vi.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer").mockImplementation(async () => {
+					const conn = makeConnection(pendingClient, makeTransport("sess-new"))
+					;(conn.server as { status: string }).status = "connecting"
+					mcpHub.connections = [conn]
+				})
+
+				await expect(mcpHub.callTool("http-server", "search", { q: "x" })).rejects.toThrow(
+					"Failed to reconnect to server http-server after session expiry",
+				)
+				expect(pendingClient.request).not.toHaveBeenCalled()
+			})
+
+			it("notifies the webview again when recovery succeeds", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				const newClient = { request: vi.fn().mockResolvedValue({ ok: true }), close: vi.fn() }
+				const notifySpy = vi
+					.spyOn(
+						mcpHub as unknown as { notifyWebviewOfServerChanges: () => Promise<void> },
+						"notifyWebviewOfServerChanges",
+					)
+					.mockResolvedValue(undefined)
+				vi.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer").mockImplementation(async () => {
+					mcpHub.connections = [makeConnection(newClient, makeTransport("sess-new"))]
+				})
+
+				await mcpHub.callTool("http-server", "search", { q: "x" })
+
+				// One "connecting" notice at rebuild start, one terminal notice
+				// after the rebuild resolves.
+				expect(notifySpy).toHaveBeenCalledTimes(2)
+			})
+
+			it("notifies the webview when the rebuild fails and surfaces the original error", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				const notifySpy = vi
+					.spyOn(
+						mcpHub as unknown as { notifyWebviewOfServerChanges: () => Promise<void> },
+						"notifyWebviewOfServerChanges",
+					)
+					.mockResolvedValue(undefined)
+				vi.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer").mockRejectedValue(
+					new Error("ECONNREFUSED"),
+				)
+
+				await expect(mcpHub.callTool("http-server", "search", { q: "x" })).rejects.toThrow("ECONNREFUSED")
+				expect(notifySpy).toHaveBeenCalledTimes(2)
+			})
+
+			it("keeps the original recovery error when the final notification fails", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				vi.spyOn(
+					mcpHub as unknown as { notifyWebviewOfServerChanges: () => Promise<void> },
+					"notifyWebviewOfServerChanges",
+				)
+					.mockResolvedValueOnce(undefined)
+					.mockRejectedValueOnce(new Error("webview gone"))
+				vi.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer").mockRejectedValue(
+					new Error("ECONNREFUSED"),
+				)
+
+				await expect(mcpHub.callTool("http-server", "search", { q: "x" })).rejects.toThrow("ECONNREFUSED")
+			})
+
+			it("starts the rebuild even when the connecting notification fails", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				const retryResult = { content: [{ type: "text", text: "recovered" }] }
+				const newClient = { request: vi.fn().mockResolvedValue(retryResult), close: vi.fn() }
+				vi.spyOn(
+					mcpHub as unknown as { notifyWebviewOfServerChanges: () => Promise<void> },
+					"notifyWebviewOfServerChanges",
+				).mockRejectedValueOnce(new Error("webview gone"))
+				vi.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer").mockImplementation(async () => {
+					mcpHub.connections = [makeConnection(newClient, makeTransport("sess-new"))]
+				})
+
+				const result = await mcpHub.callTool("http-server", "search", { q: "x" })
+				expect(result).toStrictEqual(retryResult)
+				expect(newClient.request).toHaveBeenCalledTimes(1)
+			})
+
+			it.each([
+				{
+					label: "removes the server entry",
+					mutate: () => {
+						mcpHub.connections = []
+					},
+				},
+				{
+					label: "disables the server in place",
+					mutate: () => {
+						const conn = mcpHub.connections[0] as unknown as { server: { disabled?: boolean } }
+						conn.server.disabled = true
+					},
+				},
+			])("skips the rebuild when a settings update during the notify wait $label", async ({ mutate }) => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				const connectSpy = vi
+					.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer")
+					.mockResolvedValue(undefined)
+				vi.spyOn(
+					mcpHub as unknown as { notifyWebviewOfServerChanges: () => Promise<void> },
+					"notifyWebviewOfServerChanges",
+				).mockImplementation(async () => {
+					mutate()
+				})
+
+				await expect(mcpHub.callTool("http-server", "search", { q: "x" })).rejects.toThrow(
+					"Failed to reconnect to server http-server after session expiry",
+				)
+				expect(connectSpy).not.toHaveBeenCalled()
+			})
+
+			it("skips the rebuild when the settings update replaces the connection entry", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				const connectSpy = vi
+					.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer")
+					.mockResolvedValue(undefined)
+				vi.spyOn(
+					mcpHub as unknown as { notifyWebviewOfServerChanges: () => Promise<void> },
+					"notifyWebviewOfServerChanges",
+				).mockImplementation(async () => {
+					// updateServerConnections installs a fresh object mid-flight;
+					// the retained reference is no longer the registry entry.
+					const replacement = {
+						...makeConnection({ request: vi.fn(), close: vi.fn() }, makeTransport("sess-x")),
+						type: "disconnected",
+					} as unknown as ConnectedMcpConnection
+					mcpHub.connections = [replacement]
+				})
+
+				await expect(mcpHub.callTool("http-server", "search", { q: "x" })).rejects.toThrow(
+					"Failed to reconnect to server http-server after session expiry",
+				)
+				expect(connectSpy).not.toHaveBeenCalled()
+			})
+
+			it("retries on the original global server when a same-named project server appears during recovery", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				const resultGlobal = { content: [{ type: "text", text: "global" }] }
+				const resultProject = { content: [{ type: "text", text: "project" }] }
+				const globalClient = { request: vi.fn().mockResolvedValue(resultGlobal), close: vi.fn() }
+				const projectClient = { request: vi.fn().mockResolvedValue(resultProject), close: vi.fn() }
+				const globalConn = makeConnection(globalClient, makeTransport("sess-new"))
+				const projectBase = makeConnection(projectClient, makeTransport("sess-proj"))
+				const projectConn = {
+					...projectBase,
+					server: { ...projectBase.server, source: "project" },
+				} as unknown as ConnectedMcpConnection
+
+				vi.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer").mockImplementation(async () => {
+					mcpHub.connections = [globalConn, projectConn]
+				})
+
+				const result = await mcpHub.callTool("http-server", "search", { q: "x" })
+
+				expect(result).toStrictEqual(resultGlobal)
+				expect(projectClient.request.mock.calls).toStrictEqual([])
+				expect(globalClient.request).toHaveBeenCalledTimes(1)
+			})
+
+			it("pins the global source for a legacy connection whose server.source is undefined", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				const legacyConn = makeConnection(oldClient, makeTransport("sess-old"))
+				;(legacyConn.server as unknown as { source?: "global" | "project" }).source = undefined
+				mcpHub.connections = [legacyConn]
+
+				const result = { content: [{ type: "text", text: "recovered" }] }
+				const newClient = { request: vi.fn().mockResolvedValue(result), close: vi.fn() }
+				const connectSpy = vi
+					.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer")
+					.mockImplementation(async () => {
+						mcpHub.connections = [makeConnection(newClient, makeTransport("sess-new"))]
+					})
+
+				const recovered = await mcpHub.callTool("http-server", "search", { q: "x" })
+
+				expect(recovered).toStrictEqual(result)
+				expect(connectSpy.mock.calls[0][2]).toBe("global")
+			})
+
+			it("starts no rebuild on a disposed hub", async () => {
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				await mcpHub.dispose()
+				// A recovery attempt racing the shutdown still holds its stale
+				// entry: the rebuild must not start, notify, or reconnect.
+				mcpHub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+				const connectSpy = vi
+					.spyOn(mcpHub as unknown as McpHubPrivate, "connectToServer")
+					.mockResolvedValue(undefined)
+				const notifySpy = vi
+					.spyOn(
+						mcpHub as unknown as { notifyWebviewOfServerChanges: () => Promise<void> },
+						"notifyWebviewOfServerChanges",
+					)
+					.mockResolvedValue(undefined)
+
+				await expect(mcpHub.callTool("http-server", "search", { q: "x" })).rejects.toThrow()
+				expect(connectSpy).not.toHaveBeenCalled()
+				expect(notifySpy).not.toHaveBeenCalled()
+			})
+
+			it("closes the fresh transport when dispose lands during the rebuild handshake", async () => {
+				const secretStorage = {
+					hasOAuthData: vi.fn().mockResolvedValue(false),
+					deleteOAuthData: vi.fn().mockResolvedValue(undefined),
+				} as unknown as SecretStorageService
+				const hub = new McpHub(mockProvider as ClineProvider, secretStorage)
+				await hub.waitUntilReady()
+
+				const streamableModule = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+				const TransportCtor = streamableModule.StreamableHTTPClientTransport as ReturnType<typeof vi.fn>
+				const clientModule = await import("@modelcontextprotocol/sdk/client/index.js")
+				const ClientCtor = clientModule.Client as ReturnType<typeof vi.fn>
+
+				let releaseRegister!: () => void
+				const registerGate = new Promise<void>((resolve) => {
+					releaseRegister = resolve
+				})
+				// Per-instance mock transports. Object.create keeps
+				// `instanceof StreamableHTTPClientTransport` true: the recovery
+				// guard checks the transport's class. The instance built during
+				// the rebuild is the LAST one in the array.
+				const transports: { close: Mock }[] = []
+				TransportCtor.mockReset()
+				TransportCtor.mockImplementation(function () {
+					const instance = Object.create(StreamableHTTPClientTransport.prototype as object) as unknown as {
+						close: Mock
+					}
+					instance.close = vi.fn().mockResolvedValue(undefined)
+					transports.push(instance)
+					return instance as unknown as StreamableHTTPClientTransport
+				})
+				const freshClient = {
+					connect: vi.fn().mockResolvedValue(undefined),
+					close: vi.fn().mockResolvedValue(undefined),
+					getInstructions: vi.fn(),
+					request: vi.fn().mockResolvedValue({ tools: [], resources: [], resourceTemplates: [] }),
+				}
+				ClientCtor.mockImplementation(function () {
+					return freshClient as unknown as Client
+				})
+				vi.mocked(McpOAuthClientProvider.create).mockResolvedValue({
+					registerClientIfNeeded: vi.fn().mockImplementation(() => registerGate),
+					close: vi.fn().mockResolvedValue(undefined),
+				} as unknown as McpOAuthClientProvider)
+
+				const oldClient = { request: vi.fn().mockRejectedValue(expiry404()), close: vi.fn() }
+				hub.connections = [makeConnection(oldClient, makeTransport("sess-old"))]
+
+				const call = hub.callTool("http-server", "search", { q: "x" })
+				await vi.waitFor(() => expect(McpOAuthClientProvider.create).toHaveBeenCalledTimes(1))
+
+				// The hub shuts down while the rebuild awaits registration.
+				await hub.dispose()
+				releaseRegister()
+
+				await expect(call).rejects.toThrow("Failed to reconnect to server http-server after session expiry")
+				// The transport the rebuild created is closed and the hub is
+				// left with no connection.
+				const freshTransport = transports[transports.length - 1]
+				expect(transports.length).toBeGreaterThanOrEqual(2)
+				expect(freshTransport.close).toHaveBeenCalledTimes(1)
+				expect(freshClient.close).toHaveBeenCalledTimes(1)
+				expect(hub.connections).toStrictEqual([])
 			})
 		})
 

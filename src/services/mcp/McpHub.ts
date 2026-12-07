@@ -889,6 +889,15 @@ export class McpHub {
 					requestInit: { headers: configInjected.headers },
 				})
 
+				// Disposal raced the registration: close the fresh transport and
+				// client so nothing outlives the hub, and register nothing.
+				if (this.isDisposed) {
+					await transport.close()
+					await client.close()
+					await authProvider.close()
+					return
+				}
+
 				// Set up Streamable HTTP specific error handling
 				transport.onerror = async (error) => {
 					console.error(`Transport error for "${name}" (streamable-http):`, error)
@@ -1456,7 +1465,11 @@ export class McpHub {
 	private findConnection(serverName: string, source?: "global" | "project"): McpConnection | undefined {
 		// If source is specified, only find servers with that source
 		if (source !== undefined) {
-			return this.connections.find((conn) => conn.server.name === serverName && conn.server.source === source)
+			// An absent server.source is a global server (see the fallback
+			// below), so an explicit "global" lookup must match it too.
+			return this.connections.find(
+				(conn) => conn.server.name === serverName && (conn.server.source || "global") === source,
+			)
 		}
 
 		// If no source is specified, first look for project servers, then global servers
@@ -2364,24 +2377,30 @@ export class McpHub {
 				connection.transport instanceof StreamableHTTPClientTransport &&
 				connection.transport.sessionId
 			) {
+				// Pin the ORIGINAL connection's effective source: with `source`
+				// omitted the original lookup may have resolved to a global
+				// server, and findConnection gives project servers priority, so
+				// a same-named project server added during recovery must not
+				// hijack the recovery checks or the retry lookup below.
+				const effectiveSource = source || connection.server.source || "global"
 				// Another caller may already be rebuilding this server (its
 				// connectToServer may have removed the stale entry while the
 				// re-initialize handshake is still in flight). Wait on the
 				// shared recovery instead of failing while it completes.
-				if (this.findConnection(serverName, source) === connection) {
-					await this.recoverExpiredSession(serverName, source)
+				if (this.findConnection(serverName, effectiveSource) === connection) {
+					await this.recoverExpiredSession(serverName, effectiveSource)
 				} else {
-					const recoveryKey = `${serverName}:${source || connection.server.source || "global"}`
+					const recoveryKey = `${serverName}:${effectiveSource}`
 					const inFlight = this.sessionRecoveryPromises.get(recoveryKey)
 					if (inFlight) {
 						await inFlight.catch(() => undefined)
 					}
 				}
-				const newConnection = this.findConnection(serverName, source)
+				const newConnection = this.findConnection(serverName, effectiveSource)
 				if (
 					!newConnection ||
 					newConnection.type !== "connected" ||
-					newConnection.server.status === "disconnected"
+					newConnection.server.status !== "connected"
 				) {
 					throw new Error(`Failed to reconnect to server ${serverName} after session expiry`)
 				}
@@ -2423,6 +2442,10 @@ export class McpHub {
 	}
 
 	private async rebuildExpiredSession(serverName: string, source?: "global" | "project"): Promise<void> {
+		// A disposed hub must not start a rebuild or touch any connection.
+		if (this.isDisposed) {
+			return
+		}
 		const connection = this.findConnection(serverName, source)
 		if (!connection) {
 			return
@@ -2430,7 +2453,20 @@ export class McpHub {
 		// "connecting" keeps the transport onclose handler from marking the
 		// server disconnected while the rebuild tears the old transport down.
 		connection.server.status = "connecting"
-		await this.notifyWebviewOfServerChanges()
+		try {
+			await this.notifyWebviewOfServerChanges()
+		} catch (notifyError) {
+			// A notification failure must not abort the rebuild itself.
+			console.error(`[McpHub] Failed to notify webview of recovery start for "${serverName}":`, notifyError)
+		}
+		// A settings update may run while the notification is awaited: it can
+		// remove the server or replace its entry with a newer config. Rebuilding
+		// from the retained connection would resurrect a removed server or
+		// overwrite newer settings, so skip unless the entry is still this
+		// connection and still enabled; the caller's lookup surfaces the failure.
+		if (this.findConnection(serverName, source) !== connection || connection.server.disabled) {
+			return
+		}
 		try {
 			const validatedConfig = this.validateServerConfig(JSON.parse(connection.server.config), serverName)
 			await this.connectToServer(serverName, validatedConfig, connection.server.source || "global")
@@ -2440,7 +2476,21 @@ export class McpHub {
 				failedConnection.server.status = "disconnected"
 				this.appendErrorMessage(failedConnection, error instanceof Error ? error.message : `${error}`)
 			}
+			// Final notification. A notify failure must not mask the recovery error.
+			try {
+				await this.notifyWebviewOfServerChanges()
+			} catch {
+				// keep the original recovery error
+			}
 			throw error
+		}
+		// connectToServer updates status and capabilities on success without
+		// notifying. Tell the webview recovery finished so it is not left on
+		// "connecting".
+		try {
+			await this.notifyWebviewOfServerChanges()
+		} catch (notifyError) {
+			console.error(`[McpHub] Failed to notify webview after session recovery for "${serverName}":`, notifyError)
 		}
 	}
 
