@@ -1105,6 +1105,9 @@ describe("AwsBedrockHandler", () => {
 			expect(model.info.contextWindow).toBeDefined()
 			expect(typeof model.info.supportsImages).toBe("boolean")
 			expect(typeof model.info.supportsPromptCache).toBe("boolean")
+			// An unknown model has no bundled prices; it must not use the default model's prices.
+			expect(model.info.inputPrice).toBeUndefined()
+			expect(model.info.outputPrice).toBeUndefined()
 		})
 
 		it.each([
@@ -2593,6 +2596,8 @@ describe("AwsBedrockHandler", () => {
 					contextWindow: BEDROCK_DEFAULT_CONTEXT,
 					maxTokens: BEDROCK_MAX_TOKENS,
 				})
+				expect(handler.getModel().info.inputPrice).toBeUndefined()
+				expect(handler.getModel().info.outputPrice).toBeUndefined()
 				const input = await sendFirstRequest(handler)
 				expect(input.modelId).toBe(profileArn)
 				expect(input.additionalModelRequestFields).toBeUndefined()
