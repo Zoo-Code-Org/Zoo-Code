@@ -156,6 +156,53 @@ describe("TerminalProcess", () => {
 			await runPromise
 		})
 
+		it.each([new Error("terminal stream failed"), undefined])(
+			"captures the unterminated background tail after a failure (%s)",
+			async (failure) => {
+				const reportError = vi.spyOn(console, "error").mockImplementation(() => {})
+				let begin!: () => void
+				const submitted = new Promise<void>((resolve) => {
+					begin = resolve
+				})
+				mockStream = (async function* () {
+					yield "\x1b]633;C\x07foreground\n"
+					yield "background tail"
+					throw failure
+				})()
+				mockExecution = { read: vi.fn().mockReturnValue(mockStream) } as unknown as MockShellExecution
+				mockTerminal.shellIntegration!.executeCommand.mockImplementation(() => {
+					begin()
+					return mockExecution
+				})
+				const captured = vi.fn()
+				let finish!: (output: string[]) => void
+				const completed = new Promise<string[]>((resolve) => {
+					finish = resolve
+				})
+				try {
+					const execution = mockTerminalInfo.runCommand("test command", {
+						onLine: (line, process) => {
+							if (line) process.continue()
+						},
+						onBackgroundOutput: captured,
+						onCompleted: () => finish(captured.mock.calls.map(([output]) => output)),
+						onShellExecutionStarted: vi.fn(),
+						onShellExecutionComplete: vi.fn(),
+					})
+					await submitted
+					mockTerminalInfo.setActiveStream(mockStream)
+					await execution
+					expect(await completed).toEqual(["background tail"])
+					expect(mockTerminalInfo.isStreamClosed).toBe(true)
+					mockTerminalInfo.shellExecutionComplete({ exitCode: 1 })
+					expect(mockTerminalInfo.getUnretrievedOutput()).toContain("background tail")
+					expect(captured).toHaveBeenCalledExactlyOnceWith("background tail")
+				} finally {
+					reportError.mockRestore()
+				}
+			},
+		)
+
 		it("handles shell integration commands correctly", async () => {
 			let lines: string[] = []
 

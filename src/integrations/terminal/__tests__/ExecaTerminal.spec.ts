@@ -30,8 +30,8 @@ describe("ExecaTerminal", () => {
 		const terminal = new ExecaTerminal(1, process.cwd())
 		const foreground = vi.fn()
 		const background = vi.fn()
-		let finish!: () => void
-		const completed = new Promise<void>((resolve) => {
+		let finish!: (captured: unknown[][]) => void
+		const completed = new Promise<unknown[][]>((resolve) => {
 			finish = resolve
 		})
 		const script = "console.log('first'); setTimeout(() => process.stdout.write('last'), 200)"
@@ -41,12 +41,17 @@ describe("ExecaTerminal", () => {
 				subprocess.continue()
 			},
 			onBackgroundOutput: background,
-			onCompleted: () => finish(),
+			onCompleted: () => finish(background.mock.calls.map((call) => [...call])),
 			onShellExecutionStarted: vi.fn(),
 			onShellExecutionComplete: vi.fn(),
 		})
+		let completionObserved = false
+		void completed.then(() => {
+			completionObserved = true
+		})
 		await execution
-		await completed
+		expect(completionObserved).toBe(false)
+		expect(await completed).toEqual([["last"]])
 		expect(foreground.mock.calls).toEqual([["first\n"]])
 		expect(background.mock.calls).toEqual([["last"]])
 		expect(execution.getUnretrievedOutput()).toBe("last")

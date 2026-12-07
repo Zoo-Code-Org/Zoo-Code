@@ -24,7 +24,8 @@ export function registerCommandOutput(
 	const operations = pending.get(directory) ?? new Set<Promise<string>>()
 	const previous = Array.from(operations).at(-1)
 	const operation = (async () => {
-		await fs.mkdir(directory, { recursive: true })
+		// File-backed output is staged under an existing task. A late callback must not recreate it.
+		if ("content" in source) await fs.mkdir(directory, { recursive: true })
 		const temporary = path.join(directory, `.output-${randomUUID()}.tmp`)
 		try {
 			if ("content" in source) {

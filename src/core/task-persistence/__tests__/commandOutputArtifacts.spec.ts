@@ -23,6 +23,17 @@ describe("task command output references", () => {
 		await fs.rm(directory, { recursive: true, force: true })
 	})
 
+	it("does not recreate a removed task directory when the staged file is gone", async () => {
+		const taskDir = path.join(directory, "task")
+		const outputDir = path.join(taskDir, "command-output")
+		await fs.mkdir(outputDir, { recursive: true })
+		const file = path.join(outputDir, ".pending.txt")
+		await fs.writeFile(file, "late output")
+		await fs.rm(taskDir, { recursive: true })
+		await expect(registerCommandOutput(outputDir, { file, move: true })).rejects.toMatchObject({ code: "ENOENT" })
+		await expect(fs.stat(taskDir)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
 	it("allocates distinct short references concurrently without replacing output", async () => {
 		const saves = Array.from({ length: 12 }, (_, i) => registerCommandOutput(directory, { content: `result ${i}` }))
 		await flushArtifactRegistrations(directory)

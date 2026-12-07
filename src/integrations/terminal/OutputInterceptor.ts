@@ -1,6 +1,7 @@
 import * as fs from "fs"
 import * as path from "path"
 import { finished } from "node:stream/promises"
+import { getErrorCode } from "../../utils/errorCode"
 
 import { TerminalOutputPreviewSize, TERMINAL_PREVIEW_BYTES, PersistedCommandOutput } from "@roo-code/types"
 
@@ -82,6 +83,7 @@ export class OutputInterceptor {
 	private artifactPath: string
 	private totalBytes: number = 0
 	private overflowed = false
+	private finalized = false
 	private readonly previewBytes: number
 	/** Budget for the head buffer (50% of total preview) */
 	private readonly headBudget: number
@@ -118,6 +120,7 @@ export class OutputInterceptor {
 	 * ```
 	 */
 	write(chunk: string): void {
+		if (this.finalized) return
 		const chunkBytes = Buffer.byteLength(chunk, "utf8")
 		this.totalBytes += chunkBytes
 
@@ -270,7 +273,14 @@ export class OutputInterceptor {
 		this.pendingChunks = []
 		try {
 			const dir = path.dirname(this.artifactPath)
-			if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+			if (!fs.existsSync(dir)) {
+				try {
+					// The task owns the parent directory. A late command cannot recreate it after deletion.
+					fs.mkdirSync(dir)
+				} catch (error) {
+					if (getErrorCode(error) !== "EEXIST") throw error
+				}
+			}
 
 			const stream = fs.createWriteStream(this.artifactPath)
 			// Observe failure before the first write, even if the command is still running.
@@ -332,7 +342,10 @@ export class OutputInterceptor {
 	async finalize(): Promise<PersistedCommandOutput> {
 		// Close write stream if open and wait for it to fully flush.
 		// This ensures the artifact is completely written before we advertise the artifact_id.
-		this.outputFile?.stream.end()
+		if (!this.finalized) {
+			this.finalized = true
+			this.outputFile?.stream.end()
+		}
 		const saved = await this.outputFile?.completion
 
 		// Prepare preview: head + [omission indicator] + tail

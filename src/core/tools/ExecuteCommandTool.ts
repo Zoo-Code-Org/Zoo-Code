@@ -556,6 +556,7 @@ export async function executeCommandInTerminal(
 		},
 		onBackgroundOutput: interceptor ? (output) => interceptor?.write(output) : undefined,
 		onCompleted: async (output: string | undefined) => {
+			if (terminalCompleted) return
 			terminalCompleted = true
 			clearTimeout(agentTimeoutId)
 			clearTimeout(pendingCommandOutputEmitTimer)
@@ -704,11 +705,11 @@ export async function executeCommandInTerminal(
 	// Skip when returning a background result: the command is still running and
 	// onCompleted will fire later — awaiting it here would block until real completion,
 	// defeating the purpose of the agent-timeout background transition.
-	if (!runInBackground) {
+	if (!runInBackground || terminalCompleted) {
 		await onCompletedPromise
 	}
 
-	if (completed || exitDetails) {
+	if (completed) {
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
 
 		// Use persisted output format when output was truncated and spilled to disk
@@ -733,7 +734,9 @@ export async function executeCommandInTerminal(
 		return [
 			false,
 			[
-				`Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
+				exitDetails
+					? "Command exited. Zoo is still collecting its terminal output."
+					: `Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
 				latestCompressedOutput.length > 0 ? `Here's the output so far:\n${latestCompressedOutput}\n` : "\n",
 				"You will be updated on the terminal status and new output in the future.",
 			].join("\n"),

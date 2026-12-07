@@ -215,7 +215,7 @@ describe("OutputInterceptor", () => {
 			// Trigger spill (must exceed 5KB = 5120 bytes)
 			interceptor.write("x".repeat(6000))
 
-			expect(fs.mkdirSync).toHaveBeenCalledWith(storageDir, { recursive: true })
+			expect(fs.mkdirSync).toHaveBeenCalledWith(storageDir)
 		})
 
 		it("should create artifact file with correct naming pattern", () => {
@@ -301,6 +301,44 @@ describe("OutputInterceptor", () => {
 		interceptor.write("z")
 		const result = await interceptor.finalize()
 		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
+	})
+
+	it("keeps the preview without recreating a deleted task directory on the first spill", async () => {
+		const realFs = await vi.importActual<typeof fs>("fs")
+		const base = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-output-late-"))
+		const task = path.join(base, "deleted")
+		const interceptor = new OutputInterceptor({
+			executionId: "123",
+			taskId: "task",
+			command: "test",
+			storageDir: path.join(task, "command-output"),
+			previewSize: "small",
+		})
+		vi.mocked(fs.existsSync).mockReturnValueOnce(false)
+		vi.mocked(fs.mkdirSync).mockImplementationOnce((directory, options) => realFs.mkdirSync(directory, options))
+		try {
+			interceptor.write("late".repeat(10_000))
+			await expect(interceptor.finalize()).resolves.toMatchObject({ artifactPath: null, totalBytes: 40_000 })
+			await expect(realFs.promises.stat(task)).rejects.toMatchObject({ code: "ENOENT" })
+		} finally {
+			await realFs.promises.rm(base, { recursive: true, force: true })
+		}
+	})
+
+	it("ignores late output after finalization without starting a spill stream", async () => {
+		const interceptor = new OutputInterceptor({
+			executionId: "123",
+			taskId: "task",
+			command: "test",
+			storageDir,
+			previewSize: "small",
+		})
+		interceptor.write("first")
+		const result = await interceptor.finalize()
+		interceptor.write("late".repeat(10_000))
+
+		expect(await interceptor.finalize()).toEqual(result)
+		expect(fs.createWriteStream).not.toHaveBeenCalled()
 	})
 
 	describe("failed artifact writes", () => {
