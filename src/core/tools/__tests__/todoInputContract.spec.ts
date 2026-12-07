@@ -107,6 +107,25 @@ describe("native TODO calls", () => {
 		expect(state.todoList[0]?.id).toBe("existing")
 	})
 
+	it("previews complete checklist entries before a streamed entry finishes", async () => {
+		const { state, task } = fixture()
+		const previous = state.todoList
+		await updateTodoListTool.handlePartial(task, {
+			type: "tool_use",
+			name: "update_todo_list",
+			params: {},
+			nativeArgs: { todos: "[x] Completed item\n[ " },
+			partial: true,
+		})
+		const [, preview, partial] = state.ask.mock.calls[0] ?? []
+		expect(partial).toBe(true)
+		expect(JSON.parse(preview ?? "")).toEqual({
+			tool: "updateTodoList",
+			todos: [expect.objectContaining({ content: "Completed item", status: "completed" })],
+		})
+		expect(state.todoList).toBe(previous)
+	})
+
 	it("restores the accepted JSON-format update from saved UI history", async () => {
 		const { state, task, callbacks } = fixture()
 		callbacks.askApproval.mockImplementationOnce(async (_type, text) => {

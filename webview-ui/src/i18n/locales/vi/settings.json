@@ -442,6 +442,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Sử dụng URL cơ sở tùy chỉnh",
+		"useCustomDeploymentName": "Sử dụng tên triển khai tùy chỉnh",
+		"openAiNativeDeploymentName": "Tên triển khai",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Được gửi dưới dạng mô hình trong các yêu cầu API thay cho mô hình đã chọn. Sử dụng khi endpoint của bạn định địa chỉ mô hình theo tên triển khai, chẳng hạn như Azure AI Foundry. Khả năng và giá vẫn lấy từ mô hình đã chọn.",
 		"useReasoning": "Bật lý luận",
 		"customHeaders": "Tiêu đề tùy chỉnh",
 		"headerName": "Tên tiêu đề",
@@ -1021,7 +1025,9 @@
 		"modelNotAllowed": "Mô hình '{{model}}' không được phép cho nhà cung cấp '{{provider}}' bởi tổ chức của bạn",
 		"profileInvalid": "Hồ sơ này chứa một nhà cung cấp hoặc mô hình không được phép bởi tổ chức của bạn",
 		"qwenCodeOauthPath": "Bạn phải cung cấp đường dẫn thông tin xác thực OAuth hợp lệ",
-		"zooGatewaySignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Gateway."
+		"zooGatewaySignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Gateway.",
+		"bedrockErgoArnInference": "Với Amazon Ergo 1.0, bật \"{{globalOption}}\" hoặc dùng ARN trong khu vực Hoa Kỳ và bật \"{{crossRegionOption}}\".",
+		"bedrockErgoInference": "Với Amazon Ergo 1.0, bật \"{{globalOption}}\", hoặc chọn khu vực Hoa Kỳ và bật \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Nhập khóa API...",

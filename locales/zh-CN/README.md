@@ -43,13 +43,11 @@ Zoo Code 基于 Roo Code 打下的基础持续扩展，新增了：
 - **更可靠的终端和编辑工作流** — 修复终端过早完成、任务状态竞争、上下文管理、差异更新编辑和提供商专用工具调用等问题。
 - **更全面的工作区控制** — 支持规则管理、按模式限制 MCP、多根工作区路径控制、模型推理选项和完成后的变更审查操作。
 
-## Zoo Code v3.98.2 新增内容
+## Zoo Code v3.100.0 新增内容
 
-- 💫预览 Zoo Pass：只要你的 Zoo Gateway 账户中有任意金额的余额，即可在 12 月 1 日前免费无限使用 GLM-5.3-Flash。
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 模型：支持 Gemini 3.8 Flash 和新的 Gemini 4 Carbon、Hydrogen、Neon 模型。可为 Gemini 设置 xhigh 思考级别。
-- 🌐 Responses API：可为 OpenAI Compatible 提供商启用 Responses API 支持。在需要该 API 的端点上，带工具使用的推理也能正常工作。
-- 🔧 修复：Vertex 的 Gemini 请求不再以模型轮次结尾；LiteLLM 下的 Gemini 思考签名保持完整；Ollama 任务会在配置的上下文限制处压缩。
+- 💬 长对话：保存大型对话历史时占用的内存大幅减少。大型流式工具参数和长记录依然保持响应流畅。
+- 🔌 模型与提供商：使用拥有 1M 上下文窗口的 Z.AI GLM-5.4。原生 OpenAI 上可按部署名称指定 Azure AI Foundry 模型。Bedrock 新增 Amazon Ergo 1.0。
+- 🛠️ 修复：Bedrock 和 Gemini 代理工具调用中的提供商推理保持完整；上下文窗口字段清空后仍可编辑。
 
 ## Zoo Code 能为您做什么？
 
