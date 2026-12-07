@@ -226,7 +226,13 @@ function flattenChild(child: MdastNode, parent: MdastNode | undefined): MdastRep
 
 	if (parent?.type === "list") {
 		// A list keeps list-item children; the flat text rides in one item.
-		return { type: "listItem", children: [{ type: "paragraph", children: [textNode] }] }
+		// The source's loose-ness carries over: the converter treats a list
+		// as loose when any item is loose.
+		return {
+			type: "listItem",
+			children: [{ type: "paragraph", children: [textNode] }],
+			spread: child.spread === true ? true : undefined,
+		}
 	}
 
 	if (parent?.type === "table") {
@@ -352,8 +358,8 @@ function capTreeDepth(node: MdastNode | undefined, maxDepth: number, depth = 0):
 					type: "listItem",
 					children: flatIsEmpty ? definitions : [...first.children, ...definitions],
 					// Paragraph plus definition counts as a loose item; keep
-					// the flat item tight so the rendered layout is unchanged.
-					spread: false,
+					// the flat item tight unless the source set spread.
+					spread: first.spread ?? false,
 				}
 			}
 			node.children = replacements
@@ -366,8 +372,9 @@ function capTreeDepth(node: MdastNode | undefined, maxDepth: number, depth = 0):
 		const hoisted = hoistedDefinitions(definitions, node.type)
 		if (node.type === "listItem" && hoisted.length > 0) {
 			// Same looseness rule as the list branch: paragraph plus
-			// definition in one item renders loose unless pinned tight.
-			node.spread = false
+			// definition in one item renders loose unless pinned tight. A
+			// source-set spread wins.
+			node.spread ??= false
 		}
 		node.children = [...replacements, ...hoisted]
 		return

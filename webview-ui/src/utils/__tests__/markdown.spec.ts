@@ -51,7 +51,7 @@ type InlineNode =
 	| { type: "strong"; children: InlineNode[] }
 	| { type: "delete"; children: InlineNode[] }
 
-type ListItemNode = { type: "listItem"; children: BlockNode[] }
+type ListItemNode = { type: "listItem"; spread?: boolean; children: BlockNode[] }
 type TableRowNode = { type: "tableRow"; children: TableCellNode[] }
 type TableCellNode = { type: "tableCell"; children: InlineNode[] }
 
@@ -59,7 +59,7 @@ type BlockNode =
 	| { type: "paragraph"; children: InlineNode[] }
 	| { type: "blockquote"; children: BlockNode[] }
 	| ListItemNode
-	| { type: "list"; children: ListItemNode[] }
+	| { type: "list"; spread?: boolean; children: ListItemNode[] }
 	| { type: "table"; children: TableRowNode[] }
 	| TableRowNode
 	| TableCellNode
@@ -462,6 +462,87 @@ describe("remarkCapNestingDepth", () => {
 		}
 		expect(cur?.children?.map((c) => c.type)).toStrictEqual(["definition"])
 		expect(definitionsOf(tree).map((d) => d.url)).toStrictEqual(["/guide"])
+	})
+
+	it("keeps a source-set spread on an absorbed boundary list item", () => {
+		// A loose source item (two paragraphs split by a blank line plus a
+		// definition) stays loose: the absorbed definition must not flip a
+		// source-set spread to false, which would tighten the whole list.
+		const itemA = {
+			type: "listItem",
+			spread: true,
+			children: [paragraph(text("first"), { type: "break" }, text("second")), definition("ref", "/guide")],
+		} as ListItemNode
+		let node: BlockNode = { type: "list", spread: true, children: [itemA, listItem([paragraph(text("sibling"))])] }
+		for (let i = 0; i < 99; i++) {
+			node = blockquote(node)
+		}
+		const tree = root(node)
+
+		remarkCapNestingDepth()(tree)
+
+		let cur: MdastNode | undefined = tree
+		for (let i = 0; i < 100; i++) {
+			cur = firstChild(cur)
+		}
+		const boundaryList = cur
+		expect(boundaryList?.type).toBe("list")
+		// The list keeps its two items: no extra bullet for the definition.
+		expect(boundaryList?.children).toHaveLength(2)
+		// The source item stays spread and the list stays loose.
+		expect((boundaryList as { spread?: boolean }).spread).toBe(true)
+		const first = firstChild(boundaryList)
+		expect((first as { spread?: boolean }).spread).toBe(true)
+		expect(first?.children?.map((c) => c.type)).toStrictEqual(["paragraph", "definition"])
+	})
+
+	it("pins a listItem at the cap boundary loose when the source set spread", () => {
+		// The listItem itself at depth 100 keeps its source-set spread even
+		// after a definition joins its children.
+		let node: BlockNode = {
+			type: "listItem",
+			spread: true,
+			children: [paragraph(text("first"), { type: "break" }, text("second")), definition("ref", "/guide")],
+		}
+		// 99 quotes put the listItem itself at the cap boundary (depth 100).
+		for (let i = 0; i < 99; i++) {
+			node = blockquote(node)
+		}
+		const tree = root(node)
+
+		remarkCapNestingDepth()(tree)
+
+		let cur: MdastNode | undefined = tree
+		for (let i = 0; i < 100; i++) {
+			cur = firstChild(cur)
+		}
+		const boundaryItem = cur
+		expect(boundaryItem?.type).toBe("listItem")
+		expect((boundaryItem as { spread?: boolean }).spread).toBe(true)
+		expect(boundaryItem?.children?.map((c) => c.type)).toStrictEqual(["paragraph", "definition"])
+	})
+
+	it("flattens through the row branch when the boundary lands on a table row", () => {
+		// 98 quotes + table put the table row itself at the cap boundary
+		// (depth 100): its cell flattens through the row branch and stays a
+		// cell holding the flat text.
+		let node: BlockNode = table([tableRow([tableCell(text("deep quote"))])])
+		for (let i = 0; i < 98; i++) {
+			node = blockquote(node)
+		}
+		const tree = root(node)
+
+		remarkCapNestingDepth()(tree)
+
+		let cur: MdastNode | undefined = tree
+		for (let i = 0; i < 100; i++) {
+			cur = firstChild(cur)
+		}
+		const boundaryRow = cur
+		expect(boundaryRow?.type).toBe("tableRow")
+		const cell = firstChild(boundaryRow)
+		expect(cell?.type).toBe("tableCell")
+		expect(textValue(firstChild(cell))).toBe("deep quote")
 	})
 
 	it("pins a boundary list item holding an absorbed footnote definition tight", () => {
