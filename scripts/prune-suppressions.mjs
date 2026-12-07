@@ -140,7 +140,17 @@ function runPrune({
 				)
 				return exitStatus === 0 ? 1 : exitStatus
 			}
-			fs.writeFileSync(ledgerPath, mergedBytes)
+			// Replace atomically: a temp file next to the ledger (same
+			// filesystem) renamed over it, so a crash never truncates the
+			// ledger and a concurrent reader never sees a partial write.
+			const stagedPath = path.join(path.dirname(ledgerPath), `.${path.basename(ledgerPath)}.${process.pid}.tmp`)
+			try {
+				fs.writeFileSync(stagedPath, mergedBytes)
+				fs.renameSync(stagedPath, ledgerPath)
+			} catch (error) {
+				fs.rmSync(stagedPath, { force: true })
+				throw error
+			}
 			stdout.write(`prune-suppressions: updated ${ledgerRelativePath}\n`)
 		}
 		return exitStatus
