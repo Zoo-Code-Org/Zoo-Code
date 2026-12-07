@@ -60,16 +60,15 @@
 \* ExecutableIntact. NoEscape fails ExecutableIntact. AllDirect fails
 \* ShimKeepsShell. QuoteLeak fails ExecutableIntact. Ps1Runs fails
 \* Ps1NeverClaimedExecuted.
-\* Result (round 3): base passes in 256 distinct states with the set-valued
-\* oracle; every sabotage cfg fails exactly its named invariant (AllDirect
-\* ShimKeepsShell, NoEscape ExecutableIntact, Ps1Runs
-\* Ps1NeverClaimedExecuted, QuoteLeak ExecutableIntact, RawWrap
-\* NoRawCmdWrap at Init, RawWrapTruncate ExecutableIntact). Witness
-\* proof: a one-off CONSTRAINT run pinning the issue-2438 case-B shape
-\* (spaced exe, spaced arg, unquoted) shows exec = "truncated" - the
-\* mandated exploration fires. Round-2 result (deterministic oracle) was
-\* identical polarity; RED on the unfixed model: with the round-1 ps1
-\* claim the base cfg fails Ps1NeverClaimedExecuted.
+\* Result (round 4, flat universe): base passes 256 states with
+\* TruncatedExcluded added; 8 cfgs total - every variant fails exactly its
+\* named invariant (AllDirect ShimKeepsShell, NoEscape ExecutableIntact,
+\* Ps1Runs Ps1NeverClaimedExecuted, QuoteLeak ExecutableIntact, RawWrap
+\* NoRawCmdWrap at Init, RawWrapTruncate ExecutableIntact, TruncateWitness
+\* TruncatedExcluded via exec = "truncated" on the case-B shape). Rounds
+\* 2-3 (deterministic, then shape-keyed sets) showed identical polarity;
+\* RED on the unfixed model: with the round-1 ps1 claim the base cfg
+\* fails Ps1NeverClaimedExecuted.
 \* Replay: the truncated trace is issue 2438 repro B/C; the quote-leak
 \* trace is the PR 2884 round-1 additional comment (McpHub.ts 786),
 \* confirmed against the installed cross-spawn 7.0.6 parse/escape source;
@@ -103,13 +102,23 @@
 \*   added  4832147407 - RawWrapTruncate confined to the truncation
 \*          inputs (StripQuotes = TRUE) so its FAILURE cannot come from
 \*          a non-truncation violation; the quote leak has its own cfg.
+\* Round 4 (re-flag 4832523771 + witness refinement 4832598917):
+\*   added  second re-flag - the admission itself lost its feature
+\*          conditions: RawOutcomes is a flat universe CONSTANT
+\*          ({"full", "truncated", "meta-split"}), bound per cfg; the
+\*          scenario comes from the cfg (Hub/Sink/StripQuotes/CONSTRAINT),
+\*          never from shape-keyed rules. NEW invariant TruncatedExcluded
+\*          in the BASE cfg (the fixed path never yields truncated);
+\*          TruncateWitness.cfg violates it on the case-B shape with
+\*          TypeOK removed so a bogus token cannot substitute.
+\*   (Counts unchanged: still added, same finding thread.)
 
 EXTENDS Naturals
 
 CONSTANTS Hub(_)          \* the McpHub-side wrap decision
 CONSTANTS Sink(_, _)      \* the transport-side spawn decision (cross-spawn)
 CONSTANTS Exec(_, _, _)   \* the SET of possible OS/cmd.exe results for a spawn shape
-CONSTANTS RawExec(_)      \* ORACLE: SET of admitted cmd.exe /c quote-rule outcomes
+CONSTANTS RawOutcomes     \* ORACLE: universe of admitted cmd.exe /c raw-line outcomes
 CONSTANTS Ps1ShellExec    \* ORACLE: outcome for a bare .ps1 on an intact line
 CONSTANTS StripQuotes     \* the hub strips a surrounding quote pair first
 
@@ -150,7 +159,7 @@ ExecCmdRules(spawn, cmdName, c) ==
     \* injected cmd.exe: a directly spawned shell still applies its own quote
     \* rules to the raw /c line it receives.
     IF spawn.route = "direct" THEN
-        IF cmdName = "INJECTED-CMD" THEN RawExec(c)
+        IF cmdName = "INJECTED-CMD" THEN RawOutcomes
         ELSE {"full"}
     ELSE IF spawn.escaped = "escaped" THEN
         IF c.quoted THEN {"not-found"}
@@ -161,7 +170,7 @@ ExecCmdRules(spawn, cmdName, c) ==
         \* Map EVERY admitted raw outcome through the association rule; the
         \* spec does not choose which one occurs - TLC explores them all.
         { IF r = "full" /\ c.kind = "ps1" THEN Ps1ShellExec ELSE r
-          : r \in RawExec(c) }
+          : r \in RawOutcomes }
 
 TypeOK == /\ cfg \in Domain
           /\ hubcmd \in {"USER-EXE", "USER-SHIM", "USER-PS1", "USER-CMD", "INJECTED-CMD"}
@@ -201,5 +210,10 @@ ShimKeepsShell ==
 \* The model never claims a bare .ps1 executes (association is outside the
 \* spawn path's control).
 Ps1NeverClaimedExecuted == cfg.kind # "ps1" \/ exec # "full"
+
+\* On the fixed path no raw line is ever taken, so no exploration can
+\* produce a truncated outcome (the witness cfg violates it on the
+\* old-wrap trace to prove the truncated element really fires).
+TruncatedExcluded == exec # "truncated"
 
 ====
