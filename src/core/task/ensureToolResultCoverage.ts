@@ -53,9 +53,10 @@ function hasRole(message: WireHistoryMessage): message is Anthropic.Messages.Mes
  * persists the uncovered shape, and replayed histories never pass through the
  * live save-path validation, so the gap must be repaired at request shaping.
  *
- * Request-shaping only: stored histories are never rewritten. Injected results
- * sit ahead of the turn's held blocks; nothing is dropped or reordered. See
- * docs/architecture/tla/ToolResultPresence.tla.
+ * Request-shaping only: stored histories are never rewritten. In a repaired
+ * turn every tool_result block precedes every non-result block: injected
+ * results first, then held results, then other blocks, each group in
+ * original relative order. See docs/architecture/tla/ToolResultPresence.tla.
  */
 export function ensureToolResultCoverage(messages: WireHistoryMessage[]): WireHistoryMessage[] {
 	const shaped = [...messages]
@@ -92,13 +93,20 @@ export function ensureToolResultCoverage(messages: WireHistoryMessage[]): WireHi
 		if (missing.length === 0) {
 			continue
 		}
+		// Marked as errors so a replayed interruption is not misread as a
+		// completed call. Same marker as the resume path's synthetic results.
 		const injected: Anthropic.ToolResultBlockParam[] = missing.map((id) => ({
 			type: "tool_result",
 			tool_use_id: id,
 			content: INTERRUPTED_TOOL_RESULT,
+			is_error: true,
 		}))
 		if (Array.isArray(next.content)) {
-			shaped[nextIndex] = { ...next, content: [...injected, ...next.content] }
+			// Results must lead: injected, then held results, then other blocks.
+			const blocks = next.content
+			const heldResults = blocks.filter(isToolResultBlock)
+			const otherBlocks = blocks.filter((block) => !isToolResultBlock(block))
+			shaped[nextIndex] = { ...next, content: [...injected, ...heldResults, ...otherBlocks] }
 		} else if (typeof next.content === "string") {
 			// A string turn cannot carry results; lift it to blocks and keep the text.
 			shaped[nextIndex] = { ...next, content: [...injected, { type: "text", text: next.content }] }

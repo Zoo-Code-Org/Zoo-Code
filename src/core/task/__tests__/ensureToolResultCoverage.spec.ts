@@ -31,8 +31,8 @@ describe("ensureToolResultCoverage", () => {
 		expect(shaped[1]).toEqual({
 			role: "user",
 			content: [
-				{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED },
-				{ type: "tool_result", tool_use_id: "toolu_b", content: INTERRUPTED },
+				{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED, is_error: true },
+				{ type: "tool_result", tool_use_id: "toolu_b", content: INTERRUPTED, is_error: true },
 				envDetails,
 			],
 		})
@@ -47,9 +47,35 @@ describe("ensureToolResultCoverage", () => {
 		expect(shaped[1]).toEqual({
 			role: "user",
 			content: [
-				{ type: "tool_result", tool_use_id: "toolu_b", content: INTERRUPTED },
+				{ type: "tool_result", tool_use_id: "toolu_b", content: INTERRUPTED, is_error: true },
 				resultFor("toolu_a"),
 				envDetails,
+			],
+		})
+	})
+
+	// The Anthropic contract keeps every tool_result block first and contiguous
+	// (Task.pushToolResultToUserContent doc): a repaired turn holds injected
+	// results, then held results, then the turn's other blocks in their
+	// original relative order.
+	it("places held results ahead of the text that preceded them in a repaired turn", () => {
+		const textA: Anthropic.TextBlockParam = { type: "text", text: "scanning now" }
+		const textB: Anthropic.TextBlockParam = {
+			type: "text",
+			text: "<environment_details>files</environment_details>",
+		}
+		const shaped = ensureToolResultCoverage([
+			assistantWithTools(["toolu_a", "toolu_b"]),
+			userTurn([textA, resultFor("toolu_b"), textB]),
+		])
+
+		expect(shaped[1]).toStrictEqual({
+			role: "user",
+			content: [
+				{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED, is_error: true },
+				resultFor("toolu_b"),
+				textA,
+				textB,
 			],
 		})
 	})
@@ -76,7 +102,10 @@ describe("ensureToolResultCoverage", () => {
 
 		expect(shaped[2]).toEqual({
 			role: "user",
-			content: [{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED }, envDetails],
+			content: [
+				{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED, is_error: true },
+				envDetails,
+			],
 		})
 		// The reasoning item itself passes through untouched.
 		expect(shaped[1]).toBe(reasoning)
@@ -88,7 +117,7 @@ describe("ensureToolResultCoverage", () => {
 		expect(shaped[1]).toEqual({
 			role: "user",
 			content: [
-				{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED },
+				{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED, is_error: true },
 				{ type: "text", text: "hello" },
 			],
 		})
@@ -110,7 +139,7 @@ describe("ensureToolResultCoverage", () => {
 
 		expect(shaped[1]).toEqual({
 			role: "user",
-			content: [{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED }],
+			content: [{ type: "tool_result", tool_use_id: "toolu_a", content: INTERRUPTED, is_error: true }],
 		})
 	})
 
@@ -139,32 +168,45 @@ describe("ensureToolResultCoverage", () => {
 
 	// Property (spec ToolResultPresence): every reachable presence combination
 	// sends full coverage, keeps the turn's own blocks, and keeps their order.
-	it.each([
-		{ present: [] as string[], others: 0 },
-		{ present: [] as string[], others: 1 },
-		{ present: ["toolu_a"], others: 0 },
-		{ present: ["toolu_a"], others: 1 },
-		{ present: ["toolu_b"], others: 0 },
-		{ present: ["toolu_b"], others: 1 },
-		{ present: ["toolu_a", "toolu_b"], others: 0 },
-		{ present: ["toolu_a", "toolu_b"], others: 1 },
-	])("covers every id and drops nothing for present=$present others=$others", ({ present, others }) => {
-		const held = present.map(resultFor)
-		const blocks = others === 1 ? [...held, envDetails] : held
-		const shaped = ensureToolResultCoverage([assistantWithTools(["toolu_a", "toolu_b"]), userTurn(blocks)])
-
-		const sent = (shaped[1] as Anthropic.Messages.MessageParam).content as Anthropic.Messages.ContentBlockParam[]
-		const sentResults = sent.filter(
-			(block): block is Anthropic.ToolResultBlockParam => block.type === "tool_result",
-		)
-		const covered = new Set(sentResults.map((block) => block.tool_use_id))
-
-		// PresenceCovered: both ids have a result in the sent turn.
-		expect(covered.has("toolu_a")).toBe(true)
-		expect(covered.has("toolu_b")).toBe(true)
-		// RepairNoDrop: every held block survives, and the held results keep
-		// their relative order behind the injected ones.
-		expect(sent.filter((block) => block.type === "text")).toStrictEqual(others === 1 ? [envDetails] : [])
-		expect(sentResults.filter((block) => present.includes(block.tool_use_id))).toStrictEqual(held)
+	const interrupted = (id: string): Anthropic.ToolResultBlockParam => ({
+		type: "tool_result",
+		tool_use_id: id,
+		content: INTERRUPTED,
+		is_error: true,
 	})
+
+	it.each([
+		{ present: [] as string[], others: 0, textFirst: false },
+		{ present: [] as string[], others: 1, textFirst: true },
+		{ present: ["toolu_a"], others: 0, textFirst: false },
+		{ present: ["toolu_a"], others: 1, textFirst: true },
+		{ present: ["toolu_b"], others: 0, textFirst: false },
+		{ present: ["toolu_b"], others: 1, textFirst: true },
+		{ present: ["toolu_a", "toolu_b"], others: 0, textFirst: false },
+		{ present: ["toolu_a", "toolu_b"], others: 1, textFirst: true },
+	])(
+		"covers every id, drops nothing, keeps the repair order for present=$present others=$others textFirst=$textFirst",
+		({ present, textFirst }) => {
+			// `others` stays in the fixtures for the readable case title; the
+			// expected array derives the layout from env/held directly.
+			const held = present.map(resultFor)
+			const env = textFirst ? envDetails : undefined
+			// Mixed layout half the time: the turn's text sits ahead of the held
+			// results, so a repair that keeps the original order fails here.
+			const blocks = env ? [env, ...held] : held
+			const shaped = ensureToolResultCoverage([assistantWithTools(["toolu_a", "toolu_b"]), userTurn(blocks)])
+
+			const sent = (shaped[1] as Anthropic.Messages.MessageParam)
+				.content as Anthropic.Messages.ContentBlockParam[]
+			// RepairedResultsFirst + InjectedMarked: injected results first (in the
+			// assistant turn's id order, marked is_error), then held results in
+			// their original relative order, then the non-result blocks in their
+			// original relative order. The complete sent array is pinned.
+			const missing = (["toolu_a", "toolu_b"] as string[]).filter((id) => !present.includes(id))
+			// A fully covered turn never fires the repair and keeps its original
+			// order by reference; a repaired turn is [injected, held, others].
+			const expected = missing.length > 0 ? [...missing.map(interrupted), ...held, ...(env ? [env] : [])] : blocks
+			expect(sent).toStrictEqual(expected)
+		},
+	)
 })

@@ -8617,8 +8617,8 @@ describe("Cline", () => {
 			expect(history[1]).toEqual({
 				role: "user",
 				content: [
-					{ type: "tool_result", tool_use_id: "toolu_2362_a", content: interruptedResult },
-					{ type: "tool_result", tool_use_id: "toolu_2362_b", content: interruptedResult },
+					{ type: "tool_result", tool_use_id: "toolu_2362_a", content: interruptedResult, is_error: true },
+					{ type: "tool_result", tool_use_id: "toolu_2362_b", content: interruptedResult, is_error: true },
 					{ type: "text", text: "<environment_details>files</environment_details>" },
 				],
 			})
@@ -8643,7 +8643,7 @@ describe("Cline", () => {
 			expect(history[1]).toEqual({
 				role: "user",
 				content: [
-					{ type: "tool_result", tool_use_id: "toolu_2362_b", content: interruptedResult },
+					{ type: "tool_result", tool_use_id: "toolu_2362_b", content: interruptedResult, is_error: true },
 					{ type: "tool_result", tool_use_id: "toolu_2362_a", content: "listed" },
 					{ type: "text", text: "<environment_details>files</environment_details>" },
 				],
