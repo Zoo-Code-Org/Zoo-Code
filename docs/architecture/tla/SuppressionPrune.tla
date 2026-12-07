@@ -39,9 +39,9 @@
 (* (2). Polarity reproduced twice.                                         *)
 (* Results on this version: base cfg passes over 649 distinct states;     *)
 (* CountRaise fails CountsNeverIncrease (26 states), NoChangeChurn fails  *)
-(* NoWriteWithoutChange (15), UnlintedBytes fails                         *)
+(* NoWriteWithoutChange (17), UnlintedBytes fails                         *)
 (* BytesUnchangedWhereValueUnchanged (3), LintedBytes fails               *)
-(* BytesUnchangedWhereValueUnchanged (14, attribution confirmed by direct *)
+(* BytesUnchangedWhereValueUnchanged (16, attribution confirmed by direct *)
 (* TLC run), UnlintedCounts fails UnlintedCountsKept (3). Each sabotage   *)
 (* fails exactly its named invariant.                                     *)
 (* No new defect beyond issue 2713 was found.                             *)
@@ -49,10 +49,13 @@
 (* ledger, runs ESLint prune on the copy, merges entries whose values      *)
 (* changed, and writes canonical bytes only on a real change.              *)
 (* Cost: one agent; TLC under a minute per cfg.                            *)
-(* Ratchet: covered 0, added 2 (stale-path existence oracle for failure 2; *)
-(* generalized byte preservation for unchanged linted entries, with the    *)
-(* LintedBytes sabotage), gap 0. Both added for CodeRabbit round 1 on      *)
-(* PR 2892 (2026-12-07), threads on SuppressionPrune.tla lines 98 and 128. *)
+(* Ratchet: covered 0, added 3, gap 0. Added for CodeRabbit round 1 on     *)
+(* PR 2892 (2026-12-07): the stale-path existence oracle for failure 2     *)
+(* (thread on SuppressionPrune.tla line 98) and the generalized byte       *)
+(* preservation for unchanged linted entries with the LintedBytes          *)
+(* sabotage (thread on line 128). Added for CodeRabbit round 2 on the      *)
+(* same PR: the sweep also removes a linted entry whose path vanished in   *)
+(* the async lint-to-sweep window (thread on line 123).                    *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
@@ -115,9 +118,12 @@ TypeOK ==
 \* ESLint prune contract for a linted file: a zero count removes the
 \* entry, a smaller count drops to the observed count, a count at or
 \* above the record keeps the record. An unlinted entry keeps its count
-\* while its path exists; the stale-path sweep removes it otherwise.
+\* while its path exists; the stale-path sweep removes it otherwise. The
+\* sweep also removes a linted entry whose path vanished in the async
+\* window between the lint and the sweep.
 CorrectCounts(cd, fs, vd, ex) ==
     [f \in DOMAIN cd |-> IF f \notin fs THEN (IF ex[f] THEN cd[f] ELSE 0)
+                         ELSE IF ~ex[f] THEN 0
                          ELSE IF vd[f] = 0 THEN 0
                          ELSE IF vd[f] < cd[f] THEN vd[f]
                          ELSE cd[f]]
