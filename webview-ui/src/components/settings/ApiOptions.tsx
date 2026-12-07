@@ -139,7 +139,11 @@ const ApiOptions = ({
 	const { organizationAllowList, openAiCodexIsAuthenticated, kimiCodeIsAuthenticated, kimiCodeOAuthState } =
 		useExtensionState()
 	const bedrockCatalog = useBedrockCatalog(apiConfiguration)
-	const bedrockCatalogGroups = useBedrockCatalogGroups(bedrockCatalog, apiConfiguration.awsRegion)
+	const bedrockCatalogGroups = useBedrockCatalogGroups(
+		bedrockCatalog,
+		apiConfiguration.awsRegion,
+		organizationAllowList,
+	)
 
 	const [customHeaders, setCustomHeaders] = useState<[string, string][]>(() => {
 		const headers = apiConfiguration.openAiHeaders || {}
@@ -808,6 +812,7 @@ const ApiOptions = ({
 										activeSelectedProvider,
 										modelId,
 										setApiConfigurationField,
+										apiConfiguration.awsCustomArn,
 									)
 								}
 							/>

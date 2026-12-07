@@ -324,6 +324,35 @@ describe("providerModelConfig", () => {
 			expect(setApiConfigurationField).toHaveBeenCalledWith("modelMaxThinkingTokens", undefined)
 		})
 
+		const newArn = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.new"
+
+		it.each([
+			[
+				"a new ARN",
+				newArn,
+				[
+					["awsCustomArn", newArn],
+					["awsCustomArnBaseModelId", ""],
+					["awsModelContextWindow", undefined],
+					["reasoningEffort", undefined],
+					["modelMaxTokens", undefined],
+					["modelMaxThinkingTokens", undefined],
+				],
+			],
+			["the current ARN again", " arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.current ", []],
+		])("resets the ARN settings only for %s", (_name, arn, calls) => {
+			const setApiConfigurationField = vi.fn()
+
+			handleModelChangeSideEffects(
+				providerIdentifiers.bedrock,
+				arn,
+				setApiConfigurationField,
+				"arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.current",
+			)
+
+			expect(setApiConfigurationField.mock.calls).toEqual(calls)
+		})
+
 		it("does not clear awsCustomArn and resets reasoning settings for the custom-arn Bedrock model", () => {
 			const setApiConfigurationField = vi.fn()
 

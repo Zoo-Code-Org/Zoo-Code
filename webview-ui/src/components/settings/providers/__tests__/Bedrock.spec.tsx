@@ -90,35 +90,44 @@ describe("Bedrock Component", () => {
 		return screen.queryByTestId("bedrock-request-model")
 	}
 
-	it.each<[ProviderSettings, string]>([
-		// A foundation-model ARN sends the model ID, so the preview names the region from the ARN.
-		[{ awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/amazon.nova-pro-v1:0" }, "amazon.nova-pro-v1:0"],
-		[{ apiModelId: "custom-arn", awsCustomArn: undefined }, "—"],
-		[{ apiModelId: "custom-arn", awsCustomArn: "   " }, "—"],
-		[{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0" }, "anthropic.claude-sonnet-4-5-20250929-v1:0"],
+	const ergoArn = "arn:aws:bedrock:eu-west-3::foundation-model/amazon.ergo-1.0"
+
+	// Columns: settings, model ID sent to AWS (null when the preview is hidden), and the ARN region note.
+	it.each<[ProviderSettings, string | null, boolean]>([
+		[
+			{ awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/amazon.nova-pro-v1:0" },
+			"amazon.nova-pro-v1:0",
+			true,
+		],
+		[{ apiModelId: "custom-arn", awsCustomArn: undefined }, "—", false],
+		[{ apiModelId: "custom-arn", awsCustomArn: "   " }, "—", false],
+		// The preview would only repeat the selected model.
+		[{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0" }, null, false],
 		[
 			{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0", awsUseCrossRegionInference: true },
 			"eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			false,
 		],
 		[
 			{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0", awsUseGlobalInference: true },
 			"global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			false,
 		],
 		// Amazon Ergo 1.0 has only US and Global profiles, so the preview follows its own route.
-		[{ apiModelId: "amazon.ergo-1.0", awsUseCrossRegionInference: true }, "—"],
-		[{ apiModelId: "amazon.ergo-1.0", awsUseGlobalInference: true }, "global.amazon.ergo-1.0"],
+		[{ apiModelId: "amazon.ergo-1.0", awsUseCrossRegionInference: true }, "—", false],
+		[{ apiModelId: "amazon.ergo-1.0", awsUseGlobalInference: true }, "global.amazon.ergo-1.0", false],
 		[
 			{ apiModelId: "amazon.ergo-1.0", awsRegion: "us-east-1", awsUseCrossRegionInference: true },
 			"us.amazon.ergo-1.0",
+			false,
 		],
-		// An invalid route sends nothing, so the preview names no region.
-		[{ awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/amazon.ergo-1.0" }, "—"],
-	])("previews the model ID sent to AWS for %j", (settings, expected) => {
+		// An invalid route sends nothing, and a global route does not stay in the ARN's region.
+		[{ awsCustomArn: ergoArn }, "—", false],
+		[{ awsCustomArn: ergoArn, awsUseGlobalInference: true }, "global.amazon.ergo-1.0", false],
+	])("previews the model ID sent to AWS for %j", (settings, expected, region) => {
 		const preview = requestModel({ awsRegion: "eu-west-3", ...settings })
-		expect(preview?.querySelector("code")?.textContent).toBe(expected)
-		expect(!!screen.queryByText(/settings:providers.awsRequestArnRegion/)).toBe(
-			!!settings.awsCustomArn?.trim() && expected !== "—",
-		)
+		expect(preview?.querySelector("code")?.textContent ?? null).toBe(expected)
+		expect(!!screen.queryByText(/settings:providers.awsRequestArnRegion/)).toBe(region)
 	})
 
 	it("hides the preview when the ARN is sent unchanged", () => {
@@ -147,6 +156,8 @@ describe("Bedrock Component", () => {
 
 	it.each([
 		["foundation-model/amazon.ergo-1.0", true],
+		// A typed ARN keeps its spaces; the route must still match.
+		["foundation-model/amazon.ergo-1.0 ", true],
 		["foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0", false],
 		["inference-profile/us.amazon.ergo-1.0", false],
 		["application-inference-profile/opaque", false],

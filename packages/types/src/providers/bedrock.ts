@@ -57,7 +57,7 @@ export function resolveBedrockErgoRoute(options: {
 	awsUseGlobalInference?: boolean
 	awsUseCrossRegionInference?: boolean
 }): BedrockErgoRoute | undefined {
-	const arn = options.awsCustomArn
+	const arn = options.awsCustomArn?.trim()
 	const modelId = arn ? resolveBedrockCustomArnBaseModelId(arn, options.awsCustomArnBaseModelId) : options.apiModelId
 	if (modelId !== "amazon.ergo-1.0") return undefined
 
@@ -958,7 +958,7 @@ export function resolveBedrockRequestModelId(
 ): string | undefined {
 	const customArn = options.awsCustomArn?.trim()
 	if (!customArn && options.apiModelId === "custom-arn") return undefined
-	const ergoRoute = resolveBedrockErgoRoute({ ...options, awsCustomArn: customArn })
+	const ergoRoute = resolveBedrockErgoRoute(options)
 	if (ergoRoute) return ergoRoute.valid ? ergoRoute.requestId : undefined
 	if (customArn) {
 		// A custom ARN controls routing; a foundation-model ARN sends the model it names.

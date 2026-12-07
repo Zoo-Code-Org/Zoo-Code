@@ -10,43 +10,39 @@ import {
 
 vi.mock("@/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 
-// Uses the catalog as ApiOptions does. A native select shows the groups that ApiOptions gives to the model picker.
+// Uses the catalog as ApiOptions does, and lists the groups that ApiOptions gives to the model picker.
 function BedrockCatalog({
 	apiConfiguration,
-	onSelect,
+	organizationAllowList,
 }: {
 	apiConfiguration: ProviderSettings
-	onSelect: (arn: string) => void
+	organizationAllowList?: OrganizationAllowList
 }) {
 	const catalog = useBedrockCatalog(apiConfiguration)
-	const groups = useBedrockCatalogGroups(catalog, apiConfiguration.awsRegion)
+	const groups = useBedrockCatalogGroups(catalog, apiConfiguration.awsRegion, organizationAllowList)
 	return (
 		<>
 			<BedrockCatalogRefresh catalog={catalog} />
-			{groups.length > 0 && (
-				<select value="" onChange={(event) => onSelect(event.target.value)}>
-					<option value="" />
-					{groups.map(({ heading, options }) => (
-						<optgroup key={heading} label={heading}>
-							{options.map(({ value, label }) => (
-								<option key={value} value={value}>
-									{label}
-								</option>
-							))}
-						</optgroup>
+			{groups.map(({ heading, options }) => (
+				<section key={heading} aria-label={heading}>
+					{options.map(({ value, label }) => (
+						<p key={value}>{label}</p>
 					))}
-				</select>
-			)}
+				</section>
+			))}
 		</>
 	)
 }
+
+const groupList = () =>
+	screen.queryAllByRole("region").map((group) => [group.getAttribute("aria-label"), group.textContent])
 
 beforeEach(() => vi.clearAllMocks())
 
 it.each([{}, { awsRegion: "eu-west-3", awsUseApiKey: true }])(
 	"does not request discovery for unavailable authentication or region: %j",
 	(apiConfiguration) => {
-		render(<BedrockCatalog apiConfiguration={apiConfiguration} onSelect={vi.fn()} />)
+		render(<BedrockCatalog apiConfiguration={apiConfiguration} />)
 		expect(screen.getByRole("button")).toBeDisabled()
 		fireEvent.click(screen.getByRole("button"))
 		expect(vscode.postMessage).not.toHaveBeenCalled()
@@ -57,7 +53,7 @@ it.each([
 	["an empty list", { bedrockModels: [] }],
 	["no model list", {}],
 ])("disables refresh while loading and reports an empty result for %s", (_name, result) => {
-	const { unmount } = render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} onSelect={vi.fn()} />)
+	const { unmount } = render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} />)
 	fireEvent.click(screen.getByRole("button"))
 	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
 	expect(screen.getByRole("button")).toBeDisabled()
@@ -72,7 +68,7 @@ it.each([
 		),
 	)
 	expect(screen.getByRole("button")).toBeEnabled()
-	expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+	expect(groupList()).toEqual([])
 	expect(screen.getByRole("status")).toHaveTextContent("settings:providers.awsCatalogEmpty")
 	expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 	unmount()
@@ -89,7 +85,6 @@ it.each([undefined, "", "  "])("disables incomplete profile discovery (%j)", (aw
 				awsAccessKey: "retained-key",
 				awsSecretKey: "retained-secret",
 			}}
-			onSelect={vi.fn()}
 		/>,
 	)
 	expect(screen.getByRole("button")).toBeDisabled()
@@ -108,7 +103,6 @@ it.each([true, false])("sends only credentials for the selected mode (profile=%s
 				awsSecretKey: "secret",
 				awsSessionToken: "session",
 			}}
-			onSelect={vi.fn()}
 		/>,
 	)
 	fireEvent.click(screen.getByRole("button"))
@@ -136,7 +130,6 @@ it.each([
 	{ config: credentialsConfig, change: { awsSecretKey: "rotated-secret" } },
 	{ config: credentialsConfig, change: { awsSessionToken: "rotated-session" } },
 ])("ignores stale catalog replies after connection settings change: $change", ({ config, change }) => {
-	const onSelect = vi.fn()
 	const reply = (requestId: string | undefined, arn: string) =>
 		act(() =>
 			window.dispatchEvent(
@@ -149,26 +142,25 @@ it.each([
 				}),
 			),
 		)
-	const { rerender } = render(<BedrockCatalog apiConfiguration={config} onSelect={onSelect} />)
+	const { rerender } = render(<BedrockCatalog apiConfiguration={config} />)
 	fireEvent.click(screen.getByRole("button"))
 	const first = vi.mocked(vscode.postMessage).mock.calls[0][0]
 	expect(first.apiConfiguration).toEqual(expect.objectContaining(config))
-	rerender(<BedrockCatalog apiConfiguration={{ ...config, ...change }} onSelect={onSelect} />)
+	rerender(<BedrockCatalog apiConfiguration={{ ...config, ...change }} />)
 	expect(screen.getByRole("button")).toBeEnabled()
 	// The second request is pending, so only the requestId comparison rejects the old reply.
 	fireEvent.click(screen.getByRole("button"))
 	const second = vi.mocked(vscode.postMessage).mock.calls[1][0]
 	reply(first.requestId, "old")
 	expect(screen.getByRole("button")).toBeDisabled()
-	expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+	expect(groupList()).toEqual([])
 	reply(second.requestId, "new")
-	fireEvent.change(screen.getByRole("combobox"), { target: { value: "new" } })
-	expect(onSelect).toHaveBeenCalledWith("new")
+	expect(groupList()).toEqual([["settings:providers.awsCatalogKinds.global", "new"]])
 	expect(vscode.postMessage).toHaveBeenCalledTimes(2)
 })
 
 it("shows discovery failures and allows retry without claiming availability", () => {
-	render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} onSelect={vi.fn()} />)
+	render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} />)
 	fireEvent.click(screen.getByRole("button"))
 	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
 	act(() =>
@@ -180,11 +172,11 @@ it("shows discovery failures and allows retry without claiming availability", ()
 	)
 	expect(screen.getByRole("alert")).toBeInTheDocument()
 	expect(screen.getByRole("button")).toBeEnabled()
-	expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+	expect(groupList()).toEqual([])
 })
 
 it("groups the models by where AWS processes them", () => {
-	render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} onSelect={vi.fn()} />)
+	render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} />)
 	fireEvent.click(screen.getByRole("button"))
 	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
 	act(() =>
@@ -204,8 +196,7 @@ it("groups the models by where AWS processes them", () => {
 		),
 	)
 	expect(screen.getByRole("status")).toHaveTextContent("settings:providers.awsCatalogLoaded")
-	const groups = [...screen.getByRole("combobox").querySelectorAll("optgroup")]
-	expect(groups.map((group) => [group.label, group.textContent])).toEqual([
+	expect(groupList()).toEqual([
 		["settings:providers.awsCatalogKinds.regional", "Regional model"],
 		["settings:providers.awsCatalogKinds.geographic", "EU model"],
 		["settings:providers.awsCatalogKinds.global", "Global model"],
@@ -221,4 +212,25 @@ it.each<[OrganizationAllowList | undefined, boolean]>([
 	[{ allowAll: false, providers: {} }, false],
 ])("allows the catalog only when all Bedrock models are allowed: %j", (organizationAllowList, allowed) => {
 	expect(isBedrockCatalogAllowed(organizationAllowList)).toBe(allowed)
+})
+
+it("hides loaded models when the organization no longer allows the catalog", () => {
+	const config = { awsRegion: "eu-west-3" }
+	const { rerender } = render(<BedrockCatalog apiConfiguration={config} />)
+	fireEvent.click(screen.getByRole("button"))
+	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
+	act(() =>
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				data: {
+					type: BedrockModelsMessageType.bedrockModels,
+					requestId: request.requestId,
+					bedrockModels: [{ arn: "eu", name: "EU model", kind: "geographic" }],
+				},
+			}),
+		),
+	)
+	expect(groupList()).toHaveLength(1)
+	rerender(<BedrockCatalog apiConfiguration={config} organizationAllowList={{ allowAll: false, providers: {} }} />)
+	expect(groupList()).toEqual([])
 })

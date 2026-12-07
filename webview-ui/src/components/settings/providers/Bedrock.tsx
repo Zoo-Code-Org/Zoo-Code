@@ -293,15 +293,16 @@ export const Bedrock = ({ apiConfiguration, setApiConfigurationField, selectedMo
 	)
 }
 
-/** Shows what Zoo Code sends to AWS when the routing options or the ARN change it. */
+/** Shows what Zoo Code sends to AWS when it differs from the selected model or ARN. */
 export const BedrockRequestModel = ({ apiConfiguration }: { apiConfiguration: ProviderSettings }) => {
 	const { t } = useAppTranslation()
 	const customArn = apiConfiguration.awsCustomArn?.trim()
 	const requestModelId = resolveBedrockRequestModelId(apiConfiguration)
-	// An ARN sent as it is needs no preview.
-	if (customArn && requestModelId === customArn) return null
-	// A foundation-model ARN sends only the model ID; the region in the ARN sets where AWS processes it.
-	const arnRegion = requestModelId && isBedrockFoundationModelArn(customArn) ? customArn?.split(":")[3] : undefined
+	if (requestModelId === (customArn || apiConfiguration.apiModelId)) return null
+	// A foundation-model ARN without a profile sends only its model ID, and AWS processes it in the ARN's region.
+	const isFoundationArn = !!customArn && isBedrockFoundationModelArn(customArn)
+	const sentAsArnModel = isFoundationArn && requestModelId === customArn.split(":foundation-model/")[1]
+	const arnRegion = sentAsArnModel ? customArn.split(":")[3] : undefined
 	return (
 		<div className="text-sm break-all" data-testid="bedrock-request-model">
 			{t("settings:providers.awsRequestModelId")} <code>{requestModelId ?? "—"}</code>

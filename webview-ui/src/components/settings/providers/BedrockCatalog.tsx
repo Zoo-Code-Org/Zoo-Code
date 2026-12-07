@@ -76,8 +76,14 @@ export function useBedrockCatalog(apiConfiguration: ProviderSettings) {
 export type BedrockCatalog = ReturnType<typeof useBedrockCatalog>
 
 /** Model picker groups, one per place where AWS processes the requests. */
-export function useBedrockCatalogGroups({ models }: BedrockCatalog, awsRegion?: string) {
+export function useBedrockCatalogGroups(
+	{ models }: BedrockCatalog,
+	awsRegion?: string,
+	organizationAllowList?: OrganizationAllowList,
+) {
 	const { t } = useAppTranslation()
+	// Loaded models stay hidden if the organization removes the permission later.
+	if (!isBedrockCatalogAllowed(organizationAllowList)) return []
 	return kinds
 		.map((kind) => ({
 			heading: t(`settings:providers.awsCatalogKinds.${kind}`, { region: awsRegion }),
