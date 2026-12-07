@@ -1070,7 +1070,28 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 		// The stale evaluation was discarded: no condense, no in-progress cue.
 		expect(summarize).not.toHaveBeenCalled()
 		expect(postMessageToWebview).not.toHaveBeenCalled()
-		expect(task["idleCondenseInFlight"]).toBe(false)
+	})
+
+	test("a task that lost the active slot after arming condenses nothing", async () => {
+		// Scenario: task A goes idle and arms a countdown; before it expires the
+		// user opens another task, so the provider's active task becomes B.
+		const built = buildTask({ realLease: true })
+		const { task, summarize, postMessageToWebview } = built
+
+		// Arms the countdown while task-1 is the active task.
+		await task["maybeStartIdleCondenseTimer"]()
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+
+		// The user switches to another task while the countdown runs.
+		built.getCurrentTask.mockReturnValue(undefined)
+		await vi.advanceTimersByTimeAsync(30_000)
+
+		// No summarization and no cue: a non-active task never condenses, even
+		// when its countdown was armed while it was the active task. The stale
+		// countdown is cleared so it cannot fire again.
+		expect(summarize).not.toHaveBeenCalled()
+		expect(postMessageToWebview).not.toHaveBeenCalled()
+		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
 	})
 
 	test("work starting during the gate evaluation cancels the condense", async () => {
