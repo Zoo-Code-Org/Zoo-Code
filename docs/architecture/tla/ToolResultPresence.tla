@@ -25,12 +25,15 @@
 \* turns, id repair (validateAndFixToolResultIds owns that), and older turns.
 \* Expected: base (Repair) passes; Verbatim fails PresenceCovered; a drop-style
 \* repair (Drop) fails RepairNoDrop while PresenceCovered holds; a
-\* keep-original-order repair (After) fails RepairedResultsFirst; an unmarked
-\* repair (Unmarked) fails InjectedMarked.
+\* keep-original-order repair (After) fails RepairedResultsFirst only on
+\* turns whose original layout held a result after text (heldAfterText), the
+\* same states where the real prepend-only order fails; an unmarked repair
+\* (Unmarked) fails InjectedMarked.
 \* TLC (check.sh ToolResultPresence, tla2tools 1.7.4, Temurin 21): base passes
-\* with 16 distinct states; Verbatim fails PresenceCovered after 9 states;
-\* Drop fails RepairNoDrop after 10 states; After fails RepairedResultsFirst
-\* after 9 states; Unmarked fails InjectedMarked after 9 states.
+\* with 32 distinct states; Verbatim fails PresenceCovered after 17 states;
+\* Drop fails RepairNoDrop after 19 states; After fails RepairedResultsFirst
+\* after 18 states (violating state has heldAfterText = TRUE); Unmarked fails
+\* InjectedMarked after 17 states.
 \* Replay: the Verbatim counterexample is the issue 2362 trace; the code sink
 \* is Task.buildCleanConversationHistory, wired through ensureToolResultCoverage.
 \* Tests (round 1): 3 sink tests in Task.spec.ts fail on the unfixed tree
@@ -43,8 +46,10 @@
 \* "holds under Drop" claim is machine-checked; the run still violates only
 \* RepairNoDrop. The wire test narrows instead of a double cast.
 \* Findings: PR 2888 round 1 - results-first repair order, injected results
-\* marked as errors, mixed-content property pin: all added.
-\* Ratchet: 0 covered, 4 added, 0 gap.
+\* marked as errors, mixed-content property pin: all added. PR 2888 round 2 -
+\* After counterexample derives front from the modeled block order
+\* (heldAfterText) instead of a constant: added.
+\* Ratchet: 0 covered, 5 added, 0 gap.
 
 EXTENDS Naturals, FiniteSets
 
@@ -55,33 +60,37 @@ Ids == 1..MaxIds
 VARIABLES
     present,  \* ids whose tool_result block sits in the following user turn
     others,   \* count of non-result blocks in that turn (0..1)
+    heldAfterText, \* a held result sits after a non-result block, original layout
     sent,     \* the result coverage the sink sends to the API
     done
 
-vars == <<present, others, sent, done>>
+vars == <<present, others, heldAfterText, sent, done>>
 
 \* A repair fires when the turn lost at least one result. The repaired turn
 \* places every result ahead of every non-result block and marks injected
-\* results as errors. After models the legacy prepend-only order; Unmarked
-\* models the omission of the failure marker.
-Sink(p, o) ==
+\* results as errors. After models the legacy prepend-only repair: injected
+\* results go first and the turn's own blocks keep their order, so front
+\* derives from the layout - it fails only when a held result already sat
+\* after text. Unmarked models the omission of the failure marker.
+Sink(p, o, h) ==
     CASE Mode = "Repair"   -> [results |-> Ids, others |-> o, front |-> TRUE, marked |-> TRUE]
-        [] Mode = "Verbatim" -> [results |-> p, others |-> o, front |-> TRUE, marked |-> TRUE]
+        [] Mode = "Verbatim" -> [results |-> p, others |-> o, front |-> ~h, marked |-> TRUE]
         [] Mode = "Drop"     -> [results |-> Ids, others |-> 0, front |-> TRUE, marked |-> TRUE]
-        [] Mode = "After"    -> [results |-> Ids, others |-> o, front |-> FALSE, marked |-> TRUE]
+        [] Mode = "After"    -> [results |-> Ids, others |-> o, front |-> ~h, marked |-> TRUE]
         [] Mode = "Unmarked" -> [results |-> Ids, others |-> o, front |-> TRUE, marked |-> FALSE]
 
 Init ==
     /\ present \in SUBSET Ids
     /\ others \in {0, 1}
+    /\ heldAfterText \in BOOLEAN
     /\ sent = [results |-> {}, others |-> 0, front |-> FALSE, marked |-> FALSE]
     /\ done = FALSE
 
 Send ==
     /\ ~done
-    /\ sent' = Sink(present, others)
+    /\ sent' = Sink(present, others, heldAfterText)
     /\ done' = TRUE
-    /\ UNCHANGED <<present, others>>
+    /\ UNCHANGED <<present, others, heldAfterText>>
 
 Next == Send
 
@@ -90,6 +99,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ present \in SUBSET Ids
     /\ others \in {0, 1}
+    /\ heldAfterText \in BOOLEAN
     /\ sent.results \in SUBSET Ids
     /\ sent.others \in 0..1
     /\ sent.front \in BOOLEAN
