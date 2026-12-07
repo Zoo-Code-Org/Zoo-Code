@@ -3056,19 +3056,27 @@ export class ClineProvider
 	}
 
 	async postStateToWebview() {
-		const clineMessagesSeq = ++this.clineMessagesSeq
 		const owner = this.getCurrentTask()
-		const generation = owner?.transcriptGeneration
-		const state = await this.getStateToPostToWebview()
-		if (
-			owner !== this.getCurrentTask() ||
-			state.currentTaskId !== owner?.taskId ||
-			generation !== owner?.transcriptGeneration
-		)
+		const viewEpoch = this.webviewRecoveryEpoch
+		while (!this._disposed) {
+			const clineMessagesSeq = ++this.clineMessagesSeq
+			const generation = owner?.transcriptGeneration
+			const state = await this.getStateToPostToWebview()
+			if (
+				this._disposed ||
+				viewEpoch !== this.webviewRecoveryEpoch ||
+				owner !== this.getCurrentTask() ||
+				state.currentTaskId !== owner?.taskId
+			) {
+				return
+			}
+			// A history-free post can replace the transcript but cannot finish full-state hydration.
+			if (generation !== owner?.transcriptGeneration) continue
+			state.clineMessagesSeq = clineMessagesSeq
+			const message = this.clineMessageDelivery.prepare(state, true, generation)
+			if (message) await this.postMessageToWebview(message)
 			return
-		state.clineMessagesSeq = clineMessagesSeq
-		const message = this.clineMessageDelivery.prepare(state, true, generation)
-		if (message) await this.postMessageToWebview(message)
+		}
 	}
 
 	/**

@@ -1193,6 +1193,30 @@ describe("incremental transcript integration", () => {
 		vi.restoreAllMocks()
 	})
 
+	it("announces launch before the first heartbeat and stops heartbeats on unmount", () => {
+		vi.useFakeTimers()
+		const post = vi.spyOn(vscode, "postMessage")
+		const { unmount } = render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		const startupMessages = () =>
+			post.mock.calls
+				.map(([message]) => message)
+				.filter(({ type }) => type === "webviewDidLaunch" || type === "webviewHeartbeat")
+		const launch = { type: "webviewDidLaunch", supportsClineMessagesDelta: true }
+		const heartbeat = { type: "webviewHeartbeat", timestamp: expect.any(Number) }
+		expect(startupMessages()).toEqual([launch, heartbeat])
+		vi.advanceTimersByTime(29_999)
+		expect(startupMessages()).toEqual([launch, heartbeat])
+		vi.advanceTimersByTime(30_001)
+		expect(startupMessages()).toEqual([launch, heartbeat, heartbeat, heartbeat])
+		unmount()
+		vi.advanceTimersByTime(90_000)
+		expect(startupMessages()).toEqual([launch, heartbeat, heartbeat, heartbeat])
+	})
+
 	it("negotiates support, appends, recovers a gap and rejects background updates", () => {
 		vi.useFakeTimers()
 		const post = vi.spyOn(vscode, "postMessage")

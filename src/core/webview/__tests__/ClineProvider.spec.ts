@@ -3662,6 +3662,62 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessagesSeq)).toEqual([2])
 	})
 
+	test.each(["transcript", "task", "webview"])(
+		"rechecks the full launch state when a %s changes during retry",
+		async (changed) => {
+			const task = Object.assign(new Task(defaultTaskOptions), { transcriptGeneration: Symbol() })
+			const owner = vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+			const base = await provider.getStateToPostToWebview()
+			const first = { ts: 1, type: "say", say: "text", text: "before hydration" } as const
+			const history = {
+				id: "other-task",
+				number: 2,
+				ts: 2,
+				task: "Earlier task",
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+			}
+			const initial = { ...base, currentTaskId: task.taskId, clineMessages: [first], taskHistory: [history] }
+			const intermediate = { ...initial, clineMessages: [{ ...first, text: "during hydration" }] }
+			const latest = { ...initial, clineMessages: [{ ...first, text: "hydrated" }] }
+			const getState = vi
+				.spyOn(provider, "getStateToPostToWebview")
+				.mockImplementationOnce(async () => {
+					Object.assign(task, { transcriptGeneration: Symbol() })
+					return initial
+				})
+				.mockImplementationOnce(async () => {
+					if (changed === "task") {
+						const replacement = new Task(defaultTaskOptions)
+						expect(replacement.taskId).toBe(task.taskId)
+						owner.mockReturnValue(replacement)
+					} else if (changed === "webview") {
+						provider["clearWebviewResources"]()
+					} else {
+						Object.assign(task, { transcriptGeneration: Symbol() })
+					}
+					return intermediate
+				})
+				.mockResolvedValueOnce(latest)
+			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+			await provider.postStateToWebview()
+
+			if (changed !== "transcript") {
+				expect(getState.mock.calls).toEqual([[], []])
+				expect(post).not.toHaveBeenCalled()
+				return
+			}
+
+			expect(getState.mock.calls).toEqual([[], [], []])
+			expect(post).toHaveBeenCalledExactlyOnceWith({
+				type: "state",
+				state: { ...latest, clineMessagesSeq: 3 },
+			})
+		},
+	)
+
 	test("posts a full transcript after an equal-length overwrite, then resumes deltas", async () => {
 		const task = Object.assign(new Task(defaultTaskOptions), { transcriptGeneration: Symbol() })
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
@@ -3685,7 +3741,7 @@ describe("ClineProvider", () => {
 		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 
 		await provider.postStateToWebviewWithoutTaskHistory()
-		const oldPost = provider.postStateToWebview()
+		const oldPost = provider.postStateToWebviewWithoutTaskHistory()
 		Object.assign(task, { transcriptGeneration: Symbol() })
 		release(initial)
 		await oldPost

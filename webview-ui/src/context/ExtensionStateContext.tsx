@@ -665,6 +665,11 @@ export const ExtensionStateContextProvider: React.FC<{
 
 	useEffect(() => {
 		vscode.postMessage({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+		// Announce launch before the first heartbeat so a recovering webview can resume liveness checks.
+		const postHeartbeat = () => vscode.postMessage({ type: "webviewHeartbeat", timestamp: Date.now() })
+		postHeartbeat()
+		const interval = setInterval(postHeartbeat, 30_000)
+		return () => clearInterval(interval)
 	}, [])
 
 	useEffect(() => {
