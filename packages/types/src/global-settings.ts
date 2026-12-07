@@ -118,6 +118,23 @@ export const MAX_CHECKPOINT_TIMEOUT_SECONDS = 60
 export const DEFAULT_CHECKPOINT_TIMEOUT_SECONDS = 15
 
 /**
+ * Default for `idleCondenseContext`: idle condensing is opt-in.
+ */
+export const DEFAULT_IDLE_CONDENSE_CONTEXT = false
+
+/**
+ * Default for `idleCondenseContextPercent`: the context-window percentage at
+ * or above which an idle condense may run.
+ */
+export const DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT = 50
+
+/**
+ * Default for `idleCondenseTimeInSeconds`: seconds the task must wait on the
+ * user before an idle condense runs.
+ */
+export const DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS = 180
+
+/**
  * GlobalSettings
  */
 
@@ -190,6 +207,41 @@ export const globalSettingsSchema = z.object({
 	allowedMaxCost: z.number().nullish(),
 	autoCondenseContext: z.boolean().optional(),
 	autoCondenseContextPercent: z.number().optional(),
+	/**
+	 * Master toggle for idle condensing: opportunistically condense the context
+	 * while the task is waiting on the user, once the context exceeds the
+	 * (typically lower) idle trigger threshold and the idle time has elapsed.
+	 * @default false
+	 */
+	idleCondenseContext: z.boolean().optional(),
+	/**
+	 * Context-window percentage (relative to the condensing context window) at
+	 * or above which an idle condense is allowed to run. Must not exceed the
+	 * effective autoCondenseContextPercent. Bounded so an imported settings
+	 * file cannot carry a value outside the range the settings UI offers;
+	 * values beyond it are rejected by the import sanitizer like any other
+	 * schema failure.
+	 * @default 50
+	 */
+	idleCondenseContextPercent: z.number().min(5).max(100).optional(),
+	/**
+	 * Seconds of waiting-on-user (idle) time before an idle condense runs.
+	 * The countdown restarts when the user types in the prompt input.
+	 * @default 180
+	 */
+	idleCondenseTimeInSeconds: z.number().min(0).optional(),
+	/**
+	 * Per-model-profile overrides for idleCondenseContextPercent. A value of -1
+	 * inherits the global idleCondenseContextPercent; values outside
+	 * [MIN_CONDENSE_THRESHOLD, MAX_CONDENSE_THRESHOLD] fall back to global.
+	 */
+	profileIdleThresholds: z.record(z.string(), z.number()).optional(),
+	/**
+	 * Per-model-profile overrides for idleCondenseTimeInSeconds. A value of -1
+	 * inherits the global idleCondenseTimeInSeconds; negative values other than
+	 * -1 fall back to global.
+	 */
+	profileIdleCondenseTimes: z.record(z.string(), z.number()).optional(),
 
 	/**
 	 * Whether to include current time in the environment details

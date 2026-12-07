@@ -776,6 +776,18 @@
 			"profileDescription": "Ngưỡng tùy chỉnh chỉ cho hồ sơ này (ghi đè mặc định toàn cục)",
 			"usesGlobal": "(sử dụng toàn cục {{threshold}}%)"
 		},
+		"idleCondensing": {
+			"name": "Nén khi nhàn rỗi",
+			"description": "Tự động nén ngữ cảnh nếu vượt quá một tỷ lệ phần trăm nhất định khi tác vụ nhàn rỗi.",
+			"thresholdDescription": "Ngưỡng để nén ngữ cảnh khi tác vụ nhàn rỗi.",
+			"thresholdProfileDescription": "Ngưỡng nhàn rỗi tùy chỉnh chỉ cho hồ sơ này (ghi đè mặc định toàn cục, giới hạn ở ngưỡng nén của hồ sơ)",
+			"idleTime": {
+				"label": "Thời gian nhàn rỗi",
+				"seconds": "giây",
+				"description": "Mô hình phải nhàn rỗi bao lâu."
+			},
+			"useGlobal": "Sử dụng cài đặt toàn cục"
+		},
 		"maxImageFileSize": {
 			"label": "Kích thước tối đa của tệp hình ảnh",
 			"mb": "MB",

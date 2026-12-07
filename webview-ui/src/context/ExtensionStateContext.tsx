@@ -25,6 +25,9 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WRITE_DELAY_MS,
+	DEFAULT_IDLE_CONDENSE_CONTEXT,
+	DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+	DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 } from "@roo-code/types"
 
 import { findLastIndex } from "@roo/array"
@@ -72,6 +75,10 @@ export interface ExtensionStateContextType extends ExtensionState {
 	marketplaceInstalledMetadata?: MarketplaceInstalledMetadata
 	profileThresholds: Record<string, number>
 	setProfileThresholds: (value: Record<string, number>) => void
+	profileIdleThresholds: Record<string, number>
+	setProfileIdleThresholds: (value: Record<string, number>) => void
+	profileIdleCondenseTimes: Record<string, number>
+	setProfileIdleCondenseTimes: (value: Record<string, number>) => void
 	setApiConfiguration: (config: ProviderSettings) => void
 	setCustomInstructions: (value?: string) => void
 	setAlwaysAllowReadOnly: (value: boolean) => void
@@ -149,6 +156,12 @@ export interface ExtensionStateContextType extends ExtensionState {
 	setAutoCondenseContext: (value: boolean) => void
 	autoCondenseContextPercent: number
 	setAutoCondenseContextPercent: (value: number) => void
+	idleCondenseContext: boolean
+	setIdleCondenseContext: (value: boolean) => void
+	idleCondenseContextPercent: number
+	setIdleCondenseContextPercent: (value: number) => void
+	idleCondenseTimeInSeconds: number
+	setIdleCondenseTimeInSeconds: (value: number) => void
 	routerModels?: RouterModels
 	includeDiagnosticMessages?: boolean
 	setIncludeDiagnosticMessages: (value: boolean) => void
@@ -303,6 +316,11 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	autoCondenseContext: true,
 	autoCondenseContextPercent: 100,
 	profileThresholds: {},
+	idleCondenseContext: DEFAULT_IDLE_CONDENSE_CONTEXT,
+	idleCondenseContextPercent: DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+	idleCondenseTimeInSeconds: DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
+	profileIdleThresholds: {},
+	profileIdleCondenseTimes: {},
 	codebaseIndexConfig: {
 		codebaseIndexEnabled: true,
 		codebaseIndexQdrantUrl: "http://localhost:6333",
@@ -676,6 +694,11 @@ export const ExtensionStateContextProvider: React.FC<{
 		marketplaceItems,
 		marketplaceInstalledMetadata,
 		profileThresholds: state.profileThresholds ?? {},
+		profileIdleThresholds: state.profileIdleThresholds ?? {},
+		profileIdleCondenseTimes: state.profileIdleCondenseTimes ?? {},
+		idleCondenseContext: state.idleCondenseContext ?? DEFAULT_IDLE_CONDENSE_CONTEXT,
+		idleCondenseContextPercent: state.idleCondenseContextPercent ?? DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+		idleCondenseTimeInSeconds: state.idleCondenseTimeInSeconds ?? DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 		alwaysAllowFollowupQuestions,
 		followupAutoApproveTimeoutMs,
 		taskSyncEnabled: state.taskSyncEnabled,
@@ -762,6 +785,14 @@ export const ExtensionStateContextProvider: React.FC<{
 		setAutoCondenseContextPercent: (value) =>
 			setState((prevState) => ({ ...prevState, autoCondenseContextPercent: value })),
 		setProfileThresholds: (value) => setState((prevState) => ({ ...prevState, profileThresholds: value })),
+		setProfileIdleThresholds: (value) => setState((prevState) => ({ ...prevState, profileIdleThresholds: value })),
+		setProfileIdleCondenseTimes: (value) =>
+			setState((prevState) => ({ ...prevState, profileIdleCondenseTimes: value })),
+		setIdleCondenseContext: (value) => setState((prevState) => ({ ...prevState, idleCondenseContext: value })),
+		setIdleCondenseContextPercent: (value) =>
+			setState((prevState) => ({ ...prevState, idleCondenseContextPercent: value })),
+		setIdleCondenseTimeInSeconds: (value) =>
+			setState((prevState) => ({ ...prevState, idleCondenseTimeInSeconds: value })),
 		includeDiagnosticMessages: state.includeDiagnosticMessages,
 		setIncludeDiagnosticMessages: (value) => {
 			setState((prevState) => ({ ...prevState, includeDiagnosticMessages: value }))

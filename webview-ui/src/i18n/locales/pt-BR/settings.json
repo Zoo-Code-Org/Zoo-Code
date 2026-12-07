@@ -778,6 +778,18 @@
 			"profileDescription": "Limite personalizado apenas para este perfil (substitui o padrão global)",
 			"usesGlobal": "(usa global {{threshold}}%)"
 		},
+		"idleCondensing": {
+			"name": "Condensação em ociosidade",
+			"description": "Condensa automaticamente o contexto se ele estiver acima de um certo percentual enquanto a tarefa está ociosa.",
+			"thresholdDescription": "Limite para condensar o contexto enquanto a tarefa está ociosa.",
+			"thresholdProfileDescription": "Limite de ociosidade personalizado apenas para este perfil (substitui o padrão global, limitado ao limite de condensação do perfil)",
+			"idleTime": {
+				"label": "Tempo de ociosidade",
+				"seconds": "segundos",
+				"description": "Quanto tempo o modelo deve ficar ocioso."
+			},
+			"useGlobal": "Usar configurações globais"
+		},
 		"maxImageFileSize": {
 			"label": "Tamanho máximo do arquivo de imagem",
 			"mb": "MB",

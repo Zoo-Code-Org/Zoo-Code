@@ -105,8 +105,38 @@ import { generateSystemPrompt } from "./generateSystemPrompt"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
 import { getCommand } from "../../utils/commands"
 import { getLMStudioModels } from "../../api/providers/fetchers/lmstudio"
+import { MIN_CONDENSE_THRESHOLD, MAX_CONDENSE_THRESHOLD } from "../condense"
+import { computeEffectiveCondenseThreshold } from "../context-management"
 
 const ALLOWED_VSCODE_SETTINGS = new Set(["terminal.integrated.inheritEnv"])
+
+/**
+ * Resolve the main auto-condense threshold that idle thresholds clamp
+ * against. A hand-crafted message can carry a non-numeric
+ * autoCondenseContextPercent alongside an otherwise valid idle setting; using
+ * it unchanged would poison every clamp computed against it (NaN bounds make
+ * comparisons silently pass). Only finite numbers count — the message value
+ * first, then the stored value (which the generic persist loop may have just
+ * written from this same garbage message), and finally the default.
+ */
+function resolveMainCondensePercent(
+	updatedSettings: { autoCondenseContextPercent?: unknown } | undefined,
+	storedPercent: number | undefined,
+): number {
+	const finiteNumber = (candidate: unknown): number | undefined =>
+		typeof candidate === "number" && Number.isFinite(candidate) ? candidate : undefined
+	return finiteNumber(updatedSettings?.autoCondenseContextPercent) ?? finiteNumber(storedPercent) ?? 100
+}
+
+/**
+ * Clamp an idle-condense trigger threshold: within the shared condense
+ * threshold bounds and never above the main auto-condense threshold (the idle
+ * condense is a strictly-earlier trigger of the same condense).
+ */
+function clampIdleCondensePercent(value: number, mainPercent: number): number {
+	const upper = Math.min(mainPercent, MAX_CONDENSE_THRESHOLD)
+	return Math.min(Math.max(value, MIN_CONDENSE_THRESHOLD), upper)
+}
 
 // Serializes handling of "telemetrySetting" messages. Each invocation reads the previous
 // setting, awaits a persistence write, then applies the new live telemetry state -- with no
@@ -907,6 +937,103 @@ export const webviewMessageHandler = async (
 						if (!value) {
 							continue
 						}
+					} else if (key === "autoCondenseContextPercent") {
+						// Idle thresholds clamp against this value (from the message or
+						// from storage), and the runtime uses it directly as the main
+						// threshold. Persisting a non-numeric one would poison every clamp
+						// computed against it, so reject it; a finite-but-out-of-range one
+						// is clamped into the shared condense-threshold bounds so the stored
+						// main (and any idle threshold clamped against it) stays valid.
+						if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) {
+							provider.log(`[updateSettings] Rejected an invalid value for ${key}`)
+							continue
+						}
+						if (typeof value === "number") {
+							newValue = Math.min(Math.max(value, MIN_CONDENSE_THRESHOLD), MAX_CONDENSE_THRESHOLD)
+						}
+					} else if (key === "idleCondenseContextPercent") {
+						// A hand-crafted message can carry payloads the webview controls
+						// never produce; storing them unchanged surfaces as NaN at the
+						// runtime (e.g. idle condensing below the configured threshold),
+						// so invalid values are rejected instead of persisted.
+						if (typeof value !== "number" || !Number.isFinite(value)) {
+							provider.log(`[updateSettings] Rejected an invalid value for ${key}`)
+							continue
+						}
+						const mainPercent = resolveMainCondensePercent(
+							message.updatedSettings,
+							getGlobalState("autoCondenseContextPercent"),
+						)
+						newValue = clampIdleCondensePercent(value, mainPercent)
+					} else if (key === "profileIdleThresholds") {
+						if (!value || typeof value !== "object") {
+							provider.log(`[updateSettings] Rejected an invalid value for ${key}`)
+							continue
+						}
+						const globalMainPercent = resolveMainCondensePercent(
+							message.updatedSettings,
+							getGlobalState("autoCondenseContextPercent"),
+						)
+						// Each profile's idle override may only be clamped against that
+						// profile's own effective main threshold, since that is what the
+						// runtime resolves per profile; clamping against the global
+						// threshold could silently lower a profile's idle trigger below
+						// what the user selected.
+						const profileMainThresholds =
+							(message.updatedSettings.profileThresholds as Record<string, number> | undefined) ??
+							getGlobalState("profileThresholds") ??
+							{}
+						newValue = Object.fromEntries(
+							Object.entries(value as Record<string, number>).map(([id, percent]) => {
+								// Mirror computeEffectiveCondenseThreshold's resolve semantics:
+								// -1 inherits and a value within the shared bounds is a valid
+								// override; anything else (e.g. 1%) must preserve global
+								// inheritance instead of becoming a valid override through
+								// clamping (which would silently condense below the global
+								// idle threshold).
+								if (
+									percent === -1 ||
+									!Number.isFinite(percent) ||
+									percent < MIN_CONDENSE_THRESHOLD ||
+									percent > MAX_CONDENSE_THRESHOLD
+								) {
+									return [id, -1]
+								}
+								return [
+									id,
+									clampIdleCondensePercent(
+										percent,
+										computeEffectiveCondenseThreshold({
+											globalPercent: globalMainPercent,
+											profileThresholds: profileMainThresholds,
+											currentProfileId: id,
+										}),
+									),
+								]
+							}),
+						)
+					} else if (key === "idleCondenseTimeInSeconds") {
+						if (typeof value !== "number" || !Number.isFinite(value)) {
+							provider.log(`[updateSettings] Rejected an invalid value for ${key}`)
+							continue
+						}
+						newValue = Math.max(0, Math.round(value))
+					} else if (key === "profileIdleCondenseTimes") {
+						if (!value || typeof value !== "object") {
+							provider.log(`[updateSettings] Rejected an invalid value for ${key}`)
+							continue
+						}
+						newValue = Object.fromEntries(
+							Object.entries(value as Record<string, number>).map(([id, seconds]) => [
+								id,
+								// Mirror resolveIdleCondenseTimeInSeconds' resolve semantics:
+								// -1 inherits the global wait and any other non-negative number
+								// is a valid override; anything else (e.g. -7s) must preserve
+								// global inheritance instead of clamping into a valid override
+								// (which would silently condense on an immediate 0s trigger).
+								seconds === -1 || !Number.isFinite(seconds) || seconds < 0 ? -1 : Math.round(seconds),
+							]),
+						)
 					}
 
 					await provider.contextProxy.setValue(key as keyof RooCodeSettings, newValue)
