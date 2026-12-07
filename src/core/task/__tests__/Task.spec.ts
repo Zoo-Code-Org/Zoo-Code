@@ -8573,6 +8573,124 @@ describe("Cline", () => {
 
 			expect(history).toEqual([{ role: "assistant", content: "answer" }])
 		})
+
+		// Issue 2362: a crash or reload between the assistant-turn save and the
+		// user-turn save persists tool_use ids without tool_result blocks. The
+		// resumed history replays that shape on every request and the upstream
+		// rejects it with a 400, so the sent history must restore the coverage.
+		const assistantToolUse: ApiMessage = {
+			role: "assistant",
+			content: [
+				{ type: "text", text: "I will scan the project." },
+				{ type: "tool_use", id: "toolu_2362_a", name: "list_files", input: { path: "." } },
+				{ type: "tool_use", id: "toolu_2362_b", name: "search_files", input: { pattern: "x" } },
+			] satisfies Anthropic.Messages.ContentBlockParam[],
+			ts: 2,
+		}
+
+		function cleanFor(messages: ApiMessage[]) {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const requestModelInfo: ModelInfo = { contextWindow: 1_000, supportsPromptCache: false }
+			return getTaskTestAccess(task).buildCleanConversationHistory(messages, requestModelInfo)
+		}
+
+		const interruptedResult = "Tool execution was interrupted before completion."
+
+		it("injects tool_results when the following user turn lost them", () => {
+			const followUp: ApiMessage = {
+				role: "user",
+				content: [{ type: "text", text: "<environment_details>files</environment_details>" }],
+				ts: 3,
+			}
+
+			const history = cleanFor([assistantToolUse, followUp])
+
+			// The assistant message passes through unchanged.
+			expect(history[0]).toEqual({ role: "assistant", content: assistantToolUse.content })
+			// The sent user turn opens with one result per tool_use id, then the
+			// turn's own blocks.
+			expect(history[1]).toEqual({
+				role: "user",
+				content: [
+					{ type: "tool_result", tool_use_id: "toolu_2362_a", content: interruptedResult },
+					{ type: "tool_result", tool_use_id: "toolu_2362_b", content: interruptedResult },
+					{ type: "text", text: "<environment_details>files</environment_details>" },
+				],
+			})
+			// Request-shaping only: the stored message keeps its on-disk shape.
+			expect(followUp.content).toStrictEqual([
+				{ type: "text", text: "<environment_details>files</environment_details>" },
+			])
+		})
+
+		it("injects only the missing tool_results ahead of the held ones", () => {
+			const followUp: ApiMessage = {
+				role: "user",
+				content: [
+					{ type: "tool_result", tool_use_id: "toolu_2362_a", content: "listed" },
+					{ type: "text", text: "<environment_details>files</environment_details>" },
+				] satisfies Anthropic.Messages.ContentBlockParam[],
+				ts: 3,
+			}
+
+			const history = cleanFor([assistantToolUse, followUp])
+
+			expect(history[1]).toEqual({
+				role: "user",
+				content: [
+					{ type: "tool_result", tool_use_id: "toolu_2362_b", content: interruptedResult },
+					{ type: "tool_result", tool_use_id: "toolu_2362_a", content: "listed" },
+					{ type: "text", text: "<environment_details>files</environment_details>" },
+				],
+			})
+		})
+
+		it("keeps a turn without tool_use ids untouched", () => {
+			const plainAssistant: ApiMessage = {
+				role: "assistant",
+				content: [{ type: "text", text: "no tools here" }],
+				ts: 2,
+			}
+			const followUp: ApiMessage = {
+				role: "user",
+				content: [{ type: "text", text: "thanks" }],
+				ts: 3,
+			}
+
+			const history = cleanFor([plainAssistant, followUp])
+
+			expect(history).toStrictEqual([
+				{ role: "assistant", content: plainAssistant.content },
+				{ role: "user", content: followUp.content },
+			])
+		})
+
+		// The OpenAI-compatible surface (issue 2362's provider): after the
+		// conversion, tool messages with matching ids must sit immediately after
+		// the assistant tool_calls, before any plain user message.
+		it("emits tool messages immediately after tool_calls on the OpenAI wire", () => {
+			const followUp: ApiMessage = {
+				role: "user",
+				content: [{ type: "text", text: "<environment_details>files</environment_details>" }],
+				ts: 3,
+			}
+
+			const history = cleanFor([assistantToolUse, followUp])
+			const openAi = convertToOpenAiMessages(history as unknown as Anthropic.Messages.MessageParam[])
+
+			// [assistant(tool_calls), tool a, tool b, user text]
+			const toolMessages = openAi.slice(1)
+			expect(toolMessages.map((m) => m.role)).toStrictEqual(["tool", "tool", "user"])
+			expect(toolMessages.slice(0, 2).map((m) => (m as { tool_call_id?: string }).tool_call_id)).toStrictEqual([
+				"toolu_2362_a",
+				"toolu_2362_b",
+			])
+		})
 	})
 
 	describe("startTask", () => {
