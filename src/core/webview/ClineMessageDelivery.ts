@@ -4,13 +4,14 @@ import { omitOriginalContent } from "./stripOriginalContent"
 
 /** Retains compact fingerprints instead of a duplicate transcript. */
 export class ClineMessageDelivery {
-	private previous?: { taskId: string; seq: number; fingerprints: string[] }
+	private previous?: { taskId: string; seq: number; fingerprints: string[]; generation?: symbol }
 	private lastSeq = -1
 	private lastHistorySeq = -1
 
 	prepare(
 		state: Pick<ExtensionState, "clineMessages"> & Partial<ExtensionState>,
 		forceFull = false,
+		generation?: symbol,
 	): ExtensionMessage | undefined {
 		const { clineMessages, currentTaskId, clineMessagesSeq, taskHistory } = state
 		if (clineMessagesSeq !== undefined) {
@@ -41,11 +42,12 @@ export class ClineMessageDelivery {
 			createHash("sha256").update(JSON.stringify(message)).digest("hex"),
 		)
 		const previous = this.previous
-		this.previous = { taskId: currentTaskId, seq: clineMessagesSeq, fingerprints }
+		this.previous = { taskId: currentTaskId, seq: clineMessagesSeq, fingerprints, generation }
 		if (
 			forceFull ||
 			!previous ||
 			previous.taskId !== currentTaskId ||
+			previous.generation !== generation ||
 			clineMessages.length < previous.fingerprints.length
 		) {
 			return { type: "state", state: { ...state, clineMessages: displayMessages } }

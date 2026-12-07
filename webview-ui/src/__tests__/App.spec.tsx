@@ -202,6 +202,14 @@ describe("App", () => {
 		telemetrySetting: "enabled",
 	})
 
+	it("leaves the launch handshake to the extension state provider", () => {
+		vi.mocked(vscode.postMessage).mockClear()
+		render(<AppWithProviders />)
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "webviewHeartbeat" }))
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "webviewDidLaunch" }))
+	})
+
 	it("shows chat view by default", () => {
 		render(<AppWithProviders />)
 

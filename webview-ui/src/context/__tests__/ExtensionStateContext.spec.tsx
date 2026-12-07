@@ -1053,6 +1053,37 @@ describe("mergeExtensionState", () => {
 			expect(result.clineMessagesSeq).toBe(5)
 		})
 
+		it("applies task todos and queued messages only to the matching transcript", () => {
+			const taskState = (id: string) => ({
+				currentTaskId: id,
+				currentTaskTodos: [{ id, content: id, status: "pending" as const }],
+				messageQueue: [{ id, timestamp: 1, text: id }],
+			})
+			const active: ExtensionState = {
+				...baseState,
+				...taskState("active"),
+				clineMessages: [makeMessage(1, "active")],
+				clineMessagesSeq: 5,
+			}
+			for (const incoming of [
+				{ ...taskState("stale"), clineMessages: [makeMessage(2, "stale")], clineMessagesSeq: 4 },
+				taskState("other"),
+			]) {
+				const result = mergeExtensionState(active, incoming)
+				expect(result.currentTaskId).toBe(active.currentTaskId)
+				expect(result.currentTaskTodos).toEqual(active.currentTaskTodos)
+				expect(result.messageQueue).toEqual(active.messageQueue)
+			}
+
+			const fresh = { ...taskState("fresh"), clineMessages: [makeMessage(3, "fresh")], clineMessagesSeq: 6 }
+			expect(mergeExtensionState(active, fresh)).toMatchObject(fresh)
+			expect(mergeExtensionState(active, { ...taskState("fresh"), currentTaskId: "active" })).toMatchObject({
+				currentTaskId: "active",
+				currentTaskTodos: fresh.currentTaskTodos,
+				messageQueue: fresh.messageQueue,
+			})
+		})
+
 		it("rejects clineMessages when seq equals current (not strictly greater)", () => {
 			const currentMessages = [makeMessage(1, "hello"), makeMessage(2, "world")]
 			const sameSeqMessages = [makeMessage(1, "hello")]

@@ -5064,6 +5064,22 @@ describe("Cline", () => {
 		})
 	})
 
+	it("advances the transcript generation on overwrite only", async () => {
+		const task = new Task({
+			provider: mockProvider,
+			apiConfiguration: mockApiConfig,
+			task: "test",
+			startTask: false,
+		})
+		const initial = task.transcriptGeneration
+		const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+		task.clineMessages.push(first)
+		expect(task.transcriptGeneration).toBe(initial)
+		await task.overwriteClineMessages([{ ...first, text: "replacement" }], false)
+		expect(task.clineMessages[0].text).toBe("replacement")
+		expect(task.transcriptGeneration).not.toBe(initial)
+	})
+
 	it("keeps late incremental messages from a replaced task instance out of the webview", async () => {
 		const historyItem = {
 			id: "restored-task",

@@ -3662,6 +3662,49 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessagesSeq)).toEqual([2])
 	})
 
+	test("posts a full transcript after an equal-length overwrite, then resumes deltas", async () => {
+		const task = Object.assign(new Task(defaultTaskOptions), { transcriptGeneration: Symbol() })
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		provider.supportsClineMessagesDelta = true
+		const base = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+		const first = { ts: 1, type: "say", say: "text", text: "first" } as const
+		const second = { ...first, ts: 2, text: "appended" }
+		const replacement = { ...second, text: "replacement" }
+		const initial = { ...base, currentTaskId: task.taskId, clineMessages: [first, second] }
+		const afterOverwrite = { ...initial, clineMessages: [first, replacement] }
+		const next = { ...replacement, ts: 3, text: "next" }
+		let release!: (state: ExtensionState) => void
+		const pendingSnapshot = new Promise<ExtensionState>((resolve) => {
+			release = resolve
+		})
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockResolvedValueOnce(initial)
+			.mockReturnValueOnce(pendingSnapshot)
+			.mockResolvedValueOnce(afterOverwrite)
+			.mockResolvedValueOnce({ ...afterOverwrite, clineMessages: [...afterOverwrite.clineMessages, next] })
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+		await provider.postStateToWebviewWithoutTaskHistory()
+		const oldPost = provider.postStateToWebview()
+		Object.assign(task, { transcriptGeneration: Symbol() })
+		release(initial)
+		await oldPost
+		expect(post).toHaveBeenCalledTimes(1)
+
+		await provider.postStateToWebviewWithoutTaskHistory()
+		expect(post.mock.calls[1]?.[0]).toMatchObject({ state: { clineMessages: afterOverwrite.clineMessages } })
+		expect(post.mock.calls[1]?.[0].clineMessagesDelta).toBeUndefined()
+
+		await provider.postStateToWebviewWithoutTaskHistory()
+		expect(post.mock.calls[2]?.[0].clineMessagesDelta).toEqual({
+			taskId: task.taskId,
+			baseSeq: 3,
+			baseLength: 2,
+			length: 3,
+			updates: [{ index: 2, message: next }],
+		})
+	})
+
 	test.each([false, true])(
 		"negotiates incremental transcript delivery (supports deltas=%s)",
 		async (supportsDeltas) => {

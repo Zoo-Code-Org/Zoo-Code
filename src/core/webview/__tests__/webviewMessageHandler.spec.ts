@@ -730,6 +730,29 @@ describe("webviewMessageHandler - Copilot authentication", () => {
 })
 
 describe("webviewMessageHandler - transcript recovery", () => {
+	it.each([undefined, false, true])("negotiates transcript deltas when launch advertises %s", async (capability) => {
+		const provider = Object.assign({}, mockClineProvider, {
+			customModesManager: { getCustomModes: vi.fn().mockResolvedValue([]) },
+			supportsClineMessagesDelta: false,
+			postStateToWebview: vi.fn<ClineProvider["postStateToWebview"]>(),
+			postMessageToWebview: vi.fn<ClineProvider["postMessageToWebview"]>(),
+			getMcpHub: vi.fn().mockReturnValue(undefined),
+			providerSettingsManager: { listConfig: vi.fn().mockResolvedValue(undefined) },
+		})
+		const supportAtFirstPost: boolean[] = []
+		vi.mocked(provider.postStateToWebview).mockImplementation(async () => {
+			supportAtFirstPost.push(provider.supportsClineMessagesDelta)
+		})
+
+		await webviewMessageHandler(provider, {
+			type: "webviewDidLaunch",
+			...(capability === undefined ? {} : { supportsClineMessagesDelta: capability }),
+		})
+
+		expect(supportAtFirstPost).toEqual([capability === true])
+		expect(provider.supportsClineMessagesDelta).toBe(capability === true)
+	})
+
 	it("requests a full snapshot when the webview cannot apply an update", async () => {
 		const post = vi.mocked(mockClineProvider.postStateToWebview)
 		post.mockClear()
