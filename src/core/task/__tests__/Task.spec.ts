@@ -8681,8 +8681,9 @@ describe("Cline", () => {
 			}
 
 			const history = cleanFor([assistantToolUse, followUp])
-			const openAi = convertToOpenAiMessages(history as unknown as Anthropic.Messages.MessageParam[])
-
+			// Narrow instead of a double cast: the shaped fixture is role-bearing.
+			const roleBearing = history.filter((m): m is Anthropic.Messages.MessageParam => "role" in m)
+			const openAi = convertToOpenAiMessages(roleBearing)
 			// [assistant(tool_calls), tool a, tool b, user text]
 			const toolMessages = openAi.slice(1)
 			expect(toolMessages.map((m) => m.role)).toStrictEqual(["tool", "tool", "user"])

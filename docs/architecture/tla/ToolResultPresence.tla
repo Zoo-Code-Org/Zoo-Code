@@ -26,7 +26,10 @@
 \* Tests: 3 sink tests in Task.spec.ts fail on the unfixed tree (RED), pass
 \* fixed; the verbatim-sink sabotage fails those 3 and the drop-helper sabotage
 \* fails 6 of 15 helper tests; identity and reasoning guards pass throughout.
-\* Findings: none yet. Ratchet: 0 covered, 0 added, 0 gap.
+\* CR dry run (glm-5.4, pre-push): Drop.cfg now lists PresenceCovered so the
+\* "holds under Drop" claim is machine-checked; the run still violates only
+\* RepairNoDrop. The wire test narrows instead of a double cast.
+\* Findings: none yet. Ratchet: 0 covered, 1 added, 0 gap.
 
 EXTENDS Naturals, FiniteSets
 
