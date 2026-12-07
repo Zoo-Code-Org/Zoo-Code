@@ -1,19 +1,39 @@
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useCallback } from "react"
 import { Fzf } from "fzf"
 
 import { highlightFzfMatch } from "@/utils/highlight"
 import { useExtensionState } from "@/context/ExtensionStateContext"
+import { vscode } from "@/utils/vscode"
 
 import { getTaskDisplayTitle } from "./types"
 
 type SortOption = "newest" | "oldest" | "mostExpensive" | "mostTokens" | "mostRelevant"
 
+// The History "All" choice lives in the webview's view state, so it survives
+// view remounts and window reloads (#2864).
+type PersistedHistoryScope = { showAllWorkspaces?: boolean }
+
+const readPersistedShowAllWorkspaces = (): boolean => {
+	const state = vscode.getState() as PersistedHistoryScope | undefined
+	return state?.showAllWorkspaces === true
+}
+
+const persistShowAllWorkspaces = (value: boolean): void => {
+	const state = (vscode.getState() as PersistedHistoryScope | undefined) ?? {}
+	vscode.setState({ ...state, showAllWorkspaces: value })
+}
+
 export const useTaskSearch = () => {
-	const { taskHistory, cwd } = useExtensionState()
+	const { taskHistory, cwd, workspaceRoots } = useExtensionState()
 	const [searchQuery, setSearchQuery] = useState("")
 	const [sortOption, setSortOption] = useState<SortOption>("newest")
 	const [lastNonRelevantSort, setLastNonRelevantSort] = useState<SortOption | null>("newest")
-	const [showAllWorkspaces, setShowAllWorkspaces] = useState(false)
+	const [showAllWorkspaces, setShowAllWorkspaces] = useState(readPersistedShowAllWorkspaces)
+
+	const toggleShowAllWorkspaces = useCallback((value: boolean) => {
+		setShowAllWorkspaces(value)
+		persistShowAllWorkspaces(value)
+	}, [])
 
 	useEffect(() => {
 		if (searchQuery && sortOption !== "mostRelevant" && !lastNonRelevantSort) {
@@ -28,10 +48,14 @@ export const useTaskSearch = () => {
 	const presentableTasks = useMemo(() => {
 		let tasks = taskHistory.filter((item) => item.ts && item.task)
 		if (!showAllWorkspaces) {
-			tasks = tasks.filter((item) => item.workspace === cwd)
+			// "Current" is every root open in this window, so moving the active
+			// editor between roots never re-scopes the list (#2864). With no
+			// roots posted, match the posted cwd as before.
+			const scope = workspaceRoots?.length ? workspaceRoots : [cwd]
+			tasks = tasks.filter((item) => item.workspace !== undefined && scope.includes(item.workspace))
 		}
 		return tasks
-	}, [taskHistory, showAllWorkspaces, cwd])
+	}, [taskHistory, showAllWorkspaces, cwd, workspaceRoots])
 
 	const fzf = useMemo(() => {
 		return new Fzf(presentableTasks, {
@@ -90,6 +114,6 @@ export const useTaskSearch = () => {
 		lastNonRelevantSort,
 		setLastNonRelevantSort,
 		showAllWorkspaces,
-		setShowAllWorkspaces,
+		setShowAllWorkspaces: toggleShowAllWorkspaces,
 	}
 }

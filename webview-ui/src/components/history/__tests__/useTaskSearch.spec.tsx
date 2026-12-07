@@ -56,6 +56,9 @@ const mockTaskHistory: HistoryItem[] = [
 describe("useTaskSearch", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		// No acquireVsCodeApi in jsdom: VSCodeAPIWrapper falls back to
+		// localStorage for getState/setState, so this resets webview view state.
+		localStorage.clear()
 		mockUseExtensionState.mockReturnValue({
 			taskHistory: mockTaskHistory,
 			cwd: "/workspace/project1",
@@ -375,5 +378,70 @@ describe("useTaskSearch", () => {
 		// When searching, mostRelevant should preserve fzf order
 		// When not searching, it should fall back to newest
 		expect(result.current.sortOption).toBe("mostRelevant")
+	})
+
+	describe("multi-root history scope (#2864)", () => {
+		it("keeps tasks of every window root visible while the active root moves", () => {
+			// The active editor sits in the second root, as after @-mentioning a
+			// file there; tasks of the first root must stay listed.
+			mockUseExtensionState.mockReturnValue({
+				taskHistory: mockTaskHistory,
+				cwd: "/workspace/project2",
+				workspaceRoots: ["/workspace/project1", "/workspace/project2"],
+			} as any)
+			const { result } = renderHook(() => useTaskSearch())
+
+			expect(result.current.tasks).toHaveLength(3)
+		})
+
+		it("still hides tasks whose root is not part of this window", () => {
+			mockUseExtensionState.mockReturnValue({
+				taskHistory: mockTaskHistory,
+				cwd: "/workspace/project1",
+				workspaceRoots: ["/workspace/project1"],
+			} as any)
+			const { result } = renderHook(() => useTaskSearch())
+
+			expect(result.current.tasks).toHaveLength(2)
+			expect(result.current.tasks.every((task) => task.workspace === "/workspace/project1")).toBe(true)
+		})
+
+		it("matches only the posted cwd when the host posts no roots", () => {
+			mockUseExtensionState.mockReturnValue({
+				taskHistory: mockTaskHistory,
+				cwd: "/workspace/project1",
+				workspaceRoots: [],
+			} as any)
+			const { result } = renderHook(() => useTaskSearch())
+
+			expect(result.current.tasks).toHaveLength(2)
+		})
+
+		it("restores the persisted All choice on a fresh mount", () => {
+			mockUseExtensionState.mockReturnValue({
+				taskHistory: mockTaskHistory,
+				cwd: "/workspace/project1",
+				workspaceRoots: ["/workspace/project1", "/workspace/project2"],
+			} as any)
+			const first = renderHook(() => useTaskSearch())
+			act(() => {
+				first.result.current.setShowAllWorkspaces(true)
+			})
+			first.unmount()
+
+			// A remount (window reload, view re-open) keeps the user's choice.
+			const second = renderHook(() => useTaskSearch())
+			expect(second.result.current.showAllWorkspaces).toBe(true)
+			// The All scope lists tasks of every window, including other roots.
+			expect(second.result.current.tasks).toHaveLength(3)
+			second.unmount()
+		})
+
+		it("starts scoped to the current window when nothing is persisted", () => {
+			const { result } = renderHook(() => useTaskSearch())
+
+			expect(result.current.showAllWorkspaces).toBe(false)
+			expect(result.current.tasks).toHaveLength(2)
+		})
 	})
 })

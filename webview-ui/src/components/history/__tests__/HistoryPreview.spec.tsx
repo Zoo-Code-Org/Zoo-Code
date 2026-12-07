@@ -292,6 +292,38 @@ describe("HistoryPreview", () => {
 		expect(screen.getByText("history:viewAllHistory")).toBeInTheDocument()
 	})
 
+	it("lists tasks of other windows when the persisted All choice is on (#2864)", () => {
+		// Deliberate: Home shares the hook, so an All choice made in History
+		// (persisted in webview view state) widens the Home preview too. The
+		// user opted in via the History selector and reverts it there.
+		const allTasks = mockTasks.map((task) => ({ ...task }))
+		mockUseTaskSearch.mockReturnValue({
+			tasks: allTasks,
+			searchQuery: "",
+			setSearchQuery: vi.fn(),
+			sortOption: "newest",
+			setSortOption: vi.fn(),
+			lastNonRelevantSort: null,
+			setLastNonRelevantSort: vi.fn(),
+			showAllWorkspaces: true,
+			setShowAllWorkspaces: vi.fn(),
+		})
+
+		const mockGroups = createMockGroups(allTasks.slice(0, 4))
+		mockUseGroupedTasks.mockReturnValue({
+			groups: mockGroups,
+			flatTasks: null,
+			toggleExpand: vi.fn(),
+			isSearchMode: false,
+		})
+
+		render(<HistoryPreview />)
+
+		expect(screen.getByTestId("task-group-task-1")).toBeInTheDocument()
+		expect(screen.getByTestId("task-group-task-4")).toBeInTheDocument()
+		expect(screen.queryByTestId("task-group-task-5")).not.toBeInTheDocument()
+	})
+
 	it("calls toggleExpand when onToggleExpand is called", () => {
 		const oneTask = mockTasks.slice(0, 1)
 		mockUseTaskSearch.mockReturnValue({

@@ -855,6 +855,21 @@ describe("ClineProvider Task History Synchronization", () => {
 			expect(state.currentApiConfigName).toBe("default")
 		})
 
+		it("posts every window root so the history scope covers all roots (#2864)", async () => {
+			const workspace = vscode.workspace as { workspaceFolders?: unknown[] }
+			const previousFolders = workspace.workspaceFolders
+			workspace.workspaceFolders = [
+				{ uri: { fsPath: "/test/workspace" } },
+				{ uri: { fsPath: "/test/second-root" } },
+			]
+			try {
+				const state = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+				expect(state.workspaceRoots).toEqual(["/test/workspace", "/test/second-root"])
+			} finally {
+				workspace.workspaceFolders = previousFolders
+			}
+		})
+
 		it("projects the active task's local mode and provider profile", async () => {
 			const activeTask = {
 				taskId: "task-local-context",

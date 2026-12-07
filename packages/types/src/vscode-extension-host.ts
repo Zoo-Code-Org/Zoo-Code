@@ -421,6 +421,10 @@ export type ExtensionState = Pick<
 	toolRequirements?: Record<string, boolean> // Map of tool names to their requirements (e.g. {"apply_diff": true})
 
 	cwd?: string // Current working directory
+	// Every root open in this window. The webview history scope matches tasks
+	// against this set, so moving the active editor between roots cannot
+	// re-scope the list (#2864).
+	workspaceRoots?: string[]
 	telemetrySetting: TelemetrySetting
 	telemetryKey?: string
 	// Salted SHA-256 hash of vscode.env.machineId (see hashDistinctId in
