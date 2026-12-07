@@ -122,11 +122,9 @@ export class DirectoryScanner implements IDirectoryScanner {
 		const activeBatchPromises = new Set<Promise<boolean>>()
 		let pendingBatchCount = 0
 		// Per-file batch bookkeeping: the file-wide purge rides the file's
-		// first batch, batches of one file run in dispatch order, and the file
-		// hash is recorded only when every batch of the file has succeeded.
+		// first batch and batches of one file run in dispatch order. File
+		// hashes are recorded once per scan, after all batches have settled.
 		const purgePending = new Set<string>()
-		const fileInfoDispatched = new Set<string>()
-		const batchCountByFile = new Map<string, number>()
 		const failedFiles = new Set<string>()
 		const fileChains = new Map<string, Promise<boolean>>()
 		const fileHashByPath = new Map<string, string>()
@@ -147,12 +145,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 				purgePending.add(filePath)
 				return true
 			})
-			for (const filePath of batchFiles) {
-				batchCountByFile.set(filePath, (batchCountByFile.get(filePath) ?? 0) + 1)
-			}
-			for (const info of batchFileInfos) {
-				fileInfoDispatched.add(info.filePath)
-			}
 			pendingBatchCount++
 			const previous = Promise.all(
 				batchFiles.map((filePath) => fileChains.get(filePath) ?? Promise.resolve(true)),
@@ -170,16 +162,9 @@ export class DirectoryScanner implements IDirectoryScanner {
 				)
 			})
 			const settle = (success: boolean) => {
+				if (success) return
 				for (const filePath of batchFiles) {
-					if (!success) failedFiles.add(filePath)
-					const remaining = (batchCountByFile.get(filePath) ?? 1) - 1
-					batchCountByFile.set(filePath, remaining)
-					if (remaining === 0 && !failedFiles.has(filePath) && fileInfoDispatched.has(filePath)) {
-						const fileHash = fileHashByPath.get(filePath)
-						if (fileHash !== undefined) {
-							this.cacheManager.updateHash(filePath, fileHash)
-						}
-					}
+					failedFiles.add(filePath)
 				}
 			}
 			activeBatchPromises.add(batchPromise)
@@ -359,6 +344,17 @@ export class DirectoryScanner implements IDirectoryScanner {
 			}
 		}
 
+		// Record file hashes only after every batch has settled: a file's
+		// metadata can miss the dispatch of its final batch (the last block
+		// hits the threshold before the metadata is pushed), so per-batch
+		// settlement cannot record every file. Keep the failedFiles check so
+		// a file with a failed batch stays cache-miss for the next scan.
+		for (const [filePath, fileHash] of fileHashByPath) {
+			if (!failedFiles.has(filePath)) {
+				this.cacheManager.updateHash(filePath, fileHash)
+			}
+		}
+
 		// Handle deleted files
 		const oldHashes = this.cacheManager.getAllHashes()
 		for (const cachedFilePath of Object.keys(oldHashes)) {
@@ -501,8 +497,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 				await this.qdrantClient.upsertPoints(points)
 				onBlocksIndexed?.(batchBlocks.length)
 
-				// The file hash is recorded once every batch of the file has
-				// succeeded (scan-level settle), not per batch.
+				// The file hash is recorded once per scan, after every batch has
+				// settled (scanDirectory's post-settle sweep), not per batch.
 				success = true
 			} catch (error) {
 				lastError = error as Error

@@ -398,4 +398,78 @@ describe("code index restart durability (#2401)", () => {
 		// every v2 hash present, nothing else left over.
 		expect(survivingSegmentHashes(store).sort()).toStrictEqual([...v2Hashes].sort())
 	}, 60000)
+
+	it("records the hash when the last block exactly fills a batch", async () => {
+		// 30 non-blank lines at threshold 30: the last block fills the batch,
+		// so it dispatches before the file metadata is pushed, and no blocks
+		// remain for a final dispatch to carry that metadata. The hash must
+		// still be recorded, or the next scan re-embeds the unchanged file.
+		const lines = Array.from(
+			{ length: 30 },
+			(_, i) => `export function edge_${i}(x: number): number { return x + ${i} }`,
+		)
+		const EXACT = `${lines.join("\n")}\n`
+		await fs.writeFile(path.join(harness.workspacePath, "exact.ts"), EXACT)
+
+		const store = makeFakeStore(harness.workspacePath)
+		const session1 = await runSession(store)
+		await session1.cacheManager.flush()
+		expect(store.points.size).toBe(30)
+		expect(session1.embedder.createEmbeddings).toHaveBeenCalled()
+
+		const session2 = await runSession(store)
+		expect(session2.embedder.createEmbeddings).not.toHaveBeenCalled()
+	}, 60000)
+
+	it("records the hash when file metadata misses its own batch dispatch", async () => {
+		// first.ts's 30 blocks fill and settle a batch before late.ts parses,
+		// so first.ts's metadata can only ride late.ts's final batch - which
+		// settles only late.ts. Per-batch settlement never records first.ts;
+		// the post-settle sweep must, or the next scan re-embeds it.
+		const firstLines = Array.from(
+			{ length: 30 },
+			(_, i) => `export function first_${i}(x: number): number { return x + ${i} }`,
+		)
+		const FIRST = `${firstLines.join("\n")}\n`
+		const LATE = `export function late(x: number): number { return x * 2 }\n`
+		await fs.writeFile(path.join(harness.workspacePath, "first.ts"), FIRST)
+		await fs.writeFile(path.join(harness.workspacePath, "late.ts"), LATE)
+
+		const store = makeFakeStore(harness.workspacePath)
+		// The store double signals once the first batch's points have landed.
+		const originalUpsert = store.store.upsertPoints
+		let markFirstBatchLanded: () => void = () => {}
+		const firstBatchLanded = new Promise<void>((resolve) => {
+			markFirstBatchLanded = resolve
+		})
+		store.store.upsertPoints = vi.fn(async (pts: PointStruct[]) => {
+			await originalUpsert(pts)
+			markFirstBatchLanded()
+		})
+		// Hold late.ts's content read until the first batch has settled; the
+		// setTimeout(0) hop lets batch 1's settle microtasks flush before the
+		// parse resumes. Coordination stays inside the test doubles.
+		const vscode = await import("vscode")
+		const fileSystem = vscode.workspace.fs
+		const originalReadFile = fileSystem.readFile.bind(fileSystem)
+		fileSystem.readFile = async (uri) => {
+			if (uri.fsPath.endsWith("late.ts")) {
+				await firstBatchLanded
+				await new Promise<void>((resolve) => setTimeout(resolve, 0))
+			}
+			return originalReadFile(uri)
+		}
+
+		try {
+			const session1 = await runSession(store)
+			await session1.cacheManager.flush()
+			expect(store.points.size).toBe(31)
+			expect(session1.embedder.createEmbeddings).toHaveBeenCalled()
+
+			const session2 = await runSession(store)
+			expect(session2.embedder.createEmbeddings).not.toHaveBeenCalled()
+		} finally {
+			fileSystem.readFile = originalReadFile
+		}
+	}, 60000)
 })

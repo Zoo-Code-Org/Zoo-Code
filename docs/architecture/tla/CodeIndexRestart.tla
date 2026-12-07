@@ -19,18 +19,27 @@
 \* A shutdown mid-scan is out of scope: partial-group coverage is not claimed. Watcher batches and multi-file
 \* interleaving are out of scope (CodeIndexWatcher covers watcher batches). Batch failure and
 \* retry are out of scope: the hash is recorded only when every batch group is upserted.
+\* CR-2881-3 (PR 2881 round 2): scan completion and hash settlement are separate
+\* events. The file metadata dispatch is an oracle (MetadataArrive) that may
+\* interleave anywhere or never fire in a scan; settlement must not read it.
+\* SettleOnMetadata pins the old code (settlement waits for the metadata, a
+\* full last batch never dispatches it, the scan completes unrecorded via
+\* SkipSettle); FALSE pins the fixed code (settlement at scan end reads the
+\* scanned hashes, not the metadata). Invariant: SettledOnBatches.
 \* Issue 2401: restart of an indexed workspace re-indexes and fills local disk.
-\* Result (PR 2881 round 2): base passes (80 states). NoFlush fails NoUnchangedReembed
-\* (86 states); StaleKeep fails StalePointsPurged (317 states); PurgeLate fails
-\* BlocksCoveredIdle (79 states). Each sabotage fails its named invariant only.
-\* Ratchet counts: covered 0, added 4 (CR-2881-1 outcome invariant, CR-2881-2 batch
-\* split + purge placement, BlocksCoveredIdle), gap 0.
+\* Result (PR 2881 round 3): base passes (140 states). NoFlush fails NoUnchangedReembed
+\* (127 states); StaleKeep fails StalePointsPurged (473 states); PurgeLate fails
+\* BlocksCoveredIdle (122 states); MetaLate fails SettledOnBatches (71 states).
+\* Each sabotage fails its named invariant only.
+\* Ratchet counts: covered 0, added 5 (CR-2881-1 outcome invariant, CR-2881-2 batch
+\* split + purge placement, BlocksCoveredIdle, CR-2881-3 metadata oracle +
+\* SettledOnBatches), gap 0.
 EXTENDS Naturals
-CONSTANTS FlushOnComplete, PurgeAll, AllowCacheLoss
+CONSTANTS FlushOnComplete, PurgeAll, AllowCacheLoss, SettleOnMetadata
 VARIABLES content, persisted, session, store, lastScanned, active, reembedded,
-          scanReady, purged, batchDone, scanHash
+          scanReady, purged, batchDone, scanHash, metadataReady
 vars == <<content, persisted, session, store, lastScanned, active, reembedded,
-          scanReady, purged, batchDone, scanHash>>
+          scanReady, purged, batchDone, scanHash, metadataReady>>
 
 F == {"f1"}
 B == {"b1", "b2"}
@@ -50,6 +59,7 @@ TypeOK == /\ content \in [F -> H]
           /\ purged \in [F -> BOOLEAN]
           /\ batchDone \in [B -> BOOLEAN]
           /\ scanHash \in [F -> HO]
+          /\ metadataReady \in [F -> BOOLEAN]
 
 Init == /\ content = [f \in F |-> "h1"]
         /\ persisted \in [F -> HO]
@@ -62,6 +72,7 @@ Init == /\ content = [f \in F |-> "h1"]
         /\ purged = [f \in F |-> FALSE]
         /\ batchDone = [b \in B |-> FALSE]
         /\ scanHash = [f \in F |-> None]
+        /\ metadataReady = [f \in F |-> FALSE]
 
 StartSession == /\ active = FALSE
                 /\ active' = TRUE
@@ -69,6 +80,7 @@ StartSession == /\ active = FALSE
                 /\ scanReady' = FALSE
                 /\ purged' = [f \in F |-> FALSE]
                 /\ batchDone' = [b \in B |-> FALSE]
+                /\ metadataReady' = [f \in F |-> FALSE]
                 /\ UNCHANGED <<content, persisted, store, lastScanned, reembedded, scanHash>>
 
 \* Out of scope: a shutdown between the purge and the final batch leaves a
@@ -78,21 +90,21 @@ Shutdown == /\ active = TRUE
             /\ ~scanReady
             /\ active' = FALSE
             /\ UNCHANGED <<content, persisted, session, store, lastScanned, reembedded,
-                          scanReady, purged, batchDone, scanHash>>
+                          scanReady, purged, batchDone, scanHash, metadataReady>>
 
 DebounceSave == /\ active = TRUE
                 /\ persisted' = session
                 /\ UNCHANGED <<content, session, store, lastScanned, active, reembedded,
-                              scanReady, purged, batchDone, scanHash>>
+                              scanReady, purged, batchDone, scanHash, metadataReady>>
 
 CacheFileLost == /\ AllowCacheLoss
                  /\ persisted' = [f \in F |-> None]
                  /\ UNCHANGED <<content, session, store, lastScanned, active, reembedded,
-                               scanReady, purged, batchDone, scanHash>>
+                               scanReady, purged, batchDone, scanHash, metadataReady>>
 
 FileChange(h) == /\ content' = [content EXCEPT !["f1"] = h]
                  /\ UNCHANGED <<persisted, session, store, lastScanned, active, reembedded,
-                               scanReady, purged, batchDone, scanHash>>
+                               scanReady, purged, batchDone, scanHash, metadataReady>>
 
 \* A scan of a file the session cache does not know re-embeds it. A scan of a
 \* file whose cached hash equals the content is a skip, not an action here.
@@ -104,6 +116,7 @@ ScanStart(f) ==
     /\ purged' = [purged EXCEPT ![f] = FALSE]
     /\ batchDone' = [b \in B |-> FALSE]
     /\ scanHash' = [scanHash EXCEPT ![f] = content[f]]
+    /\ metadataReady' = [metadataReady EXCEPT ![f] = FALSE]
     /\ reembedded' = (reembedded \/ (lastScanned[f] = content[f]))
     /\ UNCHANGED <<content, persisted, session, store, lastScanned, active>>
 
@@ -118,7 +131,7 @@ Purge(f) ==
     /\ store' = {p \in store : p.file /= f}
     /\ purged' = [purged EXCEPT ![f] = TRUE]
     /\ UNCHANGED <<content, persisted, session, lastScanned, active, reembedded,
-                  scanReady, batchDone, scanHash>>
+                  scanReady, batchDone, scanHash, metadataReady>>
 
 \* One batch group upserts its blocks of the file's current content. Fixed code
 \* requires the file purge to have run first.
@@ -129,29 +142,67 @@ Upsert(f, g) ==
     /\ store' = (store \union {[file |-> f, block |-> g, hash |-> scanHash[f]]})
     /\ batchDone' = [batchDone EXCEPT ![g] = TRUE]
     /\ UNCHANGED <<content, persisted, session, lastScanned, active, reembedded,
-                  scanReady, purged, scanHash>>
+                  scanReady, purged, scanHash, metadataReady>>
 
-\* Scan completion: every batch group is upserted, so the file hash is recorded.
-\* FlushOnComplete pins the completion flush that a shutdown cannot lose.
+\* Oracle: the file metadata dispatch is a separate async event. It may fire
+\* at any point of a scan, or never fire when a full last batch leaves no
+\* leftover dispatch to carry it.
+MetadataArrive(f) ==
+    /\ scanReady
+    /\ ~metadataReady[f]
+    /\ metadataReady' = [metadataReady EXCEPT ![f] = TRUE]
+    /\ UNCHANGED <<content, persisted, session, store, lastScanned, active,
+                  reembedded, scanReady, purged, batchDone, scanHash>>
+
+\* Scan completion: every batch group is upserted, so the file hash is
+\* recorded. The metadata dispatch is not part of the condition: fixed code
+\* records the scanned hashes at scan end. FlushOnComplete pins the
+\* completion flush that a shutdown cannot lose.
 RecordHash(f) ==
     /\ scanReady
     /\ \A g \in B : batchDone[g]
+    /\ (SettleOnMetadata => metadataReady[f])
     /\ session' = [session EXCEPT ![f] = scanHash[f]]
     /\ lastScanned' = [lastScanned EXCEPT ![f] = scanHash[f]]
     /\ persisted' = IF FlushOnComplete THEN [persisted EXCEPT ![f] = scanHash[f]] ELSE persisted
     /\ scanReady' = FALSE
     /\ purged' = [purged EXCEPT ![f] = FALSE]
     /\ batchDone' = [b \in B |-> FALSE]
+    /\ metadataReady' = [metadataReady EXCEPT ![f] = FALSE]
     /\ UNCHANGED <<content, store, active, reembedded, scanHash>>
+
+\* Old code only: the scan returns successfully with every batch group
+\* upserted while the metadata never dispatched, so no hash is recorded. The
+\* store holds the file's points, so the next scan of the unchanged file
+\* re-embeds them. Fixed code (SettleOnMetadata FALSE) cannot take this step.
+SkipSettle(f) ==
+    /\ SettleOnMetadata
+    /\ scanReady
+    /\ \A g \in B : batchDone[g]
+    /\ ~metadataReady[f]
+    /\ lastScanned' = [lastScanned EXCEPT ![f] = scanHash[f]]
+    /\ scanReady' = FALSE
+    /\ purged' = [purged EXCEPT ![f] = FALSE]
+    /\ batchDone' = [b \in B |-> FALSE]
+    /\ metadataReady' = [metadataReady EXCEPT ![f] = FALSE]
+    /\ UNCHANGED <<content, persisted, session, store, active, reembedded, scanHash>>
 
 Next == StartSession \/ Shutdown \/ DebounceSave \/ CacheFileLost
        \/ (\E h \in H : FileChange(h))
        \/ (\E f \in F : ScanStart(f)) \/ (\E f \in F : Purge(f))
        \/ (\E f \in F : \E g \in B : Upsert(f, g)) \/ (\E f \in F : RecordHash(f))
+       \/ (\E f \in F : MetadataArrive(f)) \/ (\E f \in F : SkipSettle(f))
 
 Spec == Init /\ [][Next]_vars
 
 NoUnchangedReembed == ~reembedded
+\* CR-2881-3: a completed scan of f's current content settles the session
+\* hash; settlement never waits for the metadata dispatch. The flush escape
+\* keeps the NoFlush loss (a restart before the debounced save) out of this
+\* invariant's scope; NoUnchangedReembed covers that loss.
+SettledOnBatches ==
+    \A f \in F : (lastScanned[f] = content[f]) =>
+        (session[f] = content[f] \/ ~FlushOnComplete)
 \* Outcome, not decision: once the last completed scan was of the current
 \* content, the store keeps no point of another hash.
 StalePointsPurged ==
