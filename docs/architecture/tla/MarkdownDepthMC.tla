@@ -4,13 +4,15 @@ EXTENDS MarkdownDepth
 
 MCMaxInput == 12
 MCCap == 5
-MCBudget == 8
+MCBudget == 9
 
-\* The shipped transform: identity within the cap, the wrapper-bound cap+3
+\* The shipped transform: identity within the cap, the wrapper-bound cap+4
 \* beyond it. A boundary list keeps listItem -> paragraph -> text and a
-\* boundary table keeps tableRow -> tableCell -> text, so the deepest sink
-\* chain reaches Cap + 3 levels below the boundary node.
-FixedCapDepth(d) == IF d <= Cap THEN d ELSE Cap + 3
+\* boundary table keeps tableRow -> tableCell -> text; a hoisted footnote
+\* definition absorbed into a boundary list item adds one more wrapper
+\* (listItem -> footnoteDefinition -> paragraph -> text), so the deepest
+\* sink chain reaches Cap + 4 levels below the boundary node.
+FixedCapDepth(d) == IF d <= Cap THEN d ELSE Cap + 4
 FixedTailKept(d) == d > Cap
 
 \* Sabotage: no cap at all. This is the unfixed code (issue #2156).

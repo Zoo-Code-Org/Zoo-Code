@@ -46,6 +46,7 @@ type InlineNode =
 			label?: string | null
 			children: InlineNode[]
 	  }
+	| { type: "footnoteReference"; identifier: string; label?: string | null }
 	| { type: "emphasis"; children: InlineNode[] }
 	| { type: "strong"; children: InlineNode[] }
 	| { type: "delete"; children: InlineNode[] }
@@ -63,6 +64,7 @@ type BlockNode =
 	| TableRowNode
 	| TableCellNode
 	| { type: "definition"; identifier: string; url: string; title?: string | null }
+	| { type: "footnoteDefinition"; identifier: string; children: BlockNode[] }
 
 type RootNode = { type: "root"; children: BlockNode[] }
 
@@ -76,14 +78,15 @@ const root = (...children: BlockNode[]): RootNode => ({ type: "root", children }
 const firstChild = (node?: MdastNode): MdastNode | undefined => node?.children?.[0]
 const textValue = (node?: MdastNode): string => (node?.type === "text" ? (node.value ?? "") : "")
 
-// Collect definition nodes in document order (iterative, like the plugin).
+// Collect definition and footnoteDefinition nodes in document order
+// (iterative, like the plugin).
 const definitionsOf = (node: MdastNode): MdastNode[] => {
 	const found: MdastNode[] = []
 	const stack: MdastNode[] = [node]
 	while (stack.length > 0) {
 		const current = stack.pop()
 		if (!current) continue
-		if (current.type === "definition") {
+		if (current.type === "definition" || current.type === "footnoteDefinition") {
 			found.push(current)
 			continue
 		}
@@ -407,10 +410,10 @@ describe("remarkCapNestingDepth", () => {
 	})
 
 	it("keeps list children as list items when hoisting definitions at a list boundary", () => {
-		// A definition inside a list boundary must ride in a list item, so
-		// the hoist never breaks the list -> list item content contract.
-		// 99 quotes put the list itself at the cap boundary (depth 100).
-		let node: BlockNode = list([listItem([definition("ref", "/guide")])])
+		// A definition inside a list boundary must ride INSIDE the existing
+		// flat list item: a separate item-only definition would render an
+		// empty bullet. 99 quotes put the list itself at the cap boundary.
+		let node: BlockNode = list([listItem([paragraph(text("deep quote")), definition("ref", "/guide")])])
 		for (let i = 0; i < 99; i++) {
 			node = blockquote(node)
 		}
@@ -418,6 +421,18 @@ describe("remarkCapNestingDepth", () => {
 
 		remarkCapNestingDepth()(tree)
 
+		let cur: MdastNode | undefined = tree
+		for (let i = 0; i < 100; i++) {
+			cur = firstChild(cur)
+		}
+		const boundaryList = cur
+		expect(boundaryList?.type).toBe("list")
+		// Exactly ONE list item: no extra bullet for the definition.
+		expect(boundaryList?.children).toHaveLength(1)
+		const item = firstChild(boundaryList)
+		expect(item?.type).toBe("listItem")
+		expect(item?.children?.map((c) => c.type)).toStrictEqual(["paragraph", "definition"])
+		expect((item as { spread?: boolean }).spread).toBe(false)
 		const listsKeepItems = (n: MdastNode): boolean => {
 			if (n.type === "list" && !n.children?.every((c) => c.type === "listItem")) {
 				return false
@@ -426,6 +441,103 @@ describe("remarkCapNestingDepth", () => {
 		}
 		expect(listsKeepItems(tree)).toBe(true)
 		expect(definitionsOf(tree).map((d) => d.url)).toStrictEqual(["/guide"])
+		expect(textValue(firstChild(firstChild(item)))).toBe("deep quote")
+	})
+
+	it("leaves no empty paragraph where a boundary child was a definition", () => {
+		// A definition as a direct boundary child is hoisted, not flattened
+		// in place: the boundary keeps only the hoisted node, matching what
+		// the uncapped converter renders (nothing).
+		let node: BlockNode = definition("ref", "/guide")
+		for (let i = 0; i < 100; i++) {
+			node = blockquote(node)
+		}
+		const tree = root(node)
+
+		remarkCapNestingDepth()(tree)
+
+		let cur: MdastNode | undefined = tree
+		for (let i = 0; i < 100; i++) {
+			cur = firstChild(cur)
+		}
+		expect(cur?.children?.map((c) => c.type)).toStrictEqual(["definition"])
+		expect(definitionsOf(tree).map((d) => d.url)).toStrictEqual(["/guide"])
+	})
+
+	it("pins a boundary list item holding an absorbed footnote definition tight", () => {
+		// 98 quotes + list + listItem put the listItem itself at the cap
+		// boundary (depth 100); the hoisted footnote rides inside it and the
+		// item must stay tight so the layout does not shift.
+		let node: BlockNode = list([
+			listItem([
+				paragraph(text("deep quote")),
+				{ type: "footnoteDefinition", identifier: "n", children: [paragraph(text("note body"))] },
+			]),
+		])
+		for (let i = 0; i < 98; i++) {
+			node = blockquote(node)
+		}
+		const tree = root(node)
+
+		remarkCapNestingDepth()(tree)
+
+		let cur: MdastNode | undefined = tree
+		for (let i = 0; i < 100; i++) {
+			cur = firstChild(cur)
+		}
+		const boundaryItem = cur
+		expect(boundaryItem?.type).toBe("listItem")
+		expect(boundaryItem?.children?.map((c) => c.type)).toStrictEqual(["paragraph", "footnoteDefinition"])
+		expect((boundaryItem as { spread?: boolean }).spread).toBe(false)
+		const footnotes = definitionsOf(tree).filter((d) => d.type === "footnoteDefinition")
+		expect(footnotes.map((f) => f.identifier)).toStrictEqual(["n"])
+	})
+
+	it("absorbs a footnote definition into a boundary list item at real depth 104", () => {
+		// list(100) -> listItem(101) -> footnoteDefinition(102) ->
+		// paragraph(103) -> text(104): the modeled Cap + 4 sink budget.
+		let node: BlockNode = list([
+			listItem([{ type: "footnoteDefinition", identifier: "n", children: [paragraph(text("note body"))] }]),
+		])
+		for (let i = 0; i < 99; i++) {
+			node = blockquote(node)
+		}
+		const tree = root(node)
+
+		remarkCapNestingDepth()(tree)
+
+		let cur: MdastNode | undefined = tree
+		for (let i = 0; i < 100; i++) {
+			cur = firstChild(cur)
+		}
+		expect(cur?.type).toBe("list")
+		expect(cur?.children).toHaveLength(1)
+		const absorbedItem = firstChild(cur)
+		// The absorbed footnote's source item held only textless content, so
+		// no empty paragraph rides next to it: the item carries just the
+		// footnote definition.
+		expect(absorbedItem?.children?.map((c) => c.type)).toStrictEqual(["footnoteDefinition"])
+		expect(depthOf(tree)).toBe(104)
+	})
+
+	it("keeps footnote definitions from the flattened subtree with a bounded body", () => {
+		// A root-level footnote reference must keep its footer entry even
+		// when the definition sits 100 quotes deep; the hoisted entry's body
+		// is flattened to one paragraph so the cap still holds.
+		const footnoteReference = (identifier: string): InlineNode => ({ type: "footnoteReference", identifier })
+		let node: BlockNode = { type: "footnoteDefinition", identifier: "n", children: [paragraph(text("note body"))] }
+		for (let i = 0; i < 100; i++) {
+			node = blockquote(node)
+		}
+		const tree = root(paragraph(text("call"), footnoteReference("n")), node)
+
+		remarkCapNestingDepth()(tree)
+
+		const footnotes = definitionsOf(tree).filter((d) => d.type === "footnoteDefinition")
+		expect(footnotes.map((f) => f.identifier)).toStrictEqual(["n"])
+		// The body is bounded: one paragraph holding the flat text.
+		expect(footnotes[0]?.children?.map((c) => c.type)).toStrictEqual(["paragraph"])
+		expect(textValue(firstChild(firstChild(footnotes[0])))).toBe("note body")
 	})
 
 	it("keeps first-definition precedence across the flattened subtree", () => {

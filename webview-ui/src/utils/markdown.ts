@@ -117,6 +117,7 @@ interface MdastNode {
 	identifier?: string
 	url?: string
 	title?: string | null
+	spread?: boolean
 	children?: MdastNode[]
 }
 
@@ -128,7 +129,10 @@ type MdastReplacementNode =
 	| MdastTextNode
 	| { type: "paragraph"; children: [MdastTextNode] }
 	| { type: "tableCell"; children: [MdastTextNode] }
-	| { type: "listItem"; children: [{ type: "paragraph"; children: [MdastTextNode] }] }
+	// The first flat list item may absorb hoisted definitions, so its
+	// children stay a general node list; flattenChild still builds the
+	// strict paragraph-only shape.
+	| { type: "listItem"; children: MdastNode[]; spread?: boolean }
 	| { type: "tableRow"; children: [{ type: "tableCell"; children: [MdastTextNode] }] }
 
 // Parents whose children must stay block nodes. A list is handled apart:
@@ -148,6 +152,10 @@ const INLINE_PARENTS = new Set([
 	"imageReference",
 	"tableCell",
 ])
+
+// Definitions render nothing inline (footnotes render in the footnote
+// section), so they never contribute to - or separate - the flat text.
+const TEXTLESS_NODES = new Set(["definition", "footnoteDefinition"])
 
 function textOf(node: MdastNode | undefined): string {
 	// Iterative on purpose: the subtree under the cap boundary can itself be
@@ -190,7 +198,7 @@ function textOf(node: MdastNode | undefined): string {
 		if (INLINE_PARENTS.has(current.type)) {
 			for (let i = children.length - 1; i >= 0; i--) {
 				const child = children[i]
-				if (child) {
+				if (child && !TEXTLESS_NODES.has(child.type)) {
 					stack.push(child)
 				}
 			}
@@ -198,8 +206,9 @@ function textOf(node: MdastNode | undefined): string {
 		}
 
 		// Block children join with line breaks.
-		for (let i = children.length - 1; i >= 0; i--) {
-			const child = children[i]
+		const renderable = children.filter((child) => child && !TEXTLESS_NODES.has(child.type))
+		for (let i = renderable.length - 1; i >= 0; i--) {
+			const child = renderable[i]
 			if (child) {
 				stack.push(child)
 			}
@@ -238,16 +247,12 @@ function flattenChild(child: MdastNode, parent: MdastNode | undefined): MdastRep
 }
 
 // Definitions may only join a boundary whose content model can hold them.
-// A list wraps each definition in its own list item; inline content and
-// tables never hold definitions in a real parse, so those boundaries drop
-// nothing that a parser could have produced.
+// List boundaries are handled in the boundary branch itself; inline content
+// and tables never hold definitions in a real parse, so those boundaries
+// drop nothing that a parser could have produced.
 function hoistedDefinitions(definitions: MdastNode[], parentType: string | undefined): MdastNode[] {
 	if (definitions.length === 0) {
 		return []
-	}
-
-	if (parentType === "list") {
-		return definitions.map((definition) => ({ type: "listItem", children: [definition] }))
 	}
 
 	const forbidsDefinitions =
@@ -261,7 +266,9 @@ function hoistedDefinitions(definitions: MdastNode[], parentType: string | undef
 
 function definitionsOf(node: MdastNode | undefined): MdastNode[] {
 	// Definitions apply document-wide, so flattening must not eat them. The
-	// walk stays iterative and keeps document order.
+	// walk stays iterative and keeps document order. Footnote definitions
+	// come along too, but with their body flattened to one paragraph: the
+	// hoisted node must not carry an unbounded subtree back into the tree.
 	const found: MdastNode[] = []
 	if (!node) {
 		return found
@@ -278,6 +285,22 @@ function definitionsOf(node: MdastNode | undefined): MdastNode[] {
 
 		if (current.type === "definition") {
 			found.push(current)
+			continue
+		}
+
+		if (current.type === "footnoteDefinition") {
+			found.push({
+				type: "footnoteDefinition",
+				identifier: current.identifier ?? "",
+				children: [{ type: "paragraph", children: [{ type: "text", value: textOf(current) }] }],
+			})
+			const children = Array.isArray(current.children) ? current.children : []
+			for (let i = children.length - 1; i >= 0; i--) {
+				const child = children[i]
+				if (child) {
+					stack.push(child)
+				}
+			}
 			continue
 		}
 
@@ -301,16 +324,52 @@ function capTreeDepth(node: MdastNode | undefined, maxDepth: number, depth = 0):
 	}
 
 	if (depth >= maxDepth) {
-		// Hoist nested link definitions before the flatten: the converter
+		// Hoist nested definitions before the flatten: the converter
 		// collects definitions from the whole tree, and keeping document
 		// order preserves first-definition precedence for duplicates.
-		const definitions = hoistedDefinitions(
-			children.flatMap((child: MdastNode) => definitionsOf(child)),
-			node.type,
-		)
-		// Keep every parent-child type contract: list items stay list items,
-		// block quotes keep block content, inline parents get plain text.
-		node.children = [...children.map((child: MdastNode) => flattenChild(child, node)), ...definitions]
+		const definitions = children.flatMap((child: MdastNode) => definitionsOf(child))
+		// Textless children (definitions) are hoisted above, not rendered in
+		// place: flattening one would leave an empty paragraph the uncapped
+		// tree never rendered.
+		const replacements = children
+			.filter((child: MdastNode) => !TEXTLESS_NODES.has(child.type))
+			.map((child: MdastNode) => flattenChild(child, node))
+
+		if (node.type === "list") {
+			// A list boundary absorbs the hoisted definitions into its first
+			// replacement item: the converter ignores a definition when
+			// rendering but still emits the wrapping li, so a separate item
+			// would show an empty bullet.
+			const first = replacements[0]
+			if (first && first.type === "listItem" && definitions.length > 0) {
+				// A flat item whose text is empty (its source held only
+				// textless nodes) would render an empty paragraph next to the
+				// hoisted definitions; let the definitions carry the item.
+				const flat = first.children[0]
+				const flatText = flat?.type === "paragraph" ? (flat.children?.[0]?.value ?? "") : undefined
+				const flatIsEmpty = first.children.length === 1 && flatText === ""
+				replacements[0] = {
+					type: "listItem",
+					children: flatIsEmpty ? definitions : [...first.children, ...definitions],
+					// Paragraph plus definition counts as a loose item; keep
+					// the flat item tight so the rendered layout is unchanged.
+					spread: false,
+				}
+			}
+			node.children = replacements
+			return
+		}
+
+		// Keep every parent-child type contract: block parents get
+		// paragraph > text plus the hoisted definitions, inline parents get
+		// plain text.
+		const hoisted = hoistedDefinitions(definitions, node.type)
+		if (node.type === "listItem" && hoisted.length > 0) {
+			// Same looseness rule as the list branch: paragraph plus
+			// definition in one item renders loose unless pinned tight.
+			node.spread = false
+		}
+		node.children = [...replacements, ...hoisted]
 		return
 	}
 
