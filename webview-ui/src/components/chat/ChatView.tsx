@@ -1135,6 +1135,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					if (message.text === "") return false
 					break
 				case "api_req_failed":
+					return message.isProtected === true
 				case "resume_task":
 				case "resume_completed_task":
 					return false

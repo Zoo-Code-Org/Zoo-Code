@@ -627,6 +627,26 @@ describe("ChatView - Sound Playing Tests", () => {
 		})
 	})
 
+	it.each([true, false])(
+		"shows a standalone API failure only when it requires explicit retry (%s)",
+		async (isProtected) => {
+			renderChatView()
+			const text = "Zoo could not save the initial task prompt."
+			mockPostMessage({
+				clineMessages: [
+					{ type: "say", say: "task", ts: 1, text: "Initial task" },
+					{ type: "ask", ask: "api_req_failed", ts: 2, text, isProtected },
+				],
+			})
+			await screen.findByRole("button", { name: "chat:retry.title" })
+			await waitFor(() =>
+				expect(screen.queryAllByTestId("chat-row").some((row) => row.textContent?.includes(text))).toBe(
+					isProtected,
+				),
+			)
+		},
+	)
+
 	it("plays progress_loop sound for api failures", async () => {
 		renderChatView()
 

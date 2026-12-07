@@ -20,6 +20,20 @@ describe("getStorageBasePath - customStoragePath", () => {
 		vi.restoreAllMocks()
 	})
 
+	it("fails closed if the storage setting cannot be read", async () => {
+		const cause = new Error("Configuration unavailable")
+		vi.spyOn(vscode.workspace, "getConfiguration").mockImplementation(() => {
+			throw cause
+		})
+		const { mkdir, access } = await import("fs/promises")
+		const { getStorageBasePath, getTaskDirectoryPath } = await import("../storage")
+		const expected = { message: "Could not read Zoo's storage-path setting", cause }
+		await expect(getStorageBasePath(defaultPath, true)).rejects.toMatchObject(expected)
+		await expect(getTaskDirectoryPath(defaultPath, "task")).rejects.toMatchObject(expected)
+		expect(mkdir).not.toHaveBeenCalled()
+		expect(access).not.toHaveBeenCalled()
+	})
+
 	it("returns the configured custom path when it is writable", async () => {
 		const customPath = "/test/storage/path"
 		vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue(

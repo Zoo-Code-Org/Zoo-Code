@@ -225,6 +225,36 @@ describe("command approval display", () => {
 		expect(error).toHaveBeenCalledExactlyOnceWith(`[CLI] API request failed: ${expected}`)
 	})
 
+	it("exits with a startup storage error when input is non-interactive", async () => {
+		vi.spyOn(process.stdout, "write").mockReturnValue(true)
+		const error = vi.spyOn(console, "error").mockImplementation(() => {})
+		const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+			throw new Error("exit")
+		})
+		const promptManager = new PromptManager()
+		const prompt = vi.spyOn(promptManager, "promptForYesNo")
+		const sendMessage = vi.fn()
+		const dispatcher = new AskDispatcher({
+			outputManager: new OutputManager(),
+			promptManager,
+			sendMessage,
+			nonInteractive: true,
+		})
+		const text = "Zoo could not save the initial task prompt. The prompt has not been sent."
+		const result = await dispatcher.handleAsk({
+			ts: 1,
+			type: "ask",
+			ask: "api_req_failed",
+			isProtected: true,
+			text,
+		})
+		expect(result.error?.message).toBe("exit")
+		expect(exit).toHaveBeenCalledExactlyOnceWith(1)
+		expect(error).toHaveBeenCalledExactlyOnceWith("[CLI] API request failed: " + JSON.stringify(text))
+		expect(prompt).not.toHaveBeenCalled()
+		expect(sendMessage).not.toHaveBeenCalled()
+	})
+
 	const suggestions = JSON.stringify({ question: evil, suggest: [{ answer: evil, mode: evil }] })
 	const listing = `\n[question] ${shown}\n\nSuggested answers:\n  1. ${shown} (mode: ${shown})\n\n`
 	it.each([

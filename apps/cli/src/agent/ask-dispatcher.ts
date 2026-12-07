@@ -157,7 +157,7 @@ export class AskDispatcher {
 			}
 
 			if (isIdleAsk(ask)) {
-				return await this.handleIdleAsk(ts, ask, text)
+				return await this.handleIdleAsk(ts, ask, text, message.isProtected === true)
 			}
 
 			if (isResumableAsk(ask)) {
@@ -214,14 +214,19 @@ export class AskDispatcher {
 	 * Handle idle asks (completion_result, api_req_failed, etc.).
 	 * These indicate the task has stopped.
 	 */
-	private async handleIdleAsk(ts: number, ask: ClineAsk, text: string): Promise<AskHandleResult> {
+	private async handleIdleAsk(
+		ts: number,
+		ask: ClineAsk,
+		text: string,
+		requiresExplicitResponse: boolean,
+	): Promise<AskHandleResult> {
 		switch (ask) {
 			case "completion_result":
 				// Task complete - nothing to do here, TaskCompleted event handles it
 				return { handled: true }
 
 			case "api_req_failed":
-				return await this.handleApiFailedRetry(ts, text)
+				return await this.handleApiFailedRetry(ts, text, requiresExplicitResponse)
 
 			case "mistake_limit_reached":
 				return await this.handleMistakeLimitReached(ts, text)
@@ -494,12 +499,17 @@ export class AskDispatcher {
 	/**
 	 * Handle API request failed - retry prompt.
 	 */
-	private async handleApiFailedRetry(ts: number, text: string): Promise<AskHandleResult> {
+	private async handleApiFailedRetry(
+		ts: number,
+		text: string,
+		requiresExplicitRetry: boolean,
+	): Promise<AskHandleResult> {
 		this.outputManager.output("\n[api request failed]")
 		this.outputManager.output(`  Error: ${text ? toDisplayText(text) : "Unknown error"}`)
 		this.outputManager.markDisplayed(ts, text || "", false)
 
-		if (this.exitOnError) {
+		// Protected retry prompts require a person to repair the underlying failure.
+		if (this.exitOnError || (this.nonInteractive && requiresExplicitRetry)) {
 			console.error(`[CLI] API request failed: ${text ? toDisplayText(text) : "Unknown error"}`)
 			process.exit(1)
 		}

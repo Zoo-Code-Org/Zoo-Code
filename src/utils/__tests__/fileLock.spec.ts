@@ -64,12 +64,25 @@ it("releases the same-path queue when the advisory release rejects", async () =>
 	const path = "release-lock-error.json"
 	const lock = vi.mocked(lockfile.lock)
 	const last = vi.fn().mockResolvedValue(undefined)
-	lock.mockResolvedValueOnce(vi.fn().mockRejectedValue(failure)).mockResolvedValueOnce(last)
+	let rejectRelease!: (error: Error) => void
+	const advisoryRelease = new Promise<void>((_resolve, reject) => {
+		rejectRelease = reject
+	})
+	const releaseFirst = vi.fn().mockReturnValue(advisoryRelease)
+	lock.mockClear().mockResolvedValueOnce(releaseFirst).mockResolvedValueOnce(last)
 	const release = await acquireFileLock(path)
 	const waiting = acquireFileLock(path)
-	await expect(release()).rejects.toBe(failure)
-	await (
-		await waiting
-	)()
+	const releasing = expect(release()).rejects.toBe(failure)
+	try {
+		await vi.waitFor(() => expect(releaseFirst).toHaveBeenCalledOnce())
+		await Promise.resolve()
+		expect(lock).toHaveBeenCalledOnce()
+	} finally {
+		rejectRelease(failure)
+		await releasing
+		await (
+			await waiting
+		)()
+	}
 	expect(last).toHaveBeenCalledOnce()
 })

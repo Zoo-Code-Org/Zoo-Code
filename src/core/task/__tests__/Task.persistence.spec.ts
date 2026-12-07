@@ -24,6 +24,9 @@ import { attemptCompletionTool, type AttemptCompletionCallbacks } from "../../to
 import type { ToolUse } from "../../../shared/tools"
 import { setAbortLatch } from "../../../test-utils/run-state"
 
+import { RepoPerTaskCheckpointService } from "../../../services/checkpoints"
+import { getTaskDirectoryPath } from "../../../utils/storage"
+
 type TaskPersistenceAccess = {
 	addToApiConversationHistory: (message: Anthropic.MessageParam) => Promise<void>
 	resetAssistantMessagePersistence: () => void
@@ -1102,6 +1105,54 @@ describe("Task persistence", () => {
 	})
 
 	// ── saveClineMessages ────────────────────────────────────────────────
+
+	it.each(["restore", "preview"] as const)("restores a recorded workspace checkpoint in %s mode", async (mode) => {
+		const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+		const commitHash = "a".repeat(40)
+		task.enableCheckpoints = true
+		task.checkpointService = RepoPerTaskCheckpointService.create({
+			taskId: task.taskId,
+			workspaceDir: os.tmpdir(),
+			shadowDir: os.tmpdir(),
+		})
+		mockProvider.cancelTask = vi.fn().mockResolvedValue(undefined)
+		const guard = vi.mocked(getTaskDirectoryPath)
+		const restore = vi.spyOn(task.checkpointService, "restoreCheckpoint").mockImplementation(async (hash) => {
+			expect(hash).toBe(commitHash)
+			if (mode === "restore") {
+				expect(guard).toHaveBeenCalledWith(expect.any(String), task.taskId, { requireWritable: true })
+			} else {
+				expect(guard).not.toHaveBeenCalled()
+			}
+		})
+		task.clineMessages = [
+			{ ts: 1, type: "say", say: "text", text: "keep" },
+			{ ts: 2, type: "say", say: "checkpoint_saved", text: commitHash },
+			{ ts: 3, type: "say", say: "text", text: "rewind" },
+		]
+		task.apiConversationHistory = [
+			{ ts: 1, role: "user", content: "keep" },
+			{ ts: 3, role: "assistant", content: "rewind" },
+		]
+
+		await task.checkpointRestore({ ts: 2, commitHash, mode })
+
+		expect(restore).toHaveBeenCalledOnce()
+		expect(mockProvider.cancelTask).toHaveBeenCalledOnce()
+		if (mode === "restore") {
+			expect(task.clineMessages.map((message) => message.say)).toEqual(["text", "api_req_deleted"])
+			expect(task.apiConversationHistory).toEqual([
+				expect.objectContaining({ ts: 1, role: "user", content: "keep" }),
+			])
+			expect(mockSaveTaskMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: false }))
+			expect(mockSaveApiMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: false }))
+		} else {
+			expect(task.clineMessages).toHaveLength(3)
+			expect(task.apiConversationHistory).toHaveLength(2)
+			expect(mockSaveTaskMessages).not.toHaveBeenCalled()
+			expect(mockSaveApiMessages).not.toHaveBeenCalled()
+		}
+	})
 
 	describe("history save notifications", () => {
 		it.each(["chat", "API"] as const)("reports a %s failure once until the next successful write", async (kind) => {

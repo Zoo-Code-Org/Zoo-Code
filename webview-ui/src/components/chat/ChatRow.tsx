@@ -309,7 +309,7 @@ export const ChatRowContent = ({
 	// message, so api_req_started will show loading spinner. That's why we just
 	// remove the last api_req_started that failed without streaming anything.
 	const apiRequestFailedMessage =
-		isLast && lastModifiedMessage?.ask === "api_req_failed" // if request is retried then the latest message is a api_req_retried
+		isLast && lastModifiedMessage?.ask === "api_req_failed" && !lastModifiedMessage.isProtected
 			? lastModifiedMessage?.text
 			: undefined
 
@@ -1684,6 +1684,8 @@ export const ChatRowContent = ({
 			}
 		case "ask":
 			switch (message.ask) {
+				case "api_req_failed":
+					return message.isProtected ? <ErrorRow type="error" message={message.text ?? ""} /> : null
 				case "mistake_limit_reached":
 					return <ErrorRow type="mistake_limit" message={message.text || ""} errorDetails={message.text} />
 				case "command":

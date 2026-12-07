@@ -326,6 +326,36 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"startup-storage-failure": async () => {
+		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/ChatRow"),
+		])
+		const message: import("@roo-code/types").ClineMessage = {
+			type: "ask",
+			ask: "api_req_failed",
+			isProtected: true,
+			ts: 0,
+			text: "Zoo could not save the initial task prompt. Fix the task storage location, then retry. The prompt has not been sent.",
+		}
+		return (
+			<AppProviders>
+				<div className="w-full bg-vscode-editor-background px-[15px] py-[10px] text-vscode-foreground">
+					<ChatRowContent
+						message={message}
+						isExpanded={false}
+						isLast
+						isStreaming={false}
+						onToggleExpand={() => undefined}
+						onSuggestionClick={() => undefined}
+						onBatchFileResponse={() => undefined}
+						onFollowUpUnmount={() => undefined}
+						isFollowUpAnswered={false}
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
 	"instruction-refresh-warning": async () => {
 		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
 			import("../AppProviders"),
