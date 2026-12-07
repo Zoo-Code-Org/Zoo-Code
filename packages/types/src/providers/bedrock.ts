@@ -612,8 +612,8 @@ export const bedrockModels = {
 		contextWindow: 128_000,
 		supportsImages: false,
 		supportsPromptCache: false,
-		inputPrice: 0.5,
-		outputPrice: 1.5,
+		inputPrice: 0.07,
+		outputPrice: 0.3,
 		description: "GPT-OSS 20B - Optimized for low latency and local/specialized use cases",
 	},
 	"openai.gpt-oss-120b-1:0": {
@@ -621,8 +621,8 @@ export const bedrockModels = {
 		contextWindow: 128_000,
 		supportsImages: false,
 		supportsPromptCache: false,
-		inputPrice: 2.0,
-		outputPrice: 6.0,
+		inputPrice: 0.15,
+		outputPrice: 0.6,
 		description: "GPT-OSS 120B - Production-ready, general-purpose, high-reasoning model",
 	},
 	"meta.llama3-3-70b-instruct-v1:0": {
