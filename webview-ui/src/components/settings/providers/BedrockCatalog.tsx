@@ -1,23 +1,26 @@
 import { useEffect, useRef, useState } from "react"
 import {
 	BedrockModelsMessageType,
+	providerIdentifiers,
 	type BedrockCatalogEntry,
 	type ExtensionMessage,
+	type OrganizationAllowList,
 	type ProviderSettings,
 } from "@roo-code/types"
 import { vscode } from "@/utils/vscode"
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@src/components/ui"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 
-export function BedrockCatalog({
-	apiConfiguration,
-	onSelect,
-}: {
-	apiConfiguration: ProviderSettings
-	onSelect: (arn: string) => void
-}) {
-	const { t } = useAppTranslation()
+const kinds = ["regional", "geographic", "global", "application"] as const
+
+/** The catalog lists any model, so an organization must allow all Bedrock models. */
+export const isBedrockCatalogAllowed = (organizationAllowList?: OrganizationAllowList) =>
+	!organizationAllowList ||
+	organizationAllowList.allowAll ||
+	!!organizationAllowList.providers[providerIdentifiers.bedrock]?.allowAll
+
+/** Loads the models of the user's AWS account in the selected region, on request. */
+export function useBedrockCatalog(apiConfiguration: ProviderSettings) {
 	const [models, setModels] = useState<BedrockCatalogEntry[]>()
 	const [error, setError] = useState(false)
 	const [loading, setLoading] = useState(false)
@@ -48,28 +51,49 @@ export function BedrockCatalog({
 			window.removeEventListener("message", listener)
 		}
 	}, [awsRegion, awsAccessKey, awsSecretKey, awsSessionToken, awsProfile, awsUseProfile, awsUseApiKey])
+
+	const refresh = () => {
+		requestId.current = crypto.randomUUID()
+		setLoading(true)
+		setError(false)
+		setModels(undefined)
+		vscode.postMessage({
+			type: BedrockModelsMessageType.requestBedrockModels,
+			requestId: requestId.current,
+			apiConfiguration: {
+				awsRegion,
+				...(awsUseProfile
+					? { awsProfile, awsUseProfile: true }
+					: { awsAccessKey, awsSecretKey, awsSessionToken, awsUseProfile: false }),
+				awsUseApiKey,
+			},
+		})
+	}
+	const canRefresh = !loading && !!awsRegion && !awsUseApiKey && !(awsUseProfile && !awsProfile?.trim())
+	return { models, error, loading, canRefresh, refresh }
+}
+
+export type BedrockCatalog = ReturnType<typeof useBedrockCatalog>
+
+/** Model picker groups, one per place where AWS processes the requests. */
+export function useBedrockCatalogGroups({ models }: BedrockCatalog, awsRegion?: string) {
+	const { t } = useAppTranslation()
+	return kinds
+		.map((kind) => ({
+			heading: t(`settings:providers.awsCatalogKinds.${kind}`, { region: awsRegion }),
+			options: (models ?? [])
+				.filter((model) => model.kind === kind)
+				.map(({ arn, name }) => ({ value: arn, label: name })),
+		}))
+		.filter(({ options }) => options.length)
+}
+
+export function BedrockCatalogRefresh({ catalog }: { catalog: BedrockCatalog }) {
+	const { t } = useAppTranslation()
+	const { models, error, loading, canRefresh, refresh } = catalog
 	return (
-		<div className="flex flex-col gap-2">
-			<Button
-				variant="secondary"
-				disabled={loading || !awsRegion || awsUseApiKey || (!!awsUseProfile && !awsProfile?.trim())}
-				onClick={() => {
-					requestId.current = crypto.randomUUID()
-					setLoading(true)
-					setError(false)
-					setModels(undefined)
-					vscode.postMessage({
-						type: BedrockModelsMessageType.requestBedrockModels,
-						requestId: requestId.current,
-						apiConfiguration: {
-							awsRegion,
-							...(awsUseProfile
-								? { awsProfile, awsUseProfile: true }
-								: { awsAccessKey, awsSecretKey, awsSessionToken, awsUseProfile: false }),
-							awsUseApiKey,
-						},
-					})
-				}}>
+		<div className="flex flex-col gap-1">
+			<Button variant="secondary" disabled={!canRefresh} onClick={refresh}>
 				{t(loading ? "settings:providers.awsCatalogLoading" : "settings:providers.awsCatalogRefresh")}
 			</Button>
 			<div className="text-sm text-vscode-descriptionForeground">
@@ -81,28 +105,11 @@ export function BedrockCatalog({
 				</div>
 			)}
 			{models && (
-				<>
-					<label className="text-sm" htmlFor="bedrock-catalog">
-						{t("settings:providers.awsCatalogSelect")}
-					</label>
-					{/* Empty value keeps the placeholder visible: picking an entry fills the custom ARN field. */}
-					<Select value="" onValueChange={onSelect} disabled={!models.length}>
-						<SelectTrigger id="bedrock-catalog" className="w-full">
-							<SelectValue
-								placeholder={t(
-									models.length ? "settings:common.select" : "settings:providers.awsCatalogEmpty",
-								)}
-							/>
-						</SelectTrigger>
-						<SelectContent className="w-[var(--radix-select-trigger-width)]">
-							{models.map((model) => (
-								<SelectItem key={model.arn} value={model.arn} className="whitespace-normal break-words">
-									{model.name} — {t(`settings:providers.awsCatalogKinds.${model.kind}`)}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-				</>
+				<div role="status" className="text-sm">
+					{models.length
+						? t("settings:providers.awsCatalogLoaded", { count: models.length })
+						: t("settings:providers.awsCatalogEmpty")}
+				</div>
 			)}
 		</div>
 	)

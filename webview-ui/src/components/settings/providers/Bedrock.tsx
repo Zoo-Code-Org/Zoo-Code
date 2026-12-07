@@ -6,8 +6,7 @@ import {
 	type ProviderSettings,
 	type ModelInfo,
 	type BedrockServiceTier,
-	type OrganizationAllowList,
-	providerIdentifiers,
+	isBedrockFoundationModelArn,
 	resolveBedrockRequestModelId,
 	BEDROCK_REGIONS,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
@@ -21,38 +20,21 @@ import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StandardTooltip } from "@src/components/ui"
 
 import { inputEventTransform, noTransform } from "../transforms"
-import { handleModelChangeSideEffects } from "../utils/providerModelConfig"
-import { BedrockCatalog } from "./BedrockCatalog"
 
 type BedrockProps = {
 	apiConfiguration: ProviderSettings
 	setApiConfigurationField: (field: keyof ProviderSettings, value: ProviderSettings[keyof ProviderSettings]) => void
 	selectedModelInfo?: ModelInfo
-	organizationAllowList?: OrganizationAllowList
 	simplifySettings?: boolean
 }
 
-export const Bedrock = ({
-	apiConfiguration,
-	setApiConfigurationField,
-	selectedModelInfo,
-	organizationAllowList,
-}: BedrockProps) => {
+export const Bedrock = ({ apiConfiguration, setApiConfigurationField, selectedModelInfo }: BedrockProps) => {
 	const { t } = useAppTranslation()
 	const [awsEndpointSelected, setAwsEndpointSelected] = useState(!!apiConfiguration.awsBedrockEndpointEnabled)
-	const allowCatalog =
-		!organizationAllowList ||
-		organizationAllowList.allowAll ||
-		organizationAllowList.providers[providerIdentifiers.bedrock]?.allowAll
-	const requestModelId = resolveBedrockRequestModelId(apiConfiguration) ?? "—"
 	const usesArn = apiConfiguration.apiModelId === "custom-arn" || !!apiConfiguration.awsCustomArn?.trim()
 	// The routing checkboxes apply to an Amazon Ergo foundation-model ARN; any other ARN sets its own route.
 	const isErgoAlias = resolveBedrockErgoRoute(apiConfiguration)?.kind === "alias"
-	const routingNote = !usesArn
-		? "settings:providers.awsBundledModels"
-		: isErgoAlias
-			? undefined
-			: "settings:providers.awsArnRouting"
+	const showRouting = !usesArn || isErgoAlias
 
 	// For a custom ARN, model capabilities come from the model the ARN points to.
 	const capabilityModelId =
@@ -215,7 +197,10 @@ export const Bedrock = ({
 					</div>
 				</div>
 			)}
-			{supportsGlobalInference && (
+			{!showRouting && (
+				<div className="text-sm text-vscode-descriptionForeground">{t("settings:providers.awsArnRouting")}</div>
+			)}
+			{showRouting && supportsGlobalInference && (
 				<div className="flex flex-col gap-1">
 					<Checkbox
 						checked={apiConfiguration.awsUseGlobalInference || false}
@@ -230,33 +215,19 @@ export const Bedrock = ({
 					</div>
 				</div>
 			)}
-			<div className="flex flex-col gap-1">
-				<Checkbox
-					checked={apiConfiguration.awsUseCrossRegionInference || false}
-					onChange={(checked: boolean) => {
-						setApiConfigurationField("awsUseCrossRegionInference", checked)
-					}}>
-					{t("settings:providers.awsCrossRegion")}
-				</Checkbox>
-				<div className="text-sm text-vscode-descriptionForeground">
-					{t("settings:providers.awsCrossRegionDescription")}
+			{showRouting && (
+				<div className="flex flex-col gap-1">
+					<Checkbox
+						checked={apiConfiguration.awsUseCrossRegionInference || false}
+						onChange={(checked: boolean) => {
+							setApiConfigurationField("awsUseCrossRegionInference", checked)
+						}}>
+						{t("settings:providers.awsCrossRegion")}
+					</Checkbox>
+					<div className="text-sm text-vscode-descriptionForeground">
+						{t("settings:providers.awsCrossRegionDescription")}
+					</div>
 				</div>
-			</div>
-			<div className="text-sm break-all" data-testid="bedrock-request-model">
-				{t("settings:providers.awsRequestModelId")} <code>{requestModelId}</code>
-			</div>
-			{routingNote && <div className="text-sm text-vscode-descriptionForeground">{t(routingNote)}</div>}
-			{allowCatalog && (
-				<BedrockCatalog
-					apiConfiguration={apiConfiguration}
-					onSelect={(arn) => {
-						setApiConfigurationField("apiModelId", "custom-arn")
-						// Same as pasting an ARN in the model picker. The current ARN keeps its underlying model.
-						if (arn !== apiConfiguration.awsCustomArn) {
-							handleModelChangeSideEffects(providerIdentifiers.bedrock, arn, setApiConfigurationField)
-						}
-					}}
-				/>
 			)}
 
 			{selectedModelInfo?.supportsPromptCache && (
@@ -319,5 +290,22 @@ export const Bedrock = ({
 				</>
 			)}
 		</>
+	)
+}
+
+/** Shows what Zoo Code sends to AWS when the routing options or the ARN change it. */
+export const BedrockRequestModel = ({ apiConfiguration }: { apiConfiguration: ProviderSettings }) => {
+	const { t } = useAppTranslation()
+	const customArn = apiConfiguration.awsCustomArn?.trim()
+	const requestModelId = resolveBedrockRequestModelId(apiConfiguration)
+	// An ARN sent as it is needs no preview.
+	if (customArn && requestModelId === customArn) return null
+	// A foundation-model ARN sends only the model ID; the region in the ARN sets where AWS processes it.
+	const arnRegion = requestModelId && isBedrockFoundationModelArn(customArn) ? customArn?.split(":")[3] : undefined
+	return (
+		<div className="text-sm break-all" data-testid="bedrock-request-model">
+			{t("settings:providers.awsRequestModelId")} <code>{requestModelId ?? "—"}</code>
+			{arnRegion && ` ${t("settings:providers.awsRequestArnRegion", { region: arnRegion })}`}
+		</div>
 	)
 }

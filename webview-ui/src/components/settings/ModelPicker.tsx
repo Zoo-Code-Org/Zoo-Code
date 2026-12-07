@@ -75,6 +75,8 @@ interface ModelPickerProps {
 	displayTransform?: (value: unknown) => string
 	/** Callback when model changes - useful for side effects like clearing related fields */
 	onModelChange?: (modelId: string) => void
+	/** Extra options below the model list, for example models discovered in the user's account */
+	extraGroups?: { heading: string; options: { value: string; label: string }[] }[]
 }
 
 export const ModelPicker = ({
@@ -93,6 +95,7 @@ export const ModelPicker = ({
 	valueTransform,
 	displayTransform,
 	onModelChange,
+	extraGroups,
 }: ModelPickerProps) => {
 	const { t } = useAppTranslation()
 
@@ -278,14 +281,36 @@ export const ModelPicker = ({
 										</CommandItem>
 									))}
 								</CommandGroup>
+								{extraGroups?.map(({ heading, options }) => (
+									<CommandGroup key={heading} heading={heading}>
+										{options.map(({ value, label }) => (
+											<CommandItem
+												key={value}
+												value={value}
+												keywords={[label]}
+												onSelect={onSelect}>
+												<span className="truncate" title={value}>
+													{label}
+												</span>
+											</CommandItem>
+										))}
+									</CommandGroup>
+								))}
 							</CommandList>
-							{searchValue && !modelIds.includes(searchValue) && (
-								<div className="p-1 border-t border-vscode-input-border">
-									<CommandItem data-testid="use-custom-model" value={searchValue} onSelect={onSelect}>
-										{t("settings:modelPicker.useCustomModel", { modelId: searchValue })}
-									</CommandItem>
-								</div>
-							)}
+							{searchValue &&
+								!modelIds.includes(searchValue) &&
+								!extraGroups?.some(({ options }) =>
+									options.some(({ value }) => value === searchValue),
+								) && (
+									<div className="p-1 border-t border-vscode-input-border">
+										<CommandItem
+											data-testid="use-custom-model"
+											value={searchValue}
+											onSelect={onSelect}>
+											{t("settings:modelPicker.useCustomModel", { modelId: searchValue })}
+										</CommandItem>
+									</div>
+								)}
 						</Command>
 					</PopoverContent>
 				</Popover>

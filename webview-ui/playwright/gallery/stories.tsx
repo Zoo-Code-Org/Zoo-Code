@@ -13,9 +13,9 @@ const mermaidGantt = `gantt
 
 export const stories: Record<string, Story> = {
 	"bedrock-routing": async ({ global = false }) => {
-		const [{ AppProviders }, { Bedrock }, { providerIdentifiers }] = await Promise.all([
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),
-			import("@/components/settings/providers/Bedrock"),
+			import("@/components/settings/ApiOptions"),
 			import("@roo-code/types"),
 		])
 		function Routing() {
@@ -29,12 +29,15 @@ export const stories: Record<string, Story> = {
 				awsUseGlobalInference: global === true,
 			})
 			return (
-				<div className="w-[480px] p-4 flex flex-col gap-3 bg-vscode-editor-background">
-					<Bedrock
+				<div className="w-[480px] p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<ApiOptions
+						uriScheme="vscode"
 						apiConfiguration={config}
 						setApiConfigurationField={(field, value) =>
 							setConfig((previous) => ({ ...previous, [field]: value }))
 						}
+						errorMessage={undefined}
+						setErrorMessage={() => undefined}
 					/>
 				</div>
 			)

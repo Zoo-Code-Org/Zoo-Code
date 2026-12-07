@@ -1,33 +1,45 @@
 import { act, fireEvent, render, screen } from "@/utils/test-utils"
-import { BedrockModelsMessageType, type ProviderSettings } from "@roo-code/types"
+import { BedrockModelsMessageType, type OrganizationAllowList, type ProviderSettings } from "@roo-code/types"
 import { vscode } from "@/utils/vscode"
-import { BedrockCatalog } from "../BedrockCatalog"
+import {
+	BedrockCatalogRefresh,
+	isBedrockCatalogAllowed,
+	useBedrockCatalog,
+	useBedrockCatalogGroups,
+} from "../BedrockCatalog"
 
 vi.mock("@/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
-// Radix Select needs pointer APIs JSDOM lacks; a native select keeps the value wiring testable.
-vi.mock("@src/components/ui", () => ({
-	Select: ({
-		children,
-		value,
-		onValueChange,
-		disabled,
-	}: {
-		children: React.ReactNode
-		value: string
-		onValueChange: (value: string) => void
-		disabled?: boolean
-	}) => (
-		<select value={value} disabled={disabled} onChange={(event) => onValueChange(event.target.value)}>
-			{children}
-		</select>
-	),
-	SelectContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-	SelectItem: ({ children, value }: { children: React.ReactNode; value: string }) => (
-		<option value={value}>{children}</option>
-	),
-	SelectTrigger: ({ children }: { children: React.ReactNode }) => <option value="">{children}</option>,
-	SelectValue: ({ placeholder }: { placeholder: string }) => <>{placeholder}</>,
-}))
+
+// Uses the catalog as ApiOptions does. A native select shows the groups that ApiOptions gives to the model picker.
+function BedrockCatalog({
+	apiConfiguration,
+	onSelect,
+}: {
+	apiConfiguration: ProviderSettings
+	onSelect: (arn: string) => void
+}) {
+	const catalog = useBedrockCatalog(apiConfiguration)
+	const groups = useBedrockCatalogGroups(catalog, apiConfiguration.awsRegion)
+	return (
+		<>
+			<BedrockCatalogRefresh catalog={catalog} />
+			{groups.length > 0 && (
+				<select value="" onChange={(event) => onSelect(event.target.value)}>
+					<option value="" />
+					{groups.map(({ heading, options }) => (
+						<optgroup key={heading} label={heading}>
+							{options.map(({ value, label }) => (
+								<option key={value} value={value}>
+									{label}
+								</option>
+							))}
+						</optgroup>
+					))}
+				</select>
+			)}
+		</>
+	)
+}
 
 beforeEach(() => vi.clearAllMocks())
 
@@ -44,7 +56,7 @@ it.each([{}, { awsRegion: "eu-west-3", awsUseApiKey: true }])(
 it.each([
 	["an empty list", { bedrockModels: [] }],
 	["no model list", {}],
-])("disables refresh while loading and renders an unselectable empty result for %s", (_name, result) => {
+])("disables refresh while loading and reports an empty result for %s", (_name, result) => {
 	const { unmount } = render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} onSelect={vi.fn()} />)
 	fireEvent.click(screen.getByRole("button"))
 	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
@@ -60,8 +72,8 @@ it.each([
 		),
 	)
 	expect(screen.getByRole("button")).toBeEnabled()
-	expect(screen.getByRole("combobox")).toBeDisabled()
-	expect(screen.getByRole("combobox")).toHaveTextContent("settings:providers.awsCatalogEmpty")
+	expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+	expect(screen.getByRole("status")).toHaveTextContent("settings:providers.awsCatalogEmpty")
 	expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 	unmount()
 	expect(vscode.postMessage).toHaveBeenCalledTimes(1)
@@ -169,4 +181,44 @@ it("shows discovery failures and allows retry without claiming availability", ()
 	expect(screen.getByRole("alert")).toBeInTheDocument()
 	expect(screen.getByRole("button")).toBeEnabled()
 	expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+})
+
+it("groups the models by where AWS processes them", () => {
+	render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} onSelect={vi.fn()} />)
+	fireEvent.click(screen.getByRole("button"))
+	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
+	act(() =>
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				data: {
+					type: BedrockModelsMessageType.bedrockModels,
+					requestId: request.requestId,
+					bedrockModels: [
+						{ arn: "app", name: "Team profile", kind: "application" },
+						{ arn: "world", name: "Global model", kind: "global" },
+						{ arn: "here", name: "Regional model", kind: "regional" },
+						{ arn: "eu", name: "EU model", kind: "geographic" },
+					],
+				},
+			}),
+		),
+	)
+	expect(screen.getByRole("status")).toHaveTextContent("settings:providers.awsCatalogLoaded")
+	const groups = [...screen.getByRole("combobox").querySelectorAll("optgroup")]
+	expect(groups.map((group) => [group.label, group.textContent])).toEqual([
+		["settings:providers.awsCatalogKinds.regional", "Regional model"],
+		["settings:providers.awsCatalogKinds.geographic", "EU model"],
+		["settings:providers.awsCatalogKinds.global", "Global model"],
+		["settings:providers.awsCatalogKinds.application", "Team profile"],
+	])
+})
+
+it.each<[OrganizationAllowList | undefined, boolean]>([
+	[undefined, true],
+	[{ allowAll: true, providers: {} }, true],
+	[{ allowAll: false, providers: { bedrock: { allowAll: true } } }, true],
+	[{ allowAll: false, providers: { bedrock: { allowAll: false, models: ["amazon.nova-pro-v1:0"] } } }, false],
+	[{ allowAll: false, providers: {} }, false],
+])("allows the catalog only when all Bedrock models are allowed: %j", (organizationAllowList, allowed) => {
+	expect(isBedrockCatalogAllowed(organizationAllowList)).toBe(allowed)
 })

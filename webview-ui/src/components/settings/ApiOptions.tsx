@@ -104,6 +104,13 @@ import { RateLimitSecondsControl } from "./RateLimitSecondsControl"
 import { ConsecutiveMistakeLimitControl } from "./ConsecutiveMistakeLimitControl"
 import { ToolRepetitionLimitControl } from "./ToolRepetitionLimitControl"
 import { BedrockCustomArn } from "./providers/BedrockCustomArn"
+import { BedrockRequestModel } from "./providers/Bedrock"
+import {
+	BedrockCatalogRefresh,
+	isBedrockCatalogAllowed,
+	useBedrockCatalog,
+	useBedrockCatalogGroups,
+} from "./providers/BedrockCatalog"
 import { buildDocLink } from "@src/utils/docLinks"
 import { BookOpenText } from "lucide-react"
 
@@ -131,6 +138,8 @@ const ApiOptions = ({
 	const { t } = useAppTranslation()
 	const { organizationAllowList, openAiCodexIsAuthenticated, kimiCodeIsAuthenticated, kimiCodeOAuthState } =
 		useExtensionState()
+	const bedrockCatalog = useBedrockCatalog(apiConfiguration)
+	const bedrockCatalogGroups = useBedrockCatalogGroups(bedrockCatalog, apiConfiguration.awsRegion)
 
 	const [customHeaders, setCustomHeaders] = useState<[string, string][]>(() => {
 		const headers = apiConfiguration.openAiHeaders || {}
@@ -563,7 +572,6 @@ const ApiOptions = ({
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							selectedModelInfo={selectedModelInfo}
-							organizationAllowList={organizationAllowList}
 							simplifySettings={fromWelcomeView}
 						/>
 					)}
@@ -765,6 +773,10 @@ const ApiOptions = ({
 					{/* Generic model picker for providers with static models */}
 					{activeSelectedProvider && shouldUseGenericModelPicker(activeSelectedProvider) && (
 						<>
+							{activeSelectedProvider === providerIdentifiers.bedrock &&
+								isBedrockCatalogAllowed(organizationAllowList) && (
+									<BedrockCatalogRefresh catalog={bedrockCatalog} />
+								)}
 							<ModelPicker
 								apiConfiguration={apiConfiguration}
 								setApiConfigurationField={setApiConfigurationField}
@@ -786,6 +798,11 @@ const ApiOptions = ({
 										? toBedrockModelId
 										: undefined
 								}
+								extraGroups={
+									activeSelectedProvider === providerIdentifiers.bedrock
+										? bedrockCatalogGroups
+										: undefined
+								}
 								onModelChange={(modelId) =>
 									handleModelChangeSideEffects(
 										activeSelectedProvider,
@@ -800,6 +817,9 @@ const ApiOptions = ({
 									apiConfiguration={apiConfiguration}
 									setApiConfigurationField={setApiConfigurationField}
 								/>
+							)}
+							{selectedProvider === providerIdentifiers.bedrock && (
+								<BedrockRequestModel apiConfiguration={apiConfiguration} />
 							)}
 						</>
 					)}

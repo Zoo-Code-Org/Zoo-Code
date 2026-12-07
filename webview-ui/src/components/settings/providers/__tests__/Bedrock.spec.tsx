@@ -1,10 +1,7 @@
 import React from "react"
-import { act, render, screen, fireEvent } from "@/utils/test-utils"
-import { Bedrock } from "../Bedrock"
-import { BedrockModelsMessageType, type ProviderSettings, type OrganizationAllowList } from "@roo-code/types"
-import { vscode } from "@/utils/vscode"
-
-vi.mock("@/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
+import { render, screen, fireEvent } from "@/utils/test-utils"
+import { Bedrock, BedrockRequestModel } from "../Bedrock"
+import { type ProviderSettings } from "@roo-code/types"
 
 // Mock the vscrui Checkbox component
 vi.mock("vscrui", () => ({
@@ -88,106 +85,49 @@ describe("Bedrock Component", () => {
 		vi.clearAllMocks()
 	})
 
-	it.each([
-		["arn:aws:bedrock:eu-west-3::foundation-model/amazon.nova-pro-v1:0", "amazon.nova-pro-v1:0"],
-		[
-			"arn:aws:bedrock:eu-west-3:123456789012:application-inference-profile/custom",
-			"arn:aws:bedrock:eu-west-3:123456789012:application-inference-profile/custom",
-		],
-	])("previews custom ARN routing without applying checkbox prefixes: %s", (awsCustomArn, expected) => {
-		render(
-			<Bedrock
-				apiConfiguration={{
-					awsCustomArn,
-					awsRegion: "eu-west-3",
-					awsUseCrossRegionInference: true,
-					awsUseGlobalInference: true,
-				}}
-				setApiConfigurationField={mockSetApiConfigurationField}
-			/>,
-		)
-		expect(screen.getByTestId("bedrock-request-model").querySelector("code")?.textContent).toBe(expected)
-		expect(screen.getByText("settings:providers.awsArnRouting")).toBeInTheDocument()
-		expect(mockSetApiConfigurationField).not.toHaveBeenCalled()
-	})
-
-	it.each([undefined, "", "   "])(
-		"shows a placeholder and ARN guidance while the custom ARN is still empty: %j",
-		(awsCustomArn) => {
-			render(
-				<Bedrock
-					apiConfiguration={{
-						apiModelId: "custom-arn",
-						awsCustomArn,
-						awsRegion: "eu-west-3",
-						awsUseCrossRegionInference: true,
-					}}
-					setApiConfigurationField={mockSetApiConfigurationField}
-				/>,
-			)
-			expect(screen.getByTestId("bedrock-request-model").querySelector("code")?.textContent).toBe("—")
-			expect(screen.getByText("settings:providers.awsArnRouting")).toBeInTheDocument()
-		},
-	)
-
-	it.each<[OrganizationAllowList, boolean]>([
-		[{ allowAll: true, providers: {} }, true],
-		[{ allowAll: false, providers: { bedrock: { allowAll: true } } }, true],
-		[{ allowAll: false, providers: { bedrock: { allowAll: false, models: ["amazon.nova-pro-v1:0"] } } }, false],
-		[{ allowAll: false, providers: {} }, false],
-	])("respects organization catalog restrictions: %j", (organizationAllowList, visible) => {
-		render(
-			<Bedrock
-				apiConfiguration={{ awsRegion: "eu-west-3" }}
-				organizationAllowList={organizationAllowList}
-				setApiConfigurationField={mockSetApiConfigurationField}
-			/>,
-		)
-		expect(!!screen.queryByRole("button", { name: "settings:providers.awsCatalogRefresh" })).toBe(visible)
-	})
-
-	const discoveredArn = "arn:aws:bedrock:eu-west-3:123456789012:inference-profile/eu.model"
-
-	const selectDiscoveredArn = (apiConfiguration: ProviderSettings) => {
-		render(<Bedrock apiConfiguration={apiConfiguration} setApiConfigurationField={mockSetApiConfigurationField} />)
-		fireEvent.click(screen.getByRole("button", { name: "settings:providers.awsCatalogRefresh" }))
-		const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
-		const arn = discoveredArn
-		act(() =>
-			window.dispatchEvent(
-				new MessageEvent("message", {
-					data: {
-						type: BedrockModelsMessageType.bedrockModels,
-						requestId: request.requestId,
-						bedrockModels: [{ arn, name: "Discovered", kind: "geographic" }],
-					},
-				}),
-			),
-		)
-		const catalogSelect = screen.getByRole("option", { name: /Discovered/ }).closest("select")!
-		fireEvent.change(catalogSelect, { target: { value: arn } })
+	const requestModel = (apiConfiguration: ProviderSettings) => {
+		render(<BedrockRequestModel apiConfiguration={apiConfiguration} />)
+		return screen.queryByTestId("bedrock-request-model")
 	}
 
-	it("selects a discovered ARN into the edit buffer without saving or enabling routing", () => {
-		selectDiscoveredArn({ awsRegion: "eu-west-3", awsCustomArnBaseModelId: "other", modelMaxTokens: 8192 })
-
-		// A new ARN starts from detection again, matching manual ARN entry.
-		expect(mockSetApiConfigurationField.mock.calls).toEqual([
-			["apiModelId", "custom-arn"],
-			["awsCustomArn", discoveredArn],
-			["awsCustomArnBaseModelId", ""],
-			["awsModelContextWindow", undefined],
-			["reasoningEffort", undefined],
-			["modelMaxTokens", undefined],
-			["modelMaxThinkingTokens", undefined],
-		])
-		expect(vscode.postMessage).toHaveBeenCalledTimes(1)
+	it.each<[ProviderSettings, string]>([
+		// A foundation-model ARN sends the model ID, so the preview names the region from the ARN.
+		[{ awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/amazon.nova-pro-v1:0" }, "amazon.nova-pro-v1:0"],
+		[{ apiModelId: "custom-arn", awsCustomArn: undefined }, "—"],
+		[{ apiModelId: "custom-arn", awsCustomArn: "   " }, "—"],
+		[{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0" }, "anthropic.claude-sonnet-4-5-20250929-v1:0"],
+		[
+			{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0", awsUseCrossRegionInference: true },
+			"eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+		],
+		[
+			{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0", awsUseGlobalInference: true },
+			"global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+		],
+		// Amazon Ergo 1.0 has only US and Global profiles, so the preview follows its own route.
+		[{ apiModelId: "amazon.ergo-1.0", awsUseCrossRegionInference: true }, "—"],
+		[{ apiModelId: "amazon.ergo-1.0", awsUseGlobalInference: true }, "global.amazon.ergo-1.0"],
+		[
+			{ apiModelId: "amazon.ergo-1.0", awsRegion: "us-east-1", awsUseCrossRegionInference: true },
+			"us.amazon.ergo-1.0",
+		],
+		// An invalid route sends nothing, so the preview names no region.
+		[{ awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/amazon.ergo-1.0" }, "—"],
+	])("previews the model ID sent to AWS for %j", (settings, expected) => {
+		const preview = requestModel({ awsRegion: "eu-west-3", ...settings })
+		expect(preview?.querySelector("code")?.textContent).toBe(expected)
+		expect(!!screen.queryByText(/settings:providers.awsRequestArnRegion/)).toBe(
+			!!settings.awsCustomArn?.trim() && expected !== "—",
+		)
 	})
 
-	it("keeps the underlying model choice when the current ARN is selected again", () => {
-		selectDiscoveredArn({ awsRegion: "eu-west-3", awsCustomArn: discoveredArn, awsCustomArnBaseModelId: "other" })
-
-		expect(mockSetApiConfigurationField.mock.calls).toEqual([["apiModelId", "custom-arn"]])
+	it("hides the preview when the ARN is sent unchanged", () => {
+		expect(
+			requestModel({
+				awsCustomArn: " arn:aws:bedrock:eu-west-3:123456789012:application-inference-profile/custom ",
+				awsUseGlobalInference: true,
+			}),
+		).toBeNull()
 	})
 
 	it.each(["awsGlobalInference", "awsCrossRegion"])("buffers explicit routing opt-in: %s", (label) => {
@@ -197,61 +137,13 @@ describe("Bedrock Component", () => {
 				setApiConfigurationField={mockSetApiConfigurationField}
 			/>,
 		)
+		expect(screen.queryByText("settings:providers.awsArnRouting")).not.toBeInTheDocument()
 		fireEvent.click(screen.getByLabelText(`settings:providers.${label}`))
 		expect(mockSetApiConfigurationField).toHaveBeenCalledWith(
 			label === "awsGlobalInference" ? "awsUseGlobalInference" : "awsUseCrossRegionInference",
 			true,
 		)
-		expect(vscode.postMessage).not.toHaveBeenCalled()
 	})
-
-	it.each([
-		[false, false, "anthropic.claude-sonnet-4-5-20250929-v1:0"],
-		[true, false, "eu.anthropic.claude-sonnet-4-5-20250929-v1:0"],
-		[true, true, "global.anthropic.claude-sonnet-4-5-20250929-v1:0"],
-	] as const)(
-		"previews the effective model for cross-region=%s global=%s",
-		(awsUseCrossRegionInference, awsUseGlobalInference, expected) => {
-			render(
-				<Bedrock
-					apiConfiguration={{
-						apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0",
-						awsRegion: "eu-west-3",
-						awsUseCrossRegionInference,
-						awsUseGlobalInference,
-					}}
-					setApiConfigurationField={mockSetApiConfigurationField}
-				/>,
-			)
-			expect(screen.getByTestId("bedrock-request-model")).toHaveTextContent(expected)
-			expect(screen.getByText("settings:providers.awsGlobalInferenceDescription")).toBeInTheDocument()
-			expect(screen.getByText("settings:providers.awsCrossRegionDescription")).toBeInTheDocument()
-			expect(mockSetApiConfigurationField).not.toHaveBeenCalled()
-		},
-	)
-
-	// Amazon Ergo 1.0 has only US and Global profiles, so the preview follows its own route.
-	it.each([
-		["eu-west-3", true, false, "—"],
-		["eu-west-3", false, true, "global.amazon.ergo-1.0"],
-		["us-east-1", true, false, "us.amazon.ergo-1.0"],
-	] as const)(
-		"previews the Ergo route in %s for cross-region=%s global=%s",
-		(awsRegion, awsUseCrossRegionInference, awsUseGlobalInference, expected) => {
-			render(
-				<Bedrock
-					apiConfiguration={{
-						apiModelId: "amazon.ergo-1.0",
-						awsRegion,
-						awsUseCrossRegionInference,
-						awsUseGlobalInference,
-					}}
-					setApiConfigurationField={mockSetApiConfigurationField}
-				/>,
-			)
-			expect(screen.getByTestId("bedrock-request-model").querySelector("code")?.textContent).toBe(expected)
-		},
-	)
 
 	it.each([
 		["foundation-model/amazon.ergo-1.0", true],
@@ -279,6 +171,8 @@ describe("Bedrock Component", () => {
 			expect(screen.queryByText("settings:providers.awsArnRouting")).not.toBeInTheDocument()
 		} else {
 			expect(checkbox).not.toBeInTheDocument()
+			// The ARN sets the route, so the geographic checkbox has no effect either.
+			expect(screen.queryByTestId("checkbox-input-settings:providers.awscrossregion")).not.toBeInTheDocument()
 			expect(screen.getByText("settings:providers.awsArnRouting")).toBeInTheDocument()
 		}
 	})
