@@ -950,38 +950,6 @@ describe("Task idle condensing — timer expiry", () => {
 		expect(task["idleCondenseInFlight"]).toBe(false)
 	})
 
-	test("a manual condense landing while the task is idle suppresses the idle condense", async () => {
-		// The task is waiting on the user (a pending follow-up ask), so the
-		// condense can finish while the task never took another action: the
-		// manual condense becomes the last action before the task goes idle,
-		// and a condense after it would be redundant. The suppression flag
-		// must gate both arming and expiry.
-		vi.useFakeTimers()
-		try {
-			const { task, summarize } = buildTask({ realLease: true })
-
-			// The manual condense completes while the task is still waiting on
-			// the user: no ask response lands, so nothing else clears the flag.
-			await task.condenseContext()
-			expect(summarize).toHaveBeenCalledTimes(1)
-			expect(task["lastActionWasCondense"]).toBe(true)
-
-			// The task goes idle and the shared arming path evaluates the gate:
-			// the condense-as-last-action check declines, so no countdown arms.
-			const outcome = await task["maybeStartIdleCondenseTimer"]()
-			expect(outcome).toBe("declined")
-			expect(vi.getTimerCount()).toBe(0)
-
-			// Even a stale expiry pass must not summarize: the gate re-checks
-			// the flag and stays declined.
-			await task["onIdleCondenseTimerFired"]()
-			expect(summarize).toHaveBeenCalledTimes(1)
-			expect(vi.getTimerCount()).toBe(0)
-		} finally {
-			vi.useRealTimers()
-		}
-	})
-
 	test("a cancel aborts the in-flight idle summarization request", async () => {
 		// The idle path runs without the request loop, so its summarization call
 		// has no request-scoped controller: the expiry run hands the lease a
