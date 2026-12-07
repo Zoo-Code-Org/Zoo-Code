@@ -7798,26 +7798,41 @@ describe("Cline", () => {
 	})
 
 	describe("startTask", () => {
-		it("does not start the model when it cannot persist the initial prompt", async () => {
-			const task = new Task({
-				provider: mockProvider,
-				apiConfiguration: mockApiConfig,
-				task: "new task",
-				startTask: false,
-			})
-			const failure = new Error("Configured storage unavailable")
-			vi.mocked(getTaskDirectoryPath).mockRejectedValueOnce(failure)
-			const notification = vi.spyOn(vscode.window, "showErrorMessage")
-			const loop = vi.spyOn(getTaskTestAccess(task), "initiateTaskLoop").mockResolvedValue(undefined)
-
-			await expect(getTaskTestAccess(task).startTask("new task")).rejects.toThrow(
-				"The initial task prompt could not be saved",
-			)
-			expect(notification).toHaveBeenCalledWith(
-				"Zoo could not save this task's chat history. Configured storage unavailable",
-			)
-			expect(loop).not.toHaveBeenCalled()
-		})
+		it.each(["yesButtonClicked", "noButtonClicked"] as const)(
+			"waits for an explicit %s after the initial save fails",
+			async (response) => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "new task",
+					startTask: false,
+				})
+				const failure = new Error("Configured storage unavailable")
+				vi.mocked(getTaskDirectoryPath).mockRejectedValueOnce(failure)
+				const notification = vi.spyOn(vscode.window, "showErrorMessage")
+				const loop = vi.spyOn(getTaskTestAccess(task), "initiateTaskLoop").mockResolvedValue(undefined)
+				const ask = vi.spyOn(task, "ask")
+				const { default: realWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
+				vi.mocked(pWaitFor).mockImplementationOnce(realWaitFor)
+				const start = task.run()
+				await vi.waitFor(() => expect(task.clineMessages.at(-1)).toMatchObject({ ask: "api_req_failed" }))
+				expect(ask).toHaveBeenCalledWith(
+					"api_req_failed",
+					expect.stringContaining("has not been sent"),
+					undefined,
+					undefined,
+					true,
+				)
+				expect(notification).toHaveBeenCalledWith(
+					"Zoo could not save this task's chat history. Configured storage unavailable",
+				)
+				expect(loop).not.toHaveBeenCalled()
+				task.handleWebviewAskResponse(response)
+				await start
+				expect(loop).toHaveBeenCalledTimes(response === "yesButtonClicked" ? 1 : 0)
+				expect(task.clineMessages.filter((message) => message.text === "new task")).toHaveLength(1)
+			},
+		)
 
 		it("rejects checkpoint restore before rewinding when task history storage is unavailable", async () => {
 			const task = new Task({

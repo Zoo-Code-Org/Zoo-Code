@@ -1,3 +1,5 @@
+import path from "node:path"
+import os from "node:os"
 import * as vscode from "vscode"
 import { makeWorkspaceConfiguration } from "../../test-utils/vscode"
 
@@ -166,3 +168,82 @@ describe("getStorageBasePath - customStoragePath", () => {
 		expect(showErrorSpy).not.toHaveBeenCalled()
 	})
 })
+
+describe("getTaskDirectoryPath writable guard", () => {
+	it.each([true, false, undefined])(
+		"checks task permissions only when required (requireWritable=%s)",
+		async (requireWritable) => {
+			const base = path.resolve("configured-storage")
+			const task = path.join(base, "tasks", "test-task")
+			const fs = await import("fs/promises")
+			const { getTaskDirectoryPath } = await import("../storage")
+			const config = vi
+				.spyOn(vscode.workspace, "getConfiguration")
+				.mockReturnValue(makeWorkspaceConfiguration({ customStoragePath: base }))
+			const access = vi.mocked(fs.access)
+			access.mockClear()
+			const denied = Object.assign(new Error("Task directory is read-only"), { code: "EACCES" })
+			try {
+				access.mockResolvedValueOnce(undefined)
+				if (requireWritable) {
+					access.mockRejectedValueOnce(denied)
+					await expect(getTaskDirectoryPath("fallback", "test-task", { requireWritable })).rejects.toBe(
+						denied,
+					)
+					expect(access).toHaveBeenNthCalledWith(
+						2,
+						task,
+						fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK,
+					)
+				} else {
+					await expect(
+						getTaskDirectoryPath(
+							"fallback",
+							"test-task",
+							requireWritable === undefined ? undefined : { requireWritable },
+						),
+					).resolves.toBe(task)
+					expect(access).toHaveBeenCalledOnce()
+				}
+				expect(access).toHaveBeenNthCalledWith(
+					1,
+					base,
+					fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK,
+				)
+				access.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+				await expect(getTaskDirectoryPath("fallback", "test-task", { requireWritable: true })).resolves.toBe(
+					task,
+				)
+			} finally {
+				config.mockRestore()
+			}
+		},
+	)
+})
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+	"enforces write access on a real read-only task directory",
+	async () => {
+		const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const fs = await import("fs/promises")
+		const { getTaskDirectoryPath } = await import("../storage")
+		const base = await actual.mkdtemp(path.join(os.tmpdir(), "zoo-storage-mode-"))
+		const task = path.join(base, "tasks", "readonly")
+		const config = vi
+			.spyOn(vscode.workspace, "getConfiguration")
+			.mockReturnValue(makeWorkspaceConfiguration({ customStoragePath: base }))
+		try {
+			await actual.mkdir(task, { recursive: true })
+			await actual.chmod(task, 0o500)
+			vi.mocked(fs.mkdir).mockImplementationOnce(actual.mkdir).mockImplementationOnce(actual.mkdir)
+			vi.mocked(fs.access).mockImplementationOnce(actual.access).mockImplementationOnce(actual.access)
+			await expect(getTaskDirectoryPath("fallback", "readonly", { requireWritable: true })).rejects.toMatchObject(
+				{ code: "EACCES" },
+			)
+		} finally {
+			config.mockRestore()
+			await actual.chmod(task, 0o700)
+			await actual.rm(base, { recursive: true, force: true })
+		}
+	},
+)

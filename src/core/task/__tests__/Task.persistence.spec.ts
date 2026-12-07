@@ -975,6 +975,35 @@ describe("Task persistence", () => {
 
 	// ── saveClineMessages ────────────────────────────────────────────────
 
+	describe("history save notifications", () => {
+		it.each(["chat", "API"] as const)("reports a %s failure once until the next successful write", async (kind) => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.clineMessages = [{ ts: 1, type: "say", say: "text", text: "test task" }]
+			const notify = vi.mocked(vscode.window.showErrorMessage)
+			notify.mockClear()
+			const write = kind === "chat" ? mockSaveTaskMessages : mockSaveApiMessages
+			const persist = () => (kind === "chat" ? task["saveClineMessages"]() : task["saveApiConversationHistory"]())
+			const failure = new Error("write failed")
+			write
+				.mockRejectedValueOnce(failure)
+				.mockRejectedValueOnce(failure)
+				.mockResolvedValueOnce(undefined)
+				.mockRejectedValueOnce(failure)
+
+			await expect(persist()).resolves.toBe(false)
+			await expect(persist()).resolves.toBe(false)
+			expect(notify.mock.calls).toEqual([["Zoo could not save this task's " + kind + " history. write failed"]])
+			await expect(persist()).resolves.toBe(true)
+			await expect(persist()).resolves.toBe(false)
+			expect(notify).toHaveBeenCalledTimes(2)
+		})
+	})
+
 	describe("saveClineMessages", () => {
 		it("returns true on success", async () => {
 			mockSaveTaskMessages.mockResolvedValueOnce([])

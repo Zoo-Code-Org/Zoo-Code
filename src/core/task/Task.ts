@@ -3135,7 +3135,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
 			await this.say("text", task, images)
-			if (this.unsavedHistory.has("chat")) throw new Error("The initial task prompt could not be saved")
+			while (this.unsavedHistory.has("chat")) {
+				// Reuse the pre-request retry controls so both chat and CLI can retry this task.
+				const { response } = await this.ask(
+					"api_req_failed",
+					"Zoo could not save the initial task prompt. Fix the task storage location, then retry. The prompt has not been sent.",
+					undefined,
+					undefined,
+					true,
+				)
+				if (response !== "yesButtonClicked" || this.abort || this.abandoned) return
+				await this.say("api_req_retried")
+				if (this.abort || this.abandoned) return
+			}
 
 			// Check for too many MCP tools and warn the user
 			const { enabledToolCount, enabledServerCount } = await this.getEnabledMcpToolsCount()

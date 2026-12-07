@@ -39,3 +39,37 @@ it("queues same-process writes to one file without blocking other files", async 
 	await releaseAfter()
 	expect(held.size).toBe(0)
 })
+
+it("releases the same-path queue after a queued acquisition rejects", async () => {
+	const failure = new Error("lock unavailable")
+	const path = "queued-lock-error.json"
+	const lock = vi.mocked(lockfile.lock)
+	const first = vi.fn().mockResolvedValue(undefined)
+	const last = vi.fn().mockResolvedValue(undefined)
+	lock.mockResolvedValueOnce(first).mockRejectedValueOnce(failure).mockResolvedValueOnce(last)
+	const release = await acquireFileLock(path)
+	const rejected = expect(acquireFileLock(path)).rejects.toBe(failure)
+	const waiting = acquireFileLock(path)
+	await release()
+	await rejected
+	await (
+		await waiting
+	)()
+	expect(first).toHaveBeenCalledOnce()
+	expect(last).toHaveBeenCalledOnce()
+})
+
+it("releases the same-path queue when the advisory release rejects", async () => {
+	const failure = new Error("release unavailable")
+	const path = "release-lock-error.json"
+	const lock = vi.mocked(lockfile.lock)
+	const last = vi.fn().mockResolvedValue(undefined)
+	lock.mockResolvedValueOnce(vi.fn().mockRejectedValue(failure)).mockResolvedValueOnce(last)
+	const release = await acquireFileLock(path)
+	const waiting = acquireFileLock(path)
+	await expect(release()).rejects.toBe(failure)
+	await (
+		await waiting
+	)()
+	expect(last).toHaveBeenCalledOnce()
+})
