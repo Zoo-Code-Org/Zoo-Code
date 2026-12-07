@@ -562,17 +562,16 @@
 		"awsRequestModelId": "发送到 AWS：",
 		"awsRequestArnRegion": "（区域 {{region}}，来自 ARN）",
 		"awsArnRouting": "所选 ARN 决定 AWS 在何处处理请求，因此路由选项不适用。应用程序配置文件使用其包含的模型或配置文件的路由。",
-		"awsCatalogRefresh": "从你的 AWS 账户加载模型",
+		"awsCatalogOpen": "从你的 AWS 账户选择 ARN",
 		"awsCatalogLoading": "正在从 AWS 加载模型…",
-		"awsCatalogDescription": "将 AWS 在所选区域为你的账户列出的模型和推理配置文件添加到模型列表。需要具有 bedrock:ListFoundationModels 和 bedrock:ListInferenceProfiles 权限的 IAM 凭证或配置文件。该列表不会检查模型使用权限或工具支持。",
+		"awsCatalogDescription": "显示 AWS 在所选区域为你的账户列出的模型和推理配置文件。需要具有 bedrock:ListFoundationModels 和 bedrock:ListInferenceProfiles 权限的 IAM 凭证或配置文件。该列表不检查模型使用权限或工具支持。",
 		"awsCatalogError": "无法加载模型。请检查 IAM 凭证/配置文件、网络访问和列表权限。",
-		"awsCatalogLoaded": "已添加到模型列表的模型和配置文件：{{count}}。",
 		"awsCatalogEmpty": "AWS 未返回此区域可用的模型。",
 		"awsCatalogKinds": {
-			"regional": "你的 AWS 账户：仅在 {{region}} 处理",
-			"geographic": "你的 AWS 账户：在同一地理范围内处理（eu.、us.、…）",
-			"global": "你的 AWS 账户：在全球处理",
-			"application": "你的 AWS 账户：应用程序配置文件"
+			"regional": "仅在 {{region}} 处理",
+			"geographic": "在每个配置文件下方显示的区域处理",
+			"global": "在全球范围处理",
+			"application": "应用程序推理配置文件"
 		},
 		"awsServiceTier": "服务层级",
 		"awsServiceTierStandard": "Standard",

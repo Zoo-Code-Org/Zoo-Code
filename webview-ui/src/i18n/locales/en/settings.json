@@ -636,17 +636,16 @@
 		"awsRequestModelId": "Sent to AWS:",
 		"awsRequestArnRegion": "(region {{region}}, from the ARN)",
 		"awsArnRouting": "The selected ARN sets where AWS processes requests, so the routing options do not apply. An application profile uses the routing of the model or profile that it contains.",
-		"awsCatalogRefresh": "Load models from your AWS account",
+		"awsCatalogOpen": "Choose an ARN from your AWS account",
 		"awsCatalogLoading": "Loading models from AWS…",
-		"awsCatalogDescription": "Adds the models and inference profiles that AWS lists for your account in the selected region to the model list. Requires IAM credentials or a profile with bedrock:ListFoundationModels and bedrock:ListInferenceProfiles. The list does not check the permission to use a model or tool support.",
+		"awsCatalogDescription": "Shows the models and inference profiles that AWS lists for your account in the selected region. Requires IAM credentials or a profile with bedrock:ListFoundationModels and bedrock:ListInferenceProfiles. The list does not check the permission to use a model or tool support.",
 		"awsCatalogError": "Could not load the models. Check IAM credentials/profile, network access, and listing permissions.",
-		"awsCatalogLoaded": "Models and profiles added to the model list: {{count}}.",
 		"awsCatalogEmpty": "AWS returned no usable model for this region.",
 		"awsCatalogKinds": {
-			"regional": "Your AWS account: processed in {{region}} only",
-			"geographic": "Your AWS account: processed in one geography (eu., us., …)",
-			"global": "Your AWS account: processed worldwide",
-			"application": "Your AWS account: application profiles"
+			"regional": "Processed in {{region}} only",
+			"geographic": "Processed in the regions shown under each profile",
+			"global": "Processed worldwide",
+			"application": "Application inference profiles"
 		},
 		"awsServiceTier": "Service Tier",
 		"awsServiceTierStandard": "Standard",

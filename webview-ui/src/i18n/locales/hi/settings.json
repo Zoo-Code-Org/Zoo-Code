@@ -563,17 +563,16 @@
 		"awsRequestModelId": "AWS को भेजा गया:",
 		"awsRequestArnRegion": "(क्षेत्र {{region}}, ARN से)",
 		"awsArnRouting": "चयनित ARN तय करता है कि AWS अनुरोधों को कहाँ संसाधित करता है, इसलिए रूटिंग विकल्प लागू नहीं होते। एक एप्लिकेशन प्रोफ़ाइल उसमें शामिल मॉडल या प्रोफ़ाइल की रूटिंग का उपयोग करती है।",
-		"awsCatalogRefresh": "अपने AWS खाते से मॉडल लोड करें",
+		"awsCatalogOpen": "अपने AWS खाते से एक ARN चुनें",
 		"awsCatalogLoading": "AWS से मॉडल लोड हो रहे हैं…",
-		"awsCatalogDescription": "चयनित क्षेत्र में AWS आपके खाते के लिए जिन मॉडलों और अनुमान प्रोफ़ाइलों को सूचीबद्ध करता है, उन्हें मॉडल सूची में जोड़ता है। bedrock:ListFoundationModels और bedrock:ListInferenceProfiles वाले IAM क्रेडेंशियल या प्रोफ़ाइल की आवश्यकता है। सूची किसी मॉडल के उपयोग की अनुमति या टूल समर्थन की जाँच नहीं करती।",
+		"awsCatalogDescription": "चयनित क्षेत्र में आपके खाते के लिए AWS द्वारा सूचीबद्ध मॉडल और इन्फ़रेंस प्रोफ़ाइल दिखाता है। bedrock:ListFoundationModels और bedrock:ListInferenceProfiles वाले IAM क्रेडेंशियल या प्रोफ़ाइल आवश्यक हैं। सूची किसी मॉडल के उपयोग की अनुमति या टूल समर्थन की जाँच नहीं करती।",
 		"awsCatalogError": "मॉडल लोड नहीं हो सके। IAM क्रेडेंशियल/प्रोफ़ाइल, नेटवर्क एक्सेस और सूची अनुमतियाँ जाँचें।",
-		"awsCatalogLoaded": "मॉडल सूची में जोड़े गए मॉडल और प्रोफ़ाइल: {{count}}।",
 		"awsCatalogEmpty": "AWS ने इस क्षेत्र के लिए कोई उपयोग योग्य मॉडल नहीं लौटाया।",
 		"awsCatalogKinds": {
-			"regional": "आपका AWS खाता: केवल {{region}} में संसाधित",
-			"geographic": "आपका AWS खाता: एक भौगोलिक क्षेत्र में संसाधित (eu., us., …)",
-			"global": "आपका AWS खाता: दुनिया भर में संसाधित",
-			"application": "आपका AWS खाता: एप्लिकेशन प्रोफ़ाइल"
+			"regional": "केवल {{region}} में प्रोसेस किया गया",
+			"geographic": "प्रत्येक प्रोफ़ाइल के नीचे दिखाए गए क्षेत्रों में प्रोसेस किया गया",
+			"global": "दुनिया भर में प्रोसेस किया गया",
+			"application": "एप्लिकेशन इन्फ़रेंस प्रोफ़ाइल"
 		},
 		"awsServiceTier": "सेवा स्तर",
 		"awsServiceTierStandard": "Standard",

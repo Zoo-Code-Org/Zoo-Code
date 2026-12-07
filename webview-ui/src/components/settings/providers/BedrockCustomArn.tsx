@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import { VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 
 import {
+	type OrganizationAllowList,
 	type ProviderSettings,
 	BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL,
 	BEDROCK_DEFAULT_CONTEXT,
@@ -15,6 +16,8 @@ import { validateBedrockArn } from "@src/utils/validate"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@src/components/ui"
 
+import { BedrockArnPicker, isBedrockCatalogAllowed } from "./BedrockCatalog"
+
 const baseModelIds = Object.keys(bedrockModels).sort((a, b) => a.localeCompare(b))
 
 const toPositiveInteger = (value: string): number | undefined => {
@@ -25,9 +28,15 @@ const toPositiveInteger = (value: string): number | undefined => {
 type BedrockCustomArnProps = {
 	apiConfiguration: ProviderSettings
 	setApiConfigurationField: (field: keyof ProviderSettings, value: ProviderSettings[keyof ProviderSettings]) => void
+	/** Required, so that a caller cannot leave it out by mistake: undefined means no organization limit. */
+	organizationAllowList: OrganizationAllowList | undefined
 }
 
-export const BedrockCustomArn = ({ apiConfiguration, setApiConfigurationField }: BedrockCustomArnProps) => {
+export const BedrockCustomArn = ({
+	apiConfiguration,
+	setApiConfigurationField,
+	organizationAllowList,
+}: BedrockCustomArnProps) => {
 	const { t } = useAppTranslation()
 
 	const validation = useMemo(() => {
@@ -58,24 +67,39 @@ export const BedrockCustomArn = ({ apiConfiguration, setApiConfigurationField }:
 
 	// The underlying model and limits belong to one ARN, so a different ARN starts from detection again.
 	const onArnInput = (value: string) => {
-		if (value === (apiConfiguration.awsCustomArn ?? "")) {
+		const currentArn = apiConfiguration.awsCustomArn ?? ""
+		if (value === currentArn) {
 			return
 		}
 		setApiConfigurationField("awsCustomArn", value)
+		// Spaces around the ARN do not change the model, so the underlying model and limits stay.
+		if (value.trim() === currentArn.trim()) {
+			return
+		}
 		setApiConfigurationField("awsCustomArnBaseModelId", "")
 		resetModelSettings()
 	}
 
+	const arnField = (
+		<VSCodeTextField
+			value={apiConfiguration.awsCustomArn || ""}
+			onInput={(e) => onArnInput((e.target as HTMLInputElement).value)}
+			placeholder={t("settings:placeholders.customArn")}
+			className="w-full"
+			data-testid="custom-arn-input">
+			<label className="block font-medium mb-1">{t("settings:labels.customArn")}</label>
+		</VSCodeTextField>
+	)
+
 	return (
 		<>
-			<VSCodeTextField
-				value={apiConfiguration.awsCustomArn || ""}
-				onInput={(e) => onArnInput((e.target as HTMLInputElement).value)}
-				placeholder={t("settings:placeholders.customArn")}
-				className="w-full"
-				data-testid="custom-arn-input">
-				<label className="block font-medium mb-1">{t("settings:labels.customArn")}</label>
-			</VSCodeTextField>
+			{isBedrockCatalogAllowed(organizationAllowList) ? (
+				<BedrockArnPicker apiConfiguration={apiConfiguration} onSelect={onArnInput}>
+					{arnField}
+				</BedrockArnPicker>
+			) : (
+				arnField
+			)}
 			<div className="text-sm text-vscode-descriptionForeground -mt-2">
 				{t("settings:providers.awsCustomArnUse")}
 				<ul className="list-disc pl-5 mt-1">

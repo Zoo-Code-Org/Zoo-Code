@@ -1,112 +1,94 @@
+import userEvent from "@testing-library/user-event"
+
 import { act, fireEvent, render, screen } from "@/utils/test-utils"
-import { BedrockModelsMessageType, type OrganizationAllowList, type ProviderSettings } from "@roo-code/types"
-import { vscode } from "@/utils/vscode"
 import {
-	BedrockCatalogRefresh,
-	isBedrockCatalogAllowed,
-	useBedrockCatalog,
-	useBedrockCatalogGroups,
-} from "../BedrockCatalog"
+	BedrockModelsMessageType,
+	type BedrockCatalogEntry,
+	type OrganizationAllowList,
+	type ProviderSettings,
+} from "@roo-code/types"
+import { vscode } from "@/utils/vscode"
+import { BedrockArnPicker, isBedrockCatalogAllowed } from "../BedrockCatalog"
 
 vi.mock("@/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 
-// Uses the catalog as ApiOptions does, and lists the groups that ApiOptions gives to the model picker.
-function BedrockCatalog({
-	apiConfiguration,
-	organizationAllowList,
-}: {
-	apiConfiguration: ProviderSettings
-	organizationAllowList?: OrganizationAllowList
-}) {
-	const catalog = useBedrockCatalog(apiConfiguration)
-	const groups = useBedrockCatalogGroups(catalog, apiConfiguration.awsRegion, organizationAllowList)
-	return (
-		<>
-			<BedrockCatalogRefresh catalog={catalog} />
-			{groups.map(({ heading, options }) => (
-				<section key={heading} aria-label={heading}>
-					{options.map(({ value, label }) => (
-						<p key={value}>{label}</p>
-					))}
-				</section>
-			))}
-		</>
-	)
-}
+Element.prototype.scrollIntoView = vi.fn()
 
-const groupList = () =>
-	screen.queryAllByRole("region").map((group) => [group.getAttribute("aria-label"), group.textContent])
-
-beforeEach(() => vi.clearAllMocks())
-
-it.each([{}, { awsRegion: "eu-west-3", awsUseApiKey: true }])(
-	"does not request discovery for unavailable authentication or region: %j",
-	(apiConfiguration) => {
-		render(<BedrockCatalog apiConfiguration={apiConfiguration} />)
-		expect(screen.getByRole("button")).toBeDisabled()
-		fireEvent.click(screen.getByRole("button"))
-		expect(vscode.postMessage).not.toHaveBeenCalled()
-	},
+const onSelect = vi.fn()
+const picker = (apiConfiguration: ProviderSettings) => (
+	<BedrockArnPicker apiConfiguration={apiConfiguration} onSelect={onSelect}>
+		<input aria-label="ARN" />
+	</BedrockArnPicker>
 )
+const listButton = () => screen.getByTestId("bedrock-arn-list-button")
+let user: ReturnType<typeof userEvent.setup>
+const toggleList = () => user.click(listButton())
+const requests = () => vi.mocked(vscode.postMessage).mock.calls.map(([message]) => message)
+const reply = (requestId: string | undefined, result: { bedrockModels?: BedrockCatalogEntry[]; error?: string }) =>
+	act(() =>
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				data: { type: BedrockModelsMessageType.bedrockModels, requestId, ...result },
+			}),
+		),
+	)
+const groupList = () =>
+	screen
+		.queryAllByRole("group")
+		.map((group) => [
+			document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
+			group.textContent,
+		])
+
+beforeEach(() => {
+	vi.clearAllMocks()
+	user = userEvent.setup()
+})
+
+it.each<ProviderSettings>([
+	{},
+	{ awsRegion: "eu-west-3", awsUseApiKey: true },
+	{ awsRegion: "eu-west-3", awsUseProfile: true },
+	{ awsRegion: "eu-west-3", awsUseProfile: true, awsProfile: "  " },
+])("does not request the list without a region and IAM credentials or a profile: %j", async (apiConfiguration) => {
+	render(picker(apiConfiguration))
+	await toggleList()
+	expect(vscode.postMessage).not.toHaveBeenCalled()
+	expect(screen.getByText("settings:providers.awsCatalogDescription")).toBeInTheDocument()
+})
 
 it.each([
 	["an empty list", { bedrockModels: [] }],
 	["no model list", {}],
-])("disables refresh while loading and reports an empty result for %s", (_name, result) => {
-	const { unmount } = render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} />)
-	fireEvent.click(screen.getByRole("button"))
-	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
-	expect(screen.getByRole("button")).toBeDisabled()
-	expect(screen.getByRole("button")).toHaveTextContent("settings:providers.awsCatalogLoading")
-	fireEvent.click(screen.getByRole("button"))
-	expect(vscode.postMessage).toHaveBeenCalledTimes(1)
-	act(() =>
-		window.dispatchEvent(
-			new MessageEvent("message", {
-				data: { type: BedrockModelsMessageType.bedrockModels, requestId: request.requestId, ...result },
-			}),
-		),
-	)
-	expect(screen.getByRole("button")).toBeEnabled()
-	expect(groupList()).toEqual([])
-	expect(screen.getByRole("status")).toHaveTextContent("settings:providers.awsCatalogEmpty")
-	expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-	unmount()
-	expect(vscode.postMessage).toHaveBeenCalledTimes(1)
-})
-
-it.each([undefined, "", "  "])("disables incomplete profile discovery (%j)", (awsProfile) => {
-	render(
-		<BedrockCatalog
-			apiConfiguration={{
-				awsRegion: "eu-west-3",
-				awsUseProfile: true,
-				awsProfile,
-				awsAccessKey: "retained-key",
-				awsSecretKey: "retained-secret",
-			}}
-		/>,
-	)
-	expect(screen.getByRole("button")).toBeDisabled()
-	fireEvent.click(screen.getByRole("button"))
+])("loads the list once, when it first opens, and reports %s", async (_name, result) => {
+	render(picker({ awsRegion: "eu-west-3" }))
 	expect(vscode.postMessage).not.toHaveBeenCalled()
+	await toggleList()
+	expect(screen.getByRole("status")).toHaveTextContent("settings:providers.awsCatalogLoading")
+	await toggleList()
+	await toggleList()
+	expect(requests()).toHaveLength(1)
+	reply(requests()[0].requestId, result)
+	expect(screen.getByRole("status")).toHaveTextContent("settings:providers.awsCatalogEmpty")
+	expect(groupList()).toEqual([])
+	await toggleList()
+	await toggleList()
+	expect(requests()).toHaveLength(1)
 })
 
-it.each([true, false])("sends only credentials for the selected mode (profile=%s)", (awsUseProfile) => {
+it.each([true, false])("sends only credentials for the selected mode (profile=%s)", async (awsUseProfile) => {
 	render(
-		<BedrockCatalog
-			apiConfiguration={{
-				awsRegion: "eu-west-3",
-				awsUseProfile,
-				awsProfile: "work",
-				awsAccessKey: "key",
-				awsSecretKey: "secret",
-				awsSessionToken: "session",
-			}}
-		/>,
+		picker({
+			awsRegion: "eu-west-3",
+			awsUseProfile,
+			awsProfile: "work",
+			awsAccessKey: "key",
+			awsSecretKey: "secret",
+			awsSessionToken: "session",
+		}),
 	)
-	fireEvent.click(screen.getByRole("button"))
-	expect(vi.mocked(vscode.postMessage).mock.calls[0][0].apiConfiguration).toEqual({
+	await toggleList()
+	expect(requests()[0].apiConfiguration).toEqual({
 		awsRegion: "eu-west-3",
 		awsUseProfile,
 		...(awsUseProfile
@@ -129,79 +111,126 @@ it.each([
 	{ config: credentialsConfig, change: { awsAccessKey: "rotated-key" } },
 	{ config: credentialsConfig, change: { awsSecretKey: "rotated-secret" } },
 	{ config: credentialsConfig, change: { awsSessionToken: "rotated-session" } },
-])("ignores stale catalog replies after connection settings change: $change", ({ config, change }) => {
-	const reply = (requestId: string | undefined, arn: string) =>
-		act(() =>
-			window.dispatchEvent(
-				new MessageEvent("message", {
-					data: {
-						type: BedrockModelsMessageType.bedrockModels,
-						requestId,
-						bedrockModels: [{ arn, name: arn, kind: "global" }],
-					},
-				}),
-			),
-		)
-	const { rerender } = render(<BedrockCatalog apiConfiguration={config} />)
-	fireEvent.click(screen.getByRole("button"))
-	const first = vi.mocked(vscode.postMessage).mock.calls[0][0]
-	expect(first.apiConfiguration).toEqual(expect.objectContaining(config))
-	rerender(<BedrockCatalog apiConfiguration={{ ...config, ...change }} />)
-	expect(screen.getByRole("button")).toBeEnabled()
+])("ignores stale replies after connection settings change: $change", async ({ config, change }) => {
+	const { rerender } = render(picker(config))
+	await toggleList()
+	await toggleList()
+	rerender(picker({ ...config, ...change }))
 	// The second request is pending, so only the requestId comparison rejects the old reply.
-	fireEvent.click(screen.getByRole("button"))
-	const second = vi.mocked(vscode.postMessage).mock.calls[1][0]
-	reply(first.requestId, "old")
-	expect(screen.getByRole("button")).toBeDisabled()
+	await toggleList()
+	const [first, second] = requests()
+	expect(first.apiConfiguration).toEqual(expect.objectContaining(config))
+	expect(second.apiConfiguration).toEqual(expect.objectContaining(change))
+	reply(first.requestId, { bedrockModels: [{ arn: "old", name: "old", kind: "global" }] })
+	expect(screen.getByText("settings:providers.awsCatalogLoading")).toBeInTheDocument()
 	expect(groupList()).toEqual([])
-	reply(second.requestId, "new")
+	reply(second.requestId, { bedrockModels: [{ arn: "new", name: "new", kind: "global" }] })
 	expect(groupList()).toEqual([["settings:providers.awsCatalogKinds.global", "new"]])
-	expect(vscode.postMessage).toHaveBeenCalledTimes(2)
+	expect(requests()).toHaveLength(2)
 })
 
-it("shows discovery failures and allows retry without claiming availability", () => {
-	render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} />)
-	fireEvent.click(screen.getByRole("button"))
-	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
-	act(() =>
-		window.dispatchEvent(
-			new MessageEvent("message", {
-				data: { type: BedrockModelsMessageType.bedrockModels, requestId: request.requestId, error: "denied" },
-			}),
-		),
-	)
-	expect(screen.getByRole("alert")).toBeInTheDocument()
-	expect(screen.getByRole("button")).toBeEnabled()
+it("closes the list when connection settings change, and loads it again for the new settings", async () => {
+	const { rerender } = render(picker({ awsRegion: "eu-west-3" }))
+	await toggleList()
+	reply(requests()[0].requestId, { bedrockModels: accountModels })
+	expect(screen.getByRole("dialog")).toBeInTheDocument()
+	rerender(picker({ awsRegion: "eu-west-3", awsCustomArn: accountModels[0].arn }))
+	expect(screen.getByRole("dialog")).toBeInTheDocument()
+	rerender(picker({ awsRegion: "eu-central-1" }))
+	expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+	await toggleList()
+	expect(requests()).toHaveLength(2)
+	expect(requests()[1].apiConfiguration).toEqual(expect.objectContaining({ awsRegion: "eu-central-1" }))
+})
+
+it("shows a failure and tries again when the list opens again", async () => {
+	render(picker({ awsRegion: "eu-west-3" }))
+	await toggleList()
+	reply(requests()[0].requestId, { error: "denied" })
+	expect(screen.getByRole("alert")).toHaveTextContent("settings:providers.awsCatalogError")
 	expect(groupList()).toEqual([])
+	await toggleList()
+	await toggleList()
+	expect(requests()).toHaveLength(2)
+	expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 })
 
-it("groups the models by where AWS processes them", () => {
-	render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} />)
-	fireEvent.click(screen.getByRole("button"))
-	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
-	act(() =>
-		window.dispatchEvent(
-			new MessageEvent("message", {
-				data: {
-					type: BedrockModelsMessageType.bedrockModels,
-					requestId: request.requestId,
-					bedrockModels: [
-						{ arn: "app", name: "Team profile", kind: "application" },
-						{ arn: "world", name: "Global model", kind: "global" },
-						{ arn: "here", name: "Regional model", kind: "regional" },
-						{ arn: "eu", name: "EU model", kind: "geographic" },
-					],
-				},
-			}),
-		),
-	)
-	expect(screen.getByRole("status")).toHaveTextContent("settings:providers.awsCatalogLoaded")
+const arnPrefix = "arn:aws:bedrock:eu-west-3:123456789012"
+const accountModels: BedrockCatalogEntry[] = [
+	{ arn: `${arnPrefix}:application-inference-profile/team1234`, name: "Team profile", kind: "application" },
+	{ arn: `${arnPrefix}:inference-profile/global.anthropic.claude-x`, name: "Global model", kind: "global" },
+	{
+		arn: "arn:aws:bedrock:eu-west-3::foundation-model/mistral.small-2402-v1:0",
+		name: "Regional model",
+		kind: "regional",
+	},
+	{ arn: `${arnPrefix}:inference-profile/eu.anthropic.claude-x`, name: "EU model", kind: "geographic" },
+]
+
+it("groups the ARNs by where AWS processes them and returns the selected ARN", async () => {
+	render(picker({ awsRegion: "eu-west-3" }))
+	await toggleList()
+	reply(requests()[0].requestId, { bedrockModels: accountModels })
+	expect(screen.getByRole("dialog", { name: "settings:providers.awsCatalogOpen" })).toBeInTheDocument()
 	expect(groupList()).toEqual([
 		["settings:providers.awsCatalogKinds.regional", "Regional model"],
 		["settings:providers.awsCatalogKinds.geographic", "EU model"],
 		["settings:providers.awsCatalogKinds.global", "Global model"],
 		["settings:providers.awsCatalogKinds.application", "Team profile"],
 	])
+	await user.click(screen.getByRole("option", { name: "EU model" }))
+	expect(onSelect).toHaveBeenCalledWith(`${arnPrefix}:inference-profile/eu.anthropic.claude-x`)
+	expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+})
+
+it("shows the destination regions under each profile that has them", async () => {
+	render(picker({ awsRegion: "eu-west-3" }))
+	await toggleList()
+	reply(requests()[0].requestId, {
+		bedrockModels: [
+			{ ...accountModels[3], regions: ["eu-central-1", "eu-west-3"] },
+			accountModels[2],
+			{ ...accountModels[0], regions: [] },
+		],
+	})
+	expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+		"Regional model",
+		"EU modeleu-central-1, eu-west-3",
+		"Team profile",
+	])
+})
+
+it.each([
+	// The region and the account ID are in every ARN, so they must not match every entry.
+	["eu", ["EU model"]],
+	[" eu ", ["EU model"]],
+	["   ", ["Regional model", "EU model", "Global model", "Team profile"]],
+	["eu-west-3", []],
+	["123456789012", []],
+	["mistral.small", ["Regional model"]],
+	// A model ID can end with a colon and a version.
+	["small-2402-v1:0", ["Regional model"]],
+	["team1234", ["Team profile"]],
+])("searches by name and by the last part of the ARN: %s", async (search, expected) => {
+	render(picker({ awsRegion: "eu-west-3" }))
+	await toggleList()
+	reply(requests()[0].requestId, { bedrockModels: accountModels })
+	// JSDOM does not move focus into the cmdk search input inside the Radix popover, so user-event cannot type there.
+	fireEvent.change(screen.getByRole("combobox"), { target: { value: search } })
+	expect(screen.queryAllByRole("option").map((option) => option.textContent)).toEqual(expected)
+})
+
+it("marks and highlights the ARN that is already in the field", async () => {
+	const current = accountModels[1].arn
+	render(picker({ awsRegion: "eu-west-3", awsCustomArn: `${current} ` }))
+	await toggleList()
+	reply(requests()[0].requestId, { bedrockModels: accountModels })
+	const options = screen.getAllByRole("option")
+	const names = (predicate: (option: HTMLElement) => boolean) =>
+		options.filter(predicate).map((option) => option.textContent)
+	expect(names((option) => !option.querySelector("svg")?.classList.contains("opacity-0"))).toEqual(["Global model"])
+	expect(names((option) => option.getAttribute("aria-checked") === "true")).toEqual(["Global model"])
+	expect(names((option) => option.getAttribute("aria-selected") === "true")).toEqual(["Global model"])
 })
 
 it.each<[OrganizationAllowList | undefined, boolean]>([
@@ -210,27 +239,6 @@ it.each<[OrganizationAllowList | undefined, boolean]>([
 	[{ allowAll: false, providers: { bedrock: { allowAll: true } } }, true],
 	[{ allowAll: false, providers: { bedrock: { allowAll: false, models: ["amazon.nova-pro-v1:0"] } } }, false],
 	[{ allowAll: false, providers: {} }, false],
-])("allows the catalog only when all Bedrock models are allowed: %j", (organizationAllowList, allowed) => {
+])("allows the list only when all Bedrock models are allowed: %j", (organizationAllowList, allowed) => {
 	expect(isBedrockCatalogAllowed(organizationAllowList)).toBe(allowed)
-})
-
-it("hides loaded models when the organization no longer allows the catalog", () => {
-	const config = { awsRegion: "eu-west-3" }
-	const { rerender } = render(<BedrockCatalog apiConfiguration={config} />)
-	fireEvent.click(screen.getByRole("button"))
-	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
-	act(() =>
-		window.dispatchEvent(
-			new MessageEvent("message", {
-				data: {
-					type: BedrockModelsMessageType.bedrockModels,
-					requestId: request.requestId,
-					bedrockModels: [{ arn: "eu", name: "EU model", kind: "geographic" }],
-				},
-			}),
-		),
-	)
-	expect(groupList()).toHaveLength(1)
-	rerender(<BedrockCatalog apiConfiguration={config} organizationAllowList={{ allowAll: false, providers: {} }} />)
-	expect(groupList()).toEqual([])
 })

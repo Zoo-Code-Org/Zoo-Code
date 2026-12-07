@@ -565,17 +565,16 @@
 		"awsRequestModelId": "Wysłane do AWS:",
 		"awsRequestArnRegion": "(region {{region}}, z ARN)",
 		"awsArnRouting": "Wybrany ARN określa, gdzie AWS przetwarza żądania, więc opcje routingu nie mają zastosowania. Profil aplikacji używa routingu modelu lub profilu, który zawiera.",
-		"awsCatalogRefresh": "Wczytaj modele z konta AWS",
+		"awsCatalogOpen": "Wybierz ARN z konta AWS",
 		"awsCatalogLoading": "Wczytywanie modeli z AWS…",
-		"awsCatalogDescription": "Dodaje do listy modeli modele i profile wnioskowania, które AWS wymienia dla Twojego konta w wybranym regionie. Wymaga poświadczeń IAM lub profilu z uprawnieniami bedrock:ListFoundationModels i bedrock:ListInferenceProfiles. Lista nie sprawdza uprawnień do użycia modelu ani obsługi narzędzi.",
+		"awsCatalogDescription": "Pokazuje modele i profile inferencji, które AWS wymienia dla Twojego konta w wybranym regionie. Wymaga poświadczeń IAM lub profilu z uprawnieniami bedrock:ListFoundationModels i bedrock:ListInferenceProfiles. Lista nie sprawdza uprawnień do użycia modelu ani obsługi narzędzi.",
 		"awsCatalogError": "Nie można wczytać modeli. Sprawdź poświadczenia/profil IAM, dostęp do sieci i uprawnienia do listowania.",
-		"awsCatalogLoaded": "Modele i profile dodane do listy modeli: {{count}}.",
 		"awsCatalogEmpty": "AWS nie zwrócił żadnego użytecznego modelu dla tego regionu.",
 		"awsCatalogKinds": {
-			"regional": "Twoje konto AWS: przetwarzane tylko w {{region}}",
-			"geographic": "Twoje konto AWS: przetwarzane w jednym obszarze geograficznym (eu., us., …)",
-			"global": "Twoje konto AWS: przetwarzane na całym świecie",
-			"application": "Twoje konto AWS: profile aplikacji"
+			"regional": "Przetwarzane tylko w {{region}}",
+			"geographic": "Przetwarzane w regionach podanych pod każdym profilem",
+			"global": "Przetwarzane na całym świecie",
+			"application": "Profile inferencji aplikacji"
 		},
 		"awsServiceTier": "Warstwa usługi",
 		"awsServiceTierStandard": "Standard",

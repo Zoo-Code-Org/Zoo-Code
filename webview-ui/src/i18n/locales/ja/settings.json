@@ -562,17 +562,16 @@
 		"awsRequestModelId": "AWS に送信:",
 		"awsRequestArnRegion": "（リージョン {{region}}、ARN から）",
 		"awsArnRouting": "選択した ARN が AWS のリクエスト処理場所を決めるため、ルーティングオプションは適用されません。アプリケーションプロファイルは、含まれるモデルまたはプロファイルのルーティングを使用します。",
-		"awsCatalogRefresh": "AWS アカウントからモデルを読み込む",
+		"awsCatalogOpen": "AWS アカウントから ARN を選択",
 		"awsCatalogLoading": "AWS からモデルを読み込み中…",
-		"awsCatalogDescription": "選択したリージョンで AWS がアカウントに対して一覧表示するモデルと推論プロファイルをモデル一覧に追加します。bedrock:ListFoundationModels と bedrock:ListInferenceProfiles を持つ IAM 認証情報またはプロファイルが必要です。この一覧は、モデルの使用権限やツール対応を確認しません。",
+		"awsCatalogDescription": "選択したリージョンで AWS がアカウント用に一覧表示するモデルと推論プロファイルを表示します。bedrock:ListFoundationModels と bedrock:ListInferenceProfiles の権限を持つ IAM 認証情報またはプロファイルが必要です。この一覧は、モデルの使用権限やツールのサポートを確認しません。",
 		"awsCatalogError": "モデルを読み込めませんでした。IAM 認証情報/プロファイル、ネットワークアクセス、一覧表示の権限を確認してください。",
-		"awsCatalogLoaded": "モデル一覧に追加されたモデルとプロファイル: {{count}}。",
 		"awsCatalogEmpty": "AWS はこのリージョンで使用可能なモデルを返しませんでした。",
 		"awsCatalogKinds": {
-			"regional": "AWS アカウント: {{region}} のみで処理",
-			"geographic": "AWS アカウント: 1 つの地理的範囲内で処理（eu.、us.、…）",
-			"global": "AWS アカウント: 世界中で処理",
-			"application": "AWS アカウント: アプリケーションプロファイル"
+			"regional": "{{region}} でのみ処理",
+			"geographic": "各プロファイルの下に表示されたリージョンで処理",
+			"global": "全世界で処理",
+			"application": "アプリケーション推論プロファイル"
 		},
 		"awsServiceTier": "サービスティア",
 		"awsServiceTierStandard": "Standard",

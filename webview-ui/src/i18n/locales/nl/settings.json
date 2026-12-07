@@ -563,17 +563,16 @@
 		"awsRequestModelId": "Verzonden naar AWS:",
 		"awsRequestArnRegion": "(regio {{region}}, uit de ARN)",
 		"awsArnRouting": "De geselecteerde ARN bepaalt waar AWS verzoeken verwerkt, dus de routeringsopties gelden niet. Een applicatieprofiel volgt de routering van het model of profiel dat het bevat.",
-		"awsCatalogRefresh": "Modellen laden uit je AWS-account",
+		"awsCatalogOpen": "Kies een ARN uit je AWS-account",
 		"awsCatalogLoading": "Modellen laden uit AWS…",
-		"awsCatalogDescription": "Voegt de modellen en inferentieprofielen die AWS voor je account in de geselecteerde regio vermeldt toe aan de modellijst. Vereist IAM-referenties of een profiel met bedrock:ListFoundationModels en bedrock:ListInferenceProfiles. De lijst controleert niet de toestemming om een model te gebruiken of de ondersteuning van tools.",
+		"awsCatalogDescription": "Toont de modellen en inferentieprofielen die AWS voor je account in de geselecteerde regio vermeldt. Vereist IAM-referenties of een profiel met bedrock:ListFoundationModels en bedrock:ListInferenceProfiles. De lijst controleert niet de toestemming om een model te gebruiken of de ondersteuning voor tools.",
 		"awsCatalogError": "Kan de modellen niet laden. Controleer IAM-referenties/profiel, netwerktoegang en lijstrechten.",
-		"awsCatalogLoaded": "Modellen en profielen toegevoegd aan de modellijst: {{count}}.",
 		"awsCatalogEmpty": "AWS heeft geen bruikbaar model voor deze regio teruggegeven.",
 		"awsCatalogKinds": {
-			"regional": "Je AWS-account: alleen verwerkt in {{region}}",
-			"geographic": "Je AWS-account: verwerkt in één geografisch gebied (eu., us., …)",
-			"global": "Je AWS-account: wereldwijd verwerkt",
-			"application": "Je AWS-account: applicatieprofielen"
+			"regional": "Alleen verwerkt in {{region}}",
+			"geographic": "Verwerkt in de regio's onder elk profiel",
+			"global": "Wereldwijd verwerkt",
+			"application": "Applicatie-inferentieprofielen"
 		},
 		"awsServiceTier": "Servicelaag",
 		"awsServiceTierStandard": "Standard",

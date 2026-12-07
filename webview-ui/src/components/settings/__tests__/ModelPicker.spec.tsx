@@ -1,7 +1,7 @@
 // npx vitest src/components/settings/__tests__/ModelPicker.spec.tsx
 
 import { screen, fireEvent, renderWithExtensionState } from "@/utils/test-utils"
-import { act, type ComponentProps, type ReactNode } from "react"
+import { act, type ReactNode } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { type Mock } from "vitest"
 
@@ -375,13 +375,8 @@ describe("ModelPicker", () => {
 		const appProfileArn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abcd1234efgh"
 		const bedrockModels = getStaticModelsForProvider(providerIdentifiers.bedrock)
 
-		const renderBedrockPicker = (
-			apiConfiguration: ProviderSettings,
-			setField: SetApiConfigurationField,
-			extraGroups?: ComponentProps<typeof ModelPicker>["extraGroups"],
-		) => (
+		const renderBedrockPicker = (apiConfiguration: ProviderSettings, setField: SetApiConfigurationField) => (
 			<ModelPicker
-				extraGroups={extraGroups}
 				apiConfiguration={apiConfiguration}
 				defaultModelId={bedrockDefaultModelId}
 				models={bedrockModels}
@@ -438,42 +433,6 @@ describe("ModelPicker", () => {
 			})
 
 			expect(screen.getByTestId("model-picker-button")).toHaveTextContent("custom-arn")
-		})
-
-		it("selects a model from the AWS account like a pasted ARN", async () => {
-			let apiConfiguration: ProviderSettings = {
-				apiProvider: providerIdentifiers.bedrock,
-				apiModelId: bedrockDefaultModelId,
-			}
-			const setField = vi.fn(function <K extends keyof ProviderSettings>(field: K, value: ProviderSettings[K]) {
-				apiConfiguration = { ...apiConfiguration, [field]: value }
-			})
-			const groups = [{ heading: "Your AWS account", options: [{ value: appProfileArn, label: "Team profile" }] }]
-
-			await act(async () =>
-				renderWithExtensionState(renderBedrockPicker(apiConfiguration, setField, groups), { queryClient }),
-			)
-			await act(async () => {
-				fireEvent.click(screen.getByTestId("model-picker-button"))
-			})
-			await act(async () => {
-				vi.advanceTimersByTime(100)
-			})
-			expect(screen.getByText("Your AWS account")).toBeInTheDocument()
-			// A search for a listed ARN offers the entry, not a second "use custom" choice.
-			await act(async () => {
-				fireEvent.input(screen.getByTestId("model-input"), { target: { value: appProfileArn } })
-			})
-			expect(screen.queryByTestId("use-custom-model")).not.toBeInTheDocument()
-			await act(async () => {
-				fireEvent.click(screen.getByText("Team profile"))
-			})
-			await act(async () => {
-				vi.advanceTimersByTime(100)
-			})
-
-			expect(apiConfiguration.apiModelId).toBe("custom-arn")
-			expect(apiConfiguration.awsCustomArn).toBe(appProfileArn)
 		})
 
 		it("clears the custom ARN when a regular Bedrock model is selected", async () => {

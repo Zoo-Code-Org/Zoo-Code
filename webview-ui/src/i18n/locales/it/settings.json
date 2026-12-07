@@ -564,17 +564,16 @@
 		"awsRequestModelId": "Inviato ad AWS:",
 		"awsRequestArnRegion": "(regione {{region}}, dall'ARN)",
 		"awsArnRouting": "L'ARN selezionato determina dove AWS elabora le richieste, quindi le opzioni di instradamento non si applicano. Un profilo applicazione segue l'instradamento del modello o del profilo che contiene.",
-		"awsCatalogRefresh": "Carica i modelli dal tuo account AWS",
+		"awsCatalogOpen": "Scegli un ARN dal tuo account AWS",
 		"awsCatalogLoading": "Caricamento dei modelli da AWS…",
-		"awsCatalogDescription": "Aggiunge all'elenco dei modelli i modelli e i profili di inferenza che AWS elenca per il tuo account nella regione selezionata. Richiede credenziali IAM o un profilo con bedrock:ListFoundationModels e bedrock:ListInferenceProfiles. L'elenco non verifica né il permesso di usare un modello né il supporto degli strumenti.",
+		"awsCatalogDescription": "Mostra i modelli e i profili di inferenza che AWS elenca per il tuo account nella regione selezionata. Richiede credenziali IAM o un profilo con bedrock:ListFoundationModels e bedrock:ListInferenceProfiles. L'elenco non verifica l'autorizzazione a usare un modello né il supporto degli strumenti.",
 		"awsCatalogError": "Impossibile caricare i modelli. Controlla credenziali/profilo IAM, accesso alla rete e permessi di consultazione.",
-		"awsCatalogLoaded": "Modelli e profili aggiunti all'elenco dei modelli: {{count}}.",
 		"awsCatalogEmpty": "AWS non ha restituito alcun modello utilizzabile per questa regione.",
 		"awsCatalogKinds": {
-			"regional": "Il tuo account AWS: elaborato solo in {{region}}",
-			"geographic": "Il tuo account AWS: elaborato in un'area geografica (eu., us., …)",
-			"global": "Il tuo account AWS: elaborato in tutto il mondo",
-			"application": "Il tuo account AWS: profili applicazione"
+			"regional": "Elaborato solo in {{region}}",
+			"geographic": "Elaborato nelle regioni indicate sotto ogni profilo",
+			"global": "Elaborato in tutto il mondo",
+			"application": "Profili di inferenza dell'applicazione"
 		},
 		"awsServiceTier": "Livello di servizio",
 		"awsServiceTierStandard": "Standard",

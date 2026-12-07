@@ -562,17 +562,16 @@
 		"awsRequestModelId": "Dikirim ke AWS:",
 		"awsRequestArnRegion": "(wilayah {{region}}, dari ARN)",
 		"awsArnRouting": "ARN yang dipilih menentukan tempat AWS memproses permintaan, sehingga opsi perutean tidak berlaku. Profil aplikasi menggunakan perutean model atau profil yang dikandungnya.",
-		"awsCatalogRefresh": "Muat model dari akun AWS Anda",
+		"awsCatalogOpen": "Pilih ARN dari akun AWS Anda",
 		"awsCatalogLoading": "Memuat model dari AWS…",
-		"awsCatalogDescription": "Menambahkan model dan profil inferensi yang dicantumkan AWS untuk akun Anda di wilayah yang dipilih ke daftar model. Memerlukan kredensial IAM atau profil dengan bedrock:ListFoundationModels dan bedrock:ListInferenceProfiles. Daftar ini tidak memeriksa izin untuk menggunakan model atau dukungan alat.",
+		"awsCatalogDescription": "Menampilkan model dan profil inferensi yang dicantumkan AWS untuk akun Anda di region yang dipilih. Memerlukan kredensial IAM atau profil dengan bedrock:ListFoundationModels dan bedrock:ListInferenceProfiles. Daftar ini tidak memeriksa izin untuk menggunakan model atau dukungan alat.",
 		"awsCatalogError": "Tidak dapat memuat model. Periksa kredensial/profil IAM, akses jaringan, dan izin daftar.",
-		"awsCatalogLoaded": "Model dan profil yang ditambahkan ke daftar model: {{count}}.",
 		"awsCatalogEmpty": "AWS tidak mengembalikan model yang dapat digunakan untuk wilayah ini.",
 		"awsCatalogKinds": {
-			"regional": "Akun AWS Anda: diproses hanya di {{region}}",
-			"geographic": "Akun AWS Anda: diproses dalam satu geografi (eu., us., …)",
-			"global": "Akun AWS Anda: diproses di seluruh dunia",
-			"application": "Akun AWS Anda: profil aplikasi"
+			"regional": "Diproses hanya di {{region}}",
+			"geographic": "Diproses di region yang ditampilkan di bawah setiap profil",
+			"global": "Diproses di seluruh dunia",
+			"application": "Profil inferensi aplikasi"
 		},
 		"awsServiceTier": "Tingkat Layanan",
 		"awsServiceTierStandard": "Standard",

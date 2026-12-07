@@ -564,17 +564,16 @@
 		"awsRequestModelId": "Envoyé à AWS :",
 		"awsRequestArnRegion": "(région {{region}}, issue de l'ARN)",
 		"awsArnRouting": "L'ARN sélectionné détermine où AWS traite les requêtes : les options de routage ne s'appliquent pas. Un profil d'application suit le routage du modèle ou du profil qu'il contient.",
-		"awsCatalogRefresh": "Charger les modèles de votre compte AWS",
+		"awsCatalogOpen": "Choisir un ARN de votre compte AWS",
 		"awsCatalogLoading": "Chargement des modèles AWS…",
-		"awsCatalogDescription": "Ajoute à la liste des modèles les modèles et profils d'inférence qu'AWS liste pour votre compte dans la région sélectionnée. Nécessite des identifiants IAM ou un profil avec bedrock:ListFoundationModels et bedrock:ListInferenceProfiles. La liste ne vérifie ni l'autorisation d'utiliser un modèle ni la prise en charge des outils.",
+		"awsCatalogDescription": "Affiche les modèles et profils d'inférence qu'AWS liste pour votre compte dans la région sélectionnée. Nécessite des identifiants IAM ou un profil avec bedrock:ListFoundationModels et bedrock:ListInferenceProfiles. La liste ne vérifie ni l'autorisation d'utiliser un modèle ni la prise en charge des outils.",
 		"awsCatalogError": "Impossible de charger les modèles. Vérifiez les identifiants/profil IAM, l'accès réseau et les autorisations de consultation.",
-		"awsCatalogLoaded": "Modèles et profils ajoutés à la liste des modèles : {{count}}.",
 		"awsCatalogEmpty": "AWS n'a renvoyé aucun modèle utilisable pour cette région.",
 		"awsCatalogKinds": {
-			"regional": "Votre compte AWS : traité uniquement dans {{region}}",
-			"geographic": "Votre compte AWS : traité dans une zone géographique (eu., us., …)",
-			"global": "Votre compte AWS : traité dans le monde entier",
-			"application": "Votre compte AWS : profils d'application"
+			"regional": "Traité uniquement dans {{region}}",
+			"geographic": "Traité dans les régions indiquées sous chaque profil",
+			"global": "Traité dans le monde entier",
+			"application": "Profils d'inférence d'application"
 		},
 		"awsServiceTier": "Niveau de service",
 		"awsServiceTierStandard": "Standard",

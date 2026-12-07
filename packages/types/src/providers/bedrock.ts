@@ -22,6 +22,8 @@ export interface BedrockCatalogEntry {
 	arn: string
 	name: string
 	kind: "regional" | "geographic" | "global" | "application"
+	/** The regions where AWS can process the requests of a geographic or application profile, from the ARNs of its models. */
+	regions?: string[]
 }
 
 export const bedrockDefaultModelId: BedrockModelId = "anthropic.claude-sonnet-4-5-20250929-v1:0"

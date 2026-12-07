@@ -1,4 +1,6 @@
 import React from "react"
+import userEvent from "@testing-library/user-event"
+
 import { render, screen, fireEvent } from "@/utils/test-utils"
 import { Bedrock, BedrockRequestModel } from "../Bedrock"
 import { type ProviderSettings } from "@roo-code/types"
@@ -139,7 +141,7 @@ describe("Bedrock Component", () => {
 		).toBeNull()
 	})
 
-	it.each(["awsGlobalInference", "awsCrossRegion"])("buffers explicit routing opt-in: %s", (label) => {
+	it.each(["awsGlobalInference", "awsCrossRegion"])("buffers explicit routing opt-in: %s", async (label) => {
 		render(
 			<Bedrock
 				apiConfiguration={{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0" }}
@@ -147,7 +149,7 @@ describe("Bedrock Component", () => {
 			/>,
 		)
 		expect(screen.queryByText("settings:providers.awsArnRouting")).not.toBeInTheDocument()
-		fireEvent.click(screen.getByLabelText(`settings:providers.${label}`))
+		await userEvent.setup().click(screen.getByLabelText(`settings:providers.${label}`))
 		expect(mockSetApiConfigurationField).toHaveBeenCalledWith(
 			label === "awsGlobalInference" ? "awsUseGlobalInference" : "awsUseCrossRegionInference",
 			true,

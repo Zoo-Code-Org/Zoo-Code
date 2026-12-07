@@ -98,8 +98,8 @@ it("lists streaming text models and the profiles that route to them, from every 
 	)
 	expect(ListFoundationModelsCommand).toHaveBeenCalledWith({})
 	expect(result).toEqual([
-		{ arn: "app", name: "app", kind: "application" },
-		{ arn: "geo", name: "geo", kind: "geographic" },
+		{ arn: "app", name: "app", kind: "application", regions: ["eu-west-1"] },
+		{ arn: "geo", name: "geo", kind: "geographic", regions: ["eu-west-1"] },
 		{ arn: foundationArn("text-model"), name: "text-model", kind: "regional" },
 		{ arn: "world", name: "world", kind: "global" },
 	])
@@ -126,8 +126,32 @@ it("keeps profiles for unlisted models and skips profiles for known unusable mod
 		{ ...profile("no-arn", "eu.profile-only", ["profile-only"]), inferenceProfileArn: undefined },
 	])
 	await expect(getBedrockCatalog({ awsRegion: "eu-west-3" })).resolves.toEqual([
-		{ arn: "text", name: "text", kind: "geographic" },
-		{ arn: "unlisted", name: "unlisted", kind: "geographic" },
+		{ arn: "text", name: "text", kind: "geographic", regions: ["eu-west-1"] },
+		{ arn: "unlisted", name: "unlisted", kind: "geographic", regions: ["eu-west-1"] },
+	])
+})
+
+it("lists each destination region of a profile once, and treats a profile with a global model as worldwide", async () => {
+	// AWS says that the name prefix alone does not show where a profile sends requests.
+	const models = ["eu-west-3", "eu-central-1", "eu-west-3", "eu-north-1"].map((region) => ({
+		modelArn: `arn:aws:bedrock:${region}::foundation-model/text-model`,
+	}))
+	// A global model ARN has no region, so the profile can process requests worldwide.
+	const withGlobalModel = [...models, { modelArn: "arn:aws:bedrock:::foundation-model/text-model" }]
+	mockProfiles([
+		profile("geo", "eu.text-model", [], { models }),
+		profile("app", "abcd1234", [], { models, type: "APPLICATION" }),
+		profile("world", "global.text-model", [], { models }),
+		profile("app-copy-of-global", "efgh5678", [], { models: withGlobalModel, type: "APPLICATION" }),
+		profile("geo-with-global-model", "eu.text-model", [], { models: withGlobalModel }),
+	])
+	const regions = ["eu-central-1", "eu-north-1", "eu-west-3"]
+	await expect(getBedrockCatalog({ awsRegion: "eu-west-3" })).resolves.toEqual([
+		{ arn: "app", name: "app", kind: "application", regions },
+		{ arn: "app-copy-of-global", name: "app-copy-of-global", kind: "global" },
+		{ arn: "geo", name: "geo", kind: "geographic", regions },
+		{ arn: "geo-with-global-model", name: "geo-with-global-model", kind: "global" },
+		{ arn: "world", name: "world", kind: "global" },
 	])
 })
 
@@ -146,7 +170,7 @@ it("uses ID and ARN fallbacks for display names", async () => {
 	await expect(getBedrockCatalog({ awsRegion: "eu-west-3" })).resolves.toEqual([
 		{ arn: foundationArn("c-id"), name: foundationArn("c-id"), kind: "regional" },
 		{ arn: foundationArn("b-id"), name: "b-id", kind: "regional" },
-		{ arn: "d-arn", name: "d-arn", kind: "geographic" },
+		{ arn: "d-arn", name: "d-arn", kind: "geographic", regions: ["eu-west-1"] },
 		{ arn: "a-arn", name: "global.b-id", kind: "global" },
 	])
 	expect(BedrockClient).toHaveBeenCalledWith(expect.objectContaining({ credentials: undefined }))

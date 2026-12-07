@@ -564,17 +564,16 @@
 		"awsRequestModelId": "Enviado à AWS:",
 		"awsRequestArnRegion": "(região {{region}}, do ARN)",
 		"awsArnRouting": "O ARN selecionado define onde a AWS processa as solicitações, então as opções de roteamento não se aplicam. Um perfil de aplicação segue o roteamento do modelo ou perfil que contém.",
-		"awsCatalogRefresh": "Carregar modelos da sua conta AWS",
+		"awsCatalogOpen": "Escolher um ARN da sua conta AWS",
 		"awsCatalogLoading": "Carregando modelos da AWS…",
-		"awsCatalogDescription": "Adiciona à lista de modelos os modelos e perfis de inferência que a AWS lista para sua conta na região selecionada. Requer credenciais IAM ou um perfil com bedrock:ListFoundationModels e bedrock:ListInferenceProfiles. A lista não verifica a permissão para usar um modelo nem o suporte a ferramentas.",
+		"awsCatalogDescription": "Mostra os modelos e perfis de inferência que a AWS lista para sua conta na região selecionada. Requer credenciais IAM ou um perfil com bedrock:ListFoundationModels e bedrock:ListInferenceProfiles. A lista não verifica a permissão para usar um modelo nem o suporte a ferramentas.",
 		"awsCatalogError": "Não foi possível carregar os modelos. Verifique as credenciais/perfil IAM, o acesso à rede e as permissões de listagem.",
-		"awsCatalogLoaded": "Modelos e perfis adicionados à lista de modelos: {{count}}.",
 		"awsCatalogEmpty": "A AWS não retornou nenhum modelo utilizável para esta região.",
 		"awsCatalogKinds": {
-			"regional": "Sua conta AWS: processado somente em {{region}}",
-			"geographic": "Sua conta AWS: processado em uma área geográfica (eu., us., …)",
-			"global": "Sua conta AWS: processado no mundo todo",
-			"application": "Sua conta AWS: perfis de aplicação"
+			"regional": "Processado somente em {{region}}",
+			"geographic": "Processado nas regiões indicadas abaixo de cada perfil",
+			"global": "Processado no mundo todo",
+			"application": "Perfis de inferência de aplicação"
 		},
 		"awsServiceTier": "Nível de serviço",
 		"awsServiceTierStandard": "Padrão",

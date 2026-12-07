@@ -3,22 +3,18 @@ import { getCapturedVscodeMessages } from "../../../../../playwright/vscode-mess
 import { BedrockModelsMessageType } from "@roo-code/types"
 
 for (const global of [false, true]) {
-	test(`shows Bedrock routing scope and effective ID (global=${global})`, async ({ page }) => {
-		await page.goto("/")
-		await page.waitForFunction(() => typeof window.mount === "function")
-		await page.evaluate((global) => window.mount({ story: "bedrock-routing", props: { global } }), global)
+	test(`shows Bedrock routing scope and effective ID (global=${global})`, async ({ mount, page }) => {
+		await mount("bedrock-routing", { global })
 		await expect(page.locator("[data-playwright-mounted]")).toHaveScreenshot(
 			`bedrock-routing-${global ? "global" : "geo"}.png`,
 		)
 	})
 }
 
-test("lists the models of the AWS account in the model picker", async ({ page }) => {
+test("lists the ARNs of the AWS account under the custom ARN field", async ({ mount, page }) => {
 	await page.setViewportSize({ width: 520, height: 1400 })
-	await page.goto("/")
-	await page.waitForFunction(() => typeof window.mount === "function")
-	await page.evaluate(() => window.mount({ story: "bedrock-routing" }))
-	await page.getByRole("button", { name: "Load models from your AWS account" }).click()
+	await mount("bedrock-routing", { customArn: true })
+	await page.getByRole("button", { name: "Choose an ARN from your AWS account" }).click()
 	const request = (await getCapturedVscodeMessages(page)).find(
 		(message) => message.type === BedrockModelsMessageType.requestBedrockModels,
 	)
@@ -27,11 +23,14 @@ test("lists the models of the AWS account in the model picker", async ({ page })
 		requestId: request?.requestId,
 		bedrockModels: [
 			{ arn: "regional", name: "Example model", kind: "regional" },
-			{ arn: "eu", name: "EU Example model", kind: "geographic" },
+			{
+				arn: "eu",
+				name: "EU Example model",
+				kind: "geographic",
+				regions: ["eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3"],
+			},
 			{ arn: "global", name: "Global Example model", kind: "global" },
 		],
 	})
-	await page.getByTestId("model-picker-button").click()
-	await page.getByTestId("model-input").fill("Example")
-	await expect(page.getByRole("listbox")).toHaveScreenshot("bedrock-catalog-regional.png")
+	await expect(page.getByRole("dialog")).toHaveScreenshot("bedrock-arn-list.png")
 })

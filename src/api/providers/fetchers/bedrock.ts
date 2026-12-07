@@ -4,6 +4,7 @@ import type { BedrockCatalogEntry, ProviderSettings } from "@roo-code/types"
 import { getBedrockCredentials, getBedrockProxyRequestHandler } from "../utils/bedrock-client"
 
 const modelIdOf = (modelArn?: string) => modelArn?.split(":foundation-model/")[1]
+const regionOf = (modelArn?: string) => modelArn?.split(":")[3]
 
 /** Query the regional control plane, not a custom inference/runtime endpoint. */
 export async function getBedrockCatalog(options: ProviderSettings): Promise<BedrockCatalogEntry[]> {
@@ -56,15 +57,16 @@ async function listCatalog(client: BedrockClient, abortSignal: AbortSignal): Pro
 				models.some(({ modelArn }) => unusableModelIds.has(modelIdOf(modelArn) ?? ""))
 			)
 				continue
+			// AWS advises to check the destination regions, because the name prefix alone does not prove where requests go.
+			const regions = models.flatMap(({ modelArn }) => regionOf(modelArn) || [])
+			// A global model ARN has no region, so a profile with one, for example a copy of a global profile, can process requests worldwide.
+			const worldwide = profile.inferenceProfileId?.startsWith("global.") || regions.length < models.length
+			const kind = worldwide ? "global" : profile.type === "APPLICATION" ? "application" : "geographic"
 			result.push({
 				arn: profile.inferenceProfileArn,
 				name: profile.inferenceProfileName ?? profile.inferenceProfileId ?? profile.inferenceProfileArn,
-				kind:
-					profile.type === "APPLICATION"
-						? "application"
-						: profile.inferenceProfileId?.startsWith("global.")
-							? "global"
-							: "geographic",
+				kind,
+				...(!worldwide && { regions: [...new Set(regions)].sort() }),
 			})
 		}
 	}

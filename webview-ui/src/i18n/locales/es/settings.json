@@ -564,17 +564,16 @@
 		"awsRequestModelId": "Enviado a AWS:",
 		"awsRequestArnRegion": "(región {{region}}, del ARN)",
 		"awsArnRouting": "El ARN seleccionado determina dónde procesa AWS las solicitudes, por lo que las opciones de enrutamiento no se aplican. Un perfil de aplicación sigue el enrutamiento del modelo o perfil que contiene.",
-		"awsCatalogRefresh": "Cargar los modelos de tu cuenta de AWS",
+		"awsCatalogOpen": "Elegir un ARN de tu cuenta de AWS",
 		"awsCatalogLoading": "Cargando modelos de AWS…",
-		"awsCatalogDescription": "Añade a la lista de modelos los modelos y perfiles de inferencia que AWS lista para tu cuenta en la región seleccionada. Requiere credenciales IAM o un perfil con bedrock:ListFoundationModels y bedrock:ListInferenceProfiles. La lista no comprueba el permiso para usar un modelo ni la compatibilidad con herramientas.",
+		"awsCatalogDescription": "Muestra los modelos y perfiles de inferencia que AWS lista para tu cuenta en la región seleccionada. Requiere credenciales IAM o un perfil con bedrock:ListFoundationModels y bedrock:ListInferenceProfiles. La lista no comprueba el permiso para usar un modelo ni la compatibilidad con herramientas.",
 		"awsCatalogError": "No se pudieron cargar los modelos. Comprueba las credenciales/perfil IAM, el acceso a la red y los permisos de consulta.",
-		"awsCatalogLoaded": "Modelos y perfiles añadidos a la lista de modelos: {{count}}.",
 		"awsCatalogEmpty": "AWS no devolvió ningún modelo utilizable para esta región.",
 		"awsCatalogKinds": {
-			"regional": "Tu cuenta de AWS: procesado solo en {{region}}",
-			"geographic": "Tu cuenta de AWS: procesado en una zona geográfica (eu., us., …)",
-			"global": "Tu cuenta de AWS: procesado en todo el mundo",
-			"application": "Tu cuenta de AWS: perfiles de aplicación"
+			"regional": "Procesado solo en {{region}}",
+			"geographic": "Procesado en las regiones indicadas bajo cada perfil",
+			"global": "Procesado en todo el mundo",
+			"application": "Perfiles de inferencia de aplicación"
 		},
 		"awsServiceTier": "Nivel de servicio",
 		"awsServiceTierStandard": "Estándar",

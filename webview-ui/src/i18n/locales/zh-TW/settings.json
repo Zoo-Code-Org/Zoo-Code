@@ -589,17 +589,16 @@
 		"awsRequestModelId": "傳送至 AWS：",
 		"awsRequestArnRegion": "（區域 {{region}}，來自 ARN）",
 		"awsArnRouting": "所選 ARN 決定 AWS 在何處處理請求，因此路由選項不適用。應用程式設定檔使用其包含的模型或設定檔的路由。",
-		"awsCatalogRefresh": "從你的 AWS 帳戶載入模型",
+		"awsCatalogOpen": "從你的 AWS 帳戶選擇 ARN",
 		"awsCatalogLoading": "正在從 AWS 載入模型…",
-		"awsCatalogDescription": "將 AWS 在所選區域為你的帳戶列出的模型和推論設定檔加入模型清單。需要具有 bedrock:ListFoundationModels 和 bedrock:ListInferenceProfiles 權限的 IAM 憑證或設定檔。此清單不會檢查模型使用權限或工具支援。",
+		"awsCatalogDescription": "顯示 AWS 在所選區域為你的帳戶列出的模型和推論設定檔。需要具有 bedrock:ListFoundationModels 和 bedrock:ListInferenceProfiles 權限的 IAM 憑證或設定檔。此清單不檢查模型使用權限或工具支援。",
 		"awsCatalogError": "無法載入模型。請檢查 IAM 憑證/設定檔、網路存取和清單權限。",
-		"awsCatalogLoaded": "已加入模型清單的模型和設定檔：{{count}}。",
 		"awsCatalogEmpty": "AWS 未傳回此區域可用的模型。",
 		"awsCatalogKinds": {
-			"regional": "你的 AWS 帳戶：僅在 {{region}} 處理",
-			"geographic": "你的 AWS 帳戶：在同一地理範圍內處理（eu.、us.、…）",
-			"global": "你的 AWS 帳戶：在全球處理",
-			"application": "你的 AWS 帳戶：應用程式設定檔"
+			"regional": "僅在 {{region}} 處理",
+			"geographic": "在每個設定檔下方顯示的區域處理",
+			"global": "在全球範圍處理",
+			"application": "應用程式推論設定檔"
 		},
 		"awsServiceTier": "服務層級",
 		"awsServiceTierStandard": "Standard",

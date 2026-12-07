@@ -562,17 +562,16 @@
 		"awsRequestModelId": "Gửi đến AWS:",
 		"awsRequestArnRegion": "(vùng {{region}}, từ ARN)",
 		"awsArnRouting": "ARN đã chọn quyết định nơi AWS xử lý yêu cầu, vì vậy các tùy chọn định tuyến không áp dụng. Hồ sơ ứng dụng dùng định tuyến của mô hình hoặc hồ sơ mà nó chứa.",
-		"awsCatalogRefresh": "Tải mô hình từ tài khoản AWS của bạn",
+		"awsCatalogOpen": "Chọn một ARN từ tài khoản AWS của bạn",
 		"awsCatalogLoading": "Đang tải mô hình từ AWS…",
-		"awsCatalogDescription": "Thêm vào danh sách mô hình các mô hình và hồ sơ suy luận mà AWS liệt kê cho tài khoản của bạn tại vùng đã chọn. Cần thông tin xác thực IAM hoặc hồ sơ có bedrock:ListFoundationModels và bedrock:ListInferenceProfiles. Danh sách không kiểm tra quyền sử dụng mô hình hay khả năng hỗ trợ công cụ.",
+		"awsCatalogDescription": "Hiển thị các mô hình và hồ sơ suy luận mà AWS liệt kê cho tài khoản của bạn trong khu vực đã chọn. Cần thông tin xác thực IAM hoặc hồ sơ có quyền bedrock:ListFoundationModels và bedrock:ListInferenceProfiles. Danh sách không kiểm tra quyền sử dụng mô hình hoặc hỗ trợ công cụ.",
 		"awsCatalogError": "Không thể tải mô hình. Hãy kiểm tra thông tin xác thực/hồ sơ IAM, quyền truy cập mạng và quyền liệt kê.",
-		"awsCatalogLoaded": "Mô hình và hồ sơ đã thêm vào danh sách mô hình: {{count}}.",
 		"awsCatalogEmpty": "AWS không trả về mô hình nào dùng được cho vùng này.",
 		"awsCatalogKinds": {
-			"regional": "Tài khoản AWS của bạn: chỉ xử lý tại {{region}}",
-			"geographic": "Tài khoản AWS của bạn: xử lý trong một khu vực địa lý (eu., us., …)",
-			"global": "Tài khoản AWS của bạn: xử lý trên toàn thế giới",
-			"application": "Tài khoản AWS của bạn: hồ sơ ứng dụng"
+			"regional": "Chỉ xử lý tại {{region}}",
+			"geographic": "Xử lý tại các khu vực hiển thị dưới mỗi hồ sơ",
+			"global": "Xử lý trên toàn thế giới",
+			"application": "Hồ sơ suy luận ứng dụng"
 		},
 		"awsServiceTier": "Cấp độ dịch vụ",
 		"awsServiceTierStandard": "Tiêu chuẩn",

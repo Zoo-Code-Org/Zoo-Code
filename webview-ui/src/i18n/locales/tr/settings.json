@@ -563,17 +563,16 @@
 		"awsRequestModelId": "AWS'ye gönderilen:",
 		"awsRequestArnRegion": "(bölge {{region}}, ARN'den)",
 		"awsArnRouting": "Seçilen ARN, AWS'nin istekleri nerede işlediğini belirler; bu nedenle yönlendirme seçenekleri uygulanmaz. Bir uygulama profili, içerdiği modelin veya profilin yönlendirmesini kullanır.",
-		"awsCatalogRefresh": "AWS hesabınızdaki modelleri yükleyin",
+		"awsCatalogOpen": "AWS hesabınızdan bir ARN seçin",
 		"awsCatalogLoading": "Modeller AWS'den yükleniyor…",
-		"awsCatalogDescription": "AWS'nin seçilen bölgede hesabınız için listelediği modelleri ve çıkarım profillerini model listesine ekler. bedrock:ListFoundationModels ve bedrock:ListInferenceProfiles izinlerine sahip IAM kimlik bilgileri veya bir profil gerektirir. Liste, bir modeli kullanma iznini veya araç desteğini kontrol etmez.",
+		"awsCatalogDescription": "AWS'nin seçili bölgede hesabınız için listelediği modelleri ve çıkarım profillerini gösterir. bedrock:ListFoundationModels ve bedrock:ListInferenceProfiles izinlerine sahip IAM kimlik bilgileri veya bir profil gerekir. Liste, bir modeli kullanma iznini veya araç desteğini kontrol etmez.",
 		"awsCatalogError": "Modeller yüklenemedi. IAM kimlik bilgilerini/profilini, ağ erişimini ve listeleme izinlerini kontrol edin.",
-		"awsCatalogLoaded": "Model listesine eklenen modeller ve profiller: {{count}}.",
 		"awsCatalogEmpty": "AWS bu bölge için kullanılabilir bir model döndürmedi.",
 		"awsCatalogKinds": {
-			"regional": "AWS hesabınız: yalnızca {{region}} içinde işlenir",
-			"geographic": "AWS hesabınız: tek bir coğrafyada işlenir (eu., us., …)",
-			"global": "AWS hesabınız: dünya genelinde işlenir",
-			"application": "AWS hesabınız: uygulama profilleri"
+			"regional": "Yalnızca {{region}} içinde işlenir",
+			"geographic": "Her profilin altında gösterilen bölgelerde işlenir",
+			"global": "Dünya genelinde işlenir",
+			"application": "Uygulama çıkarım profilleri"
 		},
 		"awsServiceTier": "Hizmet seviyesi",
 		"awsServiceTierStandard": "Standart",

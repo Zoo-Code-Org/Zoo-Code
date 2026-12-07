@@ -262,12 +262,7 @@ export const handleModelChangeSideEffects = <K extends keyof ProviderSettings>(
 	provider: ProviderName,
 	modelId: string,
 	setApiConfigurationField: (field: K, value: ProviderSettings[K]) => void,
-	currentCustomArn?: string,
 ): void => {
-	// The same ARN selected again keeps its underlying model and limits.
-	if (provider === providerIdentifiers.bedrock && isArn(modelId) && modelId.trim() === currentCustomArn?.trim()) {
-		return
-	}
 	if (provider === providerIdentifiers.bedrock) {
 		// The base model and context window belong to a specific ARN (the provider applies the context
 		// window to every Bedrock model), so reset them whenever the ARN is replaced or cleared.

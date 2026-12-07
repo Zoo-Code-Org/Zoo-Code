@@ -12,7 +12,7 @@ const mermaidGantt = `gantt
     Ship release :active, release, after scope, 3d`
 
 export const stories: Record<string, Story> = {
-	"bedrock-routing": async ({ global = false }) => {
+	"bedrock-routing": async ({ global = false, customArn = false }) => {
 		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),
 			import("@/components/settings/ApiOptions"),
@@ -21,7 +21,7 @@ export const stories: Record<string, Story> = {
 		function Routing() {
 			const [config, setConfig] = useState<import("@roo-code/types").ProviderSettings>({
 				apiProvider: providerIdentifiers.bedrock,
-				apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0",
+				apiModelId: customArn === true ? "custom-arn" : "anthropic.claude-sonnet-4-5-20250929-v1:0",
 				awsRegion: "eu-west-3",
 				awsUseProfile: true,
 				awsProfile: "default",
@@ -192,6 +192,7 @@ export const stories: Record<string, Story> = {
 						setApiConfigurationField={(field, value) =>
 							setConfig((previous) => ({ ...previous, [field]: value }))
 						}
+						organizationAllowList={undefined}
 					/>
 				</div>
 			)
