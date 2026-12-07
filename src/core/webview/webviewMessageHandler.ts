@@ -1541,6 +1541,9 @@ export const webviewMessageHandler = async (
 		case LmStudioModelsMessageType.requestLmStudioModels: {
 			// Specific handler for LM Studio models only.
 			const { apiConfiguration: lmStudioApiConfig } = await provider.getState()
+			// Echo the webview's request identity on both replies so the webview
+			// can discard replies that answer superseded requests.
+			const lmStudioRequestId = message.values?.requestId
 			try {
 				const requestedBaseUrl = message.values?.baseUrl
 				const hasPreviewBaseUrl = typeof requestedBaseUrl === "string"
@@ -1563,6 +1566,7 @@ export const webviewMessageHandler = async (
 				await provider.postMessageToWebview({
 					type: LmStudioModelsMessageType.lmStudioModels,
 					lmStudioModels: lmStudioModels,
+					...(typeof lmStudioRequestId === "number" ? { lmStudioRequestId } : {}),
 				})
 			} catch (error) {
 				console.debug("LM Studio models fetch failed:", error)
@@ -1571,6 +1575,7 @@ export const webviewMessageHandler = async (
 				await provider.postMessageToWebview({
 					type: LmStudioModelsMessageType.lmStudioModels,
 					lmStudioModels: {},
+					...(typeof lmStudioRequestId === "number" ? { lmStudioRequestId } : {}),
 				})
 			}
 			break

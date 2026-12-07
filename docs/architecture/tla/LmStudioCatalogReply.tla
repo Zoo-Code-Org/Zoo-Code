@@ -17,14 +17,19 @@
 \* Expect the unfixed model (sabotage cfgs) to fail each invariant on its named  
 \* trace: empty final catalog with no reply, and a loaded-listing failure that  
 \* aborts discovery before the fallback.                                         
-\* Result: base cfg holds (45 states). NoReply (16 states), AbortFallback (18)  
-\* and NoRestFallback (32) each fail only their named invariant. This            
+\* Result: base cfg holds (57 states). NoReply (16 states), AbortFallback (18)  
+\* and NoRestFallback (38) each fail only their named invariant. This           
 \* reproduces the defects of issue 2678 at the model level before the code fix. 
 \* Oracle inputs: the probe answer, the SDK channel state and the two SDK list  
 \* answers. The webview listener is outside this model; it only consumes the    
 \* posted record. The jump path of AbortFallback replies under the old          
 \* non-empty guard, because that path models the old code as a whole.           
-\* Review counts: 0 covered, 0 added, 0 gap (first version).                    
+\* Review ratchet: 0 covered, 1 added, 0 gap. The added input value is the      
+\* successful empty loaded listing (loaded = "empty", PR 2883 review 6213289867 
+\* thread on ListLoaded): reachable only with sdkUp, adds nothing to the        
+\* catalog, and SdkYieldsNone already reads a non-"ok" loaded result as no SDK  
+\* models, so it needs no change. No new invariant: the widened domain is       
+\* covered by the existing TypeOK, RepliedAfterRequest and RestFallbackCovers.  
 EXTENDS Naturals
 VARIABLES step, probe, sdkUp, downloaded, loaded, posted, replied
 vars == <<step, probe, sdkUp, downloaded, loaded, posted, replied>>
@@ -61,7 +66,7 @@ CatalogSoFar == IF downloaded = "ids" THEN {"d1"} ELSE {}
 (* through to the reply step so the fallback still applies. The old code    *)
 (* aborted discovery there, so the sabotage jumps straight to the reply.    *)
 ListLoaded == /\ step = 2
-              /\ loaded' \in IF sdkUp THEN {"ok", "fail"} ELSE {"fail"}
+              /\ loaded' \in IF sdkUp THEN {"ok", "empty", "fail"} ELSE {"fail"}
               /\ posted' = IF loaded' = "ok" THEN CatalogSoFar \cup {"d1"} ELSE CatalogSoFar
               /\ step' = IF loaded' = "fail" /\ ~FallThroughOnLoadedFailure THEN 4 ELSE 3
               /\ replied' = IF step' = 4 THEN (posted' /= {}) ELSE replied
@@ -85,7 +90,7 @@ TypeOK == /\ step \in 0..4
           /\ probe \in {"ids", "empty", "fail", "none"}
           /\ sdkUp \in BOOLEAN
           /\ downloaded \in {"ids", "empty", "fail", "none"}
-          /\ loaded \in {"ok", "fail", "none"}
+          /\ loaded \in {"ok", "empty", "fail", "none"}
           /\ posted \in SUBSET {"m1", "d1"}
           /\ replied \in BOOLEAN
 

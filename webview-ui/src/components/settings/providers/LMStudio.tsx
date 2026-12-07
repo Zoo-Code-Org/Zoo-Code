@@ -13,7 +13,7 @@ import {
 	providerIdentifiers,
 } from "@roo-code/types"
 
-import { requestLmStudioModels } from "@src/components/ui/hooks/useLmStudioModels"
+import { getCurrentLmStudioRequestId, requestLmStudioModels } from "@src/components/ui/hooks/useLmStudioModels"
 import { useRouterModels } from "@src/components/ui/hooks/useRouterModels"
 
 import { inputEventTransform } from "../transforms"
@@ -48,6 +48,14 @@ export const LMStudio = ({ apiConfiguration, setApiConfigurationField }: LMStudi
 		switch (message.type) {
 			case LmStudioModelsMessageType.lmStudioModels:
 				{
+					// Ignore replies that answer superseded requests so a stale
+					// empty catalog cannot clear the current picker. Replies
+					// carrying no requestId keep the legacy apply-always behavior.
+					const requestId = message.lmStudioRequestId
+					if (typeof requestId === "number" && requestId !== getCurrentLmStudioRequestId()) {
+						break
+					}
+
 					const newModels = message.lmStudioModels ?? {}
 					setLmStudioModels(newModels)
 				}

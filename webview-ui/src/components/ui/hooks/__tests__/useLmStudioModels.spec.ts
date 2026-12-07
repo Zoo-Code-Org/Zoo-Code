@@ -6,7 +6,7 @@ vi.mock("@src/utils/vscode", () => ({
 
 import { vscode } from "@src/utils/vscode"
 
-import { requestLmStudioModels } from "../useLmStudioModels"
+import { getCurrentLmStudioRequestId, requestLmStudioModels } from "../useLmStudioModels"
 
 describe("requestLmStudioModels", () => {
 	beforeEach(() => {
@@ -18,7 +18,7 @@ describe("requestLmStudioModels", () => {
 
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "requestLmStudioModels",
-			values: { baseUrl: "http://127.0.0.1:1234" },
+			values: { baseUrl: "http://127.0.0.1:1234", requestId: expect.any(Number) },
 		})
 	})
 
@@ -27,7 +27,19 @@ describe("requestLmStudioModels", () => {
 
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "requestLmStudioModels",
-			values: { baseUrl: "" },
+			values: { baseUrl: "", requestId: expect.any(Number) },
 		})
+	})
+
+	it("stamps a monotonic requestId and records it as the current request", () => {
+		requestLmStudioModels("http://127.0.0.1:1234")
+		requestLmStudioModels("")
+
+		const firstId = vi.mocked(vscode.postMessage).mock.calls[0][0].values?.requestId as number
+		const secondId = vi.mocked(vscode.postMessage).mock.calls[1][0].values?.requestId as number
+
+		expect(typeof firstId).toBe("number")
+		expect(secondId).toBe(firstId + 1)
+		expect(getCurrentLmStudioRequestId()).toBe(secondId)
 	})
 })

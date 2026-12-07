@@ -4,11 +4,25 @@ import { type ModelRecord, type ExtensionMessage, LmStudioModelsMessageType } fr
 
 import { vscode } from "@src/utils/vscode"
 
-export const requestLmStudioModels = (baseUrl?: string) =>
-	vscode.postMessage({
+let nextLmStudioRequestId = 0
+let currentLmStudioRequestId: number | undefined
+
+// The id of the most recently issued LM Studio models request. Replies
+// carrying any other id belong to superseded requests.
+export const getCurrentLmStudioRequestId = () => currentLmStudioRequestId
+
+export const requestLmStudioModels = (baseUrl?: string) => {
+	// Stamp the request identity and record it as current in the same
+	// synchronous step as the post itself, so overlapping replies can be
+	// attributed to their request.
+	const requestId = ++nextLmStudioRequestId
+	currentLmStudioRequestId = requestId
+
+	return vscode.postMessage({
 		type: LmStudioModelsMessageType.requestLmStudioModels,
-		values: typeof baseUrl === "string" ? { baseUrl } : undefined,
+		values: { ...(typeof baseUrl === "string" ? { baseUrl } : {}), requestId },
 	})
+}
 
 const getLmStudioModels = async (baseUrl?: string) =>
 	new Promise<ModelRecord>((resolve, reject) => {

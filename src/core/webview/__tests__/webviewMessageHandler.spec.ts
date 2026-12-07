@@ -914,6 +914,45 @@ describe("webviewMessageHandler - requestLmStudioModels", () => {
 		})
 	})
 
+	it("echoes the request id on the success reply", async () => {
+		const mockModels: ModelRecord = {
+			"model-1": {
+				maxTokens: 4096,
+				contextWindow: 8192,
+				supportsPromptCache: false,
+				description: "Test model 1",
+			},
+		}
+
+		mockGetModels.mockResolvedValue(mockModels)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "requestLmStudioModels",
+			values: { requestId: 7 },
+		})
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "lmStudioModels",
+			lmStudioModels: mockModels,
+			lmStudioRequestId: 7,
+		})
+	})
+
+	it("echoes the request id on the failure reply", async () => {
+		mockGetModels.mockRejectedValue(new Error("Connection refused"))
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "requestLmStudioModels",
+			values: { requestId: 7 },
+		})
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "lmStudioModels",
+			lmStudioModels: {},
+			lmStudioRequestId: 7,
+		})
+	})
+
 	it("prefers the request payload base URL over persisted settings", async () => {
 		mockGetLMStudioModels.mockResolvedValue({})
 

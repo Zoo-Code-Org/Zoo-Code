@@ -67,7 +67,12 @@ export const parseLMStudioRestModels = (probe: { data?: unknown }): Record<strin
 	for (const entry of entries as Array<{ id?: unknown }>) {
 		const id = entry?.id
 		if (typeof id === "string" && id !== "") {
-			restModels[id] = Object.assign({}, lMStudioDefaultModelInfo, { description: id })
+			restModels[id] = Object.assign({}, lMStudioDefaultModelInfo, {
+				description: id,
+				// A REST listing carries no vision metadata: image support
+				// must not be assumed for an id-only entry.
+				supportsImages: false,
+			})
 		}
 	}
 	return restModels

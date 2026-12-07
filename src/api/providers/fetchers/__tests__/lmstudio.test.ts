@@ -3,7 +3,13 @@ import { LMStudioClient, LLMInstanceInfo, LLMInfo } from "@lmstudio/sdk"
 
 import { ModelInfo, lMStudioDefaultModelInfo, providerIdentifiers } from "@roo-code/types"
 
-import { forceFullModelDetailsLoad, getLMStudioModels, hasLoadedFullDetails, parseLMStudioModel } from "../lmstudio"
+import {
+	forceFullModelDetailsLoad,
+	getLMStudioModels,
+	hasLoadedFullDetails,
+	parseLMStudioModel,
+	parseLMStudioRestModels,
+} from "../lmstudio"
 import type { ApiHandler } from "../../../index"
 
 const mockFlushModels = vi.hoisted(() => vi.fn())
@@ -134,6 +140,35 @@ describe("LMStudio Fetcher", () => {
 
 			const result = parseLMStudioModel(rawModel)
 			expect(result).toEqual(expectedModelInfo)
+		})
+	})
+
+	describe("parseLMStudioRestModels", () => {
+		const expectedRestModel = (id: string): ModelInfo => ({
+			...lMStudioDefaultModelInfo,
+			description: id,
+			// A REST listing carries no vision metadata: image support must
+			// not be assumed for an id-only entry.
+			supportsImages: false,
+		})
+
+		it("keeps valid ids, rejects malformed entries, and dedupes repeated ids", () => {
+			const result = parseLMStudioRestModels({
+				data: {
+					data: [null, {}, { id: 123 }, { id: "" }, { id: "m1" }, { id: "m1" }, { id: "m2" }],
+				},
+			})
+
+			expect(result).toStrictEqual({
+				m1: expectedRestModel("m1"),
+				m2: expectedRestModel("m2"),
+			})
+		})
+
+		it("rejects a non-array data field instead of building a catalog", () => {
+			expect(parseLMStudioRestModels({ data: { data: "m1,m2" } })).toStrictEqual({})
+			expect(parseLMStudioRestModels({ data: {} })).toStrictEqual({})
+			expect(parseLMStudioRestModels({})).toStrictEqual({})
 		})
 	})
 
@@ -561,7 +596,7 @@ describe("LMStudio Fetcher", () => {
 
 		it("falls back to the OpenAI-compatible catalog when the SDK channel yields nothing", async () => {
 			const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(function () {})
-			const fallbackModel = { ...lMStudioDefaultModelInfo, description: "m1" }
+			const fallbackModel = { ...lMStudioDefaultModelInfo, description: "m1", supportsImages: false }
 
 			mockedAxios.get.mockResolvedValueOnce({ data: { data: [{ id: "m1" }] } })
 			mockListDownloadedModels.mockRejectedValueOnce(new Error("ws unavailable"))
@@ -658,6 +693,14 @@ describe("LMStudio Fetcher", () => {
 				expected: ["d1"],
 			},
 			{
+				name: "a successful empty loaded listing still falls back to the probe ids",
+				probe: "ids",
+				sdkUp: true,
+				downloaded: "empty",
+				loaded: "empty",
+				expected: ["m1"],
+			},
+			{
 				name: "an empty SDK catalog falls back to the probe ids",
 				probe: "ids",
 				sdkUp: true,
@@ -725,6 +768,8 @@ describe("LMStudio Fetcher", () => {
 
 				if (!sdkUp || loaded === "fail") {
 					mockListLoaded.mockRejectedValueOnce(new Error("ws unavailable"))
+				} else if (loaded === "empty") {
+					mockListLoaded.mockResolvedValueOnce([])
 				} else {
 					mockGetModelInfo.mockResolvedValueOnce(makeTableLoaded())
 					mockListLoaded.mockResolvedValueOnce([{ getModelInfo: mockGetModelInfo }])
