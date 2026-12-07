@@ -20,10 +20,11 @@
 (*    Measured: the same run wrote a churn-only diff.                      *)
 (* 4. A prune run raises a linted entry count. The AGENTS.md recipe        *)
 (*    requires the count to never increase.                                *)
+(* 5. A linted entry whose path is gone mid-run keeps its stale count.     *)
 (* Invariants, one per failure: UnlintedCountsKept (existence-qualified),  *)
 (* BytesUnchangedWhereValueUnchanged (any entry whose count is kept keeps  *)
 (* its exact bytes, linted or not), NoWriteWithoutChange,                  *)
-(* CountsNeverIncrease.                                                    *)
+(* CountsNeverIncrease, LintedPathGoneRemovesCount.                        *)
 (* Oracles: the observed violation counts and the per-file path existence  *)
 (* are input oracles. The prune contract is modelled from the ESLint       *)
 (* source: an entry drops to the observed count, a zero count removes the  *)
@@ -42,20 +43,24 @@
 (* NoWriteWithoutChange (17), UnlintedBytes fails                         *)
 (* BytesUnchangedWhereValueUnchanged (3), LintedBytes fails               *)
 (* BytesUnchangedWhereValueUnchanged (16, attribution confirmed by direct *)
-(* TLC run), UnlintedCounts fails UnlintedCountsKept (3). Each sabotage   *)
-(* fails exactly its named invariant.                                     *)
+(* TLC run), UnlintedCounts fails UnlintedCountsKept (3), MissingLinted   *)
+(* fails LintedPathGoneRemovesCount (2, attribution confirmed by direct   *)
+(* TLC run). Each sabotage fails exactly its named invariant.             *)
 (* No new defect beyond issue 2713 was found.                             *)
 (* The fix is scripts/prune-suppressions.mjs: it seeds a temp copy of the  *)
 (* ledger, runs ESLint prune on the copy, merges entries whose values      *)
 (* changed, and writes canonical bytes only on a real change.              *)
 (* Cost: one agent; TLC under a minute per cfg.                            *)
-(* Ratchet: covered 0, added 3, gap 0. Added for CodeRabbit round 1 on     *)
+(* Ratchet: covered 0, added 4, gap 0. Added for CodeRabbit round 1 on     *)
 (* PR 2892 (2026-12-07): the stale-path existence oracle for failure 2     *)
 (* (thread on SuppressionPrune.tla line 98) and the generalized byte       *)
 (* preservation for unchanged linted entries with the LintedBytes          *)
 (* sabotage (thread on line 128). Added for CodeRabbit round 2 on the      *)
 (* same PR: the sweep also removes a linted entry whose path vanished in   *)
-(* the async lint-to-sweep window (thread on line 123).                    *)
+(* the async lint-to-sweep window (thread on line 123). Added for          *)
+(* CodeRabbit round 3 on the same PR: LintedPathGoneRemovesCount pins the  *)
+(* sweep rule with its own invariant and the MissingLinted sabotage        *)
+(* (reply thread on line 129).                                             *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
@@ -166,6 +171,11 @@ NoWriteWithoutChange ==
 CountsNeverIncrease ==
     \A f \in linted : counts[f] <= prevCounts[f]
 
+\* Failure 5: the stale-path sweep removes a linted entry whose path is
+\* gone, so its kept count cannot survive the run.
+LintedPathGoneRemovesCount ==
+    \A f \in linted : ~exists[f] => counts[f] = 0
+
 (***************************************************************************)
 (* Sabotage operators. Each cfg overrides exactly one effect operator.     *)
 (***************************************************************************)
@@ -188,5 +198,14 @@ SabAlwaysWrote(nc, pc, nf, pf) == TRUE
 \* Stores observed counts verbatim, so a count rises above its old value.
 SabCopyObservedCounts(cd, fs, vd, ex) ==
     [f \in DOMAIN cd |-> IF f \in fs THEN vd[f] ELSE cd[f]]
+
+\* Keeps a linted entry's stale count when its path is gone: drops only
+\* the missing-path conjunct of the sweep rule.
+SabKeepMissingLintedCounts(cd, fs, vd, ex) ==
+    [f \in DOMAIN cd |-> IF f \notin fs THEN (IF ex[f] THEN cd[f] ELSE 0)
+                         ELSE IF ~ex[f] THEN cd[f]
+                         ELSE IF vd[f] = 0 THEN 0
+                         ELSE IF vd[f] < cd[f] THEN vd[f]
+                         ELSE cd[f]]
 
 =============================================================================
