@@ -360,6 +360,56 @@ export function resolveVitestBinary(repoRoot, packageEntry) {
 	return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates.at(-1)
 }
 
+// A child that never started leaves the gate with no verdicts at all, so
+// runManifest rethrows this instead of recording an advisory row.
+export class LaunchError extends Error {
+	constructor(message) {
+		super(message)
+		this.name = "LaunchError"
+	}
+}
+
+// Windows cannot execute the extension-less .bin shims, so resolve the
+// package's real bin entry and spawn it with node. The .bin path stays
+// the fallback for layouts without the package directory.
+function resolvePackageBinLauncher(roots, packageName, binName, fallbackPath) {
+	const segments = packageName.split("/")
+	for (const root of roots) {
+		try {
+			const packageDir = path.join(root, "node_modules", ...segments)
+			const manifest = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8"))
+			const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.[binName]
+			if (bin) {
+				const entry = path.join(packageDir, bin)
+				if (fs.existsSync(entry)) return { command: process.execPath, args: [entry] }
+			}
+		} catch {
+			// No readable manifest at this root; try the next one.
+		}
+	}
+	return { command: fallbackPath, args: [] }
+}
+
+export function resolveStrykerLauncher(repoRoot) {
+	return resolvePackageBinLauncher(
+		[repoRoot],
+		"@stryker-mutator/core",
+		"stryker",
+		path.join(repoRoot, "node_modules/.bin/stryker"),
+	)
+}
+
+export function resolveVitestLauncher(repoRoot, packageEntry) {
+	const packageRoot = path.join(repoRoot, packageEntry.root)
+	const runRoot = path.join(repoRoot, packageEntry.runRoot ?? packageEntry.root)
+	return resolvePackageBinLauncher(
+		[...new Set([runRoot, packageRoot, repoRoot])],
+		"vitest",
+		"vitest",
+		resolveVitestBinary(repoRoot, packageEntry),
+	)
+}
+
 export function resolveStrykerTempDir(repoRoot, runRoot) {
 	return path.relative(runRoot, path.join(repoRoot, ".stryker-tmp")) || ".stryker-tmp"
 }
@@ -370,9 +420,19 @@ export function discoverRelatedTestFiles(repoRoot, packageEntry, reportDirectory
 	const outputFile = path.join(reportDirectory, "vitest-related.json")
 	const configFile = path.relative(runRoot, path.join(packageRoot, packageEntry.vitestConfig)).replaceAll("\\", "/")
 	const sourceFiles = [...new Set(packageEntry.selectors.map(selectorFile))]
+	const launcher = resolveVitestLauncher(repoRoot, packageEntry)
 	const result = spawnSync(
-		resolveVitestBinary(repoRoot, packageEntry),
-		["related", ...sourceFiles, "--run", "--config", configFile, "--reporter=json", `--outputFile=${outputFile}`],
+		launcher.command,
+		[
+			...launcher.args,
+			"related",
+			...sourceFiles,
+			"--run",
+			"--config",
+			configFile,
+			"--reporter=json",
+			`--outputFile=${outputFile}`,
+		],
 		{
 			cwd: runRoot,
 			encoding: "utf8",
@@ -385,8 +445,14 @@ export function discoverRelatedTestFiles(repoRoot, packageEntry, reportDirectory
 	if (result.error?.code === "ETIMEDOUT") {
 		throw new Error(`${packageEntry.id} related-test discovery exceeded 5 minutes`)
 	}
+	// No real pid: the process never spawned, so this is loud
+	// (runManifest rethrows LaunchError); started-but-failed runs stay
+	// regular errors and become advisory rows.
+	if (result.error && !result.pid) {
+		throw new LaunchError(`${packageEntry.id} related-test discovery could not start: ${result.error.message}`)
+	}
 	if (result.error) {
-		throw new Error(`${packageEntry.id} related-test discovery could not start: ${result.error.message}`)
+		throw new Error(`${packageEntry.id} related-test discovery failed: ${result.error.message}`)
 	}
 	if (result.status !== 0) {
 		throw new Error(
@@ -418,7 +484,8 @@ function runStryker(repoRoot, packageEntry, reportRoot, dryRunOnly) {
 	]
 	if (dryRunOnly) args.push("--dryRunOnly", "--reporters", "clear-text", "--logLevel", "info")
 
-	const result = spawnSync(path.join(repoRoot, "node_modules/.bin/stryker"), args, {
+	const launcher = resolveStrykerLauncher(repoRoot)
+	const result = spawnSync(launcher.command, [...launcher.args, ...args], {
 		cwd: runRoot,
 		encoding: "utf8",
 		timeout: 12 * 60 * 1_000,
@@ -442,9 +509,19 @@ function runStryker(repoRoot, packageEntry, reportRoot, dryRunOnly) {
 			`${packageEntry.id} mutation run exceeded 12 minutes. Split the PR or obtain a maintainer-reviewed narrow exclusion.`,
 		)
 	}
+	// Node leaves no real pid when the process never spawned (uv_spawn
+	// failure: ENOENT, EACCES keep pid 0/undefined), while any started
+	// child carries a real pid, so an error after start (e.g. maxBuffer)
+	// is a failed run, which stays advisory. The runtime semantics are
+	// pinned by the primitive spawn test in scripts/stryker-diff.test.mjs.
+	if (result.error && !result.pid) {
+		throw new LaunchError(
+			`${packageEntry.id} Stryker ${dryRunOnly ? "preflight" : "run"} could not start: ${result.error.message}`,
+		)
+	}
 	if (result.error) {
 		throw new Error(
-			`${packageEntry.id} Stryker ${dryRunOnly ? "preflight" : "run"} could not start: ${result.error.message}`,
+			`${packageEntry.id} Stryker ${dryRunOnly ? "preflight" : "run"} failed: ${result.error.message}`,
 		)
 	}
 	if (result.status !== 0) {
@@ -804,6 +881,7 @@ export function runManifest(
 				result: counts.blocking.length > 0 || counts.advisories.length > 0 ? "Advisory findings" : "Passed",
 			})
 		} catch (error) {
+			if (error instanceof LaunchError) throw error
 			advisories.push(error.message)
 			rows.push({
 				id: packageEntry.id,
