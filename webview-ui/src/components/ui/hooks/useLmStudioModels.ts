@@ -7,8 +7,10 @@ import { vscode } from "@src/utils/vscode"
 let nextLmStudioRequestId = 0
 let currentLmStudioRequestId: number | undefined
 
-// The id of the most recently issued LM Studio models request. Replies
-// carrying any other id belong to superseded requests.
+// The id of the most recently issued LM Studio models preview request.
+// Saved-URL queries mint ids from the same shared counter but never
+// update this value, so their replies are never mistaken for the current
+// preview's. Replies carrying any other id belong to superseded requests.
 export const getCurrentLmStudioRequestId = () => currentLmStudioRequestId
 
 export const requestLmStudioModels = (baseUrl?: string) => {
@@ -24,8 +26,14 @@ export const requestLmStudioModels = (baseUrl?: string) => {
 	})
 }
 
-const getLmStudioModels = async (baseUrl?: string) =>
+export const getLmStudioModels = async (baseUrl?: string) =>
 	new Promise<ModelRecord>((resolve, reject) => {
+		// Mint the query's own identity from the shared counter without
+		// touching preview currency: the id can never collide with a
+		// preview id, the picker keeps gating on the latest preview
+		// request, and only the reply carrying this id may settle it.
+		const requestId = ++nextLmStudioRequestId
+
 		const cleanup = () => {
 			window.removeEventListener("message", handler)
 		}
@@ -38,7 +46,9 @@ const getLmStudioModels = async (baseUrl?: string) =>
 		const handler = (event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
 
-			if (message.type === LmStudioModelsMessageType.lmStudioModels) {
+			// Resolve only the reply that carries this query's own id;
+			// replies to preview requests or superseded queries are ignored.
+			if (message.type === LmStudioModelsMessageType.lmStudioModels && message.lmStudioRequestId === requestId) {
 				clearTimeout(timeout)
 				cleanup()
 
@@ -51,7 +61,10 @@ const getLmStudioModels = async (baseUrl?: string) =>
 		}
 
 		window.addEventListener("message", handler)
-		requestLmStudioModels(baseUrl)
+		vscode.postMessage({
+			type: LmStudioModelsMessageType.requestLmStudioModels,
+			values: { ...(typeof baseUrl === "string" ? { baseUrl } : {}), requestId },
+		})
 	})
 
 export const useLmStudioModels = (modelId?: string) =>
