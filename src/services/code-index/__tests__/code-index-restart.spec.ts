@@ -122,6 +122,11 @@ vi.mock("@roo-code/telemetry", () => ({
 	TelemetryService: { instance: { captureEvent: vi.fn() } },
 }))
 
+// Automock the qdrant transport: only the purge-failure test constructs the
+// real QdrantVectorStore and pins its client's delete behaviour. Every other
+// test in this file uses the FakeStore double and never touches this module.
+vi.mock("@qdrant/js-client-rest")
+
 // listFiles locates ripgrep through getBinPath(appRoot); hand it the real
 // binary found under node_modules so the scan lists files without a VS Code
 // installation. Found from the vitest cwd (src/), no climb above this file.
@@ -167,6 +172,7 @@ vi.mock("../../../utils/path", async (importOriginal) => {
 import { CacheManager } from "../cache-manager"
 import { CodeIndexOrchestrator } from "../orchestrator"
 import { DirectoryScanner } from "../processors/scanner"
+import { QdrantVectorStore } from "../vector-store/qdrant-client"
 
 /** Deterministic parser double: one block per line, content-derived segmentHash. */
 function makeFakeParser(): ICodeParser {
@@ -333,6 +339,63 @@ describe("code index restart durability (#2401)", () => {
 		expect(session2.embedder.createEmbeddings).not.toHaveBeenCalled()
 	}, 60000)
 
+	it("does not record the file hash when the pre-upsert purge fails", async () => {
+		const REL = "purge-fail.ts"
+		const ABS = path.join(harness.workspacePath, REL)
+		const CONTENT = "export function boom(x: number): number {\n\treturn x\n}\n"
+		await fs.writeFile(ABS, CONTENT)
+
+		// Real QdrantVectorStore over the mocked @qdrant/js-client-rest client:
+		// the collection exists and upserts succeed, but every delete rejects.
+		const store = new QdrantVectorStore(harness.workspacePath, "http://localhost:6333", 3)
+		store["collectionExists"] = vi.fn().mockResolvedValue(true)
+		store["client"]["delete"] = vi.fn().mockRejectedValue(new Error("Qdrant delete failed"))
+
+		// Direct call: the purge failure must fail the batch after all retries,
+		// and the embedder must never run. processBatch never touches the
+		// parser or cache manager, so inert stubs satisfy the ctor signature.
+		const embedder = makeEmbedder()
+		const scanner = new DirectoryScanner(
+			embedder,
+			store,
+			{} as unknown as ICodeParser,
+			{} as unknown as CacheManager,
+			ignore(),
+			30,
+		)
+		// Only the fields processBatch reads are set on the block.
+		const block = {
+			file_path: ABS,
+			content: CONTENT,
+			start_line: 1,
+			end_line: 3,
+			segmentHash: "purge-fail-segment",
+		} as unknown as CodeBlock
+		const ok = await scanner["processBatch"](
+			[block],
+			[CONTENT],
+			[{ filePath: ABS, fileHash: "purge-fail-hash" }],
+			[ABS],
+			harness.workspacePath,
+		)
+		expect(ok).toBe(false)
+		expect(embedder.createEmbeddings).not.toHaveBeenCalled()
+
+		// Following scanDirectory run with a real CacheManager: the post-settle
+		// sweep must skip the failed file, so no hash is recorded and the next
+		// scan retries the purge instead of leaving stale points searchable.
+		// Reset storage first so an earlier test's late debounced save cannot
+		// leak into this session's cache, and scope the assertion to the failed
+		// file - the contract is that THIS file stays a cache miss.
+		await fs.rm(harness.storageDir, { recursive: true, force: true })
+		await fs.mkdir(harness.storageDir, { recursive: true })
+		// runSession reads only .store from its FakeStore argument; adapt the
+		// real QdrantVectorStore to that shape.
+		const session = await runSession({ store } as unknown as FakeStore)
+		expect(session.embedder.createEmbeddings).not.toHaveBeenCalled()
+		expect(session.cacheManager.getAllHashes()["purge-fail.ts"]).toBeUndefined()
+	}, 60000)
+
 	it("fully replaces points of a changed file spanning multiple batches", async () => {
 		const lines1 = Array.from(
 			{ length: 65 },
@@ -419,6 +482,7 @@ describe("code index restart durability (#2401)", () => {
 
 		const session2 = await runSession(store)
 		expect(session2.embedder.createEmbeddings).not.toHaveBeenCalled()
+		expect(session2.state).toBe("Indexed")
 	}, 60000)
 
 	it("records the hash when file metadata misses its own batch dispatch", async () => {
@@ -468,6 +532,7 @@ describe("code index restart durability (#2401)", () => {
 
 			const session2 = await runSession(store)
 			expect(session2.embedder.createEmbeddings).not.toHaveBeenCalled()
+			expect(session2.state).toBe("Indexed")
 		} finally {
 			fileSystem.readFile = originalReadFile
 		}
