@@ -1148,6 +1148,92 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 		expect(summarize).toHaveBeenCalledTimes(1)
 	})
 
+	// A typing signal arrives while the idle condense is already running: the
+	// countdown is consumed, so the reset must not arm a second countdown next
+	// to the in-flight one. It defers the restart instead, and the running
+	// pass applies it when the lease releases — but only if the task still
+	// waits on an eligible ask. A successful condense records itself as the
+	// last action and suppresses arming, so the deferred restart arms when the
+	// in-flight condense failed instead (the user cancelled it mid-flight).
+	test("typing during the idle condense defers the restart to the lease release", async () => {
+		const built = buildTask({ realLease: true })
+		const { task, summarize } = built
+		// Object.create skips constructor field initialisers; the in-flight
+		// guard must start clear so the expiry run can set it.
+		task["idleCondenseInFlight"] = false
+		let release: (result: CondenseStubResult) => void = () => {}
+		summarize.mockImplementationOnce(
+			() =>
+				new Promise<CondenseStubResult>((resolve) => {
+					release = resolve
+				}),
+		)
+
+		// Arm and expire: the idle condense is now running with a held lease.
+		await task["maybeStartIdleCondenseTimer"]()
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(summarize).toHaveBeenCalledTimes(1)
+		expect(task["idleCondenseInFlight"]).toBe(true)
+
+		// The user types while the condense runs.
+		task.resetIdleCondenseTimer()
+		// No second countdown arms next to the in-flight run; the restart is
+		// deferred until the lease releases.
+		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
+		expect(task["idleCondenseRestartAfterLease"]).toBe(true)
+
+		// The in-flight condense fails (the user cancelled it mid-flight), so
+		// no condense is recorded as the last action and the deferred restart
+		// may arm. The restart runs behind the lease's async finally and the
+		// gate's async evaluation, so flush several microtask turns.
+		release({ condensed: false, prevContextTokens: 600 })
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(task["idleCondenseRestartAfterLease"]).toBe(false)
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+	})
+
+	// The deferred restart must not resurrect a countdown for a task that no
+	// longer waits on the user: a prompt landing while the condense runs must
+	// keep the task from arming a second idle condense.
+	test("a prompt during the idle condense cancels the deferred restart", async () => {
+		const built = buildTask({ realLease: true })
+		const { task, summarize, postMessageToWebview } = built
+		task["idleCondenseInFlight"] = false
+		task["checkpointSave"] = vi.fn(async () => {})
+		let release: (result: CondenseStubResult) => void = () => {}
+		summarize.mockImplementationOnce(
+			() =>
+				new Promise<CondenseStubResult>((resolve) => {
+					release = resolve
+				}),
+		)
+
+		await task["maybeStartIdleCondenseTimer"]()
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(summarize).toHaveBeenCalledTimes(1)
+
+		// The user types (deferring a restart), then sends a prompt while the
+		// condense is still running.
+		task.resetIdleCondenseTimer()
+		expect(task["idleCondenseRestartAfterLease"]).toBe(true)
+		task.handleWebviewAskResponse("messageResponse", "new prompt")
+
+		// The prompt settles the ask: when the lease releases, the deferred
+		// restart must find no eligible ask and arm nothing.
+		release({ condensed: true, newContextTokens: 100, prevContextTokens: 600 })
+		await vi.advanceTimersByTimeAsync(0)
+		expect(task["idleCondenseRestartAfterLease"]).toBe(false)
+		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
+		// Exactly one condense ran: the deferred restart did not add a second.
+		expect(summarize).toHaveBeenCalledTimes(1)
+		expect(postedCueTypes(postMessageToWebview)).toEqual([
+			"condenseTaskContextStarted",
+			"condenseTaskContextResponse",
+		])
+	})
+
 	// A settings save during the expiry evaluation means the evaluation
 	// measured against pre-save settings: it must be discarded, and the
 	// re-armed evaluation must apply the newly saved thresholds instead.
