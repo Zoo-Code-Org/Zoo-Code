@@ -135,7 +135,7 @@ describe("Bedrock Component", () => {
 		[{ allowAll: false, providers: { bedrock: { allowAll: true } } }, true],
 		[{ allowAll: false, providers: { bedrock: { allowAll: false, models: ["amazon.nova-pro-v1:0"] } } }, false],
 		[{ allowAll: false, providers: {} }, false],
-	])("respects organization catalogue restrictions: %j", (organizationAllowList, visible) => {
+	])("respects organization catalog restrictions: %j", (organizationAllowList, visible) => {
 		render(
 			<Bedrock
 				apiConfiguration={{ awsRegion: "eu-west-3" }}

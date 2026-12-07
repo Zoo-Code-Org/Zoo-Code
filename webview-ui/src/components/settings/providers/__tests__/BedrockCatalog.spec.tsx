@@ -41,7 +41,10 @@ it.each([{}, { awsRegion: "eu-west-3", awsUseApiKey: true }])(
 	},
 )
 
-it("disables refresh while loading and renders an unselectable empty successful result", () => {
+it.each([
+	["an empty list", { bedrockModels: [] }],
+	["no model list", {}],
+])("disables refresh while loading and renders an unselectable empty result for %s", (_name, result) => {
 	const { unmount } = render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} onSelect={vi.fn()} />)
 	fireEvent.click(screen.getByRole("button"))
 	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
@@ -52,7 +55,7 @@ it("disables refresh while loading and renders an unselectable empty successful 
 	act(() =>
 		window.dispatchEvent(
 			new MessageEvent("message", {
-				data: { type: BedrockModelsMessageType.bedrockModels, requestId: request.requestId, bedrockModels: [] },
+				data: { type: BedrockModelsMessageType.bedrockModels, requestId: request.requestId, ...result },
 			}),
 		),
 	)
@@ -62,17 +65,6 @@ it("disables refresh while loading and renders an unselectable empty successful 
 	expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 	unmount()
 	expect(vscode.postMessage).toHaveBeenCalledTimes(1)
-})
-
-it("cancels pending discovery on unmount", () => {
-	const { unmount } = render(<BedrockCatalog apiConfiguration={{ awsRegion: "eu-west-3" }} onSelect={vi.fn()} />)
-	fireEvent.click(screen.getByRole("button"))
-	const request = vi.mocked(vscode.postMessage).mock.calls[0][0]
-	unmount()
-	expect(vscode.postMessage).toHaveBeenLastCalledWith({
-		type: BedrockModelsMessageType.cancelBedrockModels,
-		requestId: request.requestId,
-	})
 })
 
 it.each([undefined, "", "  "])("disables incomplete profile discovery (%j)", (awsProfile) => {
@@ -131,17 +123,14 @@ it.each([
 	{ config: credentialsConfig, change: { awsAccessKey: "rotated-key" } },
 	{ config: credentialsConfig, change: { awsSecretKey: "rotated-secret" } },
 	{ config: credentialsConfig, change: { awsSessionToken: "rotated-session" } },
-])("ignores stale catalogue replies after connection settings change: $change", ({ config, change }) => {
+])("ignores stale catalog replies after connection settings change: $change", ({ config, change }) => {
 	const onSelect = vi.fn()
 	const { rerender } = render(<BedrockCatalog apiConfiguration={config} onSelect={onSelect} />)
 	fireEvent.click(screen.getByRole("button"))
 	const first = vi.mocked(vscode.postMessage).mock.calls[0][0]
 	expect(first.apiConfiguration).toEqual(expect.objectContaining(config))
 	rerender(<BedrockCatalog apiConfiguration={{ ...config, ...change }} onSelect={onSelect} />)
-	expect(vscode.postMessage).toHaveBeenLastCalledWith({
-		type: BedrockModelsMessageType.cancelBedrockModels,
-		requestId: first.requestId,
-	})
+	expect(screen.getByRole("button")).toBeEnabled()
 	act(() =>
 		window.dispatchEvent(
 			new MessageEvent("message", {
@@ -155,7 +144,7 @@ it.each([
 	)
 	expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
 	fireEvent.click(screen.getByRole("button"))
-	const second = vi.mocked(vscode.postMessage).mock.calls[2][0]
+	const second = vi.mocked(vscode.postMessage).mock.calls[1][0]
 	act(() =>
 		window.dispatchEvent(
 			new MessageEvent("message", {
@@ -169,7 +158,7 @@ it.each([
 	)
 	fireEvent.change(screen.getByRole("combobox"), { target: { value: "new" } })
 	expect(onSelect).toHaveBeenCalledWith("new")
-	expect(vscode.postMessage).toHaveBeenCalledTimes(3)
+	expect(vscode.postMessage).toHaveBeenCalledTimes(2)
 })
 
 it("shows discovery failures and allows retry without claiming availability", () => {

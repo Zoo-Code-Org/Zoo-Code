@@ -1198,41 +1198,27 @@ export const webviewMessageHandler = async (
 			)
 			break
 		}
-		case BedrockModelsMessageType.cancelBedrockModels:
-			if (message.requestId) {
-				provider.bedrockCatalogRequests.get(message.requestId)?.abort()
-				provider.bedrockCatalogRequests.delete(message.requestId)
-			}
-			break
 		case BedrockModelsMessageType.requestBedrockModels: {
+			// The webview ignores a response whose requestId is no longer current.
 			const { requestId } = message
 			if (!requestId) break
-			provider.bedrockCatalogRequests.get(requestId)?.abort()
-			const controller = new AbortController()
-			provider.bedrockCatalogRequests.set(requestId, controller)
 			try {
-				const bedrockModels = await getBedrockCatalog(message.apiConfiguration ?? {}, controller.signal)
-				if (controller.signal.aborted) break
+				const bedrockModels = await getBedrockCatalog(message.apiConfiguration ?? {})
 				await provider.postMessageToWebview({
 					type: BedrockModelsMessageType.bedrockModels,
-					requestId: message.requestId,
+					requestId,
 					bedrockModels,
 				})
 			} catch (error) {
-				if (controller.signal.aborted) break
-				// Keep the underlying cause (IAM denial, network, wrong region) diagnosable in the output channel.
+				// The webview shows a generic message; the log keeps the cause (IAM denial, network, wrong region).
 				provider.log(
-					`Bedrock catalogue discovery failed: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
+					`Bedrock catalog discovery failed: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
 				)
 				await provider.postMessageToWebview({
 					type: BedrockModelsMessageType.bedrockModels,
-					requestId: message.requestId,
-					error: "Could not load the regional catalogue. Check IAM credentials/profile, network access, and listing permissions (bedrock:ListFoundationModels / bedrock:ListInferenceProfiles). This discovery flow requires IAM authentication.",
+					requestId,
+					error: "Bedrock catalog discovery failed",
 				})
-			} finally {
-				if (provider.bedrockCatalogRequests.get(requestId) === controller) {
-					provider.bedrockCatalogRequests.delete(requestId)
-				}
 			}
 			break
 		}

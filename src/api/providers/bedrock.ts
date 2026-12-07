@@ -10,12 +10,8 @@ import {
 	ToolConfiguration,
 	ToolChoice,
 } from "@aws-sdk/client-bedrock-runtime"
-import { NodeHttpHandler } from "@smithy/node-http-handler"
 import OpenAI from "openai"
-import { fromIni } from "@aws-sdk/credential-providers"
 import { Anthropic } from "@anthropic-ai/sdk"
-import { HttpProxyAgent } from "http-proxy-agent"
-import { HttpsProxyAgent } from "https-proxy-agent"
 
 import {
 	type ModelInfo,
@@ -55,9 +51,9 @@ import { convertToBedrockConverseMessages as sharedConverter } from "../transfor
 import { getModelParams } from "../transform/model-params"
 import { shouldUseReasoningBudget } from "../../shared/api"
 import { normalizeToolSchema } from "../../utils/json-schema"
-import { getSystemProxyUrl } from "../../utils/networkProxy"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { mergeAbortSignalAndTimeout } from "./utils/abort-signal"
+import { getBedrockCredentials, getBedrockProxyRequestHandler } from "./utils/bedrock-client"
 import { OutputTokenLimitError } from "./utils/output-token-limit-error"
 
 /************************************************************************************
@@ -295,38 +291,16 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				// this provider fails to work with LiteLLM passthrough.
 				requestTimeout: 0,
 			}
-		} else if (this.options.awsUseProfile && this.options.awsProfile) {
-			// Use profile-based credentials if enabled and profile is set
-			clientConfig.credentials = fromIni({
-				profile: this.options.awsProfile,
-				ignoreCache: true,
-			})
-		} else if (this.options.awsAccessKey && this.options.awsSecretKey) {
-			// Use direct credentials if provided
-			clientConfig.credentials = {
-				accessKeyId: this.options.awsAccessKey,
-				secretAccessKey: this.options.awsSecretKey,
-				...(this.options.awsSessionToken ? { sessionToken: this.options.awsSessionToken } : {}),
-			}
+		} else {
+			clientConfig.credentials = getBedrockCredentials(this.options)
 		}
 
-		// When a corporate proxy is configured, Node resolves DNS locally before tunneling,
-		// causing ENOTFOUND for endpoints that only the proxy can reach. HttpProxyAgent and
-		// HttpsProxyAgent use CONNECT tunneling so the proxy handles DNS resolution instead.
-		//
-		// A custom endpoint (e.g. a VPC endpoint) is passed so NO_PROXY can bypass the proxy
-		// for directly-reachable hosts. For the default managed endpoint we don't reconstruct
-		// the hostname (the AWS SDK resolves it internally, and it varies by partition), so the
-		// proxy always applies there.
-		const proxyUrl = getSystemProxyUrl(
+		// The default managed endpoint is not rebuilt here (the SDK resolves it), so the proxy always applies to it.
+		const proxyHandler = getBedrockProxyRequestHandler(
 			typeof clientConfig.endpoint === "string" ? clientConfig.endpoint : undefined,
 		)
-		if (proxyUrl) {
-			clientConfig.requestHandler = new NodeHttpHandler({
-				httpAgent: new HttpProxyAgent(proxyUrl),
-				httpsAgent: new HttpsProxyAgent(proxyUrl),
-				requestTimeout: 0,
-			})
+		if (proxyHandler) {
+			clientConfig.requestHandler = proxyHandler
 		}
 
 		this.client = new BedrockRuntimeClient(clientConfig)

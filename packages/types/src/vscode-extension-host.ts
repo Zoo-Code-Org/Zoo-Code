@@ -601,7 +601,6 @@ export interface WebviewMessage {
 		| "requestProviderInfo"
 		| typeof OpenAiModelsMessageType.requestOpenAiModels
 		| typeof BedrockModelsMessageType.requestBedrockModels
-		| typeof BedrockModelsMessageType.cancelBedrockModels
 		| typeof OllamaModelsMessageType.requestOllamaModels
 		| typeof LmStudioModelsMessageType.requestLmStudioModels
 		| "requestRooModels"

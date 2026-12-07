@@ -42,13 +42,8 @@ export function BedrockCatalog({
 			setModels(data.error ? undefined : (data.bedrockModels ?? []))
 		}
 		window.addEventListener("message", listener)
+		// A response for older settings no longer matches requestId, so the listener ignores it.
 		return () => {
-			if (requestId.current) {
-				vscode.postMessage({
-					type: BedrockModelsMessageType.cancelBedrockModels,
-					requestId: requestId.current,
-				})
-			}
 			requestId.current = undefined
 			window.removeEventListener("message", listener)
 		}

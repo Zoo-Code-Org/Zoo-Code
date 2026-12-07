@@ -18,7 +18,7 @@ test("shows the inference profile caveat for discovered foundation models", asyn
 	await page.goto("/")
 	await page.waitForFunction(() => typeof window.mount === "function")
 	await page.evaluate(() => window.mount({ story: "bedrock-routing" }))
-	await page.getByRole("button", { name: "Refresh regional AWS catalogue" }).click()
+	await page.getByRole("button", { name: "Refresh regional AWS catalog" }).click()
 	const request = (await getCapturedVscodeMessages(page)).find(
 		(message) => message.type === BedrockModelsMessageType.requestBedrockModels,
 	)

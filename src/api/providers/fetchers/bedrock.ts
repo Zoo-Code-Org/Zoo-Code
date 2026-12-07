@@ -1,61 +1,50 @@
 import { BedrockClient, ListFoundationModelsCommand, paginateListInferenceProfiles } from "@aws-sdk/client-bedrock"
-import { fromIni } from "@aws-sdk/credential-providers"
-import { NodeHttpHandler } from "@smithy/node-http-handler"
-import { HttpsProxyAgent } from "https-proxy-agent"
-import { HttpProxyAgent } from "http-proxy-agent"
 import type { BedrockCatalogEntry, ProviderSettings } from "@roo-code/types"
-import { getSystemProxyUrl } from "../../../utils/networkProxy"
+
+import { getBedrockCredentials, getBedrockProxyRequestHandler } from "../utils/bedrock-client"
+
+const modelIdOf = (modelArn?: string) => modelArn?.split(":foundation-model/")[1]
 
 /** Query the regional control plane, not a custom inference/runtime endpoint. */
-export async function getBedrockCatalog(
-	options: ProviderSettings,
-	abortSignal?: AbortSignal,
-): Promise<BedrockCatalogEntry[]> {
-	if (!options.awsRegion) throw new Error("Select an AWS region before refreshing the catalogue.")
+export async function getBedrockCatalog(options: ProviderSettings): Promise<BedrockCatalogEntry[]> {
+	if (!options.awsRegion) throw new Error("Select an AWS region before refreshing the catalog.")
 	if (options.awsUseApiKey)
-		throw new Error("Catalogue discovery requires AWS IAM credentials or an AWS profile, not a Bedrock API key.")
+		throw new Error("Catalog discovery requires AWS IAM credentials or an AWS profile, not a Bedrock API key.")
 	if (options.awsUseProfile && !options.awsProfile?.trim())
-		throw new Error("Select an AWS profile before refreshing the catalogue.")
-	const proxy = getSystemProxyUrl()
+		throw new Error("Select an AWS profile before refreshing the catalog.")
 	const client = new BedrockClient({
 		region: options.awsRegion,
 		maxAttempts: 2,
-		credentials:
-			options.awsUseProfile && options.awsProfile
-				? fromIni({ profile: options.awsProfile, ignoreCache: true })
-				: options.awsAccessKey && options.awsSecretKey
-					? {
-							accessKeyId: options.awsAccessKey,
-							secretAccessKey: options.awsSecretKey,
-							sessionToken: options.awsSessionToken,
-						}
-					: undefined,
-		requestHandler: new NodeHttpHandler({
-			requestTimeout: 30_000,
-			...(proxy ? { httpAgent: new HttpProxyAgent(proxy), httpsAgent: new HttpsProxyAgent(proxy) } : {}),
-		}),
+		credentials: getBedrockCredentials(options),
+		requestHandler: getBedrockProxyRequestHandler(),
 	})
-	const timeout = AbortSignal.timeout(30_000)
-	const signal = abortSignal ? AbortSignal.any([abortSignal, timeout]) : timeout
+	const abortSignal = AbortSignal.timeout(30_000)
 	try {
-		signal.throwIfAborted()
-		const result: BedrockCatalogEntry[] = []
-		const foundations = await client.send(
-			new ListFoundationModelsCommand({ byOutputModality: "TEXT", byInferenceType: "ON_DEMAND" }),
-			{ abortSignal: signal },
+		const { modelSummaries = [] } = await client.send(new ListFoundationModelsCommand({}), { abortSignal })
+		const isUsable = (model: (typeof modelSummaries)[number]) =>
+			!!model.outputModalities?.includes("TEXT") &&
+			!!model.responseStreamingSupported &&
+			model.modelLifecycle?.status !== "LEGACY"
+		// Profiles for a model AWS does not list here stay visible; only known unusable models hide a profile.
+		const unusableModelIds = new Set(
+			modelSummaries.flatMap((model) => (model.modelId && !isUsable(model) ? [model.modelId] : [])),
 		)
-		for (const model of foundations.modelSummaries ?? []) {
-			if (model.modelArn && model.responseStreamingSupported && model.modelLifecycle?.status !== "LEGACY") {
-				result.push({
-					arn: model.modelArn,
-					name: model.modelName ?? model.modelId ?? model.modelArn,
-					kind: "regional",
-				})
-			}
-		}
-		for await (const page of paginateListInferenceProfiles({ client }, {}, { abortSignal: signal })) {
+		const result: BedrockCatalogEntry[] = modelSummaries.flatMap((model) =>
+			isUsable(model) && model.modelArn && model.inferenceTypesSupported?.includes("ON_DEMAND")
+				? [{ arn: model.modelArn, name: model.modelName ?? model.modelId ?? model.modelArn, kind: "regional" }]
+				: [],
+		)
+		for await (const page of paginateListInferenceProfiles({ client }, {}, { abortSignal })) {
 			for (const profile of page.inferenceProfileSummaries ?? []) {
-				if (!profile.inferenceProfileArn || profile.status !== "ACTIVE") continue
+				// Profiles also exist for embedding and video models.
+				const models = profile.models ?? []
+				if (
+					!profile.inferenceProfileArn ||
+					profile.status !== "ACTIVE" ||
+					!models.length ||
+					models.some(({ modelArn }) => unusableModelIds.has(modelIdOf(modelArn) ?? ""))
+				)
+					continue
 				result.push({
 					arn: profile.inferenceProfileArn,
 					name: profile.inferenceProfileName ?? profile.inferenceProfileId ?? profile.inferenceProfileArn,
