@@ -8,6 +8,7 @@ import {
 	parseOpenAiExtraBody,
 	providerIdentifiers,
 	githubCopilotLanguageModel,
+	resolveBedrockErgoRoute,
 } from "@roo-code/types"
 
 type OpenAiExtraBodyParseResult = ReturnType<typeof parseOpenAiExtraBody>
@@ -103,11 +104,24 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
-		case providerIdentifiers.bedrock:
+		case providerIdentifiers.bedrock: {
 			if (!apiConfiguration.awsRegion) {
 				return t("settings:validation.awsRegion")
 			}
+			const ergoRoute = resolveBedrockErgoRoute(apiConfiguration)
+			if (ergoRoute && !ergoRoute.valid) {
+				return t(
+					apiConfiguration.awsCustomArn
+						? "settings:validation.bedrockErgoArnInference"
+						: "settings:validation.bedrockErgoInference",
+					{
+						globalOption: t("settings:providers.awsGlobalInference"),
+						crossRegionOption: t("settings:providers.awsCrossRegion"),
+					},
+				)
+			}
 			break
+		}
 		case providerIdentifiers.vertex:
 			if (!apiConfiguration.vertexProjectId || !apiConfiguration.vertexRegion) {
 				return t("settings:validation.googleCloud")
