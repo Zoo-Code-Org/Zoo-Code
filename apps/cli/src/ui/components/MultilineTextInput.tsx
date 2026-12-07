@@ -16,7 +16,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { Box, Text, useInput, type Key } from "ink"
 
-import { isGlobalInputSequence } from "@/lib/utils/input.js"
+import { consumeRawSequence, isForwardDeleteSequence, isGlobalInputSequence } from "@/lib/utils/input.js"
 
 export interface MultilineTextInputProps {
 	/**
@@ -232,6 +232,9 @@ export function MultilineTextInput({
 	// Handle keyboard input
 	useInput(
 		(input: string, key: Key) => {
+			// Ink 6.8 blanks `input` for delete/backspace keys; the CLI entry
+			// records the raw stdin chunk for this dispatch in the registry.
+			const rawSequence = consumeRawSequence()
 			// Read from refs to get the latest values, not stale closure captures
 			const currentValue = valueRef.current
 			const currentCursorIndex = cursorIndexRef.current
@@ -344,6 +347,24 @@ export function MultilineTextInput({
 
 			// Backspace/Delete
 			if (key.backspace || key.delete) {
+				// Ink 6.8 maps the Backspace bytes (\x7f, \x1b\x7f) to
+				// key.delete, and useInput blanks `input` for both, so the
+				// parsed flags cannot tell Backspace from the forward
+				// Delete key. Route by the raw sequence recorded by the
+				// stdin forwarder; every non-CSI flagged press (bare \x7f
+				// included) deletes backward.
+				if (key.delete && !key.backspace && isForwardDeleteSequence(rawSequence)) {
+					if (currentCursorIndex < currentValue.length) {
+						const newValue =
+							currentValue.slice(0, currentCursorIndex) + currentValue.slice(currentCursorIndex + 1)
+						// Update refs immediately for next keystroke
+						valueRef.current = newValue
+						cursorIndexRef.current = currentCursorIndex
+						onChange(newValue)
+						setCursorIndex(currentCursorIndex)
+					}
+					return
+				}
 				if (currentCursorIndex > 0) {
 					const newValue =
 						currentValue.slice(0, currentCursorIndex - 1) + currentValue.slice(currentCursorIndex)

@@ -23,6 +23,7 @@ import { JsonEventEmitter } from "@/agent/json-event-emitter.js"
 
 import { loadSettings } from "@/lib/storage/index.js"
 import { readWorkspaceTaskSessions, resolveWorkspaceResumeSessionId } from "@/lib/task-history/index.js"
+import { createForwardingStdin } from "@/lib/utils/input.js"
 import { getEnvVarName, getApiKeyFromEnv } from "@/lib/utils/provider.js"
 import { validateTerminalShellPath } from "@/lib/utils/shell.js"
 import { getDefaultExtensionPath } from "@/lib/utils/extension.js"
@@ -337,6 +338,12 @@ export async function run(promptArg: string | undefined, flagOptions: FlagOption
 			const { render } = await import("ink")
 			const { App } = await import("../../ui/App.js")
 
+			// Ink 6.8 blanks useInput's `input` for delete/backspace keys
+			// (issue #2840). Forward stdin through a tee that records each
+			// raw chunk before Ink receives it, so MultilineTextInput can
+			// route Backspace and Delete by sequence.
+			const forwardedStdin = createForwardingStdin(process.stdin)
+
 			render(
 				createElement(App, {
 					...extensionHostOptions,
@@ -348,7 +355,7 @@ export async function run(promptArg: string | undefined, flagOptions: FlagOption
 					createExtensionHost: (opts: ExtensionHostOptions) => new ExtensionHost(opts),
 				}),
 				// Handle Ctrl+C in App component for double-press exit.
-				{ exitOnCtrlC: false },
+				{ exitOnCtrlC: false, stdin: forwardedStdin as unknown as NodeJS.ReadStream },
 			)
 		} catch (error) {
 			console.error("[CLI] Failed to start TUI:", error instanceof Error ? error.message : String(error))

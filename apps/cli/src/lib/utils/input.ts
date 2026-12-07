@@ -11,6 +11,8 @@
  * 3. Child components automatically ignore these via isGlobalInputSequence()
  */
 
+import { PassThrough } from "node:stream"
+
 import type { Key } from "ink"
 
 /**
@@ -75,6 +77,106 @@ export const GLOBAL_INPUT_SEQUENCES: GlobalInputSequence[] = [
 	//   matches: (input, key) => key.ctrl && input === "n",
 	// },
 ]
+
+/**
+ * Only the CSI Delete-key family is a true forward delete. Bare/meta \x7f is
+ * the Backspace key (Ink 6.8 maps it to key.delete) and must delete backward.
+ */
+export function isForwardDeleteSequence(input: string): boolean {
+	return input.startsWith("\x1b[3") || input.startsWith("\x1bO5")
+}
+
+/**
+ * Raw stdin chunk registry.
+ *
+ * Ink 6.8 blanks `input` in useInput for every non-alphanumeric key
+ * (delete and backspace included), so a component cannot tell the
+ * Backspace byte from the Delete-key CSI family (issue #2840). The CLI
+ * entry forwards stdin through a tee that records each raw chunk here
+ * BEFORE Ink receives it, so every dispatched keypress can read the
+ * chunk it was sent with. A missed or empty record degrades to backward
+ * delete, which is the pre-fix behavior.
+ */
+let lastRawSequence = ""
+
+export function recordRawSequence(chunk: string): void {
+	lastRawSequence = chunk
+}
+
+export function consumeRawSequence(): string {
+	const raw = lastRawSequence
+	lastRawSequence = ""
+	return raw
+}
+
+/**
+ * Minimal shape of a stdin-like stream the forwarder needs.
+ */
+export interface RawStdinSource {
+	on(event: string, listener: (...args: unknown[]) => void): unknown
+	once(event: string, listener: (...args: unknown[]) => void): unknown
+	setRawMode?: (mode: boolean) => unknown
+	ref?: () => unknown
+	unref?: () => unknown
+	isTTY?: boolean
+}
+
+export type ForwardedStdin = PassThrough & {
+	isTTY?: boolean
+	setRawMode: (mode: boolean) => void
+	ref: () => void
+	unref: () => void
+}
+
+/**
+ * Build the Ink stdin: a PassThrough that mirrors `source` (usually
+ * process.stdin) while recording each raw chunk BEFORE the mirror
+ * receives it. Ink reads only the mirror, so every dispatch is preceded
+ * by its chunk's record by construction. Raw mode, ref and unref are
+ * delegated to the real stdin.
+ */
+export function createForwardingStdin(source: RawStdinSource): ForwardedStdin {
+	const tee: ForwardedStdin = Object.assign(new PassThrough(), {
+		isTTY: source.isTTY,
+		setRawMode: (mode: boolean): void => {
+			source.setRawMode?.(mode)
+		},
+		ref: (): void => {
+			source.ref?.()
+		},
+		unref: (): void => {
+			source.unref?.()
+		},
+	})
+	// A destroyed tee must fail loud, not throw an unhandled 'error' event:
+	// log it, then let Ink's pump see end-of-stream.
+	tee.on("error", (err: Error) => {
+		console.error("[CLI] stdin stream error:", err)
+	})
+	source.on("data", (...args: unknown[]) => {
+		const chunk = args[0]
+		const text = typeof chunk === "string" ? chunk : (chunk as Buffer).toString("latin1")
+		recordRawSequence(text)
+		if (!tee.destroyed) {
+			tee.write(typeof chunk === "string" ? chunk : (chunk as Buffer))
+		}
+	})
+	source.once("end", () => {
+		tee.end()
+	})
+	// Forward stream death (tty loss, EIO) and mirror close so Ink's pump
+	// never waits on a source that is already gone.
+	source.on("error", (...args: unknown[]) => {
+		const err = args[0]
+		tee.destroy(err instanceof Error ? err : undefined)
+	})
+	source.once("close", () => {
+		if (!tee.destroyed && !tee.writableEnded) {
+			tee.end()
+		}
+	})
+	return tee
+}
 
 /**
  * Check if an input matches any global input sequence.
