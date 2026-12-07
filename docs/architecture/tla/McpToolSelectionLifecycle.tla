@@ -31,8 +31,7 @@
 \* Review found that an absent snapshot did not clear the unioned disk names. Generation rules now clear them.
 \* Finding: Condense first required model_ready. attemptApiRequest condenses between UserMessage and the tool build.
 \* False alarm: FrozenAfterWindow first said selection' = selection. A Condense outside the window shrinks it.
-\* Not modeled: tool order. Any change to the tools array ends the prompt cache, an append too.
-\*   So order matters only for an unchanged set, and build-tools filters the catalog in a fixed order.
+\* Not modeled here: tool order. McpToolOrder.tla checks it. The claim of a fixed catalog order was false.
 \* Baseline: Fixed holds. Each variant fails its invariant.
 \* CI: PR 2323, job platform-unit-test, 0 covered, 1 added (SharedDefault), 0 gap.
 \* The failure was a stale property test. It did not include searchTurns. The spec cannot express a stale test.

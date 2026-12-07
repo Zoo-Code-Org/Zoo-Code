@@ -33,6 +33,9 @@ because the fresh-start history no longer sends their `tool_use` blocks.
 Any change to the tools array, an append too, ends the provider prompt cache. The
 search window limits that cost to one cache rewrite for each searched turn.
 `docs/architecture/tla/McpToolSelectionLifecycle.tla` models these rules.
+The gate sends attached MCP definitions in attach order. A server reconnect can
+reorder the McpHub catalog, but the same set keeps the same order. An append adds
+definitions at the end. `docs/architecture/tla/McpToolOrder.tla` models this order.
 
 If saving fails, the task retains its in-memory selection and continues. Later
 normal history saves retry persistence. Under the disk lock, a newer generation

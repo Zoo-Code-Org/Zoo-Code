@@ -66,6 +66,12 @@ function getToolName(tool: OpenAI.Chat.ChatCompletionTool): string {
 	return (tool as OpenAI.Chat.ChatCompletionFunctionTool).function.name
 }
 
+/** Spec: McpToolOrder.tla. A catalog reorder keeps the order, and an append keeps the sent prefix. */
+function inAttachOrder(tools: OpenAI.Chat.ChatCompletionTool[], attached: Iterable<string>) {
+	const byName = new Map(tools.map((tool) => [getToolName(tool), tool]))
+	return [...attached].flatMap((name) => byName.get(name) ?? [])
+}
+
 /**
  * Builds the complete tools array for native protocol requests.
  * Combines native tools and MCP tools, filtered by mode restrictions.
@@ -160,9 +166,9 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		// This gate limits advertised definitions. Existing execution authorization
 		// still decides whether a requested tool call is permitted.
 		const attached = options.task.attachedMcpToolNames
-		filteredMcpTools = filteredMcpTools.filter((tool) => attached.has(getToolName(tool)))
+		filteredMcpTools = inAttachOrder(filteredMcpTools, attached)
 		// Gemini also receives only attached MCP definitions, not the full catalog.
-		advertisedMcpTools = mcpTools.filter((tool) => attached.has(getToolName(tool)))
+		advertisedMcpTools = inAttachOrder(mcpTools, attached)
 	}
 
 	// Add custom tools if they are available and the experiment is enabled.

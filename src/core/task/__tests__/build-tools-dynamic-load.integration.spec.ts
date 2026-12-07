@@ -154,6 +154,26 @@ describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (inclu
 		},
 	)
 
+	const toolOrders = [
+		[2, 5, 9],
+		[2, 9, 5],
+		[5, 2, 9],
+		[5, 9, 2],
+		[9, 2, 5],
+		[9, 5, 2],
+	]
+	it.each(toolOrders)("sends attach order %j when the catalog order changes", async (...order) => {
+		const savedNames = order.map((index) => `mcp--catalog--tool_${index}`)
+		const { server, options } = setup(100, savedNames)
+		const build = async () => {
+			const result = await buildNativeToolsArrayWithRestrictions({ ...options, includeAllToolsWithRestrictions })
+			return names(result.tools).filter((name) => name.startsWith("mcp--"))
+		}
+		expect(await build()).toEqual(savedNames)
+		server.tools = [...(server.tools ?? [])].reverse()
+		expect(await build()).toEqual(savedNames)
+	})
+
 	it("starts routing at exactly 51 tools", async () => {
 		const { task, options } = setup(51)
 		const result = await buildNativeToolsArrayWithRestrictions({ ...options, includeAllToolsWithRestrictions })
