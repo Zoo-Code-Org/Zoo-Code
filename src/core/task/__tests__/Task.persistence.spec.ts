@@ -1011,6 +1011,28 @@ describe("Task persistence", () => {
 			},
 		)
 
+		it("keeps the delegated checklist when a streamed proposal is interrupted", async () => {
+			const seed = [{ id: "seed", content: "Keep the original", status: "pending" as const }]
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child",
+				initialTodos: seed,
+				startTask: false,
+			})
+			await task.say("text", "child request")
+			const text = JSON.stringify({ tool: "updateTodoList", todos: [] })
+			await expect(task.ask("tool", text, true)).rejects.toThrow()
+			const streamed = task.clineMessages.at(-1)!
+			expect(streamed).toMatchObject({ text, partial: true, isAnswered: false })
+
+			// Stream cancellation clears the partial flag before saving the row.
+			const saved = [...task.clineMessages.slice(0, -1), { ...streamed, partial: false }]
+			const restored = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			await restored.overwriteClineMessages(saved, false)
+			expect(restored.todoList).toEqual(seed)
+		})
+
 		it("restores initial child-task todos from its first saved message before any model update", async () => {
 			const initialTodos = [{ id: "initial", content: "Delegated task", status: "in_progress" as const }]
 			const task = new Task({
