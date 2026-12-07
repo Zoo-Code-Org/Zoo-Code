@@ -15,4 +15,9 @@ AnythingGoes(t) == TRUE
 KeepAll(v) == v
 ForgetOnReload(v) == FALSE
 
+\* Fixed: a toggle moves every mounted instance, the preview included.
+FollowToggle(v) == v
+\* The old code: the hidden preview keeps its own stale scope until remount.
+LagToggle(v) == FALSE
+
 ====

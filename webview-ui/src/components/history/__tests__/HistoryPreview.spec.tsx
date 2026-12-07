@@ -1,4 +1,4 @@
-import { render, screen } from "@/utils/test-utils"
+import { render, screen, renderHook, act } from "@/utils/test-utils"
 
 import type { HistoryItem } from "@roo-code/types"
 
@@ -7,6 +7,9 @@ import type { TaskGroup } from "../types"
 
 vi.mock("../useTaskSearch")
 vi.mock("../useGroupedTasks")
+vi.mock("@/context/ExtensionStateContext", () => ({
+	useExtensionState: vi.fn(),
+}))
 
 vi.mock("../TaskGroupItem", () => {
 	return {
@@ -20,10 +23,12 @@ vi.mock("../TaskGroupItem", () => {
 
 import { useTaskSearch } from "../useTaskSearch"
 import { useGroupedTasks } from "../useGroupedTasks"
+import { useExtensionState } from "@/context/ExtensionStateContext"
 import TaskGroupItem from "../TaskGroupItem"
 
 const mockUseTaskSearch = useTaskSearch as any
 const mockUseGroupedTasks = useGroupedTasks as any
+const mockUseExtensionState = useExtensionState as any
 const mockTaskGroupItem = TaskGroupItem as any
 
 const mockTasks: HistoryItem[] = [
@@ -92,9 +97,80 @@ function createMockGroups(tasks: HistoryItem[]): TaskGroup[] {
 	}))
 }
 
+// Mixed roots: tasks 1/3/5 belong to this window, 2/4/6 to another one, so
+// only the All choice can show the even-numbered tasks (#2864).
+const scopeTasks: HistoryItem[] = [
+	{
+		id: "task-1",
+		number: 1,
+		task: "Window task one",
+		ts: 600,
+		tokensIn: 100,
+		tokensOut: 50,
+		totalCost: 0.01,
+		workspace: "/workspace/project1",
+	},
+	{
+		id: "task-2",
+		number: 2,
+		task: "Foreign task one",
+		ts: 500,
+		tokensIn: 200,
+		tokensOut: 100,
+		totalCost: 0.02,
+		workspace: "/workspace/project2",
+	},
+	{
+		id: "task-3",
+		number: 3,
+		task: "Window task two",
+		ts: 400,
+		tokensIn: 150,
+		tokensOut: 75,
+		totalCost: 0.015,
+		workspace: "/workspace/project1",
+	},
+	{
+		id: "task-4",
+		number: 4,
+		task: "Foreign task two",
+		ts: 300,
+		tokensIn: 300,
+		tokensOut: 150,
+		totalCost: 0.03,
+		workspace: "/workspace/project2",
+	},
+	{
+		id: "task-5",
+		number: 5,
+		task: "Window task three",
+		ts: 200,
+		tokensIn: 250,
+		tokensOut: 125,
+		totalCost: 0.025,
+		workspace: "/workspace/project1",
+	},
+	{
+		id: "task-6",
+		number: 6,
+		task: "Foreign task three",
+		ts: 100,
+		tokensIn: 400,
+		tokensOut: 200,
+		totalCost: 0.04,
+		workspace: "/workspace/project2",
+	},
+]
+
+const renderedGroupIds = (container: HTMLElement): (string | null)[] =>
+	Array.from(container.querySelectorAll("[data-testid^='task-group-']")).map((el) => el.getAttribute("data-testid"))
+
 describe("HistoryPreview", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		// No acquireVsCodeApi in jsdom: the real useTaskSearch persists the
+		// All choice through the localStorage fallback of utils/vscode.
+		localStorage.clear()
 	})
 
 	it("renders nothing when no tasks are available", () => {
@@ -292,36 +368,70 @@ describe("HistoryPreview", () => {
 		expect(screen.getByText("history:viewAllHistory")).toBeInTheDocument()
 	})
 
-	it("lists tasks of other windows when the persisted All choice is on (#2864)", () => {
+	it("lists tasks of other windows when the persisted All choice is on (#2864)", async () => {
 		// Deliberate: Home shares the hook, so an All choice made in History
 		// (persisted in webview view state) widens the Home preview too. The
 		// user opted in via the History selector and reverts it there.
-		const allTasks = mockTasks.map((task) => ({ ...task }))
-		mockUseTaskSearch.mockReturnValue({
-			tasks: allTasks,
-			searchQuery: "",
-			setSearchQuery: vi.fn(),
-			sortOption: "newest",
-			setSortOption: vi.fn(),
-			lastNonRelevantSort: null,
-			setLastNonRelevantSort: vi.fn(),
-			showAllWorkspaces: true,
-			setShowAllWorkspaces: vi.fn(),
+		// Real hooks below: a double must not scope or truncate for the
+		// component, or this test cannot catch Home ignoring scope changes.
+		const actualHooks = await Promise.all([
+			vi.importActual<typeof import("../useTaskSearch")>("../useTaskSearch"),
+			vi.importActual<typeof import("../useGroupedTasks")>("../useGroupedTasks"),
+		])
+		mockUseTaskSearch.mockImplementation(() => actualHooks[0].useTaskSearch())
+		mockUseGroupedTasks.mockImplementation((tasks: HistoryItem[], searchQuery: string) =>
+			actualHooks[1].useGroupedTasks(tasks, searchQuery),
+		)
+		mockUseExtensionState.mockReturnValue({
+			taskHistory: scopeTasks,
+			cwd: "/workspace/project1",
+			workspaceRoots: ["/workspace/project1"],
 		})
 
-		const mockGroups = createMockGroups(allTasks.slice(0, 4))
-		mockUseGroupedTasks.mockReturnValue({
-			groups: mockGroups,
-			flatTasks: null,
-			toggleExpand: vi.fn(),
-			isSearchMode: false,
+		// Current scope: only this window's three tasks render.
+		const scoped = render(<HistoryPreview />)
+		expect(renderedGroupIds(scoped.container)).toEqual([
+			"task-group-task-1",
+			"task-group-task-3",
+			"task-group-task-5",
+		])
+		scoped.unmount()
+
+		// The All choice persists in webview view state (localStorage here),
+		// so a fresh Home mount starts widened to every window.
+		localStorage.setItem("vscodeState", JSON.stringify({ showAllWorkspaces: true }))
+		const restored = render(<HistoryPreview />)
+		// All six real groups reach the component: the fifth and sixth are
+		// cut by the component's own limit, not by a test double.
+		expect(renderedGroupIds(restored.container)).toEqual([
+			"task-group-task-1",
+			"task-group-task-2",
+			"task-group-task-3",
+			"task-group-task-4",
+		])
+		restored.unmount()
+		localStorage.clear()
+
+		// A mounted preview follows a live scope change from the History
+		// instance without a remount.
+		const history = renderHook(() => actualHooks[0].useTaskSearch())
+		const live = render(<HistoryPreview />)
+		expect(renderedGroupIds(live.container)).toEqual([
+			"task-group-task-1",
+			"task-group-task-3",
+			"task-group-task-5",
+		])
+		act(() => {
+			history.result.current.setShowAllWorkspaces(true)
 		})
-
-		render(<HistoryPreview />)
-
-		expect(screen.getByTestId("task-group-task-1")).toBeInTheDocument()
-		expect(screen.getByTestId("task-group-task-4")).toBeInTheDocument()
-		expect(screen.queryByTestId("task-group-task-5")).not.toBeInTheDocument()
+		expect(renderedGroupIds(live.container)).toEqual([
+			"task-group-task-1",
+			"task-group-task-2",
+			"task-group-task-3",
+			"task-group-task-4",
+		])
+		live.unmount()
+		history.unmount()
 	})
 
 	it("calls toggleExpand when onToggleExpand is called", () => {

@@ -391,7 +391,8 @@ describe("useTaskSearch", () => {
 			} as any)
 			const { result } = renderHook(() => useTaskSearch())
 
-			expect(result.current.tasks).toHaveLength(3)
+			// Newest first: task-2 (Feb 17), task-1 (Feb 16), task-3 (Feb 15).
+			expect(result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1", "task-3"])
 		})
 
 		it("still hides tasks whose root is not part of this window", () => {
@@ -402,8 +403,8 @@ describe("useTaskSearch", () => {
 			} as any)
 			const { result } = renderHook(() => useTaskSearch())
 
-			expect(result.current.tasks).toHaveLength(2)
-			expect(result.current.tasks.every((task) => task.workspace === "/workspace/project1")).toBe(true)
+			// task-3 lives on /workspace/project2, a root of another window.
+			expect(result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1"])
 		})
 
 		it("matches only the posted cwd when the host posts no roots", () => {
@@ -414,26 +415,30 @@ describe("useTaskSearch", () => {
 			} as any)
 			const { result } = renderHook(() => useTaskSearch())
 
-			expect(result.current.tasks).toHaveLength(2)
+			expect(result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1"])
 		})
 
 		it("restores the persisted All choice on a fresh mount", () => {
+			// task-3 lives on a root no window here has open, so only the All
+			// choice can list it: a scope fallback would drop it again.
 			mockUseExtensionState.mockReturnValue({
 				taskHistory: mockTaskHistory,
 				cwd: "/workspace/project1",
-				workspaceRoots: ["/workspace/project1", "/workspace/project2"],
+				workspaceRoots: ["/workspace/project1"],
 			} as any)
 			const first = renderHook(() => useTaskSearch())
+			expect(first.result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1"])
 			act(() => {
 				first.result.current.setShowAllWorkspaces(true)
 			})
+			// The All scope lists tasks of every window, the foreign root included.
+			expect(first.result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1", "task-3"])
 			first.unmount()
 
 			// A remount (window reload, view re-open) keeps the user's choice.
 			const second = renderHook(() => useTaskSearch())
 			expect(second.result.current.showAllWorkspaces).toBe(true)
-			// The All scope lists tasks of every window, including other roots.
-			expect(second.result.current.tasks).toHaveLength(3)
+			expect(second.result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1", "task-3"])
 			second.unmount()
 		})
 
@@ -441,7 +446,34 @@ describe("useTaskSearch", () => {
 			const { result } = renderHook(() => useTaskSearch())
 
 			expect(result.current.showAllWorkspaces).toBe(false)
-			expect(result.current.tasks).toHaveLength(2)
+			expect(result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1"])
+		})
+
+		it("propagates a scope change to every mounted instance", () => {
+			// HistoryView and the Home preview each mount the hook, and the
+			// preview stays mounted while the History tab is open: a toggle
+			// must re-scope both lists at once, not wait for a remount.
+			const view = renderHook(() => useTaskSearch())
+			const preview = renderHook(() => useTaskSearch())
+			expect(preview.result.current.showAllWorkspaces).toBe(false)
+			expect(preview.result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1"])
+
+			act(() => {
+				view.result.current.setShowAllWorkspaces(true)
+			})
+
+			expect(view.result.current.showAllWorkspaces).toBe(true)
+			expect(preview.result.current.showAllWorkspaces).toBe(true)
+			expect(preview.result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1", "task-3"])
+
+			act(() => {
+				view.result.current.setShowAllWorkspaces(false)
+			})
+
+			expect(preview.result.current.showAllWorkspaces).toBe(false)
+			expect(preview.result.current.tasks.map((task) => task.id)).toEqual(["task-2", "task-1"])
+			view.unmount()
+			preview.unmount()
 		})
 	})
 })

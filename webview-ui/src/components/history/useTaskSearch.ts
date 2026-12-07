@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react"
+import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react"
 import { Fzf } from "fzf"
 
 import { highlightFzfMatch } from "@/utils/highlight"
@@ -10,7 +10,10 @@ import { getTaskDisplayTitle } from "./types"
 type SortOption = "newest" | "oldest" | "mostExpensive" | "mostTokens" | "mostRelevant"
 
 // The History "All" choice lives in the webview's view state, so it survives
-// view remounts and window reloads (#2864).
+// view remounts and window reloads (#2864). HistoryView and the Home preview
+// each mount this hook, and the preview stays mounted while the History tab
+// is open, so the choice is shared: every mounted instance follows a toggle
+// instead of keeping a stale scope until it remounts.
 type PersistedHistoryScope = { showAllWorkspaces?: boolean }
 
 const readPersistedShowAllWorkspaces = (): boolean => {
@@ -23,16 +26,46 @@ const persistShowAllWorkspaces = (value: boolean): void => {
 	vscode.setState({ ...state, showAllWorkspaces: value })
 }
 
+let sharedShowAllWorkspaces = readPersistedShowAllWorkspaces()
+const scopeSubscribers = new Set<() => void>()
+
+const setSharedShowAllWorkspaces = (value: boolean): void => {
+	if (value === sharedShowAllWorkspaces) {
+		return
+	}
+	sharedShowAllWorkspaces = value
+	persistShowAllWorkspaces(value)
+	scopeSubscribers.forEach((notify) => notify())
+}
+
+const subscribeShowAllWorkspaces = (notify: () => void): (() => void) => {
+	scopeSubscribers.add(notify)
+	return () => {
+		scopeSubscribers.delete(notify)
+	}
+}
+
+const getShowAllWorkspacesSnapshot = (): boolean => sharedShowAllWorkspaces
+
 export const useTaskSearch = () => {
 	const { taskHistory, cwd, workspaceRoots } = useExtensionState()
 	const [searchQuery, setSearchQuery] = useState("")
 	const [sortOption, setSortOption] = useState<SortOption>("newest")
 	const [lastNonRelevantSort, setLastNonRelevantSort] = useState<SortOption | null>("newest")
-	const [showAllWorkspaces, setShowAllWorkspaces] = useState(readPersistedShowAllWorkspaces)
+	const showAllWorkspaces = useSyncExternalStore(subscribeShowAllWorkspaces, getShowAllWorkspacesSnapshot)
+
+	// A fresh mount adopts the persisted choice; a mounted instance follows
+	// every later toggle so no list keeps a stale scope (#2864).
+	useEffect(() => {
+		const persisted = readPersistedShowAllWorkspaces()
+		if (persisted !== sharedShowAllWorkspaces) {
+			sharedShowAllWorkspaces = persisted
+			scopeSubscribers.forEach((notify) => notify())
+		}
+	}, [])
 
 	const toggleShowAllWorkspaces = useCallback((value: boolean) => {
-		setShowAllWorkspaces(value)
-		persistShowAllWorkspaces(value)
+		setSharedShowAllWorkspaces(value)
 	}, [])
 
 	useEffect(() => {
