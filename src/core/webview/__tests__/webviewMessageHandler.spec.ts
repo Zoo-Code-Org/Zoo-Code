@@ -739,9 +739,9 @@ describe("webviewMessageHandler - transcript recovery", () => {
 			getMcpHub: vi.fn().mockReturnValue(undefined),
 			providerSettingsManager: { listConfig: vi.fn().mockResolvedValue(undefined) },
 		})
-		const supportAtFirstPost: boolean[] = []
+		const supportAtPost: boolean[] = []
 		vi.mocked(provider.postStateToWebview).mockImplementation(async () => {
-			supportAtFirstPost.push(provider.supportsClineMessagesDelta)
+			supportAtPost.push(provider.supportsClineMessagesDelta)
 		})
 
 		await webviewMessageHandler(provider, {
@@ -749,7 +749,9 @@ describe("webviewMessageHandler - transcript recovery", () => {
 			...(capability === undefined ? {} : { supportsClineMessagesDelta: capability }),
 		})
 
-		expect(supportAtFirstPost).toEqual([capability === true])
+		expect(supportAtPost).toEqual([capability === true])
+		await webviewMessageHandler(provider, { type: "webviewDidLaunch", supportsClineMessagesDelta: false })
+		expect(supportAtPost).toEqual([capability === true, capability === true])
 		expect(provider.supportsClineMessagesDelta).toBe(capability === true)
 	})
 

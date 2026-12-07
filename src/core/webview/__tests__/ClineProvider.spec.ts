@@ -3663,6 +3663,17 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessagesSeq)).toEqual([2])
 	})
 
+	test("does not build a full state after the provider is disposed", async () => {
+		await provider.dispose()
+		const buildState = vi.spyOn(provider, "getStateToPostToWebview")
+		const post = vi.spyOn(provider, "postMessageToWebview")
+
+		await provider.postStateToWebview()
+
+		expect(buildState).not.toHaveBeenCalled()
+		expect(post).not.toHaveBeenCalled()
+	})
+
 	test("delivers saved history when a newer transcript-only post finishes before launch", async () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
@@ -3919,23 +3930,33 @@ describe("ClineProvider", () => {
 			return state
 		})
 		const { openAiCodexOAuthManager } = await import("../../../integrations/openai-codex/oauth")
-		let authResolved = false
-		vi.mocked(openAiCodexOAuthManager.isAuthenticated).mockImplementationOnce(async () => {
-			authResolved = true
-			return false
+		let signalAuthenticationStarted!: () => void
+		const authenticationStarted = new Promise<void>((resolve) => {
+			signalAuthenticationStarted = resolve
 		})
-		const historyReadPhases: boolean[] = []
-		const getAllSpy = vi.spyOn(provider.taskHistoryStore, "getAll").mockImplementation(() => {
-			historyReadPhases.push(baseStateResolved && authResolved)
-			return authResolved ? [historyItem] : []
+		let finishAuthentication!: (authenticated: boolean) => void
+		const pendingAuthentication = new Promise<boolean>((resolve) => {
+			finishAuthentication = resolve
 		})
-
-		const state = await provider.getStateToPostToWebview()
-
-		expect(getStateSpy).toHaveBeenCalledOnce()
-		expect(getStateSpy).toHaveBeenCalledWith({ includeTaskHistory: false })
+		vi.mocked(openAiCodexOAuthManager.isAuthenticated).mockImplementationOnce(() => {
+			signalAuthenticationStarted()
+			return pendingAuthentication
+		})
+		let savedHistory: (typeof historyItem)[] = []
+		const getAllSpy = vi.spyOn(provider.taskHistoryStore, "getAll").mockImplementation(() => savedHistory)
+		const loading = provider.getStateToPostToWebview()
+		await authenticationStarted
+		let state: ExtensionState
+		try {
+			expect(baseStateResolved).toBe(true)
+			expect(getAllSpy).not.toHaveBeenCalled()
+			savedHistory = [historyItem]
+		} finally {
+			finishAuthentication(false)
+			state = await loading
+		}
+		expect(getStateSpy).toHaveBeenCalledExactlyOnceWith({ includeTaskHistory: false })
 		expect(getAllSpy).toHaveBeenCalledOnce()
-		expect(historyReadPhases).toEqual([true])
 		expect(state.taskHistory).toEqual([historyItem])
 	})
 

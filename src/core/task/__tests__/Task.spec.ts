@@ -57,6 +57,8 @@ type TaskTestAccess = {
 	) => Promise<void>
 	startTask: (task?: string, images?: string[]) => Promise<void>
 	resumeTaskFromHistory: () => Promise<void>
+	getSavedClineMessages: () => Promise<ClineMessage[]>
+	getSavedApiConversationHistory: () => Promise<ApiMessage[]>
 	presentAssistantMessageSafe: () => void
 	hasCompleteToolResultsForCurrentTurn: () => boolean
 	addToClineMessages: (message: import("@roo-code/types").ClineMessage) => Promise<void>
@@ -5175,6 +5177,31 @@ describe("Cline", () => {
 				{ text: "second", partial: true },
 				{ text: "final text", partial: false },
 			])
+		})
+
+		it.each(["overwrite", "resume"])("cancels a queued partial update on transcript %s", async (operation) => {
+			const { task, messageUpdates } = createStreamingTask()
+			await task.say("text", "first", undefined, true)
+			await task.say("text", "second", undefined, true)
+			await task.say("text", "queued partial", undefined, true)
+			expect(vi.getTimerCount()).toBe(1)
+			expect(messageUpdates.map(({ text }) => text)).toEqual(["second"])
+
+			const replacement: ClineMessage[] = [{ ts: 1, type: "say", say: "text", text: "restored" }]
+			if (operation === "overwrite") {
+				await task.overwriteClineMessages(replacement, false)
+			} else {
+				vi.spyOn(getTaskTestAccess(task), "getSavedClineMessages").mockResolvedValue(replacement)
+				vi.spyOn(getTaskTestAccess(task), "getSavedApiConversationHistory").mockResolvedValue([])
+				const stopAfterHydration = new Error("Stop at the resume prompt")
+				vi.spyOn(task, "ask").mockRejectedValueOnce(stopAfterHydration)
+				await expect(task["resumeTaskFromHistory"]()).rejects.toBe(stopAfterHydration)
+			}
+
+			expect(task.clineMessages).toMatchObject(replacement)
+			expect(vi.getTimerCount()).toBe(0)
+			await vi.advanceTimersByTimeAsync(500)
+			expect(messageUpdates.map(({ text }) => text)).toEqual(["second"])
 		})
 
 		it("drops a queued partial ask update when the ask is finalized", async () => {
