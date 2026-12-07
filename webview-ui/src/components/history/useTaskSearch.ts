@@ -26,11 +26,21 @@ const persistShowAllWorkspaces = (value: boolean): void => {
 	vscode.setState({ ...state, showAllWorkspaces: value })
 }
 
-let sharedShowAllWorkspaces = readPersistedShowAllWorkspaces()
+// The shared choice is initialized lazily on first read: this module sits in
+// the import graph of views whose test doubles mock vscode without getState,
+// so nothing may call it at import time.
+let sharedShowAllWorkspaces: boolean | undefined
 const scopeSubscribers = new Set<() => void>()
 
+const getSharedShowAllWorkspaces = (): boolean => {
+	if (sharedShowAllWorkspaces === undefined) {
+		sharedShowAllWorkspaces = readPersistedShowAllWorkspaces()
+	}
+	return sharedShowAllWorkspaces
+}
+
 const setSharedShowAllWorkspaces = (value: boolean): void => {
-	if (value === sharedShowAllWorkspaces) {
+	if (value === getSharedShowAllWorkspaces()) {
 		return
 	}
 	sharedShowAllWorkspaces = value
@@ -45,7 +55,7 @@ const subscribeShowAllWorkspaces = (notify: () => void): (() => void) => {
 	}
 }
 
-const getShowAllWorkspacesSnapshot = (): boolean => sharedShowAllWorkspaces
+const getShowAllWorkspacesSnapshot = (): boolean => getSharedShowAllWorkspaces()
 
 export const useTaskSearch = () => {
 	const { taskHistory, cwd, workspaceRoots } = useExtensionState()
@@ -58,7 +68,7 @@ export const useTaskSearch = () => {
 	// every later toggle so no list keeps a stale scope (#2864).
 	useEffect(() => {
 		const persisted = readPersistedShowAllWorkspaces()
-		if (persisted !== sharedShowAllWorkspaces) {
+		if (persisted !== getSharedShowAllWorkspaces()) {
 			sharedShowAllWorkspaces = persisted
 			scopeSubscribers.forEach((notify) => notify())
 		}
