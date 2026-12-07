@@ -64,6 +64,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 // api
 import { ApiHandler, ApiHandlerCreateMessageMetadata, buildApiHandler } from "../../api"
+import { usesBedrockPromptCache, usesLiteLlmPromptCache } from "../../api/providers/utils/prompt-cache"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { ApiStream, GroundingSource } from "../../api/transform/stream"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
@@ -5980,10 +5981,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// mergeConsecutiveApiMessages implementation) without mutating stored history.
 		// Cached requests must keep the prefix sent on the preceding turn. Removing an
 		// old snapshot can also remove a text block used for a provider cache breakpoint.
-		const preservesPromptCache =
-			requestModelInfo.supportsPromptCache ||
-			(apiConfiguration.apiProvider === providerIdentifiers.openrouter &&
-				OPEN_ROUTER_PROMPT_CACHING_MODELS.has(this.api.getModel().id))
+		let preservesPromptCache = requestModelInfo.supportsPromptCache === true
+		switch (apiConfiguration.apiProvider) {
+			case providerIdentifiers.bedrock:
+				preservesPromptCache =
+					usesBedrockPromptCache(requestModelInfo, apiConfiguration.awsUsePromptCache) &&
+					requestModelInfo.cachableFields?.includes("messages") === true
+				break
+			case providerIdentifiers.litellm:
+				preservesPromptCache = usesLiteLlmPromptCache(requestModelInfo, apiConfiguration.litellmUsePromptCache)
+				break
+			case providerIdentifiers.openrouter:
+				preservesPromptCache ||= OPEN_ROUTER_PROMPT_CACHING_MODELS.has(this.api.getModel().id)
+				break
+		}
 		const projectedHistory = preservesPromptCache
 			? messagesSinceLastSummary
 			: projectEnvironmentHistory(messagesSinceLastSummary)

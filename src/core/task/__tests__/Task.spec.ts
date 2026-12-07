@@ -8542,6 +8542,65 @@ describe("Cline", () => {
 
 	describe("prompt caching and environment history", () => {
 		it.each([
+			{ configuration: { apiProvider: providerIdentifiers.bedrock, awsUsePromptCache: false }, caching: false },
+			{ configuration: { apiProvider: providerIdentifiers.bedrock }, caching: true },
+			{ configuration: { apiProvider: providerIdentifiers.bedrock }, systemOnly: true, caching: false },
+			{
+				configuration: { apiProvider: providerIdentifiers.litellm, litellmUsePromptCache: false },
+				caching: false,
+			},
+			{ configuration: { apiProvider: providerIdentifiers.litellm, litellmUsePromptCache: true }, caching: true },
+			{
+				configuration: { apiProvider: providerIdentifiers.litellm, litellmUsePromptCache: true },
+				responsesApi: true,
+				caching: false,
+			},
+		])(
+			"projects observations according to the effective cache mode ($configuration, enabled=$caching, systemOnly=$systemOnly, responsesApi=$responsesApi)",
+			async ({ configuration, caching, systemOnly, responsesApi }) => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test",
+					startTask: false,
+				})
+				task.apiConfiguration = { ...mockApiConfig, ...configuration }
+				const requestModelInfo: ModelInfo = {
+					contextWindow: 128_000,
+					supportsPromptCache: true,
+					cachableFields: systemOnly ? ["system"] : ["messages"],
+					requiresResponsesApi: responsesApi,
+				}
+				vi.spyOn(task.api, "getModel").mockReturnValue({ id: "cache-capable-model", info: requestModelInfo })
+				vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("instructions")
+				const send = vi
+					.spyOn(task.api, "createMessage")
+					.mockImplementation(() => asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "ok" }]))
+				const old = formatEnvironmentBlock("current_environment", "previous state")
+				const latest = formatEnvironmentBlock("current_environment", "latest state")
+				task.apiConversationHistory = [
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: "Keep the prior user request" },
+							{ type: "text", text: old },
+						],
+					},
+					{ role: "assistant", content: [{ type: "text", text: "Understood" }] },
+					{ role: "user", content: [{ type: "text", text: latest }] },
+				]
+				const request = task.attemptApiRequest(0, { requestModelInfo })
+				await expect(request.next()).resolves.toMatchObject({ done: false })
+				await request.return(undefined)
+				const sent = JSON.stringify(send.mock.calls[0][1])
+				expect(sent.includes("previous state")).toBe(caching)
+				expect(sent).toContain("latest state")
+				expect(sent).toContain("Keep the prior user request")
+				expect(task.apiConversationHistory[0].content).toContainEqual({ type: "text", text: old })
+			},
+		)
+
+		it.each([
 			{ apiProvider: providerIdentifiers.vertex, id: "claude-sonnet-4-5@20250929", supportsPromptCache: true },
 			{
 				apiProvider: providerIdentifiers.openrouter,

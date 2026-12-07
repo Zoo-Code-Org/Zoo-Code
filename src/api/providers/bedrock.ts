@@ -1,3 +1,4 @@
+import { usesBedrockPromptCache } from "./utils/prompt-cache"
 import {
 	BedrockRuntimeClient,
 	ConverseStreamCommand,
@@ -430,9 +431,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		},
 	): ApiStream {
 		const modelConfig = this.getModel()
-		const usePromptCache = Boolean(
-			(this.options.awsUsePromptCache ?? true) && this.supportsAwsPromptCache(modelConfig),
-		)
+		const usePromptCache = usesBedrockPromptCache(modelConfig.info, this.options.awsUsePromptCache)
 
 		const conversationId =
 			messages.length > 0
@@ -1364,18 +1363,6 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 
 	// Store previous cache point placements for maintaining consistency across consecutive messages
 	private previousCachePointPlacements: { [conversationId: string]: any[] } = {}
-
-	private supportsAwsPromptCache(modelConfig: { id: BedrockModelId | string; info: ModelInfo }): boolean | undefined {
-		// Check if the model supports prompt cache
-		// The cachableFields property is not part of the ModelInfo type in schemas
-		// but it's used in the bedrockModels object in shared/api.ts
-		return (
-			modelConfig?.info?.supportsPromptCache &&
-			// Use optional chaining and type assertion to access cachableFields
-			(modelConfig?.info as any)?.cachableFields &&
-			(modelConfig?.info as any)?.cachableFields?.length > 0
-		)
-	}
 
 	/************************************************************************************
 	 *
