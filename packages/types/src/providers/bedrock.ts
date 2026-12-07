@@ -927,6 +927,14 @@ export const BEDROCK_SERVICE_TIER_PRICING = {
 	PRIORITY: 1.75, // 75% premium over standard
 } as const
 
+/** Removes a geographic or global inference-profile prefix, for example `eu.` or `global.`. */
+export function stripBedrockInferencePrefix(modelId: string): string {
+	const prefix = ["global.", ...AWS_INFERENCE_PROFILE_MAPPING.map(([, prefix]) => prefix)].find((prefix) =>
+		modelId.startsWith(prefix),
+	)
+	return prefix ? modelId.slice(prefix.length) : modelId
+}
+
 /** Resolve the bundled model selection without silently opting into a routing geography. */
 export function getBedrockInferenceModelId(
 	modelId: string,
@@ -934,15 +942,35 @@ export function getBedrockInferenceModelId(
 	crossRegion?: boolean,
 	global?: boolean,
 ): string {
-	const existingPrefix = ["global.", ...AWS_INFERENCE_PROFILE_MAPPING.map(([, prefix]) => prefix)].find((prefix) =>
-		modelId.startsWith(prefix),
-	)
-	if (existingPrefix) modelId = modelId.slice(existingPrefix.length)
+	modelId = stripBedrockInferencePrefix(modelId)
 	if (global && BEDROCK_GLOBAL_INFERENCE_MODEL_IDS.some((id) => id === modelId)) {
 		return `global.${modelId}`
 	}
 	const prefix = crossRegion ? getBedrockInferenceRegionPrefix(region) : undefined
 	return prefix ? `${prefix}${modelId}` : modelId
+}
+
+/**
+ * The model ID or ARN that the handler sends to Bedrock. The settings preview uses the same function.
+ * Returns undefined while the custom ARN is empty or when the Amazon Ergo route is not valid.
+ */
+export function resolveBedrockRequestModelId(
+	options: Parameters<typeof resolveBedrockErgoRoute>[0],
+): string | undefined {
+	const customArn = options.awsCustomArn?.trim()
+	if (!customArn && options.apiModelId === "custom-arn") return undefined
+	const ergoRoute = resolveBedrockErgoRoute({ ...options, awsCustomArn: customArn })
+	if (ergoRoute) return ergoRoute.valid ? ergoRoute.requestId : undefined
+	if (customArn) {
+		// A custom ARN controls routing; a foundation-model ARN sends the model it names.
+		return isBedrockFoundationModelArn(customArn) ? customArn.split(":foundation-model/")[1] : customArn
+	}
+	return getBedrockInferenceModelId(
+		options.apiModelId || bedrockDefaultModelId,
+		options.awsRegion,
+		options.awsUseCrossRegionInference,
+		options.awsUseGlobalInference,
+	)
 }
 
 const isBedrockModelId = (id: string): id is BedrockModelId => Object.prototype.hasOwnProperty.call(bedrockModels, id)

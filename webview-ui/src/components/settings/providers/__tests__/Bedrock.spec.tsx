@@ -176,10 +176,10 @@ describe("Bedrock Component", () => {
 			["apiModelId", "custom-arn"],
 			["awsCustomArn", discoveredArn],
 			["awsCustomArnBaseModelId", ""],
+			["awsModelContextWindow", undefined],
+			["reasoningEffort", undefined],
 			["modelMaxTokens", undefined],
 			["modelMaxThinkingTokens", undefined],
-			["reasoningEffort", undefined],
-			["awsModelContextWindow", undefined],
 		])
 		expect(vscode.postMessage).toHaveBeenCalledTimes(1)
 	})
@@ -259,7 +259,7 @@ describe("Bedrock Component", () => {
 		["inference-profile/us.amazon.ergo-1.0", false],
 		["application-inference-profile/opaque", false],
 		["prompt-router/opaque", false],
-	] as const)("shows Global inference for ARN %s: %s", (resource, visible) => {
+	] as const)("shows Global inference and matching routing guidance for ARN %s: %s", (resource, visible) => {
 		render(
 			<Bedrock
 				apiConfiguration={{
@@ -275,8 +275,11 @@ describe("Bedrock Component", () => {
 			expect(checkbox).toBeInTheDocument()
 			fireEvent.click(checkbox!)
 			expect(mockSetApiConfigurationField).toHaveBeenCalledWith("awsUseGlobalInference", true)
+			// The checkboxes route an Ergo foundation-model ARN, so the "ARN controls routing" note is wrong here.
+			expect(screen.queryByText("settings:providers.awsArnRouting")).not.toBeInTheDocument()
 		} else {
 			expect(checkbox).not.toBeInTheDocument()
+			expect(screen.getByText("settings:providers.awsArnRouting")).toBeInTheDocument()
 		}
 	})
 

@@ -1,9 +1,11 @@
 import {
 	BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL,
 	BEDROCK_GLOBAL_INFERENCE_MODEL_IDS,
+	bedrockDefaultModelId,
 	getBedrockInferenceModelId,
 	isBedrockFoundationModelArn,
 	resolveBedrockCustomArnBaseModelId,
+	resolveBedrockRequestModelId,
 } from "../providers/bedrock.js"
 
 const appProfileArn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abcd1234efgh"
@@ -177,5 +179,67 @@ describe("getBedrockInferenceModelId", () => {
 		],
 	] as const)("%s", (_name, modelId, region, crossRegion, global, expected) => {
 		expect(getBedrockInferenceModelId(modelId, region, crossRegion, global)).toBe(expected)
+	})
+})
+
+describe("resolveBedrockRequestModelId", () => {
+	const ergo = "amazon.ergo-1.0"
+	const profileArn = "arn:aws:bedrock:eu-west-3:123456789012:inference-profile/eu.anthropic.claude-opus-4-8"
+	const ergoProfileArn = `arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.${ergo}`
+
+	it.each([
+		["an empty custom ARN", { apiModelId: "custom-arn", awsCustomArn: "  " }, undefined],
+		[
+			"an empty custom ARN with a stale Ergo base model",
+			{ apiModelId: "custom-arn", awsCustomArn: " ", awsCustomArnBaseModelId: ergo },
+			undefined,
+		],
+		[
+			"an Ergo route that Europe cannot use",
+			{ apiModelId: ergo, awsRegion: "eu-west-3", awsUseCrossRegionInference: true },
+			undefined,
+		],
+		[
+			"a valid Ergo route",
+			{ apiModelId: ergo, awsRegion: "eu-west-3", awsUseGlobalInference: true },
+			`global.${ergo}`,
+		],
+		[
+			"an Ergo foundation-model ARN with routing",
+			{
+				apiModelId: "custom-arn",
+				awsCustomArn: `arn:aws:bedrock:us-east-1::foundation-model/${ergo}`,
+				awsUseCrossRegionInference: true,
+			},
+			`us.${ergo}`,
+		],
+		[
+			"a foundation-model ARN, which ignores the routing options",
+			{
+				apiModelId: "custom-arn",
+				awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/meta.llama3-3-70b-instruct-v1:0",
+				awsRegion: "eu-west-3",
+				awsUseCrossRegionInference: true,
+			},
+			"meta.llama3-3-70b-instruct-v1:0",
+		],
+		[
+			"an inference-profile ARN",
+			{ apiModelId: "custom-arn", awsCustomArn: ` ${profileArn} `, awsUseGlobalInference: true },
+			profileArn,
+		],
+		[
+			"an Ergo inference-profile ARN with spaces",
+			{ apiModelId: "custom-arn", awsCustomArn: ` ${ergoProfileArn} `, awsCustomArnBaseModelId: ergo },
+			ergoProfileArn,
+		],
+		[
+			"a bundled model with geographic routing",
+			{ apiModelId: "anthropic.claude-opus-4-8", awsRegion: "eu-west-3", awsUseCrossRegionInference: true },
+			"eu.anthropic.claude-opus-4-8",
+		],
+		["no selected model", { awsRegion: "eu-west-3" }, bedrockDefaultModelId],
+	] as const)("resolves %s", (_name, options, expected) => {
+		expect(resolveBedrockRequestModelId(options)).toBe(expected)
 	})
 })

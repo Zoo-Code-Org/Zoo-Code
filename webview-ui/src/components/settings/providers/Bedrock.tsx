@@ -8,21 +8,20 @@ import {
 	type BedrockServiceTier,
 	type OrganizationAllowList,
 	providerIdentifiers,
-	getBedrockInferenceModelId,
-	bedrockDefaultModelId,
+	resolveBedrockRequestModelId,
 	BEDROCK_REGIONS,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_GLOBAL_INFERENCE_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	resolveBedrockCustomArnBaseModelId,
 	resolveBedrockErgoRoute,
-	isBedrockFoundationModelArn,
 } from "@roo-code/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StandardTooltip } from "@src/components/ui"
 
 import { inputEventTransform, noTransform } from "../transforms"
+import { handleModelChangeSideEffects } from "../utils/providerModelConfig"
 import { BedrockCatalog } from "./BedrockCatalog"
 
 type BedrockProps = {
@@ -45,26 +44,15 @@ export const Bedrock = ({
 		!organizationAllowList ||
 		organizationAllowList.allowAll ||
 		organizationAllowList.providers[providerIdentifiers.bedrock]?.allowAll
-	const customArn = apiConfiguration.awsCustomArn
-	// The "custom-arn" sentinel is not a request model ID; show a placeholder until an ARN is entered.
-	const awaitingArn = !customArn?.trim() && apiConfiguration.apiModelId === "custom-arn"
-	// Amazon Ergo 1.0 has its own routes; the handler sends the same route ID and rejects an invalid route.
-	const ergoRoute = awaitingArn ? undefined : resolveBedrockErgoRoute(apiConfiguration)
-	const requestModelId =
-		awaitingArn || (ergoRoute && !ergoRoute.valid)
-			? "—"
-			: ergoRoute
-				? ergoRoute.requestId
-				: customArn
-					? isBedrockFoundationModelArn(customArn)
-						? getBedrockInferenceModelId(customArn.split(":foundation-model/")[1])
-						: customArn
-					: getBedrockInferenceModelId(
-							apiConfiguration.apiModelId || bedrockDefaultModelId,
-							apiConfiguration.awsRegion,
-							apiConfiguration.awsUseCrossRegionInference,
-							apiConfiguration.awsUseGlobalInference,
-						)
+	const requestModelId = resolveBedrockRequestModelId(apiConfiguration) ?? "—"
+	const usesArn = apiConfiguration.apiModelId === "custom-arn" || !!apiConfiguration.awsCustomArn?.trim()
+	// The routing checkboxes apply to an Amazon Ergo foundation-model ARN; any other ARN sets its own route.
+	const isErgoAlias = resolveBedrockErgoRoute(apiConfiguration)?.kind === "alias"
+	const routingNote = !usesArn
+		? "settings:providers.awsBundledModels"
+		: isErgoAlias
+			? undefined
+			: "settings:providers.awsArnRouting"
 
 	// For a custom ARN, model capabilities come from the model the ARN points to.
 	const capabilityModelId =
@@ -82,7 +70,7 @@ export const Bedrock = ({
 	// Check if the selected model supports Global Inference profile routing
 	const supportsGlobalInference =
 		apiConfiguration.apiModelId === "custom-arn"
-			? resolveBedrockErgoRoute(apiConfiguration)?.kind === "alias"
+			? isErgoAlias
 			: !!capabilityModelId &&
 				(BEDROCK_GLOBAL_INFERENCE_MODEL_IDS as readonly string[]).includes(capabilityModelId)
 
@@ -257,26 +245,16 @@ export const Bedrock = ({
 			<div className="text-sm break-all" data-testid="bedrock-request-model">
 				{t("settings:providers.awsRequestModelId")} <code>{requestModelId}</code>
 			</div>
-			<div className="text-sm text-vscode-descriptionForeground">
-				{t(
-					customArn || awaitingArn
-						? "settings:providers.awsArnRouting"
-						: "settings:providers.awsBundledModels",
-				)}
-			</div>
+			{routingNote && <div className="text-sm text-vscode-descriptionForeground">{t(routingNote)}</div>}
 			{allowCatalog && (
 				<BedrockCatalog
 					apiConfiguration={apiConfiguration}
 					onSelect={(arn) => {
 						setApiConfigurationField("apiModelId", "custom-arn")
-						if (arn === apiConfiguration.awsCustomArn) return
-						// Like typing a new ARN: the underlying model and limits belong to the previous ARN.
-						setApiConfigurationField("awsCustomArn", arn)
-						setApiConfigurationField("awsCustomArnBaseModelId", "")
-						setApiConfigurationField("modelMaxTokens", undefined)
-						setApiConfigurationField("modelMaxThinkingTokens", undefined)
-						setApiConfigurationField("reasoningEffort", undefined)
-						setApiConfigurationField("awsModelContextWindow", undefined)
+						// Same as pasting an ARN in the model picker. The current ARN keeps its underlying model.
+						if (arn !== apiConfiguration.awsCustomArn) {
+							handleModelChangeSideEffects(providerIdentifiers.bedrock, arn, setApiConfigurationField)
+						}
 					}}
 				/>
 			)}

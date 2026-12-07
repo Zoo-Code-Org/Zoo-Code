@@ -33,7 +33,8 @@ import {
 	BEDROCK_DEFAULT_CONTEXT,
 	AWS_INFERENCE_PROFILE_MAPPING,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
-	getBedrockInferenceModelId,
+	resolveBedrockRequestModelId,
+	stripBedrockInferencePrefix,
 	BEDROCK_THINKING_DISABLE_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_PRICING,
@@ -1196,28 +1197,9 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		return this.parseBaseModelId(modelId)
 	}
 
-	//This strips any region prefix that used on cross-region model inference ARNs
+	// Strips a geographic or global inference-profile prefix.
 	private parseBaseModelId(modelId: string): string {
-		if (!modelId) {
-			return modelId
-		}
-
-		// Remove AWS cross-region inference profile prefixes
-		// as defined in AWS_INFERENCE_PROFILE_MAPPING
-		for (const [_, inferenceProfile] of AWS_INFERENCE_PROFILE_MAPPING) {
-			if (modelId.startsWith(inferenceProfile)) {
-				// Remove the inference profile prefix from the model ID
-				return modelId.substring(inferenceProfile.length)
-			}
-		}
-
-		// Also strip Global Inference profile prefix if present
-		if (modelId.startsWith("global.")) {
-			return modelId.substring("global.".length)
-		}
-
-		// Return the model ID as-is for all other cases
-		return modelId
+		return stripBedrockInferencePrefix(modelId)
 	}
 
 	// "custom-arn" is a picker sentinel, not a Bedrock model ID; never send it as ConverseCommand.modelId.
@@ -1292,31 +1274,13 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			return { ...this.costModelConfig, ...params, ergoRoute }
 		}
 
-		let modelConfig = undefined
+		// Model info comes from the model that a custom ARN points to, or from the selected model.
+		const modelConfig = this.options.awsCustomArn
+			? this.getModelById(this.getCustomArnLookupModelId(), this.arnInfo.modelType)
+			: this.getModelById(this.options.apiModelId as string)
 
-		// If custom ARN is provided, use it
-		if (this.options.awsCustomArn) {
-			modelConfig = this.getModelById(this.getCustomArnLookupModelId(), this.arnInfo.modelType)
-
-			//If the user entered an ARN for a foundation-model they've done the same thing as picking from our list of options.
-			//We leave the model data matching the same as if a drop-down input method was used by not overwriting the model ID with the user input ARN
-			//Otherwise the ARN is not a foundation-model resource type that ARN should be used as the identifier in Bedrock interactions
-			if (this.arnInfo.modelType !== "foundation-model") modelConfig.id = this.options.awsCustomArn
-		} else {
-			//a model was selected from the drop down
-			modelConfig = this.getModelById(this.options.apiModelId as string)
-		}
-
-		if (ergoRoute) {
-			modelConfig.id = ergoRoute.requestId
-		} else if (!this.options.awsCustomArn) {
-			modelConfig.id = getBedrockInferenceModelId(
-				modelConfig.id,
-				this.options.awsRegion,
-				this.options.awsUseCrossRegionInference,
-				this.options.awsUseGlobalInference,
-			)
-		}
+		// Undefined only for an empty custom ARN or an invalid Ergo route, which the request paths reject first.
+		modelConfig.id = resolveBedrockRequestModelId(this.options) ?? modelConfig.id
 
 		modelConfig.info = getBedrockModelInfoWithPrices(modelConfig.info, ergoRoute)
 
