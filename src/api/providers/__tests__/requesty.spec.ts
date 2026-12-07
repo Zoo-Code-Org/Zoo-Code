@@ -140,6 +140,21 @@ describe("RequestyHandler", () => {
 		requestyModelId: "coding/claude-4-sonnet",
 	})
 
+	// Wait on the per-request signal the SDK double was handed. The assertion stays outside the
+	// promise executor, so a missing signal fails as an assertion instead of a rejection raised
+	// from inside a generator body; the three doubles that settle through the signal share it.
+	function waitForAbort(signal: AbortSignal | undefined): Promise<void> {
+		expect(signal).toBeInstanceOf(AbortSignal)
+		// The expectation above throws first; this only narrows the type for the code below.
+		if (!(signal instanceof AbortSignal)) {
+			throw new Error("waitForAbort requires the signal the SDK was handed")
+		}
+		if (signal.aborted) {
+			return Promise.resolve()
+		}
+		return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
+	}
+
 	beforeEach(() => clearAllMocks())
 
 	it("initializes with correct options", () => {
@@ -281,39 +296,44 @@ describe("RequestyHandler", () => {
 			)
 		})
 
-		it("forwards the settings reasoningEffort to the Requesty request", async () => {
-			const { getModels } = await import("../fetchers/modelCache")
-			vitest.mocked(getModels).mockImplementationOnce(async () => ({
-				"coding/claude-4-sonnet": {
-					maxTokens: 8192,
-					contextWindow: 200000,
-					supportsImages: true,
-					supportsPromptCache: true,
-					supportsReasoningEffort: true,
-					inputPrice: 3,
-					outputPrice: 15,
-					description: "Claude 4 Sonnet",
-				},
-			}))
-			mockCreate.mockResolvedValue(asyncStreamFrom([{ id: "c1", choices: [{ delta: { content: "ok" } }] }]))
-			const handler = new RequestyHandler(
-				makeApiHandlerOptions({
-					requestyApiKey: "test-key",
-					requestyModelId: "coding/claude-4-sonnet",
-					reasoningEffort: "high",
-				}),
-			)
+		// Each effort the Requesty allow-list accepts must be forwarded. With only "high" covered,
+		// dropping "low" or "medium" from the allow-list in requesty.ts kept this suite green.
+		it.each(["low", "medium", "high"] as const)(
+			"forwards the settings reasoningEffort %s to the Requesty request",
+			async (reasoningEffort) => {
+				const { getModels } = await import("../fetchers/modelCache")
+				vitest.mocked(getModels).mockImplementationOnce(async () => ({
+					"coding/claude-4-sonnet": {
+						maxTokens: 8192,
+						contextWindow: 200000,
+						supportsImages: true,
+						supportsPromptCache: true,
+						supportsReasoningEffort: true,
+						inputPrice: 3,
+						outputPrice: 15,
+						description: "Claude 4 Sonnet",
+					},
+				}))
+				mockCreate.mockResolvedValue(asyncStreamFrom([{ id: "c1", choices: [{ delta: { content: "ok" } }] }]))
+				const handler = new RequestyHandler(
+					makeApiHandlerOptions({
+						requestyApiKey: "test-key",
+						requestyModelId: "coding/claude-4-sonnet",
+						reasoningEffort,
+					}),
+				)
 
-			const chunks = await collectStream(
-				handler.createMessage("test system", [{ role: "user", content: "test" }]),
-			)
-			expect(chunks).toHaveLength(1)
-			expect(mockCreate).toHaveBeenCalledTimes(1)
-			expect(mockCreate).toHaveBeenCalledWith(
-				expect.objectContaining({ model: "coding/claude-4-sonnet", reasoning_effort: "high" }),
-				expect.anything(),
-			)
-		})
+				const chunks = await collectStream(
+					handler.createMessage("test system", [{ role: "user", content: "test" }]),
+				)
+				expect(chunks).toHaveLength(1)
+				expect(mockCreate).toHaveBeenCalledTimes(1)
+				expect(mockCreate).toHaveBeenCalledWith(
+					expect.objectContaining({ model: "coding/claude-4-sonnet", reasoning_effort: reasoningEffort }),
+					expect.anything(),
+				)
+			},
+		)
 
 		it("omits reasoning_effort when the settings effort is outside the model's supported set", async () => {
 			const { getModels } = await import("../fetchers/modelCache")
@@ -836,6 +856,8 @@ describe("RequestyHandler", () => {
 			// The fast-fail guard must reject before model discovery starts.
 			const { getModels } = await import("../fetchers/modelCache")
 			expect(vitest.mocked(getModels)).not.toHaveBeenCalled()
+			// A pre-abort that still issued the completion would pass this test without this line.
+			expect(mockCreate).not.toHaveBeenCalled()
 		})
 
 		it("rejects with AbortError when the external signal aborts during deferred model discovery", async () => {
@@ -928,14 +950,7 @@ describe("RequestyHandler", () => {
 				// response body rejects once the request signal aborts.
 				return (async function* () {
 					yield { id: "1", choices: [{ delta: { content: "first" } }] }
-					await new Promise<void>((resolve) => {
-						expect(requestSignal).toBeDefined()
-						if (requestSignal!.aborted) {
-							resolve()
-						} else {
-							requestSignal!.addEventListener("abort", () => resolve(), { once: true })
-						}
-					})
+					await waitForAbort(requestSignal)
 					const abortError = new Error("The user aborted a request")
 					abortError.name = "AbortError"
 					throw abortError
@@ -1099,14 +1114,7 @@ describe("RequestyHandler", () => {
 					yield { id: "1", choices: [{ delta: { content: "partial" } }] }
 					// Wait for the abort instead of polling: the iterator ends gracefully
 					// (no throw) once the request signal aborts.
-					await new Promise<void>((resolve) => {
-						expect(requestSignal).toBeDefined()
-						if (requestSignal!.aborted) {
-							resolve()
-						} else {
-							requestSignal!.addEventListener("abort", () => resolve(), { once: true })
-						}
-					})
+					await waitForAbort(requestSignal)
 				})()
 			})
 
@@ -1137,14 +1145,7 @@ describe("RequestyHandler", () => {
 					yield { id: "1", choices: [{ delta: { content: "partial" } }] }
 					// Wait for the abort instead of polling: the buffered chunk is delivered
 					// once the request signal aborts.
-					await new Promise<void>((resolve) => {
-						expect(requestSignal).toBeDefined()
-						if (requestSignal!.aborted) {
-							resolve()
-						} else {
-							requestSignal!.addEventListener("abort", () => resolve(), { once: true })
-						}
-					})
+					await waitForAbort(requestSignal)
 					yield { id: "2", choices: [{ delta: { content: "after-abort" } }] }
 				})()
 			})

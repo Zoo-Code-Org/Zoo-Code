@@ -188,9 +188,9 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
 		// Bridge the external abort signal into a request-local controller using the shared
-		// helper (pre-aborted guard, once-only listener, retained cleanup). The request keeps a
-		// signal for the SDK even without an external one: a never-aborting fallback preserves the
-		// previous behavior of always passing a signal to the client.
+		// helper (pre-aborted guard, once-only listener, retained cleanup). The fallback gives the
+		// SDK call and the abort race a signal in every case: with no external signal the request
+		// runs on a signal that never aborts, so neither call site has to accept undefined.
 		const { signal: bridgedSignal, dispose: removeExternalAbortListener } = bridgeExternalAbortSignal(
 			metadata?.abortSignal,
 		)
