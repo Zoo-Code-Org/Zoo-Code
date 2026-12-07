@@ -8595,19 +8595,27 @@ describe("Cline", () => {
 					startTask: false,
 				})
 				const failure = new Error("Configured storage unavailable")
-				vi.mocked(getTaskDirectoryPath).mockRejectedValueOnce(failure)
+				const taskDir = fsReal.mkdtempSync(path.join(os.tmpdir(), "zoo-start-retry-"))
+				const getDirectory = vi.mocked(getTaskDirectoryPath)
+				const previousDirectory = getDirectory.getMockImplementation()!
+				// The real persistence lock needs a directory even with the file I/O mocks.
+				getDirectory.mockResolvedValue(taskDir).mockRejectedValueOnce(failure)
+				if (response === "yesButtonClicked") {
+					// The initial ask and the first retry save still encounter the failing storage.
+					getDirectory.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure)
+				}
 				const notification = vi.spyOn(vscode.window, "showErrorMessage")
 				const loop = vi.spyOn(getTaskTestAccess(task), "initiateTaskLoop").mockResolvedValue(undefined)
 				const ask = vi.spyOn(task, "ask")
 				const { default: realWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
 				const waitFor = vi.mocked(pWaitFor)
 				const previousWait = waitFor.getMockImplementation()
-				let waitingForResponse = false
+				const pendingAsks = new Set<number>()
 				waitFor.mockImplementation((condition) =>
 					realWaitFor(
 						async () => {
 							const done = await condition()
-							if (!done) waitingForResponse = true
+							if (!done) pendingAsks.add(ask.mock.calls.length)
 							return done
 						},
 						{ interval: 1, timeout: 5_000 },
@@ -8615,7 +8623,7 @@ describe("Cline", () => {
 				)
 				const start = task.run()
 				try {
-					await vi.waitFor(() => expect(waitingForResponse).toBe(true))
+					await vi.waitFor(() => expect(pendingAsks.has(1)).toBe(true))
 					expect(task.clineMessages.at(-1)).toMatchObject({ ask: "api_req_failed" })
 					expect(ask).toHaveBeenCalledWith(
 						"api_req_failed",
@@ -8629,6 +8637,12 @@ describe("Cline", () => {
 					)
 					expect(loop).not.toHaveBeenCalled()
 					task.handleWebviewAskResponse(response)
+					if (response === "yesButtonClicked") {
+						await vi.waitFor(() => expect(pendingAsks.has(2)).toBe(true))
+						expect(ask).toHaveBeenCalledTimes(2)
+						expect(loop).not.toHaveBeenCalled()
+						task.handleWebviewAskResponse(response)
+					}
 					await start
 					expect(loop).toHaveBeenCalledTimes(response === "yesButtonClicked" ? 1 : 0)
 					expect(task.clineMessages.filter((message) => message.text === "new task")).toHaveLength(1)
@@ -8636,6 +8650,8 @@ describe("Cline", () => {
 					task.handleWebviewAskResponse("noButtonClicked")
 					await Promise.allSettled([start])
 					waitFor.mockImplementation(previousWait ?? (async () => {}))
+					getDirectory.mockImplementation(previousDirectory)
+					fsReal.rmSync(taskDir, { force: true, recursive: true })
 				}
 			},
 		)
