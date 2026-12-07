@@ -94,11 +94,14 @@ export class ProviderSettingsManager {
 		return Math.random().toString(36).substring(2, 15)
 	}
 
-	// Synchronize readConfig/writeConfig operations to avoid data loss.
-	private _lock = Promise.resolve()
+	// Synchronize readConfig/writeConfig operations to avoid data loss. One queue per
+	// process: a window can hold several ClineProvider instances and every manager
+	// writes the same shared store. Cross-window commits stay consistent because
+	// each turn re-reads the store and keeps the selection live before writing it.
+	private static _lock = Promise.resolve()
 	private lock<T>(cb: () => Promise<T>) {
-		const next = this._lock.then(cb)
-		this._lock = next.catch(() => {}) as Promise<void>
+		const next = ProviderSettingsManager._lock.then(cb)
+		ProviderSettingsManager._lock = next.catch(() => {}) as Promise<void>
 		return next
 	}
 
@@ -446,39 +449,57 @@ export class ProviderSettingsManager {
 		}
 	}
 
+	/**
+	 * Resolve a profile by name or ID against a loaded document.
+	 * Lock-free: callers already hold the write queue.
+	 */
+	private lookupProfile(
+		providerProfiles: ProviderProfiles,
+		params: { name: string } | { id: string },
+	): { name: string; profile: ProviderSettingsWithId } {
+		if ("name" in params) {
+			const name = params.name
+
+			// Own-key check: a name like "constructor" must not read the chain.
+			if (!Object.hasOwn(providerProfiles.apiConfigs, name)) {
+				throw new Error(`Config with name '${name}' not found`)
+			}
+
+			return { name, profile: providerProfiles.apiConfigs[name] }
+		}
+
+		const id = params.id
+
+		const entry = Object.entries(providerProfiles.apiConfigs).find(([_, apiConfig]) => apiConfig.id === id)
+
+		if (!entry) {
+			throw new Error(`Config with ID '${id}' not found`)
+		}
+
+		return { name: entry[0], profile: entry[1] }
+	}
+
+	/**
+	 * Re-point the selection to the first profile when it names one that is
+	 * gone. Own-key check: names like "constructor" must not read the chain.
+	 */
+	private ensureLiveSelection(providerProfiles: ProviderProfiles): void {
+		const fallback = Object.keys(providerProfiles.apiConfigs)[0]
+
+		if (!Object.hasOwn(providerProfiles.apiConfigs, providerProfiles.currentApiConfigName) && fallback) {
+			providerProfiles.currentApiConfigName = fallback
+		}
+	}
+
 	public async getProfile(
 		params: { name: string } | { id: string },
 	): Promise<ProviderSettingsWithId & { name: string }> {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
-				let name: string
-				let providerSettings: ProviderSettingsWithId
+				const { name, profile } = this.lookupProfile(providerProfiles, params)
 
-				if ("name" in params) {
-					name = params.name
-
-					if (!providerProfiles.apiConfigs[name]) {
-						throw new Error(`Config with name '${name}' not found`)
-					}
-
-					providerSettings = providerProfiles.apiConfigs[name]
-				} else {
-					const id = params.id
-
-					const entry = Object.entries(providerProfiles.apiConfigs).find(
-						([_, apiConfig]) => apiConfig.id === id,
-					)
-
-					if (!entry) {
-						throw new Error(`Config with ID '${id}' not found`)
-					}
-
-					name = entry[0]
-					providerSettings = entry[1]
-				}
-
-				return { name, ...providerSettings }
+				return { name, ...profile }
 			})
 		} catch (error) {
 			throw new Error(`Failed to get profile: ${error instanceof Error ? error.message : error}`)
@@ -491,14 +512,17 @@ export class ProviderSettingsManager {
 	public async activateProfile(
 		params: { name: string } | { id: string },
 	): Promise<ProviderSettingsWithId & { name: string }> {
-		const { name, ...providerSettings } = await this.getProfile(params)
-
 		try {
+			// One lock turn reads the profile and commits the selection, so a removal
+			// that lands between the read and the write cannot leave the stored
+			// selection naming a removed profile (issue 2778).
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				const { name, profile } = this.lookupProfile(providerProfiles, params)
+
 				providerProfiles.currentApiConfigName = name
 				await this.store(providerProfiles)
-				return { name, ...providerSettings }
+				return { name, ...profile }
 			})
 		} catch (error) {
 			throw new Error(`Failed to activate profile: ${error instanceof Error ? error.message : error}`)
@@ -522,6 +546,10 @@ export class ProviderSettingsManager {
 				}
 
 				delete providerProfiles.apiConfigs[name]
+
+				// Keep the stored selection live in the same commit.
+				this.ensureLiveSelection(providerProfiles)
+
 				await this.store(providerProfiles)
 			})
 		} catch (error) {
@@ -965,6 +993,9 @@ export class ProviderSettingsManager {
 
 				// Step 7: Update cloudProfileIds
 				providerProfiles.cloudProfileIds = Array.from(newCloudIds)
+
+				// Keep the stored selection live in the same commit.
+				this.ensureLiveSelection(providerProfiles)
 
 				// Save the updated profiles
 				await this.store(providerProfiles)
