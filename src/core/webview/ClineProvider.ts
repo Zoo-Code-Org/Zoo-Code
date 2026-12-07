@@ -3091,7 +3091,8 @@ export class ClineProvider
 		const clineMessagesSeq = ++this.clineMessagesSeq
 		const owner = this.getCurrentTask()
 		const generation = owner?.transcriptGeneration
-		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
+		// Do not count the placeholder history array as a published history snapshot.
+		const { taskHistory: _omit, ...state } = await this.getStateToPostToWebview({ includeTaskHistory: false })
 		if (
 			owner !== this.getCurrentTask() ||
 			state.currentTaskId !== owner?.taskId ||
@@ -3100,9 +3101,7 @@ export class ClineProvider
 			return
 		state.clineMessagesSeq = clineMessagesSeq
 		const message = this.clineMessageDelivery.prepare(state, !this.supportsClineMessagesDelta, generation)
-		if (!message) return
-		const { taskHistory: _omit, ...rest } = message.state ?? {}
-		await this.postMessageToWebview({ ...message, state: rest })
+		if (message) await this.postMessageToWebview(message)
 	}
 
 	/**
@@ -3440,14 +3439,6 @@ export class ClineProvider
 			autoCondenseContext: autoCondenseContext ?? true,
 			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
 			uriScheme: vscode.env.uriScheme,
-			currentTaskId: currentTask?.taskId,
-			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
-			clineMessages: currentTask?.clineMessages || [],
-			currentTaskTodos: currentTask?.todoList || [],
-			messageQueue: currentTask?.messageQueueService?.messages,
-			taskHistory: includeTaskHistory
-				? this.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task)
-				: [],
 			soundEnabled: soundEnabled ?? false,
 			ttsEnabled: ttsEnabled ?? false,
 			ttsSpeed: ttsSpeed ?? 1.0,
@@ -3578,6 +3569,15 @@ export class ClineProvider
 					return undefined
 				}
 			})(),
+			// Read task data after the auth awaits so a late snapshot cannot replay earlier history.
+			currentTaskId: currentTask?.taskId,
+			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
+			clineMessages: currentTask?.clineMessages || [],
+			currentTaskTodos: currentTask?.todoList || [],
+			messageQueue: currentTask?.messageQueueService?.messages,
+			taskHistory: includeTaskHistory
+				? this.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task)
+				: [],
 			...zooCodeState,
 			platform: process.platform,
 			arch: process.arch,

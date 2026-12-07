@@ -255,6 +255,7 @@ vi.mock("../../../utils/export", () => ({
 
 vi.mock("../../../integrations/openai-codex/oauth", () => ({
 	openAiCodexOAuthManager: {
+		isAuthenticated: vi.fn().mockResolvedValue(false),
 		getAccessToken: vi.fn(),
 		getAccountId: vi.fn(),
 	},
@@ -3662,6 +3663,45 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessagesSeq)).toEqual([2])
 	})
 
+	test("delivers saved history when a newer transcript-only post finishes before launch", async () => {
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		provider.supportsClineMessagesDelta = true
+		const base = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+		const first = { ts: 1, type: "say", say: "text", text: "from launch" } as const
+		const appended = { ...first, ts: 2, text: "new transcript message" }
+		const saved = {
+			id: "saved-task",
+			number: 1,
+			ts: 1,
+			task: "Saved task",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+		}
+		const launchState = { ...base, currentTaskId: task.taskId, clineMessages: [first], taskHistory: [saved] }
+		const transcriptState = { ...base, currentTaskId: task.taskId, clineMessages: [first, appended] }
+		let releaseLaunch!: (state: ExtensionState) => void
+		const pendingLaunch = new Promise<ExtensionState>((resolve) => {
+			releaseLaunch = resolve
+		})
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockReturnValueOnce(pendingLaunch)
+			.mockResolvedValueOnce(transcriptState)
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		expect(transcriptState.taskHistory).toEqual([])
+
+		const launch = provider.postStateToWebview()
+		await provider.postStateToWebviewWithoutTaskHistory()
+		releaseLaunch(launchState)
+		await launch
+
+		expect(post).toHaveBeenCalledTimes(2)
+		expect(post.mock.calls[0]?.[0].state).toMatchObject({ clineMessages: [first, appended], clineMessagesSeq: 2 })
+		expect(post.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
+		expect(post).toHaveBeenNthCalledWith(2, { type: "taskHistoryUpdated", taskHistory: [saved] })
+	})
+
 	test.each(["transcript", "task", "webview"])(
 		"rechecks the full launch state when a %s changes during retry",
 		async (changed) => {
@@ -3861,7 +3901,7 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
 	})
 
-	test("getStateToPostToWebview computes task history once after its base state resolves", async () => {
+	test("getStateToPostToWebview reads task history after pending authentication completes", async () => {
 		const historyItem = {
 			id: "history-task",
 			number: 1,
@@ -3878,10 +3918,16 @@ describe("ClineProvider", () => {
 			baseStateResolved = true
 			return state
 		})
+		const { openAiCodexOAuthManager } = await import("../../../integrations/openai-codex/oauth")
+		let authResolved = false
+		vi.mocked(openAiCodexOAuthManager.isAuthenticated).mockImplementationOnce(async () => {
+			authResolved = true
+			return false
+		})
 		const historyReadPhases: boolean[] = []
 		const getAllSpy = vi.spyOn(provider.taskHistoryStore, "getAll").mockImplementation(() => {
-			historyReadPhases.push(baseStateResolved)
-			return [historyItem]
+			historyReadPhases.push(baseStateResolved && authResolved)
+			return authResolved ? [historyItem] : []
 		})
 
 		const state = await provider.getStateToPostToWebview()
