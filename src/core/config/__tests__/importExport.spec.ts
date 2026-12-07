@@ -1455,6 +1455,56 @@ describe("importExport", () => {
 				})
 			})
 
+			it.each([
+				{ key: "idleCondenseContextPercent", value: 150 },
+				{ key: "idleCondenseContextPercent", value: 1 },
+				{ key: "idleCondenseContextPercent", value: -5 },
+				{ key: "idleCondenseTimeInSeconds", value: -10 },
+			])("skips a $key of $value outside the allowed range during import", async ({ key, value }) => {
+				;(vscode.window.showOpenDialog as Mock).mockResolvedValue([{ fsPath: "/mock/path/settings.json" }])
+
+				const mockFileContent = JSON.stringify({
+					providerProfiles: {
+						currentApiConfigName: "valid-profile",
+						apiConfigs: {
+							"valid-profile": {
+								apiProvider: providerIdentifiers.openai,
+								apiKey: "test-key",
+								id: "valid-id",
+							},
+						},
+					},
+					globalSettings: {
+						customInstructions: "Keep this setting",
+						[key]: value,
+					},
+				})
+
+				;(fs.readFile as Mock).mockResolvedValue(mockFileContent)
+				mockProviderSettingsManager.export.mockResolvedValue({
+					currentApiConfigName: "default",
+					apiConfigs: { default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" } },
+				})
+				mockProviderSettingsManager.listConfig.mockResolvedValue([
+					{ name: "valid-profile", id: "valid-id", apiProvider: providerIdentifiers.openai },
+				])
+
+				const result = await importSettings({
+					providerSettingsManager: mockProviderSettingsManager,
+					contextProxy: mockContextProxy,
+					customModesManager: mockCustomModesManager,
+				})
+
+				expect(result.success).toBe(true)
+				expect((result as { warnings?: string[] }).warnings).toEqual(
+					expect.arrayContaining([expect.stringContaining(`globalSettings.${key}`)]),
+				)
+
+				// The out-of-range value must never reach storage; the valid setting does.
+				const importedGlobalSettings = mockContextProxy.setValues.mock.calls[0][0]
+				expect(importedGlobalSettings).toEqual({ customInstructions: "Keep this setting" })
+			})
+
 			it("should skip invalid customModes without aborting unrelated settings import", async () => {
 				;(vscode.window.showOpenDialog as Mock).mockResolvedValue([{ fsPath: "/mock/path/settings.json" }])
 

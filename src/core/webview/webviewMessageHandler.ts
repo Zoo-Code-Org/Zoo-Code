@@ -138,6 +138,22 @@ function clampIdleCondensePercent(value: number, mainPercent: number): number {
 	return Math.min(Math.max(value, MIN_CONDENSE_THRESHOLD), upper)
 }
 
+/**
+ * Setting keys whose save can change a waiting task's idle-condense
+ * eligibility: enabling the feature or any threshold/time the idle gate
+ * reads. Saving any other key does not trigger a re-evaluation.
+ */
+const IDLE_CONDENSE_SETTING_KEYS = new Set<string>([
+	"idleCondenseContext",
+	"idleCondenseContextPercent",
+	"idleCondenseTimeInSeconds",
+	"profileIdleThresholds",
+	"profileIdleCondenseTimes",
+	"autoCondenseContext",
+	"autoCondenseContextPercent",
+	"profileThresholds",
+])
+
 // Serializes handling of "telemetrySetting" messages. Each invocation reads the previous
 // setting, awaits a persistence write, then applies the new live telemetry state -- with no
 // serialization, two rapid messages (e.g. a fast toggle) can interleave across those awaits:
@@ -801,6 +817,7 @@ export const webviewMessageHandler = async (
 			// settings page keeps the user's edits as unsaved after a failure. The error is then thrown, as it always was.
 			let failed = false
 			let failure: unknown
+			let idleCondenseSettingsChanged = false
 
 			try {
 				if (!message.updatedSettings) break
@@ -1037,10 +1054,27 @@ export const webviewMessageHandler = async (
 					}
 
 					await provider.contextProxy.setValue(key as keyof RooCodeSettings, newValue)
+
+					if (IDLE_CONDENSE_SETTING_KEYS.has(key)) {
+						idleCondenseSettingsChanged = true
+					}
 				}
 			} catch (error) {
 				failed = true
 				failure = error
+			} finally {
+				// Saving these settings can change idle-condense eligibility: a
+				// task waiting on the user above the idle threshold has no
+				// countdown armed (and nothing else arms one) when the feature is
+				// only just enabled or its thresholds loosened. Let the active
+				// task re-run the full eligibility check; tasks with API work in
+				// flight stay ineligible and an already-armed countdown is kept.
+				// The writes are not a transaction, so re-run even when a later
+				// write failed after an idle key was already stored: that stored
+				// key still changed the task's eligibility.
+				if (idleCondenseSettingsChanged) {
+					provider.getCurrentTask()?.reevaluateIdleCondenseAfterSettingsSave()
+				}
 			}
 
 			// A failed refresh must neither undo a stored save nor keep the webview from getting the result.
@@ -1065,6 +1099,12 @@ export const webviewMessageHandler = async (
 
 			break
 		}
+
+		case "idleCondenseReset":
+			// The user typed in the prompt area: restart the idle-condense
+			// countdown for the active task (no-op unless a timer is armed).
+			provider.getCurrentTask()?.resetIdleCondenseTimer()
+			break
 
 		case "terminalOperation":
 			if (message.terminalOperation) {

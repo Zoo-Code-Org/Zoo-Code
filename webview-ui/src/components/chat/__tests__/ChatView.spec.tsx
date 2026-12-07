@@ -256,6 +256,8 @@ interface ChatTextAreaProps {
 	placeholderText?: string
 	selectedImages?: string[]
 	shouldDisableImages?: boolean
+	isStreaming?: boolean
+	onStop?: () => void
 }
 
 const mockInputRef = React.createRef<HTMLInputElement>()
@@ -276,6 +278,9 @@ vi.mock("../ChatTextArea", () => {
 
 		return (
 			<div data-testid="chat-textarea">
+				<button data-testid="mock-stop" onClick={() => props.onStop?.()}>
+					stop
+				</button>
 				<input
 					ref={mockInputRef}
 					type="text"
@@ -294,6 +299,7 @@ vi.mock("../ChatTextArea", () => {
 						}
 					}}
 					data-sending-disabled={props.sendingDisabled}
+					data-is-streaming={props.isStreaming}
 				/>
 			</div>
 		)
@@ -1764,6 +1770,8 @@ describe("ChatView - Follow-up Suggestions", () => {
 		// so the appended "\n" is absent from the DOM value.
 		await waitFor(() => expect(input.value).toBe("Draft text Copy me"))
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		// The draft changed programmatically, so the idle countdown must restart.
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "idleCondenseReset" })
 
 		// With an empty draft the answer is set as-is (no dangling "\n" prefix).
 		fireEvent.change(input, { target: { value: "" } })
@@ -1811,6 +1819,79 @@ describe("ChatView - Follow-up Suggestions", () => {
 
 		await waitFor(() => expect(input.value).toBe("Padded"))
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+	})
+
+	it("posts idleCondenseReset when a setChatBoxMessage invoke rewrites the input", async () => {
+		const { getByTestId } = renderChatView()
+
+		mockPostMessage({ mode: "ask", customModes: [] })
+
+		const input = getByTestId("chat-textarea").querySelector("input")
+		if (!input) {
+			throw new Error("expected the chat input to be rendered")
+		}
+		// Pre-fill a draft so the invoke appends to it, then clear the calls
+		// made while setting up so only the invoke path is asserted on.
+		fireEvent.change(input, { target: { value: "Draft" } })
+		vscodePostMessageMock.cleanup()
+
+		await dispatchExtensionMessage({
+			type: "invoke",
+			invoke: "setChatBoxMessage",
+			text: "from invoke",
+			images: [],
+		})
+
+		await waitFor(() => expect(input.value).toBe("Draft from invoke"))
+		// The invoke path changes the prompt programmatically without a
+		// textarea onChange, so the armed idle countdown must restart.
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "idleCondenseReset" })
+	})
+})
+
+describe("ChatView - idle condense reset signal", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	const idleSignals = () =>
+		vi.mocked(vscode.postMessage).mock.calls.filter(([message]) => message?.type === "idleCondenseReset")
+
+	it("does not signal on mount", () => {
+		renderChatView()
+
+		// Mirroring pre-existing draft state is not an edit; the countdown is
+		// armed by the idle transition, not by opening the chat view.
+		expect(idleSignals()).toHaveLength(0)
+	})
+
+	it("signals once per draft value change", async () => {
+		const { getByTestId } = renderChatView()
+		const input = getByTestId("chat-textarea").querySelector("input")!
+
+		fireEvent.change(input, { target: { value: "h" } })
+		await waitFor(() => expect(idleSignals()).toHaveLength(1))
+
+		// Every keystroke restarts the countdown; the host-side restart is
+		// timer-only, so no throttling is needed here.
+		fireEvent.change(input, { target: { value: "he" } })
+		await waitFor(() => expect(idleSignals()).toHaveLength(2))
+	})
+
+	it("signals when only the selected images change", async () => {
+		const { getByTestId } = renderChatView()
+		// Prove the draft itself stays untouched while the images change.
+		const input = getByTestId("chat-textarea").querySelector("input")!
+		fireEvent.change(input, { target: { value: "keep" } })
+		await waitFor(() => expect(idleSignals()).toHaveLength(1))
+
+		await dispatchExtensionMessage({
+			type: "selectedImages",
+			images: ["data:image/png;base64,aGk="],
+		})
+
+		// Attaching images is a draft mutation: the armed countdown must
+		// restart even though the text never changed.
+		await waitFor(() => expect(idleSignals()).toHaveLength(2))
+		expect(input.value).toBe("keep")
 	})
 })
 
@@ -1882,6 +1963,319 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 			},
 			{ timeout: 2000 },
 		)
+	})
+
+	it("queues messages sent while a condense is in progress", async () => {
+		// While isCondensing is true, handleSendMessage must queue the message
+		// (queueMessage) instead of sending askResponse, so it drains via
+		// processQueuedMessages once the condensation finishes.
+		const { getByTestId } = renderChatView()
+
+		// Hydrate with a completed API request so sending is enabled and not streaming
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: Date.now() - 2000,
+					text: "Initial task",
+				},
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ apiProtocol: "anthropic", cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+				{
+					type: "say",
+					say: "api_req_finished",
+					ts: Date.now() - 500,
+					text: JSON.stringify({ cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByTestId("chat-textarea")).toBeInTheDocument()
+		})
+
+		// Pin the precondition: sending is enabled and not streaming, so the
+		// only reason for queueing below is isCondensing.
+		await waitFor(() => {
+			const input = getByTestId("chat-textarea").querySelector("input")!
+			expect(input.getAttribute("data-sending-disabled")).toBe("false")
+		})
+
+		// Put ChatView into the condensing state the way the extension does
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextStarted", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		vscodePostMessageMock.cleanup()
+
+		const chatTextArea = getByTestId("chat-textarea")
+		const input = chatTextArea.querySelector("input")! as HTMLInputElement
+
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "queued during condense" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "queueMessage",
+				text: "queued during condense",
+				images: [],
+				segments: [{ text: "queued during condense", source: "user" }],
+			})
+		})
+
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "askResponse",
+				askResponse: "messageResponse",
+			}),
+		)
+	})
+
+	it("shows the Stop button while a condense is in progress", async () => {
+		// A condense (manual or idle) sends a real summarization request, so
+		// ChatView must pass isStreaming to ChatTextArea to morph the Send
+		// button into Stop — the user's escape hatch to abort the request.
+		const { getByTestId } = renderChatView()
+
+		// Hydrate with a completed API request so the view is not streaming.
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: Date.now() - 2000,
+					text: "Initial task",
+				},
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ apiProtocol: "anthropic", cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+				{
+					type: "say",
+					say: "api_req_finished",
+					ts: Date.now() - 500,
+					text: JSON.stringify({ cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByTestId("chat-textarea")).toBeInTheDocument()
+		})
+
+		const streamingAttr = () =>
+			getByTestId("chat-textarea").querySelector("input")!.getAttribute("data-is-streaming")
+
+		// Not streaming while idle.
+		await waitFor(() => {
+			expect(streamingAttr()).toBe("false")
+		})
+
+		// The started cue arms the Stop button.
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextStarted", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+		expect(streamingAttr()).toBe("true")
+
+		// The response cue clears it again.
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextResponse", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+		expect(streamingAttr()).toBe("false")
+	})
+
+	it("keeps the synthesized condensing row mounted while messages update", async () => {
+		// The in-progress condense row is synthesized into groupedMessages. Its
+		// list key must stay stable while the condense runs: a fresh ts per
+		// recomputation remounts the row on every unrelated message update,
+		// flickering the spinner and restarting its animation.
+		const { getByTestId, container } = renderChatView()
+
+		const taskTs = Date.now() - 2000
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{ type: "say", say: "task", ts: taskTs, text: "Initial task" },
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ apiProtocol: "anthropic", cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+				{
+					type: "say",
+					say: "api_req_finished",
+					ts: Date.now() - 500,
+					text: JSON.stringify({ cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+			],
+		})
+		await waitFor(() => {
+			expect(getByTestId("chat-textarea")).toBeInTheDocument()
+		})
+		// Allow time for useEvent hook to register the message listener.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 10))
+		})
+
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextStarted", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		const condensingInstance = () => {
+			const row = Array.from(container.querySelectorAll('[data-testid="chat-row"]')).find((candidate) =>
+				(candidate.textContent || "").includes('"say":"condense_context"'),
+			)
+			return row?.getAttribute("data-instance")
+		}
+		await waitFor(() => expect(condensingInstance()).toBeTruthy())
+		const firstInstance = condensingInstance()
+
+		// An unrelated message update recomputes groupedMessages while the
+		// condense is still in flight. The message count is kept equal so the
+		// synthesized row keeps its list index: only its own ts can explain a
+		// key change, which is what the fix pins down.
+		const update = (label: string) =>
+			mockPostMessage({
+				currentTaskId: "test-task-id",
+				clineMessages: [
+					{ type: "say", say: "task", ts: taskTs, text: "Initial task" },
+					{ type: "say", say: "text", ts: Date.now(), text: label },
+				],
+			})
+		update("still running")
+		await waitFor(() => {
+			const rows = Array.from(container.querySelectorAll('[data-testid="chat-row"]'))
+			expect(rows.some((row) => (row.textContent || "").includes("still running"))).toBe(true)
+		})
+		// A second update, guaranteed to be a later clock tick than the first.
+		update("still running too")
+		await waitFor(() => {
+			const rows = Array.from(container.querySelectorAll('[data-testid="chat-row"]'))
+			expect(rows.some((row) => (row.textContent || "").includes("still running too"))).toBe(true)
+		})
+
+		// The condense row must keep its identity across the recomputation.
+		expect(condensingInstance()).toBe(firstInstance)
+	})
+
+	it("posts cancelTask when Stop is clicked during a condense", async () => {
+		// The Stop morph is the user's escape hatch during a condense: clicking
+		// it must reach the extension host (cancelTask) so cancelCurrentRequest
+		// aborts the in-flight summary through the task-owned controller.
+		const { getByTestId } = renderChatView()
+
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 2000, text: "Initial task" },
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ apiProtocol: "anthropic", cost: 0.05, tokensIn: 100, tokensOut: 50 }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByTestId("chat-textarea")).toBeInTheDocument()
+		})
+
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "condenseTaskContextStarted", text: "test-task-id" },
+				}),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		const input = getByTestId("chat-textarea").querySelector("input")!
+		expect(input.getAttribute("data-is-streaming")).toBe("true")
+
+		vscodePostMessageMock.cleanup()
+
+		await act(async () => {
+			fireEvent.click(getByTestId("mock-stop"))
+		})
+
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "cancelTask" })
+	})
+
+	it("ignores condense cues tagged with another task's id", async () => {
+		// The started/response cues carry the task they belong to. A cue from
+		// a different (e.g. previously condensing) task must not toggle the
+		// current view's indicator; the current task's cue still must.
+		const { container, getByTestId } = renderChatView()
+
+		await dispatchTaskState("task-a", 5_000)
+		await waitFor(() => {
+			expect(getByTestId("task-header")).toHaveAttribute("data-task-id", "task-a")
+		})
+
+		const findCondensingRow = () =>
+			Array.from(container.querySelectorAll('[data-testid="chat-row"]')).find((row) => {
+				const text = row.textContent || ""
+				return text.includes('"say":"condense_context"') && text.includes('"partial":true')
+			})
+
+		// Reject path: a stale started cue for another task stays ignored.
+		await dispatchExtensionMessage({ type: "condenseTaskContextStarted", text: "task-b" })
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+		expect(findCondensingRow()).toBeUndefined()
+
+		// Accept path: the current task's cue shows the indicator.
+		await dispatchExtensionMessage({ type: "condenseTaskContextStarted", text: "task-a" })
+		await waitFor(() => {
+			expect(findCondensingRow()).toBeTruthy()
+		})
+
+		// Reject path: a stale response for another task does not clear it.
+		await dispatchExtensionMessage({ type: "condenseTaskContextResponse", text: "task-b" })
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+		expect(findCondensingRow()).toBeTruthy()
+
+		// Accept path: the current task's response clears it.
+		await dispatchExtensionMessage({ type: "condenseTaskContextResponse", text: "task-a" })
+		await waitFor(() => {
+			expect(findCondensingRow()).toBeUndefined()
+		})
 	})
 
 	it("keeps the manual wait until the matching response arrives", async () => {

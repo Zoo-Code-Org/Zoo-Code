@@ -5080,6 +5080,99 @@ describe("ClineProvider", () => {
 				rounded: 10,
 			})
 		})
+
+		test("idleCondenseReset message restarts the active task idle timer", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const resetIdleCondenseTimer = vi.fn()
+			// Double only provides the member the idleCondenseReset handler touches.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({ resetIdleCondenseTimer } as unknown as Task)
+
+			await getMessageHandler()({ type: "idleCondenseReset" })
+
+			expect(resetIdleCondenseTimer).toHaveBeenCalledTimes(1)
+		})
+
+		test("idleCondenseReset message is a no-op without an active task", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(undefined)
+
+			await expect(getMessageHandler()({ type: "idleCondenseReset" })).resolves.toBeUndefined()
+		})
+
+		test("saving an idle-condense setting re-evaluates the active task", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
+			// Double only provides the member the re-evaluation call touches.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				reevaluateIdleCondenseAfterSettingsSave,
+			} as unknown as Task)
+
+			await getMessageHandler()({ type: "updateSettings", updatedSettings: { idleCondenseContext: true } })
+
+			expect(reevaluateIdleCondenseAfterSettingsSave).toHaveBeenCalledTimes(1)
+		})
+
+		test("re-evaluates the active task when a later write fails after an idle setting was stored", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				reevaluateIdleCondenseAfterSettingsSave,
+			} as unknown as Task)
+			// The writes are not a transaction: idleCondenseContext stores, then
+			// the next key's write fails. The stored key still changed the task's
+			// idle-condense eligibility, so the re-evaluation must still run.
+			updateGlobalStateSpy.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("write failed"))
+
+			await expect(
+				getMessageHandler()({
+					type: "updateSettings",
+					updatedSettings: { idleCondenseContext: true, soundEnabled: true },
+				}),
+			).rejects.toThrow("write failed")
+
+			expect(reevaluateIdleCondenseAfterSettingsSave).toHaveBeenCalledTimes(1)
+		})
+
+		test.each([
+			["idleCondenseContextPercent", 60],
+			["idleCondenseTimeInSeconds", 60],
+			["profileIdleThresholds", { a: 60 }],
+			["profileIdleCondenseTimes", { a: 60 }],
+			["autoCondenseContext", true],
+			["autoCondenseContextPercent", 90],
+			["profileThresholds", { a: 90 }],
+		])("saving the related key %s also re-evaluates the active task", async (key, value) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				reevaluateIdleCondenseAfterSettingsSave,
+			} as unknown as Task)
+
+			await getMessageHandler()({ type: "updateSettings", updatedSettings: { [key]: value } })
+
+			expect(reevaluateIdleCondenseAfterSettingsSave).toHaveBeenCalledTimes(1)
+		})
+
+		test("saving an unrelated setting does not re-evaluate the active task", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				reevaluateIdleCondenseAfterSettingsSave,
+			} as unknown as Task)
+
+			await getMessageHandler()({ type: "updateSettings", updatedSettings: { soundEnabled: true } })
+
+			expect(reevaluateIdleCondenseAfterSettingsSave).not.toHaveBeenCalled()
+		})
+
+		test("saving an idle-condense setting without an active task does not throw", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(undefined)
+
+			await expect(
+				getMessageHandler()({ type: "updateSettings", updatedSettings: { idleCondenseContext: true } }),
+			).resolves.toBeUndefined()
+		})
 	})
 
 	describe("auto-close settings are included in posted state", () => {
