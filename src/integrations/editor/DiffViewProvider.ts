@@ -24,6 +24,9 @@ import { DecorationController } from "./DecorationController"
 export const DIFF_VIEW_URI_SCHEME = "cline-diff"
 export const DIFF_VIEW_LABEL_CHANGES = "Original ↔ Zoo's Changes"
 
+// UTF-8 byte-order mark bytes, used to keep a staged mark on disk.
+const BOM_BYTES = Buffer.from([0xef, 0xbb, 0xbf])
+
 // TODO: https://github.com/cline/cline/pull/3354
 export class DiffViewProvider {
 	// Properties to store the results of saveChanges
@@ -343,6 +346,24 @@ export class DiffViewProvider {
 			await updatedDocument.save()
 		}
 
+		// A mark is encoding metadata: VS Code keeps a detected mark on an
+		// existing file through the save, but a file created during this write
+		// is saved without one. Restore a mark the staged content carried and
+		// the save dropped, so the file keeps the encoding the write was given.
+		// Best effort after the save: the edit is already persisted, and the
+		// read/write pair does not guard against an external writer in between.
+		if (this.newContent.startsWith("\uFEFF")) {
+			try {
+				const savedBytes = await fs.readFile(absolutePath)
+				if (!savedBytes.subarray(0, 3).equals(BOM_BYTES)) {
+					await fs.writeFile(absolutePath, Buffer.concat([BOM_BYTES, savedBytes]))
+				}
+			} catch (error) {
+				// The edit already saved; the mark is metadata, not content.
+				console.warn(`Failed to restore the byte-order mark: ${error}`)
+			}
+		}
+
 		// Stop tracking touches and cancel any pending scroll-to-diff before any
 		// programmatic editor activation below.
 		this.disposeActiveEditorListener()
@@ -430,12 +451,17 @@ export class DiffViewProvider {
 		// Just in case the new content has a mix of varying EOL characters.
 		const normalizedNewContent = this.newContent.replace(/\r\n|\n/g, newContentEOL)
 
-		if (normalizedEditedContent !== normalizedNewContent) {
+		// Compare with marks stripped on both sides: the document text never
+		// carries a mark, so a mark-only difference is not a user edit.
+		const markNormalizedEditedContent = this.stripAllBOMs(normalizedEditedContent)
+		const markNormalizedNewContent = this.stripAllBOMs(normalizedNewContent)
+
+		if (markNormalizedEditedContent !== markNormalizedNewContent) {
 			// User made changes before approving edit.
 			const userEdits = formatResponse.createPrettyPatch(
 				this.relPath.toPosix(),
-				normalizedNewContent,
-				normalizedEditedContent,
+				markNormalizedNewContent,
+				markNormalizedEditedContent,
 			)
 
 			// Store the results as class properties for formatFileWriteResponse to use

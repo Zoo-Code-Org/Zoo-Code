@@ -932,6 +932,187 @@ describe("DiffViewProvider", () => {
 		})
 	})
 
+	describe("saveChanges BOM handling", () => {
+		// The fs/promises module is mocked wholesale at the top of this file with
+		// untyped vi.fn doubles; narrowing the awaited import to those doubles
+		// keeps Buffer values available for the mark-restore assertions.
+		const getFsMock = async () =>
+			(await import("fs/promises")) as unknown as {
+				readFile: ReturnType<typeof vi.fn>
+				writeFile: ReturnType<typeof vi.fn>
+				access: ReturnType<typeof vi.fn>
+			}
+
+		const BOM_BYTES = [0xef, 0xbb, 0xbf]
+		const BOM_BUFFER = Buffer.from(BOM_BYTES)
+		const BODY = "alpha\nbeta\nomega\n"
+		const BODY_EDITED = "alpha\nBETA\nomega\n"
+
+		const setupSave = async ({
+			staged,
+			documentText,
+			diskBytes,
+		}: {
+			staged: string
+			documentText: string
+			diskBytes: Buffer
+		}) => {
+			const fsMock = await getFsMock()
+			diffViewProvider["relPath"] = "marked.ts"
+			diffViewProvider["newContent"] = staged
+			// update() leaves the document dirty, so saveChanges always saves it.
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({
+					getText: vi.fn().mockReturnValue(documentText),
+					isDirty: true,
+				}),
+			})
+			diffViewProvider["preDiagnostics"] = []
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			fsMock.readFile.mockResolvedValue(diskBytes)
+			return fsMock
+		}
+
+		it("does not report a user edit when only the byte-order mark differs", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.concat([BOM_BUFFER, Buffer.from(BODY, "utf-8")]),
+			})
+
+			const result = await diffViewProvider.saveChanges(false)
+
+			expect(result.userEdits).toStrictEqual(undefined)
+			expect(fsMock.writeFile).not.toHaveBeenCalled()
+		})
+
+		it("still reports a user edit when the body really differs", async () => {
+			await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY_EDITED,
+				diskBytes: Buffer.concat([BOM_BUFFER, Buffer.from(BODY_EDITED, "utf-8")]),
+			})
+
+			const result = await diffViewProvider.saveChanges(false)
+
+			expect(result.userEdits).toBeDefined()
+		})
+
+		it("writes the byte-order mark back when the saved file lacks it", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+
+			await diffViewProvider.saveChanges(false)
+
+			// The mark is restored after the document save; a restore before the
+			// save would be dropped by the save itself.
+			const documentSave = diffViewProvider["activeDiffEditor"]?.document.save as unknown as Mock
+			expect(documentSave).toHaveBeenCalled()
+			expect(documentSave.mock.invocationCallOrder[0]).toBeLessThan(fsMock.writeFile.mock.invocationCallOrder[0])
+
+			expect(fsMock.writeFile).toHaveBeenCalledWith(
+				"/mock/cwd/marked.ts",
+				Buffer.concat([BOM_BUFFER, Buffer.from(BODY, "utf-8")]),
+			)
+		})
+
+		it("does not rewrite the file when the saved bytes already carry the mark", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.concat([BOM_BUFFER, Buffer.from(BODY, "utf-8")]),
+			})
+
+			await diffViewProvider.saveChanges(false)
+
+			expect(fsMock.writeFile).not.toHaveBeenCalled()
+		})
+
+		// Property over the reachable write inputs: staged mark, new vs existing
+		// file, pre-existing mark, real body difference. The report decision
+		// reduces to the body difference, and a staged mark reaches the persisted
+		// bytes. Mirror of FileWriteBom.tla's NoPhantomBomUserEdit and
+		// BomPersistedOnDisk. The row table skips new files carrying a
+		// pre-existing mark; that state cannot occur.
+		type BomRow = {
+			name: string
+			stagedMark: 0 | 1
+			documentText: string
+			diskBytes: Buffer
+			bodyDiff: 0 | 1
+		}
+
+		const bomRows: BomRow[] = []
+		for (const stagedMark of [0, 1] as const) {
+			for (const existed of [0, 1] as const) {
+				for (const preBom of [0, 1] as const) {
+					if (preBom === 1 && existed === 0) {
+						continue
+					}
+					for (const bodyDiff of [0, 1] as const) {
+						const documentText = bodyDiff === 1 ? BODY_EDITED : BODY
+						// VS Code save oracle: an existing marked file keeps its mark
+						// through the save; every other save writes without one.
+						const diskBytes =
+							existed === 1 && preBom === 1
+								? Buffer.concat([BOM_BUFFER, Buffer.from(documentText, "utf-8")])
+								: Buffer.from(documentText, "utf-8")
+						bomRows.push({
+							name: `staged mark ${stagedMark}, ${existed === 1 ? "existing" : "new"} file, pre mark ${preBom}, body ${bodyDiff === 1 ? "differs" : "same"}`,
+							stagedMark,
+							documentText,
+							diskBytes,
+							bodyDiff,
+						})
+					}
+				}
+			}
+		}
+
+		it.each(bomRows)("$name", async ({ stagedMark, documentText, diskBytes, bodyDiff }) => {
+			const staged = (stagedMark === 1 ? "\uFEFF" : "") + BODY
+			const fsMock = await setupSave({ staged, documentText, diskBytes })
+
+			const result = await diffViewProvider.saveChanges(false)
+
+			// The report decision reduces to the body difference.
+			expect(bodyDiff === 1).toBe(result.userEdits !== undefined)
+			// The restore is gated on the staged mark: an unmarked write never
+			// rewrites the file, whatever mark the old file carried.
+			if (stagedMark === 0) {
+				expect(fsMock.writeFile).not.toHaveBeenCalled()
+			}
+			// A staged mark reaches the persisted bytes.
+			const written = fsMock.writeFile.mock.calls.at(-1)?.[1] as Uint8Array | undefined
+			const persisted = written ?? diskBytes
+			if (stagedMark === 1) {
+				expect([persisted[0], persisted[1], persisted[2]]).toStrictEqual(BOM_BYTES)
+			}
+		})
+
+		it("keeps the write result when the mark restore fails", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			fsMock.readFile.mockRejectedValueOnce(new Error("EACCES"))
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			const result = await diffViewProvider.saveChanges(false)
+
+			// The edit is already on disk; a failed restore must not fail the write.
+			expect(result.userEdits).toStrictEqual(undefined)
+			expect(result.finalContent).toBe(BODY)
+			expect(fsMock.writeFile).not.toHaveBeenCalled()
+			expect(warn).toHaveBeenCalled()
+			warn.mockRestore()
+		})
+	})
+
 	describe("preEditScrollLine capture and restore", () => {
 		it("should capture scroll line from visible editor at open() time", async () => {
 			const mockEditor = makeTextEditor({
