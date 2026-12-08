@@ -43,9 +43,10 @@ Ratchet (PR #2907 review round 1, head 1bc3c8eb): 1 covered, 1 added, 0 gap.
     NoFalseUserEdit, and the DroppedEditOrigin config.
   gap: none - both findings reduce to states this model already holds.
 Ratchet (PR #2907 review round 2, head dc981d5d): 0 covered, 0 added, 1 gap.
-  gap: thread 4843249293 (await the watcher-triggered tracking call before
-    cleanup) - this concerns test-harness scheduling, not tracker state. The
-    model has no async scheduler, so no invariant can express it.
+  gap: threads 4843249293 and its re-flag 4843462213 (await the
+    watcher-triggered tracking call before cleanup) - this concerns test-harness
+    scheduling, not tracker state. The model has no async scheduler, so no
+    invariant can express it.
 Gate: TaskMetadataRecovery.cfg pass, PreFix.cfg fail (CommittedEntriesSurvive),
 NoFailedReadGuard.cfg fail (NoWriteAfterUnavailableRead),
 DroppedEditOrigin.cfg fail (NoFalseUserEdit).
