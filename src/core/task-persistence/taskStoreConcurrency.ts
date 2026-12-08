@@ -23,6 +23,7 @@ export function computeHistoryDelta(cached: HistoryItem, incoming: Partial<Histo
 		delta.mcpToolSelectionEpoch = incoming.mcpToolSelectionEpoch ?? 0
 		delta.attachedMcpToolNames = incoming.attachedMcpToolNames
 		delta.mcpToolSelectionMessageIndex = incoming.mcpToolSelectionMessageIndex
+		delta.mcpToolSelectionCursorEpoch = incoming.mcpToolSelectionCursorEpoch
 	}
 	return delta
 }
@@ -51,13 +52,11 @@ export function mergeHistoryDelta(existing: unknown, incoming: HistoryItem, delt
 	const diskNames = attachedMcpToolNamesSchema.parse(disk.attachedMcpToolNames)
 	if (snapshotEpoch < diskEpoch) {
 		merged.mcpToolSelectionMessageIndex = disk.mcpToolSelectionMessageIndex
+		merged.mcpToolSelectionCursorEpoch = disk.mcpToolSelectionCursorEpoch
 		merged.mcpToolSelectionEpoch = disk.mcpToolSelectionEpoch
 		merged.attachedMcpToolNames = diskNames
 	} else if (snapshotEpoch === diskEpoch) {
-		const diskCursor = historyItemSchema.shape.mcpToolSelectionMessageIndex.parse(disk.mcpToolSelectionMessageIndex)
-		const snapshotCursor = normalizedDelta.mcpToolSelectionMessageIndex
-		merged.mcpToolSelectionMessageIndex =
-			diskCursor === undefined ? snapshotCursor : Math.max(diskCursor, snapshotCursor ?? -1)
+		mergeCursor(disk, normalizedDelta, merged)
 		const snapshotNames = normalizedDelta.attachedMcpToolNames
 		merged.attachedMcpToolNames = diskNames
 		if (snapshotNames !== undefined) {
@@ -71,4 +70,21 @@ export function mergeHistoryDelta(existing: unknown, incoming: HistoryItem, delt
 		merged.childIds = [...new Set([...disk.childIds, ...normalizedDelta.childIds])]
 	}
 	return merged
+}
+
+/** Spec: McpRankCursor Save. A newer cursor generation replaces the index. The same one keeps the maximum. */
+function mergeCursor(disk: HistoryItem, snapshot: Partial<HistoryItem>, merged: HistoryItem): void {
+	const shape = historyItemSchema.shape
+	const diskCursor = shape.mcpToolSelectionMessageIndex.parse(disk.mcpToolSelectionMessageIndex)
+	const diskGeneration = shape.mcpToolSelectionCursorEpoch.parse(disk.mcpToolSelectionCursorEpoch) ?? 0
+	const snapshotCursor = snapshot.mcpToolSelectionMessageIndex
+	const snapshotGeneration = snapshot.mcpToolSelectionCursorEpoch ?? 0
+	if (snapshotGeneration < diskGeneration) {
+		merged.mcpToolSelectionMessageIndex = diskCursor
+		merged.mcpToolSelectionCursorEpoch = diskGeneration
+	} else if (snapshotGeneration > diskGeneration || diskCursor === undefined) {
+		merged.mcpToolSelectionMessageIndex = snapshotCursor
+	} else {
+		merged.mcpToolSelectionMessageIndex = Math.max(diskCursor, snapshotCursor ?? -1)
+	}
 }

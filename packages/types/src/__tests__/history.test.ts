@@ -86,7 +86,11 @@ describe("historyItemSchema", () => {
 	})
 })
 
-it.each([-1, 0.5, "1", null, {}, undefined, 0, 2])("preserves a task with stored epoch %s", (value) => {
+it.each(
+	(["mcpToolSelectionEpoch", "mcpToolSelectionCursorEpoch"] as const).flatMap((field) =>
+		[-1, 0.5, "1", null, {}, undefined, 0, 2].map((value) => ({ field, value })),
+	),
+)("preserves a task with stored $field $value", ({ field, value }) => {
 	const parsed = historyItemSchema.parse({
 		id: "task",
 		number: 1,
@@ -95,12 +99,10 @@ it.each([-1, 0.5, "1", null, {}, undefined, 0, 2])("preserves a task with stored
 		tokensIn: 0,
 		tokensOut: 0,
 		totalCost: 0,
-		mcpToolSelectionEpoch: value,
+		[field]: value,
 	})
 	expect(parsed.id).toBe("task")
-	expect(parsed.mcpToolSelectionEpoch).toBe(
-		typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined,
-	)
+	expect(parsed[field]).toBe(typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined)
 })
 
 it.each([-2, -1, 0, 3, 0.5, "0", null, undefined])("normalizes a stored ranked index %s", (value) => {

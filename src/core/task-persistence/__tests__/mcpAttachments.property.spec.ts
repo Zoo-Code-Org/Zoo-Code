@@ -93,3 +93,35 @@ it.each([undefined, null, "bad", "99", {}, [], -2, 0.5, NaN, Infinity, -1, 0, 4]
 		}
 	},
 )
+
+// McpRankCursor SavedCursor and PeerKept: the cursor generation orders cursors and never replaces names.
+it("orders cursors by cursor generation and keeps same-epoch names", () => {
+	const base: HistoryItem = { id: "task", number: 1, ts: 1, task: "search", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+	for (const rawDiskGeneration of [undefined, "bad", 0, 1, 2])
+		for (const snapshotGeneration of [0, 1, 2])
+			for (const diskCursor of [-1, 1, 4])
+				for (const snapshotCursor of [-1, 0, 3]) {
+					const disk = {
+						...base,
+						attachedMcpToolNames: ["mcp--peer--a"],
+						mcpToolSelectionMessageIndex: diskCursor,
+						mcpToolSelectionCursorEpoch: rawDiskGeneration as number | undefined,
+					}
+					const incoming = {
+						...base,
+						attachedMcpToolNames: ["mcp--local--b"],
+						mcpToolSelectionMessageIndex: snapshotCursor,
+						mcpToolSelectionCursorEpoch: snapshotGeneration,
+					}
+					const result = mergeHistoryDelta(disk, incoming, computeHistoryDelta(base, incoming))
+					const diskGeneration = typeof rawDiskGeneration === "number" ? rawDiskGeneration : 0
+					const expected =
+						snapshotGeneration < diskGeneration
+							? diskCursor
+							: snapshotGeneration > diskGeneration
+								? snapshotCursor
+								: Math.max(diskCursor, snapshotCursor)
+					expect(result.mcpToolSelectionMessageIndex).toBe(expected)
+					expect(result.attachedMcpToolNames).toEqual(["mcp--peer--a", "mcp--local--b"])
+				}
+})

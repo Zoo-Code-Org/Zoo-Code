@@ -438,8 +438,8 @@ describe("Task persistence", () => {
 			expect(task["mcpToolSelection"].lastRankedMessage).toBe(messageIndex)
 		})
 
-		// McpRankCursor SavedCursor: a rewind to an earlier message must not keep the later disk cursor.
-		it("saves the earlier cursor after a rewind past the ranked message", async () => {
+		// McpRankCursor SavedCursor and PeerKept (PR 2323 discussion_r4835325634).
+		it.each([false, true])("saves the earlier cursor after a rewind (peer name: %s)", async (peer) => {
 			vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue(["mcp--github--search"])
 			const disk: HistoryItem = {
 				...legacyHistory(),
@@ -464,10 +464,12 @@ describe("Task persistence", () => {
 			await task.overwriteApiConversationHistory([], false)
 			task.apiConversationHistory.push(message("new topic"))
 			await task.initializeAttachedMcpTools([...scope, { ...scope[0], toolName: "search" }], limits(1))
+			const peerNames = peer ? ["mcp--slack--send"] : []
+			const current = { ...disk, attachedMcpToolNames: ["mcp--github--issues", ...peerNames] }
 			const incoming = { ...disk, ...requireLastMetadata() }
-			const saved = mergeHistoryDelta(disk, incoming, computeHistoryDelta(disk, incoming))
+			const saved = mergeHistoryDelta(current, incoming, computeHistoryDelta(disk, incoming))
 			expect(saved.mcpToolSelectionMessageIndex).toBe(0)
-			expect(saved.attachedMcpToolNames).toEqual(["mcp--github--issues", "mcp--github--search"])
+			expect(saved.attachedMcpToolNames).toEqual(["mcp--github--issues", ...peerNames, "mcp--github--search"])
 		})
 
 		it("restores and saves the ranked message cursor", async () => {

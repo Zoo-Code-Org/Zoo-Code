@@ -67,6 +67,8 @@ export const historyItemSchema = z.object({
 	mcpToolSelectionEpoch: z.number().int().nonnegative().optional().catch(undefined),
 	// Index of the last ranked user message in this selection generation.
 	mcpToolSelectionMessageIndex: z.number().int().min(-1).optional().catch(undefined),
+	// A newer cursor generation replaces the message index. It does not change names.
+	mcpToolSelectionCursorEpoch: z.number().int().nonnegative().optional().catch(undefined),
 })
 
 export type HistoryItem = z.infer<typeof historyItemSchema>

@@ -45,8 +45,10 @@ from an older generation cannot restore names after condensation.
 
 The selection also saves the last ranked user-message index. A reload restores
 that index, so it does not rank the same message again. A history replacement that
-removes the ranked message clears the index and starts a new generation. The
-next save then replaces the saved index, so a rewind can move it back. Edits,
+removes the ranked message clears the index and advances
+`mcpToolSelectionCursorEpoch`. A newer cursor epoch replaces the saved index, so
+a rewind can move it back. The cursor epoch does not change the saved names, so
+names that another writer added in the same selection epoch stay. Edits,
 checkpoint rewinds, and a resume that adds user text do this. A resume without new text restores the same
 message at the same index, so it keeps the index. Within a generation,
 delayed saves keep the largest index. A reset clears the index, and a rank from

@@ -793,6 +793,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			undefined,
 			historyItem?.mcpToolSelectionEpoch,
 			historyItem?.mcpToolSelectionMessageIndex,
+			historyItem?.mcpToolSelectionCursorEpoch,
 		)
 
 		// Normal use-case is usually retry similar history task with new workspace.
@@ -1901,6 +1902,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				attachedMcpToolNames: this.mcpToolSelection.initialized ? [...this.attachedMcpToolNames] : undefined,
 				mcpToolSelectionEpoch: this.mcpToolSelection.epoch,
 				mcpToolSelectionMessageIndex: this.mcpToolSelection.lastRankedMessage,
+				mcpToolSelectionCursorEpoch: this.mcpToolSelection.cursorEpoch,
 			})
 
 			// Emit token/tool usage updates using debounced function

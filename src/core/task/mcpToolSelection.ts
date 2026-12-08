@@ -32,6 +32,7 @@ export class McpToolSelection {
 		private readonly rank: RankFn = (query, scope, k) => ToolRouter.getInstance().attachInitial(query, scope, k),
 		public epoch = 0,
 		public lastRankedMessage = -1,
+		public cursorEpoch = 0,
 	) {
 		this.names = new Set(savedNames)
 		this.initialized = savedNames !== undefined
@@ -39,18 +40,16 @@ export class McpToolSelection {
 
 	/** Spec: Condense. The next select runs a full rank. */
 	reset(): void {
-		this.startGeneration()
+		this.epoch++
+		this.lastRankedMessage = -1
 		this.names.clear()
 		this.initialized = false
 	}
 
-	/** Spec: McpRankCursor Replace and Save. The new generation lets the next save move the cursor back. */
+	/** Spec: McpRankCursor Save. A new cursor generation lets the next save move the cursor back and keeps peer names. */
 	forgetRemovedMessage(historyLength: number): void {
-		if (this.lastRankedMessage >= historyLength) this.startGeneration()
-	}
-
-	private startGeneration(): void {
-		this.epoch++
+		if (this.lastRankedMessage < historyLength) return
+		this.cursorEpoch++
 		this.lastRankedMessage = -1
 	}
 

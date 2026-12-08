@@ -36,11 +36,28 @@
 \* Result: Fixed holds in 1296 states. MaxMerge fails SavedCursor: the save writes index 1 for a cursor at 0.
 \* Replay: the first fix saved cursor 2 after a rewind to index 0. The epoch fix saves 0. 2476 tests pass.
 \* Simplified: the generation is derived from the inputs, so the spec stores no epoch variable.
+\* Review ratchet: PR 2323 discussion_r4835325634. The cursor clear advanced the epoch that owns the tool names.
+\* Failure: a newer name epoch replaces disk names, so a peer name added at the old epoch is lost. Invariant: PeerKept.
+\* Added input: peer. Added variable: savedNames. 0 covered, 1 added, 0 gap.
+\* Expect: SharedEpoch, the code in 169c547e1, fails PeerKept. Fixed holds. Other verdicts stay the same.
+\* Rule: each field merges by its own version. The cursor epoch orders cursors. The selection epoch orders names.
+\* Basis: composite CRDTs merge each field by its own type and version, for example Sunrise ADR-0044.
+\* Result: Fixed holds in 2592 states. SharedEpoch fails PeerKept: a rewind saves {"local"} over {"local", "peer"}.
+\* Replay: 169c547e1 loses the peer name in the Task rewind test. The fix keeps it and saves cursor 0.
+\* Sabotage: a merge that ignores the cursor epoch fails the property test and both rewind tests.
+\* Cost: each TLC config takes under 2 seconds. Agent time was not measured.
+\* Simplify expectation: null result. Every config keeps its verdict with fewer states.
+\* Q1: saved values are functions of the inputs, so one persisted flag replaces saved and savedNames.
+\* Q2: Repeat is Build run again, so one Build action covers both. Q3: the raw merge is a constant-level check.
+\* Simplify result: null result. Fixed holds in 72 states, down from 2592. Each fault fails its named invariant.
 EXTENDS Integers
 CONSTANTS Variant, CursorDomain
-VARIABLES rawValid, diskCursor, snapshotCursor, merged, phase, cursor, ranks, newText, source, cut, saved
-vars == <<rawValid, diskCursor, snapshotCursor, merged, phase, cursor, ranks, newText, source, cut, saved>>
+VARIABLES phase, cursor, ranks, newText, source, cut, peer, persisted
+vars == <<phase, cursor, ranks, newText, source, cut, peer, persisted>>
 Max(a, b) == IF a > b THEN a ELSE b
+\* mergeHistoryDelta with a raw disk cursor. Validation rejects invalid values, so the snapshot cursor stays.
+RawMerge(valid, disk, snapshot) ==
+    IF valid THEN Max(disk, snapshot) ELSE IF Variant = "RawMerge" THEN -3 ELSE snapshot
 \* A rewind always supplies the edited input. Resume supplies input only with new text.
 NewInput == newText \/ source = "rewind"
 \* The new input lands at index 0. An earlier rewind cut removes the ranked message at index 1.
@@ -48,35 +65,36 @@ SavedIndex == IF cut = "earlier" THEN 1 ELSE 0
 Cleared == CASE Variant = "ReusedIndex" -> FALSE
              [] Variant = "RewindKeeps" /\ source = "rewind" -> FALSE
              [] OTHER -> Variant = "ClearAlways" \/ NewInput \/ cut = "earlier"
-\* forgetRemovedMessage starts a new selection generation when it clears the cursor.
-NewGeneration == phase # "saved" /\ Cleared /\ Variant # "MaxMerge"
-Init == /\ rawValid \in BOOLEAN /\ diskCursor \in CursorDomain
-        /\ snapshotCursor \in CursorDomain
-        /\ merged = -2 /\ phase = "saved" /\ ranks = 0
+\* forgetRemovedMessage starts a new cursor generation when it clears the cursor.
+NewGeneration == Cleared /\ Variant # "MaxMerge"
+\* Only condensation advances the selection epoch. SharedEpoch also advances it for a cursor clear.
+NewNameEpoch == NewGeneration /\ Variant = "SharedEpoch"
+DiskNames == IF peer THEN {"local", "peer"} ELSE {"local"}
+\* mergeHistoryDelta: a newer version replaces its field. The same version keeps the maximum or the union.
+SavedValue == IF NewGeneration THEN cursor ELSE Max(SavedIndex, cursor)
+SavedNames == IF NewNameEpoch THEN {"local"} ELSE DiskNames \cup {"local"}
+Init == /\ phase = "saved" /\ ranks = 0
         /\ newText \in BOOLEAN /\ source \in {"resume", "rewind"}
         /\ cut \in IF source = "rewind" THEN {"same", "earlier"} ELSE {"same"}
-        /\ cursor = SavedIndex /\ saved = -2
-Merge == /\ merged = -2
-         /\ merged' = IF rawValid THEN Max(diskCursor, snapshotCursor)
-                        ELSE IF Variant = "RawMerge" THEN -3 ELSE snapshotCursor
-         /\ UNCHANGED <<rawValid, diskCursor, snapshotCursor, phase, cursor, ranks, newText, source, cut, saved>>
+        /\ cursor = SavedIndex /\ peer \in BOOLEAN /\ persisted = FALSE
 Replace == /\ phase = "saved" /\ phase' = "replaced"
            /\ cursor' = IF Cleared THEN -1 ELSE cursor
-           /\ UNCHANGED <<rawValid, diskCursor, snapshotCursor, merged, ranks, newText, source, cut, saved>>
-Build == /\ phase = "replaced" /\ phase' = "built"
+           /\ UNCHANGED <<ranks, newText, source, cut, peer, persisted>>
+\* The first build ranks new input. A repeated build must not rank it again.
+Build == /\ phase \in {"replaced", "built"}
+         /\ phase' = IF phase = "replaced" THEN "built" ELSE "repeated"
          /\ ranks' = IF cursor = 0 THEN ranks ELSE ranks + 1
          /\ cursor' = 0
-         /\ UNCHANGED <<rawValid, diskCursor, snapshotCursor, merged, newText, source, cut, saved>>
-Repeat == /\ phase = "built" /\ phase' = "repeated"
-          /\ ranks' = IF cursor = 0 THEN ranks ELSE ranks + 1
-          /\ UNCHANGED <<rawValid, diskCursor, snapshotCursor, merged, cursor, newText, source, cut, saved>>
-\* mergeHistoryDelta: a newer generation replaces the disk cursor. The same generation keeps the maximum.
-Save == /\ phase \in {"built", "repeated"} /\ saved = -2
-        /\ saved' = IF NewGeneration THEN cursor ELSE Max(SavedIndex, cursor)
-        /\ UNCHANGED <<rawValid, diskCursor, snapshotCursor, merged, phase, cursor, ranks, newText, source, cut>>
-Next == Merge \/ Replace \/ Build \/ Repeat \/ Save
+         /\ UNCHANGED <<newText, source, cut, peer, persisted>>
+Save == /\ phase \in {"built", "repeated"} /\ ~persisted /\ persisted' = TRUE
+        /\ UNCHANGED <<phase, cursor, ranks, newText, source, cut, peer>>
+Next == Replace \/ Build \/ Save
 Spec == Init /\ [][Next]_vars
-MergeValid == merged # -2 => merged = IF rawValid THEN Max(diskCursor, snapshotCursor) ELSE snapshotCursor
+\* TLC reports a violation only for a state-level invariant, so it names a variable.
+MergeValid == phase \in {"saved", "replaced", "built", "repeated"} =>
+    \A valid \in BOOLEAN, disk \in CursorDomain, snapshot \in CursorDomain :
+        RawMerge(valid, disk, snapshot) = IF valid THEN Max(disk, snapshot) ELSE snapshot
 ReplacementRanked == phase \in {"built", "repeated"} => ranks = IF NewInput THEN 1 ELSE 0
-SavedCursor == saved # -2 => saved = cursor
+SavedCursor == persisted => SavedValue = cursor
+PeerKept == persisted => DiskNames \subseteq SavedNames
 ====
