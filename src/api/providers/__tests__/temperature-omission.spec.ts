@@ -479,13 +479,16 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			mockResponsesCreate.mockResolvedValueOnce({
-				output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }],
-			})
-			await make({ modelTemperature: 0.7 }).completePrompt("hello")
-			expect(mockResponsesCreate.mock.calls[0][0].temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				mockResponsesCreate.mockResolvedValueOnce({
+					output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }],
+				})
+				await make({ modelTemperature }).completePrompt("hello")
+				expect(mockResponsesCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
 
 		it("completePrompt omits temperature when the model info disables it", async () => {
 			mockResponsesCreate.mockResolvedValueOnce({
