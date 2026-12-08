@@ -27,12 +27,19 @@
        ignores the cursor line, so arrows inside the text recall history.
        Must fail InteriorArrowNeverSwapsToHistory. It also breaks
        PlainEdgeArrowNeverSwapsToHistory, which this cfg does not check.
+     ModifiedInterior - Dispatch <- DispatchModifiedInterior: a dispatch
+       regression recalls history only for a modified interior arrow
+       (PR 2847 round 1, thread on line 81). Must fail
+       InteriorArrowNeverSwapsToHistory and nothing else.
    Expected before the run: the base cfg passes in a few dozen states; each
    sabotage cfg fails its named invariant on the first plain interior or
    edge arrow of the trace.
    Result: the base cfg passes in 6 distinct states. NoModifier fails with
    "Invariant PlainEdgeArrowNeverSwapsToHistory is violated." EdgeEverywhere
    fails with "Invariant InteriorArrowNeverSwapsToHistory is violated."
+   ModifiedInterior fails with "Invariant InteriorArrowNeverSwapsToHistory
+   is violated." under the interior-first RecallKind; the old
+   modifier-first RecallKind passed this cfg, which was the review gap.
    Cost: each cfg under 5 seconds of TLC time.
    Findings: the sabotage with the unfixed dispatch is the model-level
    reproduction of issue 2824. No other defects found in this dispatch.
@@ -40,7 +47,10 @@
    dispatch), an empty history (the callbacks no-op there), the draft text
    restore (the unit tests pin it), and the autocomplete picker (its Up and
    Down keys are handled outside this component).
-   Review: 0 covered, 0 added, 0 gap (first version).
+   Review: 0 covered, 1 added, 0 gap. Added: RecallKind classifies interior
+   arrows before the modifier, and the ModifiedInterior sabotage pins the
+   modified-interior recall regression (PR 2847 round 1, thread on
+   CliInputEdgeNavigation.tla line 81).
 *)
 
 EXTENDS Naturals
@@ -77,10 +87,12 @@ RecallView(arw) ==
     [] view = "history" -> "draft"
     [] OTHER -> view
 
+\* Classify the interior case first. A modified interior arrow that recalls
+\* history must count as "interior", not hide behind "modifier".
 RecallKind(k) ==
-    IF k.meta THEN "modifier"
-    ELSE IF IsEdge(k.arrow, cursorLine) THEN "plain-edge"
-    ELSE "interior"
+    IF ~IsEdge(k.arrow, cursorLine) THEN "interior"
+    ELSE IF k.meta THEN "modifier"
+    ELSE "plain-edge"
 
 Move(arw, ln) == IF arw = "up" THEN ln - 1 ELSE ln + 1
 
@@ -102,6 +114,8 @@ TypeOK ==
 PlainEdgeArrowNeverSwapsToHistory == swapVia /= "plain-edge"
 
 \* Safety Rule 2: an arrow inside the text never swaps; it moves the cursor.
+\* RecallKind labels interior arrows first, so a modified interior arrow that
+\* recalls history breaks this rule too.
 InteriorArrowNeverSwapsToHistory == swapVia /= "interior"
 
 ====
