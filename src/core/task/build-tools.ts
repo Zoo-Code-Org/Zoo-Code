@@ -178,7 +178,7 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		advertisedMcpTools = inAttachOrder(mcpTools, attached)
 	}
 	const partial = gated && filteredMcpTools.length < totalScoped
-	reportMcpToolStatus?.(partial ? { attachedToolNames: filteredMcpTools.map(getToolName), totalScoped } : null)
+	reportMcpToolStatus?.(partial ? { attachedToolNames: filteredMcpTools.map(getToolName), totalScoped } : null, gated)
 
 	// Add custom tools if they are available and the experiment is enabled.
 	let nativeCustomTools: OpenAI.Chat.ChatCompletionFunctionTool[] = []

@@ -411,6 +411,32 @@ describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsW
 		expect(task.attachedMcpToolNames).not.toContain("mcp--catalog--slack_send")
 	})
 
+	it("lists attached matches when a gated build attaches every scoped tool", async () => {
+		const { task, options } = setup(3)
+		const result = await buildNativeToolsArrayWithRestrictions({
+			...options,
+			mcpDynamicLoadThreshold: 0,
+			mcpDynamicLoadInitialK: 3,
+			includeAllToolsWithRestrictions,
+		})
+		expect(names(result.tools)).toContain("mcp_load")
+		expect(task.mcpToolStatus.value).toBeNull()
+		const matches = await task.loadMcpTools("search tickets")
+		expect(matches).toHaveLength(3)
+		expect(matches?.every(({ added }) => !added)).toBe(true)
+	})
+
+	it("returns no tools when the task is cancelled during the save", async () => {
+		const { server, task, options } = setup(100)
+		server.tools?.push(slackTool)
+		await buildNativeToolsArrayWithRestrictions({ ...options, includeAllToolsWithRestrictions })
+		vi.mocked(task["saveClineMessages"]).mockImplementation(async () => {
+			task.requestAbort(false)
+			return true
+		})
+		expect(await task.loadMcpTools("send a slack message")).toBeUndefined()
+	})
+
 	it.each(["getState", "rank"] as const)("returns no tools when the task is cancelled during %s", async (stage) => {
 		const { server, task, options, provider } = setup(100)
 		server.tools?.push(slackTool)
