@@ -213,12 +213,17 @@ describe("FileContextTracker metadata read recovery", () => {
 		// One watcher per tracked file: Roo's write first, then the user's file.
 		expect(changeHandlers).toHaveLength(2)
 		const [rooChange, userChange] = changeHandlers
+		const trackingCalls = vi.spyOn(tracker, "trackFileContext")
 
 		rooChange()
 		expect(tracker.getAndClearRecentlyModifiedFiles()).toStrictEqual([])
 
 		userChange()
 		expect(tracker.getAndClearRecentlyModifiedFiles()).toStrictEqual([userPath])
+
+		// The watcher handler starts tracking without awaiting it. Wait for that
+		// call before the fixture directory is removed.
+		await Promise.all(trackingCalls.mock.results.map((result) => result.value))
 	})
 
 	// Property: over the reachable recovery inputs, the read returns exactly the
