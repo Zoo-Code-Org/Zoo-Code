@@ -176,6 +176,15 @@ describe("getBedrockInferenceModelId", () => {
 			false,
 			`us-gov.${regionalOnlyModel}`,
 		],
+		[
+			// The routing text says only that Zoo Code adds no prefix, because AWS still routes an unknown profile prefix.
+			"sends a profile prefix that Zoo Code does not know unchanged",
+			"in.openai.gpt-5.6-terra",
+			"ap-south-1",
+			false,
+			false,
+			"in.openai.gpt-5.6-terra",
+		],
 		["keeps the model ID when no region is given", regionalOnlyModel, undefined, true, false, regionalOnlyModel],
 		[
 			"keeps the model ID for an unmapped region",
