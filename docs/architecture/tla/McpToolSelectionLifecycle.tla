@@ -86,7 +86,8 @@
 \* So RollingCapped now limits supplements only. It is an action property.
 \* Oracle: the ranker ranks the whole scope for the load query, capped at SearchK.
 \* Load needs phase = "model_ready". McpToolSelection.load returns undefined until a build initializes it.
-\* Not modeled: scope. The next build intersects the selection with the current scope.
+\* Not modeled here: scope. The next build intersects the selection with the current scope.
+\*   McpLoadScope.tla checks that a load after an ungated build returns no hidden tool.
 \* Expect: LoadCapped and LoadWindowed fail LoadReachable in McpToolSelectionLoadMC. Other verdicts stay.
 \* Finding: the cap decision broke the RollingCapped state invariant. PrunedSinceCondense needed a load term.
 \* Result: Fixed holds in 91 states and window 1 in 78. All eight earlier faults fail their earlier properties.

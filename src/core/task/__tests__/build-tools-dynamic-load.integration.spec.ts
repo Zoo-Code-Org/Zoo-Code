@@ -369,6 +369,24 @@ describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsW
 		expect(matches).toHaveLength(expected)
 	})
 
+	it.each<{ change: string; keep?: number; disabledTools?: string[] }>([
+		{ change: "the scope drops to the threshold", keep: 50 },
+		{ change: "policy disables MCP tools", disabledTools: ["use_mcp_tool"] },
+	])("returns only scoped tools after an ungated build when $change", async ({ keep, disabledTools }) => {
+		const { server, task, options } = setup(100)
+		server.tools?.push(slackTool)
+		await buildNativeToolsArrayWithRestrictions({ ...options, includeAllToolsWithRestrictions })
+		server.tools = server.tools?.slice(0, keep)
+		const ungated = await buildNativeToolsArrayWithRestrictions({
+			...options,
+			disabledTools,
+			includeAllToolsWithRestrictions,
+		})
+		const scoped = ungated.allowedFunctionNames ?? names(ungated.tools)
+		const matches = (await task.loadMcpTools("send a slack message")) ?? []
+		expect(matches.map(({ name }) => name).filter((name) => !scoped.includes(name))).toEqual([])
+	})
+
 	it("drops a loaded tool that leaves the scope", async () => {
 		const { server, task, options } = setup(100)
 		server.tools?.push(slackTool)

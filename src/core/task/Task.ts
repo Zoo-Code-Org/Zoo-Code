@@ -3143,7 +3143,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		)
 	}
 
+	/** Spec: McpLoadScope.tla. After an ungated build, the selection scope is stale. */
 	public async loadMcpTools(query: string): Promise<McpToolMatch[] | undefined> {
+		if (this.mcpToolStatus.value === null) return undefined
 		const state = await this.providerRef.deref()?.getState()
 		const { searchK } = resolveMcpDynamicLoadSettings(
 			undefined,
