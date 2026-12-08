@@ -46,11 +46,10 @@ export class McpToolSelection {
 		this.initialized = false
 	}
 
-	/** Spec: McpRankCursor Save. A new cursor generation lets the next save move the cursor back and keeps peer names. */
-	forgetRemovedMessage(historyLength: number): void {
-		if (this.lastRankedMessage < historyLength) return
-		this.cursorEpoch++
-		this.lastRankedMessage = -1
+	/** Spec: McpRankCursor. A removal starts a cursor generation, which discards a pending rank and lets a save move the cursor back. */
+	replaceHistory(previousLength: number, length: number): void {
+		if (length < previousLength) this.cursorEpoch++
+		if (this.lastRankedMessage >= length) this.lastRankedMessage = -1
 	}
 
 	async initialize(
@@ -76,7 +75,7 @@ export class McpToolSelection {
 		history: ApiMessage[],
 		persist: () => Promise<void>,
 	): Promise<void> {
-		const epoch = this.epoch
+		const { epoch, cursorEpoch } = this
 		let rankedMessage = this.lastRankedMessage
 		const catalog = buildCatalog(scope)
 		if (catalog.length === 0 && !this.initialized) return
@@ -100,7 +99,7 @@ export class McpToolSelection {
 			const candidates = fullRank ? scope : scope.filter((tool) => !selected.has(toolName(tool)))
 			if (k > 0) {
 				const ranked = await this.rankCandidates(candidates, query, k)
-				if (this.epoch !== epoch) return
+				if (this.epoch !== epoch || this.cursorEpoch !== cursorEpoch) return
 				for (const name of ranked) selected.add(name)
 			}
 			rankedMessage = messageIndex

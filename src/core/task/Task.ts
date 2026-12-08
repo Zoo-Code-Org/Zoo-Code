@@ -1780,8 +1780,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	private hydrateApiConversationHistory(messages: ApiMessage[]) {
+		const previousLength = this.apiConversationHistory.length
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
-		this.mcpToolSelection.forgetRemovedMessage(messages.length)
+		this.mcpToolSelection.replaceHistory(previousLength, messages.length)
 	}
 
 	/**

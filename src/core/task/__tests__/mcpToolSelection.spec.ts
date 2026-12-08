@@ -393,6 +393,29 @@ describe("selection review invariants", () => {
 		expect(rank.mock.calls.at(-1)).toEqual(["<user_message>search</user_message>", tools, 1])
 		expect(persist).toHaveBeenCalledTimes(1)
 	})
+	// McpRankCursor EpochGuard (PR 2323 discussion_r4835874572): a rewind discards a pending rank.
+	it("discards a rank that finishes after a rewind removes its message", async () => {
+		let release!: (result: string[]) => void
+		const rank = vi.fn(
+			() =>
+				new Promise<string[]>((resolve) => {
+					release = resolve
+				}),
+		)
+		const selection = new McpToolSelection([names[0]], rank)
+		const persist = vi.fn(async () => {})
+		const pending = selection.initialize(tools, limits(1), "search", [user("old")], persist)
+		selection.replaceHistory(1, 0)
+		release([names[1]])
+		await pending
+		expect([...selection.names]).toEqual([names[0]])
+		expect(selection.lastRankedMessage).toBe(-1)
+		expect(persist).not.toHaveBeenCalled()
+		rank.mockResolvedValue([])
+		await selection.initialize(tools, limits(1), "search", [user("new")], persist)
+		expect(rank.mock.calls.at(-1)).toEqual(["<user_message>new</user_message>", [tools[1]], 7])
+	})
+
 	it.each([52, 58, 59, 60])("counts recovered names before ranking at size %s", async (size) => {
 		vi.spyOn(console, "warn").mockImplementation(() => {})
 		const saved = [names[0], ...Array.from({ length: size - 1 }, (_, i) => `mcp--other--t${i}`)]

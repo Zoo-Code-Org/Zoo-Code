@@ -50,10 +50,24 @@
 \* Q1: saved values are functions of the inputs, so one persisted flag replaces saved and savedNames.
 \* Q2: Repeat is Build run again, so one Build action covers both. Q3: the raw merge is a constant-level check.
 \* Simplify result: null result. Fixed holds in 72 states, down from 2592. Each fault fails its named invariant.
+\* Review ratchet: PR 2323 discussion_r4835874572. A rank for the removed message can finish after the rewind.
+\* Source: McpToolSelection.select after the rank await. Sink: lastRankedMessage and the selected names.
+\* Failure: the stale rank commits the removed index, so new input at that index gets no rank.
+\* Gap in the earlier version: Replace ran with no rank in flight. Added input: pending. 0 covered, 1 added, 0 gap.
+\* Expect: EpochGuard, the code in 7a041d26a, fails ReplacementRanked. Fixed holds. Other verdicts stay the same.
+\* False pass: the first model cleared the cursor for every rewind and put the pending rank on the ranked message.
+\* The code clears only when cursor >= length. A pending rank is for a newer message, so the cursor is still -1.
+\* The production replay failed while TLC passed. Fix to the model: Cleared reads the cursor, as the code does.
+\* Expect: CursorOnly, a guard on both epochs with a cursor-based trigger, fails ReplacementRanked.
+\* Rule: any history replacement that removes messages starts a new cursor generation.
+\* Result: Fixed holds in 128 states. EpochGuard and CursorOnly fail ReplacementRanked. Other verdicts are unchanged.
+\* Replay: the pending-rank test fails on 7a041d26a and on CursorOnly. It passes when any removal starts a generation.
+\* Writers checked: hydrateApiConversationHistory is the only history replacement. The empty-response retry pops
+\*   the user message and adds the same content again, so it keeps the cursor like a resume without new text.
 EXTENDS Integers
 CONSTANTS Variant, CursorDomain
-VARIABLES phase, cursor, ranks, newText, source, cut, peer, persisted
-vars == <<phase, cursor, ranks, newText, source, cut, peer, persisted>>
+VARIABLES phase, cursor, ranks, newText, source, cut, peer, persisted, inflight, rankDone
+vars == <<phase, cursor, ranks, newText, source, cut, peer, persisted, inflight, rankDone>>
 Max(a, b) == IF a > b THEN a ELSE b
 \* mergeHistoryDelta with a raw disk cursor. Validation rejects invalid values, so the snapshot cursor stays.
 RawMerge(valid, disk, snapshot) ==
@@ -62,11 +76,17 @@ RawMerge(valid, disk, snapshot) ==
 NewInput == newText \/ source = "rewind"
 \* The new input lands at index 0. An earlier rewind cut removes the ranked message at index 1.
 SavedIndex == IF cut = "earlier" THEN 1 ELSE 0
-Cleared == CASE Variant = "ReusedIndex" -> FALSE
-             [] Variant = "RewindKeeps" /\ source = "rewind" -> FALSE
-             [] OTHER -> Variant = "ClearAlways" \/ NewInput \/ cut = "earlier"
-\* forgetRemovedMessage starts a new cursor generation when it clears the cursor.
-NewGeneration == Cleared /\ Variant # "MaxMerge"
+\* A rank in flight is for a message after the cursor, so the cursor is still unset.
+InitCursor == IF inflight THEN -1 ELSE SavedIndex
+\* The code clears the cursor only when it points at a removed message.
+Cleared == /\ InitCursor # -1
+           /\ CASE Variant = "ReusedIndex" -> FALSE
+                [] Variant = "RewindKeeps" /\ source = "rewind" -> FALSE
+                [] OTHER -> Variant = "ClearAlways" \/ NewInput \/ cut = "earlier"
+\* Every Replace removes a message. Earlier fixes started a generation only when the cursor was cleared.
+NewGeneration == CASE Variant = "MaxMerge" -> FALSE
+                   [] Variant \in {"SharedEpoch", "EpochGuard", "CursorOnly"} -> Cleared
+                   [] OTHER -> TRUE
 \* Only condensation advances the selection epoch. SharedEpoch also advances it for a cursor clear.
 NewNameEpoch == NewGeneration /\ Variant = "SharedEpoch"
 DiskNames == IF peer THEN {"local", "peer"} ELSE {"local"}
@@ -76,19 +96,26 @@ SavedNames == IF NewNameEpoch THEN {"local"} ELSE DiskNames \cup {"local"}
 Init == /\ phase = "saved" /\ ranks = 0
         /\ newText \in BOOLEAN /\ source \in {"resume", "rewind"}
         /\ cut \in IF source = "rewind" THEN {"same", "earlier"} ELSE {"same"}
-        /\ cursor = SavedIndex /\ peer \in BOOLEAN /\ persisted = FALSE
+        /\ inflight \in (IF source = "rewind" THEN BOOLEAN ELSE {FALSE}) /\ rankDone = FALSE
+        /\ cursor = InitCursor /\ peer \in BOOLEAN /\ persisted = FALSE
 Replace == /\ phase = "saved" /\ phase' = "replaced"
            /\ cursor' = IF Cleared THEN -1 ELSE cursor
-           /\ UNCHANGED <<ranks, newText, source, cut, peer, persisted>>
+           /\ UNCHANGED <<ranks, newText, source, cut, peer, persisted, inflight, rankDone>>
 \* The first build ranks new input. A repeated build must not rank it again.
-Build == /\ phase \in {"replaced", "built"}
+\* McpToolSelection.initialize waits for the pending rank.
+Build == /\ phase \in {"replaced", "built"} /\ (inflight => rankDone)
          /\ phase' = IF phase = "replaced" THEN "built" ELSE "repeated"
          /\ ranks' = IF cursor = 0 THEN ranks ELSE ranks + 1
          /\ cursor' = 0
-         /\ UNCHANGED <<newText, source, cut, peer, persisted>>
+         /\ UNCHANGED <<newText, source, cut, peer, persisted, inflight, rankDone>>
+\* A rank started before Replace commits the removed index unless the guard sees a newer cursor generation.
+\* EpochGuard checks only the selection epoch, which a rewind does not advance.
+StaleRank == /\ inflight /\ ~rankDone /\ rankDone' = TRUE /\ phase = "replaced"
+             /\ cursor' = IF NewGeneration /\ Variant # "EpochGuard" THEN cursor ELSE SavedIndex
+             /\ UNCHANGED <<phase, ranks, newText, source, cut, peer, persisted, inflight>>
 Save == /\ phase \in {"built", "repeated"} /\ ~persisted /\ persisted' = TRUE
-        /\ UNCHANGED <<phase, cursor, ranks, newText, source, cut, peer>>
-Next == Replace \/ Build \/ Save
+        /\ UNCHANGED <<phase, cursor, ranks, newText, source, cut, peer, inflight, rankDone>>
+Next == Replace \/ Build \/ StaleRank \/ Save
 Spec == Init /\ [][Next]_vars
 \* TLC reports a violation only for a state-level invariant, so it names a variable.
 MergeValid == phase \in {"saved", "replaced", "built", "repeated"} =>
