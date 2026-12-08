@@ -220,6 +220,8 @@ describe("FileContextTracker metadata read recovery", () => {
 
 		userChange()
 		expect(tracker.getAndClearRecentlyModifiedFiles()).toStrictEqual([userPath])
+		expect(trackingCalls).toHaveBeenCalledTimes(1)
+		expect(trackingCalls).toHaveBeenCalledWith(userPath, "user_edited")
 
 		// The watcher handler starts tracking without awaiting it. Wait for that
 		// call before the fixture directory is removed.
