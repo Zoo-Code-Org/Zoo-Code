@@ -7,12 +7,18 @@
 \* Failure: the model puts the follow_up data in legacy XML markup inside the
 \* question text and sends no follow_up field. The tool then reports a missing
 \* follow_up parameter and the task retries in a loop. Issue 1034.
-\* Failure: after recovery, the question text shown to the user keeps XML markup.
+\* Failure: after recovery, the question text shown to the user keeps XML
+\* markup of the selected block or of the question, invoke, and parameter
+\* wrapper tags. Markup inside a rejected payload stays on purpose.
 \* Failure: a closing tag inside a JSON string of the payload truncates the
 \* payload, so a recoverable tool call is rejected. Review thread 4658157957.
 \* Failure: a dead opening tag of the wrapper form sits in the prose before
 \* the real block. A search that stops at the first opening tag rejects a
 \* recoverable tool call. Review thread 4658490181.
+\* Failure: a rejected non-array payload holds a string-identical copy of the
+\* selected block, and the removal takes the first identical copy instead of
+\* the selected one. The shown question keeps the selected block and loses
+\* the copy's payload text. Review thread 4801280585.
 \* Invariants: NoMissingFollowUpWhenRecoverable and NoXmlInShownQuestion.
 \* The JSON parser is an oracle (`parses`). Only the follow_up field and the
 \* question text are modeled. The question field is always present.
@@ -20,6 +26,9 @@
 \* a closing tag inside a JSON string. `parses` is about the full payload.
 \* Input rule (review thread 4658490181): `dead` = TRUE means a dead opening
 \* tag of the wrapper form precedes the real block in the question text.
+\* Input rule (review thread 4801280585): `dup` = TRUE means a string-identical
+\* copy of the selected block sits inside a rejected non-array payload that
+\* precedes the selected block.
 \* Expect: Fixed holds in every state. NoRecover fails
 \* NoMissingFollowUpWhenRecoverable with XML in the question, no follow_up
 \* field, and a parseable JSON payload. NoStrip fails NoXmlInShownQuestion.
@@ -29,12 +38,17 @@
 \* Expect: FirstOpenOnly (the search stops at the first opening tag) fails
 \* NoMissingFollowUpWhenRecoverable with dead = TRUE: the literal tag yields
 \* no payload and the real block is never tried.
-\* Result: Fixed holds in 48 states. NoRecover fails with
-\* [fu |-> "absent", q |-> "xml", tin |-> FALSE, dead |-> FALSE] and
-\* parses = TRUE. NoStrip fails the same way. NaiveBoundary fails with
+\* Expect: FirstCopyRemoval (the removal takes the first identical copy) fails
+\* NoXmlInShownQuestion with dup = TRUE: the copy inside the rejected payload
+\* is removed and the selected block stays in the shown question.
+\* Result: Fixed holds in 96 states. NoRecover fails with
+\* [fu |-> "absent", q |-> "xml", tin |-> FALSE, dead |-> FALSE, dup |-> FALSE]
+\* and parses = TRUE. NoStrip fails the same way. NaiveBoundary fails with
 \* tin = TRUE and parses = TRUE. FirstOpenOnly fails with
-\* [fu |-> "absent", q |-> "xml", tin |-> FALSE, dead |-> TRUE] and
-\* parses = TRUE.
+\* [fu |-> "absent", q |-> "xml", tin |-> FALSE, dead |-> TRUE, dup |-> FALSE]
+\* and parses = TRUE. FirstCopyRemoval fails with
+\* [fu |-> "absent", q |-> "xml", tin |-> FALSE, dead |-> FALSE, dup |-> TRUE]
+\* and parses = TRUE.
 \* Replay: the NoRecover state is the payload from issue 1034. The unit test
 \* on the unfixed parser shows it: the tool call is rejected as invalid.
 \* Replay: the NaiveBoundary state is the quoted-tag payload from review
@@ -42,6 +56,9 @@
 \* Replay: the FirstOpenOnly state is the prose-tag question from review
 \* thread 4658490181. The round-2 regression tests show it on the unfixed
 \* parser (four null rejects).
+\* Replay: the FirstCopyRemoval state is the duplicated-block question from
+\* review thread 4801280585. The round-3 regression and property tests show
+\* it on the unfixed parser (two failed assertions).
 \* Not modeled: the question field missing, the streaming partial path, the
 \* apply_diff path named in the issue comments, and the payload content
 \* beyond the parses oracle.
@@ -56,8 +73,13 @@
 \* dead-open failure. The invariant already covered the abstract state; the
 \* model could not reproduce the dead-open divergence before the input rule
 \* was added.
+\* Round 3 (PR 2651, thread 4801280585): 1 added, 0 covered, 0 gap. The added
+\* input rule `dup` and the FirstCopyRemoval sabotage mode express the
+\* wrong-copy failure. The invariant already covered the abstract state; the
+\* model could not reproduce the wrong-copy divergence before the input rule
+\* was added.
 
-CONSTANT Variant                  \* "Fixed", "NoRecover", "NoStrip", "NaiveBoundary", "FirstOpenOnly"
+CONSTANT Variant                  \* "Fixed", "NoRecover", "NoStrip", "NaiveBoundary", "FirstOpenOnly", "FirstCopyRemoval"
 
 VARIABLE in, parses
 
@@ -66,17 +88,20 @@ VARIABLE in, parses
 \* "xml" = question text with a <follow_up> block (issue 1034 form).
 \* tin = TRUE: the payload holds a closing tag inside a JSON string.
 \* dead = TRUE: a dead opening tag precedes the real block.
-Inputs == [fu : {"absent", "null", "array"}, q : {"plain", "xml"}, tin : BOOLEAN, dead : BOOLEAN]
+\* dup = TRUE: a string-identical copy of the selected block sits inside a
+\* rejected non-array payload before the selected block.
+Inputs == [fu : {"absent", "null", "array"}, q : {"plain", "xml"}, tin : BOOLEAN, dead : BOOLEAN, dup : BOOLEAN]
 
 \* Oracle: the full text inside the XML tags parses to a JSON array.
 XmlGood == in.q = "xml" /\ parses
 
-\* Fixed and NoStrip read the boundary outside JSON strings and try later
-\* opening tags past a dead open. NaiveBoundary stops at the first closing
-\* tag, so a quoted tag ends the recovery. FirstOpenOnly stops at the first
-\* opening tag, so a dead open ends the recovery.
+\* Fixed, NoStrip, and FirstCopyRemoval read the boundary outside JSON
+\* strings and try later opening tags past a dead open. NaiveBoundary stops
+\* at the first closing tag, so a quoted tag ends the recovery.
+\* FirstOpenOnly stops at the first opening tag, so a dead open ends the
+\* recovery.
 Recover ==
-    Variant \in {"Fixed", "NoStrip"}
+    Variant \in {"Fixed", "NoStrip", "FirstCopyRemoval"}
     \/ (Variant = "NaiveBoundary" /\ in.tin = FALSE)
     \/ (Variant = "FirstOpenOnly" /\ in.dead = FALSE)
 
@@ -86,8 +111,18 @@ Recovered == Recover /\ XmlGood /\ in.fu \in {"absent", "null"}
 \* The follow_up value that the tool receives.
 ToolFuPresent == in.fu = "array" \/ Recovered
 
-\* The question text that the tool shows. Only Fixed strips the XML.
-ShownPlain == Variant = "Fixed" /\ Recovered
+\* StripsXml: the variant removes wrapper markup from the shown question.
+StripsXml == Variant \in {"Fixed", "FirstCopyRemoval"}
+
+\* SelectedRemoved: the removal takes the selected block by position. Only
+\* FirstCopyRemoval with a duplicated copy diverges from that.
+SelectedRemoved == Variant # "FirstCopyRemoval" \/ in.dup = FALSE
+
+\* The question text that the tool shows. NoXmlInShownQuestion covers the
+\* selected block and the question, invoke, and parameter wrapper tags. A
+\* copy inside a rejected non-array payload stays in the shown question on
+\* purpose, like a dead opening tag.
+ShownPlain == Recovered /\ StripsXml /\ SelectedRemoved
 
 TypeOK == in \in Inputs /\ parses \in BOOLEAN
 

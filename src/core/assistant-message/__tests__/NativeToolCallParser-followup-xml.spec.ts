@@ -282,6 +282,22 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
 	})
 
+	it("removes the selected block by position when a rejected payload holds an identical copy (review 4801280585)", () => {
+		// The nested copy of `<follow_up>[]</follow_up>` inside the rejected
+		// object payload occurs first in the source. A removal by first
+		// identical match would delete that copy and leave the selected
+		// standalone block behind (review thread 4801280585).
+		const nativeArgs = nativeArgsOf({
+			question: 'Q?<follow_up>{"a":"<follow_up>[]</follow_up>"}</follow_up> and <follow_up>[]</follow_up>',
+		})
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([])
+		// The earlier text survives intact and only the selected block is
+		// removed.
+		expect(nativeArgs?.question).toBe('Q?<follow_up>{"a":"<follow_up>[]</follow_up>"}</follow_up> and')
+	})
+
 	it("recovers follow_up when a literal opening tag precedes the real block (review 4658490181)", () => {
 		// The first <follow_up> match is a prose mention with no payload:
 		// recovery must move past it to the real opening tag instead of
@@ -363,6 +379,31 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 					}
 				}
 			}
+		}
+	})
+
+	// Property test from the spec invariant NoXmlInShownQuestion with the
+	// `dup` input rule (review thread 4801280585): a rejected non-array
+	// payload that carries a string-identical copy of the selected block
+	// must not change which block is removed — the selected block leaves the
+	// question, the copy inside the rejected payload stays intact.
+	// Quote-free payloads only: a string-identical copy inside a valid JSON
+	// object payload cannot carry escaped quotes, so the domain is the
+	// quote-free arrays.
+	it("property: an identical copy inside a rejected payload does not change the removal", () => {
+		const dupPayloads = ["[]", "[1,2]", "[true, null]"]
+
+		for (const payload of dupPayloads) {
+			const block = `<follow_up>${payload}</follow_up>`
+			const question = `Q?<follow_up>{"a":"${block}"}</follow_up> and ${block}`
+			const nativeArgs = nativeArgsOf({ question })
+
+			expect(nativeArgs).not.toBeNull()
+			expect(nativeArgs?.follow_up).toEqual(JSON.parse(payload))
+			// The shown question keeps the rejected payload's copy intact
+			// and no longer holds the selected standalone block.
+			expect(nativeArgs?.question).toBe(`Q?<follow_up>{"a":"${block}"}</follow_up> and`)
+			expect(String(nativeArgs?.question).split(block).length - 1).toBe(1)
 		}
 	})
 })

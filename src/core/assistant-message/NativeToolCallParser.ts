@@ -474,12 +474,13 @@ export class NativeToolCallParser {
 					break
 				}
 
-				// Remove the XML block and the remaining legacy wrapper tags.
-				// The `\s` (not `\s+`) before the attribute is enough: the
-				// `[^>]*` that follows absorbs any further whitespace.
-				const matchedBlock = question.slice(openMatch.index, matchedEnd)
-				const cleaned = question
-					.replace(matchedBlock, "")
+				// Remove the selected block by position, not by first
+				// identical match: a string-identical copy inside a rejected
+				// payload must survive (review thread 4801280585).
+				// Strip the remaining legacy wrapper tags. The `\s` (not
+				// `\s+`) before the attribute is enough: the `[^>]*` that
+				// follows absorbs any further whitespace.
+				const cleaned = (question.slice(0, openMatch.index) + question.slice(matchedEnd))
 					.replace(/<\/?question>/g, "")
 					.replace(/<\/?invoke(?:\s[^>]*)?>/g, "")
 					.replace(/<\/?parameter(?:\s[^>]*)?>/g, "")
