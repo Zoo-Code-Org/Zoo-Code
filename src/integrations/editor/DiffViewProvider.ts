@@ -531,10 +531,12 @@ export class DiffViewProvider {
 			const { mode } = await fs.stat(targetPath)
 			const tempPath = `${targetPath}.${randomUUID()}.bom.tmp`
 
-			// Open exclusively: a link another process planted at this name fails
-			// with EEXIST instead of being followed. The open creates the file, so
-			// the cleanup owns it from this point, before the write can fail.
-			handle = await fs.open(tempPath, "wx")
+			// Open exclusively with owner-only access: a link another process
+			// planted at this name fails with EEXIST instead of being followed, and
+			// the body is not readable by others before the chmod restores the
+			// target's mode. The open creates the file, so the cleanup owns it from
+			// this point, before the write can fail.
+			handle = await fs.open(tempPath, "wx", 0o600)
 			createdTempPath = tempPath
 
 			await handle.writeFile(Buffer.concat([BOM_BYTES, savedBytes]))

@@ -1091,7 +1091,7 @@ describe("DiffViewProvider", () => {
 
 			// The marked bytes go to an exclusively created temp file beside the
 			// target, then the rename replaces the target in one step.
-			expect(fsMock.open).toHaveBeenCalledWith(expect.stringMatching(tempPathPattern), "wx")
+			expect(fsMock.open).toHaveBeenCalledWith(expect.stringMatching(tempPathPattern), "wx", 0o600)
 			const handle = await openHandle(fsMock)
 			expect(handle.writeFile).toHaveBeenCalledWith(Buffer.concat([BOM_BUFFER, Buffer.from(BODY, "utf-8")]))
 			expect(handle.chmod).toHaveBeenCalledWith(0o644)
