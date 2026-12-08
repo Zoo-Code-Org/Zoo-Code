@@ -575,6 +575,46 @@ describe("Model Validation Functions", () => {
 		})
 	})
 
+	describe("Xiaomi MiMo validation", () => {
+		it("returns an apiKey error when the MiMo API key is missing (welcome-view entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				apiModelId: "mimo-v2.5-pro",
+				// Missing mimoApiKey
+			}
+
+			const result = validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)
+			expect(result).toBe("settings:validation.apiKey")
+		})
+
+		it("returns an apiKey error when the MiMo API key is missing (settings form entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				apiModelId: "mimo-v2.5-pro",
+				// Missing mimoApiKey
+			}
+
+			const result = validateApiConfigurationExcludingModelErrors(
+				config,
+				t,
+				mockRouterModels,
+				allowAllOrganization,
+			)
+			expect(result).toBe("settings:validation.apiKey")
+		})
+
+		it("returns undefined for a valid MiMo configuration", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "valid-key",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			const result = validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)
+			expect(result).toBeUndefined()
+		})
+	})
+
 	describe("NanoGPT validation", () => {
 		it("returns an apiKey error when the NanoGPT API key is missing", () => {
 			const config: ProviderSettings = {

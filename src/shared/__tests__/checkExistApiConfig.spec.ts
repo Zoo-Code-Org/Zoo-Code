@@ -1,6 +1,11 @@
 // npx vitest run src/shared/__tests__/checkExistApiConfig.spec.ts
 
-import { providerIdentifiers, retiredProviderIdentifiers, type ProviderSettings } from "@roo-code/types"
+import {
+	providerIdentifiers,
+	retiredProviderIdentifiers,
+	isSecretStateKey,
+	type ProviderSettings,
+} from "@roo-code/types"
 
 import { checkExistKey } from "../checkExistApiConfig"
 
@@ -162,4 +167,57 @@ describe("checkExistKey", () => {
 		}
 		expect(checkExistKey(config, true)).toBe(false)
 	})
+
+	it("should return true for a xiaomi mimo profile with its API key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.mimo,
+			mimoApiKey: "mimo-ext-test-key",
+		}
+		expect(checkExistKey(config)).toBe(true)
+	})
+
+	// Property sweep over every provider whose settings UI binds a dedicated
+	// API key field: the gate must count a profile with only that key as
+	// configured, and the key must be a secret-state key. Mirrors the
+	// ProviderSecretGate.tla invariants ConfiguredKeyPassesGate and
+	// BoundKeyIsSecret (docs/architecture/tla/ProviderSecretGate.tla).
+	const keyBoundProviders = [
+		[providerIdentifiers.anthropic, "apiKey"],
+		[providerIdentifiers.openrouter, "openRouterApiKey"],
+		[providerIdentifiers.openai, "openAiApiKey"],
+		[providerIdentifiers.requesty, "requestyApiKey"],
+		[providerIdentifiers.unbound, "unboundApiKey"],
+		[providerIdentifiers.litellm, "litellmApiKey"],
+		[providerIdentifiers.gemini, "geminiApiKey"],
+		[providerIdentifiers.openaiNative, "openAiNativeApiKey"],
+		[providerIdentifiers.mistral, "mistralApiKey"],
+		[providerIdentifiers.deepseek, "deepSeekApiKey"],
+		[providerIdentifiers.moonshot, "moonshotApiKey"],
+		[providerIdentifiers.xai, "xaiApiKey"],
+		[providerIdentifiers.sambanova, "sambaNovaApiKey"],
+		[providerIdentifiers.zai, "zaiApiKey"],
+		[providerIdentifiers.fireworks, "fireworksApiKey"],
+		[providerIdentifiers.friendli, "friendliApiKey"],
+		[providerIdentifiers.vercelAiGateway, "vercelAiGatewayApiKey"],
+		[providerIdentifiers.opencodeGo, "opencodeGoApiKey"],
+		[providerIdentifiers.kenari, "kenariApiKey"],
+		[providerIdentifiers.nanogpt, "nanoGptApiKey"],
+		[providerIdentifiers.baseten, "basetenApiKey"],
+		[providerIdentifiers.minimax, "minimaxApiKey"],
+		[providerIdentifiers.kimiCode, "kimiCodeApiKey"],
+		[providerIdentifiers.mimo, "mimoApiKey"],
+	] as const
+
+	it.each(keyBoundProviders)(
+		"counts a %s profile with only its bound key %s as configured",
+		(identifier, fieldName) => {
+			const config = {
+				apiProvider: identifier,
+				[fieldName]: "test-key",
+			} as unknown as ProviderSettings
+
+			expect(checkExistKey(config)).toBe(true)
+			expect(isSecretStateKey(fieldName)).toBe(true)
+		},
+	)
 })
