@@ -297,6 +297,73 @@ describe("AutoApprovalHandler", () => {
 		})
 	})
 
+	// The idle-condense gate probes budgets through wouldExceedLimits, which
+	// mirrors checkRequestLimit/checkCostLimit's counting math. These tests pin
+	// the mirror: same verdicts, same reset semantics, and no side effects
+	// (no ask, no tracked-count change) so a background probe never pops the
+	// auto-approval prompt.
+	describe("wouldExceedLimits", () => {
+		it("proceeds when no limits are set", () => {
+			expect(handler.wouldExceedLimits(mockState, [])).toBe(false)
+		})
+
+		it("reports the request limit as exceeded with the same +1 and slice as the interactive check", () => {
+			mockState.allowedMaxRequests = 3
+			const messages: ClineMessage[] = []
+			for (let i = 0; i < 3; i++) {
+				messages.push({ type: "say", say: "api_req_started", text: "{}", ts: 1000 + i })
+			}
+
+			// 3 messages + the request being checked = 4 > 3, matching
+			// checkAutoApprovalLimits' request-limit trigger point.
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(true)
+			messages.pop()
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(false)
+		})
+
+		it("reports the cost limit as exceeded past the same epsilon as the interactive check", () => {
+			mockState.allowedMaxCost = 5.0
+			const messages: ClineMessage[] = []
+
+			mockGetApiMetrics.mockReturnValue({ totalCost: 5.00009 })
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(false)
+			mockGetApiMetrics.mockReturnValue({ totalCost: 5.001 })
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(true)
+		})
+
+		it("counts only messages since a reset the interactive approval made", async () => {
+			mockState.allowedMaxRequests = 3
+			const messages: ClineMessage[] = []
+			for (let i = 0; i < 3; i++) {
+				messages.push({ type: "say", say: "api_req_started", text: "{}", ts: 1000 + i })
+			}
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(true)
+
+			// The user approves the interactive prompt, which resets the slice.
+			mockAskForApproval.mockResolvedValue({ response: "yesButtonClicked" })
+			await handler.checkAutoApprovalLimits(mockState, messages, mockAskForApproval)
+
+			// After the reset the probe must also see the budget as available;
+			// if it drifted from the interactive slice, an idle condense would
+			// stay declined even though the request loop keeps going.
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(false)
+		})
+
+		it("is read-only: no approval ask and no tracked-count change", () => {
+			mockState.allowedMaxRequests = 3
+			mockState.allowedMaxCost = 5.0
+			const messages: ClineMessage[] = [{ type: "say", say: "api_req_started", text: "{}", ts: 1000 }]
+			mockGetApiMetrics.mockReturnValue({ totalCost: 5.5 })
+
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(true)
+
+			expect(mockAskForApproval).not.toHaveBeenCalled()
+			const state = handler.getApprovalState()
+			expect(state.requestCount).toBe(0)
+			expect(state.currentCost).toBe(0)
+		})
+	})
+
 	describe("resetRequestCount", () => {
 		it("should reset tracking", async () => {
 			mockState.allowedMaxRequests = 5

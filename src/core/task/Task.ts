@@ -52,6 +52,8 @@ import {
 	DEFAULT_TOOL_REPETITION_SOFT_LIMIT,
 	normalizeToolRepetitionSoftLimit,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
+	DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+	DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 	MAX_CHECKPOINT_TIMEOUT_SECONDS,
 	MIN_CHECKPOINT_TIMEOUT_SECONDS,
 	MAX_MCP_TOOLS_THRESHOLD,
@@ -114,7 +116,13 @@ import { type AssistantMessageContent, presentAssistantMessage } from "../assist
 import { DispatchState, type PendingWork } from "./dispatchState"
 import { type RequestPolicySnapshot } from "../prompts/tools/effective-tool-policy"
 import { NativeToolCallParser } from "../assistant-message/NativeToolCallParser"
-import { type ContextManagementResult, manageContext, willManageContext } from "../context-management"
+import {
+	computeContextPercent,
+	computeEffectiveCondenseThreshold,
+	type ContextManagementResult,
+	manageContext,
+	willManageContext,
+} from "../context-management"
 import { ClineProvider } from "../webview/ClineProvider"
 import { MultiSearchReplaceDiffStrategy } from "../diff/strategies/multi-search-replace"
 import {
@@ -293,6 +301,57 @@ export class PendingActionSettlementError extends Error {
 		this.name = "PendingActionSettlementError"
 	}
 }
+
+/**
+ * Outcome of a condense run, surfaced so callers (e.g. the idle-condense
+ * timer) can re-evaluate context fullness without waiting for the next API
+ * request to refresh `getTokenUsage().contextTokens` (manual condense does
+ * not refresh it).
+ */
+type CondenseContextResult = {
+	condensed: boolean
+	error?: string
+	newContextTokens?: number
+	prevContextTokens: number
+}
+
+/** Snapshot of the idle-condense gate inputs, re-evaluated when the timer fires. */
+type IdleCondenseGate = {
+	idlePercent: number
+	contextPercent: number
+	idleSeconds: number
+}
+
+/**
+ * Asks that are otherwise idle-state or resumable but must not arm idle
+ * condensing:
+ * - `resume_task`/`resume_completed_task` fire merely from opening an old
+ *   task, so a user who only browses would pay for a summary and get a
+ *   changed history; once they resume, the next ask re-arms with real
+ *   engagement signal.
+ * - `auto_approval_max_req_reached` suspends the request loop mid-turn
+ *   awaiting a resume-the-same-request decision, the same pending-history
+ *   risk class as the excluded command/tool/MCP approval asks.
+ */
+const idleCondenseExcludedAsks: readonly ClineAsk[] = [
+	"resume_task",
+	"resume_completed_task",
+	"auto_approval_max_req_reached",
+]
+
+/**
+ * Result of an idle-condense arming pass. Only a throw (e.g. a transient
+ * provider `getState` rejection) is a `failed` outcome worth retrying;
+ * `declined` means a gate intentionally kept this task from condensing.
+ */
+type IdleCondenseArmingOutcome = "armed" | "declined" | "failed"
+
+/**
+ * Backoff schedule (ms) for retrying the idle-condense gate after the
+ * settings-save re-evaluation throws, e.g. because provider state was
+ * transiently unreadable. Bounded so a persistent failure cannot spin.
+ */
+const IDLE_CONDENSE_SETTINGS_RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const
 
 export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	readonly taskId: string
@@ -498,6 +557,105 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private blanketDeniedCommandThisTurn = false
 	public lastMessageTs?: number
 	private autoApprovalTimeoutRef?: NodeJS.Timeout
+	/** Timer for opportunistic idle condensing; armed only while the task waits on the user. */
+	private idleCondenseTimeoutRef?: NodeJS.Timeout
+	/**
+	 * Pending retry of a failed settings-save gate re-evaluation. Kept separate
+	 * from `idleCondenseTimeoutRef` so a failed re-evaluation never leaves a
+	 * countdown armed; cleared whenever the countdown is cancelled (a later
+	 * settings save, a reset, or disposal supersedes the retry).
+	 */
+	private idleCondenseSettingsRetryRef?: NodeJS.Timeout
+	/** True while an idle-triggered condense is running, to prevent overlapping runs/re-arms. */
+	private idleCondenseInFlight = false
+	/**
+	 * True while the most recent task action was a condense of any kind (idle,
+	 * manual, inline auto, or forced overflow). Idle condensing stays suppressed
+	 * until the task takes another action (a new model request or a user prompt).
+	 */
+	private lastActionWasCondense = false
+	/**
+	 * Monotonic counter bumped on every in-memory API-history replacement or
+	 * append. The condense path captures it before the summarization request
+	 * and rejects a summary whose snapshot no longer matches the live history,
+	 * so a rewind (or any history replacement) landing mid-summarize cannot be
+	 * resurrected by committing a summary built from the pre-rewind snapshot.
+	 */
+	private apiHistoryRevision = 0
+	/**
+	 * True when the idle condense timer expired while API work was in flight and
+	 * was therefore discarded. Consumed when the last in-flight request finishes:
+	 * the timer is re-armed only if a follow-up ask is still pending, so a
+	 * follow-up presented during a response stream still gets an idle condense.
+	 */
+	private idleCondenseRearmAfterApiWork = false
+	/** Requests an idle re-arm deferred past an in-flight condense that a typing
+	 * signal aborted; applied when that run releases its lease. */
+	private idleCondenseRestartAfterLease = false
+	/** Cuts the durable-overwrite backoff sleep short so disposal stops retrying. */
+	private durableOverwriteSleepResolve?: () => void
+	/**
+	 * Bumped by user activity (currently every webview ask response) so a fired
+	 * idle-condense evaluation that is still awaiting its gate can detect that
+	 * the user engaged while it ran. A stale evaluation is discarded instead of
+	 * summarizing over and overwriting the conversation updates it missed.
+	 */
+	private idleCondenseActivitySeq = 0
+	/**
+	 * True while an expired idle-condense timer is awaiting its async
+	 * re-checks. The countdown itself is already consumed, so
+	 * `resetIdleCondenseTimer` needs this flag to know the task is still
+	 * mid-evaluation: user activity then invalidates the evaluation (via the
+	 * activity sequence) and restarts the countdown from the beginning.
+	 */
+	private idleCondenseExpiryEvaluating = false
+	/**
+	 * The wait (seconds) the current countdown was armed with, kept so a
+	 * typing restart can re-arm synchronously instead of re-running the
+	 * gate (and its provider-state read) on every keystroke. The wait can
+	 * only change through a settings save or profile switch, both of which
+	 * re-arm through the full gate, and every countdown firing re-checks the
+	 * gate before condensing — so a restart measured with the stored wait
+	 * cannot condense under stale settings.
+	 */
+	private idleCondenseArmedSeconds?: number
+	/**
+	 * Set while the idle-triggered summarization request is in flight. An idle
+	 * condense runs without the request loop, so its summarization call has no
+	 * request-scoped controller: this task-owned one lets `cancelCurrentRequest`
+	 * (user cancel and disposal) abort the in-flight HTTP call — including the
+	 * pre-lease rate-limit wait. The idle run that created it clears it when
+	 * the lease finishes.
+	 */
+	private idleCondenseAbortController?: AbortController
+	/**
+	 * Set while a manual condense issues its summarization request. A condense
+	 * runs without the request loop's controller, so this task-owned one lets
+	 * `cancelCurrentRequest` (user cancel and disposal) abort the summary
+	 * in flight instead of waiting for the stream to finish. The lease that
+	 * created it clears it when the lease finishes.
+	 */
+	private condenseAbortController?: AbortController
+	/**
+	 * Set while a condense (idle or manual) replaces the API history. `ask()`
+	 * treats a landing response as still pending and the queue drain stays
+	 * blocked, so a resuming request cannot append turns the summary — computed
+	 * from the pre-condense snapshot — would then overwrite. Settled in the
+	 * lease's finally on both success and failure, so waiting responses never
+	 * remain blocked.
+	 */
+	private condenseHistoryBarrier?: Promise<void>
+	/**
+	 * FIFO tail serializing condense leases per task. Every condense (manual
+	 * or idle) chains behind this promise, so only one summary can be in
+	 * flight at a time: a finishing lease cannot clear the barrier while
+	 * another condense still holds a pre-condense snapshot that would
+	 * overwrite turns appended in between. `undefined` means no condense is
+	 * in flight: an uncontended lease then runs straight into claiming its
+	 * API work synchronously, because yielding even a microtask first would
+	 * let a profile switch dispose the handler the condense is about to use.
+	 */
+	private condenseLeaseTail?: Promise<void>
 
 	// Tool Use
 	consecutiveMistakeCount: number = 0
@@ -1415,10 +1573,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * queue containing nothing but claims as available for a new consumer.
 	 * `isMessageQueued`/`isStatusMutable` keep `isEmpty()` semantics on purpose:
 	 * flipping those would re-enable interactive prompt timers whenever a claim
-	 * is outstanding.
+	 * is outstanding. The condense barrier blocks draining while a condense is
+	 * replacing the API history, so the queued message's follow-up request cannot
+	 * append turns the in-flight summary would then overwrite. A landed response
+	 * held pending by the barrier must be delivered as-is: draining now would
+	 * overwrite it with the queued message, so the drain waits and the message
+	 * stays unclaimed for a later turn.
 	 */
 	private mayDrainQueuedMessageForAsk(): boolean {
-		return !this.blanketDeniedCommandThisTurn && this.messageQueueService.hasUnclaimed()
+		return (
+			!this.blanketDeniedCommandThisTurn &&
+			!this.condenseHistoryBarrier &&
+			this.askResponse === undefined &&
+			this.messageQueueService.hasUnclaimed()
+		)
 	}
 
 	/**
@@ -1476,6 +1644,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				apiConversationHistory: this.apiConversationHistory,
 			}),
 		)
+		this.apiHistoryRevision++
 
 		let saved = await this.saveApiConversationHistory()
 		if (!saved && resolvesPendingAction) {
@@ -1562,6 +1731,84 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	/**
+	 * Replaces the entire API conversation history and returns only once the
+	 * replacement is durable on disk.
+	 *
+	 * Unlike {@link overwriteApiConversationHistory}, this is used by the
+	 * condense path where a lost summary write would silently drop the
+	 * conversation: if the initial overwrite fails it retries with backoff, and
+	 * if every attempt fails it restores the previous in-memory history (and
+	 * condense-suppression flag) so the live task keeps a consistent, persistable
+	 * conversation, reporting `false` until the replacement is durable.
+	 */
+	private async overwriteApiConversationHistoryDurable(newHistory: ApiMessage[]): Promise<boolean> {
+		const previousHistory = this.apiConversationHistory
+		const previousCondenseFlag = this.lastActionWasCondense
+		// hydrate bumps the revision by exactly one. A revision past that at
+		// rollback time means a rewind or append landed during the retry window:
+		// that newer history must not be restored over by the pre-condense snapshot.
+		const revisionBeforeHydrate = this.apiHistoryRevision
+
+		this.hydrateApiConversationHistory(newHistory)
+
+		// A cancelled or disposed task must not attempt the replacement write at
+		// all, and must not keep retrying after cancellation. The aborted result is
+		// `false`, which the caller treats as "not durable" (never a save success).
+		let durable = false
+		if (!this.abort && !this.abandoned) {
+			durable = await this.saveApiConversationHistory(false)
+			if (!durable) {
+				const delays = [100, 500, 1500]
+				for (const delayMs of delays) {
+					await this.waitCancellableForDurableOverwrite(delayMs)
+					// Re-check after each backoff and before the retry write.
+					if (this.abort || this.abandoned) {
+						break
+					}
+					durable = await this.saveApiConversationHistory(false)
+					if (durable) {
+						break
+					}
+				}
+			}
+		}
+
+		if (!durable) {
+			// The replacement never became durable (or the attempt was aborted):
+			// roll the in-memory history back so the task does not keep an unsaved
+			// summary that a later (merging) write could partially persist or a
+			// restart could lose. Skip the restore when the revision moved past the
+			// hydrate bump: a newer change landed during the retry window and the
+			// rollback would overwrite it.
+			if (this.apiHistoryRevision === revisionBeforeHydrate + 1) {
+				this.apiConversationHistory = previousHistory
+				this.lastActionWasCondense = previousCondenseFlag
+				this.apiHistoryRevision++
+			}
+		}
+		return durable
+	}
+
+	/**
+	 * Backoff sleep for the durable overwrite that disposal can cut short: the
+	 * timer handle is tracked and `disposeOnce` resolves it, so a cancelled task
+	 * stops retrying immediately instead of parking on the remaining delay.
+	 */
+	private waitCancellableForDurableOverwrite(delayMs: number): Promise<void> {
+		return new Promise<void>((resolve) => {
+			const timer = setTimeout(() => {
+				this.durableOverwriteSleepResolve = undefined
+				resolve()
+			}, delayMs)
+			this.durableOverwriteSleepResolve = () => {
+				clearTimeout(timer)
+				this.durableOverwriteSleepResolve = undefined
+				resolve()
+			}
+		})
+	}
+
+	/**
 	 * Flush any pending tool results to the API conversation history.
 	 *
 	 * This is critical when the task is about to be
@@ -1630,6 +1877,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const validatedMessage = validateAndFixToolResultIds(userMessage, historyForValidation)
 		const userMessageWithTs = { ...validatedMessage, messageId: crypto.randomUUID(), ts: Date.now() }
 		this.apiConversationHistory.push(userMessageWithTs as ApiMessage)
+		this.apiHistoryRevision++
 
 		const saved = await this.saveApiConversationHistory()
 
@@ -1765,6 +2013,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private hydrateApiConversationHistory(messages: ApiMessage[]) {
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
+		this.apiHistoryRevision++
+
+		// The condense suppression flag tracks whether the conversation still
+		// ends in a condense summary. Reconcile it on every wholesale history
+		// replacement: a condense persists its summary as the last entry (so
+		// reopen and post-condense writes keep the flag set), while rewinds,
+		// deletes, and edits that truncate past the summary clear it so idle
+		// condensing can arm again without waiting for a new prompt.
+		this.lastActionWasCondense = messages.at(-1)?.isSummary === true
 	}
 
 	/**
@@ -2208,6 +2465,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							void provider?.postMessageToWebview({ type: "interactionRequired" }).catch((error) => {
 								console.error("[Task#ask] postMessageToWebview interactionRequired failed:", error)
 							})
+							// A followup is the model's question finished and the task
+							// waiting on a new user prompt: eligible for idle condensing.
+							// Other interactive asks (tool/command/etc) are mid-response.
+							if (type === "followup") {
+								void this.maybeStartIdleCondenseTimer()
+							}
 						}
 					}, statusMutationTimeout),
 				)
@@ -2222,6 +2485,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						if (message) {
 							this.resumableAsk = message
 							this.emit(RooCodeEventName.TaskResumable, this.taskId)
+							void this.maybeStartIdleCondenseTimer()
 						}
 					}, statusMutationTimeout),
 				)
@@ -2236,6 +2500,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						if (message) {
 							this.idleAsk = message
 							this.emit(RooCodeEventName.TaskIdle, this.taskId)
+							void this.maybeStartIdleCondenseTimer()
 						}
 					}, statusMutationTimeout),
 				)
@@ -2368,7 +2633,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		try {
 			await pWaitFor(
 				() => {
-					if (this.abort || this.askResponse !== undefined || this.lastMessageTs !== askTs) {
+					// While a condense is still replacing the API history, hold a
+					// landed response pending: delivering it would let the follow-up
+					// request append turns the summary (computed from the pre-condense
+					// snapshot) overwrites. Aborts and supersession still win
+					// immediately; the next poll (100ms) picks the response up once
+					// the barrier settles.
+					const responseReady = this.askResponse !== undefined && !this.condenseHistoryBarrier
+					if (this.abort || responseReady || this.lastMessageTs !== askTs) {
 						return true
 					}
 
@@ -2485,6 +2757,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	) {
 		// Clear any pending auto-approval timeout when user responds
 		this.cancelAutoApprovalTimeout()
+		// The user is engaging with the task: stop any pending (not started) idle condense.
+		// If the condense is already in progress, the user's message will be queued.
+		// If they want to skip it, they can use the "stop" button.
+		this.cancelIdleCondenseTimer()
+		this.idleCondenseActivitySeq++
+		this.lastActionWasCondense = false
 
 		this.askResponse = askResponse
 		this.askResponseText = text
@@ -2545,6 +2823,533 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
+	/**
+	 * Cancel any pending idle-condense timeout (user sent a prompt, task was
+	 * cancelled, or the task is being disposed).
+	 */
+	public cancelIdleCondenseTimer(): void {
+		if (this.idleCondenseTimeoutRef) {
+			clearTimeout(this.idleCondenseTimeoutRef)
+			this.idleCondenseTimeoutRef = undefined
+		}
+		// A pending settings-retry evaluates the gate against the settings that
+		// are current when it fires; any cancel means those settings (or the
+		// task itself) changed, so the retry must not proceed on its own.
+		if (this.idleCondenseSettingsRetryRef) {
+			clearTimeout(this.idleCondenseSettingsRetryRef)
+			this.idleCondenseSettingsRetryRef = undefined
+		}
+		this.idleCondenseArmedSeconds = undefined
+	}
+
+	/**
+	 * Restart the idle-condense countdown. Called when the user types in the
+	 * prompt area. Only acts while the task is waiting with an armed countdown
+	 * — or while an expired countdown is still awaiting its async re-checks,
+	 * where the timer itself has already been consumed; a typing signal during
+	 * active work must not start condensing. In the evaluating case the
+	 * pending evaluation is invalidated and replaced by a fresh countdown,
+	 * instead of typing silently no-opping while a stale evaluation proceeds
+	 * to condense over the conversation being edited.
+	 *
+	 * The restart re-arms with the wait the countdown was armed with, so a
+	 * keystroke costs only a clear/setTimeout: re-running the full gate per
+	 * keystroke would read provider state (and evaluate model metadata) on
+	 * every character typed. This is safe because the wait can only change
+	 * through paths that re-arm through the full gate (settings save,
+	 * profile switch), and the countdown's firing re-checks the gate before
+	 * condensing.
+	 */
+	public resetIdleCondenseTimer(): void {
+		if (!this.idleCondenseTimeoutRef && !this.idleCondenseExpiryEvaluating) {
+			return
+		}
+		// Capture the wait before the cancel below clears it.
+		const armedSeconds = this.idleCondenseArmedSeconds
+		// Invalidate any expiry evaluation already in flight before restarting:
+		// without this the evaluation would finish its stale gate check and
+		// condense over the conversation the user is currently editing.
+		this.idleCondenseActivitySeq++
+		this.cancelIdleCondenseTimer()
+		if (this.idleCondenseInFlight) {
+			// A condense is running and the sequence bump above makes it abort: the
+			// cancelled run releases its lease shortly, where the restart is applied
+			// (guarded by a still-pending eligible ask). Re-arming now would arm a
+			// second countdown behind the in-flight one.
+			this.idleCondenseRestartAfterLease = true
+			return
+		}
+		if (armedSeconds !== undefined) {
+			this.armIdleCondenseTimeout(armedSeconds)
+			return
+		}
+		void this.maybeStartIdleCondenseTimer()
+	}
+
+	/**
+	 * Re-check idle-condense eligibility after the relevant settings were
+	 * saved. A task that has been waiting on the user since before idle
+	 * condensing was enabled (or before its thresholds were loosened) has no
+	 * countdown armed, and nothing else arms one for it; this gives it a fresh
+	 * evaluation. A task with API work in flight stays ineligible, and every
+	 * other existing gate (abort, active task, enabled flags, thresholds,
+	 * in-flight condense, pending idle-eligible ask) is re-checked by the
+	 * shared arming path.
+	 *
+	 * An already-armed countdown is cancelled first: otherwise the shared
+	 * arming path would no-op and the countdown could fire on a stale deadline
+	 * saved before the user increased the idle delay (or condense at a delay
+	 * the user just shortened/disabled). Re-arming applies the newly saved
+	 * wait from this point on.
+	 */
+	public reevaluateIdleCondenseAfterSettingsSave(): void {
+		// Any arming or expiry evaluation already in flight measured against the
+		// pre-save settings: invalidate it first (and the armed countdown) so it
+		// cannot condense under thresholds the user just replaced. This is done
+		// before the busy check so a save that lands mid-work never leaves a stale
+		// countdown running.
+		this.idleCondenseActivitySeq++
+		this.cancelIdleCondenseTimer()
+		if (this.activeApiWork > 0) {
+			// Busy: record a deferred recheck instead of dropping the save. The last
+			// API-work release re-arms the countdown, but only while an idle-eligible
+			// ask is still pending (see `beginApiWork`).
+			this.idleCondenseRearmAfterApiWork = true
+			return
+		}
+		void this.reevaluateIdleCondenseGate(0)
+	}
+
+	/**
+	 * Run the arming gate for a settings-save re-evaluation, retrying briefly
+	 * when the gate itself throws. A transient provider-state read failure
+	 * would otherwise leave a task that is idle above the newly saved
+	 * threshold with no countdown — the cancel above already consumed the old
+	 * one — and nothing else arms one until the next user activity. Retries
+	 * are bounded, stop if any newer activity or save invalidates this pass
+	 * (activity sequence), and respect abort/abandon/active-work at fire time.
+	 */
+	private async reevaluateIdleCondenseGate(attempt: number): Promise<void> {
+		const activitySeq = this.idleCondenseActivitySeq
+		const outcome = await this.maybeStartIdleCondenseTimer()
+		if (outcome !== "failed" || attempt >= IDLE_CONDENSE_SETTINGS_RETRY_DELAYS_MS.length) {
+			return
+		}
+		// A newer save or user activity bumped the sequence: that pass owns
+		// the re-evaluation (and cleared this retry slot if it cancelled).
+		if (activitySeq !== this.idleCondenseActivitySeq || this.abort || this.abandoned) {
+			return
+		}
+		const delayMs = IDLE_CONDENSE_SETTINGS_RETRY_DELAYS_MS[attempt]
+		this.idleCondenseSettingsRetryRef = setTimeout(() => {
+			this.idleCondenseSettingsRetryRef = undefined
+			// New API work makes the task ineligible anyway; the teardown of
+			// that work re-arms through the shared path.
+			if (this.abort || this.abandoned || this.activeApiWork > 0) {
+				return
+			}
+			void this.reevaluateIdleCondenseGate(attempt + 1)
+		}, delayMs)
+	}
+
+	/**
+	 * Resolve the idle wait in seconds for the current model profile, mirroring
+	 * the profileThresholds semantics: -1 inherits the global value, a value
+	 * >= 0 overrides it, anything else falls back to global with a warning.
+	 */
+	private resolveIdleCondenseTimeInSeconds(
+		state: { idleCondenseTimeInSeconds?: number; profileIdleCondenseTimes?: Record<string, number> },
+		currentProfileId: string,
+	): number {
+		const globalSeconds = state.idleCondenseTimeInSeconds ?? DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS
+		const profileSeconds = state.profileIdleCondenseTimes?.[currentProfileId]
+		if (profileSeconds === undefined || profileSeconds === -1) {
+			return Math.max(0, globalSeconds)
+		}
+		if (profileSeconds >= 0) {
+			return profileSeconds
+		}
+		console.warn(
+			`Invalid profile idle condense time ${profileSeconds} for profile "${currentProfileId}". Using global default of ${globalSeconds}s`,
+		)
+		return Math.max(0, globalSeconds)
+	}
+
+	/**
+	 * Resolve the profile id for this task's own provider profile. Delegated or
+	 * reopened tasks keep a task-local profile that may differ from the
+	 * provider's current profile, so profile-scoped overrides must be selected
+	 * for the task, not the global selection. When the task's saved profile no
+	 * longer exists (it was deleted), fall back to the provider's current
+	 * profile before "default", so overrides follow the profile actually in
+	 * use rather than an unrelated "default" profile entry.
+	 */
+	private async getTaskProfileId(
+		state:
+			| {
+					currentApiConfigName?: string
+					listApiConfigMeta?: Array<{ id: string; name: string }>
+			  }
+			| undefined,
+	): Promise<string> {
+		const apiConfigName = (await this.getTaskApiConfigName()) ?? state?.currentApiConfigName
+		const findId = (name?: string) =>
+			name === undefined ? undefined : state?.listApiConfigMeta?.find((profile) => profile.name === name)?.id
+		// The task's own name first, then the provider's current name (covers a
+		// deleted task profile), then "default".
+		return findId(apiConfigName) ?? findId(state?.currentApiConfigName) ?? "default"
+	}
+
+	/**
+	 * Evaluate the idle-condense gate: enabled + active task + context above the
+	 * effective idle threshold. The idle threshold never exceeds the main
+	 * auto-condense threshold (belt-and-suspenders on top of settings
+	 * validation). Returns undefined when condensing must not be considered.
+	 */
+	private async evaluateIdleCondense(): Promise<IdleCondenseGate | undefined> {
+		// The last action was a condense (idle or otherwise): triggering another
+		// condense while the user is still idle would be redundant. Stay suppressed
+		// until the task takes another action.
+		if (this.lastActionWasCondense) {
+			return undefined
+		}
+		const provider = this.providerRef.deref()
+		if (!provider) {
+			return undefined
+		}
+		// Idle condensing only runs for the active task.
+		if (provider.getCurrentTask()?.taskId !== this.taskId) {
+			return undefined
+		}
+
+		const state = await provider.getState()
+		// Idle condensing is a sub-feature of auto condensing: disabling auto
+		// condensing disables idle condensing too.
+		if (!state?.idleCondenseContext || !state?.autoCondenseContext) {
+			return undefined
+		}
+		// An idle condense sends a real summarization request, so it must not spend
+		// past a budget the user
+		// capped at manual approval. Decline silently: popping the auto-approval
+		// prompt from the background would be exactly the browsing-user surprise
+		// the exclusions in `hasPendingIdleEligibleAsk` avoid.
+		if (this.autoApprovalHandler.wouldExceedLimits(state, this.combineMessages(this.clineMessages.slice(1)))) {
+			return undefined
+		}
+
+		const { contextTokens } = this.getTokenUsage()
+		if (!contextTokens || contextTokens <= 0) {
+			return undefined
+		}
+
+		const modelInfo = await this.safeEnsureModelFetched()
+		// Parity with attemptApiRequestWithActiveApi: vscode-lm condenses against
+		// its static-table maxInputTokens via getCondenseContextWindow.
+		const contextWindow = this.api.getCondenseContextWindow?.() ?? modelInfo.contextWindow
+		if (!contextWindow) {
+			return undefined
+		}
+		const useAvailableInputForContextPercent = typeof this.api.getCondenseContextWindow === "function"
+		const maxTokens = getModelMaxOutputTokens({
+			modelId: this.api.getModel().id,
+			model: modelInfo,
+			settings: this.apiConfiguration,
+		})
+
+		// Profile overrides follow the task's own provider profile: a delegated
+		// child or reopened task may use a different profile than the provider's
+		// current one, and its thresholds/delay must come from that profile.
+		const currentProfileId = await this.getTaskProfileId(state)
+		const mainPercent = computeEffectiveCondenseThreshold({
+			globalPercent: state?.autoCondenseContextPercent ?? 100,
+			profileThresholds: state?.profileThresholds ?? {},
+			currentProfileId,
+			label: "condense threshold",
+		})
+		const idlePercentSetting = computeEffectiveCondenseThreshold({
+			globalPercent: state?.idleCondenseContextPercent ?? DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+			profileThresholds: state?.profileIdleThresholds ?? {},
+			currentProfileId,
+			label: "idle condense threshold",
+		})
+		const idlePercent = Math.min(idlePercentSetting, mainPercent)
+		const contextPercent = computeContextPercent({
+			prevContextTokens: contextTokens,
+			contextWindow,
+			maxTokens,
+			useAvailableInputForContextPercent,
+		})
+		const idleSeconds = this.resolveIdleCondenseTimeInSeconds(state, currentProfileId)
+
+		return { idlePercent, contextPercent, idleSeconds }
+	}
+
+	/**
+	 * Arm the idle-condense timer if the gate allows. No-op when a timer is
+	 * already armed or an idle condense is in flight. Returns a discriminable
+	 * outcome so callers that need to distinguish a declined gate from a
+	 * thrown failure (the settings-save retry) can; every other caller
+	 * discards it.
+	 */
+	private async maybeStartIdleCondenseTimer(): Promise<IdleCondenseArmingOutcome> {
+		try {
+			if (this.abort || this.abandoned) {
+				return "declined"
+			}
+			if (this.idleCondenseTimeoutRef || this.idleCondenseInFlight) {
+				return "declined"
+			}
+			// Idle condensing only makes sense while the task genuinely waits
+			// on the user: never arm when nothing is pending, or while an
+			// approval ask that must not be condensed around is pending.
+			if (!this.hasPendingIdleEligibleAsk()) {
+				return "declined"
+			}
+			const activitySeq = this.idleCondenseActivitySeq
+			const gate = await this.evaluateIdleCondense()
+			if (!gate || gate.contextPercent < gate.idlePercent) {
+				return "declined"
+			}
+			// Re-check after the async gate evaluation: a prompt may have landed.
+			// The activity sequence catches the answer case specifically: the
+			// user answered the pending ask while the gate ran, so arming now
+			// would start a countdown for a task that is no longer waiting.
+			if (
+				this.abort ||
+				this.abandoned ||
+				this.idleCondenseTimeoutRef ||
+				this.idleCondenseActivitySeq !== activitySeq
+			) {
+				return "declined"
+			}
+			this.armIdleCondenseTimeout(gate.idleSeconds)
+			return "armed"
+		} catch (error) {
+			console.error("[Task#maybeStartIdleCondenseTimer] error:", error)
+			return "failed"
+		}
+	}
+
+	private armIdleCondenseTimeout(seconds: number): void {
+		this.cancelIdleCondenseTimer()
+		// Node clamps setTimeout delays above the int32 maximum to 1ms, so an
+		// idle wait of 2,147,484 s or more would fire almost immediately and
+		// condense a task that just went idle. Chain maximum-length slices so
+		// the callback still runs only after the full requested duration.
+		// idleCondenseTimeoutRef always points at the slice in flight, so
+		// cancelIdleCondenseTimer and resetIdleCondenseTimer keep working.
+		const maxDelayMs = 2_147_483_647
+		let remainingMs = Math.max(0, seconds) * 1000
+		this.idleCondenseArmedSeconds = Math.max(0, seconds)
+		const armSlice = (): void => {
+			if (remainingMs > maxDelayMs) {
+				remainingMs -= maxDelayMs
+				this.idleCondenseTimeoutRef = setTimeout(armSlice, maxDelayMs)
+				return
+			}
+			this.idleCondenseTimeoutRef = setTimeout(() => {
+				this.idleCondenseTimeoutRef = undefined
+				void this.onIdleCondenseTimerFired()
+			}, remainingMs)
+		}
+		armSlice()
+	}
+
+	/**
+	 * The idle wait elapsed: re-check the gate (settings or activity may have
+	 * changed) and condense opportunistically. A successful condense marks the
+	 * condense as the last task action, which keeps idle condensing suppressed
+	 * until the user sends a prompt or the task runs another model request.
+	 */
+	private async onIdleCondenseTimerFired(): Promise<void> {
+		if (this.idleCondenseInFlight) {
+			return
+		}
+		try {
+			if (this.abort || this.abandoned) {
+				return
+			}
+			// Something started (API request, tool, manual condense): the task is no
+			// longer idle. If the in-flight work ends while a follow-up ask is still
+			// pending, the completion of the last request re-arms the timer (see
+			// `beginApiWork`); otherwise the next idle transition re-arms.
+			if (this.activeApiWork > 0) {
+				this.idleCondenseRearmAfterApiWork = true
+				return
+			}
+			const activitySeq = this.idleCondenseActivitySeq
+			// Publish that an expiry evaluation is mid-flight: the countdown has
+			// already been consumed here, so without this flag a prompt or typing
+			// signal arriving during the awaits below would find no timer armed
+			// and silently do nothing (see `resetIdleCondenseTimer`).
+			this.idleCondenseExpiryEvaluating = true
+			try {
+				const gate = await this.evaluateIdleCondense()
+				if (!gate || gate.contextPercent < gate.idlePercent) {
+					return
+				}
+				// The gate is an async evaluation: the user may have answered (bumping
+				// the activity sequence) or a new request may have started (incrementing
+				// `activeApiWork`) while it ran. Condensing now would summarize and
+				// overwrite history without those updates, so discard the stale
+				// evaluation; the idle transition after the response re-arms the timer.
+				if (
+					this.abort ||
+					this.abandoned ||
+					this.activeApiWork > 0 ||
+					this.lastActionWasCondense ||
+					this.idleCondenseActivitySeq !== activitySeq
+				) {
+					return
+				}
+
+				this.idleCondenseInFlight = true
+				// The summarization request gets a task-owned controller: the idle
+				// path runs without the request loop, so without this the call could
+				// not be aborted by a cancel or disposal (see `cancelCurrentRequest`).
+				const abortController = new AbortController()
+				this.idleCondenseAbortController = abortController
+				let result: CondenseContextResult
+				try {
+					// The summary is a real provider request, so the idle path obeys
+					// the configured rate limit like the request loop does — minus the countdown
+					// say, since a background pause needs no UX — and stamps the
+					// shared clock so the next real request waits for this one.
+					const rateLimitWindowCleared = await this.waitForRateLimitWindow(abortController.signal)
+					if (!rateLimitWindowCleared || this.abort || this.abandoned) {
+						return
+					}
+					this.rateLimitClock.recordRequest()
+					result = await this.condenseContextWithLease(
+						async () => {
+							// Give the user the same in-progress cue a manual condense shows:
+							// the "Condensing context..." row with its busy icon. The chat box
+							// keeps the normal press-to-send state, like a manual condense.
+							// Posted under the installed history barrier: a response landing
+							// during the notification's await is held pending by `ask()`
+							// instead of resuming the task mid-condense.
+							await this.providerRef
+								.deref()
+								?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
+							// The notification is an await: re-check that nothing engaged in
+							// the meantime before issuing the summarization request. A manual
+							// condense can also land while this idle lease queues behind it;
+							// the lease serializes the two, so without the last-action check
+							// the idle pass would summarize again right after the user paid
+							// for a condense.
+							return !(
+								this.abort ||
+								this.abandoned ||
+								this.activeApiWork > 0 ||
+								this.lastActionWasCondense ||
+								this.idleCondenseActivitySeq !== activitySeq
+							)
+						},
+						abortController.signal,
+						// An idle condense is system-triggered like the threshold condense, so
+						// record it as an automatic trigger in telemetry and the summary.
+						true,
+					)
+				} finally {
+					this.idleCondenseInFlight = false
+					this.idleCondenseAbortController = undefined
+					// Always clear the cue, even when the lease or the condense throws.
+					await this.providerRef
+						.deref()
+						?.postMessageToWebview({ type: "condenseTaskContextResponse", text: this.taskId })
+				}
+
+				if (!result.condensed) {
+					return
+				}
+				// Do not re-arm: the condense is now the last task action
+				// (`condenseContextWithLease` set `lastActionWasCondense`), so another
+				// idle condense must not trigger until the task does something else.
+			} finally {
+				this.idleCondenseExpiryEvaluating = false
+				// A typing restart arrived while this run held the lease and was
+				// aborted by it: apply the deferred re-arm now that the lease is
+				// released, but only if the task still waits on an eligible ask (a
+				// prompt already sent must not re-arm the countdown).
+				if (this.idleCondenseRestartAfterLease) {
+					this.idleCondenseRestartAfterLease = false
+					if (!this.abort && !this.abandoned && this.hasPendingIdleEligibleAsk()) {
+						void this.maybeStartIdleCondenseTimer()
+					}
+				}
+			}
+		} catch (error) {
+			console.error("[Task#onIdleCondenseTimerFired] error:", error)
+		}
+	}
+
+	/**
+	 * Milliseconds remaining in the provider rate-limit window since the last
+	 * recorded request: 0 when no limit is configured, no request has been
+	 * recorded yet, or the window already elapsed. The single source of the
+	 * window math for both the interactive request loop and the idle summary.
+	 */
+	private rateLimitWindowWaitMs(): number {
+		const rateLimitSeconds = this.apiConfiguration?.rateLimitSeconds ?? 0
+		const lastRequestTime = this.rateLimitClock.getLastRequestTime()
+		if (rateLimitSeconds <= 0 || !lastRequestTime) {
+			return 0
+		}
+		return Math.max(0, rateLimitSeconds * 1000 - (performance.now() - lastRequestTime))
+	}
+
+	/**
+	 * Silent rate-limit pause for the idle summary: resolves true once the
+	 * `rateLimitSeconds` window since the last recorded request has elapsed, or
+	 * false when the signal aborts first. No countdown say — the task is idle.
+	 */
+	private waitForRateLimitWindow(signal: AbortSignal): Promise<boolean> {
+		const waitMs = this.rateLimitWindowWaitMs()
+		if (waitMs <= 0) {
+			return Promise.resolve(true)
+		}
+		return new Promise<boolean>((resolve) => {
+			const timer = setTimeout(() => {
+				signal.removeEventListener("abort", onAbort)
+				resolve(true)
+			}, waitMs)
+			const onAbort = () => {
+				clearTimeout(timer)
+				resolve(false)
+			}
+			signal.addEventListener("abort", onAbort, { once: true })
+		})
+	}
+
+	/**
+	 * True while the task waits on an ask idle condensing may act on: no
+	 * response has arrived and the last ask message is a complete follow-up or
+	 * idle ask at the current `lastMessageTs`. Command, tool and MCP approval
+	 * asks are excluded — they wait mid-request, and replacing the history
+	 * around a pending approval could drop its context — as are partial asks
+	 * and any ask the user has already answered, plus the asks in
+	 * `idleCondenseExcludedAsks`.
+	 */
+	private hasPendingIdleEligibleAsk(): boolean {
+		if (this.askResponse !== undefined) {
+			return false
+		}
+		const lastAsk = findLast(this.clineMessages, (message) => message.type === "ask")
+		if (!lastAsk || lastAsk.ts !== this.lastMessageTs || lastAsk.partial === true) {
+			return false
+		}
+		// A protected ask (e.g. a protected history-resume) must not be condensed
+		// around; reject it before considering the ask type.
+		if (lastAsk.isProtected) {
+			return false
+		}
+		const ask = lastAsk.ask
+		if (ask === undefined || idleCondenseExcludedAsks.includes(ask)) {
+			return false
+		}
+		return ask === "followup" || isIdleAsk(ask)
+	}
+
 	public approveAsk({ text, images }: { text?: string; images?: string[] } = {}) {
 		this.handleWebviewAskResponse("yesButtonClicked", text, images)
 	}
@@ -2603,6 +3408,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.retiredApis.clear()
 			for (const api of retired) {
 				this.safeDisposeApi(api)
+			}
+			// The idle condense timer may have expired and been discarded while this
+			// request was in flight (see `onIdleCondenseTimerFired`). Re-arm it now
+			// that the task is idle again, but only while an idle-eligible ask is
+			// still pending; any other idle transition re-arms the timer as usual.
+			if (this.idleCondenseRearmAfterApiWork) {
+				this.idleCondenseRearmAfterApiWork = false
+				if (this.hasPendingIdleEligibleAsk()) {
+					void this.maybeStartIdleCondenseTimer()
+				}
 			}
 		}
 	}
@@ -2694,18 +3509,158 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public async condenseContext(): Promise<void> {
-		const endApiWork = this.beginApiWork()
+		await this.condenseContextWithLease()
+	}
+
+	/**
+	 * `summaryAbortSignal` is forwarded to the summarization call so the idle
+	 * condense's task-owned controller can abort the in-flight request; a manual
+	 * condense forwards none and keeps the current request's signal semantics.
+	 * `automaticTrigger` marks a system-triggered condense (the idle timer) so the
+	 * summary and telemetry record it like the threshold condense, not a manual one.
+	 */
+	private async condenseContextWithLease(
+		onLeaseAcquired?: () => Promise<boolean>,
+		summaryAbortSignal?: AbortSignal,
+		automaticTrigger = false,
+	): Promise<CondenseContextResult> {
+		// Serialize condense work per task: chain behind the previous lease so a
+		// manual and an idle condense can never overlap. Clearing the barrier at
+		// the end of the first lease while a second summary still ran would let a
+		// resumed request append turns the second summary then overwrites. When no
+		// condense is in flight (`condenseLeaseTail` undefined) the lease is
+		// uncontended, so skip the await: yielding even a microtask before
+		// `beginApiWork` would let a synchronous profile switch dispose the
+		// handler this condense is about to call.
+		const priorLease = this.condenseLeaseTail
+		let releaseLease: () => void = () => {}
+		const lease = new Promise<void>((resolve) => {
+			releaseLease = resolve
+		})
+		this.condenseLeaseTail = lease
+
+		// Hold ask responses while the summary below replaces the API history, so
+		// a resuming request cannot append turns the summary would overwrite. The
+		// barrier settles in `finally`, releasing waiting responses on both the
+		// success and the failure path. `onLeaseAcquired` runs under the barrier
+		// so an idle condense's webview cue cannot open a window where a landed
+		// response resumes the task before history protection is installed.
+		let settleBarrier: () => void = () => {}
+		const installBarrier = (): void => {
+			this.condenseHistoryBarrier = new Promise<void>((resolve) => {
+				settleBarrier = resolve
+			})
+		}
+		// Install the barrier synchronously only when no other condense holds
+		// the lease: a queued condense must wait until the previous lease's
+		// `finally` clears the barrier it owns, or it would clobber that
+		// barrier and have it cleared out from under the running summary.
+		let endApiWork: () => void = () => {}
+		if (!priorLease) {
+			installBarrier()
+			// Uncontended manual condense (no staleness callback): also claim
+			// the API-work lease synchronously, before any await. Yielding even
+			// a microtask first would let a profile switch in the same turn
+			// dispose the handler this condense is about to call (see
+			// `retireApi`). An idle condense defers its claim until after the
+			// staleness re-check below, which must not see this lease's own
+			// count as engaging work and cancel itself.
+			if (!onLeaseAcquired) {
+				endApiWork = this.beginApiWork()
+			}
+		}
 		try {
-			await this.condenseContextWithActiveApi()
+			if (priorLease) {
+				await priorLease
+				// The lease is actually held now: the previous condense's
+				// `finally` has released (and disposed) its handler and cleared
+				// the barrier it owned, so install this lease's guards now.
+				installBarrier()
+			}
+			if (onLeaseAcquired && !(await onLeaseAcquired())) {
+				// The caller invalidated this condense under the barrier (the user
+				// engaged or work started during the cue's await): release without
+				// touching history and without marking the condense as the last action.
+				// Drain any prompt the user queued while the Stop button was up:
+				// the task keeps waiting for a response that may never come, so
+				// without this the queued message sits until some later turn
+				// (processQueuedMessages stays silent while a direct response
+				// already landed, so an answer in flight is never overwritten).
+				this.processQueuedMessages()
+				return { condensed: false, prevContextTokens: this.getTokenUsage().contextTokens }
+			}
+			// Deferred claim for every path that did not install above: the
+			// staleness re-check has passed, so counting this condense as API
+			// work now cannot cancel it.
+			if (priorLease || onLeaseAcquired) {
+				endApiWork = this.beginApiWork()
+			}
+			// A condense without a caller-owned signal (a manual condense) gets a
+			// task-owned controller here, so `cancelCurrentRequest` aborts the
+			// in-flight summary instead of waiting for the stream to drain.
+			let createdAbortController = false
+			if (!summaryAbortSignal) {
+				const controller = new AbortController()
+				this.condenseAbortController = controller
+				summaryAbortSignal = controller.signal
+				createdAbortController = true
+			}
+			try {
+				const result = await this.condenseContextWithActiveApi(summaryAbortSignal, automaticTrigger)
+				if (result.condensed) {
+					// Covers the manual condense button and the idle-triggered condense.
+					this.lastActionWasCondense = true
+				}
+				return result
+			} finally {
+				if (createdAbortController) {
+					this.condenseAbortController = undefined
+				}
+			}
 		} finally {
+			this.condenseHistoryBarrier = undefined
+			settleBarrier()
 			endApiWork()
+			// Return the FIFO slot to "no condense in flight" when this was the
+			// last queued lease, so a later uncontended condense still takes the
+			// synchronous (no-await) lease path.
+			if (this.condenseLeaseTail === lease) {
+				this.condenseLeaseTail = undefined
+			}
+			releaseLease()
 		}
 	}
 
-	private async condenseContextWithActiveApi(): Promise<void> {
+	private async condenseContextWithActiveApi(
+		idleSummaryAbortSignal?: AbortSignal,
+		automaticTrigger = false,
+	): Promise<CondenseContextResult> {
 		// CRITICAL: Flush any pending tool results before condensing
 		// to ensure tool_use/tool_result pairs are complete in history
-		await this.flushPendingToolResultsToHistory()
+		if (!(await this.flushPendingToolResultsToHistory())) {
+			// A failed flush means the task was just cancelled, or the history
+			// is left unpersisted/incomplete (assistant message or tool_result
+			// write failed): a summary built on it would be discarded by the
+			// cancel or rejected by the provider for dangling tool_use blocks.
+			// Stop here; report the persistence failure (a cancel already stops
+			// silently at the existing abort checks) and drain the queue like
+			// the other terminal paths so queued messages are not stranded.
+			if (!this.abort && !this.abandoned) {
+				await this.say(
+					"condense_context_error",
+					t("common:errors.condense_failed"),
+					undefined /* images */,
+					false /* partial */,
+					undefined /* checkpoint */,
+					undefined /* progressStatus */,
+					{ isNonInteractive: true } /* options */,
+				)
+				this.processQueuedMessages()
+			}
+			return { condensed: false, prevContextTokens: this.getTokenUsage().contextTokens }
+		}
+
+		const { contextTokens: prevContextTokens } = this.getTokenUsage()
 
 		// Capture provider state and one model-info snapshot once and thread them into
 		// getSystemPrompt so the prompt and the condensing tool array below resolve
@@ -2716,7 +3671,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// A cancellation landing during the bounded metadata wait must stop
 		// manual condensation before any prompt build or summarization request.
 		if (this.abort || this.abandoned) {
-			return
+			return { condensed: false, prevContextTokens }
 		}
 
 		const systemPrompt = await this.getSystemPrompt(state, requestModelInfo)
@@ -2724,7 +3679,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// A cancellation landing during the prompt build's bounded MCP wait must
 		// stop manual condensation before any summarization request is issued.
 		if (this.abort || this.abandoned) {
-			return
+			return { condensed: false, prevContextTokens }
 		}
 
 		// Get condensing configuration
@@ -2732,8 +3687,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Use task-local values, not provider state, to prevent cross-task configuration leaks.
 		const mode = await this.getTaskMode()
 		const apiConfiguration = this.apiConfiguration
-
-		const { contextTokens: prevContextTokens } = this.getTokenUsage()
 
 		// Build tools for condensing metadata (same tools used for normal API calls)
 		const provider = this.providerRef.deref()
@@ -2753,13 +3706,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			allTools = toolsResult.tools
 		}
 
-		// Build metadata with tools and taskId for the condensing API call
+		// Build metadata with tools and taskId for the condensing API call. Every
+		// condense path supplies a task-owned signal (the idle run creates its
+		// own, and the lease creates one for a manual condense), so a Stop click
+		// aborts the summary request through `cancelCurrentRequest`; the
+		// request-loop controller is kept as a fallback for direct calls.
+		const abortSignal = idleSummaryAbortSignal ?? this.currentRequestAbortController?.signal
 		const metadata: ApiHandlerCreateMessageMetadata = {
 			mode,
 			taskId: this.taskId,
-			...(this.currentRequestAbortController?.signal
+			...(abortSignal
 				? {
-						abortSignal: this.currentRequestAbortController.signal,
+						abortSignal,
 					}
 				: {}),
 			...(allTools.length > 0
@@ -2778,8 +3736,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// A cancellation landing while the summarization inputs are gathered must
 		// stop manual condensation before any summarization request is issued.
 		if (this.abort || this.abandoned) {
-			return
+			return { condensed: false, prevContextTokens }
 		}
+		// Snapshot the history revision immediately before the seconds-long
+		// summarization request: any rewind or replacement landing during that
+		// request bumps the counter and invalidates this snapshot.
+		const revisionBeforeSummarize = this.apiHistoryRevision
 
 		const {
 			messages,
@@ -2793,18 +3755,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			apiHandler: this.api,
 			systemPrompt,
 			taskId: this.taskId,
-			isAutomaticTrigger: false,
+			isAutomaticTrigger: automaticTrigger,
 			customCondensingPrompt,
 			metadata,
 			environmentDetails,
 			filesReadByRoo,
 			cwd: this.cwd,
 			rooIgnoreController: this.rooIgnoreController,
+			// Forward the signal to the consumer loop too: providers that do not
+			// pass `metadata.abortSignal` to their SDK call still stop streaming
+			// at the next chunk when the user cancels.
+			abortSignal: this.condenseAbortController?.signal ?? abortSignal,
 		})
 		// A cancellation landing during the summarization request must stop
 		// manual condensation before it replaces and persists the history.
 		if (this.abort || this.abandoned) {
-			return
+			return { condensed: false, prevContextTokens }
 		}
 		if (error) {
 			await this.say(
@@ -2816,12 +3782,44 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				undefined /* progressStatus */,
 				{ isNonInteractive: true } /* options */,
 			)
-			return
+			// A failed summary must not strand messages queued while the
+			// condense ran: drain the queue like the success path below, or the
+			// user's queued prompt sits in the queue with nothing left to
+			// trigger a submit (the condense was the resumed action).
+			this.processQueuedMessages()
+			return { condensed: false, error, prevContextTokens }
 		}
+		// A rewind or replacement that landed during the summarization request
+		// changed the live history: committing this summary (built from the
+		// pre-change snapshot) would resurrect what the rewind removed. Discard
+		// the stale summary and leave the rewound history intact.
+		if (revisionBeforeSummarize !== this.apiHistoryRevision) {
+			return { condensed: false, prevContextTokens }
+		}
+		const durable = await this.overwriteApiConversationHistoryDurable(messages)
+		if (!durable) {
+			const persistenceError = t("common:errors.condense_failed")
+			await this.say(
+				"condense_context_error",
+				persistenceError,
+				undefined /* images */,
+				false /* partial */,
+				undefined /* checkpoint */,
+				undefined /* progressStatus */,
+				{ isNonInteractive: true } /* options */,
+			)
+			// The replacement write never became durable and the in-memory history was
+			// rolled back to its pre-condense state: drain the queue like the other
+			// terminal paths so queued messages are not stranded.
+			this.processQueuedMessages()
+			return { condensed: false, error: persistenceError, prevContextTokens }
+		}
+		// Arm the instruction refresh only after the replacement became durable: a
+		// rolled-back condense must not arm a refresh. The durable block above already
+		// performed the history overwrite, so main's plain overwrite call is not repeated.
 		if (summary) {
 			this.armInstructionRefresh()
 		}
-		await this.overwriteApiConversationHistory(messages)
 
 		const contextCondense: ContextCondense = {
 			summary,
@@ -2843,6 +3841,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// Process any queued messages after condensing completes
 		this.processQueuedMessages()
+		return { condensed: true, newContextTokens, prevContextTokens }
 	}
 
 	async say(
@@ -3122,6 +4121,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// messages from previous session).
 			this.clineMessages = []
 			this.apiConversationHistory = []
+			this.apiHistoryRevision++
 
 			// The todo list is already set in the constructor if initialTodos were provided
 			// No need to add any messages - the todoList property is already set
@@ -3281,6 +4281,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// This is important in case the user deletes messages without resuming
 			// the task first.
 			this.hydrateApiConversationHistory(savedApiConversationHistory)
+
+			// hydrateApiConversationHistory restored the in-memory condense
+			// suppression flag from the saved history before the resume ask arms
+			// the idle condense timer, so a task closed right after a condense
+			// does not arm another idle condense on reopen.
+
 			await this.settleInterruptedCreateSubtaskBeforeReplay()
 			if (
 				this.pendingAction &&
@@ -3307,10 +4313,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				return
 			}
 
+			// An idle condense at the completion prompt appends
+			// condense_context/condense_context_error says after the
+			// completion_result ask, so the lookup must skip them or it settles on
+			// the condense row (no `ask`) and prompts resume_task for a task that
+			// ended in a completion_result. Could be multiple resume tasks.
 			const lastClineMessage = this.clineMessages
 				.slice()
 				.reverse()
-				.find((m) => !(m.ask === "resume_task" || m.ask === "resume_completed_task")) // Could be multiple resume tasks.
+				.find(
+					(m) =>
+						!(m.ask === "resume_task" || m.ask === "resume_completed_task") &&
+						!(m.say === "condense_context" || m.say === "condense_context_error"),
+				)
 
 			let askType: ClineAsk
 			if (this.initialStatus === "completed" || lastClineMessage?.ask === "completion_result") {
@@ -3558,6 +4573,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.metadataFetchAbortController.abort()
 			this.metadataFetchAbortController = undefined
 		}
+		// An idle condense's summarization call is an HTTP request too: abort it
+		// with the rest (user cancel via ClineProvider, or disposal) so a task
+		// that no longer serves requests cannot finish a summary that would then
+		// replace history from a stale snapshot.
+		if (this.idleCondenseAbortController) {
+			this.idleCondenseAbortController.abort()
+			this.idleCondenseAbortController = undefined
+		}
+		// A manual condense's summarization call gets its own task-owned
+		// controller from the lease: abort it too so a Stop click ends the
+		// summary stream instead of waiting for it to finish.
+		if (this.condenseAbortController) {
+			this.condenseAbortController.abort()
+			this.condenseAbortController = undefined
+		}
 	}
 
 	/**
@@ -3734,6 +4764,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		console.log(`[Task#dispose] disposing task ${this.taskId}.${this.instanceId}`)
 		this.cancelAssistantMessagePersistence()
 		this.cancelPendingPartialMessageUpdate()
+		this.cancelIdleCondenseTimer()
+		// Cut short any durable-overwrite backoff so a disposed task stops retrying
+		// its history write instead of parking on the remaining sleep.
+		this.durableOverwriteSleepResolve?.()
 
 		// Release handler-owned host resources (e.g. VS Code configuration listeners).
 		// This is the fallback for leases that never settle; later lease releases
@@ -4036,6 +5070,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (this.abort) {
 				throw new Error(`[RooCode#recursivelyMakeRooRequests] task ${this.taskId}.${this.instanceId} aborted`)
 			}
+
+			// A new model request is starting, so a condense from earlier is no longer
+			// the last action. An inline condense during this same request sets the
+			// flag again (via reportContextManagementResult), correctly suppressing a
+			// follow-up idle condense when the request that condensed was the last one.
+			this.lastActionWasCondense = false
 
 			if (this.consecutiveMistakeLimit > 0 && this.consecutiveMistakeCount >= this.consecutiveMistakeLimit) {
 				// Track consecutive mistake errors in telemetry via a named event.
@@ -5477,13 +6517,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		})()
 	}
 
-	private getCurrentProfileId(state: any): string {
-		return (
-			state?.listApiConfigMeta?.find((profile: any) => profile.name === state?.currentApiConfigName)?.id ??
-			"default"
-		)
-	}
-
 	/**
 	 * Ensures router-provider model metadata is loaded before getModel() is used for
 	 * context management or streaming. Failures fall back to hardcoded defaults rather
@@ -5557,6 +6590,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			await this.say("condense_context_error", result.error)
 		}
 		if (result.summary) {
+			// A real condense ran (inline auto or forced overflow): suppress idle
+			// condensing until the task takes another action.
+			this.lastActionWasCondense = true
 			const { summary, cost, prevContextTokens, newContextTokens = 0, condenseId } = result
 			const contextCondense: ContextCondense = {
 				summary,
@@ -5622,8 +6658,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const contextWindow = this.api.getCondenseContextWindow?.() ?? modelInfo.contextWindow
 		const useAvailableInputForContextPercent = typeof this.api.getCondenseContextWindow === "function"
 
-		// Get the current profile ID using the helper method
-		const currentProfileId = this.getCurrentProfileId(state)
+		// Profile overrides follow the task's own provider profile, matching the
+		// idle-condense gate: a delegated child or reopened task may condense
+		// under a different profile than the provider's current selection.
+		const currentProfileId = await this.getTaskProfileId(state)
 
 		// Log the context window error for debugging
 		console.warn(
@@ -5725,17 +6763,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private async maybeWaitForProviderRateLimit(retryAttempt: number): Promise<void> {
 		const rateLimitSeconds = this.apiConfiguration?.rateLimitSeconds ?? 0
-
-		const lastRequestTime = this.rateLimitClock.getLastRequestTime()
-		if (rateLimitSeconds <= 0 || !lastRequestTime) {
+		const rateLimitDelay = Math.ceil(Math.min(rateLimitSeconds, this.rateLimitWindowWaitMs() / 1000))
+		if (rateLimitDelay <= 0) {
 			return
 		}
-
-		const now = performance.now()
-		const timeSinceLastRequest = now - lastRequestTime
-		const rateLimitDelay = Math.ceil(
-			Math.min(rateLimitSeconds, Math.max(0, rateLimitSeconds * 1000 - timeSinceLastRequest) / 1000),
-		)
 
 		// Only show the countdown UX on the first attempt. Retry flows have their own delay messaging.
 		if (rateLimitDelay > 0 && retryAttempt === 0) {
@@ -5859,8 +6890,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const contextWindow = this.api.getCondenseContextWindow?.() ?? modelInfo.contextWindow
 			const useAvailableInputForContextPercent = typeof this.api.getCondenseContextWindow === "function"
 
-			// Get the current profile ID using the helper method
-			const currentProfileId = this.getCurrentProfileId(state)
+			// Profile overrides follow the task's own provider profile, matching
+			// the idle-condense gate: a delegated child or reopened task may use
+			// a different profile than the provider's current selection.
+			const currentProfileId = await this.getTaskProfileId(state)
 			// Check if context management will likely run (threshold check)
 			// This allows us to show an in-progress indicator to the user
 			// We use the centralized willManageContext helper to avoid duplicating threshold logic
@@ -6627,10 +7660,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * This ensures that queued user messages are sent when appropriate,
 	 * preventing them from getting stuck in the queue.
 	 *
-	 * @param context - Context string for logging (e.g., the calling tool name)
+	 * A direct response the user already landed (held pending while a condense
+	 * barrier releases) must be delivered as-is: submitting a queued message
+	 * here would run through handleWebviewAskResponse and overwrite it before
+	 * the waiting ask could consume it. The queued message stays unclaimed for
+	 * a later turn, same rule as mayDrainQueuedMessageForAsk.
 	 */
 	public processQueuedMessages(): void {
 		try {
+			if (this.askResponse !== undefined) {
+				return
+			}
 			if (!this.messageQueueService.isEmpty()) {
 				const queued = this.messageQueueService.drain()
 				if (queued) {

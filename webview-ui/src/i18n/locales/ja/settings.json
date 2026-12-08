@@ -776,6 +776,18 @@
 			"profileDescription": "このプロファイルのみのカスタムしきい値（グローバルデフォルトを上書き）",
 			"usesGlobal": "（グローバル {{threshold}}% を使用）"
 		},
+		"idleCondensing": {
+			"name": "アイドル時の圧縮",
+			"description": "タスクがアイドル状態でコンテキストが一定の割合を超えている場合、自動的にコンテキストを圧縮します。",
+			"thresholdDescription": "タスクがアイドル状態のときにコンテキストを圧縮するしきい値です。",
+			"thresholdProfileDescription": "このプロファイルのみのカスタムアイドルしきい値（グローバルデフォルトを上書き。プロファイルの圧縮しきい値を上限とします）",
+			"idleTime": {
+				"label": "アイドル時間",
+				"seconds": "秒",
+				"description": "モデルがアイドル状態である必要がある時間。"
+			},
+			"useGlobal": "グローバル設定を使用"
+		},
 		"maxImageFileSize": {
 			"label": "最大画像ファイルサイズ",
 			"mb": "MB",

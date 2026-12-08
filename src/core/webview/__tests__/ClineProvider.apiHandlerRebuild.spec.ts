@@ -116,6 +116,7 @@ vi.mock("../../task/Task", () => ({
 			taskId: options?.historyItem?.id || "test-task-id",
 			emit: vi.fn(),
 			setTaskApiConfigName: vi.fn(),
+			reevaluateIdleCondenseAfterSettingsSave: vi.fn(),
 			updateApiConfiguration: vi.fn().mockImplementation(function (this: any, newConfig: any) {
 				this.apiConfiguration = newConfig
 			}),
@@ -1181,6 +1182,52 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(mockTask.updateApiConfiguration).toHaveBeenCalled()
 			expect((mockTask as any).apiConfiguration.apiProvider).toBe("openrouter")
 			expect((mockTask as any).apiConfiguration.openRouterModelId).toBe("openai/gpt-4")
+		})
+	})
+
+	describe("idle condense re-evaluation on profile activation", () => {
+		// Profile-scoped idle thresholds/times live in settings the activated
+		// profile changes, but activation bypasses the updateSettings hook that
+		// re-evaluates idle condensing. Activation must re-arm the current
+		// task when the profile name actually changes.
+		test("a profile switch re-evaluates the active task's idle condense", async () => {
+			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
+			// Double only provides the members profile activation touches.
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				reevaluateIdleCondenseAfterSettingsSave,
+				updateApiConfiguration: vi.fn(),
+			} as unknown as Task)
+			// globalState seeds currentApiConfigName = "test-config".
+			provider.providerSettingsManager.activateProfile = vi.fn().mockResolvedValue({
+				name: "other-profile",
+				id: "other-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+
+			await provider.activateProviderProfile({ name: "other-profile" })
+
+			expect(reevaluateIdleCondenseAfterSettingsSave).toHaveBeenCalledTimes(1)
+		})
+
+		test("re-activating the same profile leaves the idle condense countdown untouched", async () => {
+			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				reevaluateIdleCondenseAfterSettingsSave,
+				updateApiConfiguration: vi.fn(),
+			} as unknown as Task)
+			// getValues() only reflects writes made through the proxy, so seed
+			// the previous profile name there (the fixture's raw globalState
+			// seeding is invisible to it).
+			await provider["contextProxy"].setValue("currentApiConfigName", "test-config")
+			provider.providerSettingsManager.activateProfile = vi.fn().mockResolvedValue({
+				name: "test-config",
+				id: "test-id",
+				apiProvider: providerIdentifiers.openrouter,
+			})
+
+			await provider.activateProviderProfile({ name: "test-config" })
+
+			expect(reevaluateIdleCondenseAfterSettingsSave).not.toHaveBeenCalled()
 		})
 	})
 

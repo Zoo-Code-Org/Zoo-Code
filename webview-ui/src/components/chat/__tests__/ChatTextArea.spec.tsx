@@ -16,6 +16,20 @@ vi.mock("@src/utils/vscode", () => ({
 
 vi.mock("@src/components/common/CodeBlock")
 vi.mock("@src/components/common/MarkdownBlock")
+
+// Capture the ContextMenu's onSelect so tests can invoke menu selections
+// directly. The real ContextMenu only renders option rows; stubbing it keeps
+// the ChatTextArea signal tests focused on what a selection does.
+const contextMenuHarness = vi.hoisted(() => ({
+	onSelect: undefined as ((type: string, value?: string) => void) | undefined,
+}))
+
+vi.mock("../ContextMenu", () => ({
+	default: (props: { onSelect: (type: string, value?: string) => void }) => {
+		contextMenuHarness.onSelect = props.onSelect
+		return null
+	},
+}))
 vi.mock("@src/utils/path-mentions", () => ({
 	convertToMentionPath: vi.fn((path, cwd) => {
 		// Simple mock implementation that mimics the real function's behavior
@@ -1722,4 +1736,8 @@ describe("ChatTextArea", () => {
 			expect(defaultProps.setInputValue).toHaveBeenCalledWith("abc/some/path def")
 		})
 	})
+
+	// Idle-condense reset signalling moved to a single ChatView effect on
+	// [inputValue, selectedImages]; the ChatView-level coverage lives in
+	// ChatView.spec.tsx ("idle condense reset signal").
 })
