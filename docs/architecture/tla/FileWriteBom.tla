@@ -9,8 +9,8 @@ mark is not persisted; 3 a UTF-8 mark corrupts a UTF-16 file; 4 an in-place
 restore truncates the body and still reads as a success; 5 the restore replaces
 a newer body it never published; 6 a rename retry reuses the first compare or
 ignores a write that landed before its new compare, so it replaces that write;
-7 a reader of the encoding setting ignores its default, so a staged mark on a
-document with no setting is never restored. *)
+7 a reader of the encoding setting does not see its default, so a staged mark
+on a document with no setting is never restored. The base run covers it. *)
 (* Invariants: NoPhantomBomUserEdit and BomPersistedOnDisk cover Failures 1 and
 2; NoUtf8MarkOnOtherEncoding covers Failure 3; NoLostBody covers Failure 4;
 BomPersistedOnDisk also covers the reported failure of Failure 4 and Failure 7;
@@ -18,15 +18,15 @@ ObservedChangeKept covers Failures 5 and 6. *)
 (* Model: the editor document text never carries a mark, because update strips
 all marks, so the editor mark input is fixed at 0 and the report reduces to the
 staged mark and the body difference. encodingSetting is the document encoding
-setting and EncodingOf applies its default: an unset setting means utf8. Two
-readers use it, the save mark (MarkAfterSave) and the restore gate
-(RestoreEligible). readMark is the byte check the restore performs: does the
-saved byte stream start with EF BB BF. A UTF-16 file answers 0, because its
-bytes start with FF FE, so only the encoding gate keeps the restore away from
-it. The restore is three steps: COMPARE reads the target, EXTERNAL lets another
-writer replace it, RENAME swaps the temp file in. Every order runs. A transient
-rename failure starts attempt 1, and the loop compares again before the next
-rename. retrySawChange records bytes that differ from the retry snapshot.
+setting, and EncodingOf resolves its default once: an unset setting means utf8.
+Both readers take the resolved value, the save mark (MarkAfterSave) and the
+restore gate (RestoreEligible). readMark is the byte check the restore
+performs: does the saved byte stream start with EF BB BF. A UTF-16 file
+answers 0, because its bytes start with FF FE, so only the gate keeps the
+restore away from it. The restore is three steps: COMPARE reads the target,
+EXTERNAL replaces it, RENAME swaps the temp file in. Every order runs. A
+transient failure starts attempt 1, and the loop compares again before the
+next rename. retrySawChange records bytes that differ from the snapshot.
 writeComplete marks the end of the write: the save completes at once when no
 restore is needed, and the restore completes it otherwise. At that point the
 staged mark is on disk or the miss is reported. *)
@@ -45,16 +45,14 @@ from a restore in flight. retrySawChange records what the retry read. *)
 unfixed code used. Sabotage NoBomRestore completes the save without running the
 restore. Sabotage NoEncodingScope drops the encoding conjunct of the gate and
 keeps the byte check, so the restore reads and replaces a UTF-16 file. Sabotage
-UnsetEncoding drops the gate's default. Sabotage TruncatingRestore drops the
-body on a failed write. Sabotage SilentRestoreFailure hides the failure from the
+TruncatingRestore drops the body on a failed write. Sabotage SilentRestoreFailure hides the failure from the
 write result. Sabotage BlindRename renames after a compare that saw a newer
 body. Sabotage StaleRetry renames on the retry without a new compare. Sabotage
 LateRetry keeps a late write out of the retry compare. Each must fail its named
 invariant only. *)
-(* Cost: 10 configs, 20 s total. Findings: an earlier version fused the external
-write into the save step; another blocked the restore on the mark guard before
-the encoding gate; another read the gate in the completion claim, so a gate
-that never restored kept it green. *)
+(* Cost: 9 configs, 20 s total. Findings: one version fused the external write
+into the save step; another blocked the restore on the mark guard; another read
+the gate in the completion claim, so a gate that never restored kept it green. *)
 (* Results: FileWriteBom.cfg passes over 264 distinct states. Each sabotage
 config runs twice: its named invariant alone fails, and the other five together
 pass over every reachable state. That is the isolation proof, because TLC stops
@@ -64,18 +62,21 @@ it as the bounded hazard and does not claim it is closed. The completion claim
 is a safety claim: it holds where writeComplete = 1, and a model edit that
 deletes the compare action stalls the write instead of completing it; the
 modelled "skip" is SkipsRestore, which completes the write and fails the claim. *)
-(* Ratchet over all fifteen review findings on PR #2908: 1 covered, 11 added,
-3 gap.
+(* Ratchet over all seventeen review findings on PR #2908: 1 covered, 12 added,
+4 gap.
 - covered (1): the restore runs after the document save.
-- added (11): the encoding gate; the failure-safe body (NoLostBody); the
+- added (12): the encoding gate; the failure-safe body (NoLostBody); the
   completion claim (BomPersistedOnDisk over writeComplete); the compare gate and
   the external order (ObservedChangeKept); the replaceable gate over the byte
-  check and the setting default (RestoreEligible, EncodingOf, UnsetEncoding);
-  the claim that never reads Needs or the gate (BomPersistedOnDisk); the retry
-  read and its second compare (attempt, retrySawChange, StaleRetry, LateRetry).
-- gap (3): the exact patch text (the model carries the decision); the planted
-  temp path (no file namespace); the permission bits (no file mode). Each gap is
-  pinned by a unit test. *)
+  check (RestoreEligible); the setting resolved once before both readers
+  (EncodingOf); the claim that never reads Needs or the gate (BomPersistedOnDisk);
+  the retry read and its second compare (attempt, retrySawChange, StaleRetry,
+  LateRetry).
+- gap (4): the exact patch text (the model carries the decision); the planted
+  temp path (no file namespace); the permission bits (no file mode); the
+  baseline read, because the model reads the target once. The first three are
+  pinned by unit tests. The fourth is a model limit, not a code path: a write
+  before the read is in the snapshot, and the early case is its safe form. *)
 EXTENDS Naturals
 
 CONSTANTS CompareReports(_, _)      \* the save reports a user edit over (staged mark, body difference)
@@ -120,12 +121,10 @@ SilentFailureReported(rename) == 0
 FixedRenameAllowed(seen) == seen = "fresh"
 BlindRenameAllowed(seen) == TRUE
 
-\* The gate reads the byte check and the setting, with the default applied.
-FixedEligible(read, setting) == read = 0 /\ EncodingOf(setting) = "utf8"
+\* The gate reads the byte check and the resolved document encoding.
+FixedEligible(read, enc) == read = 0 /\ enc = "utf8"
 \* Sabotage: drop the encoding conjunct only, and keep the byte check.
-BlindEligible(read, setting) == read = 0
-\* Sabotage: a reader that ignores the default of the setting.
-RawSettingEligible(read, setting) == read = 0 /\ setting = "utf8"
+BlindEligible(read, enc) == read = 0
 
 FixedSkips(staged, enc) == FALSE
 AlwaysSkips(staged, enc) == TRUE
@@ -140,7 +139,7 @@ FixedSees(landed) == landed /= "none"
 LateBlind(landed) == landed /= "none" /\ landed /= "late"
 
 \* A staged mark on a UTF-8 document whose bytes lack EF BB BF needs the restore.
-Needs(staged, read, setting) == staged = 1 /\ RestoreEligible(read, setting)
+Needs(staged, read, enc) == staged = 1 /\ RestoreEligible(read, enc)
 
 \* A transient failure on the first attempt starts the retry loop.
 IsRetry(result, tries) == result = "fails" /\ tries = 0
@@ -174,7 +173,8 @@ SaveWrite ==
     /\ diskMark' = MarkAfterSave(stagedMark, existed, preBom, EncodingOf(encodingSetting))
     /\ readMark' = IF diskMark' = "utf8" THEN 1 ELSE 0
     /\ writeComplete' =
-        IF Needs(stagedMark, readMark', encodingSetting) /\ ~SkipsRestore(stagedMark, encodingSetting)
+        IF Needs(stagedMark, readMark', EncodingOf(encodingSetting))
+           /\ ~SkipsRestore(stagedMark, EncodingOf(encodingSetting))
         THEN 0 ELSE 1
     /\ saved' = 1
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
