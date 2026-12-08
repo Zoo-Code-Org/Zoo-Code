@@ -456,6 +456,105 @@ describe("ClineProvider flicker-free cancel", () => {
 		expect(provider["taskRegistry"].length).toBe(1)
 	})
 
+	it.each([
+		{ name: "cached metadata and writable storage", cacheMiss: false, writeFails: false },
+		{ name: "cached metadata and a failed write", cacheMiss: false, writeFails: true },
+		{ name: "no cached metadata", cacheMiss: true, writeFails: false },
+	])("recovers a cancelled delegated child with $name", async ({ cacheMiss, writeFails }) => {
+		const lookup = vi.mocked(provider.getTaskWithId)
+		const fallback = lookup.getMockImplementation()!
+		const parent = {
+			...(await fallback("parent-1")).historyItem,
+			status: "delegated" as const,
+			awaitingChildId: mockTask1.taskId,
+		}
+		const child = {
+			...(await fallback(mockTask1.taskId)).historyItem,
+			status: "active" as const,
+			parentTaskId: parent.id,
+			rootTaskId: parent.id,
+		}
+		const history = new Map<string, HistoryItem>([
+			[child.id, child],
+			[parent.id, parent],
+		])
+		let cacheAvailable = !cacheMiss
+		vi.spyOn(provider["taskHistoryStore"], "get").mockImplementation((id) =>
+			cacheAvailable ? history.get(id) : undefined,
+		)
+		const unavailable = new Error("Storage is unavailable")
+		let rejectWrite = writeFails
+		const update = vi.spyOn(provider, "updateTaskHistory").mockImplementation(async (item) => {
+			if (rejectWrite) throw unavailable
+			history.set(item.id, item)
+			return [...history.values()]
+		})
+		lookup.mockRejectedValueOnce(unavailable).mockImplementation(async (id) => ({
+			...(await fallback(id)),
+			historyItem: history.get(id)!,
+		}))
+		mockTask1.parentTaskId = parent.id
+		mockTask1.cancelCurrentRequest = vi.fn<() => void>()
+		mockTask1.isStreaming = false
+		mockTask2.clineMessages = []
+		seedRegistry(provider, mockTask1)
+
+		await provider.cancelTask()
+
+		expect(mockTask1.abandoned).toBe(true)
+		if (cacheMiss) expect(update).not.toHaveBeenCalled()
+		else
+			expect(update).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ id: child.id, status: "interrupted" }),
+			)
+		expect(Task).not.toHaveBeenCalled()
+		if (writeFails) {
+			await expect(provider.showTaskWithId(child.id)).rejects.toBe(unavailable)
+			expect(history.get(child.id)?.status).toBe("active")
+			expect(Task).not.toHaveBeenCalled()
+			rejectWrite = false
+		}
+
+		cacheAvailable = true
+		if (cacheMiss || writeFails) {
+			const callsBeforeRecovery = update.mock.calls.length
+			let releaseWrite!: () => void
+			const writing = new Promise<void>((resolve) => {
+				releaseWrite = resolve
+			})
+			const write = update.getMockImplementation()!
+			update.mockImplementationOnce(async (item) => {
+				await writing
+				return write(item)
+			})
+			const reopening = provider.showTaskWithId(child.id)
+			try {
+				await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(callsBeforeRecovery + 1))
+				expect(Task).not.toHaveBeenCalled()
+				expect(history.get(child.id)?.status).toBe("active")
+			} finally {
+				releaseWrite()
+				await reopening
+			}
+		} else {
+			await provider.showTaskWithId(child.id)
+		}
+
+		expect(history.get(parent.id)).toEqual(parent)
+		expect(history.get(child.id)).toEqual({ ...child, status: "interrupted" })
+		expect(Task).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				historyItem: expect.objectContaining({
+					id: child.id,
+					parentTaskId: parent.id,
+					rootTaskId: parent.id,
+					status: "interrupted",
+				}),
+				initialStatus: "interrupted",
+			}),
+		)
+	})
+
 	it("does not install a second task when history navigation is queued during cancellation", async () => {
 		mockTask1.cancelCurrentRequest = vi.fn<() => void>()
 		mockTask1.isStreaming = false
@@ -733,7 +832,8 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent").mockResolvedValue(true)
+		mockTask2 = { ...mockTask2, taskId: mockTask1.taskId, clineMessages: [] }
+		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent")
 
 		const setAbortReasonSpy = vi.spyOn(mockTask1, "setAbortReason")
 		const abortTaskSpy = vi.spyOn(mockTask1, "abortTask")
@@ -762,6 +862,15 @@ describe("ClineProvider flicker-free cancel", () => {
 				id: "child-1",
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
+			}),
+		)
+		const prepared = restartTaskIfCurrentSpy.mock.calls[0]?.[1]
+		expect(Task).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				historyItem: prepared,
+				initialStatus: prepared?.status,
+				parentTask: prepared?.parentTask,
+				rootTask: prepared?.rootTask,
 			}),
 		)
 	})
@@ -827,7 +936,8 @@ describe("ClineProvider flicker-free cancel", () => {
 			}) as unknown as ClineProvider["getTaskWithId"]
 
 			const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-			const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent").mockResolvedValue(true)
+			mockTask2 = { ...mockTask2, taskId: mockTask1.taskId, clineMessages: [] }
+			const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent")
 			if (seedGuard) provider["cancelledDelegationChildIds"].add("child-1")
 			expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(seedGuard)
 
@@ -843,6 +953,15 @@ describe("ClineProvider flicker-free cancel", () => {
 					rootTaskId: "root-1",
 					parentTask: expect.objectContaining({ taskId: "parent-1" }),
 					rootTask: expect.objectContaining({ taskId: "root-1" }),
+				}),
+			)
+			const prepared = restartTaskIfCurrentSpy.mock.calls[0]?.[1]
+			expect(Task).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					historyItem: prepared,
+					initialStatus: prepared?.status,
+					parentTask: prepared?.parentTask,
+					rootTask: prepared?.rootTask,
 				}),
 			)
 			expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(false)
@@ -910,7 +1029,8 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent").mockResolvedValue(true)
+		mockTask2 = { ...mockTask2, taskId: mockTask1.taskId, clineMessages: [] }
+		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent")
 
 		await provider.cancelTask()
 
@@ -922,6 +1042,15 @@ describe("ClineProvider flicker-free cancel", () => {
 				status: "interrupted",
 				parentTaskId: "parent-race",
 				rootTaskId: "root-race",
+			}),
+		)
+		const prepared = restartTaskIfCurrentSpy.mock.calls[0]?.[1]
+		expect(Task).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				historyItem: prepared,
+				initialStatus: prepared?.status,
+				parentTask: prepared?.parentTask,
+				rootTask: prepared?.rootTask,
 			}),
 		)
 		expect(updateTaskHistorySpy).not.toHaveBeenCalled()
@@ -975,7 +1104,8 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent").mockResolvedValue(true)
+		mockTask2 = { ...mockTask2, taskId: mockTask1.taskId, clineMessages: [] }
+		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent")
 
 		await provider.cancelTask()
 
@@ -997,6 +1127,15 @@ describe("ClineProvider flicker-free cancel", () => {
 				rootTaskId: undefined,
 				parentTask: undefined,
 				rootTask: undefined,
+			}),
+		)
+		const prepared = restartTaskIfCurrentSpy.mock.calls[0]?.[1]
+		expect(Task).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				historyItem: prepared,
+				initialStatus: prepared?.status,
+				parentTask: prepared?.parentTask,
+				rootTask: prepared?.rootTask,
 			}),
 		)
 		expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(true)
@@ -1046,10 +1185,12 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		vi.spyOn(provider, "updateTaskHistory").mockRejectedValue(new Error("standalone persist failed"))
-		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent").mockResolvedValue(true)
+		mockTask2 = { ...mockTask2, taskId: mockTask1.taskId, clineMessages: [] }
+		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent")
 
 		await expect(provider.cancelTask()).rejects.toThrow("standalone persist failed")
 		expect(restartTaskIfCurrentSpy).not.toHaveBeenCalled()
+		expect(Task).not.toHaveBeenCalled()
 		expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(true)
 	})
 
@@ -1109,7 +1250,8 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent").mockResolvedValue(true)
+		mockTask2 = { ...mockTask2, taskId: mockTask1.taskId, clineMessages: [] }
+		const restartTaskIfCurrentSpy = vi.spyOn(provider, "restartTaskIfCurrent")
 
 		await provider.cancelTask()
 
@@ -1131,6 +1273,15 @@ describe("ClineProvider flicker-free cancel", () => {
 				id: "child-1",
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
+			}),
+		)
+		const prepared = restartTaskIfCurrentSpy.mock.calls[0]?.[1]
+		expect(Task).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				historyItem: prepared,
+				initialStatus: prepared?.status,
+				parentTask: prepared?.parentTask,
+				rootTask: prepared?.rootTask,
 			}),
 		)
 	})

@@ -266,6 +266,7 @@ export class ClineProvider
 	private taskScheduler = new TaskScheduler()
 	private static readonly delegationTransitionLocks = new Map<string, Promise<void>>()
 	private cancelledDelegationChildIds = new Set<string>()
+	private pendingCancelledChildInterruptions = new Map<string, { parentTaskId: string; abortReady: Promise<void> }>()
 	private _workspaceTracker?: WorkspaceTracker // workSpaceTracker read-only for access outside this class
 	protected mcpHub?: McpHub // Change from private to protected
 	protected skillsManager?: SkillsManager
@@ -1531,6 +1532,9 @@ export class ClineProvider
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: { startTask?: boolean },
 	): Promise<Task> {
+		if (this.pendingCancelledChildInterruptions?.has(historyItem.id)) {
+			historyItem = { ...historyItem, ...(await this.recoverCancelledChildInterruption(historyItem)) }
+		}
 		const isCliRuntime = process.env.ROO_CLI_RUNTIME === "1"
 		// CLI injects runtime provider settings from command flags/env at startup.
 		// Restoring provider profiles from task history can overwrite those
@@ -3009,6 +3013,7 @@ export class ClineProvider
 
 			// Delete all tasks from state in one batch
 			await this.taskHistoryStore.deleteMany(allIdsToDelete)
+			for (const taskId of allIdsToDelete) this.pendingCancelledChildInterruptions.delete(taskId)
 			this.recentTasksCache = undefined
 
 			// Delete associated shadow repositories or branches and task directories
@@ -3052,6 +3057,7 @@ export class ClineProvider
 	async deleteTaskFromState(id: string) {
 		this.taskTitleService.cancel(id, "deleted")
 		await this.taskHistoryStore.delete(id)
+		this.pendingCancelledChildInterruptions.delete(id)
 		this.recentTasksCache = undefined
 
 		await this.postStateToWebview()
@@ -4550,7 +4556,10 @@ export class ClineProvider
 		// happen asynchronously). We capture the promise so we can await its completion below —
 		// this ensures task.initialStatus ("active") cannot overwrite "interrupted" after we
 		// persist it (issue #560).
-		const abortPromise = task.abortTask()
+		const abortReady = task.abortTask().catch(() => {})
+		if (task.parentTaskId && !this.pendingCancelledChildInterruptions.has(task.taskId)) {
+			this.pendingCancelledChildInterruptions.set(task.taskId, { parentTaskId: task.parentTaskId, abortReady })
+		}
 
 		// Immediately mark the original instance as abandoned to prevent any residual activity
 		task.requestAbandon()
@@ -4573,11 +4582,24 @@ export class ClineProvider
 
 		// Wait for abortTask to fully settle (including its final saveClineMessages write)
 		// before we persist "interrupted", so our write is always the last one.
-		await abortPromise.catch(() => {})
+		await abortReady
 		let historyItem = await historyRead
 
 		const current = this.getCurrentTask()
-		if (!historyItem || (current && current !== task)) return
+		if (!historyItem) {
+			if (task.parentTaskId) {
+				const cached = this.getTaskHistoryItem(task.taskId)
+				if (cached) {
+					try {
+						await this.recoverCancelledChildInterruption(cached)
+					} catch (error) {
+						this.log(`[cancelTask] Will retry interruption for ${task.taskId}: ${String(error)}`)
+					}
+				}
+			}
+			return
+		}
+		if (current && current !== task) return
 
 		if (task.parentTaskId) {
 			try {
@@ -4638,9 +4660,37 @@ export class ClineProvider
 					}`,
 				)
 			}
+			this.pendingCancelledChildInterruptions.delete(task.taskId)
 		}
 
 		await this.restartTaskIfCurrent(task, { ...historyItem, rootTask, parentTask })
+	}
+
+	/** Persist an interruption that could not be written during cancellation. */
+	private async recoverCancelledChildInterruption(historyItem: HistoryItem): Promise<HistoryItem> {
+		const { id } = historyItem
+		const pending = this.pendingCancelledChildInterruptions.get(id)
+		if (!pending) return historyItem
+
+		const { parentTaskId } = pending
+		await pending.abortReady
+		return this.runDelegationTransition(parentTaskId, async () => {
+			let child = this.getTaskHistoryItem(id) ?? historyItem
+			if (this.pendingCancelledChildInterruptions.get(id) !== pending) return child
+			if (child.status === "active" && child.parentTaskId === parentTaskId) {
+				const parent =
+					this.getTaskHistoryItem(parentTaskId) ?? (await this.getTaskWithId(parentTaskId)).historyItem
+				if (parent.status === "delegated" && parent.awaitingChildId === id) {
+					child = interruptDelegatedChild(parent, child)
+					await this.updateTaskHistory(child)
+				}
+			}
+			this.pendingCancelledChildInterruptions.delete(id)
+			if (child.status === "interrupted" && child.parentTaskId === parentTaskId) {
+				this.cancelledDelegationChildIds.delete(id)
+			}
+			return child
+		})
 	}
 
 	// Clear the current task without treating it as a subtask.

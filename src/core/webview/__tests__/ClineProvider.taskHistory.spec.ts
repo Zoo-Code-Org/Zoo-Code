@@ -393,6 +393,25 @@ describe("ClineProvider Task History Synchronization", () => {
 		})
 	})
 
+	it.each([undefined, new Error("History directory is inaccessible")])(
+		"reports history initialization failures (%s)",
+		async (failure) => {
+			const warning = vi.mocked(vscode.window.showWarningMessage).mockClear()
+			const initialize = vi.spyOn(provider["taskHistoryStore"], "initialize")
+			if (failure) initialize.mockRejectedValueOnce(failure)
+
+			await provider["initializeTaskHistoryStore"]()
+
+			if (failure) {
+				expect(warning).toHaveBeenCalledExactlyOnceWith(
+					`Zoo could not load conversation history: ${failure.message}. Check the configured storage path and restart VS Code after it is available.`,
+				)
+			} else {
+				expect(warning).not.toHaveBeenCalled()
+			}
+		},
+	)
+
 	// Helper to create valid HistoryItem with required fields
 	const createHistoryItem = (overrides: Partial<HistoryItem> & { id: string; task: string }): HistoryItem => ({
 		number: 1,

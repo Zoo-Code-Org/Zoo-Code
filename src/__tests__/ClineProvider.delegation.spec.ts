@@ -1242,7 +1242,11 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		})
 		const clearPendingActionIfMatching = vi.fn(async () => settledParent)
 
+		const pendingCancelledChildInterruptions = new Map([
+			["child-1", { parentTaskId: "parent-1", abortReady: Promise.resolve() }],
+		])
 		const provider = {
+			pendingCancelledChildInterruptions,
 			taskScheduler: new TaskScheduler(),
 			recentTasksCache: [parentHistoryItem],
 			emit: vi.fn(),
@@ -1288,6 +1292,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			// history lock failed and was swallowed, and the settled parent
 			// was restored before the original rejection surfaced.
 			await expect(fs.access(childDir)).rejects.toMatchObject({ code: "ENOENT" })
+			expect(pendingCancelledChildInterruptions.has("child-1")).toBe(false)
 			expect(clearPendingActionIfMatching).toHaveBeenCalledWith("parent-1", "create-action")
 			expect(createTaskWithHistoryItem).toHaveBeenCalledWith(
 				expect.objectContaining({ status: "interrupted", pendingAction: undefined }),

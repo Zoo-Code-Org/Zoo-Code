@@ -3,6 +3,7 @@ import * as os from "os"
 import * as path from "path"
 
 import { acquireFileLock } from "../fileLock"
+import * as locks from "../fileLock"
 import { setPersistenceTraceSink } from "../../core/task-persistence/persistenceTrace"
 import { recoverInterruptedReplacement, deleteJsonFile, recoverMissingJsonFile } from "../jsonFileRecovery"
 import { readFileWithMissingRetry } from "../../core/task-persistence/readFileWithMissingRetry"
@@ -150,6 +151,15 @@ describe("reader recovery", () => {
 		await expect(deleteJsonFile(target)).rejects.toBe(error)
 		expect(await fs.readFile(target, "utf8")).toBe("committed")
 		await expect(fs.access(backup)).resolves.toBeUndefined()
+	})
+
+	it("reports permission failures before locking or deleting history", async () => {
+		const error = Object.assign(new Error("directory access denied"), { code: "EACCES" })
+		vi.spyOn(fs, "access").mockRejectedValueOnce(error)
+		const lock = vi.spyOn(locks, "withFileLock")
+		await expect(deleteJsonFile(target)).rejects.toBe(error)
+		expect(lock).not.toHaveBeenCalled()
+		expect(JSON.parse(await fs.readFile(backup, "utf8"))).toEqual({ committed: true })
 	})
 
 	it("does not create a missing task directory", async () => {

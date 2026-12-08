@@ -18,6 +18,7 @@ interface Transition {
 	name: string
 	next: ModelState
 	delegation?: { parentId: TaskId }
+	interruption?: { parentId: TaskId; childId: TaskId }
 	completion?: { childId: TaskId; pendingActionId?: string }
 	settlement?: { taskId: TaskId; actionId: string }
 }
@@ -49,6 +50,19 @@ const semanticLandmarks = {
 		state["child-a"].awaitingChildId === "child-b",
 } satisfies Record<string, (state: ModelState) => boolean>
 const semanticWitnesses = {
+	"interruption-keeps-parent-and-lineage": ({ prev, next, transition }: WitnessContext) => {
+		if (!transition.interruption) return false
+		const { parentId, childId } = transition.interruption
+		const beforeChild = prev[childId]
+		const afterChild = next[childId]
+		return (
+			beforeChild?.status === "active" &&
+			afterChild?.status === "interrupted" &&
+			afterChild.parentTaskId === beforeChild.parentTaskId &&
+			afterChild.rootTaskId === beforeChild.rootTaskId &&
+			canonicalTask(next[parentId]) === canonicalTask(prev[parentId])
+		)
+	},
 	"interrupted-pending-delegation-settled": ({ prev, next, transition }: WitnessContext) =>
 		transition.settlement !== undefined &&
 		prev[transition.settlement.taskId]?.status === "interrupted" &&
@@ -181,12 +195,17 @@ function transitions(state: ModelState): Transition[] {
 	for (const childId of taskIds) {
 		const child = state[childId]
 		if (!child?.parentTaskId) continue
-		const parent = state[child.parentTaskId as TaskId]
+		const parentId = child.parentTaskId as TaskId
+		const parent = state[parentId]
 		if (!parent) continue
 
 		if (parent.status === "delegated" && parent.awaitingChildId === child.id && child.status === "active") {
 			const interrupted = interruptDelegatedChild(parent, child)
-			result.push({ name: `interrupt(${childId})`, next: replace(state, interrupted) })
+			result.push({
+				name: `interrupt(${childId})`,
+				next: replace(state, interrupted),
+				interruption: { parentId, childId },
+			})
 		}
 
 		if (
