@@ -17,6 +17,10 @@ vi.mock("delay", () => ({
 vi.mock("fs/promises", () => ({
 	readFile: vi.fn().mockResolvedValue("file content"),
 	writeFile: vi.fn().mockResolvedValue(undefined),
+	rename: vi.fn().mockResolvedValue(undefined),
+	rm: vi.fn().mockResolvedValue(undefined),
+	stat: vi.fn().mockResolvedValue({ mode: 0o644 }),
+	realpath: vi.fn((filePath: string) => Promise.resolve(filePath)),
 	access: vi.fn().mockResolvedValue(undefined),
 }))
 
@@ -940,6 +944,10 @@ describe("DiffViewProvider", () => {
 			(await import("fs/promises")) as unknown as {
 				readFile: ReturnType<typeof vi.fn>
 				writeFile: ReturnType<typeof vi.fn>
+				rename: ReturnType<typeof vi.fn>
+				rm: ReturnType<typeof vi.fn>
+				stat: ReturnType<typeof vi.fn>
+				realpath: ReturnType<typeof vi.fn>
 				access: ReturnType<typeof vi.fn>
 			}
 
@@ -947,15 +955,23 @@ describe("DiffViewProvider", () => {
 		const BOM_BUFFER = Buffer.from(BOM_BYTES)
 		const BODY = "alpha\nbeta\nomega\n"
 		const BODY_EDITED = "alpha\nBETA\nomega\n"
+		const MARKED_PATH = "/mock/cwd/marked.ts"
 
 		const setupSave = async ({
 			staged,
 			documentText,
 			diskBytes,
+			encoding = "utf8",
+			save,
 		}: {
 			staged: string
 			documentText: string
 			diskBytes: Buffer
+			// The encoding VS Code detected for the document. A UTF-8 document is
+			// the only one that takes the EF BB BF mark.
+			encoding?: string
+			// Replaces the document save so a test can hold it pending.
+			save?: Mock
 		}) => {
 			const fsMock = await getFsMock()
 			diffViewProvider["relPath"] = "marked.ts"
@@ -965,13 +981,37 @@ describe("DiffViewProvider", () => {
 				document: makeTextDocument({
 					getText: vi.fn().mockReturnValue(documentText),
 					isDirty: true,
+					encoding,
+					...(save ? { save } : {}),
 				}),
 			})
 			diffViewProvider["preDiagnostics"] = []
 			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+
+			// Reset the file-system doubles so a rejection queued in one test can
+			// not leak into the next, then install the happy-path answers.
+			for (const mock of [
+				fsMock.readFile,
+				fsMock.writeFile,
+				fsMock.rename,
+				fsMock.rm,
+				fsMock.stat,
+				fsMock.realpath,
+			]) {
+				mock.mockReset()
+			}
 			fsMock.readFile.mockResolvedValue(diskBytes)
+			fsMock.writeFile.mockResolvedValue(undefined)
+			fsMock.rename.mockResolvedValue(undefined)
+			fsMock.rm.mockResolvedValue(undefined)
+			fsMock.stat.mockResolvedValue({ mode: 0o644 })
+			fsMock.realpath.mockImplementation((filePath: string) => Promise.resolve(filePath))
 			return fsMock
 		}
+
+		// The marked bytes reach the target only through the rename, never by an
+		// in-place write that truncates the saved body first.
+		const tempPathPattern = /^\/mock\/cwd\/marked\.ts\.\d+\.\d+\.bom\.tmp$/
 
 		it("does not report a user edit when only the byte-order mark differs", async () => {
 			const fsMock = await setupSave({
@@ -995,28 +1035,99 @@ describe("DiffViewProvider", () => {
 
 			const result = await diffViewProvider.saveChanges(false)
 
-			expect(result.userEdits).toBeDefined()
+			// The exact patch for the body edit: line 1 is unchanged context, so
+			// no false mark difference reaches the model.
+			expect(result.userEdits).toStrictEqual("@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n omega\n")
 		})
 
-		it("writes the byte-order mark back when the saved file lacks it", async () => {
+		it("writes the byte-order mark back after the document save completes", async () => {
+			let finishSave!: () => void
+			const save = vi.fn(
+				() =>
+					new Promise<boolean>((resolve) => {
+						finishSave = () => resolve(true)
+					}),
+			)
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+				save,
+			})
+
+			const saving = diffViewProvider.saveChanges(false)
+
+			// The document save is still pending: the restore has not started.
+			// A restore before the save would be dropped by the save itself.
+			expect(save).toHaveBeenCalled()
+			expect(fsMock.readFile).not.toHaveBeenCalled()
+			expect(fsMock.writeFile).not.toHaveBeenCalled()
+
+			finishSave()
+			await saving
+
+			// The marked bytes go to a temp file beside the target, with the
+			// target's mode bits, then the rename replaces the target in one step.
+			expect(fsMock.writeFile).toHaveBeenCalledWith(
+				expect.stringMatching(tempPathPattern),
+				Buffer.concat([BOM_BUFFER, Buffer.from(BODY, "utf-8")]),
+				{ mode: 0o644 },
+			)
+			expect(fsMock.rename).toHaveBeenCalledWith(expect.stringMatching(tempPathPattern), MARKED_PATH)
+			// The rename consumed the temp file, so no cleanup runs.
+			expect(fsMock.rm).not.toHaveBeenCalled()
+		})
+
+		it("copies the target's mode bits to the temp file", async () => {
 			const fsMock = await setupSave({
 				staged: "\uFEFF" + BODY,
 				documentText: BODY,
 				diskBytes: Buffer.from(BODY, "utf-8"),
 			})
+			// A rename replaces the inode, so a fresh file would take the umask
+			// and drop the executable bit of a script.
+			fsMock.stat.mockResolvedValue({ mode: 0o755 })
 
 			await diffViewProvider.saveChanges(false)
 
-			// The mark is restored after the document save; a restore before the
-			// save would be dropped by the save itself.
-			const documentSave = diffViewProvider["activeDiffEditor"]?.document.save as unknown as Mock
-			expect(documentSave).toHaveBeenCalled()
-			expect(documentSave.mock.invocationCallOrder[0]).toBeLessThan(fsMock.writeFile.mock.invocationCallOrder[0])
+			expect(fsMock.writeFile).toHaveBeenCalledWith(expect.stringMatching(tempPathPattern), expect.anything(), {
+				mode: 0o755,
+			})
+		})
 
-			expect(fsMock.writeFile).toHaveBeenCalledWith(
-				"/mock/cwd/marked.ts",
-				Buffer.concat([BOM_BUFFER, Buffer.from(BODY, "utf-8")]),
+		it("restores the mark on the file a symlink points at", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			// A rename over the link path would replace the link with a file.
+			fsMock.realpath.mockResolvedValue("/mock/cwd/real-target.ts")
+
+			await diffViewProvider.saveChanges(false)
+
+			expect(fsMock.rename).toHaveBeenCalledWith(
+				expect.stringMatching(/^\/mock\/cwd\/real-target\.ts\.\d+\.\d+\.bom\.tmp$/),
+				"/mock/cwd/real-target.ts",
 			)
+		})
+
+		it("keeps the encoding of a UTF-16LE target instead of adding a UTF-8 mark", async () => {
+			// VS Code saves a UTF-16LE document with its own FF FE mark. A UTF-8
+			// mark in front of those bytes would corrupt the file. Mirror of
+			// FileWriteBom.tla's NoUtf8MarkOnOtherEncoding (PR #2908 round 1).
+			const utf16Bytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(BODY, "utf16le")])
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: utf16Bytes,
+				encoding: "utf16le",
+			})
+
+			await diffViewProvider.saveChanges(false)
+
+			expect(fsMock.writeFile).not.toHaveBeenCalled()
+			expect(fsMock.rename).not.toHaveBeenCalled()
 		})
 
 		it("does not rewrite the file when the saved bytes already carry the mark", async () => {
@@ -1036,7 +1147,9 @@ describe("DiffViewProvider", () => {
 		// reduces to the body difference, and a staged mark reaches the persisted
 		// bytes. Mirror of FileWriteBom.tla's NoPhantomBomUserEdit and
 		// BomPersistedOnDisk. The row table skips new files carrying a
-		// pre-existing mark; that state cannot occur.
+		// pre-existing mark; that state cannot occur. The encoding, failure and
+		// race cases are separate tests below (NoUtf8MarkOnOtherEncoding,
+		// NoLostBody, RestoreFailureReported, NoStaleOverwrite).
 		type BomRow = {
 			name: string
 			stagedMark: 0 | 1
@@ -1090,10 +1203,14 @@ describe("DiffViewProvider", () => {
 			const persisted = written ?? diskBytes
 			if (stagedMark === 1) {
 				expect([persisted[0], persisted[1], persisted[2]]).toStrictEqual(BOM_BYTES)
+				// The marked bytes reach the target through the rename only.
+				if (written) {
+					expect(fsMock.rename).toHaveBeenCalledWith(expect.stringMatching(tempPathPattern), MARKED_PATH)
+				}
 			}
 		})
 
-		it("keeps the write result when the mark restore fails", async () => {
+		it("keeps the write result when the mark restore fails to read the file", async () => {
 			const fsMock = await setupSave({
 				staged: "\uFEFF" + BODY,
 				documentText: BODY,
@@ -1108,6 +1225,137 @@ describe("DiffViewProvider", () => {
 			expect(result.userEdits).toStrictEqual(undefined)
 			expect(result.finalContent).toBe(BODY)
 			expect(fsMock.writeFile).not.toHaveBeenCalled()
+			expect(fsMock.rename).not.toHaveBeenCalled()
+			expect(warn).toHaveBeenCalled()
+			warn.mockRestore()
+		})
+
+		it("keeps the saved body intact and reports the failure when the mark write fails", async () => {
+			// Mirror of FileWriteBom.tla's NoLostBody and RestoreFailureReported
+			// (PR #2908 round 1).
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			// The temp-file write fails after the save landed.
+			fsMock.writeFile.mockRejectedValueOnce(new Error("ENOSPC"))
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			const result = await diffViewProvider.saveChanges(false)
+
+			// The target is replaced only by the rename, so a failed temp write
+			// leaves the saved body untouched: no in-place truncation.
+			expect(fsMock.writeFile).not.toHaveBeenCalledWith(MARKED_PATH, expect.anything())
+			expect(fsMock.rename).not.toHaveBeenCalled()
+			expect(result.finalContent).toBe(BODY)
+			// The failure reaches the caller in the write result.
+			const toolResult = JSON.parse(await diffViewProvider.pushToolWriteResult({} as Task, mockCwd, false))
+			expect(toolResult.notice).toContain("ENOSPC")
+			expect(warn).toHaveBeenCalled()
+			warn.mockRestore()
+		})
+
+		it("reports the mark as lost when the rename keeps failing", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			// Three locked attempts: the bounded retry gives up and reports it.
+			const locked = Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" })
+			fsMock.rename.mockRejectedValue(locked)
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			const result = await diffViewProvider.saveChanges(false)
+
+			expect(fsMock.rename).toHaveBeenCalledTimes(3)
+			// The target is never written in place, so its body stays intact.
+			expect(fsMock.writeFile).not.toHaveBeenCalledWith(MARKED_PATH, expect.anything())
+			expect(result.finalContent).toBe(BODY)
+			const toolResult = JSON.parse(await diffViewProvider.pushToolWriteResult({} as Task, mockCwd, false))
+			expect(toolResult.notice).toContain("EBUSY")
+			// The temp file is removed after the exhausted retries.
+			expect(fsMock.rm).toHaveBeenCalledWith(expect.stringMatching(tempPathPattern), { force: true })
+			expect(warn).toHaveBeenCalled()
+			warn.mockRestore()
+		})
+
+		it("does not retry a permanent rename error", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			const permanent = Object.assign(new Error("EINVAL: invalid argument"), { code: "EINVAL" })
+			fsMock.rename.mockRejectedValue(permanent)
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			await diffViewProvider.saveChanges(false)
+
+			expect(fsMock.rename).toHaveBeenCalledTimes(1)
+			warn.mockRestore()
+		})
+
+		it("retries a transient rename failure instead of reporting the mark lost", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			// Windows holds the target open while antivirus or the indexer reads it.
+			const locked = Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
+			fsMock.rename.mockRejectedValueOnce(locked)
+
+			await diffViewProvider.saveChanges(false)
+
+			expect(fsMock.rename).toHaveBeenCalledTimes(2)
+			const toolResult = JSON.parse(await diffViewProvider.pushToolWriteResult({} as Task, mockCwd, false))
+			expect(toolResult.notice).not.toContain("not restored")
+		})
+
+		it("clears an older restore warning when a later save restores the mark", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			fsMock.writeFile.mockRejectedValueOnce(new Error("ENOSPC"))
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			await diffViewProvider.saveChanges(false)
+			const failed = JSON.parse(await diffViewProvider.pushToolWriteResult({} as Task, mockCwd, false))
+			expect(failed.notice).toContain("ENOSPC")
+
+			// A second save on the same provider lands its mark. The write result
+			// must not repeat the earlier failure.
+			await diffViewProvider.saveChanges(false)
+			const recovered = JSON.parse(await diffViewProvider.pushToolWriteResult({} as Task, mockCwd, false))
+			expect(recovered.notice).not.toContain("not restored")
+			warn.mockRestore()
+		})
+
+		it("keeps newer content written by another process during the restore", async () => {
+			// Mirror of FileWriteBom.tla's NoStaleOverwrite (PR #2908 round 1).
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			// The second read sees what another process wrote after the first read.
+			const externalBytes = Buffer.from("alpha\nexternal\nomega\n", "utf-8")
+			fsMock.readFile.mockResolvedValueOnce(Buffer.from(BODY, "utf-8")).mockResolvedValueOnce(externalBytes)
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			const result = await diffViewProvider.saveChanges(false)
+
+			// The newer bytes are not replaced by the snapshot plus a mark.
+			expect(fsMock.rename).not.toHaveBeenCalled()
+			// The temp file is removed after the skipped restore.
+			expect(fsMock.rm).toHaveBeenCalledWith(expect.stringMatching(tempPathPattern), { force: true })
+			expect(result.finalContent).toBe(BODY)
+			const toolResult = JSON.parse(await diffViewProvider.pushToolWriteResult({} as Task, mockCwd, false))
+			expect(toolResult.notice).toContain("changed during the restore")
 			expect(warn).toHaveBeenCalled()
 			warn.mockRestore()
 		})
