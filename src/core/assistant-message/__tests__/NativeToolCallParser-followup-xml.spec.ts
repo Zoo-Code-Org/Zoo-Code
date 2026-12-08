@@ -1,3 +1,5 @@
+import { vi } from "vitest"
+
 import { NativeToolCallParser } from "../NativeToolCallParser"
 
 describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () => {
@@ -460,5 +462,66 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		expect(nativeArgs?.question).toBe(
 			'Q?<follow_up>{"a":"<parameter name=\'follow_up\'>[]</parameter>"}</follow_up> and',
 		)
+	})
+
+	it("recovers the real wrapper among many dead prose openings quickly (review 4848586559)", () => {
+		// N dead prose openings each precede every later closing tag. The
+		// payload of a prose opening cannot begin a JSON value, so its
+		// closing-tag loop must be skipped instead of parsing at every
+		// closing tag (quadratic attempt count, review thread 4848586559).
+		const deadOpen = "Use <follow_up> tags? </follow_up> "
+		const question = `Q?${deadOpen.repeat(1024)}<follow_up>[{"text":"A"}]</follow_up>`
+
+		// Deterministic property: parse attempts must not grow with the
+		// dead openings. The wall-clock guard below is only a secondary
+		// net for a runaway loop.
+		const parseSpy = vi.spyOn(JSON, "parse")
+		try {
+			const started = Date.now()
+			const nativeArgs = nativeArgsOf({ question })
+			const elapsed = Date.now() - started
+
+			expect(nativeArgs).not.toBeNull()
+			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+			expect(nativeArgs?.question).toContain("Q?Use <follow_up> tags?")
+			expect(nativeArgs?.question).not.toContain('"text"')
+			// One parse for the real payload, one for the tool arguments;
+			// one call of documented headroom for harness variance.
+			expect(parseSpy.mock.calls.length).toBeLessThanOrEqual(3)
+			expect(elapsed).toBeLessThan(10000)
+		} finally {
+			parseSpy.mockRestore()
+		}
+	}, 15000)
+
+	it("skips the recovery when the horizon finds no completable value (review 4848586559)", () => {
+		// An unterminated bracket payload completes nowhere: no parse
+		// attempts, plain reject.
+		const result = NativeToolCallParser.parseToolCall(makeToolCall({ question: "Q?<follow_up>[[[[ </follow_up>" }))
+
+		expect(result).toBeNull()
+	})
+
+	it("records a rejected span for a top-level string payload (review 4848586559)", () => {
+		// A top-level JSON string parses but is not an array: the span is
+		// recorded and a later standalone wrapper still recovers.
+		const nativeArgs = nativeArgsOf({
+			question:
+				'Q?<parameter name="follow_up">"just a string" </parameter> then <follow_up>[{"text":"A"}]</follow_up>',
+		})
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+	})
+
+	it("keeps an in-string closing tag out of the horizon (review 4848586559)", () => {
+		// The in-string </follow_up> sits before the value completes: the
+		// horizon skips it and the real close parses the non-array object,
+		// which records the rejected span instead of recovering.
+		const nativeArgs = nativeArgsOf({
+			question: 'Q?<follow_up>{"a":"x</follow_up>y"} </follow_up>',
+		})
+
+		expect(nativeArgs).toBeNull()
 	})
 })

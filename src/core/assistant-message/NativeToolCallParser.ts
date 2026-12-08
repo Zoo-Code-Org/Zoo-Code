@@ -407,9 +407,20 @@ export class NativeToolCallParser {
 	 */
 	private static recoverFollowUpFromLegacyXml(question: string): { followUp: unknown[]; question: string } | null {
 		const patterns = [
-			{ open: /<follow_up>/g, close: /<\/follow_up>/g },
-			{ open: /<parameter\s+name=["']follow_up["']>/g, close: /<\/parameter>/g },
-		]
+			{
+				open: /<follow_up>/g,
+				closeSource: "</follow_up>",
+			},
+			{
+				open: /<parameter\s+name=["']follow_up["']>/g,
+				closeSource: "</parameter>",
+			},
+		].map((pattern) => ({
+			...pattern,
+			// One encoding of the close tag: the regex derives from the same
+			// string the walk bound uses (review thread 4848586559).
+			close: new RegExp(pattern.closeSource, "g"),
+		}))
 
 		// Select the enclosing wrapper before tags inside its JSON payload
 		// (review thread 4658490177). Match both forms and process the
@@ -454,13 +465,37 @@ export class NativeToolCallParser {
 			// a later candidate's closing tag.
 			pattern.close.lastIndex = 0
 
-			while ((closeMatch = pattern.close.exec(tail)) !== null) {
-				let parsed: unknown
+			// Malformed markup must not multiply the parse attempts: a
+			// payload that cannot begin a JSON value fails at every closing
+			// tag, and JSON.parse cannot succeed before the value's
+			// structure completes (review thread 4848586559). The scan
+			// bounds the loop to one attempt per opening; it is a superset
+			// of JSON on invalid input, so no recoverable candidate is lost.
+			// Completions past the last closing tag cannot end a candidate,
+			// so the walk stops there too.
+			const lastClose = tail.lastIndexOf(pattern.closeSource)
+			if (lastClose === -1) {
+				continue
+			}
 
+			const completion = this.jsonCompletionOffset(tail, lastClose)
+			if (completion === null) {
+				continue
+			}
+
+			while ((closeMatch = pattern.close.exec(tail)) !== null) {
+				if (closeMatch.index < completion) {
+					continue
+				}
+
+				let parsed: unknown
 				try {
 					parsed = JSON.parse(tail.slice(0, closeMatch.index).trim())
 				} catch {
-					continue
+					// The value already completed, so every later candidate
+					// carries the same value plus trailing garbage and
+					// cannot parse either.
+					break
 				}
 
 				const matchedEnd = payloadStart + closeMatch.index + closeMatch[0].length
@@ -510,6 +545,105 @@ export class NativeToolCallParser {
 		}
 
 		return null
+	}
+
+	/**
+	 * Offset just past the first complete top-level JSON value in `tail`,
+	 * or null when no value can complete by `bound`. Structural walk only:
+	 * strings (with escapes), numbers, literals, and bracket depth. The
+	 * walk accepts a superset of JSON on invalid input, so a found offset
+	 * is never later than the first JSON.parse success, and a candidate
+	 * before it can never parse.
+	 */
+	private static jsonCompletionOffset(tail: string, bound: number): number | null {
+		let i = 0
+		while (i < tail.length && /\s/.test(tail.charAt(i))) {
+			i += 1
+		}
+
+		const start = tail.charAt(i)
+		if (start === "[" || start === "{") {
+			let depth = 0
+			while (i <= bound) {
+				const ch = tail.charAt(i)
+				if (ch === '"') {
+					i += 1
+					while (i <= bound && tail.charAt(i) !== '"') {
+						i += tail.charAt(i) === "\\" ? 2 : 1
+					}
+					if (i > bound) {
+						return null
+					}
+					i += 1
+				} else if (ch === "[" || ch === "{") {
+					depth += 1
+					i += 1
+				} else if (ch === "]" || ch === "}") {
+					depth -= 1
+					i += 1
+					if (depth === 0) {
+						return i
+					}
+				} else {
+					i += 1
+				}
+			}
+			return null
+		}
+
+		if (start === '"') {
+			i += 1
+			while (i <= bound && tail.charAt(i) !== '"') {
+				i += tail.charAt(i) === "\\" ? 2 : 1
+			}
+			if (i > bound) {
+				return null
+			}
+			return i + 1
+		}
+
+		for (const literal of ["true", "false", "null"]) {
+			if (tail.startsWith(literal, i)) {
+				return i + literal.length
+			}
+		}
+
+		// number: -? digits (. digits)? ([eE] [+-]? digits)?
+		let j = i
+		if (tail.charAt(j) === "-") {
+			j += 1
+		}
+		if (!/\d/.test(tail.charAt(j))) {
+			return null
+		}
+		j += 1
+		while (j <= bound && /\d/.test(tail.charAt(j))) {
+			j += 1
+		}
+		if (tail.charAt(j) === ".") {
+			j += 1
+			if (!/\d/.test(tail.charAt(j))) {
+				return null
+			}
+			j += 1
+			while (j <= bound && /\d/.test(tail.charAt(j))) {
+				j += 1
+			}
+		}
+		if (tail.charAt(j) === "e" || tail.charAt(j) === "E") {
+			j += 1
+			if (tail.charAt(j) === "+" || tail.charAt(j) === "-") {
+				j += 1
+			}
+			if (!/\d/.test(tail.charAt(j))) {
+				return null
+			}
+			j += 1
+			while (j <= bound && /\d/.test(tail.charAt(j))) {
+				j += 1
+			}
+		}
+		return j
 	}
 
 	private static coerceOptionalNumber(value: unknown): number | undefined {

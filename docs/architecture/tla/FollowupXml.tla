@@ -78,6 +78,10 @@
 \* Not modeled: the question field missing, the streaming partial path, the
 \* apply_diff path named in the issue comments, and the payload content
 \* beyond the parses oracle.
+\* Not modeled (review thread 4848586559): the JSON.parse attempt cost of
+\* the closing-tag scan. The model expresses parse outcomes, not attempt
+\* cost, so the finding is a gap: the parse-attempt count regression test
+\* on the real parser pins it, with a wall-clock guard as a secondary net.
 \* Cost: TLC runs in under 1 second. Agent time is not measured.
 \* Review: 0 covered, 0 added, 0 gap at first version. Round 1 (PR 2651,
 \* thread 4658157957): 1 added, 0 covered, 0 gap. The added input rule `tin`
@@ -98,6 +102,11 @@
 \* input rule `ptag` and the StripRejected sabotage mode turn the round-3
 \* scope note (rejected spans survive verbatim) into a checked constraint.
 \* The cleanup had violated that note on the parameter form.
+\* Round 5 (PR 2651, thread 4848586559): 0 added, 0 covered, 1 gap. The
+\* finding is the parse-attempt cost of malformed markup. Cost is outside
+\* the outcome-level model, so the gap stands; the code bounds failed
+\* attempts to at most one per opening and the parse-attempt count
+\* regression test pins it.
 
 CONSTANT Variant                  \* "Fixed", "NoRecover", "NoStrip", "NaiveBoundary", "FirstOpenOnly", "FirstCopyRemoval", "StripRejected"
 
