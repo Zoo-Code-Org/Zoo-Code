@@ -1030,7 +1030,7 @@ describe("ContextProxy", () => {
 			)
 			mockSecrets.get.mockResolvedValue(undefined)
 			mockSecrets.store.mockRejectedValueOnce(new Error("secret store failed"))
-			const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => {})
+			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 
 			const proxyWithFailedStore = new ContextProxy(mockContext)
 			await proxyWithFailedStore.initialize()
@@ -1039,6 +1039,31 @@ describe("ContextProxy", () => {
 			// The clear must not run: the plaintext copy is the only remaining copy.
 			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
 			expect(proxyWithFailedStore.getSecret("mimoApiKey")).toBeUndefined()
+			expect(errorSpy).toHaveBeenCalled()
+
+			errorSpy.mockRestore()
+		})
+
+		it("skips migration when the existing secret cannot be read", async () => {
+			clearAllMocks()
+			mockGlobalState.get.mockImplementation((key: string) =>
+				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
+			)
+			mockSecrets.get.mockImplementation(async (key: string) => {
+				if (key === "mimoApiKey") {
+					throw new Error("secret read failed")
+				}
+				return undefined
+			})
+			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+			const proxyWithFailedRead = new ContextProxy(mockContext)
+			await proxyWithFailedRead.initialize()
+
+			// An unreadable secret may exist: stale plaintext must not replace it.
+			expect(mockSecrets.store).not.toHaveBeenCalled()
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
+			expect(proxyWithFailedRead.getSecret("mimoApiKey")).toBeUndefined()
 			expect(errorSpy).toHaveBeenCalled()
 
 			errorSpy.mockRestore()

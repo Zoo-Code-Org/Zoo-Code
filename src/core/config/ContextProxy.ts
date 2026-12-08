@@ -104,13 +104,21 @@ export class ContextProxy {
 			}
 		}
 
+		// Track keys whose secret read failed: a legacy plaintext value must not
+		// overwrite a secret that exists but could not be read.
+		const failedSecretReads = new Set<string>()
+
 		const promises = [
 			...SECRET_STATE_KEYS.map(async (key) => {
 				try {
 					this.secretCache[key] = await this.originalContext.secrets.get(key)
 				} catch (error) {
-					logger.error(
-						`Error loading secret ${key}: ${error instanceof Error ? error.message : String(error)}`,
+					failedSecretReads.add(key)
+					// The logger is a no-op outside tests; a failed read now changes behavior, so keep it visible.
+					console.error(
+						`[ContextProxy] Error loading secret ${key}: ${
+							error instanceof Error ? error.message : String(error)
+						}`,
 					)
 				}
 			}),
@@ -118,8 +126,11 @@ export class ContextProxy {
 				try {
 					this.secretCache[key] = await this.originalContext.secrets.get(key)
 				} catch (error) {
-					logger.error(
-						`Error loading global secret ${key}: ${error instanceof Error ? error.message : String(error)}`,
+					failedSecretReads.add(key)
+					console.error(
+						`[ContextProxy] Error loading global secret ${key}: ${
+							error instanceof Error ? error.message : String(error)
+						}`,
 					)
 				}
 			}),
@@ -128,7 +139,7 @@ export class ContextProxy {
 		await Promise.all(promises)
 
 		// Migration: Move keys that are now secrets out of legacy plaintext global state
-		await this.migrateLegacyPlaintextSecrets()
+		await this.migrateLegacyPlaintextSecrets(failedSecretReads)
 
 		// Migration: Check for old nested image generation settings and migrate them
 		await this.migrateImageGenerationSettings()
@@ -154,13 +165,19 @@ export class ContextProxy {
 	 * A key listed in LEGACY_PLAINTEXT_SECRET_KEYS was stored in plaintext
 	 * global state before it became a secret-state key. The secret value wins
 	 * when both exist. The plaintext copy is deleted only after the secret is
-	 * stored, so a failed write keeps the only copy.
+	 * stored, so a failed write keeps the only copy. A key whose secret read
+	 * failed is skipped: the plaintext value must not overwrite an unreadable
+	 * secret.
 	 *
-	 * Invariant LegacyKeySurvives (docs/architecture/tla/ProviderSecretGate.tla)
-	 * pins this path; the finding is PR #2901 thread r4838574723.
+	 * Invariants LegacyKeyNotLost and ReadFailureBlocksMigration
+	 * (docs/architecture/tla/ProviderSecretGate.tla) pin this path.
 	 */
-	private async migrateLegacyPlaintextSecrets() {
+	private async migrateLegacyPlaintextSecrets(failedSecretReads: ReadonlySet<string>) {
 		for (const key of LEGACY_PLAINTEXT_SECRET_KEYS) {
+			if (failedSecretReads.has(key)) {
+				continue
+			}
+
 			try {
 				const plaintextValue = this.originalContext.globalState.get<string>(key)
 
@@ -175,8 +192,9 @@ export class ContextProxy {
 
 				await this.originalContext.globalState.update(key, undefined)
 			} catch (error) {
-				logger.error(
-					`Error during legacy plaintext secret migration for ${key}: ${
+				// The logger is a no-op outside tests; keep the diagnostic visible in the extension host log.
+				console.error(
+					`[ContextProxy] Legacy plaintext secret migration failed for ${key}: ${
 						error instanceof Error ? error.message : String(error)
 					}`,
 				)
