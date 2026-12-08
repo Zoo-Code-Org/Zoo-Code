@@ -39,10 +39,19 @@ export class McpToolSelection {
 
 	/** Spec: Condense. The next select runs a full rank. */
 	reset(): void {
-		this.epoch++
-		this.lastRankedMessage = -1
+		this.startGeneration()
 		this.names.clear()
 		this.initialized = false
+	}
+
+	/** Spec: McpRankCursor Replace and Save. The new generation lets the next save move the cursor back. */
+	forgetRemovedMessage(historyLength: number): void {
+		if (this.lastRankedMessage >= historyLength) this.startGeneration()
+	}
+
+	private startGeneration(): void {
+		this.epoch++
+		this.lastRankedMessage = -1
 	}
 
 	async initialize(
@@ -172,20 +181,16 @@ function readUserHistory(history: ApiMessage[]): { messageIndex: number; text: s
 	return { messageIndex, text, turnsSinceSummary }
 }
 
+/** Task.userInputContent starts each user text block with the tag. Tool results and file contents are not user text. */
 function userText(message: ApiMessage): string | undefined {
 	if (message.role !== "user") return undefined
-	return blockTexts(message.content)
-		.filter((text) => text.includes(USER_MESSAGE_TAG))
+	return textBlocks(message.content)
+		.filter((text) => text.startsWith(USER_MESSAGE_TAG))
 		.pop()
 		?.trim()
 }
 
-function blockTexts(content: ApiMessage["content"]): string[] {
+function textBlocks(content: ApiMessage["content"]): string[] {
 	if (typeof content === "string") return [content]
-	return content.flatMap((block) => {
-		if (block.type === "text") return [block.text]
-		if (block.type !== "tool_result" || block.content === undefined) return []
-		if (typeof block.content === "string") return [block.content]
-		return block.content.flatMap((inner) => (inner.type === "text" ? [inner.text] : []))
-	})
+	return content.flatMap((block) => (block.type === "text" ? [block.text] : []))
 }

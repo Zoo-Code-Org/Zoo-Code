@@ -1780,6 +1780,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private hydrateApiConversationHistory(messages: ApiMessage[]) {
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
+		this.mcpToolSelection.forgetRemovedMessage(messages.length)
 	}
 
 	/**
@@ -3452,11 +3453,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					throw new Error(`[Task#resumeTaskFromHistory] task ${this.taskId}.${this.instanceId} aborted`)
 				}
 				// Replace history before the loop appends the combined user content.
-				// Resume replaces the trailing input at the same index. Rank it once if it gains user text.
-				if (responseText && modifiedApiConversationHistory.length < existingApiConversationHistory.length) {
-					this.mcpToolSelection.lastRankedMessage = -1
-				}
+				// Without new text, the loop restores the same trailing input at the same index.
+				const rankedMessage = this.mcpToolSelection.lastRankedMessage
 				await this.overwriteApiConversationHistory(modifiedApiConversationHistory)
+				if (!responseText) this.mcpToolSelection.lastRankedMessage = rankedMessage
 				const blocks: Anthropic.Messages.ContentBlockParam[] = [...modifiedOldUserContent, ...content]
 
 				if (responseImages && responseImages.length > 0) {

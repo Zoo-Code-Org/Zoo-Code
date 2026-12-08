@@ -17,8 +17,9 @@ declarations. Current server, mode, and tool-policy restrictions still apply.
 The first rank uses the latest text tagged `<user_message>`, or the task text when
 no user text exists. Each new user message gets a supplemental rank of up to 7
 unselected tools. Distinct messages with the same text each get a rank. Repeated
-builds use the message position to skip a second rank. Tool results and environment details do not count as user
-messages. Supplemental ranks stop after `mcp.dynamicLoad.searchTurns` (default 7)
+builds use the message position to skip a second rank. Only text blocks that start
+with the tag count as user messages. Tool results, mentioned file contents, and
+environment details do not count, even when they contain the tag. Supplemental ranks stop after `mcp.dynamicLoad.searchTurns` (default 7)
 user messages since the last summary. A value of 0 turns dynamic loading off.
 A value of 1 keeps only the initial selection.
 Supplemental ranks also stop at 60 attached tools (`MAX_ATTACHED_DURING_ROLLING`).
@@ -43,9 +44,11 @@ replaces the old selection. Saves within a generation union their names. Saves
 from an older generation cannot restore names after condensation.
 
 The selection also saves the last ranked user-message index. A reload restores
-that index, so it does not rank the same message again. A resume that adds user text
-replaces the trailing message at the same index, so it clears the index. A resume
-without new text keeps the index. Within a generation,
+that index, so it does not rank the same message again. A history replacement that
+removes the ranked message clears the index and starts a new generation. The
+next save then replaces the saved index, so a rewind can move it back. Edits,
+checkpoint rewinds, and a resume that adds user text do this. A resume without new text restores the same
+message at the same index, so it keeps the index. Within a generation,
 delayed saves keep the largest index. A reset clears the index, and a rank from
 before that reset cannot commit. Invalid saved epochs and indices are treated
 as absent.

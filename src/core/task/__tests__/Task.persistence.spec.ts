@@ -28,6 +28,7 @@ import { setAbortLatch } from "../../../test-utils/run-state"
 import { ToolRouter } from "../../../services/tools/ToolRouter"
 import { summarizeConversation } from "../../condense"
 import type { ApiMessage } from "../../task-persistence/apiMessages"
+import { computeHistoryDelta, mergeHistoryDelta } from "../../task-persistence/taskStoreConcurrency"
 
 const limits = (initialK: number) => ({ initialK, searchTurns: DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS })
 
@@ -49,7 +50,11 @@ function getTaskPersistenceAccess(task: Task): TaskPersistenceAccess {
 	return task as unknown as TaskPersistenceAccess
 }
 
-function requireLastMetadata(): { attachedMcpToolNames?: string[]; mcpToolSelectionMessageIndex?: number } {
+function requireLastMetadata(): {
+	attachedMcpToolNames?: string[]
+	mcpToolSelectionEpoch?: number
+	mcpToolSelectionMessageIndex?: number
+} {
 	const call = mockTaskMetadata.mock.calls.at(-1)
 	if (!call) throw new Error("Expected a saved history item")
 	return call[0]
@@ -400,6 +405,70 @@ describe("Task persistence", () => {
 				])
 			},
 		)
+
+		// Review PR 2323 discussion_r4779685219: an edit or a rewind reuses the ranked index.
+		it.each([0, 2])("ranks an edited message that reuses ranked index %s", async (messageIndex) => {
+			const rank = vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue(["mcp--github--search"])
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: {
+					...legacyHistory(),
+					attachedMcpToolNames: ["mcp--github--issues"],
+					mcpToolSelectionMessageIndex: messageIndex,
+				},
+				startTask: false,
+			})
+			const message = (text: string): ApiMessage => ({
+				role: "user",
+				content: `<user_message>${text}</user_message>`,
+			})
+			const history: ApiMessage[] =
+				messageIndex === 0
+					? [message("old topic")]
+					: [message("start"), { role: "assistant", content: "reply" }, message("old topic")]
+			await task.overwriteApiConversationHistory(history, false)
+			await task.overwriteApiConversationHistory(history.slice(0, messageIndex), false)
+			task.apiConversationHistory.push(message("new topic"))
+			const catalog = [...scope, { ...scope[0], toolName: "search" }]
+			await task.initializeAttachedMcpTools(catalog, limits(1))
+			await task.initializeAttachedMcpTools(catalog, limits(1))
+			expect(rank).toHaveBeenCalledTimes(1)
+			expect(rank.mock.calls[0][0]).toContain("new topic")
+			expect(task["mcpToolSelection"].lastRankedMessage).toBe(messageIndex)
+		})
+
+		// McpRankCursor SavedCursor: a rewind to an earlier message must not keep the later disk cursor.
+		it("saves the earlier cursor after a rewind past the ranked message", async () => {
+			vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue(["mcp--github--search"])
+			const disk: HistoryItem = {
+				...legacyHistory(),
+				attachedMcpToolNames: ["mcp--github--issues"],
+				mcpToolSelectionEpoch: 0,
+				mcpToolSelectionMessageIndex: 2,
+			}
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: disk,
+				startTask: false,
+			})
+			const message = (text: string): ApiMessage => ({
+				role: "user",
+				content: `<user_message>${text}</user_message>`,
+			})
+			await task.overwriteApiConversationHistory(
+				[message("start"), { role: "assistant", content: "reply" }, message("old topic")],
+				false,
+			)
+			await task.overwriteApiConversationHistory([], false)
+			task.apiConversationHistory.push(message("new topic"))
+			await task.initializeAttachedMcpTools([...scope, { ...scope[0], toolName: "search" }], limits(1))
+			const incoming = { ...disk, ...requireLastMetadata() }
+			const saved = mergeHistoryDelta(disk, incoming, computeHistoryDelta(disk, incoming))
+			expect(saved.mcpToolSelectionMessageIndex).toBe(0)
+			expect(saved.attachedMcpToolNames).toEqual(["mcp--github--issues", "mcp--github--search"])
+		})
 
 		it("restores and saves the ranked message cursor", async () => {
 			const rank = vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue([])

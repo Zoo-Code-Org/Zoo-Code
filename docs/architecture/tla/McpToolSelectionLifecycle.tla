@@ -71,6 +71,13 @@
 \* The production scope model passes 530 states and 80 scenarios. All four selection fault injections fail.
 \* Root tests pass all 14 tasks. Types and lint pass. Suppression counts are unchanged. Focused tests take 5.5 seconds.
 \* Cost: each TLC config takes under 1 second. Agent time was not measured.
+\* Review ratchet: PR 2323 discussion_r4779685211. Tool output that holds the <user_message> text uses the window.
+\* Source: tool_result content in readUserHistory. Sink: the window count and the rank query.
+\* Gap in the earlier version: only user messages entered the history. Added action: ToolOutput. 0 covered, 1 added.
+\* Expect: ToolOutputTurn, the code before this fix, fails TopicReachable. All other verdicts stay the same.
+\* Result: Fixed holds in 43 states. ToolOutputTurn fails TopicReachable in 40 states. The finding reproduces.
+\* Replay: the unfixed code skips the next user rank for 4 tool output shapes. A mention file block also hid the query.
+\* Fix: only text blocks that start with the tag count. Follow-up answers also arrive as tagged text blocks.
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -91,9 +98,10 @@ VARIABLES
     turn,            \* current user turn; the task message is turn 1
     topic,           \* current user topic: "A" or "B"
     phase,           \* "idle" (not initialized) | "needs_supplement" | "model_ready"
-    condensedTurn    \* turn of the last condensation (0 = never)
+    condensedTurn,   \* turn of the last condensation (0 = never)
+    toolTurns        \* tool outputs since the last condensation that the code counted as user turns
 
-vars == <<selection, turn, topic, phase, condensedTurn>>
+vars == <<selection, turn, topic, phase, condensedTurn, toolTurns>>
 
 TypeOK ==
     /\ selection \subseteq Catalog
@@ -101,6 +109,7 @@ TypeOK ==
     /\ topic \in {"A", "B"}
     /\ phase \in {"idle", "needs_supplement", "model_ready"}
     /\ condensedTurn \in 0..MaxTurns
+    /\ toolTurns \in 0..MaxTurns
 
 Max(a, b) == IF a > b THEN a ELSE b
 
@@ -108,6 +117,7 @@ RelevantTools == IF topic = "A" THEN TopicA ELSE TopicB
 
 \* The code counts the user messages after the last summary. No counter is stored.
 InWindow == turn - condensedTurn <= SearchTurns
+CountedInWindow == turn + toolTurns - condensedTurn <= SearchTurns
 
 \* The task text always describes the first topic. The latest user message describes the current one.
 RankQueryTools == IF Variant = "TaskTextRerank" THEN TopicA ELSE RelevantTools
@@ -141,7 +151,7 @@ Supplement ==
     LET ranked == RankedResult(Catalog \ selection, SupplementalK, RelevantTools)
     IN  CASE Variant = "NoSupplement" -> {}
           [] Variant = "NoFreeze" -> CapTo(ranked, MaxAttached - Cardinality(selection))
-          [] SearchTurns <= 1 \/ ~InWindow -> {}
+          [] SearchTurns <= 1 \/ ~CountedInWindow -> {}
           [] Variant = "NoCap" -> ranked
           [] OTHER -> CapTo(ranked, MaxAttached - Cardinality(selection))
 
@@ -151,13 +161,14 @@ Init ==
     /\ topic = "A"
     /\ phase = "idle"
     /\ condensedTurn = 0
+    /\ toolTurns = 0
 
 \* The initial ranking runs at task start and again after each condensation.
 InitialRank ==
     /\ phase = "idle"
     /\ selection' = RankedResult(Catalog, InitialK, RankQueryTools)
     /\ phase' = "model_ready"
-    /\ UNCHANGED <<turn, topic, condensedTurn>>
+    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns>>
 
 UserMessage ==
     /\ phase = "model_ready"
@@ -165,14 +176,23 @@ UserMessage ==
     /\ turn' = turn + 1
     /\ \E t \in {"A", "B"} : topic' = t
     /\ phase' = "needs_supplement"
-    /\ UNCHANGED <<selection, condensedTurn>>
+    /\ UNCHANGED <<selection, condensedTurn, toolTurns>>
+
+\* A tool result holds the tag text, for example a file read. Only ToolOutputTurn counts it as a user turn.
+ToolOutput ==
+    /\ phase = "model_ready"
+    /\ Variant = "ToolOutputTurn"
+    /\ turn + toolTurns < MaxTurns
+    /\ toolTurns' = toolTurns + 1
+    /\ phase' = "needs_supplement"
+    /\ UNCHANGED <<selection, turn, topic, condensedTurn>>
 
 \* Runs in buildNativeToolsArrayWithRestrictions before the model sees tools.
 SupplementalRank ==
     /\ phase = "needs_supplement"
     /\ selection' = selection \cup Supplement
     /\ phase' = "model_ready"
-    /\ UNCHANGED <<turn, topic, condensedTurn>>
+    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns>>
 
 \* Condensation drops the selection. NoPrune leaves the selection as it is.
 \* attemptApiRequest condenses after the user message and before the tool build, so needs_supplement is allowed.
@@ -180,13 +200,14 @@ Condense ==
     /\ phase \in {"model_ready", "needs_supplement"}
     /\ turn > condensedTurn
     /\ condensedTurn' = turn
+    /\ toolTurns' = 0
     /\ IF Variant = "NoPrune"
        THEN UNCHANGED <<selection, phase>>
        ELSE /\ selection' = {}
             /\ phase' = "idle"
     /\ UNCHANGED <<turn, topic>>
 
-Next == InitialRank \/ UserMessage \/ SupplementalRank \/ Condense
+Next == InitialRank \/ UserMessage \/ ToolOutput \/ SupplementalRank \/ Condense
 
 Spec == Init /\ [][Next]_vars
 

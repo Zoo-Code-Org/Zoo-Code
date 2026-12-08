@@ -248,15 +248,42 @@ describe("ranking on the latest user message", () => {
 		expect(rank.mock.calls).toEqual([["search jira tickets", allTools, 5]])
 	})
 
-	it("supplements on a follow-up answer inside a tool result", async () => {
+	it("supplements on a follow-up answer", async () => {
 		const { rank, select } = setup(jiraNames)
 		rank.mockResolvedValueOnce(slackNames)
 		const answer: ApiMessage = {
 			role: "user",
-			content: [{ type: "tool_result", tool_use_id: "ask", content: [{ type: "text", text: tagged("slack") }] }],
+			content: [
+				{ type: "tool_result", tool_use_id: "ask", content: [{ type: "text", text: tagged("slack") }] },
+				{ type: "text", text: tagged("slack") },
+			],
 		}
 		await select([userTurn("search jira tickets"), answer, toolTurn("turn-1")])
 		expect(rank.mock.calls).toEqual([[tagged("slack"), slackTools, 7]])
+	})
+
+	// Review PR 2323 discussion_r4779685211: tool output does not use the search window.
+	it.each<Anthropic.ToolResultBlockParam["content"]>([
+		tagged("read jira"),
+		`File: notes.md\n${tagged("read jira")}`,
+		[{ type: "text", text: tagged("read jira") }],
+		[{ type: "text", text: `File: notes.md\n${tagged("read jira")}` }],
+	])("does not count tool output %j as a user message", async (output) => {
+		const { rank, select } = setup(jiraNames, 2)
+		rank.mockResolvedValue([])
+		const toolOutput: ApiMessage = {
+			role: "user",
+			content: [{ type: "tool_result", tool_use_id: "read", content: output }],
+		}
+		const mention: ApiMessage = {
+			role: "user",
+			content: [
+				{ type: "text", text: tagged("check slack") },
+				{ type: "text", text: `[read_file for 'notes.md']\n${tagged("read jira")}` },
+			],
+		}
+		await select([userTurn("search jira tickets"), toolOutput, mention])
+		expect(rank.mock.calls).toEqual([[tagged("check slack"), slackTools, 7]])
 	})
 
 	it("supplements on resume with a new user message", async () => {
