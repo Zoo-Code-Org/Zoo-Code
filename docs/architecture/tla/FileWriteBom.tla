@@ -30,11 +30,12 @@ compare; the code narrows that window but cannot close it without an OS lock.
 All invariants are post-save claims, so saved gates them; the pre-save state
 models the disk before the write. *)
 (* Oracles: VS Code save semantics, the strip helpers, the patch formatter, the
-rename and the read-back compare are not copied. The model checks the report
-decision, the persisted mark, the kept encoding, the surviving body and the
-reported failure. The direct save path (write_to_file with
-preventFocusDisruption) writes the string with fs.writeFile in utf-8, which
-keeps a leading mark; it is an oracle here. *)
+rename, the read-back compare and the exclusive temp create are not copied. The
+model checks the report decision, the persisted mark, the kept encoding, the
+surviving body and the reported failure. The temp-name namespace is outside the
+model; the `wx` flag is pinned by its unit test. The direct save path
+(write_to_file with preventFocusDisruption) writes the string with fs.writeFile
+in utf-8, which keeps a leading mark; it is an oracle here. *)
 (* Simplify: saved gates the pre-save states because every invariant is a
 post-save claim. existed and preBom stay: a new file and an existing unmarked
 file drop a staged mark for different reasons. encoding stays: it decides the
@@ -56,10 +57,10 @@ pass after the fix. *)
 (* Results: FileWriteBom.cfg passes over 216 distinct states. The six sabotage
 configs fail as required and each names one invariant. Ratchet from PR #2908
 round 1: 1 covered (the restore runs after the save), 3 added (encoding scope,
-failure-safe body plus reported failure, external-writer race), 2 gap (the exact
+failure-safe body plus reported failure, external-writer race), 3 gap (the exact
 patch text, because the model carries the report decision; the residual
 read-back-to-rename window, because the model treats a racing writer as always
-detected). *)
+detected; the planted temp path, because the model has no file namespace). *)
 EXTENDS Naturals
 
 CONSTANTS CompareReports(_, _)      \* the save reports a user edit over (staged mark, body difference)
@@ -115,7 +116,7 @@ Init ==
     /\ encoding \in {"utf8", "utf16", "utf32"}
     /\ restoreOutcome \in {"ok", "fails", "raced"}
     /\ preBom = 1 => existed = 1    \* a new file carries no pre-existing mark
-    /\ diskMark = IF preBom = 1 THEN "utf8" ELSE "none"
+    /\ diskMark = IF preBom = 1 THEN encoding ELSE "none"
     /\ reported = 0
     /\ saved = 0
     /\ bodyIntact = 1

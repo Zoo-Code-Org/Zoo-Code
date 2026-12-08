@@ -1,6 +1,7 @@
 import * as vscode from "vscode"
 import * as path from "path"
 import * as fs from "fs/promises"
+import { randomUUID } from "crypto"
 import * as diff from "diff"
 import stripBom from "strip-bom"
 import delay from "delay"
@@ -504,7 +505,10 @@ export class DiffViewProvider {
 	 * @returns a warning message when the mark is not restored, else undefined.
 	 */
 	private async restoreByteOrderMark(absolutePath: string): Promise<string | undefined> {
-		let tempPath: string | undefined
+		// Set only after this process created the temp file, so the cleanup can
+		// never remove a path another process owns.
+		let createdTempPath: string | undefined
+		let handle: fs.FileHandle | undefined
 
 		try {
 			// Restore on the file a link points at, so a symlinked target keeps
@@ -520,11 +524,21 @@ export class DiffViewProvider {
 				return undefined
 			}
 
-			// A fresh temp file takes the process umask. Copy the target's mode
-			// bits so an executable or group-readable file keeps them.
 			const { mode } = await fs.stat(targetPath)
-			tempPath = `${targetPath}.${process.pid}.${Date.now()}.bom.tmp`
-			await fs.writeFile(tempPath, Buffer.concat([BOM_BYTES, savedBytes]), { mode })
+			const tempPath = `${targetPath}.${randomUUID()}.bom.tmp`
+
+			// Open exclusively: a link another process planted at this name fails
+			// with EEXIST instead of being followed. The open creates the file, so
+			// the cleanup owns it from this point, before the write can fail.
+			handle = await fs.open(tempPath, "wx")
+			createdTempPath = tempPath
+
+			await handle.writeFile(Buffer.concat([BOM_BYTES, savedBytes]))
+			// The create mode is masked by the process umask; set the target's
+			// permission bits so an executable or group-writable file keeps them.
+			await handle.chmod(mode & 0o777)
+			await handle.close()
+			handle = undefined
 
 			// A writer outside the editor can replace the file between the read
 			// and the rename. Compare right before the swap: the rename would
@@ -538,15 +552,22 @@ export class DiffViewProvider {
 
 			await this.renameWithRetry(tempPath, targetPath)
 			// The rename consumed the temp file.
-			tempPath = undefined
+			createdTempPath = undefined
 			return undefined
 		} catch (error) {
 			return error instanceof Error ? error.message : String(error)
 		} finally {
-			// Drop the temp file after a skip or a failure.
-			if (tempPath) {
+			if (handle) {
 				try {
-					await fs.rm(tempPath, { force: true })
+					await handle.close()
+				} catch {
+					// The handle was already closed.
+				}
+			}
+			// Drop the temp file this process created, after a skip or a failure.
+			if (createdTempPath) {
+				try {
+					await fs.rm(createdTempPath, { force: true })
 				} catch {
 					// The temp file was already moved or never written.
 				}
