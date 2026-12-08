@@ -60,4 +60,40 @@ describe("condensation handler validation", () => {
 		expect(invalidHandler.measureInputOverageChars).not.toHaveBeenCalled()
 		expect(omittedCreateMessage).not.toHaveBeenCalled()
 	})
+
+	it("stops consuming the stream and reports an error when the abort signal fires", async () => {
+		// Providers that never forward metadata.abortSignal to their SDK call
+		// still end the summarize wait when the user cancels: the consumer loop
+		// races each chunk against the signal and discards the partial summary.
+		const handler = createHandler()
+		const controller = new AbortController()
+		let chunksPulled = 0
+		handler.createMessage = vi.fn<ApiHandler["createMessage"]>(() =>
+			(async function* () {
+				for (let i = 0; i < 100; i++) {
+					chunksPulled++
+					yield { type: "text" as const, text: `chunk ${i} ` }
+					// Yield to the event loop so the abort can land mid-stream.
+					await new Promise((resolve) => setTimeout(resolve, 1))
+				}
+			})(),
+		)
+
+		const summarizing = summarizeConversation({
+			messages,
+			apiHandler: handler,
+			systemPrompt: "",
+			taskId: "test",
+			abortSignal: controller.signal,
+		})
+		await new Promise((resolve) => setTimeout(resolve, 5))
+		controller.abort()
+
+		const result = await summarizing
+		expect(result.error).toBeTruthy()
+		expect(result.summary).toBe("")
+		// The stream stopped long before its 100 chunks: the abort was observed
+		// between chunks, not after the provider finished.
+		expect(chunksPulled).toBeLessThan(100)
+	})
 })

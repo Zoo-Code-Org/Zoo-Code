@@ -367,6 +367,8 @@ export type ExtensionState = Pick<
 	| "codebaseIndexConfig"
 	| "codebaseIndexModels"
 	| "profileThresholds"
+	| "profileIdleThresholds"
+	| "profileIdleCondenseTimes"
 	| "includeDiagnosticMessages"
 	| "maxDiagnosticMessages"
 	| "imageGenerationProvider"
@@ -450,6 +452,9 @@ export type ExtensionState = Pick<
 
 	autoCondenseContext: boolean
 	autoCondenseContextPercent: number
+	idleCondenseContext: boolean
+	idleCondenseContextPercent: number
+	idleCondenseTimeInSeconds: number
 	marketplaceItems?: MarketplaceItem[]
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	marketplaceInstalledMetadata?: { project: Record<string, any>; global: Record<string, any> }
@@ -676,6 +681,7 @@ export interface WebviewMessage {
 		| "zooCodeSignOut"
 		| "switchOrganization"
 		| "condenseTaskContextRequest"
+		| "idleCondenseReset"
 		| "requestIndexingStatus"
 		| "startIndexing"
 		| "stopIndexing"
