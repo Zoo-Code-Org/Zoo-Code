@@ -442,6 +442,10 @@
 			}
 		},
 		"useCustomBaseUrl": "使用自定义基础 URL",
+		"useCustomDeploymentName": "使用自定义部署名称",
+		"openAiNativeDeploymentName": "部署名称",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "在 API 请求中作为模型发送，而不是所选模型。当您的端点按部署名称（如 Azure AI Foundry）寻址模型时使用。功能和定价仍来自所选模型。",
 		"useReasoning": "启用推理",
 		"customHeaders": "自定义标头",
 		"headerName": "标头名称",
@@ -522,6 +526,8 @@
 		"openAiBaseUrl": "OpenAI 基础 URL",
 		"openAiStrictToolSchemas": "严格工具 schema（strict: true）",
 		"openAiStrictToolSchemasDescription": "向工具 schema 一并发送 strict: true 以启用严格的 schema 遵循。关闭以使用非严格工具调用。",
+		"openAiUseResponsesApi": "使用 Responses API",
+		"openAiUseResponsesApiDescription": "将请求发送到 /responses 而不是 /chat/completions。某些 OpenAI 兼容端点上的推理模型需要此选项。推理和工具均保持启用。",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Azure 部署名称",
 		"azureOpenAiDeploymentNameDescription": "请输入 Azure AI Studio 中的部署名称，而不是底层模型名称。",
@@ -1019,7 +1025,9 @@
 		"modelNotAllowed": "模型 '{{model}}' 不允许用于提供商 '{{provider}}'，您的组织不允许",
 		"profileInvalid": "此配置文件包含您的组织不允许的提供商或模型",
 		"qwenCodeOauthPath": "您必须提供有效的 OAuth 凭证路径",
-		"zooGatewaySignIn": "请登录 Zoo Code 以使用 Zoo Gateway。"
+		"zooGatewaySignIn": "请登录 Zoo Code 以使用 Zoo Gateway。",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 需要启用“{{globalOption}}”，或使用美国区域的 ARN 并启用“{{crossRegionOption}}”。",
+		"bedrockErgoInference": "Amazon Ergo 1.0 需要启用“{{globalOption}}”，或选择美国区域并启用“{{crossRegionOption}}”。"
 	},
 	"placeholders": {
 		"apiKey": "请输入 API 密钥...",

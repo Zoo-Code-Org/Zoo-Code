@@ -301,6 +301,10 @@
 		"thinking": "Denke nach",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Einige Anweisungen konnten nicht erneut geladen werden",
+		"description": "Es geht mit den Anweisungen weiter, die geladen werden konnten. Betroffene Quellen:"
+	},
 	"contextManagement": {
 		"tokens": "Tokens",
 		"condensation": {
@@ -328,12 +332,12 @@
 		"title": "Zoo Code {{version}} veröffentlicht",
 		"support": "Bitte unterstütze Zoo Code, indem du uns auf <githubLink>GitHub</githubLink> einen Stern gibst.",
 		"release": {
-			"heading": "Neu in Zoo Code v3.98.1",
-			"highlight0": "💫Teste den Zoo Pass mit unbegrenztem GLM-5.3-Flash kostenlos bis zum 1. Dezember, wenn du einen beliebigen Geldbetrag auf deinem Zoo Gateway-Konto hast.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modelle und Reasoning: Nutze GPT-6.2 Sol, GPT-6.2 Astra und Claude Sonnet 5.5. Stelle den Reasoning-Aufwand für jedes LiteLLM-Profil ein.",
-			"highlight2": "🛡️ Sicherheit: Verbesserte Verarbeitung von Skill- und Befehlsmetadaten, Erwähnungen, Anbieterlinks und CLI-Freigaben.",
-			"highlight3": "🔧 Korrekturen: Korrekte OpenAI-Service-Tier-Kosten, Erkennung symbolischer Workspace-Links und mehr übersetzte UI-Texte."
+			"heading": "Neu in Zoo Code v3.100.0",
+			"highlight0": "💬 Lange Chats: Speichere große Konversationsverläufe mit deutlich weniger Arbeitsspeicher. Große gestreamte Tool-Argumente und lange Verläufe bleiben reaktionsschnell.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Modelle: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Sprich Azure-AI-Foundry-Modelle über den Deployment-Namen im nativen OpenAI an. Amazon Ergo 1.0 ist neu in Bedrock.",
+			"highlight2": "🔧 Tool-Aufrufe: Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufe hinweg intakt.",
+			"highlight3": "🛠️ Korrekturen: Das Kontextfenster-Feld bleibt bearbeitbar, wenn du es leerst."
 		}
 	},
 	"costs": {

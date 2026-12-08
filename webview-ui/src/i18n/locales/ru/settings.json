@@ -445,6 +445,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Использовать пользовательский базовый URL",
+		"useCustomDeploymentName": "Использовать пользовательское имя развертывания",
+		"openAiNativeDeploymentName": "Имя развертывания",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Отправляется как модель в запросах API вместо выбранной модели. Используйте, когда конечная точка адресует модели по имени развертывания, например Azure AI Foundry. Возможности и цены по-прежнему определяются выбранной моделью.",
 		"useReasoning": "Включить рассуждения",
 		"customHeaders": "Пользовательские заголовки",
 		"headerName": "Имя заголовка",
@@ -525,6 +529,8 @@
 		"openAiBaseUrl": "Базовый URL",
 		"openAiStrictToolSchemas": "Строгие схемы инструментов (strict: true)",
 		"openAiStrictToolSchemasDescription": "Отправляет strict: true вместе со схемами инструментов, чтобы включить строгое соблюдение схемы. Отключите, чтобы использовать нестрогий вызов инструментов.",
+		"openAiUseResponsesApi": "Использовать API Responses",
+		"openAiUseResponsesApiDescription": "Отправляет запросы в /responses вместо /chat/completions. Требуется для некоторых моделей рассуждения на совместимых с OpenAI конечных точках. Рассуждение и инструменты остаются включены.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Имя развёртывания Azure",
 		"azureOpenAiDeploymentNameDescription": "Введите имя развёртывания из Azure AI Studio, а не имя базовой модели.",
@@ -1028,7 +1034,9 @@
 		"modelNotAllowed": "Модель '{{model}}' не разрешена для провайдера '{{provider}}' вашей организацией",
 		"profileInvalid": "Этот профиль содержит провайдера или модель, которые не разрешены вашей организацией",
 		"qwenCodeOauthPath": "Вы должны указать допустимый путь к учетным данным OAuth",
-		"zooGatewaySignIn": "Войдите в Zoo Code, чтобы использовать Zoo Gateway."
+		"zooGatewaySignIn": "Войдите в Zoo Code, чтобы использовать Zoo Gateway.",
+		"bedrockErgoArnInference": "Для Amazon Ergo 1.0 включите «{{globalOption}}» или используйте ARN в регионе США с параметром «{{crossRegionOption}}».",
+		"bedrockErgoInference": "Для Amazon Ergo 1.0 включите «{{globalOption}}» или выберите регион США с параметром «{{crossRegionOption}}»."
 	},
 	"placeholders": {
 		"apiKey": "Введите API-ключ...",

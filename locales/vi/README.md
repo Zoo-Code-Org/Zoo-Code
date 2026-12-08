@@ -46,13 +46,11 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 - **Workflow terminal và chỉnh sửa đáng tin cậy hơn** — sửa lỗi terminal hoàn tất quá sớm, xung đột trạng thái tác vụ, quản lý ngữ cảnh, chỉnh sửa diff và sử dụng công cụ riêng của từng provider.
 - **Kiểm soát workspace tốt hơn** — quản lý quy tắc, giới hạn MCP theo từng chế độ, kiểm soát đường dẫn multi-root, tùy chọn reasoning của model và thao tác xem lại thay đổi khi hoàn tất.
 
-## Điểm mới trong Zoo Code v3.98.1
+## Điểm mới trong Zoo Code v3.100.0
 
-- 💫Trải nghiệm Zoo Pass với GLM-5.3-Flash không giới hạn miễn phí đến ngày 1 tháng 12 khi tài khoản Zoo Gateway của bạn có số dư bất kỳ.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Mô hình và suy luận: Dùng GPT-6.2 Sol, GPT-6.2 Astra và Claude Sonnet 5.5. Đặt mức suy luận cho từng hồ sơ LiteLLM.
-- 🛡️ Bảo mật: Cải thiện phân tích siêu dữ liệu kỹ năng và lệnh, xử lý đề cập, liên kết nhà cung cấp và kiểm tra phê duyệt CLI.
-- 🔧 Sửa lỗi: Chi phí cấp dịch vụ OpenAI, nhận diện liên kết tượng trưng trong không gian làm việc và thêm bản dịch giao diện.
+- 💬 Trò chuyện dài: Lưu lịch sử hội thoại lớn với bộ nhớ ít hơn nhiều. Đối số công cụ dạng stream lớn và bản ghi dài vẫn phản hồi nhanh.
+- 🔌 Mô hình và nhà cung cấp: Dùng Z.AI GLM-5.4 với cửa sổ ngữ cảnh 1M. Truy cập các mô hình Azure AI Foundry theo tên triển khai trên OpenAI gốc. Thêm Amazon Ergo 1.0 trên Bedrock.
+- 🛠️ Sửa lỗi: Suy luận của nhà cung cấp vẫn nguyên vẹn qua các lệnh gọi công cụ Bedrock và proxy Gemini. Trường cửa sổ ngữ cảnh vẫn chỉnh sửa được khi bị xóa.
 
 ## Zoo Code có thể làm gì cho BẠN?
 

@@ -443,6 +443,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Özel temel URL kullan",
+		"useCustomDeploymentName": "Özel dağıtım adı kullan",
+		"openAiNativeDeploymentName": "Dağıtım adı",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "API isteklerinde seçili model yerine model olarak gönderilir. Uç noktanız Azure AI Foundry gibi modelleri dağıtım adıyla adresliyorsa kullanın. Özellikler ve fiyatlandırma yine seçili modelden gelir.",
 		"useReasoning": "Akıl yürütmeyi etkinleştir",
 		"customHeaders": "Özel Başlıklar",
 		"headerName": "Başlık adı",
@@ -523,6 +527,8 @@
 		"openAiBaseUrl": "Temel URL",
 		"openAiStrictToolSchemas": "Katı araç şemaları (strict: true)",
 		"openAiStrictToolSchemasDescription": "Şema uyumunu etkinleştirmek için araç şemalarıyla strict: true gönderir. Katı olmayan araç çağırmak için devre dışı bırakın.",
+		"openAiUseResponsesApi": "Responses API kullan",
+		"openAiUseResponsesApiDescription": "İstekleri /chat/completions yerine /responses adresine gönderir. OpenAI uyumlu uç noktalardaki bazı akıl yürütme modelleri için gereklidir. Akıl yürütme ve araçlar etkin kalır.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Azure dağıtım adı",
 		"azureOpenAiDeploymentNameDescription": "Temel model adı yerine Azure AI Studio'daki dağıtım adını girin.",
@@ -1022,7 +1028,9 @@
 		"modelNotAllowed": "Model '{{model}}' sağlayıcı '{{provider}}' için kuruluşunuz tarafından izin verilmiyor",
 		"profileInvalid": "Bu profil, kuruluşunuz tarafından izin verilmeyen bir sağlayıcı veya model içeriyor",
 		"qwenCodeOauthPath": "Geçerli bir OAuth kimlik bilgileri yolu sağlamalısınız",
-		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın."
+		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın.",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini etkinleştirin veya \"{{crossRegionOption}}\" ile bir ABD bölgesindeki ARN’yi kullanın.",
+		"bedrockErgoInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini veya \"{{crossRegionOption}}\" ile bir ABD bölgesini seçin."
 	},
 	"placeholders": {
 		"apiKey": "API anahtarını girin...",

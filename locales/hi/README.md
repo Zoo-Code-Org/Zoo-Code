@@ -46,13 +46,11 @@ Zoo Code, Roo Code की बनाई नींव पर आगे बढ़�
 - **ज़्यादा भरोसेमंद terminal और editing workflows** — terminal के समय से पहले पूरा होने, task-state race conditions, context management, diff editing और provider-specific tool use से जुड़ी समस्याओं के fixes।
 - **अपने workspace पर ज़्यादा control** — rules management, हर mode के लिए MCP restrictions, multi-root path controls, model reasoning options और completion changes की review actions।
 
-## Zoo Code v3.98.1 में नया क्या है
+## Zoo Code v3.100.0 में नया क्या है
 
-- 💫अपने Zoo Gateway खाते में किसी भी राशि के साथ 1 दिसंबर तक असीमित GLM-5.3-Flash के साथ Zoo Pass का मुफ़्त पूर्वावलोकन करें।
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 मॉडल और रीजनिंग: GPT-6.2 Sol, GPT-6.2 Astra और Claude Sonnet 5.5 का उपयोग करें। हर LiteLLM प्रोफ़ाइल के लिए रीजनिंग प्रयास सेट करें।
-- 🛡️ सुरक्षा: स्किल और कमांड मेटाडेटा पार्सिंग, उल्लेखों, प्रदाता लिंक और CLI अनुमोदन जाँच में सुधार।
-- 🔧 सुधार: OpenAI सेवा स्तर की लागत ठीक की गई, कार्यक्षेत्र के प्रतीकात्मक लिंक पहचाने जाते हैं और अधिक UI पाठ का अनुवाद किया गया।
+- 💬 लंबी चैट: बड़े बातचीत इतिहास बहुत कम मेमोरी के साथ सहेजें। बड़े स्ट्रीम किए गए टूल आर्ग्युमेंट और लंबे ट्रांसक्रिप्ट रिस्पॉन्सिव रहते हैं।
+- 🔌 मॉडल और प्रदाता: 1M कॉन्टेक्स्ट विंडो के साथ Z.AI GLM-5.4 का उपयोग करें। नेटिव OpenAI पर Azure AI Foundry मॉडल को डिप्लॉयमेंट नाम से एड्रेस करें। Bedrock में Amazon Ergo 1.0 जोड़ा गया है।
+- 🛠️ सुधार: Bedrock और Gemini प्रॉक्सी टूल कॉल के दौरान प्रदाता रीजनिंग सुरक्षित रहता है। साफ़ करने पर कॉन्टेक्स्ट विंडो फ़ील्ड संपादन योग्य रहता है।
 
 ## Zoo Code आपके लिए क्या कर सकता है?
 

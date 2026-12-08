@@ -208,6 +208,10 @@
 		},
 		"current": "目前"
 	},
+	"instructionRefresh": {
+		"warningHeader": "部分指令無法重新載入",
+		"description": "將使用已成功載入的指令繼續。受影響的來源："
+	},
 	"contextManagement": {
 		"tokens": "Token",
 		"condensation": {
@@ -347,12 +351,12 @@
 		"title": "Zoo Code {{version}} 已發布",
 		"support": "請在 <githubLink>GitHub</githubLink> 上為 Zoo Code 加星支持我們。",
 		"release": {
-			"heading": "Zoo Code v3.98.1 新功能",
-			"highlight0": "💫預覽 Zoo Pass：只要你的 Zoo Gateway 帳戶中有任意金額的餘額，即可在 12 月 1 日前免費無限使用 GLM-5.3-Flash。",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 模型與推理：支援 GPT-6.2 Sol、GPT-6.2 Astra 和 Claude Sonnet 5.5。可為每個 LiteLLM 設定檔設定推理強度。",
-			"highlight2": "🛡️ 安全：改善技能和命令中繼資料解析、提及處理、供應商連結及 CLI 核准檢查。",
-			"highlight3": "🔧 修正：修正 OpenAI 服務層級費用，識別工作區符號連結，並補充更多介面翻譯。"
+			"heading": "Zoo Code v3.100.0 新功能",
+			"highlight0": "💬 長對話：儲存大型對話歷史時佔用的記憶體大幅減少。大型串流工具參數和長記錄依然保持回應流暢。",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 模型：使用具備 1M 上下文視窗的 Z.AI GLM-5.4。原生 OpenAI 上可依部署名稱指定 Azure AI Foundry 模型。Bedrock 新增 Amazon Ergo 1.0。",
+			"highlight2": "🔧 工具呼叫：Bedrock 與 Gemini 代理工具呼叫中的供應商推理保持完整。",
+			"highlight3": "🛠️ 修正：上下文視窗欄位清空後仍可編輯。"
 		}
 	},
 	"reasoning": {

@@ -303,6 +303,10 @@
 		"thinking": "Pensando",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "No se pudieron volver a cargar algunas instrucciones",
+		"description": "Continuando con las instrucciones que se pudieron cargar. Fuentes afectadas:"
+	},
 	"contextManagement": {
 		"tokens": "tokens",
 		"condensation": {
@@ -331,12 +335,12 @@
 		"title": "Zoo Code {{version}} publicado",
 		"support": "Apoya a Zoo Code dándonos una estrella en <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novedades de Zoo Code v3.98.1",
-			"highlight0": "💫Prueba Zoo Pass con GLM-5.3-Flash ilimitado gratis hasta el 1 de diciembre con cualquier saldo en tu cuenta de Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modelos y razonamiento: Usa GPT-6.2 Sol, GPT-6.2 Astra y Claude Sonnet 5.5. Configura el esfuerzo de razonamiento para cada perfil de LiteLLM.",
-			"highlight2": "🛡️ Seguridad: Mejoras en el procesamiento de metadatos de habilidades y comandos, menciones, enlaces de proveedores y aprobaciones de la CLI.",
-			"highlight3": "🔧 Correcciones: Costos de los niveles de servicio de OpenAI, reconocimiento de enlaces simbólicos del espacio de trabajo y más textos traducidos."
+			"heading": "Novedades de Zoo Code v3.100.0",
+			"highlight0": "💬 Chats largos: Guarda historiales de conversación grandes con mucha menos memoria. Los argumentos de herramientas en streaming grandes y las transcripciones largas siguen siendo ágiles.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Modelos: Usa Z.AI GLM-5.4 con una ventana de contexto de 1M. Dirige los modelos de Azure AI Foundry por nombre de implementación en OpenAI nativo. Se añadió Amazon Ergo 1.0 en Bedrock.",
+			"highlight2": "🔧 Llamadas a herramientas: El razonamiento del proveedor se mantiene intacto a través de las llamadas a herramientas de Bedrock y del proxy de Gemini.",
+			"highlight3": "🛠️ Correcciones: El campo de ventana de contexto sigue siendo editable cuando lo borras."
 		}
 	},
 	"costs": {

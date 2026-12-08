@@ -303,6 +303,10 @@
 		"thinking": "Pensant",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "No s'han pogut tornar a carregar algunes instruccions",
+		"description": "Continuant amb les instruccions que s'han pogut carregar. Fonts afectades:"
+	},
 	"contextManagement": {
 		"tokens": "tokens",
 		"condensation": {
@@ -331,12 +335,12 @@
 		"title": "S'ha publicat Zoo Code {{version}}",
 		"support": "Dona suport a Zoo Code fent-nos una estrella a <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novetats de Zoo Code v3.98.1",
-			"highlight0": "💫Prova Zoo Pass amb GLM-5.3-Flash il·limitat de franc fins a l'1 de desembre amb qualsevol saldo al teu compte de Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Models i raonament: Utilitza GPT-6.2 Sol, GPT-6.2 Astra i Claude Sonnet 5.5. Configura l'esforç de raonament per a cada perfil de LiteLLM.",
-			"highlight2": "🛡️ Seguretat: Millores en el processament de metadades d'habilitats i ordres, mencions, enllaços de proveïdors i aprovacions de la CLI.",
-			"highlight3": "🔧 Correccions: Costos dels nivells de servei d'OpenAI, reconeixement d'enllaços simbòlics de l'espai de treball i més textos traduïts."
+			"heading": "Novetats de Zoo Code v3.100.0",
+			"highlight0": "💬 Xats llargs: Desa historials de conversa grans amb molta menys memòria. Els arguments d'eines en streaming grans i les transcripcions llargues es mantenen àgils.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Models: Utilitza Z.AI GLM-5.4 amb una finestra de context d'1M. Adreça els models d'Azure AI Foundry pel nom de desplegament a l'OpenAI natiu. Afegeix Amazon Ergo 1.0 a Bedrock.",
+			"highlight2": "🔧 Crides d'eines: El raonament del proveïdor es manté intacte a través de les crides d'eines de Bedrock i del proxy de Gemini.",
+			"highlight3": "🛠️ Correccions: El camp de la finestra de context es manté editable quan l'esborres."
 		}
 	},
 	"costs": {

@@ -445,6 +445,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Użyj niestandardowego URL bazowego",
+		"useCustomDeploymentName": "Użyj niestandardowej nazwy wdrożenia",
+		"openAiNativeDeploymentName": "Nazwa wdrożenia",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Wysyłana jako model w żądaniach API zamiast wybranego modelu. Użyj, gdy punkt końcowy adresuje modele według nazwy wdrożenia, np. Azure AI Foundry. Możliwości i ceny nadal pochodzą z wybranego modelu.",
 		"useReasoning": "Włącz rozumowanie",
 		"customHeaders": "Niestandardowe nagłówki",
 		"headerName": "Nazwa nagłówka",
@@ -525,6 +529,8 @@
 		"openAiBaseUrl": "URL bazowy",
 		"openAiStrictToolSchemas": "Ścisłe schematy narzędzi (strict: true)",
 		"openAiStrictToolSchemasDescription": "Wysyła strict: true wraz ze schematami narzędzi, aby włączyć ścisłe przestrzeganie schematu. Wyłącz, aby korzystać z nieścisłego wywoływania narzędzi.",
+		"openAiUseResponsesApi": "Używaj API Responses",
+		"openAiUseResponsesApiDescription": "Wysyła żądania do /responses zamiast /chat/completions. Wymagane dla niektórych modeli rozumowania w punktach końcowych zgodnych z OpenAI. Rozumowanie i narzędzia pozostają aktywne.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Nazwa wdrożenia Azure",
 		"azureOpenAiDeploymentNameDescription": "Wprowadź nazwę wdrożenia z Azure AI Studio, a nie nazwę bazowego modelu.",
@@ -1028,7 +1034,9 @@
 		"modelNotAllowed": "Model '{{model}}' nie jest dozwolony dla dostawcy '{{provider}}' przez Twoją organizację",
 		"profileInvalid": "Ten profil zawiera dostawcę lub model, który nie jest dozwolony przez Twoją organizację",
 		"qwenCodeOauthPath": "Musisz podać prawidłową ścieżkę do poświadczeń OAuth",
-		"zooGatewaySignIn": "Zaloguj się do Zoo Code, aby korzystać z Zoo Gateway."
+		"zooGatewaySignIn": "Zaloguj się do Zoo Code, aby korzystać z Zoo Gateway.",
+		"bedrockErgoArnInference": "Dla Amazon Ergo 1.0 włącz „{{globalOption}}” lub użyj ARN w regionie USA z opcją „{{crossRegionOption}}”.",
+		"bedrockErgoInference": "Dla Amazon Ergo 1.0 wybierz „{{globalOption}}” lub region USA z opcją „{{crossRegionOption}}”."
 	},
 	"placeholders": {
 		"apiKey": "Wprowadź klucz API...",

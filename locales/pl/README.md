@@ -45,13 +45,11 @@ Zoo Code rozwija fundament stworzony przez Roo Code i stale rozszerza go o:
 - **Bardziej niezawodne workflow terminala i edycji** — poprawki przedwczesnego kończenia poleceń terminala, race condition stanu zadań, zarządzania kontekstem, edycji diff i użycia narzędzi właściwych dla providerów.
 - **Większą kontrolę nad workspace** — zarządzanie regułami, ograniczenia MCP dla poszczególnych trybów, kontrolę ścieżek multi-root, opcje reasoning modeli i akcje przeglądu zmian po ukończeniu.
 
-## Nowości w Zoo Code v3.98.1
+## Nowości w Zoo Code v3.100.0
 
-- 💫Wypróbuj Zoo Pass z nieograniczonym GLM-5.3-Flash za darmo do 1 grudnia z dowolną kwotą na koncie Zoo Gateway.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modele i rozumowanie: Korzystaj z GPT-6.2 Sol, GPT-6.2 Astra i Claude Sonnet 5.5. Ustaw wysiłek rozumowania dla każdego profilu LiteLLM.
-- 🛡️ Bezpieczeństwo: Ulepszenia analizy metadanych umiejętności i poleceń, obsługi wzmianek, linków dostawców i zatwierdzania w CLI.
-- 🔧 Poprawki: Koszty poziomów usług OpenAI, rozpoznawanie dowiązań symbolicznych obszaru roboczego i więcej tłumaczeń interfejsu.
+- 💬 Długie czaty: Zapisuj duże historie rozmów przy znacznie mniejszym zużyciu pamięci. Duże strumieniowane argumenty narzędzi i długie transkrypcje pozostają responsywne.
+- 🔌 Modele i dostawcy: Korzystaj z Z.AI GLM-5.4 z oknem kontekstu 1M. Adresuj modele Azure AI Foundry po nazwie deploymentu w natywnym OpenAI. Dodano Amazon Ergo 1.0 w Bedrock.
+- 🛠️ Poprawki: Rozumowanie dostawcy pozostaje nienaruszone przez wywołania narzędzi Bedrock i proxy Gemini. Pole okna kontekstu pozostaje edytowalne po wyczyszczeniu.
 
 ## Co Zoo Code może zrobić dla CIEBIE?
 
