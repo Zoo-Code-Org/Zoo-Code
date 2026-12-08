@@ -56,8 +56,16 @@ function folderInlineRecoveryHint(slice: FolderInlineFileSlice): string {
  * the reader's phantom line from the file's terminal newline only when the
  * whole file was read: a truncated read ends on a real line, which stays
  * even when it is blank, so the notice keeps the true line count.
+ *
+ * The XLSX formatter emits unnumbered trimmed rows (PR #2680 round 10). A
+ * row whose text is "7 |" is real content there, not a phantom, so it skips
+ * this rule. Keep this guard in step with the extractors in extract-text.ts:
+ * every format except .xlsx numbers its output through addLineNumbers.
  */
-function normalizeExtractedTotals(result: ExtractTextResult): ExtractTextResult {
+function normalizeExtractedTotals(result: ExtractTextResult, format: string): ExtractTextResult {
+	if (format === ".xlsx") {
+		return result
+	}
 	if (result.content.endsWith("\n")) {
 		if (result.wasTruncated) {
 			return result
@@ -432,7 +440,10 @@ async function getFileOrFolderContentWithMetadata(
 								inlineInputs.push({ relPath, extracted: null })
 							} else {
 								const result = await extractTextFromFileWithMetadata(absoluteFilePath)
-								const extracted = normalizeExtractedTotals(result)
+								const extracted = normalizeExtractedTotals(
+									result,
+									path.extname(entry.name).toLowerCase(),
+								)
 								inlineInputs.push({
 									relPath,
 									extracted: {

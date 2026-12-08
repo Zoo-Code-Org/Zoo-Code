@@ -4,6 +4,8 @@ import * as fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
 
+import ExcelJS from "exceljs"
+
 import { parseMentions } from "../index"
 import type { RooIgnoreController } from "../../ignore/RooIgnoreController"
 
@@ -427,6 +429,26 @@ describe("parseMentions - folder mention inline budget", () => {
 		expect(block.content).toContain(
 			"[folder inline budget: showing 250 of 3000 lines. Use the read_file tool on 'blankcut/big.txt' with offset=251 to read more.]",
 		)
+	})
+
+	it("keeps a real workbook row that matches the phantom shape", async () => {
+		const dir = await makeFolder(cwd, "xlsxrow")
+		const workbook = new ExcelJS.Workbook()
+		const sheet = workbook.addWorksheet("Data")
+		sheet.addRow(["probe"])
+		sheet.addRow(["7 |"])
+		await workbook.xlsx.writeFile(path.join(dir, "book.xlsx"))
+
+		const result = await parseMentions("@/xlsxrow/", cwd, undefined, allowAllController())
+		const block = result.contentBlocks[0]
+
+		// Workbook rows are unnumbered, so a row whose text is "7 |" is real
+		// content. The phantom rule applies to numbered output only
+		// (PR #2680 round 10), so the row must stay and the file must not
+		// carry a skip note.
+		expect(block.content).toContain("probe")
+		expect(block.content).toContain("7 |")
+		expect(block.content).not.toContain("not inlined")
 	})
 
 	it("names a partial-take continuation offset other than the per-file cap", async () => {

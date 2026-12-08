@@ -111,7 +111,12 @@
 \* the note-less NoPointerStep in FolderInlineBudgetMC.tla per the
 \* MC-separation rule, and the base spec always writes the note (review
 \* body note on FolderInlineBudget.tla:120).
-\* Totals over rounds 4-9: 3 covered, 7 added, 4 gap. The gap set: the
+\* Review (PR 2680 round 10, CR full review 2026-12-08): 1 gap. The XLSX
+\* row-shape rule (unnumbered rows never lose a "7 |" row to the phantom
+\* rule) is caller-side normalization below the Lines oracle, like the
+\* round-8 bookkeeping. The real-workbook test in folder-mention.spec.ts
+\* pins it.
+\* Totals over rounds 4-10: 3 covered, 7 added, 5 gap. The gap set: the
 \* read_file guidance format is below the model's abstraction; the ledger
 \* carries no path or format, so the plain-offset versus extracted-format
 \* rule is pinned by unit tests in folder-mention.spec.ts; the
