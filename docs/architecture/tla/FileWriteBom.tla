@@ -12,45 +12,38 @@ NoUtf8MarkOnOtherEncoding covers 3; NoLostBody covers 4; ObservedChangeKept
 covers 5 and 6. *)
 (* Model: the editor text never carries a mark, so the report reduces to the
 staged mark and the body difference. encodingSetting is the document encoding
-setting; EncodingOf resolves its default once (unset means utf8) and both
-readers take the result, the save mark and the restore gate. readMark is the
-byte check: does the stream start with EF BB BF. A UTF-16 file answers 0, so
-only the gate keeps the restore away. The restore reads its baseline
-(BASELINE), lets another writer replace the file (EXTERNAL, before or after the
-read), compares (COMPARE) and renames (RENAME). A write read into the baseline
-is not a change. A transient failure starts attempt 1 and compares again.
-retrySawChange records bytes that differ from the snapshot. writeComplete marks
-the end of the write; the mark is on disk or the miss is reported. *)
+setting; EncodingOf resolves its default once (unset means utf8) for both
+readers. readMark is the byte check: does the stream start with EF BB BF, so a
+UTF-16 file answers 0 and only the gate keeps the restore away. The restore
+reads its baseline (BASELINE), lets a writer replace the file (EXTERNAL, before
+or after the read), compares (COMPARE) and renames (RENAME). A write read into
+the baseline is not a change; a baseline with the mark completes the write.
+writeComplete marks the end; a transient failure compares again. *)
 (* Oracles: VS Code save semantics, the strip helpers, the patch formatter, the
 rename, the compare and the exclusive temp create. The temp namespace and the
 `wx` flag are pinned by unit tests. The direct save path is an oracle. *)
-(* Simplify: saved gates the pre-save states. existed and preBom stay: a new and
-an existing unmarked file drop a mark for different reasons. encodingSetting,
-readMark, compare, external and attempt are the inputs. writeComplete separates
-a finished write from a restore in flight; retrySawChange records the retry
-read. *)
+(* Simplify: saved gates the pre-save states. existed, preBom, encodingSetting,
+readMark, compare, external, attempt and extBom are inputs; writeComplete
+separates a finished write from a restore in flight. *)
 (* Sabotage: NoBomNormalize uses the raw compare; NoBomRestore completes without
 the restore; NoEncodingScope drops the encoding conjunct; TruncatingRestore
 drops the body; SilentRestoreFailure hides the failure; BlindRename renames
 after a stale compare; StaleRetry skips the retry compare; LateRetry ignores a
 late write there. Each fails its named invariant only. *)
 (* Cost: 9 configs, 20 s. One version fused the external write into the save;
-another blocked the restore before the gate; another read the gate in the
-completion claim. *)
-(* Results: base passes over 336 states. Each sabotage config runs twice:
-its named invariant alone fails, and the other five pass over every state it
-reaches. The base reaches a rename after a late write (the last compare to
-rename window), named as the bounded hazard. The completion claim holds where
-writeComplete = 1, and the modelled "skip" is SkipsRestore. *)
+another blocked the restore before the gate or read the gate in the claim. *)
+(* Results: base passes over 624 states. Each sabotage config runs twice: its
+named invariant alone fails, and the other five pass over every state it
+reaches. The bounded window is a late write at the last compare. *)
 (* Ratchet over all seventeen review findings: 1 covered, 12 added, 4 gap.
 - covered: the restore runs after the save.
 - added: the encoding gate; NoLostBody; the completion claim over writeComplete;
   ObservedChangeKept; RestoreEligible over the byte check; EncodingOf; the claim
   that never reads the gate; attempt, retrySawChange, StaleRetry, LateRetry; the
-  baseline read (BaselineRead, inSnap).
-- gap: the patch text, the temp path, the permission bits (pinned by unit
-  tests); the restored body, because BodyAfterRestore models intact or truncated
-  only. *)
+  baseline read (BaselineRead, inSnap, extBom), whose outcome is an oracle.
+- gap: the patch text, the temp path, the permission bits (unit-test pins); the
+  published bytes and the inSnap outcome, because BodyAfterRestore models intact
+  or truncated only. *)
 EXTENDS Naturals
 
 CONSTANTS CompareReports(_, _)      \* the save reports a user edit over (staged mark, body difference)
@@ -64,14 +57,14 @@ CONSTANTS RetryRechecks(_)          \* the retry compares again over (attempt)
 CONSTANTS SeesLanded(_)             \* the compare treats the target as changed over (external write)
 
 VARIABLES stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
-          external, attempt, renameResult, readMark, diskMark, reported, saved,
-          bodyIntact, restoreReported, renameRan, newerBytesKept, retrySawChange,
-          writeComplete
+          external, extBom, attempt, renameResult, readMark, diskMark, reported,
+          saved, bodyIntact, restoreReported, renameRan, newerBytesKept,
+          retrySawChange, writeComplete
 
 vars == <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
-          external, attempt, renameResult, readMark, diskMark, reported, saved,
-          bodyIntact, restoreReported, renameRan, newerBytesKept, retrySawChange,
-          writeComplete>>
+          external, extBom, attempt, renameResult, readMark, diskMark, reported,
+          saved, bodyIntact, restoreReported, renameRan, newerBytesKept,
+          retrySawChange, writeComplete>>
 
 \* The setting default: an unset document encoding means utf8.
 EncodingOf(setting) == IF setting = "unset" THEN "utf8" ELSE setting
@@ -129,6 +122,7 @@ Init ==
     /\ readMark = IF diskMark = "utf8" THEN 1 ELSE 0
     /\ compare = "unread"
     /\ external = "none"
+    /\ extBom \in {0, 1}
     /\ attempt = 0
     /\ renameResult = "none"
     /\ reported = 0
@@ -153,7 +147,7 @@ SaveWrite ==
     /\ saved' = 1
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
                    external, attempt, renameResult, bodyIntact, restoreReported, renameRan,
-                   newerBytesKept, retrySawChange>>
+                   newerBytesKept, retrySawChange, extBom>>
 
 \* Another writer replaces the file before the restore reads its baseline.
 ExternalPreRead ==
@@ -164,7 +158,8 @@ ExternalPreRead ==
     /\ external' = "preRead"
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
                    attempt, renameResult, readMark, diskMark, reported, saved, bodyIntact,
-                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete>>
+                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete,
+                   extBom>>
 
 \* The restore reads its baseline. A write from before the read is in it.
 \* The compare that follows can not see it as a change.
@@ -174,10 +169,12 @@ BaselineRead ==
     /\ compare = "unread"
     /\ compare' = "read"
     /\ external' = IF external = "preRead" THEN "inSnap" ELSE external
-    /\ readMark' = IF external = "preRead" THEN 0 ELSE readMark
+    /\ readMark' = IF external = "preRead" THEN extBom ELSE readMark
+    /\ diskMark' = IF external = "preRead" /\ extBom = 1 THEN "utf8" ELSE diskMark
+    /\ writeComplete' = IF Needs(stagedMark, readMark', EncodingOf(encodingSetting)) THEN 0 ELSE 1
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, attempt,
-                   renameResult, diskMark, reported, saved, bodyIntact, restoreReported,
-                   renameRan, newerBytesKept, retrySawChange, writeComplete>>
+                   renameResult, reported, saved, bodyIntact, restoreReported,
+                   renameRan, newerBytesKept, retrySawChange, extBom>>
 
 \* Another writer replaces the file after the read and before the compare.
 ExternalEarly ==
@@ -188,7 +185,8 @@ ExternalEarly ==
     /\ external' = "early"
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
                    attempt, renameResult, readMark, diskMark, reported, saved, bodyIntact,
-                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete>>
+                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete,
+                   extBom>>
 
 \* Another writer replaces the file after the compare saw it fresh.
 ExternalLate ==
@@ -197,7 +195,8 @@ ExternalLate ==
     /\ external' = "late"
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
                    attempt, renameResult, readMark, diskMark, reported, saved, bodyIntact,
-                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete>>
+                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete,
+                   extBom>>
 
 \* Another writer replaces the file during the delay before the retry compare.
 ExternalRetry ==
@@ -207,7 +206,8 @@ ExternalRetry ==
     /\ external' = "retry"
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
                    attempt, renameResult, readMark, diskMark, reported, saved, bodyIntact,
-                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete>>
+                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete,
+                   extBom>>
 
 \* The compare reads the target. A write that already landed stops the restore
 \* here: the save keeps the newer body, reports the change and completes.
@@ -224,7 +224,7 @@ DoCompare ==
     /\ attempt' = IF attempt = 1 THEN 2 ELSE attempt
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, external,
                    renameResult, readMark, diskMark, reported, saved, bodyIntact,
-                   renameRan>>
+                   renameRan, extBom>>
 
 \* The rename swaps the temp file in. It either lands or fails. A transient
 \* failure on the first attempt goes back to the compare.
@@ -245,7 +245,7 @@ DoRename ==
     /\ newerBytesKept' =
         IF renameResult' = "ok" /\ external \in {"early", "late", "retry"} THEN 0 ELSE 1
     /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, external,
-                   readMark, reported, saved, retrySawChange>>
+                   readMark, reported, saved, retrySawChange, extBom>>
 
 Spec == Init /\ [][SaveWrite \/ ExternalPreRead \/ BaselineRead \/ ExternalEarly \/
                  ExternalLate \/ ExternalRetry \/ DoCompare \/ DoRename]_vars
@@ -258,6 +258,7 @@ TypeOK ==
     /\ encodingSetting \in {"unset", "utf8", "utf16", "utf32"}
     /\ compare \in {"unread", "read", "fresh", "stale"}
     /\ external \in {"none", "preRead", "inSnap", "early", "late", "retry"}
+    /\ extBom \in {0, 1}
     /\ attempt \in {0, 1, 2}
     /\ renameResult \in {"none", "ok", "fails"}
     /\ readMark \in {0, 1}
