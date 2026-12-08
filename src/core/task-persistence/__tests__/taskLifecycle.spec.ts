@@ -6,6 +6,7 @@ import {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	parentAwaitsChild,
 	parentStillAwaitsChild,
 	settleRejectedCreateSubtaskAction,
 } from "../taskLifecycle"
@@ -93,6 +94,16 @@ describe("task lifecycle transitions", () => {
 			awaitingChildId: undefined,
 		})
 	})
+
+	it.each(["interrupted", "completed", undefined] as const)(
+		"rejects child completion when the matching parent has status %s",
+		(status) => {
+			const parent = item("parent", { status, awaitingChildId: "child" })
+			const child = item("child", { parentTaskId: "parent" })
+
+			expect(() => completeDelegatedChild(parent, child, "result")).toThrow(LifecycleTransitionError)
+		},
+	)
 
 	it("abandons only an interrupted child and clears both sides of the live link", () => {
 		const parent = item("parent", { status: "delegated", awaitingChildId: "child", delegatedToId: "child" })
@@ -194,7 +205,9 @@ describe("parentStillAwaitsChild", () => {
 			const parent = item("parent", { status, awaitingChildId: "child" })
 			const child = item("child", { parentTaskId: "parent" })
 
-			expect(parentStillAwaitsChild(child, () => parent)).toBe(status === "active" || status === "delegated")
+			const expected = status === "active" || status === "delegated"
+			expect(parentAwaitsChild(parent, child.id)).toBe(expected)
+			expect(parentStillAwaitsChild(child, () => parent)).toBe(expected)
 		},
 	)
 
@@ -216,6 +229,7 @@ describe("parentStillAwaitsChild", () => {
 		const parent = item("parent", { status: "delegated", awaitingChildId: "other-child" })
 		const child = item("child", { parentTaskId: "parent" })
 
+		expect(parentAwaitsChild(parent, child.id)).toBe(false)
 		expect(parentStillAwaitsChild(child, (id) => (id === "parent" ? parent : undefined))).toBe(false)
 	})
 
@@ -223,6 +237,7 @@ describe("parentStillAwaitsChild", () => {
 		const parent = item("parent", { status: "delegated", awaitingChildId: undefined })
 		const child = item("child", { parentTaskId: "parent" })
 
+		expect(parentAwaitsChild(parent, child.id)).toBe(false)
 		expect(parentStillAwaitsChild(child, (id) => (id === "parent" ? parent : undefined))).toBe(false)
 	})
 
@@ -235,6 +250,7 @@ describe("parentStillAwaitsChild", () => {
 	it("does not see a missing parent record", () => {
 		const child = item("child", { parentTaskId: "parent" })
 
+		expect(parentAwaitsChild(undefined, child.id)).toBe(false)
 		expect(parentStillAwaitsChild(child, () => undefined)).toBe(false)
 	})
 })

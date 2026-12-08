@@ -10,6 +10,7 @@ import { t } from "../../i18n"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import { sanitizeToolUseId } from "../../utils/tool-id"
+import { parentAwaitsChild } from "../task-persistence/taskLifecycle"
 
 interface AttemptCompletionParams {
 	result: string
@@ -123,10 +124,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							historyLookupTaskId = task.parentTaskId
 							const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
 
-							if (
-								(parentHistory?.status === "delegated" || parentHistory?.status === "active") &&
-								parentHistory?.awaitingChildId === task.taskId
-							) {
+							if (parentAwaitsChild(parentHistory, task.taskId)) {
 								const pendingActionId = toolCallId ? sanitizeToolUseId(toolCallId) : undefined
 								if (pendingActionId) {
 									const pendingAction: PendingTaskAction = {
@@ -163,14 +161,6 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 									askFinishSubTaskApproval,
 									pushToolResult,
 								)
-								if (delegation === "delegated") {
-									task.emitFinalTokenUsageUpdate()
-									provider.emitDelegatedTaskCompleted(
-										task.taskId,
-										task.getTokenUsage(),
-										task.toolUsage,
-									)
-								}
 								if (delegation !== "continue") return
 							} else {
 								// Parent already detached, such as when the user cancelled this child.
@@ -239,11 +229,6 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							askFinishSubTaskApproval,
 							pushToolResult,
 						)
-
-						if (delegation === "delegated") {
-							task.emitFinalTokenUsageUpdate()
-							provider.emitDelegatedTaskCompleted(task.taskId, task.getTokenUsage(), task.toolUsage)
-						}
 
 						if (delegation !== "continue") {
 							return
@@ -325,6 +310,8 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		}
 
 		pushToolResult("")
+		task.emitFinalTokenUsageUpdate()
+		provider.emitDelegatedTaskCompleted(task.taskId, task.getTokenUsage(), task.toolUsage)
 		return "delegated"
 	}
 
@@ -339,10 +326,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		}
 		try {
 			const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
-			return (
-				(parentHistory?.status === "delegated" || parentHistory?.status === "active") &&
-				parentHistory?.awaitingChildId === task.taskId
-			)
+			return parentAwaitsChild(parentHistory, task.taskId)
 		} catch {
 			return false
 		}

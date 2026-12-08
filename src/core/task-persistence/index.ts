@@ -21,6 +21,7 @@ export {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	parentAwaitsChild,
 	parentStillAwaitsChild,
 	settleRejectedCreateSubtaskAction,
 	type HistoryItemStatus,

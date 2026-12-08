@@ -271,38 +271,45 @@ describe("subtask return production contract (#2677)", () => {
 			fresh.dispose()
 		}
 	})
-	it("keeps a child retryable when both handoffs fail and the real completion listener runs", async () => {
-		const completed = vi.fn()
-		provider.on(RooCodeEventName.TaskCompleted, completed)
-		vi.spyOn(taskMessages, "readTaskMessages")
-			.mockRejectedValueOnce(new Error("first parent read failure"))
-			.mockRejectedValueOnce(new Error("second parent read failure"))
-		const presenting = presentAssistantMessage(child, {}).then(
-			() => undefined,
-			(error: unknown) => error,
-		)
-		const asks = ["tool", "completion_result", "tool"] as const
-		for (const [index, ask] of asks.entries()) {
-			await waitForAsk(child, index + 1, ask)
-			child.approveAsk()
-		}
-		expect(await presenting).toBeUndefined()
-		await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1))
-		const saved = savedCompletion(storage)
-		expect(saved.child.status).toBe("active")
-		expect(saved.parent).toMatchObject({ status: "delegated", awaitingChildId: "child" })
-		expect(saved.ui).toBe("[]")
+	it.each(["active", "delegated"] as const)(
+		"keeps a child retryable when both handoffs fail and its %s parent still awaits it",
+		async (parentStatus) => {
+			await provider["taskHistoryStore"].atomicReadAndUpdate("parent", (item) => ({
+				...item,
+				status: parentStatus,
+			}))
+			const completed = vi.fn()
+			provider.on(RooCodeEventName.TaskCompleted, completed)
+			vi.spyOn(taskMessages, "readTaskMessages")
+				.mockRejectedValueOnce(new Error("first parent read failure"))
+				.mockRejectedValueOnce(new Error("second parent read failure"))
+			const presenting = presentAssistantMessage(child, {}).then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+			const asks = ["tool", "completion_result", "tool"] as const
+			for (const [index, ask] of asks.entries()) {
+				await waitForAsk(child, index + 1, ask)
+				child.approveAsk()
+			}
+			expect(await presenting).toBeUndefined()
+			await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1))
+			const saved = savedCompletion(storage)
+			expect(saved.child.status).toBe("active")
+			expect(saved.parent).toMatchObject({ status: parentStatus, awaitingChildId: "child" })
+			expect(saved.ui).toBe("[]")
 
-		await prepareCompletion(child, "finish-child-again")
-		const retrying = presentAssistantMessage(child, {}).then(
-			() => undefined,
-			(error: unknown) => error,
-		)
-		await waitForAsk(child, 4, "tool")
-		child.approveAsk()
-		expect(await retrying).toBeUndefined()
-		expect(savedCompletion(storage).child.status).toBe("completed")
-		expect(savedCompletion(storage).parent.awaitingChildId).toBeUndefined()
-		await vi.waitFor(() => expect(parent?.resumeAfterDelegation).toHaveBeenCalledTimes(1))
-	})
+			await prepareCompletion(child, "finish-child-again")
+			const retrying = presentAssistantMessage(child, {}).then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+			await waitForAsk(child, 4, "tool")
+			child.approveAsk()
+			expect(await retrying).toBeUndefined()
+			expect(savedCompletion(storage).child.status).toBe("completed")
+			expect(savedCompletion(storage).parent.awaitingChildId).toBeUndefined()
+			await vi.waitFor(() => expect(parent?.resumeAfterDelegation).toHaveBeenCalledTimes(1))
+		},
+	)
 })

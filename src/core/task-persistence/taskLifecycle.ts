@@ -84,7 +84,7 @@ export function completeDelegatedChild(
 	child: HistoryItem,
 	completionResultSummary: string,
 ): { parent: HistoryItem; child: HistoryItem } {
-	if ((parent.status !== "delegated" && parent.status !== "active") || parent.awaitingChildId !== child.id) {
+	if (!parentAwaitsChild(parent, child.id)) {
 		throw new LifecycleTransitionError(`Task ${parent.id} is not delegated to child ${child.id}`)
 	}
 	assertValidTransition(child.status, "completed")
@@ -146,9 +146,13 @@ export function parentStillAwaitsChild(
 	if (!child.parentTaskId) {
 		return false
 	}
-	const parent = getParent(child.parentTaskId)
+	return parentAwaitsChild(getParent(child.parentTaskId), child.id)
+}
+
+/** Checks whether the parent still owns the return from this child. */
+export function parentAwaitsChild(parent: HistoryItem | undefined, childTaskId: string): boolean {
 	if (!parent) {
 		return false
 	}
-	return (parent.status === "delegated" || parent.status === "active") && parent.awaitingChildId === child.id
+	return (parent.status === "delegated" || parent.status === "active") && parent.awaitingChildId === childTaskId
 }
