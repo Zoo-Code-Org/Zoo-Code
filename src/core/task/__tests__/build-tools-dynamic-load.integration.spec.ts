@@ -108,6 +108,21 @@ describe("MCP tool status", () => {
 		expect(provider.postStateToWebviewWithoutClineMessages).toHaveBeenCalledTimes(1)
 	})
 
+	it.each([
+		{ initialK: 3, status: null },
+		{ initialK: 2, status: 2 },
+	])("reports $status of 3 gated tools with initialK $initialK", async ({ initialK, status }) => {
+		const { task, options } = setup(3)
+		await buildNativeToolsArrayWithRestrictions({
+			...options,
+			mcpDynamicLoadThreshold: 0,
+			mcpDynamicLoadInitialK: initialK,
+		})
+
+		expect(task.initializeAttachedMcpTools).toHaveBeenCalled()
+		expect(task.mcpToolStatus.value?.attachedToolNames.length ?? null).toBe(status)
+	})
+
 	it("clears the status when a later build is at the threshold", async () => {
 		const { server, task, options, provider } = setup(100)
 		await buildNativeToolsArrayWithRestrictions(options)

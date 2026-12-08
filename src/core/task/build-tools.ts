@@ -175,7 +175,8 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		// Gemini also receives only attached MCP definitions, not the full catalog.
 		advertisedMcpTools = inAttachOrder(mcpTools, attached)
 	}
-	reportMcpToolStatus?.(gated ? { attachedToolNames: filteredMcpTools.map(getToolName), totalScoped } : null)
+	const partial = gated && filteredMcpTools.length < totalScoped
+	reportMcpToolStatus?.(partial ? { attachedToolNames: filteredMcpTools.map(getToolName), totalScoped } : null)
 
 	// Add custom tools if they are available and the experiment is enabled.
 	let nativeCustomTools: OpenAI.Chat.ChatCompletionFunctionTool[] = []

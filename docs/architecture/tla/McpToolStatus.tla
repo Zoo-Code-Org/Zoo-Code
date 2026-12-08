@@ -8,24 +8,29 @@
 \* Failure: an older build replaces the result of a newer build. Invariant: LatestWins.
 \* Failure: a late post without messages brings the status of the previous task. Invariant: Fresh.
 \* Failure: a post reads the status before an await and delivers an old value. Invariant: Fresh.
+\* Failure: the chat shows "3 of 3" when the gate sends all allowed tools. Invariant: Partial.
+\* PR 2763 r4834700393. Expect: the code before the fix (HideFull FALSE) fails Partial.
 \* Oracles: ranking and the gate give any result. One snapshot can arrive after a task switch.
 \* Expect (before the code): each removed guard fails its invariant.
 \* Added after the first run: Snapshot and Deliver, after a read of mergeExtensionState and its tests.
 \* Found: with those actions, the first design failed Fresh (old value after an await). Fixed by ReadLast.
-\* Result: the fixed model passes. All five sabotage configs fail.
-\* Replay: DropStale, PostOnChange, SendNull, ReadLast, and CheckTask each fail a test when removed.
+\* Result: the fixed model passes. All six sabotage configs fail. ShowFull fails Partial in one build.
+\* Replay: DropStale, PostOnChange, SendNull, ReadLast, CheckTask, and HideFull each fail a test when removed.
+\* ShowFull replay: 3 gated tools with initialK 3 reported 3 of 3 before the fix in build-tools.
 \* Tests: mcpToolStatus.property.spec.ts, build-tools-dynamic-load, ClineProvider, and ExtensionStateContext.
 \* Test gap found: the first property test passed without DropStale. It now checks each later step.
-\* Review counts: covered 0, added 0, gap 0. Cost: each run takes less than 5 seconds.
+\* Review counts: covered 0, added 1 (r4834700393), gap 1 (r4834700385: doc prose). Cost: each run takes less than 5 seconds.
 EXTENDS Naturals
 
-CONSTANTS SendNull, DropStale, PostOnChange, CheckTask, ReadLast
+CONSTANTS SendNull, DropStale, PostOnChange, CheckTask, ReadLast, HideFull
 VARIABLES current, status, started, newest, pending, shown, late
 vars == <<current, status, started, newest, pending, shown, late>>
 
 Tasks == {1, 2}
-\* "none" means that the gate did not run. The other values are two different selections.
-Results == {"none", "a", "b"}
+\* Gate oracle: it did not run, it sent all allowed tools, or it sent one of two partial selections.
+Gates == {"ungated", "full", "a", "b"}
+\* The reported status. "none" is null, which hides the indicator.
+Report(gate) == IF gate = "ungated" \/ (HideFull /\ gate = "full") THEN "none" ELSE gate
 MaxBuilds == 2
 
 Init ==
@@ -43,8 +48,9 @@ Begin(t) ==
     /\ pending' = pending \cup {<<t, started[t] + 1>>}
     /\ UNCHANGED <<current, status, newest, shown, late>>
 
-Finish(b, result) ==
-    LET t == b[1]
+Finish(b, gate) ==
+    LET result == Report(gate)
+        t == b[1]
         seq == b[2]
         accept == ~DropStale \/ seq = started[t]
         next == IF accept THEN [status EXCEPT ![t] = result] ELSE status
@@ -78,7 +84,7 @@ Deliver ==
 Next ==
     \/ Snapshot \/ Deliver
     \/ \E t \in Tasks : Begin(t) \/ Switch(t)
-    \/ \E b \in pending, result \in Results : Finish(b, result)
+    \/ \E b \in pending, gate \in Gates : Finish(b, gate)
 
 Spec == Init /\ [][Next]_vars
 
@@ -86,4 +92,6 @@ Fresh == shown = status[current]
 \* A newer build that is still pending makes an older result obsolete.
 LatestWins ==
     \A t \in Tasks : newest[t].seq = started[t] => status[t] = newest[t].value
+\* The indicator shows only a partial selection.
+Partial == shown # "full"
 ====
