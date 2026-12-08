@@ -2693,11 +2693,40 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
+	/**
+	 * A cancellation landing during a condense request must not let its result
+	 * reach the history: the summarization call settles (or the truncation
+	 * fallback returns) after the abort latch is set, and applying it would
+	 * rewrite a cancelled task's history.
+	 */
+	private assertContextManagementNotAborted(): void {
+		if (this.abort || this.abandoned) {
+			throw new Error(
+				`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during context management`,
+			)
+		}
+	}
+
 	public async condenseContext(): Promise<void> {
 		const endApiWork = this.beginApiWork()
+		// A manual condense usually runs outside any streaming request, so the
+		// request-scoped controller the cancellation drain aborts is unset. Own
+		// one for this call when none is live: without it the summarization
+		// request runs with no abort signal and a cancel cannot stop it.
+		const condenseAbortController = this.currentRequestAbortController ?? new AbortController()
+		const ownsCondenseAbortController = this.currentRequestAbortController === undefined
+		if (ownsCondenseAbortController) {
+			this.currentRequestAbortController = condenseAbortController
+		}
 		try {
 			await this.condenseContextWithActiveApi()
 		} finally {
+			// cancelCurrentRequest clears the field on abort; only a completed
+			// call that still owns the field clears it here. A borrowed live
+			// controller belongs to its streaming request and stays.
+			if (ownsCondenseAbortController && this.currentRequestAbortController === condenseAbortController) {
+				this.currentRequestAbortController = undefined
+			}
 			endApiWork()
 		}
 	}
@@ -5652,6 +5681,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			allTools = toolsResult.tools
 		}
 
+		// The recovery condense must be cancellable like the other condense
+		// entry points: own a condense-scoped controller when none is live, so
+		// the cancellation drain can abort the summarization call.
+		const condenseAbortController = this.currentRequestAbortController ?? new AbortController()
+		const ownsCondenseAbortController = this.currentRequestAbortController === undefined
+		if (ownsCondenseAbortController) {
+			this.currentRequestAbortController = condenseAbortController
+		}
+
 		// Build metadata with tools and taskId for the condensing API call
 		const metadata: ApiHandlerCreateMessageMetadata = {
 			mode,
@@ -5701,6 +5739,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				useAvailableInputForContextPercent,
 			})
 
+			this.assertContextManagementNotAborted()
+
 			if (truncateResult.summary) {
 				this.armInstructionRefresh()
 			}
@@ -5709,6 +5749,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 			await this.reportContextManagementResult(truncateResult)
 		} finally {
+			// The condense is done or failed: an owned condense-scoped
+			// controller must not outlive it, or a later cancellation would
+			// abort a request nobody consumes.
+			if (ownsCondenseAbortController && this.currentRequestAbortController === condenseAbortController) {
+				this.currentRequestAbortController = undefined
+			}
 			// Notify webview that context management is complete (removes in-progress spinner)
 			// IMPORTANT: Must always be sent to dismiss the spinner, even on error
 			await this.providerRef
@@ -5915,6 +5961,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				}
 			}
 
+			// The condense request must be cancellable: the request-scoped
+			// controller the cancellation drain aborts does not exist between
+			// requests (cleared with the previous stream), so a condense issued
+			// here would run with no abort signal and keep burning tokens after
+			// a cancel. Own one when none is live; the streaming request below
+			// replaces it with its own controller.
+			const condenseAbortController = this.currentRequestAbortController ?? new AbortController()
+			const ownsCondenseAbortController = this.currentRequestAbortController === undefined
+			if (ownsCondenseAbortController) {
+				this.currentRequestAbortController = condenseAbortController
+			}
+
 			// Build metadata with tools and taskId for the condensing API call
 			const contextMgmtMetadata: ApiHandlerCreateMessageMetadata = {
 				mode,
@@ -5967,6 +6025,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					rooIgnoreController: this.rooIgnoreController,
 					useAvailableInputForContextPercent,
 				})
+				this.assertContextManagementNotAborted()
 				if (truncateResult.summary) {
 					this.armInstructionRefresh()
 				}
@@ -5981,6 +6040,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					systemPrompt = await this.getSystemPrompt(state, requestModelInfo, instructionFailures)
 				}
 			} finally {
+				// The condense is done or failed: an owned condense-scoped
+				// controller must not outlive it, or a later cancellation would
+				// abort a request nobody consumes.
+				if (ownsCondenseAbortController && this.currentRequestAbortController === condenseAbortController) {
+					this.currentRequestAbortController = undefined
+				}
 				// Notify webview that context management is complete (sets isCondensing = false)
 				// This removes the in-progress spinner and allows the completed result to show
 				// IMPORTANT: Must always be sent to dismiss the spinner, even on error
