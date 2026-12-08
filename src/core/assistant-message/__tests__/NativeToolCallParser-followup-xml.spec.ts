@@ -524,4 +524,43 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 
 		expect(nativeArgs).toBeNull()
 	})
+
+	it("records rejected spans for scalar JSON payloads (review 4848586559)", () => {
+		// The walker's number and literal branches: a scalar payload parses
+		// but is not an array, so the span is recorded and a later
+		// standalone wrapper still recovers.
+		const scalarPayloads = ["123", "-1.5e-3", "2.5e+10", "0.25", "true", "false", "null"]
+		for (const payload of scalarPayloads) {
+			const nativeArgs = nativeArgsOf({
+				question: `Q?<parameter name="follow_up">${payload} </parameter> then <follow_up>[{"text":"A"}]</follow_up>`,
+			})
+
+			expect(nativeArgs).not.toBeNull()
+			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+		}
+
+		// A scalar payload with no standalone wrapper stays rejected.
+		for (const payload of scalarPayloads) {
+			const result = NativeToolCallParser.parseToolCall(
+				makeToolCall({ question: `Q?<parameter name="follow_up">${payload}</parameter>` }),
+			)
+			expect(result).toBeNull()
+		}
+	})
+
+	it("rejects payloads whose value never completes (review 4848586559)", () => {
+		// An unterminated top-level string and an unterminated in-bracket
+		// string both walk past the bound: no parse attempts, plain reject.
+		const unterminated = [
+			'Q?<parameter name="follow_up">"never closed </parameter>',
+			'Q?<follow_up>[{"a":"x</follow_up>',
+			'Q?<parameter name="follow_up">1. </parameter>',
+			'Q?<parameter name="follow_up">1e </parameter>',
+			'Q?<parameter name="follow_up">1e+ </parameter>',
+		]
+		for (const question of unterminated) {
+			const result = NativeToolCallParser.parseToolCall(makeToolCall({ question }))
+			expect(result).toBeNull()
+		}
+	})
 })
