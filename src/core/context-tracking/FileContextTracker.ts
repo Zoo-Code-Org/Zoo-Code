@@ -164,6 +164,10 @@ export class FileContextTracker {
 				// A read that did not complete is not evidence that no metadata
 				// exists. Saving here would discard committed entries, so keep the
 				// committed file and report that the update was skipped.
+				// The in-memory bookkeeping is not metadata: skip only the save.
+				// Without the edit-origin marker a watcher event for Roo's own
+				// write is classified as a user edit.
+				this.recordInMemoryTracking(filePath, source)
 				console.error("Skipped task metadata save: the metadata read did not complete")
 				return
 			}
@@ -200,15 +204,12 @@ export class FileContextTracker {
 				// user_edited: The user has edited the file
 				case "user_edited":
 					newEntry.user_edit_date = now
-					this.recentlyModifiedFiles.add(filePath)
 					break
 
 				// roo_edited: Roo has edited the file
 				case "roo_edited":
 					newEntry.roo_read_date = now
 					newEntry.roo_edit_date = now
-					this.checkpointPossibleFiles.add(filePath)
-					this.markFileAsEditedByRoo(filePath)
 					break
 
 				// read_tool/file_mentioned: Roo has read the file via a tool or file mention
@@ -218,10 +219,32 @@ export class FileContextTracker {
 					break
 			}
 
+			this.recordInMemoryTracking(filePath, source)
 			metadata.files_in_context.push(newEntry)
 			await this.saveTaskMetadata(taskId, metadata)
 		} catch (error) {
 			console.error("Failed to add file to metadata:", error)
+		}
+	}
+
+	// Records the in-memory effect of a tracking call. This runs even when the
+	// metadata read fails: the edit-origin marker is what tells a later watcher
+	// event that the change came from Roo and not from the user.
+	private recordInMemoryTracking(filePath: string, source: RecordSource) {
+		switch (source) {
+			case "user_edited":
+				this.recentlyModifiedFiles.add(filePath)
+				break
+
+			case "roo_edited":
+				this.checkpointPossibleFiles.add(filePath)
+				this.markFileAsEditedByRoo(filePath)
+				break
+
+			// read_tool/file_mentioned have no in-memory effect.
+			case "read_tool":
+			case "file_mentioned":
+				break
 		}
 	}
 

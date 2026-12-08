@@ -2,10 +2,28 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import * as fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
+import * as vscode from "vscode"
 
 import { FileContextTracker } from "../FileContextTracker"
 import type { FileMetadataEntry, TaskMetadata } from "../FileContextTrackerTypes"
 import type { ClineProvider } from "../../webview/ClineProvider"
+
+// Injects one filesystem failure without replacing the read-recovery protocol.
+// Only the path in `failPath` rejects; every other call reaches the real module.
+const fsFault = vi.hoisted(() => ({ failPath: null as string | null, code: "EIO" }))
+
+vi.mock("fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("fs/promises")>()
+	return {
+		...actual,
+		readFile: async (...args: Parameters<typeof actual.readFile>) => {
+			if (fsFault.failPath !== null && String(args[0]) === fsFault.failPath) {
+				throw Object.assign(new Error(`${fsFault.code}: injected read failure`), { code: fsFault.code })
+			}
+			return actual.readFile(...args)
+		},
+	}
+})
 
 vi.mock("vscode", () => ({
 	workspace: {
@@ -55,6 +73,7 @@ describe("FileContextTracker metadata read recovery", () => {
 	} as unknown as ClineProvider
 
 	beforeEach(async () => {
+		fsFault.failPath = null
 		root = await fs.mkdtemp(path.join(os.tmpdir(), "fct-2177-"))
 		taskDir = path.join(root, "tasks", TASK_ID)
 		await fs.mkdir(taskDir, { recursive: true })
@@ -144,6 +163,62 @@ describe("FileContextTracker metadata read recovery", () => {
 		await tracker.addFileToFileContextTracker(TASK_ID, "/workspace/second.ts", "read_tool")
 
 		expect(await fs.readFile(metadataPath, "utf8")).toBe(torn)
+	})
+
+	// Reviewer finding 4840936989: a read that fails with EIO must not be
+	// classified as missing, so the committed bytes stay unchanged.
+	it.each(["EIO", "EACCES"])("keeps the committed bytes when the metadata read fails with %s", async (code) => {
+		const metadataPath = path.join(taskDir, METADATA_FILE)
+		const committed = JSON.stringify(makeMetadata(["/workspace/committed.ts"]))
+		await fs.writeFile(metadataPath, committed)
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+		fsFault.failPath = metadataPath
+		fsFault.code = code
+
+		await tracker.addFileToFileContextTracker(TASK_ID, "/workspace/added.ts", "read_tool")
+
+		fsFault.failPath = null
+		expect(await fs.readFile(metadataPath, "utf8")).toBe(committed)
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Skipped task metadata save"))
+		expect(await fs.readdir(taskDir)).toStrictEqual([METADATA_FILE])
+	})
+
+	// Reviewer finding 4840936999: Roo's write must keep its edit-origin marker
+	// even when the metadata read fails, or the watcher reports it as a user edit.
+	it("keeps Roo's write out of the user-edit report when the metadata read fails", async () => {
+		await fs.writeFile(path.join(taskDir, METADATA_FILE), '{"files_in_context": [')
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+		const changeHandlers: Array<() => void> = []
+		vi.mocked(vscode.workspace.createFileSystemWatcher).mockImplementation(
+			() =>
+				// Double assertion: the double provides only onDidChange, onDidCreate,
+				// onDidDelete and dispose, which is all setupFileWatcher uses.
+				({
+					onDidChange: (handler: () => void) => {
+						changeHandlers.push(handler)
+						return { dispose: () => {} }
+					},
+					onDidCreate: () => ({ dispose: () => {} }),
+					onDidDelete: () => ({ dispose: () => {} }),
+					dispose: () => {},
+				}) as unknown as vscode.FileSystemWatcher,
+		)
+
+		const rooPath = "/workspace/roo-write.ts"
+		const userPath = "/workspace/user-write.ts"
+		await tracker.trackFileContext(rooPath, "roo_edited")
+		await tracker.trackFileContext(userPath, "read_tool")
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Skipped task metadata save"))
+
+		// One watcher per tracked file: Roo's write first, then the user's file.
+		expect(changeHandlers).toHaveLength(2)
+		const [rooChange, userChange] = changeHandlers
+
+		rooChange()
+		expect(tracker.getAndClearRecentlyModifiedFiles()).toStrictEqual([])
+
+		userChange()
+		expect(tracker.getAndClearRecentlyModifiedFiles()).toStrictEqual([userPath])
 	})
 
 	// Property: over the reachable recovery inputs, the read returns exactly the
