@@ -160,6 +160,22 @@ describe("getBedrockInferenceModelId", () => {
 			false,
 			`eu.${regionalOnlyModel}`,
 		],
+		[
+			"strips the GovCloud prefix, so the routing options decide",
+			`us-gov.${regionalOnlyModel}`,
+			"us-gov-west-1",
+			false,
+			false,
+			regionalOnlyModel,
+		],
+		[
+			"replaces the old GovCloud prefix with the AWS prefix",
+			`ug.${regionalOnlyModel}`,
+			"us-gov-west-1",
+			true,
+			false,
+			`us-gov.${regionalOnlyModel}`,
+		],
 		["keeps the model ID when no region is given", regionalOnlyModel, undefined, true, false, regionalOnlyModel],
 		[
 			"keeps the model ID for an unmapped region",

@@ -796,8 +796,8 @@ export const AWS_INFERENCE_PROFILE_MAPPING: Array<[string, string]> = [
 	["ap-southeast-4", "au."],
 	// Japan regions (Tokyo and Osaka) → jp. inference profile (13 chars)
 	["ap-northeast-", "jp."],
-	// US Government Cloud → ug. inference profile (7 chars)
-	["us-gov-", "ug."],
+	// US GovCloud regions → us-gov. inference profile (7 chars)
+	["us-gov-", "us-gov."],
 	// Americas regions → us. inference profile (3 chars)
 	["us-", "us."],
 	// Europe regions → eu. inference profile (3 chars)
@@ -930,7 +930,8 @@ export const BEDROCK_SERVICE_TIER_PRICING = {
 
 /** Removes a geographic or global inference-profile prefix, for example `eu.` or `global.`. */
 export function stripBedrockInferencePrefix(modelId: string): string {
-	const prefix = ["global.", ...AWS_INFERENCE_PROFILE_MAPPING.map(([, prefix]) => prefix)].find((prefix) =>
+	// Zoo Code used "ug." for GovCloud before AWS's "us-gov.", so a model ID with "ug." still works.
+	const prefix = ["global.", "ug.", ...AWS_INFERENCE_PROFILE_MAPPING.map(([, prefix]) => prefix)].find((prefix) =>
 		modelId.startsWith(prefix),
 	)
 	return prefix ? modelId.slice(prefix.length) : modelId
