@@ -1,4 +1,4 @@
-// Property test for docs/architecture/tla/McpToolStatus.tla: LatestWins and Fresh.
+// Property test for docs/architecture/tla/McpToolStatus.tla: LatestWins, ObsoleteIgnored, and Fresh.
 import type { McpToolStatus } from "@roo-code/types"
 import { McpToolStatusTracker } from "../mcpToolStatus"
 
@@ -37,8 +37,11 @@ describe("McpToolStatusTracker", () => {
 				if (step.kind === "begin") {
 					reports.push(tracker.begin())
 				} else {
+					const before = tracker.value
 					reports[step.build](step.result)
 					finished.set(step.build, step.result)
+					// ObsoleteIgnored: it holds while the newest build is pending too.
+					if (step.build !== reports.length - 1) expect(tracker.value).toBe(before)
 				}
 				// LatestWins: it holds from the end of the newest build until the next build starts.
 				const newest = reports.length - 1

@@ -6,6 +6,8 @@
 \* Failure: the webview shows the status of another task. Invariant: Fresh.
 \* Failure: a status change does not reach the webview. Invariant: Fresh.
 \* Failure: an older build replaces the result of a newer build. Invariant: LatestWins.
+\* Failure: an older build writes its result while the newest build is pending. Property: ObsoleteIgnored.
+\* PR 2763 r4836218187. Expect: StalePending passes LatestWins and fails ObsoleteIgnored.
 \* Failure: a late post without messages brings the status of the previous task. Invariant: Fresh.
 \* Failure: a post reads the status before an await and delivers an old value. Invariant: Fresh.
 \* Failure: the chat shows "3 of 3" when the gate sends all allowed tools. Invariant: Partial.
@@ -14,15 +16,18 @@
 \* Expect (before the code): each removed guard fails its invariant.
 \* Added after the first run: Snapshot and Deliver, after a read of mergeExtensionState and its tests.
 \* Found: with those actions, the first design failed Fresh (old value after an await). Fixed by ReadLast.
-\* Result: the fixed model passes. All six sabotage configs fail. ShowFull fails Partial in one build.
+\* Result: the fixed model passes. All seven sabotage configs fail. ShowFull fails Partial in one build.
+\* StalePending passed Fresh, LatestWins, and Partial before ObsoleteIgnored. The production guard already holds.
 \* Replay: DropStale, PostOnChange, SendNull, ReadLast, CheckTask, and HideFull each fail a test when removed.
 \* ShowFull replay: 3 gated tools with initialK 3 reported 3 of 3 before the fix in build-tools.
 \* Tests: mcpToolStatus.property.spec.ts, build-tools-dynamic-load, ClineProvider, and ExtensionStateContext.
 \* Test gap found: the first property test passed without DropStale. It now checks each later step.
-\* Review counts: covered 0, added 1 (r4834700393), gap 1 (r4834700385: doc prose). Cost: each run takes less than 5 seconds.
+\* Test gap found: the property test passed a tracker that accepts stale results while the newest build is pending.
+\* It now checks that each obsolete completion leaves the value unchanged.
+\* Review counts: covered 0, added 2 (r4834700393, r4836218187), gap 1 (r4834700385: doc prose). Cost: each run takes less than 5 seconds.
 EXTENDS Naturals
 
-CONSTANTS SendNull, DropStale, PostOnChange, CheckTask, ReadLast, HideFull
+CONSTANTS SendNull, DropStale, PostOnChange, CheckTask, ReadLast, HideFull, StalePending
 VARIABLES current, status, started, newest, pending, shown, late
 vars == <<current, status, started, newest, pending, shown, late>>
 
@@ -52,7 +57,7 @@ Finish(b, gate) ==
     LET result == Report(gate)
         t == b[1]
         seq == b[2]
-        accept == ~DropStale \/ seq = started[t]
+        accept == ~DropStale \/ seq = started[t] \/ (StalePending /\ <<t, started[t]>> \in pending)
         next == IF accept THEN [status EXCEPT ![t] = result] ELSE status
     IN
     /\ b \in pending /\ pending' = pending \ {b}
@@ -92,6 +97,9 @@ Fresh == shown = status[current]
 \* A newer build that is still pending makes an older result obsolete.
 LatestWins ==
     \A t \in Tasks : newest[t].seq = started[t] => status[t] = newest[t].value
+\* An obsolete completion leaves the status unchanged, also while the newest build is pending.
+ObsoleteIgnored ==
+    [][\A b \in pending \ pending' : b[2] # started[b[1]] => status'[b[1]] = status[b[1]]]_vars
 \* The indicator shows only a partial selection.
 Partial == shown # "full"
 ====
