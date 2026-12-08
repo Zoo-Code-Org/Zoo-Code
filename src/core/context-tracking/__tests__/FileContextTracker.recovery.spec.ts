@@ -278,7 +278,9 @@ describe("FileContextTracker metadata read recovery", () => {
 
 		expect(delivered).toBe(true)
 		expect(tracker.getAndClearRecentlyModifiedFiles()).toStrictEqual([])
-		expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining("Failed to read task metadata"))
+		// readTaskMetadata logs "Failed to read task metadata:" plus the error, so a
+		// one-argument negative assertion could not match it. Assert no error at all.
+		expect(errorSpy).not.toHaveBeenCalled()
 	})
 
 	// Property: over the reachable recovery inputs, the read returns exactly the
