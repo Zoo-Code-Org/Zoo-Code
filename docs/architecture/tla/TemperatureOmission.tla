@@ -57,6 +57,14 @@
 \* Covered: 0. Added: 0. Gap: 1 (unchanged: the gate stays outside the model
 \* by design; its pin is the strengthened unit test, which now sends a custom
 \* 0.7 on both stream branches).
+\* Round 7 (CR full review 6248290407 on head 3f36dbed6: inline 4846751303 on
+\* zai.ts, inline 4846751293 on the completion tests): the completePrompt sink
+\* of ZaiHandler dropped the declared default for a thinking request, while the
+\* zai thinking rule below already sends the neutral value. Covered: the
+\* DeclaredDefaultKept zai clause; the fix aligns completePrompt with the model.
+\* The zero boundary case in the completion custom-value tests stays a unit-test
+\* pin. Covered: 1. Added: 0. Gap: 1 (the supportsTemperature gates and the
+\* guard boundary cases stay outside the model by design).
 \* Failure: the user turns custom temperature off and a provider still writes a
 \* temperature field (often 0), or overwrites an explicit 0, or writes null; or
 \* a budget-thinking request carries a non-neutral temperature; or a provider

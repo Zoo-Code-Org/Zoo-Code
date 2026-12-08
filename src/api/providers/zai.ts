@@ -153,8 +153,9 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 		const params: ZAiChatCompletionParams = {
 			model,
 			messages: [{ role: "user", content: prompt }],
-			// Only send temperature when the user set a custom value (#242).
-			...(this.options.modelTemperature != null && { temperature: this.options.modelTemperature }),
+			// A thinking request keeps the model's reasoning default when no custom
+			// value is set (#242), matching the thinking stream path above.
+			temperature: this.options.modelTemperature ?? info.defaultTemperature ?? ZAI_DEFAULT_TEMPERATURE,
 			thinking: { type: "enabled", clear_thinking: false },
 			reasoning_effort: reasoningEffort,
 		}

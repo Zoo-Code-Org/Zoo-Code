@@ -792,6 +792,8 @@ describe("ZAiHandler", () => {
 			expect(mockCreate).toHaveBeenCalledWith({
 				model: "glm-5.3",
 				messages: [{ role: "user", content: "prompt" }],
+				// completePrompt is a thinking request; it keeps the declared default (1).
+				temperature: 1,
 				thinking: { type: "enabled", clear_thinking: false },
 				reasoning_effort: "low",
 			})
@@ -811,6 +813,8 @@ describe("ZAiHandler", () => {
 			expect(mockCreate).toHaveBeenCalledWith({
 				model: "glm-5.3-flash",
 				messages: [{ role: "user", content: "prompt" }],
+				// completePrompt is a thinking request; it keeps the declared default (1).
+				temperature: 1,
 				thinking: { type: "enabled", clear_thinking: false },
 				reasoning_effort: "low",
 			})

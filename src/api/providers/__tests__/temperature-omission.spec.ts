@@ -370,11 +370,14 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
-			await make({ modelTemperature: 0.7 }).completePrompt("hello")
-			expect(mockCreate.mock.calls[0][0].temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
+				await make({ modelTemperature }).completePrompt("hello")
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
 
 		it("completePrompt omits temperature when the model info disables it", async () => {
 			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
@@ -520,10 +523,13 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			await make({ modelTemperature: 0.7 }).completePrompt("hello")
-			expect(mockMistralComplete.mock.calls[0][0].temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				await make({ modelTemperature }).completePrompt("hello")
+				expect(mockMistralComplete.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
 	})
 
 	describe("LmStudioHandler", () => {
@@ -564,11 +570,14 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
-			await make({ modelTemperature: 0.7 }).completePrompt("hello")
-			expect(mockCreate.mock.calls[0][0].temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
+				await make({ modelTemperature }).completePrompt("hello")
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
 	})
 
 	describe("AwsBedrockHandler", () => {
@@ -884,11 +893,14 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
-			await make({ modelTemperature: 0.7 }).completePrompt("hello")
-			expect(mockCreate.mock.calls[0][0].temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
+				await make({ modelTemperature }).completePrompt("hello")
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
 
 		it("completePrompt omits temperature when the model info disables it", async () => {
 			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
@@ -935,11 +947,14 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
-			await make({ modelTemperature: 0.7 }).completePrompt("hello")
-			expect(mockCreate.mock.calls[0][0].temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
+				await make({ modelTemperature }).completePrompt("hello")
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
 
 		it("completePrompt omits temperature when supportsTemperature(modelId) is false", async () => {
 			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
@@ -978,11 +993,14 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
-			await make({ modelTemperature: 0.7 }).completePrompt("hello")
-			expect(mockCreate.mock.calls[0][0].temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
+				await make({ modelTemperature }).completePrompt("hello")
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
 
 		it("completePrompt omits temperature when supportsTemperature(modelId) is false", async () => {
 			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
@@ -1019,11 +1037,14 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
-			await make({ modelTemperature: 0.7 }).completePrompt("hello")
-			expect(mockCreate.mock.calls[0][0].temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
+				await make({ modelTemperature }).completePrompt("hello")
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
 
 		it("completePrompt omits temperature when the model info disables it", async () => {
 			mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
@@ -1103,11 +1124,13 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 		})
 
 		it.each([undefined, null])(
-			"I1 (completePrompt, thinking path): omits temperature when custom temperature is %s",
+			"I5 (completePrompt, thinking path): sends the model reasoning default when custom temperature is %s",
 			async (modelTemperature) => {
 				mockCreate.mockResolvedValueOnce(nonStreamingCompletion)
 				await make({ apiModelId: "glm-5.3", modelTemperature }).completePrompt("hello")
-				expect("temperature" in mockCreate.mock.calls[0][0]).toBe(false)
+				// glm-5.3 declares defaultTemperature 1; completePrompt is a thinking
+				// request, so it keeps the declared default like the stream path.
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(1)
 			},
 		)
 
@@ -1181,12 +1204,15 @@ describe("temperature omission (issue #242, TemperatureOmission.tla)", () => {
 			},
 		)
 
-		it("I3 (completePrompt): sends a custom temperature unchanged", async () => {
-			const handler = make({ modelTemperature: 0.7 })
-			const { mockGenerateContent } = installClientMock(handler)
-			await handler.completePrompt("hello")
-			const call = mockGenerateContent.mock.calls[0][0]
-			expect(call.config.temperature).toBe(0.7)
-		})
+		it.each([0, 0.7])(
+			"I3 (completePrompt): sends a custom temperature of %s unchanged",
+			async (modelTemperature) => {
+				const handler = make({ modelTemperature })
+				const { mockGenerateContent } = installClientMock(handler)
+				await handler.completePrompt("hello")
+				const call = mockGenerateContent.mock.calls[0][0]
+				expect(call.config.temperature).toBe(modelTemperature)
+			},
+		)
 	})
 })
