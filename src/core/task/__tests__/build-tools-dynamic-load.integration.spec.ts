@@ -387,6 +387,30 @@ describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsW
 		expect(matches.map(({ name }) => name).filter((name) => !scoped.includes(name))).toEqual([])
 	})
 
+	it("returns no tools when an ungated build ends during the load", async () => {
+		const { server, task, options } = setup(100)
+		server.tools?.push(slackTool)
+		await buildNativeToolsArrayWithRestrictions({ ...options, includeAllToolsWithRestrictions })
+		const router = ToolRouter.getInstance()
+		const rankNow = router.attachInitial.bind(router)
+		let release = () => {}
+		const released = new Promise<void>((resolve) => (release = resolve))
+		const rank = vi.spyOn(router, "attachInitial").mockImplementation(async (...args) => {
+			await released
+			return rankNow(...args)
+		})
+		const load = task.loadMcpTools("send a slack message")
+		await vi.waitFor(() => expect(rank).toHaveBeenCalled())
+		await buildNativeToolsArrayWithRestrictions({
+			...options,
+			disabledTools: ["use_mcp_tool"],
+			includeAllToolsWithRestrictions,
+		})
+		release()
+		expect(await load).toBeUndefined()
+		expect(task.attachedMcpToolNames).not.toContain("mcp--catalog--slack_send")
+	})
+
 	it("drops a loaded tool that leaves the scope", async () => {
 		const { server, task, options } = setup(100)
 		server.tools?.push(slackTool)
