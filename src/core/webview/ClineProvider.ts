@@ -1496,7 +1496,10 @@ export class ClineProvider
 	 * Rehydrates `task` from history only if it is still current when the queued
 	 * step runs, so a navigation queued earlier is never evicted.
 	 */
-	public restartTaskIfCurrent(task: Task): Promise<boolean> {
+	public restartTaskIfCurrent(
+		task: Task,
+		preparedHistory?: HistoryItem & { rootTask?: Task; parentTask?: Task },
+	): Promise<boolean> {
 		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
 			ClineProvider,
 			[() => Promise<boolean>],
@@ -1505,7 +1508,7 @@ export class ClineProvider
 			if (this.getCurrentTask() !== task) {
 				return false
 			}
-			const { historyItem } = await this.getTaskWithId(task.taskId)
+			const historyItem = preparedHistory ?? (await this.getTaskWithId(task.taskId)).historyItem
 			if (this.getCurrentTask() !== task) {
 				return false
 			}
@@ -4539,9 +4542,6 @@ export class ClineProvider
 		// Mark this as a user-initiated cancellation so provider-only rehydration can occur
 		task.setAbortReason("user_cancelled")
 
-		// Capture the current instance to detect if rehydrate already occurred elsewhere
-		const originalInstanceId = task.instanceId
-
 		// Immediately cancel the underlying HTTP request if one is in progress
 		// This ensures the stream fails quickly rather than waiting for network timeout
 		task.cancelCurrentRequest()
@@ -4576,29 +4576,8 @@ export class ClineProvider
 		await abortPromise.catch(() => {})
 		let historyItem = await historyRead
 
-		// Defensive safeguard: if current instance already changed, skip rehydrate
 		const current = this.getCurrentTask()
-		if (current && current.instanceId !== originalInstanceId) {
-			this.log(
-				`[cancelTask] Skipping rehydrate: current instance ${current.instanceId} != original ${originalInstanceId}`,
-			)
-			return
-		}
-
-		// Final race check before rehydrate to avoid duplicate rehydration
-		{
-			const currentAfterCheck = this.getCurrentTask()
-			if (currentAfterCheck && currentAfterCheck.instanceId !== originalInstanceId) {
-				this.log(
-					`[cancelTask] Skipping rehydrate after final check: current instance ${currentAfterCheck.instanceId} != original ${originalInstanceId}`,
-				)
-				return
-			}
-		}
-
-		if (!historyItem) {
-			return
-		}
+		if (!historyItem || (current && current !== task)) return
 
 		if (task.parentTaskId) {
 			try {
@@ -4661,8 +4640,7 @@ export class ClineProvider
 			}
 		}
 
-		// Clears task again, so we need to abortTask manually above.
-		await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask })
+		await this.restartTaskIfCurrent(task, { ...historyItem, rootTask, parentTask })
 	}
 
 	// Clear the current task without treating it as a subtask.
