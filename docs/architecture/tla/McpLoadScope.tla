@@ -25,17 +25,36 @@
 \* Simplified: the scope that a load holds always equals cached. A gated build waits for the load, and
 \*   an ungated build keeps cached. So loading is a flag. Fixed still holds in 40 states.
 \* Cost: each TLC config takes under 1 second. Agent time was not measured.
-CONSTANTS Variant, Tools
+\* Review round 3: PR 2777 thread 4835136063. 0 covered, 1 added, 0 gap.
+\* Failure: a load that a cancellation interrupts still attaches and saves tools.
+\* Invariant: LoadNotCancelled. A load commits only when no cancellation ran since the load started.
+\* Source: requestAbort and requestDispose advance cancellationGeneration. Sink: the commit in McpToolSelection.load.
+\* Added: Cancel, and StateRead for the getState await in Task.loadMcpTools before the load enters the selection.
+\* Expect: NoCancel, the code before this fix, fails. Late, which reads the generation after getState, fails.
+\* Found: the first invariant read the generation that the code captured, so Late passed. A ghost fixed it.
+\* Result: Fixed holds in 180 states. NoCancel fails in 149, Late in 167. Cached and Start still fail.
+\*   The Late trace is the review trace: a load starts, a cancel during getState, the load commits.
+\* Replay: 4 of 4 cancel cases fail on the unfixed code. With the generation read after getState,
+\*   the 2 getState cases fail and the 2 rank cases pass, as the model predicts.
+\* Fix: Task.loadMcpTools reads cancellationGeneration before getState and checks it in the load predicate.
+EXTENDS Naturals
 
-VARIABLES scope, cached, gated, loading
+CONSTANTS Variant, Tools, MaxCancels
 
-vars == <<scope, cached, gated, loading>>
+\* called: the generation when Task.loadMcpTools starts. captured: the generation that the code compares.
+VARIABLES scope, cached, gated, loading, generation, called, captured, stage
+
+vars == <<scope, cached, gated, loading, generation, called, captured, stage>>
 
 Init ==
     /\ scope = {}
     /\ cached = {}
     /\ gated = FALSE
     /\ loading = FALSE
+    /\ generation = 0
+    /\ called = 0
+    /\ captured = 0
+    /\ stage = "idle"
 
 Build ==
     \E s \in SUBSET Tools, g \in BOOLEAN :
@@ -43,24 +62,44 @@ Build ==
         /\ scope' = s
         /\ gated' = g
         /\ cached' = IF g THEN s ELSE cached
-        /\ UNCHANGED loading
+        /\ UNCHANGED <<loading, generation, called, captured, stage>>
+
+\* Task.loadMcpTools starts and awaits getState. Late reads the generation after the await.
+StateRead ==
+    /\ stage = "idle"
+    /\ stage' = "state"
+    /\ called' = generation
+    /\ captured' = generation
+    /\ UNCHANGED <<scope, cached, gated, loading, generation>>
 
 LoadStart ==
+    /\ stage = "state"
     /\ ~loading
     /\ Variant = "Start" => gated
     /\ loading' = TRUE
-    /\ UNCHANGED <<scope, cached, gated>>
+    /\ stage' = "load"
+    /\ captured' = IF Variant = "Late" THEN generation ELSE captured
+    /\ UNCHANGED <<scope, cached, gated, generation, called>>
 
-Returned == IF Variant = "Fixed" /\ ~gated THEN {} ELSE cached
+Cancel ==
+    /\ generation < MaxCancels
+    /\ generation' = generation + 1
+    /\ UNCHANGED <<scope, cached, gated, loading, called, captured, stage>>
+
+Live == Variant = "NoCancel" \/ captured = generation
+
+Returned == IF (Variant # "Cached" /\ Variant # "Start" /\ ~gated) \/ ~Live THEN {} ELSE cached
 
 LoadCommit ==
     /\ loading
     /\ loading' = FALSE
-    /\ UNCHANGED <<scope, cached, gated>>
+    /\ stage' = "idle"
+    /\ UNCHANGED <<scope, cached, gated, generation, called, captured>>
 
-Next == Build \/ LoadStart \/ LoadCommit
+Next == Build \/ StateRead \/ LoadStart \/ Cancel \/ LoadCommit
 
 Spec == Init /\ [][Next]_vars
 
 LoadInScope == [][LoadCommit => Returned \subseteq scope]_vars
+LoadNotCancelled == [][LoadCommit /\ Returned # {} => called = generation]_vars
 ====

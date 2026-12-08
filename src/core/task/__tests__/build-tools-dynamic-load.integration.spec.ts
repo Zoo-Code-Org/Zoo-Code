@@ -411,6 +411,35 @@ describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsW
 		expect(task.attachedMcpToolNames).not.toContain("mcp--catalog--slack_send")
 	})
 
+	it.each(["getState", "rank"] as const)("returns no tools when the task is cancelled during %s", async (stage) => {
+		const { server, task, options, provider } = setup(100)
+		server.tools?.push(slackTool)
+		await buildNativeToolsArrayWithRestrictions({ ...options, includeAllToolsWithRestrictions })
+		let release = () => {}
+		const released = new Promise<void>((resolve) => (release = resolve))
+		const router = ToolRouter.getInstance()
+		const rankNow = router.attachInitial.bind(router)
+		const stateNow = provider.getState.bind(provider)
+		const blocked =
+			stage === "getState"
+				? vi.spyOn(provider, "getState").mockImplementation(async () => {
+						await released
+						return stateNow()
+					})
+				: vi.spyOn(router, "attachInitial").mockImplementation(async (...args) => {
+						await released
+						return rankNow(...args)
+					})
+		const saves = vi.mocked(task["saveClineMessages"]).mock.calls.length
+		const load = task.loadMcpTools("send a slack message")
+		await vi.waitFor(() => expect(blocked).toHaveBeenCalled())
+		task.requestAbort(false)
+		release()
+		expect(await load).toBeUndefined()
+		expect(task.attachedMcpToolNames).not.toContain("mcp--catalog--slack_send")
+		expect(task["saveClineMessages"]).toHaveBeenCalledTimes(saves)
+	})
+
 	it("drops a loaded tool that leaves the scope", async () => {
 		const { server, task, options } = setup(100)
 		server.tools?.push(slackTool)
