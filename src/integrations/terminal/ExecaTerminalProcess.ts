@@ -55,6 +55,11 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				},
 			})`${command}`
 
+			// The spawn initiated: the command text reaches the shell here. Hand
+			// off before any stream observation, so the signal cannot lag, and so
+			// a spawn failure never reports a handoff that never happened.
+			this.emit("command_handed_off")
+
 			this.pid = this.subprocess.pid
 
 			// When using shell: true, the PID is for the shell, not the actual command

@@ -68,6 +68,10 @@ export class TerminalProcess extends BaseTerminalProcess {
 		if (!isShellIntegrationAvailable) {
 			terminal.sendText(command, true)
 
+			// The command text reached the shell: hand off before any downstream
+			// signal (shell_execution_started lags on stream availability).
+			this.emit("command_handed_off")
+
 			console.warn(
 				"[TerminalProcess] Shell integration not available. Command sent without knowledge of response.",
 			)
@@ -173,6 +177,10 @@ export class TerminalProcess extends BaseTerminalProcess {
 			const execution = terminal.shellIntegration.executeCommand(
 				this.prepareCommandForShellIntegration(commandToExecute, shellKind),
 			)
+
+			// The command text reached the shell: hand off here, before the
+			// stream wait (shell_execution_started fires on stream availability).
+			this.emit("command_handed_off")
 
 			this.ownExecution = execution
 			this.terminal.activeShellExecution = execution

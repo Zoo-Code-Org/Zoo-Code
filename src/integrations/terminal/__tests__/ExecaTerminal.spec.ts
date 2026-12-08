@@ -50,4 +50,26 @@ describe("ExecaTerminal", () => {
 		expect(result).toBeTypeOf("string")
 		expect(result).toContain("total")
 	})
+
+	it.skipIf(process.platform === "win32")(
+		"forwards command_handed_off to the onCommandHandedOff callback once",
+		async () => {
+			const terminal = new ExecaTerminal(1, "/tmp")
+			const onHandedOff = vi.fn()
+
+			const callbacks: RooTerminalCallbacks = {
+				onLine: vi.fn(),
+				onCompleted: vi.fn(),
+				onShellExecutionStarted: vi.fn(),
+				onShellExecutionComplete: vi.fn(),
+				onCommandHandedOff: onHandedOff,
+			}
+
+			const subprocess = terminal.runCommand("echo handoff", callbacks)
+			await subprocess
+
+			expect(onHandedOff).toHaveBeenCalledTimes(1)
+			expect(onHandedOff).toHaveBeenCalledWith(terminal.process)
+		},
+	)
 })

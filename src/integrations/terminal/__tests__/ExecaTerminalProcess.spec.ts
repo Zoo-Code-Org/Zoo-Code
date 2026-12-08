@@ -9,7 +9,12 @@ vitest.mock("execa", () => {
 			pid: mockPid,
 			iterable: (_opts: Record<string, unknown>) =>
 				(async function* () {
-					yield "test output\n"
+					// Stream behavior is test-controlled via a globalThis slot shared
+					// with the hoisted factory. Default: one output chunk.
+					const behavior = (globalThis as Record<string, unknown>).__execaStreamBehavior ?? "output"
+					if (behavior === "output") {
+						yield "test output\n"
+					}
 				})(),
 			kill: mockKill,
 		})
@@ -269,5 +274,38 @@ describe("ExecaTerminalProcess", () => {
 			expect(capturedShellOption().shell).not.toBe(true)
 			expect(capturedShellOption().shell).toBe("/opt/custom/fish")
 		})
+	})
+
+	describe("command handoff signal", () => {
+		const streamBehaviors = ["output", "silent"] as const
+
+		afterEach(() => {
+			delete (globalThis as Record<string, unknown>).__execaStreamBehavior
+		})
+
+		it.each(streamBehaviors)(
+			"emits command_handed_off once before every downstream observation (%s stream)",
+			async (behavior) => {
+				;(globalThis as Record<string, unknown>).__execaStreamBehavior = behavior
+
+				const order: string[] = []
+				let handoffCount = 0
+				terminalProcess.on("command_handed_off", () => {
+					handoffCount++
+					order.push("handoff")
+				})
+				mockTerminal.setActiveStream = vi.fn(() => {
+					order.push("stream")
+				})
+				terminalProcess.once("completed", () => order.push("completed"))
+
+				await terminalProcess.run("echo test")
+
+				expect(handoffCount).toBe(1)
+				expect(order[0]).toBe("handoff")
+				expect(order.indexOf("stream")).toBeGreaterThan(order.indexOf("handoff"))
+				expect(order.indexOf("completed")).toBeGreaterThan(order.indexOf("stream"))
+			},
+		)
 	})
 })
