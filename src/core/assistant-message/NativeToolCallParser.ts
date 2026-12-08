@@ -477,14 +477,33 @@ export class NativeToolCallParser {
 				// Remove the selected block by position, not by first
 				// identical match: a string-identical copy inside a rejected
 				// payload must survive (review thread 4801280585).
+				// Tags inside a rejected payload are its string content: the
+				// rejected spans survive verbatim in the shown question, and
+				// the legacy wrapper tags outside them still go (review
+				// thread 4848117269). Rejected spans end before the selected
+				// block, so the tail needs no protection.
 				// Strip the remaining legacy wrapper tags. The `\s` (not
 				// `\s+`) before the attribute is enough: the `[^>]*` that
 				// follows absorbs any further whitespace.
-				const cleaned = (question.slice(0, openMatch.index) + question.slice(matchedEnd))
-					.replace(/<\/?question>/g, "")
-					.replace(/<\/?invoke(?:\s[^>]*)?>/g, "")
-					.replace(/<\/?parameter(?:\s[^>]*)?>/g, "")
-					.trim()
+				const stripLegacyTags = (text: string): string =>
+					text
+						.replace(/<\/?question>/g, "")
+						.replace(/<\/?invoke(?:\s[^>]*)?>/g, "")
+						.replace(/<\/?parameter(?:\s[^>]*)?>/g, "")
+
+				let head = ""
+				let cursor = 0
+
+				for (const [start, end] of rejectedSpans) {
+					head += stripLegacyTags(question.slice(cursor, start)) + question.slice(start, end)
+					cursor = end
+				}
+
+				head += stripLegacyTags(question.slice(cursor, openMatch.index))
+
+				// The tail holds no rejected span (every span ends before the
+				// selected block), so its legacy wrapper tags still go.
+				const cleaned = (head + stripLegacyTags(question.slice(matchedEnd))).trim()
 
 				return { followUp: parsed, question: cleaned }
 			}

@@ -298,6 +298,22 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		expect(nativeArgs?.question).toBe('Q?<follow_up>{"a":"<follow_up>[]</follow_up>"}</follow_up> and')
 	})
 
+	it("keeps rejected-payload wrapper tags during cleanup (review 4848117269)", () => {
+		// The rejected outer payload holds a parameter-form wrapper whose
+		// tags are string content: cleanup must not touch them, only the
+		// selected standalone block leaves the question.
+		const nativeArgs = nativeArgsOf({
+			question:
+				"Q?<follow_up>{\"a\":\"<parameter name='follow_up'>[]</parameter>\"}</follow_up> and <parameter name='follow_up'>[]</parameter>",
+		})
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([])
+		expect(nativeArgs?.question).toBe(
+			'Q?<follow_up>{"a":"<parameter name=\'follow_up\'>[]</parameter>"}</follow_up> and',
+		)
+	})
+
 	it("recovers follow_up when a literal opening tag precedes the real block (review 4658490181)", () => {
 		// The first <follow_up> match is a prose mention with no payload:
 		// recovery must move past it to the real opening tag instead of
@@ -392,18 +408,57 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 	// quote-free arrays.
 	it("property: an identical copy inside a rejected payload does not change the removal", () => {
 		const dupPayloads = ["[]", "[1,2]", "[true, null]"]
+		// Both wrapper forms: the selected block's form must not change
+		// which copy is removed nor how cleanup treats the rejected spans.
+		const dupBlocks = [
+			(payload: string) => `<follow_up>${payload}</follow_up>`,
+			(payload: string) => `<parameter name='follow_up'>${payload}</parameter>`,
+		]
 
-		for (const payload of dupPayloads) {
-			const block = `<follow_up>${payload}</follow_up>`
-			const question = `Q?<follow_up>{"a":"${block}"}</follow_up> and ${block}`
-			const nativeArgs = nativeArgsOf({ question })
+		for (const makeBlock of dupBlocks) {
+			for (const payload of dupPayloads) {
+				const block = makeBlock(payload)
+				const question = `Q?<follow_up>{"a":"${block}"}</follow_up> and ${block}`
+				const nativeArgs = nativeArgsOf({ question })
 
-			expect(nativeArgs).not.toBeNull()
-			expect(nativeArgs?.follow_up).toEqual(JSON.parse(payload))
-			// The shown question keeps the rejected payload's copy intact
-			// and no longer holds the selected standalone block.
-			expect(nativeArgs?.question).toBe(`Q?<follow_up>{"a":"${block}"}</follow_up> and`)
-			expect(String(nativeArgs?.question).split(block).length - 1).toBe(1)
+				expect(nativeArgs).not.toBeNull()
+				expect(nativeArgs?.follow_up).toEqual(JSON.parse(payload))
+				// The shown question keeps the rejected payload's copy
+				// intact and no longer holds the selected standalone block.
+				expect(nativeArgs?.question).toBe(`Q?<follow_up>{"a":"${block}"}</follow_up> and`)
+				expect(String(nativeArgs?.question).split(block).length - 1).toBe(1)
+			}
 		}
+	})
+
+	it("protects two rejected spans and strips the wrappers between them (review 4848117269)", () => {
+		// The cleanup loop must survive multiple rejected spans: both
+		// payloads stay verbatim, the tag-free gaps and the tail are
+		// stripped as before.
+		const nativeArgs = nativeArgsOf({
+			question:
+				'Q?<follow_up>{"a":"nope1"}</follow_up> mid <parameter name="follow_up">{"b":"nope2"}</parameter> and <parameter name=\'follow_up\'>[]</parameter>',
+		})
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([])
+		expect(nativeArgs?.question).toBe(
+			'Q?<follow_up>{"a":"nope1"}</follow_up> mid <parameter name="follow_up">{"b":"nope2"}</parameter> and',
+		)
+	})
+
+	it("strips trailing legacy wrappers after the selected block while a span survives (review 4848117269)", () => {
+		// The tail after the selected block holds no rejected span, so its
+		// legacy envelope still goes while the protected span survives.
+		const nativeArgs = nativeArgsOf({
+			question:
+				"Q?<follow_up>{\"a\":\"<parameter name='follow_up'>[]</parameter>\"}</follow_up> and <parameter name='follow_up'>[]</parameter></invoke></question>",
+		})
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([])
+		expect(nativeArgs?.question).toBe(
+			'Q?<follow_up>{"a":"<parameter name=\'follow_up\'>[]</parameter>"}</follow_up> and',
+		)
 	})
 })
