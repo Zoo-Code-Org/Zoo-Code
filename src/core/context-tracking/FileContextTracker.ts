@@ -158,16 +158,18 @@ export class FileContextTracker {
 	// It also updates the metadata with the latest read/edit dates.
 	async addFileToFileContextTracker(taskId: string, filePath: string, source: RecordSource) {
 		try {
+			// The in-memory bookkeeping runs before the read on purpose. A watcher
+			// event for Roo's own write can arrive while the read is pending, and
+			// only the edit-origin marker keeps that event from being classified as
+			// a user edit.
+			this.recordInMemoryTracking(filePath, source)
+
 			const read = await this.readTaskMetadata(taskId)
 
 			if (read.status === "unavailable") {
 				// A read that did not complete is not evidence that no metadata
 				// exists. Saving here would discard committed entries, so keep the
 				// committed file and report that the update was skipped.
-				// The in-memory bookkeeping is not metadata: skip only the save.
-				// Without the edit-origin marker a watcher event for Roo's own
-				// write is classified as a user edit.
-				this.recordInMemoryTracking(filePath, source)
 				console.error("Skipped task metadata save: the metadata read did not complete")
 				return
 			}
@@ -219,7 +221,6 @@ export class FileContextTracker {
 					break
 			}
 
-			this.recordInMemoryTracking(filePath, source)
 			metadata.files_in_context.push(newEntry)
 			await this.saveTaskMetadata(taskId, metadata)
 		} catch (error) {

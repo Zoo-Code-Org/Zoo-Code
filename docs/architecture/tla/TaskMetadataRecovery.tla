@@ -6,35 +6,37 @@ FileContextTracker.recordInMemoryTracking keeps the edit-origin marker that
 FileContextTracker.setupFileWatcher's onDidChange consults.
 Failure: a read of an absent canonical file selects the empty default while a
 committed backup holds the entries, and the next save drops those entries.
-A second failure: a tracking call that returns after a read that could not
-complete leaves no edit-origin marker, so the next watcher event for Roo's own
-write is reported as a user edit.
+A second failure: a tracking call leaves no edit-origin marker when a watcher
+event for Roo's own write arrives, so the event is reported as a user edit.
 Invariant: CommittedEntriesSurvive keeps every committed entry in the canonical
 file or in a backup. NoWriteAfterUnavailableRead keeps a save off a read that
 could not complete. NoFalseUserEdit keeps Roo's own write out of the user-edit
 report.
 Expect: the base config passes. PreFix (read selects the empty default)
 violates CommittedEntriesSurvive. NoFailedReadGuard (save after a failed read)
-violates NoWriteAfterUnavailableRead. DroppedEditOrigin (the early return skips
-the marker) violates NoFalseUserEdit.
-Scope: the crash that moves the committed file to a backup, the read, the
-in-memory bookkeeping, the next save, and one later watcher event. The backup's
-readability is a state, so the base config reaches both the restore path and the
+violates NoWriteAfterUnavailableRead. DroppedEditOrigin (no marker on the
+failed-read path) and LateEditOrigin (the marker waits for the read to finish)
+violate NoFalseUserEdit.
+Scope: the crash that moves the committed file to a backup, the marker update,
+the read, the next save, and one watcher event. The watcher event can land
+before the read, during the read, or after the read. The backup's readability
+is a state, so the base config reaches both the restore path and the
 failed-read path. Parsing and locks are oracles.
-Results: base passes 22 states. PreFix fails CommittedEntriesSurvive at 14
-states. NoFailedReadGuard fails NoWriteAfterUnavailableRead at 14 states.
-DroppedEditOrigin fails NoFalseUserEdit at 19 states.
+Results: base passes 30 states. PreFix fails CommittedEntriesSurvive at 24
+states. NoFailedReadGuard fails NoWriteAfterUnavailableRead at 24 states.
+DroppedEditOrigin and LateEditOrigin each fail NoFalseUserEdit at 10 states.
+Both edit-origin counterexamples are Read then Watch with no marker: the watcher
+event lands while the read is in flight.
 The PreFix counterexample is the defect: the read reports success with no
 entries while the backup holds them, and the save commits the new entry alone.
-The DroppedEditOrigin counterexample is the review finding: the read fails, the
-call returns without the marker, and the watcher reports Roo's write as a user
-edit.
+The edit-origin counterexamples are the review findings: the marker is absent
+when the watcher event arrives, so the report names Roo's own write.
 Replay: FileContextTracker.recovery.spec.ts fails on the unfixed reader and
 passes with the recovery read. The tied-backup test is the control for a
 restore that refuses. The EIO/EACCES test fails on a reader that classifies the
-error as missing; the watcher test fails on a tracker that returns before the
-marker update.
-Cost: one agent, about twenty minutes. Each TLC run takes under one second.
+error as missing. The watcher tests fail on a tracker that marks after the read
+and on one that returns before the marker update.
+Cost: one agent, about thirty minutes. Each TLC run takes under one second.
 Ratchet (PR #2907 review round 1, head 1bc3c8eb): 1 covered, 1 added, 0 gap.
   covered: thread 4840936989 (add an EIO/EACCES read-failure test) - the base
     config already reaches the failed read (Read with bakReadable = FALSE) and
@@ -47,20 +49,24 @@ Ratchet (PR #2907 review round 2, head dc981d5d): 0 covered, 0 added, 1 gap.
     watcher-triggered tracking call before cleanup) - this concerns test-harness
     scheduling, not tracker state. The model has no async scheduler, so no
     invariant can express it.
+Ratchet (PR #2907 review round 3, head 59825a97): 0 covered, 1 added, 0 gap.
+  added: thread 4843712799 (model the watcher event during the metadata read) -
+    the Mark action, the widened Watch guard, and the LateEditOrigin config.
 Gate: TaskMetadataRecovery.cfg pass, PreFix.cfg fail (CommittedEntriesSurvive),
 NoFailedReadGuard.cfg fail (NoWriteAfterUnavailableRead),
-DroppedEditOrigin.cfg fail (NoFalseUserEdit).
+DroppedEditOrigin.cfg fail (NoFalseUserEdit),
+LateEditOrigin.cfg fail (NoFalseUserEdit).
 *)
 
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS ReaderRecovers, GuardFailedRead, KeepEditOrigin
+CONSTANTS ReaderRecovers, GuardFailedRead, KeepEditOrigin, MarkBeforeRead
 
 Committed == {1, 2}
 NewEntry == 3
 Entries == Committed \cup {NewEntry}
 ReadStates == {"none", "ok", "failed"}
-Phases == {"start", "read", "tracked", "watched"}
+Phases == {"start", "marked", "read", "tracked", "watched"}
 
 VARIABLES canonPresent, canon, bak, bakReadable, readState, snap, writes,
           phase, marker, falseUserEdit
@@ -105,11 +111,23 @@ Crash ==
     /\ UNCHANGED <<bakReadable, readState, snap, writes, phase, marker,
                    falseUserEdit>>
 
+\* The tracking call records the edit-origin marker before it awaits the read.
+Mark ==
+    /\ phase = "start"
+    /\ MarkBeforeRead
+    /\ phase' = "marked"
+    /\ marker' = TRUE
+    /\ UNCHANGED <<canonPresent, canon, bak, bakReadable, readState, snap,
+                   writes, falseUserEdit>>
+
 \* The reader selects its result. The shared protocol restores a committed
 \* backup only when the reader uses it, and cannot restore an unreadable one.
+\* A reader that marks before its read runs Mark first; a late reader starts
+\* the read with no marker.
 Read ==
     /\ readState = "none"
-    /\ phase = "start"
+    /\ phase \in {"start", "marked"}
+    /\ (phase = "marked" \/ ~MarkBeforeRead)
     /\ UNCHANGED <<writes, bakReadable, marker, falseUserEdit>>
     /\ IF canonPresent = FALSE /\ bak /= {}
         THEN IF ReaderRecovers /\ bakReadable = FALSE
@@ -133,15 +151,17 @@ Read ==
              /\ phase' = "read"
              /\ UNCHANGED <<canonPresent, canon, bak>>
 
-\* The tracking call records its in-memory effect. The edit-origin marker is
-\* in-memory bookkeeping, so its value must not depend on the read result.
+\* The marker update where a late reader places it: after the read, and only
+\* for a read that completed unless KeepEditOrigin holds. The code that marks
+\* before its read leaves the marker as Mark set it.
 Track ==
     /\ phase = "read"
-    /\ marker = FALSE
     /\ phase' = "tracked"
-    /\ IF readState = "failed"
-        THEN marker' = IF KeepEditOrigin THEN TRUE ELSE FALSE
-        ELSE marker' = TRUE
+    /\ marker' = IF MarkBeforeRead
+        THEN marker
+        ELSE IF readState = "failed"
+            THEN IF KeepEditOrigin THEN TRUE ELSE FALSE
+            ELSE TRUE
     /\ UNCHANGED <<canonPresent, canon, bak, bakReadable, readState, snap,
                    writes, falseUserEdit>>
 
@@ -158,10 +178,11 @@ Write ==
     /\ writes' = 1
     /\ UNCHANGED <<bakReadable, readState, snap, phase, marker, falseUserEdit>>
 
-\* A watcher event for Roo's own write arrives after the call returned. The
-\* marker decides whether the change is consumed or reported as a user edit.
+\* A watcher event for Roo's own write arrives while the tracking call runs or
+\* after it returns. The marker decides whether the change is consumed or
+\* reported as a user edit.
 Watch ==
-    /\ phase = "tracked"
+    /\ phase \in {"marked", "read", "tracked"}
     /\ IF marker
         THEN /\ marker' = FALSE
              /\ UNCHANGED falseUserEdit
@@ -171,7 +192,7 @@ Watch ==
     /\ UNCHANGED <<canonPresent, canon, bak, bakReadable, readState, snap,
                    writes>>
 
-Next == Crash \/ Read \/ Track \/ Write \/ Watch
+Next == Crash \/ Mark \/ Read \/ Track \/ Write \/ Watch
 
 Spec == Init /\ [][Next]_vars
 

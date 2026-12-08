@@ -8,15 +8,21 @@ import { FileContextTracker } from "../FileContextTracker"
 import type { FileMetadataEntry, TaskMetadata } from "../FileContextTrackerTypes"
 import type { ClineProvider } from "../../webview/ClineProvider"
 
-// Injects one filesystem failure without replacing the read-recovery protocol.
-// Only the path in `failPath` rejects; every other call reaches the real module.
-const fsFault = vi.hoisted(() => ({ failPath: null as string | null, code: "EIO" }))
+// Injects one filesystem failure, and one hook that runs while a read is
+// pending, without replacing the read-recovery protocol. Only the path in
+// `failPath` rejects; every other call reaches the real module.
+const fsFault = vi.hoisted(() => ({
+	failPath: null as string | null,
+	code: "EIO",
+	onRead: null as (() => void) | null,
+}))
 
 vi.mock("fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("fs/promises")>()
 	return {
 		...actual,
 		readFile: async (...args: Parameters<typeof actual.readFile>) => {
+			fsFault.onRead?.()
 			if (fsFault.failPath !== null && String(args[0]) === fsFault.failPath) {
 				throw Object.assign(new Error(`${fsFault.code}: injected read failure`), { code: fsFault.code })
 			}
@@ -74,6 +80,7 @@ describe("FileContextTracker metadata read recovery", () => {
 
 	beforeEach(async () => {
 		fsFault.failPath = null
+		fsFault.onRead = null
 		root = await fs.mkdtemp(path.join(os.tmpdir(), "fct-2177-"))
 		taskDir = path.join(root, "tasks", TASK_ID)
 		await fs.mkdir(taskDir, { recursive: true })
@@ -229,6 +236,49 @@ describe("FileContextTracker metadata read recovery", () => {
 			// tracking never outlives afterEach fixture cleanup.
 			await Promise.all(trackingCalls.mock.results.map((result) => result.value))
 		}
+	})
+
+	// Reviewer finding 4843712799: a watcher event for Roo's own write can arrive
+	// while the metadata read is still pending. The edit-origin marker must exist
+	// by then, or the event is classified as a user edit.
+	it("keeps Roo's write out of the user-edit report when a watcher fires during the read", async () => {
+		await fs.writeFile(path.join(taskDir, METADATA_FILE), JSON.stringify(makeMetadata(["/workspace/committed.ts"])))
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+		const changeHandlers: Array<() => void> = []
+		vi.mocked(vscode.workspace.createFileSystemWatcher).mockImplementation(
+			() =>
+				// Double assertion: the double provides only onDidChange, onDidCreate,
+				// onDidDelete and dispose, which is all setupFileWatcher uses.
+				({
+					onDidChange: (handler: () => void) => {
+						changeHandlers.push(handler)
+						return { dispose: () => {} }
+					},
+					onDidCreate: () => ({ dispose: () => {} }),
+					onDidDelete: () => ({ dispose: () => {} }),
+					dispose: () => {},
+				}) as unknown as vscode.FileSystemWatcher,
+		)
+
+		const rooPath = "/workspace/roo-write.ts"
+		await tracker.setupFileWatcher(rooPath)
+		const notify = changeHandlers[0]
+		if (!notify) throw new Error("expected a watcher for the tracked file")
+
+		// The watcher event lands in the middle of the metadata read.
+		let delivered = false
+		fsFault.onRead = () => {
+			if (delivered) return
+			delivered = true
+			notify()
+		}
+
+		await tracker.trackFileContext(rooPath, "roo_edited")
+		fsFault.onRead = null
+
+		expect(delivered).toBe(true)
+		expect(tracker.getAndClearRecentlyModifiedFiles()).toStrictEqual([])
+		expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining("Failed to read task metadata"))
 	})
 
 	// Property: over the reachable recovery inputs, the read returns exactly the
