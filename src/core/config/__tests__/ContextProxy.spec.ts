@@ -77,11 +77,12 @@ describe("ContextProxy", () => {
 
 	describe("constructor", () => {
 		it("should initialize state cache with all global state keys", () => {
-			// +3 for the migration checks:
+			// +4 for the migration checks:
 			// 1. openRouterImageGenerationSettings
 			// 2. customCondensingPrompt
 			// 3. customSupportPrompts (for migrateOldDefaultCondensingPrompt)
-			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 3)
+			// 4. mimoApiKey (legacy plaintext secret migration)
+			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 4)
 			for (const key of GLOBAL_STATE_KEYS) {
 				expect(mockGlobalState.get).toHaveBeenCalledWith(key)
 			}
@@ -89,6 +90,7 @@ describe("ContextProxy", () => {
 			expect(mockGlobalState.get).toHaveBeenCalledWith("openRouterImageGenerationSettings")
 			expect(mockGlobalState.get).toHaveBeenCalledWith("customCondensingPrompt")
 			expect(mockGlobalState.get).toHaveBeenCalledWith("customSupportPrompts")
+			expect(mockGlobalState.get).toHaveBeenCalledWith("mimoApiKey")
 		})
 
 		it("should initialize secret cache with all secret keys", () => {
@@ -111,8 +113,8 @@ describe("ContextProxy", () => {
 			const result = proxy.getGlobalState("apiProvider")
 			expect(result).toBe("deepseek")
 
-			// Original context should be called once during updateGlobalState (+3 for migration checks)
-			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 3) // From initialization + migration checks
+			// Original context should be called once during updateGlobalState (+4 for migration checks)
+			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 4) // From initialization + migration checks
 		})
 
 		it("should handle default values correctly", async () => {
@@ -853,8 +855,15 @@ describe("ContextProxy", () => {
 			}
 
 			// Total calls should include initial setup + reset operations
-			const expectedUpdateCalls = 2 + GLOBAL_STATE_KEYS.length
+			// (+1 legacy plaintext location cleared by reset)
+			const expectedUpdateCalls = 2 + GLOBAL_STATE_KEYS.length + 1
 			expect(mockGlobalState.update).toHaveBeenCalledTimes(expectedUpdateCalls)
+		})
+
+		it("should clear the legacy plaintext MiMo key location", async () => {
+			await proxy.resetAllState()
+
+			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
 		})
 
 		it("should delete all secrets", async () => {
@@ -966,6 +975,73 @@ describe("ContextProxy", () => {
 			const updateCalls = mockGlobalState.update.mock.calls
 			const apiProviderUpdateCalls = updateCalls.filter((call: unknown[]) => call[0] === "apiProvider")
 			expect(apiProviderUpdateCalls.length).toBe(0)
+		})
+	})
+
+	describe("legacy plaintext secret migration", () => {
+		it("moves a plaintext MiMo API key into secret storage and clears the plaintext copy", async () => {
+			clearAllMocks()
+			mockGlobalState.get.mockImplementation((key: string) =>
+				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
+			)
+			mockSecrets.get.mockResolvedValue(undefined)
+
+			const proxyWithLegacyKey = new ContextProxy(mockContext)
+			await proxyWithLegacyKey.initialize()
+
+			// The plaintext value is stored as a secret, then the plaintext copy is deleted.
+			expect(mockSecrets.store).toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
+			expect(proxyWithLegacyKey.getSecret("mimoApiKey")).toBe("legacy-mimo-key")
+			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
+		})
+
+		it("keeps an existing MiMo secret and discards the stale plaintext copy", async () => {
+			clearAllMocks()
+			mockGlobalState.get.mockImplementation((key: string) =>
+				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
+			)
+			mockSecrets.get.mockImplementation(async (key: string) =>
+				key === "mimoApiKey" ? "current-mimo-key" : undefined,
+			)
+
+			const proxyWithExistingSecret = new ContextProxy(mockContext)
+			await proxyWithExistingSecret.initialize()
+
+			expect(mockSecrets.store).not.toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
+			expect(proxyWithExistingSecret.getSecret("mimoApiKey")).toBe("current-mimo-key")
+			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
+		})
+
+		it("does not write when no legacy key exists", async () => {
+			clearAllMocks()
+			mockSecrets.get.mockResolvedValue(undefined)
+
+			const proxyWithoutKey = new ContextProxy(mockContext)
+			await proxyWithoutKey.initialize()
+
+			expect(mockSecrets.store).not.toHaveBeenCalled()
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
+		})
+
+		it("keeps the plaintext copy when the secret write fails", async () => {
+			clearAllMocks()
+			mockGlobalState.get.mockImplementation((key: string) =>
+				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
+			)
+			mockSecrets.get.mockResolvedValue(undefined)
+			mockSecrets.store.mockRejectedValueOnce(new Error("secret store failed"))
+			const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => {})
+
+			const proxyWithFailedStore = new ContextProxy(mockContext)
+			await proxyWithFailedStore.initialize()
+
+			expect(mockSecrets.store).toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
+			// The clear must not run: the plaintext copy is the only remaining copy.
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
+			expect(proxyWithFailedStore.getSecret("mimoApiKey")).toBeUndefined()
+			expect(errorSpy).toHaveBeenCalled()
+
+			errorSpy.mockRestore()
 		})
 	})
 

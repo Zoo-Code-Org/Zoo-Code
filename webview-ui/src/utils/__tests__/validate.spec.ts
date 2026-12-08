@@ -603,6 +603,21 @@ describe("Model Validation Functions", () => {
 			expect(result).toBe("settings:validation.apiKey")
 		})
 
+		const mimoEntryPoints: [string, typeof validateApiConfiguration][] = [
+			["welcome-view entry point", validateApiConfiguration],
+			["settings form entry point", validateApiConfigurationExcludingModelErrors],
+		]
+
+		it.each(mimoEntryPoints)("returns an apiKey error for an empty MiMo API key (%s)", (_entryPoint, validate) => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			expect(validate(config, t, mockRouterModels, allowAllOrganization)).toBe("settings:validation.apiKey")
+		})
+
 		it("returns undefined for a valid MiMo configuration", () => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.mimo,
@@ -611,6 +626,22 @@ describe("Model Validation Functions", () => {
 			}
 
 			const result = validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)
+			expect(result).toBeUndefined()
+		})
+
+		it("returns undefined for a valid MiMo configuration (settings form entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "valid-key",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			const result = validateApiConfigurationExcludingModelErrors(
+				config,
+				t,
+				mockRouterModels,
+				allowAllOrganization,
+			)
 			expect(result).toBeUndefined()
 		})
 	})

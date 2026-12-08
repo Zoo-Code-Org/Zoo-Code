@@ -176,12 +176,27 @@ describe("checkExistKey", () => {
 		expect(checkExistKey(config)).toBe(true)
 	})
 
+	it("should return false for a xiaomi mimo profile without its API key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.mimo,
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
+	it("should return false for a xiaomi mimo profile with an undefined API key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.mimo,
+			mimoApiKey: undefined,
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
 	// Property sweep over every provider whose settings UI binds a dedicated
 	// API key field: the gate must count a profile with only that key as
 	// configured, and the key must be a secret-state key. Mirrors the
 	// ProviderSecretGate.tla invariants ConfiguredKeyPassesGate and
 	// BoundKeyIsSecret (docs/architecture/tla/ProviderSecretGate.tla).
-	const keyBoundProviders = [
+	const keyBoundProviders: [ProviderSettings["apiProvider"], keyof ProviderSettings][] = [
 		[providerIdentifiers.anthropic, "apiKey"],
 		[providerIdentifiers.openrouter, "openRouterApiKey"],
 		[providerIdentifiers.openai, "openAiApiKey"],
@@ -206,15 +221,14 @@ describe("checkExistKey", () => {
 		[providerIdentifiers.minimax, "minimaxApiKey"],
 		[providerIdentifiers.kimiCode, "kimiCodeApiKey"],
 		[providerIdentifiers.mimo, "mimoApiKey"],
-	] as const
+	]
 
 	it.each(keyBoundProviders)(
 		"counts a %s profile with only its bound key %s as configured",
 		(identifier, fieldName) => {
-			const config = {
-				apiProvider: identifier,
-				[fieldName]: "test-key",
-			} as unknown as ProviderSettings
+			const config: ProviderSettings = { apiProvider: identifier }
+			// The table names the bound field, so the key is assigned without a cast.
+			Object.assign(config, { [fieldName]: "test-key" })
 
 			expect(checkExistKey(config)).toBe(true)
 			expect(isSecretStateKey(fieldName)).toBe(true)
