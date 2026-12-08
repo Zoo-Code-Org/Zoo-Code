@@ -1,4 +1,8 @@
 ---- MODULE SubtaskReturn ----
+\* SDD expectation (2026-12-08): replay the poison traces on real task/store
+\* code. Add the parent-status domain and detect a removed status guard.
+\* Prior knowledge: PR 2856 and its fix were read before this review ratchet.
+\* The first invariants are retained; this run is not an independent discovery.
 \* Models the orchestrator subtask handoff: AttemptCompletionTool.execute with a
 \* set parentTaskId, reopenParentFromDelegation, and the provider onTaskCompleted
 \* listener (src/core/webview/ClineProvider.ts).
@@ -13,40 +17,64 @@
 \* orchestrator (issue 2677).
 \* Invariant NoPoisonedCompletion: no reachable state records the child
 \* "completed" while the parent record still awaits that child.
-\* Modes: "Guarded" (fix - the accept re-runs the handoff while the parent
-\* awaits, and the listener write defers to completeDelegatedChild), "Poison"
-\* (pre-fix - accept and listener write "completed" in place), and
-\* "PoisonListener" (only the listener guard removed; the accept keeps the fix).
-\* Result: "Poison" fails NoPoisonedCompletion (reproduction). "PoisonListener"
-\* fails it through ListenerObserve alone: its guarded accept cannot reach the
-\* poisoned state. "Guarded" holds, and the listener can write there (free
-\* parent) - the hold comes from the guard, not from a dead action.
-\* Model-checked 2026-12-05, tla2tools 1.7.4: SubtaskReturn.cfg pass
-\* (6 states), SubtaskReturn.PoisonListener.cfg fail (5 states),
-\* SubtaskReturn.Poison.cfg fail (5 states). Counts vary run to run.
-\* Review: 0 covered, 1 added (PR 2856 round 1, thread SubtaskReturn.tla:60 -
-\* ListenerObserve action + PoisonListener sabotage), 1 gap (the
-\* provider-dispose test-hygiene finding is not a modeled-system behavior;
-\* fixed in the TS spec file).
-\* Not modeled: approval denial, persistence retries, cancellation, grandchild
-\* delegation, and the message content itself (oracle: taskLifecycle.ts).
+\* Failures: an awaited child must not complete alone. A stale parent status
+\* must not block a standalone status write. A denied return must stay open.
+\* Sources: Task.approveAsk, presentAssistantMessage, AttemptCompletionTool,
+\* and the provider taskCreationCallback. Sink: history and parent continuation.
+\* Modes: Guarded passes. Poison restores both old writers. PoisonListener
+\* removes only the listener guard. IgnoreParentStatus removes the status test.
+\* IgnoreDenial completes despite a denied finish approval.
+\* Review ratchet, PR 2856 round 2 (chat findings; no GitHub thread posted):
+\* MR1 added ListenerOutcome and the parent-status input domain.
+\* TQ1 gap: TLC cannot check whether a test uses real production collaborators.
+\* The integration spec now checks approval, store, result, and notification.
+\* S1 gap: splitting a review is not a system behavior.
+\* Round 1: one added listener action and one test-hygiene gap.
+\* Totals: 0 covered, 2 added, 3 gap. No new production bug found in this run.
+\* Replay: the old listener writes completed over a still-awaited child.
+\* The fixed integration test and the old-code failure are separate evidence.
+\* Cost: five TLC configs took 4.01 seconds on Java 21 / TLC 2.19.
+\* Guarded passed (74 states). IgnoreParentStatus failed (31 states).
+\* Poison and PoisonListener failed (23 states each); IgnoreDenial failed (54).
+\* Gate date: 2026-12-08.
+\* Replay base: bd5307d4 (AttemptCompletionTool and ClineProvider).
+\* Real-code replay: pre-fix failed five tests; listener-only failed one;
+\* removed status guard failed three; ignored denial failed two.
+\* Fixed focused suites: 71 tests passed.
+\* Property tests: taskLifecycle.spec.ts enumerates all parent statuses;
+\* subtask-return.integration.spec.ts checks real approvals and saved results.
+\* Agent token cost was not measured. No model false alarm was retained.
+\* Simplification: one shared return effect; listenerObserved is needed to
+\* check the outcome of a listener that must write for an ineligible parent.
+\* Not modeled: file commit phases, read retries, cancellation, grandchild
+\* delegation, content, and scheduler admission. Handoff success is an oracle.
+\* A passing model does not prove that production code implements the model.
 
 EXTENDS Naturals
 
 CONSTANTS Mode
 
-VARIABLES parentAwaiting, childStatus, phase
-vars == <<parentAwaiting, childStatus, phase>>
+VARIABLES parentAwaiting, parentStatus, childStatus, phase, listenerObserved
+vars == <<parentAwaiting, parentStatus, childStatus, phase, listenerObserved>>
 
-\* Two starts a real system can be in when the child finishes: the parent
-\* record still awaits this child, or the parent record is free (gone, or no
-\* longer awaiting) while the child task is still active.
-Init == \/ /\ parentAwaiting = "child"
-           /\ childStatus = "active"
-           /\ phase = "running"
-        \/ /\ parentAwaiting = "none"
-           /\ childStatus = "active"
-           /\ phase = "running"
+ParentStatuses == {"active", "delegated", "interrupted", "completed", "unset"}
+ParentStillAwaitsChild == parentAwaiting = "child"
+                         /\ parentStatus \in {"active", "delegated"}
+
+\* The input domain includes stale parent pointers and both live child statuses.
+\* A missing parent is represented by parentAwaiting = "none".
+Init == /\ parentAwaiting \in {"child", "none"}
+        /\ parentStatus \in ParentStatuses
+        /\ childStatus \in {"active", "interrupted"}
+        /\ phase = "running"
+        /\ listenerObserved = FALSE
+
+\* The handoff oracle applies the shared completion effect in one step.
+ReturnToParent == /\ phase' = "handedOff"
+                  /\ parentAwaiting' = "none"
+                  /\ parentStatus' = "active"
+                  /\ childStatus' = "completed"
+                  /\ UNCHANGED listenerObserved
 
 \* The child streams its final response. The handoff either completes (the
 \* reopen succeeds: the pair update frees the parent and completes the child)
@@ -54,14 +82,12 @@ Init == \/ /\ parentAwaiting = "child"
 \* falls through to the plain completion ask.
 AttemptReturn ==
     /\ phase = "running"
-    /\ IF parentAwaiting = "child"
-          THEN \/ /\ phase' = "handedOff"
-                  /\ parentAwaiting' = "none"
-                  /\ childStatus' = "completed"
+    /\ IF ParentStillAwaitsChild
+          THEN \/ ReturnToParent
                \/ /\ phase' = "askUser"
-                  /\ UNCHANGED <<parentAwaiting, childStatus>>
+                  /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
           ELSE /\ phase' = "askUser"
-               /\ UNCHANGED <<parentAwaiting, childStatus>>
+               /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
 
 \* The provider onTaskCompleted listener fires for the finished child. The
 \* guarded form writes "completed" only when the parent record is free; a
@@ -70,13 +96,13 @@ AttemptReturn ==
 \* An already completed child makes the write a no-op.
 ListenerObserve ==
     /\ phase \in {"running", "askUser"}
-    /\ IF childStatus = "completed"
-          THEN UNCHANGED vars
-          ELSE IF Mode = "Guarded" /\ parentAwaiting = "child"
-                  THEN UNCHANGED vars
-                  ELSE /\ childStatus' = "completed"
-                       /\ phase' = "closed"
-                       /\ UNCHANGED parentAwaiting
+    /\ listenerObserved' = TRUE
+    /\ UNCHANGED <<parentAwaiting, parentStatus>>
+    /\ IF (Mode \in {"Guarded", "IgnoreDenial"} /\ ParentStillAwaitsChild)
+           \/ (Mode = "IgnoreParentStatus" /\ parentAwaiting = "child")
+           THEN UNCHANGED <<childStatus, phase>>
+           ELSE /\ childStatus' = "completed"
+                /\ phase' = "closed"
 
 \* The user answers the completion ask. "Poison" records the child completed
 \* in place; the parent record keeps awaiting. The other modes re-run the
@@ -86,35 +112,50 @@ ListenerObserve ==
 AcceptCompletion ==
     /\ phase = "askUser"
     /\ IF Mode # "Poison"
-          THEN IF parentAwaiting = "child"
-                  THEN /\ phase' = "handedOff"
-                       /\ parentAwaiting' = "none"
-                       /\ childStatus' = "completed"
+          THEN IF ParentStillAwaitsChild
+                  THEN \/ ReturnToParent
+                       \/ /\ phase' = "denied"
+                           /\ IF Mode = "IgnoreDenial"
+                                  THEN /\ parentAwaiting' = "none"
+                                       /\ parentStatus' = "active"
+                                       /\ childStatus' = "completed"
+                                       /\ UNCHANGED listenerObserved
+                                  ELSE UNCHANGED <<parentAwaiting, parentStatus,
+                                                   childStatus, listenerObserved>>
                   ELSE /\ childStatus' = "completed"
                        /\ phase' = "closed"
-                       /\ UNCHANGED parentAwaiting
+                       /\ UNCHANGED <<parentAwaiting, parentStatus, listenerObserved>>
           ELSE /\ childStatus' = "completed"
                /\ phase' = "closed"
-               /\ UNCHANGED parentAwaiting
+               /\ UNCHANGED <<parentAwaiting, parentStatus, listenerObserved>>
 
 \* The user re-prompts the model. A live child retries the handoff; a child
 \* already recorded "completed" is treated as a stale replay and stays stuck.
 PromptAgain ==
     /\ phase \in {"running", "closed"}
-    /\ IF childStatus = "active" /\ parentAwaiting = "child"
+    /\ IF childStatus \in {"active", "interrupted"} /\ ParentStillAwaitsChild
           THEN phase' = "running"
           ELSE phase' = phase
-    /\ UNCHANGED <<parentAwaiting, childStatus>>
+    /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
 
 Next == AttemptReturn \/ AcceptCompletion \/ ListenerObserve \/ PromptAgain
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ parentAwaiting \in {"child", "none"}
-          /\ childStatus \in {"active", "completed"}
-          /\ phase \in {"running", "askUser", "handedOff", "closed"}
+          /\ parentStatus \in ParentStatuses
+          /\ childStatus \in {"active", "interrupted", "completed"}
+          /\ phase \in {"running", "askUser", "handedOff", "closed", "denied"}
+          /\ listenerObserved \in BOOLEAN
 
-NoPoisonedCompletion == ~(childStatus = "completed"
-                          /\ parentAwaiting = "child")
+NoPoisonedCompletion == ~(childStatus = "completed" /\ ParentStillAwaitsChild)
+
+\* PR 2856, review round 2, MR1: stale parent pointers alone do not defer a write.
+ListenerOutcome == (listenerObserved /\ ~ParentStillAwaitsChild)
+                   => childStatus = "completed"
+
+\* A second finish approval can be denied; the first yes is not authorization.
+DeniedReturnStaysOpen == phase = "denied" =>
+                        (childStatus # "completed" /\ ParentStillAwaitsChild)
 
 ====

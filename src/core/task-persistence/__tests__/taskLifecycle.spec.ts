@@ -188,6 +188,16 @@ describe("settleRejectedCreateSubtaskAction", () => {
 })
 
 describe("parentStillAwaitsChild", () => {
+	it.each(["active", "delegated", "interrupted", "completed", undefined] as const)(
+		"uses the parent status %s when the child identity matches",
+		(status) => {
+			const parent = item("parent", { status, awaitingChildId: "child" })
+			const child = item("child", { parentTaskId: "parent" })
+
+			expect(parentStillAwaitsChild(child, () => parent)).toBe(status === "active" || status === "delegated")
+		},
+	)
+
 	it("sees a delegated parent awaiting the child", () => {
 		const parent = item("parent", { status: "delegated", awaitingChildId: "child" })
 		const child = item("child", { parentTaskId: "parent" })
