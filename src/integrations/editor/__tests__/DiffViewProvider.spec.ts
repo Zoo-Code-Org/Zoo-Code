@@ -1077,8 +1077,12 @@ describe("DiffViewProvider", () => {
 			const saving = diffViewProvider.saveChanges(false)
 
 			// The document save is still pending: the restore has not started.
-			// A restore before the save would be dropped by the save itself.
+			// A restore before the save would be dropped by the save itself. The
+			// macrotask tick lets every pending microtask run, so a missing await
+			// on the save reaches the restore and this assertion turns red.
 			expect(save).toHaveBeenCalled()
+			await new Promise((resolve) => setTimeout(resolve, 0))
+			expect(fsMock.realpath).not.toHaveBeenCalled()
 			expect(fsMock.readFile).not.toHaveBeenCalled()
 			expect(fsMock.open).not.toHaveBeenCalled()
 
