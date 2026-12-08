@@ -46,10 +46,11 @@ export class McpToolSelection {
 		this.initialized = false
 	}
 
-	/** Spec: McpRankCursor. A removal starts a cursor generation, which discards a pending rank and lets a save move the cursor back. */
+	/** Spec: McpRankCursor. A removal or a stale cursor starts a cursor generation, so a save can move the cursor back. */
 	replaceHistory(previousLength: number, length: number): void {
-		if (length < previousLength) this.cursorEpoch++
-		if (this.lastRankedMessage >= length) this.lastRankedMessage = -1
+		const staleCursor = this.lastRankedMessage >= length
+		if (length < previousLength || staleCursor) this.cursorEpoch++
+		if (staleCursor) this.lastRankedMessage = -1
 	}
 
 	async initialize(

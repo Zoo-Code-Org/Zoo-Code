@@ -47,7 +47,8 @@ The selection also saves the last ranked user-message index. A reload restores
 that index, so it does not rank the same message again. A history replacement that
 removes the ranked message clears the index. Any history replacement that
 removes messages advances `mcpToolSelectionCursorEpoch`. A rank that started
-before the removal is then discarded. A newer cursor epoch replaces the saved index, so
+before the removal is then discarded. A load that restores an index past the end of
+the history clears the index and also advances the cursor epoch. A newer cursor epoch replaces the saved index, so
 a rewind can move it back. The cursor epoch does not change the saved names, so
 names that another writer added in the same selection epoch stay. Edits,
 checkpoint rewinds, and a resume that adds user text do this. A resume without new text restores the same

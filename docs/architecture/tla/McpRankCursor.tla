@@ -64,6 +64,14 @@
 \* Replay: the pending-rank test fails on 7a041d26a and on CursorOnly. It passes when any removal starts a generation.
 \* Writers checked: hydrateApiConversationHistory is the only history replacement. The empty-response retry pops
 \*   the user message and adds the same content again, so it keeps the cursor like a resume without new text.
+\* Review ratchet: PR 2323 discussion_r4836128877. A load can restore a cursor past the end of the history.
+\* Source: MessageManager saves metadata before it truncates the API history. Sink: replaceHistory at hydration.
+\* Failure: the load clears the cursor in the same generation, so the next save keeps the stale maximum.
+\* Gap in the earlier version: every Replace removed a message. Added source: load. 0 covered, 1 added, 0 gap.
+\* Rule: a stale cursor also starts a cursor generation. Result: Fixed holds. ShrinkOnly, 93213ef9b, fails SavedCursor.
+\* Replay: 93213ef9b saves stored cursor 4 after a load of 4 messages. The fix saves the ranked index 2.
+\* Review ratchet: PR 2323 discussion_r4836128866 and discussion_r4836128872. A fault config passed on any
+\*   invariant. Each fault config now checks only its named invariant. 0 covered, 2 added, 0 gap.
 EXTENDS Integers
 CONSTANTS Variant, CursorDomain
 VARIABLES phase, cursor, ranks, newText, source, cut, peer, persisted, inflight, rankDone
@@ -73,7 +81,8 @@ Max(a, b) == IF a > b THEN a ELSE b
 RawMerge(valid, disk, snapshot) ==
     IF valid THEN Max(disk, snapshot) ELSE IF Variant = "RawMerge" THEN -3 ELSE snapshot
 \* A rewind always supplies the edited input. Resume supplies input only with new text.
-NewInput == newText \/ source = "rewind"
+\* A load with a stale cursor cannot tell if the retained input was ranked, so it ranks once.
+NewInput == newText \/ source # "resume"
 \* The new input lands at index 0. An earlier rewind cut removes the ranked message at index 1.
 SavedIndex == IF cut = "earlier" THEN 1 ELSE 0
 \* A rank in flight is for a message after the cursor, so the cursor is still unset.
@@ -83,9 +92,11 @@ Cleared == /\ InitCursor # -1
            /\ CASE Variant = "ReusedIndex" -> FALSE
                 [] Variant = "RewindKeeps" /\ source = "rewind" -> FALSE
                 [] OTHER -> Variant = "ClearAlways" \/ NewInput \/ cut = "earlier"
-\* Every Replace removes a message. Earlier fixes started a generation only when the cursor was cleared.
+\* A resume or a rewind removes a message. A load removes none, but its cursor is stale.
+\* Earlier fixes started a generation only for a cleared cursor, and ShrinkOnly only for a removal.
 NewGeneration == CASE Variant = "MaxMerge" -> FALSE
                    [] Variant \in {"SharedEpoch", "EpochGuard", "CursorOnly"} -> Cleared
+                   [] Variant = "ShrinkOnly" -> source # "load"
                    [] OTHER -> TRUE
 \* Only condensation advances the selection epoch. SharedEpoch also advances it for a cursor clear.
 NewNameEpoch == NewGeneration /\ Variant = "SharedEpoch"
@@ -94,8 +105,11 @@ DiskNames == IF peer THEN {"local", "peer"} ELSE {"local"}
 SavedValue == IF NewGeneration THEN cursor ELSE Max(SavedIndex, cursor)
 SavedNames == IF NewNameEpoch THEN {"local"} ELSE DiskNames \cup {"local"}
 Init == /\ phase = "saved" /\ ranks = 0
-        /\ newText \in BOOLEAN /\ source \in {"resume", "rewind"}
-        /\ cut \in IF source = "rewind" THEN {"same", "earlier"} ELSE {"same"}
+        /\ source \in {"resume", "rewind", "load"}
+        /\ newText \in IF source = "load" THEN {FALSE} ELSE BOOLEAN
+        /\ cut \in CASE source = "rewind" -> {"same", "earlier"}
+                     [] source = "load" -> {"earlier"}
+                     [] OTHER -> {"same"}
         /\ inflight \in (IF source = "rewind" THEN BOOLEAN ELSE {FALSE}) /\ rankDone = FALSE
         /\ cursor = InitCursor /\ peer \in BOOLEAN /\ persisted = FALSE
 Replace == /\ phase = "saved" /\ phase' = "replaced"

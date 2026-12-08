@@ -472,6 +472,36 @@ describe("Task persistence", () => {
 			expect(saved.attachedMcpToolNames).toEqual(["mcp--github--issues", ...peerNames, "mcp--github--search"])
 		})
 
+		// McpRankCursor ShrinkOnly (PR 2323 discussion_r4836128877): a load clears a stale cursor.
+		it("saves the ranked cursor after a load past the stored cursor", async () => {
+			vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue(["mcp--github--search"])
+			const disk: HistoryItem = {
+				...legacyHistory(),
+				attachedMcpToolNames: ["mcp--github--issues"],
+				mcpToolSelectionEpoch: 0,
+				mcpToolSelectionMessageIndex: 4,
+			}
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: disk,
+				startTask: false,
+			})
+			await task.overwriteApiConversationHistory(
+				[
+					{ role: "user", content: "<user_message>start</user_message>" },
+					{ role: "assistant", content: "reply" },
+					{ role: "user", content: "<user_message>old topic</user_message>" },
+					{ role: "assistant", content: "reply" },
+				],
+				false,
+			)
+			await task.initializeAttachedMcpTools([...scope, { ...scope[0], toolName: "search" }], limits(1))
+			const incoming = { ...disk, ...requireLastMetadata() }
+			const saved = mergeHistoryDelta(disk, incoming, computeHistoryDelta(disk, incoming))
+			expect(saved.mcpToolSelectionMessageIndex).toBe(2)
+		})
+
 		it("restores and saves the ranked message cursor", async () => {
 			const rank = vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue([])
 			const task = new Task({
