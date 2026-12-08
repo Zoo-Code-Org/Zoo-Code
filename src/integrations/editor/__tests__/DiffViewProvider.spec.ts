@@ -1097,21 +1097,23 @@ describe("DiffViewProvider", () => {
 			expect(fsMock.rm).not.toHaveBeenCalled()
 		})
 
-		it("copies the target's mode bits to the temp file", async () => {
+		it.each([
+			{ statMode: 0o100755, chmodMode: 0o755, why: "an executable script keeps its bit" },
+			{ statMode: 0o100664, chmodMode: 0o664, why: "a group-writable file keeps group write under umask 022" },
+		])("copies the target's permission bits to the temp file ($why)", async ({ statMode, chmodMode }) => {
 			const fsMock = await setupSave({
 				staged: "\uFEFF" + BODY,
 				documentText: BODY,
 				diskBytes: Buffer.from(BODY, "utf-8"),
 			})
-			// A rename replaces the inode, so a fresh file would take the umask
-			// and drop the executable bit of a script. The chmod restores the
-			// target's permission bits after the masked create.
-			fsMock.stat.mockResolvedValue({ mode: 0o100755 })
+			// The create mode is masked by the process umask and a rename replaces
+			// the inode, so the chmod must restore the target's permission bits.
+			fsMock.stat.mockResolvedValue({ mode: statMode })
 
 			await diffViewProvider.saveChanges(false)
 
 			const handle = await openHandle(fsMock)
-			expect(handle.chmod).toHaveBeenCalledWith(0o755)
+			expect(handle.chmod).toHaveBeenCalledWith(chmodMode)
 		})
 
 		it("restores the mark on the file a symlink points at", async () => {
@@ -1171,7 +1173,7 @@ describe("DiffViewProvider", () => {
 		// BomPersistedOnDisk. The row table skips new files carrying a
 		// pre-existing mark; that state cannot occur. The encoding, failure and
 		// race cases are separate tests below (NoUtf8MarkOnOtherEncoding,
-		// NoLostBody, RestoreFailureReported, NoStaleOverwrite).
+		// NoLostBody, RestoreFailureReported, ObservedChangeKept).
 		type BomRow = {
 			name: string
 			stagedMark: 0 | 1
@@ -1366,6 +1368,32 @@ describe("DiffViewProvider", () => {
 			warn.mockRestore()
 		})
 
+		it("rechecks the target before a rename retry", async () => {
+			const fsMock = await setupSave({
+				staged: "\uFEFF" + BODY,
+				documentText: BODY,
+				diskBytes: Buffer.from(BODY, "utf-8"),
+			})
+			// A writer lands during the retry delay, after the first compare and
+			// the locked rename. The retry must read again and keep that write.
+			const externalBytes = Buffer.from("alpha\nexternal\nomega\n", "utf-8")
+			fsMock.readFile
+				.mockResolvedValueOnce(Buffer.from(BODY, "utf-8"))
+				.mockResolvedValueOnce(Buffer.from(BODY, "utf-8"))
+				.mockResolvedValueOnce(externalBytes)
+			fsMock.rename.mockRejectedValueOnce(Object.assign(new Error("EBUSY"), { code: "EBUSY" }))
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+			const result = await diffViewProvider.saveChanges(false)
+
+			// One locked attempt, then the second compare sees the newer bytes.
+			expect(fsMock.rename).toHaveBeenCalledTimes(1)
+			expect(result.finalContent).toBe(BODY)
+			const toolResult = JSON.parse(await diffViewProvider.pushToolWriteResult({} as Task, mockCwd, false))
+			expect(toolResult.notice).toContain("changed during the restore")
+			warn.mockRestore()
+		})
+
 		it("clears an older restore warning when a later save restores the mark", async () => {
 			const fsMock = await setupSave({
 				staged: "\uFEFF" + BODY,
@@ -1390,7 +1418,7 @@ describe("DiffViewProvider", () => {
 		})
 
 		it("keeps newer content written by another process during the restore", async () => {
-			// Mirror of FileWriteBom.tla's NoStaleOverwrite (PR #2908 round 1).
+			// Mirror of FileWriteBom.tla's ObservedChangeKept (PR #2908).
 			const fsMock = await setupSave({
 				staged: "\uFEFF" + BODY,
 				documentText: BODY,

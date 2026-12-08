@@ -28,6 +28,10 @@ export const DIFF_VIEW_LABEL_CHANGES = "Original ↔ Zoo's Changes"
 // UTF-8 byte-order mark bytes, used to keep a staged mark on disk.
 const BOM_BYTES = Buffer.from([0xef, 0xbb, 0xbf])
 
+// Rename attempts for the mark restore. Windows holds a target open while
+// antivirus or the indexer reads it, and the lock clears within ~150 ms.
+const RENAME_ATTEMPTS = 3
+
 // TODO: https://github.com/cline/cline/pull/3354
 export class DiffViewProvider {
 	// Properties to store the results of saveChanges
@@ -497,7 +501,7 @@ export class DiffViewProvider {
 	 * write leaves the saved body intact; an in-place write truncates the file
 	 * first and can leave it empty or partial on failure.
 	 *
-	 * Invariants NoLostBody, RestoreFailureReported and NoStaleOverwrite in
+	 * Invariants NoLostBody, RestoreFailureReported and ObservedChangeKept in
 	 * docs/architecture/tla/FileWriteBom.tla model this method (PR #2908
 	 * round 1).
 	 *
@@ -541,19 +545,30 @@ export class DiffViewProvider {
 			handle = undefined
 
 			// A writer outside the editor can replace the file between the read
-			// and the rename. Compare right before the swap: the rename would
-			// otherwise publish the older bytes over the newer content. The
-			// window cannot be closed without an OS lock; a write that lands
-			// between this read-back and the rename is still lost.
-			const currentBytes = await fs.readFile(targetPath)
-			if (!currentBytes.equals(savedBytes)) {
-				return "the file changed during the restore, so the newer content was kept"
-			}
+			// and the rename, or during a retry delay. Compare right before every
+			// attempt, so a retry never publishes the older bytes over a newer
+			// write. The window between the last compare and the rename cannot be
+			// closed without an OS lock; a write that lands there is still lost.
+			for (let attempt = 1; ; attempt++) {
+				const currentBytes = await fs.readFile(targetPath)
+				if (!currentBytes.equals(savedBytes)) {
+					return "the file changed during the restore, so the newer content was kept"
+				}
 
-			await this.renameWithRetry(tempPath, targetPath)
-			// The rename consumed the temp file.
-			createdTempPath = undefined
-			return undefined
+				try {
+					await fs.rename(tempPath, targetPath)
+					// The rename consumed the temp file.
+					createdTempPath = undefined
+					return undefined
+				} catch (error) {
+					const code = (error as NodeJS.ErrnoException).code
+					const transient = code === "EPERM" || code === "EBUSY" || code === "EACCES"
+					if (!transient || attempt >= RENAME_ATTEMPTS) {
+						throw error
+					}
+					await delay(50 * attempt)
+				}
+			}
 		} catch (error) {
 			return error instanceof Error ? error.message : String(error)
 		} finally {
@@ -571,26 +586,6 @@ export class DiffViewProvider {
 				} catch {
 					// The temp file was already moved or never written.
 				}
-			}
-		}
-	}
-
-	// A rename over an open target fails on Windows while antivirus or the
-	// indexer holds the file. Retry a few times before reporting the mark lost.
-	private async renameWithRetry(from: string, to: string): Promise<void> {
-		const attempts = 3
-
-		for (let attempt = 1; ; attempt++) {
-			try {
-				await fs.rename(from, to)
-				return
-			} catch (error) {
-				const code = (error as NodeJS.ErrnoException).code
-				const transient = code === "EPERM" || code === "EBUSY" || code === "EACCES"
-				if (!transient || attempt >= attempts) {
-					throw error
-				}
-				await delay(50 * attempt)
 			}
 		}
 	}
