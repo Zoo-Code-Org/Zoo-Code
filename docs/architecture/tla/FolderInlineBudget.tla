@@ -91,12 +91,22 @@
 \* (default pin test, charge-line test, character-cap boundary, slice
 \* contract) need no new sentence: the cap and charge invariants already
 \* express them, so their proofs stay in the unit tests.
-\* Totals over rounds 4-7: 3 covered, 5 added, 2 gap (the read_file guidance
-\* format is below the model's abstraction; the ledger carries no path or
-\* format, so the plain-offset versus extracted-format rule is pinned by
-\* unit tests in folder-mention.spec.ts; the slice-termination contract of
-\* sliceRenderedLines is likewise below the model, pinned by unit tests in
-\* folderInlineBudget.spec.ts).
+\* Review (PR 2680 round 8, CR 2026-12-04): 2 gap. Both findings fix the
+\* notice totals in the caller (the terminal phantom guard on truncated
+\* plain reads, index.ts:59; the extracted-format total normalization,
+\* index.ts:421). The ledger takes the extraction totals as the Lines
+\* oracle, so the model cannot express the notice totals. Unit tests pin
+\* both rules in folder-mention.spec.ts ("keeps a real blank line at the
+\* extraction limit with the exact total"; the real-notebook exact-total
+\* assertion).
+\* Totals over rounds 4-8: 3 covered, 5 added, 4 gap. The gap set: the
+\* read_file guidance format is below the model's abstraction; the ledger
+\* carries no path or format, so the plain-offset versus extracted-format
+\* rule is pinned by unit tests in folder-mention.spec.ts; the
+\* slice-termination contract of sliceRenderedLines is likewise below the
+\* model, pinned by unit tests in folderInlineBudget.spec.ts; and the
+\* caller's extraction-total and notice-total bookkeeping of round 8 is
+\* below the model, pinned by the same unit tests.
 EXTENDS Naturals
 
 CONSTANTS
