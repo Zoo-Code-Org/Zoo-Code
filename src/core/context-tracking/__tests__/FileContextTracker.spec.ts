@@ -19,16 +19,12 @@ vi.mock("../../../utils/storage", () => ({
 	getTaskDirectoryPath: vi.fn().mockResolvedValue("/storage/task-1"),
 }))
 
-vi.mock("../../../utils/fs", () => ({
-	fileExistsAtPath: vi.fn().mockResolvedValue(false),
-}))
-
 vi.mock("../../../utils/safeWriteJson", () => ({
 	safeWriteJson: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock("fs/promises", () => ({
-	default: { readFile: vi.fn() },
+vi.mock("../../task-persistence/readFileWithMissingRetry", () => ({
+	readFileWithMissingRetry: vi.fn(),
 }))
 
 vi.mock("path", async () => {
@@ -44,8 +40,12 @@ describe("FileContextTracker.addFileToFileContextTracker", () => {
 		},
 	} as any
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks()
+		const { readFileWithMissingRetry } = await import("../../task-persistence/readFileWithMissingRetry")
+		vi.mocked(readFileWithMissingRetry).mockRejectedValue(
+			Object.assign(new Error("no metadata file"), { code: "ENOENT" }),
+		)
 		tracker = new FileContextTracker(mockProvider, "task-1")
 	})
 
@@ -65,13 +65,11 @@ describe("FileContextTracker.addFileToFileContextTracker", () => {
 	})
 
 	it("marks existing active entries as stale before adding the new entry", async () => {
-		const { fileExistsAtPath } = await import("../../../utils/fs")
-		const fs = await import("fs/promises")
-		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
-		vi.mocked(fs.default.readFile).mockResolvedValue(
+		const { readFileWithMissingRetry } = await import("../../task-persistence/readFileWithMissingRetry")
+		vi.mocked(readFileWithMissingRetry).mockResolvedValue(
 			JSON.stringify({
 				files_in_context: [{ path: "/workspace/foo.ts", record_state: "active", record_source: "read_tool" }],
-			}) as any,
+			}),
 		)
 
 		const { safeWriteJson } = await import("../../../utils/safeWriteJson")

@@ -1,0 +1,173 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import * as fs from "fs/promises"
+import * as os from "os"
+import * as path from "path"
+
+import { FileContextTracker } from "../FileContextTracker"
+import type { FileMetadataEntry, TaskMetadata } from "../FileContextTrackerTypes"
+import type { ClineProvider } from "../../webview/ClineProvider"
+
+vi.mock("vscode", () => ({
+	workspace: {
+		workspaceFolders: [{ uri: { fsPath: "/workspace" } }],
+		createFileSystemWatcher: vi.fn().mockReturnValue({
+			onDidChange: vi.fn(),
+			onDidCreate: vi.fn(),
+			onDidDelete: vi.fn(),
+			dispose: vi.fn(),
+		}),
+	},
+	Uri: { file: vi.fn((p: string) => ({ fsPath: p })) },
+	RelativePattern: vi.fn(),
+}))
+
+// These tests drive the real read-recovery protocol and the real save path on a
+// real task directory, so they cover backup discovery against fixture files.
+const TASK_ID = "task-1"
+const METADATA_FILE = "task_metadata.json"
+const BACKUP_PREFIX = `.${METADATA_FILE}.bak_`
+
+function makeEntry(filePath: string): FileMetadataEntry {
+	return {
+		path: filePath,
+		record_state: "active",
+		record_source: "read_tool",
+		roo_read_date: 1,
+		roo_edit_date: null,
+		user_edit_date: null,
+	}
+}
+
+function makeMetadata(paths: string[]): TaskMetadata {
+	return { files_in_context: paths.map(makeEntry) }
+}
+
+describe("FileContextTracker metadata read recovery", () => {
+	let root: string
+	let taskDir: string
+	let tracker: FileContextTracker
+	// Test stand-in: FileContextTracker only reads contextProxy.globalStorageUri.fsPath.
+	const globalStorageUri = { fsPath: "" }
+	const provider = {
+		contextProxy: {
+			globalStorageUri,
+		},
+	} as unknown as ClineProvider
+
+	beforeEach(async () => {
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "fct-2177-"))
+		taskDir = path.join(root, "tasks", TASK_ID)
+		await fs.mkdir(taskDir, { recursive: true })
+		globalStorageUri.fsPath = root
+		tracker = new FileContextTracker(provider, TASK_ID)
+	})
+
+	afterEach(async () => {
+		vi.restoreAllMocks()
+		await fs.rm(root, { recursive: true, force: true })
+	})
+
+	it("restores the committed file-context list from an orphaned backup", async () => {
+		await fs.writeFile(
+			path.join(taskDir, `${BACKUP_PREFIX}1000_aaaa.tmp`),
+			JSON.stringify(makeMetadata(["/workspace/committed.ts"])),
+		)
+
+		const metadata = await tracker.getTaskMetadata(TASK_ID)
+
+		expect(metadata.files_in_context.map((entry) => entry.path)).toStrictEqual(["/workspace/committed.ts"])
+		const restored = JSON.parse(await fs.readFile(path.join(taskDir, METADATA_FILE), "utf8")) as TaskMetadata
+		expect(restored.files_in_context.map((entry) => entry.path)).toStrictEqual(["/workspace/committed.ts"])
+		expect((await fs.readdir(taskDir)).filter((name) => name.endsWith(".tmp"))).toStrictEqual([])
+	})
+
+	it("keeps the existing empty default when no metadata file and no backup exist", async () => {
+		const metadata = await tracker.getTaskMetadata(TASK_ID)
+
+		expect(metadata).toStrictEqual({ files_in_context: [] })
+		expect(await fs.readdir(taskDir)).toStrictEqual([])
+	})
+
+	it("keeps the committed entries when a save follows the recovered read", async () => {
+		await fs.writeFile(
+			path.join(taskDir, `${BACKUP_PREFIX}1000_bbbb.tmp`),
+			JSON.stringify(makeMetadata(["/workspace/committed.ts"])),
+		)
+
+		await tracker.addFileToFileContextTracker(TASK_ID, "/workspace/added.ts", "read_tool")
+
+		const saved = JSON.parse(await fs.readFile(path.join(taskDir, METADATA_FILE), "utf8")) as TaskMetadata
+		expect(saved.files_in_context.map((entry) => entry.path)).toStrictEqual([
+			"/workspace/committed.ts",
+			"/workspace/added.ts",
+		])
+	})
+
+	it("preserves both backups when recovery cannot choose between them", async () => {
+		const tied = [
+			path.join(taskDir, `${BACKUP_PREFIX}1000_cccc.tmp`),
+			path.join(taskDir, `${BACKUP_PREFIX}1001_dddd.tmp`),
+		]
+		for (const backupPath of tied) {
+			await fs.writeFile(backupPath, JSON.stringify(makeMetadata(["/workspace/committed.ts"])))
+			await fs.utimes(backupPath, new Date(5000), new Date(5000))
+		}
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+		const metadata = await tracker.getTaskMetadata(TASK_ID)
+
+		expect(metadata).toStrictEqual({ files_in_context: [] })
+		expect(errorSpy).toHaveBeenCalledWith("Failed to read task metadata:", expect.anything())
+		for (const backupPath of tied) {
+			expect(await fs.readFile(backupPath, "utf8")).toContain("/workspace/committed.ts")
+		}
+		await expect(fs.access(path.join(taskDir, METADATA_FILE))).rejects.toThrow()
+	})
+
+	it("does not save an empty snapshot when the metadata read cannot complete", async () => {
+		const metadataPath = path.join(taskDir, METADATA_FILE)
+		const torn = '{"files_in_context": [{"path": "/workspace/committed.ts"'
+		await fs.writeFile(metadataPath, torn)
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+		await tracker.addFileToFileContextTracker(TASK_ID, "/workspace/added.ts", "read_tool")
+
+		expect(await fs.readFile(metadataPath, "utf8")).toBe(torn)
+		expect(errorSpy).toHaveBeenCalledWith(
+			expect.stringContaining("Failed to read task metadata"),
+			expect.anything(),
+		)
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Skipped task metadata save"))
+
+		// Deliberate: every later save is skipped too, because the file stays
+		// unreadable until a human repairs it. Only the bytes are preserved here.
+		await tracker.addFileToFileContextTracker(TASK_ID, "/workspace/second.ts", "read_tool")
+
+		expect(await fs.readFile(metadataPath, "utf8")).toBe(torn)
+	})
+
+	// Property: over the reachable recovery inputs, the read returns exactly the
+	// committed entries and the following save keeps every one of them.
+	it.each([
+		{ committed: [] as string[], backupName: `${BACKUP_PREFIX}1000_eeee.tmp` },
+		{ committed: ["/workspace/a.ts"], backupName: `${BACKUP_PREFIX}1000_ffff.tmp` },
+		{
+			committed: ["/workspace/a.ts", "/workspace/b.ts", "/workspace/c.ts"],
+			backupName: `${BACKUP_PREFIX}2000_gggg.tmp`,
+		},
+	])("returns and keeps every committed entry recovered from $backupName", async ({ committed, backupName }) => {
+		const committedPaths = committed
+		await fs.writeFile(path.join(taskDir, backupName), JSON.stringify(makeMetadata(committedPaths)))
+
+		const read = await tracker.getTaskMetadata(TASK_ID)
+		expect(read.files_in_context.map((entry) => entry.path)).toStrictEqual(committedPaths)
+
+		await tracker.addFileToFileContextTracker(TASK_ID, "/workspace/added.ts", "read_tool")
+		const saved = JSON.parse(await fs.readFile(path.join(taskDir, METADATA_FILE), "utf8")) as TaskMetadata
+		const savedPaths = saved.files_in_context.map((entry) => entry.path)
+		expect(savedPaths).toContain("/workspace/added.ts")
+		for (const committedPath of committedPaths) {
+			expect(savedPaths).toContain(committedPath)
+		}
+	})
+})

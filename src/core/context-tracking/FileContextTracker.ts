@@ -3,8 +3,8 @@ import * as path from "path"
 import * as vscode from "vscode"
 import { getTaskDirectoryPath } from "../../utils/storage"
 import { GlobalFileNames } from "../../shared/globalFileNames"
-import { fileExistsAtPath } from "../../utils/fs"
-import fs from "fs/promises"
+import { getErrorCode } from "../../utils/errorCode"
+import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
 import { ContextProxy } from "../config/ContextProxy"
 import type { FileMetadataEntry, RecordSource, TaskMetadata } from "./FileContextTrackerTypes"
 import { ClineProvider } from "../webview/ClineProvider"
@@ -20,6 +20,12 @@ import { ClineProvider } from "../webview/ClineProvider"
 // This class is responsible for tracking file operations.
 // If the full contents of a file are passed to Roo via a tool, mention, or edit, the file is marked as active.
 // If a file is modified outside of Roo, we detect and track this change to prevent stale context.
+
+// The result of a task-metadata read. "missing" means no metadata was ever
+// committed, so the empty default is correct. "unavailable" means the read
+// could not establish the committed state, so the empty default is not evidence.
+type TaskMetadataRead = { status: "ok"; metadata: TaskMetadata } | { status: "missing" } | { status: "unavailable" }
+
 export class FileContextTracker {
 	readonly taskId: string
 	private providerRef: WeakRef<ClineProvider>
@@ -110,19 +116,29 @@ export class FileContextTracker {
 		return context
 	}
 
-	// Gets task metadata from storage
-	async getTaskMetadata(taskId: string): Promise<TaskMetadata> {
+	// Reads task metadata through the shared read-recovery protocol, so a
+	// committed backup left by an interrupted save is restored before the
+	// empty default is selected.
+	private async readTaskMetadata(taskId: string): Promise<TaskMetadataRead> {
 		const globalStoragePath = this.getContextProxy()?.globalStorageUri.fsPath ?? ""
 		const taskDir = await getTaskDirectoryPath(globalStoragePath, taskId)
 		const filePath = path.join(taskDir, GlobalFileNames.taskMetadata)
 		try {
-			if (await fileExistsAtPath(filePath)) {
-				return JSON.parse(await fs.readFile(filePath, "utf8"))
-			}
+			return { status: "ok", metadata: JSON.parse(await readFileWithMissingRetry(filePath)) }
 		} catch (error) {
+			if (getErrorCode(error) === "ENOENT") {
+				// No metadata was ever committed for this task.
+				return { status: "missing" }
+			}
 			console.error("Failed to read task metadata:", error)
+			return { status: "unavailable" }
 		}
-		return { files_in_context: [] }
+	}
+
+	// Gets task metadata from storage
+	async getTaskMetadata(taskId: string): Promise<TaskMetadata> {
+		const read = await this.readTaskMetadata(taskId)
+		return read.status === "ok" ? read.metadata : { files_in_context: [] }
 	}
 
 	// Saves task metadata to storage
@@ -142,7 +158,17 @@ export class FileContextTracker {
 	// It also updates the metadata with the latest read/edit dates.
 	async addFileToFileContextTracker(taskId: string, filePath: string, source: RecordSource) {
 		try {
-			const metadata = await this.getTaskMetadata(taskId)
+			const read = await this.readTaskMetadata(taskId)
+
+			if (read.status === "unavailable") {
+				// A read that did not complete is not evidence that no metadata
+				// exists. Saving here would discard committed entries, so keep the
+				// committed file and report that the update was skipped.
+				console.error("Skipped task metadata save: the metadata read did not complete")
+				return
+			}
+
+			const metadata: TaskMetadata = read.status === "ok" ? read.metadata : { files_in_context: [] }
 			const now = Date.now()
 
 			// Mark existing entries for this file as stale
