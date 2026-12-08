@@ -557,7 +557,7 @@
 		"awsRegion": "Vùng AWS",
 		"awsCrossRegion": "Sử dụng suy luận liên vùng theo địa lý",
 		"awsGlobalInference": "Sử dụng suy luận toàn cầu (định tuyến toàn thế giới)",
-		"awsCrossRegionDescription": "AWS xử lý yêu cầu tại các vùng trong cùng một khu vực địa lý, ví dụ châu Âu đối với eu-west-3. Nếu không bật tùy chọn định tuyến nào, AWS chỉ xử lý yêu cầu tại vùng đã chọn. Một số mô hình, bao gồm Claude Sonnet 4.5, yêu cầu suy luận theo địa lý hoặc toàn cầu.",
+		"awsCrossRegionDescription": "AWS xử lý yêu cầu tại các vùng trong cùng một khu vực địa lý, ví dụ châu Âu đối với eu-west-3. Nếu không bật tùy chọn định tuyến nào, Zoo Code không thêm tiền tố: ID mô hình không có tiền tố chỉ được xử lý tại vùng đã chọn. Một số mô hình, bao gồm Claude Sonnet 4.5, yêu cầu suy luận theo địa lý hoặc toàn cầu.",
 		"awsGlobalInferenceDescription": "AWS có thể xử lý yêu cầu tại bất kỳ vùng AWS thương mại nào trên thế giới. Tùy chọn này được ưu tiên hơn suy luận theo địa lý.",
 		"awsRequestModelId": "Gửi đến AWS:",
 		"awsRequestArnRegion": "(vùng {{region}}, từ ARN)",

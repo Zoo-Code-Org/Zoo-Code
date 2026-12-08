@@ -558,7 +558,7 @@
 		"awsRegion": "AWS Bölgesi",
 		"awsCrossRegion": "Coğrafi bölgeler arası çıkarım kullan",
 		"awsGlobalInference": "Küresel çıkarım kullan (dünya çapında yönlendirme)",
-		"awsCrossRegionDescription": "AWS, istekleri tek bir coğrafyadaki bölgelerde işler; örneğin eu-west-3 için Avrupa. Hiçbir yönlendirme seçeneği açık değilse AWS, istekleri yalnızca seçilen bölgede işler. Claude Sonnet 4.5 dahil bazı modeller coğrafi veya küresel çıkarım gerektirir.",
+		"awsCrossRegionDescription": "AWS, istekleri tek bir coğrafyadaki bölgelerde işler; örneğin eu-west-3 için Avrupa. Hiçbir yönlendirme seçeneği açık değilse Zoo Code önek eklemez: öneki olmayan bir model kimliği yalnızca seçilen bölgede işlenir. Claude Sonnet 4.5 dahil bazı modeller coğrafi veya küresel çıkarım gerektirir.",
 		"awsGlobalInferenceDescription": "AWS, istekleri dünyadaki herhangi bir ticari AWS bölgesinde işleyebilir. Bu seçenek coğrafi çıkarıma göre önceliklidir.",
 		"awsRequestModelId": "AWS'ye gönderilen:",
 		"awsRequestArnRegion": "(bölge {{region}}, ARN'den)",

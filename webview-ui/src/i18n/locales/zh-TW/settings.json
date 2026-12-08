@@ -584,7 +584,7 @@
 		"awsRegion": "AWS 區域",
 		"awsCrossRegion": "使用地理範圍內的跨區域推論",
 		"awsGlobalInference": "使用全域推論（全球路由）",
-		"awsCrossRegionDescription": "AWS 在同一地理範圍內的區域處理請求，例如 eu-west-3 對應歐洲。兩個路由選項都未啟用時，AWS 僅在所選區域處理請求。部分模型（包括 Claude Sonnet 4.5）需要地理推論或全域推論。",
+		"awsCrossRegionDescription": "AWS 在同一地理範圍內的區域處理請求，例如 eu-west-3 對應歐洲。兩個路由選項都未啟用時，Zoo Code 不新增前綴：沒有前綴的模型 ID 僅在所選區域處理。部分模型（包括 Claude Sonnet 4.5）需要地理推論或全域推論。",
 		"awsGlobalInferenceDescription": "AWS 可以在全球任何商業 AWS 區域處理請求。此選項優先於地理推論。",
 		"awsRequestModelId": "傳送至 AWS：",
 		"awsRequestArnRegion": "（區域 {{region}}，來自 ARN）",

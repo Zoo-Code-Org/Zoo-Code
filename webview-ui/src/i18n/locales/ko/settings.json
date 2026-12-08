@@ -557,7 +557,7 @@
 		"awsRegion": "AWS 리전",
 		"awsCrossRegion": "지리적 교차 리전 추론 사용",
 		"awsGlobalInference": "글로벌 추론 사용(전 세계 라우팅)",
-		"awsCrossRegionDescription": "AWS는 하나의 지리적 범위 내 리전에서 요청을 처리합니다(예: eu-west-3의 경우 유럽). 두 라우팅 옵션이 모두 꺼져 있으면 AWS는 선택한 리전에서만 요청을 처리합니다. Claude Sonnet 4.5 등 일부 모델은 지리적 추론 또는 글로벌 추론이 필요합니다.",
+		"awsCrossRegionDescription": "AWS는 하나의 지리적 범위 내 리전에서 요청을 처리합니다(예: eu-west-3의 경우 유럽). 두 라우팅 옵션이 모두 꺼져 있으면 Zoo Code는 접두사를 추가하지 않습니다. 접두사가 없는 모델 ID는 선택한 리전에서만 처리됩니다. Claude Sonnet 4.5 등 일부 모델은 지리적 추론 또는 글로벌 추론이 필요합니다.",
 		"awsGlobalInferenceDescription": "AWS는 전 세계의 모든 상용 AWS 리전에서 요청을 처리할 수 있습니다. 이 옵션은 지리적 추론보다 우선합니다.",
 		"awsRequestModelId": "AWS로 전송:",
 		"awsRequestArnRegion": "(리전 {{region}}, ARN 기준)",

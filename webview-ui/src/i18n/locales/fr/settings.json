@@ -559,7 +559,7 @@
 		"awsRegion": "Région AWS",
 		"awsCrossRegion": "Utiliser l'inférence inter-régions géographique",
 		"awsGlobalInference": "Utiliser l'inférence globale (routage mondial)",
-		"awsCrossRegionDescription": "AWS traite les requêtes dans les régions d'une même zone géographique, par exemple l'Europe pour eu-west-3. Si aucune option de routage n'est activée, AWS traite les requêtes uniquement dans la région sélectionnée. Certains modèles, dont Claude Sonnet 4.5, nécessitent l'inférence géographique ou globale.",
+		"awsCrossRegionDescription": "AWS traite les requêtes dans les régions d'une même zone géographique, par exemple l'Europe pour eu-west-3. Si aucune option de routage n'est activée, Zoo Code n'ajoute pas de préfixe : un ID de modèle sans préfixe est traité uniquement dans la région sélectionnée. Certains modèles, dont Claude Sonnet 4.5, nécessitent l'inférence géographique ou globale.",
 		"awsGlobalInferenceDescription": "AWS peut traiter les requêtes dans n'importe quelle région AWS commerciale du monde. Cette option est prioritaire sur l'inférence géographique.",
 		"awsRequestModelId": "Envoyé à AWS :",
 		"awsRequestArnRegion": "(région {{region}}, issue de l'ARN)",

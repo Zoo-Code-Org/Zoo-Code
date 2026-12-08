@@ -557,7 +557,7 @@
 		"awsRegion": "AWS Region",
 		"awsCrossRegion": "Gunakan inferensi lintas wilayah geografis",
 		"awsGlobalInference": "Gunakan inferensi global (perutean seluruh dunia)",
-		"awsCrossRegionDescription": "AWS memproses permintaan di wilayah-wilayah dalam satu geografi, misalnya Eropa untuk eu-west-3. Jika tidak ada opsi perutean yang aktif, AWS memproses permintaan hanya di wilayah yang dipilih. Beberapa model, termasuk Claude Sonnet 4.5, memerlukan inferensi geografis atau global.",
+		"awsCrossRegionDescription": "AWS memproses permintaan di wilayah-wilayah dalam satu geografi, misalnya Eropa untuk eu-west-3. Jika tidak ada opsi perutean yang aktif, Zoo Code tidak menambahkan prefiks: ID model tanpa prefiks diproses hanya di wilayah yang dipilih. Beberapa model, termasuk Claude Sonnet 4.5, memerlukan inferensi geografis atau global.",
 		"awsGlobalInferenceDescription": "AWS dapat memproses permintaan di wilayah AWS komersial mana pun di seluruh dunia. Opsi ini lebih diutamakan daripada inferensi geografis.",
 		"awsRequestModelId": "Dikirim ke AWS:",
 		"awsRequestArnRegion": "(wilayah {{region}}, dari ARN)",
