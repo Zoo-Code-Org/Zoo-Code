@@ -41,13 +41,16 @@
 \* notes. The sabotage steps live in FolderInlineBudgetMC.tla, as the folder
 \* rules require. Unfixed removes every cap. PartialCharge charges a cut
 \* character count that is not a whole-line prefix. NoPerFile removes the
-\* per-file line cap. NoCharCap removes both character caps. NoPointer turns
-\* notes off.
+\* per-file line cap. NoCharCap removes both character caps. NoTotalChar
+\* lifts the total character cap and keeps the per-file cap at its pin. The
+\* no-pointer step is the note-less NoPointerStep in the MC module; the
+\* base spec always writes the note production writes.
 \* Expected before the run: the MC sabotage breaks TotalCapInv and
 \* PerFileCapInv (reproduction). Fixed holds all invariants. PartialCharge
 \* breaks ChargeConsistentInv alone. NoPerFile breaks PerFileCapInv with the
 \* total line cap still holding. NoCharCap breaks both character invariants
-\* with the line caps still holding. NoPointer breaks SkippedReadable.
+\* with the line caps still holding. NoTotalChar breaks CharTotalCapInv
+\* with CharPerFileCapInv still holding. NoPointer breaks SkippedReadable.
 \* The alone and still-holding claims rest on the cfg pins: each sabotage
 \* lifts only the cap it names and keeps the other caps and the pins low,
 \* so exactly the named invariant fails (NoPerFile.cfg, for example, pins
@@ -72,7 +75,9 @@
 \* (578 states). NoPerFile breaks PerFileCapInv with the total line cap
 \* still holding (961 states). NoCharCap breaks CharPerFileCapInv with the
 \* line caps still holding (578 states). NoPointer breaks SkippedReadable
-\* (578 states). Property tests in
+\* (578 states, unchanged under the step swap). NoTotalChar breaks
+\* CharTotalCapInv with CharPerFileCapInv still holding (1634 states).
+\* Property tests in
 \* core/mentions/__tests__/folderInlineBudget.spec.ts pin the four cap
 \* sentences only. The charge and note sentences are pinned by the sabotage
 \* cfgs above and by unit tests in the same spec file.
@@ -99,7 +104,14 @@
 \* both rules in folder-mention.spec.ts ("keeps a real blank line at the
 \* extraction limit with the exact total"; the real-notebook exact-total
 \* assertion).
-\* Totals over rounds 4-8: 3 covered, 5 added, 4 gap. The gap set: the
+\* Review (PR 2680 round 9, CR full review 2026-12-08): 2 added. The new
+\* NoTotalChar sabotage lifts only the total character cap, so
+\* CharTotalCapInv fails while CharPerFileCapInv holds (thread on
+\* FolderInlineBudget.NoCharCap.cfg:14). The note-writing switch moved to
+\* the note-less NoPointerStep in FolderInlineBudgetMC.tla per the
+\* MC-separation rule, and the base spec always writes the note (review
+\* body note on FolderInlineBudget.tla:120).
+\* Totals over rounds 4-9: 3 covered, 7 added, 4 gap. The gap set: the
 \* read_file guidance format is below the model's abstraction; the ledger
 \* carries no path or format, so the plain-offset versus extracted-format
 \* rule is pinned by unit tests in folder-mention.spec.ts; the
@@ -117,7 +129,6 @@ CONSTANTS
 	, TotalCap \* ledger cap: max lines all files may inline
 	, PerFileCharsCap \* ledger cap: max characters one file may inline
 	, TotalCharsCap \* ledger cap: max characters all files may inline
-	, NotesOn \* TRUE when the ledger writes pointer notes
 	, PinPerFile \* pinned per-file line budget the invariants require
 	, PinTotal \* pinned total line budget the invariants require
 	, PinPerFileChars \* pinned per-file character budget the invariants require
@@ -198,7 +209,7 @@ FixedStep ==
 		/\ shownChars' = [shownChars EXCEPT ![i] = PrefixChars[i][fit]]
 		/\ used' = used + fit
 		/\ usedChars' = usedChars + PrefixChars[i][fit]
-		/\ noted' = [noted EXCEPT ![i] = (NotesOn /\ Lines[i] > fit)]
+		/\ noted' = [noted EXCEPT ![i] = Lines[i] > fit]
 		/\ i' = i + 1
 
 Done ==

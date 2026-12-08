@@ -32,7 +32,28 @@ PartialChargeStep ==
 		/\ shownChars' = [shownChars EXCEPT ![i] = chars]
 		/\ used' = used + take
 		/\ usedChars' = usedChars + chars
-		/\ noted' = [noted EXCEPT ![i] = (NotesOn /\ (Lines[i] > take \/ TotalCharsOf(i) > chars))]
+		/\ noted' = [noted EXCEPT ![i] = (Lines[i] > take \/ TotalCharsOf(i) > chars)]
+		/\ i' = i + 1
+
+\* Sabotage (PR 2680 round 9): the note-less fixed step. Production always
+\* writes the required note, so the no-pointer behavior lives here, not in
+\* the base spec. The NoPointer config swaps it in with FixedStep <-
+\* NoPointerStep; SkippedReadable must fail while every cap invariant holds.
+NoPointerStep ==
+	/\ i <= N
+	/\ Lines' = Lines
+	/\ PrefixChars' = PrefixChars
+	/\ LET take == MinOf({Lines[i], PerFileCap, TotalCap - used})
+	       charCap == MinOf({PerFileCharsCap, TotalCharsCap - usedChars})
+	       fit == IF PrefixChars[i][take] <= charCap
+	              THEN take
+	              ELSE FittingLines(i, take, charCap)
+	   IN
+		/\ shown' = [shown EXCEPT ![i] = fit]
+		/\ shownChars' = [shownChars EXCEPT ![i] = PrefixChars[i][fit]]
+		/\ used' = used + fit
+		/\ usedChars' = usedChars + PrefixChars[i][fit]
+		/\ noted' = [noted EXCEPT ![i] = FALSE]
 		/\ i' = i + 1
 
 ====
