@@ -20,6 +20,8 @@ import {
 	litellmDefaultModelInfo,
 	kenariDefaultModelId,
 	kenariDefaultModelInfo,
+	cloudWiseDefaultModelId,
+	cloudWiseDefaultModelInfo,
 	nanoGptDefaultModelId,
 	nanoGptDefaultModelInfo,
 	openAiModelInfoSaneDefaults,
@@ -1275,6 +1277,76 @@ describe("useSelectedModel", () => {
 			expect(result.current.id).toBe(kenariDefaultModelId)
 			// Should use kenariDefaultModelInfo as fallback
 			expect(result.current.info).toEqual(kenariDefaultModelInfo)
+		})
+	})
+
+	describe("cloudwise provider", () => {
+		beforeEach(() => {
+			mockUseOpenRouterModelProviders.mockReturnValue({
+				data: {},
+				isLoading: false,
+				isError: false,
+			} as any)
+		})
+
+		it("should return routerModels info for the configured cloudwise model", () => {
+			const customModelInfo: ModelInfo = {
+				maxTokens: 65536,
+				contextWindow: 1048576,
+				supportsImages: false,
+				supportsPromptCache: true,
+				description: "GLM-5.3 via CloudWise",
+			}
+
+			mockUseRouterModels.mockReturnValue({
+				data: {
+					openrouter: {},
+					requesty: {},
+					litellm: {},
+					cloudwise: {
+						"glm-5.3": customModelInfo,
+					},
+				},
+				isLoading: false,
+				isError: false,
+			} as any)
+
+			const apiConfiguration: ProviderSettings = {
+				apiProvider: providerIdentifiers.cloudwise,
+				cloudWiseModelId: "glm-5.3",
+			}
+
+			const wrapper = createWrapper()
+			const { result } = renderHook(() => useSelectedModel(apiConfiguration), { wrapper })
+
+			expect(result.current.provider).toBe(providerIdentifiers.cloudwise)
+			expect(result.current.id).toBe("glm-5.3")
+			expect(result.current.info).toEqual(customModelInfo)
+		})
+
+		it("should use cloudWiseDefaultModelInfo as fallback when routerModels.cloudwise is empty", () => {
+			mockUseRouterModels.mockReturnValue({
+				data: {
+					openrouter: {},
+					requesty: {},
+					litellm: {},
+					cloudwise: {},
+				},
+				isLoading: false,
+				isError: false,
+			} as any)
+
+			const apiConfiguration: ProviderSettings = {
+				apiProvider: providerIdentifiers.cloudwise,
+				cloudWiseModelId: "some-model",
+			}
+
+			const wrapper = createWrapper()
+			const { result } = renderHook(() => useSelectedModel(apiConfiguration), { wrapper })
+
+			expect(result.current.provider).toBe(providerIdentifiers.cloudwise)
+			expect(result.current.id).toBe(cloudWiseDefaultModelId)
+			expect(result.current.info).toEqual(cloudWiseDefaultModelInfo)
 		})
 	})
 

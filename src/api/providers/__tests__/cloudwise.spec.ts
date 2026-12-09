@@ -276,4 +276,40 @@ describe("CloudWiseHandler", () => {
 			await expect(handler.completePrompt("say done")).rejects.toThrow("CloudWise completion error: boom")
 		})
 	})
+
+	describe("completePrompt coverage", () => {
+		it("omits temperature for a model that does not support it", async () => {
+			mockCreate.mockResolvedValue({ choices: [] })
+
+			const handler = new CloudWiseHandler({ cloudWiseApiKey: "test-key", cloudWiseModelId: "openai/o3-mini" })
+			await expect(handler.completePrompt("hi")).resolves.toBe("")
+
+			const body = mockCreate.mock.calls[0][0]
+			expect(body.model).toBe("openai/o3-mini")
+			expect(body.stream).toBe(false)
+			// No temperature key at all, rather than an explicit undefined.
+			expect("temperature" in body).toBe(false)
+		})
+
+		it("returns an empty string when the reply has no choices", async () => {
+			mockCreate.mockResolvedValue({ choices: [] })
+
+			const handler = new CloudWiseHandler(mockOptions)
+			await expect(handler.completePrompt("hi")).resolves.toBe("")
+		})
+
+		it("returns an empty string when the message content is missing", async () => {
+			mockCreate.mockResolvedValue({ choices: [{ message: {} }] })
+
+			const handler = new CloudWiseHandler(mockOptions)
+			await expect(handler.completePrompt("hi")).resolves.toBe("")
+		})
+
+		it("rethrows a non-Error rejection unchanged", async () => {
+			mockCreate.mockRejectedValue("plain string failure")
+
+			const handler = new CloudWiseHandler(mockOptions)
+			await expect(handler.completePrompt("hi")).rejects.toBe("plain string failure")
+		})
+	})
 })
