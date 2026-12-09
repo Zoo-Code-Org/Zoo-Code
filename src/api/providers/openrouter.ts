@@ -351,10 +351,11 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				// Capability comes from the resolved ModelInfo, never from the id.
 				addAnthropicCacheBreakpoints(systemPrompt, openAiMessages, resolveCacheTtl(this.options, model.info))
 				// R1 format folds the system prompt into the first user message, so
-				// the Anthropic breaker above replaced it and dropped the user
-				// text. Re-apply the user-role message the breaker removed, with
-				// the cache marker, keeping the DeepSeek-recommended user role.
-				if (isR1 && r1UserText !== undefined && openAiMessages[0]?.role === "system") {
+				// the Anthropic breaker above replaced it with a system-role message
+				// and dropped the user text. Re-apply the user-role message with the
+				// system prompt and the preserved user text, keeping the
+				// DeepSeek-recommended user role.
+				if (isR1 && r1UserText !== undefined && openAiMessages[0]?.role === "user") {
 					const control = cacheControl(resolveCacheTtl(this.options, model.info))
 					const userMessage = openAiMessages[0]
 					// The SDK's content part type does not model the non-standard
