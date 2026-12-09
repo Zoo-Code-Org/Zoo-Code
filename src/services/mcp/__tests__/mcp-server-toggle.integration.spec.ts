@@ -209,7 +209,7 @@ describe("MCP server toggle and restart", () => {
 	})
 })
 
-// Invariants: McpSettingsWriters.KeepToggle, NoPhantom, CurrentTimeout, AppliedEdit.
+// Invariants: McpSettingsWriters.KeepToggle, NoPhantom, McpSettingsApply.CurrentTimeout, AppliedEdit.
 describe("MCP settings writer properties", () => {
 	it.each(["delete", "tool"])("keeps a toggle that commits before the %s writer lock", async (writer) => {
 		const harness = await startHub()
@@ -363,12 +363,12 @@ describe("MCP settings writer properties", () => {
 			const old = harness.hub.connections[0]
 			watching = harness.hub["handleConfigFileChange"](harness.settings, "global")
 			await vi.waitFor(() => expect(apply).toHaveBeenCalled())
-			const queuedApply = harness.hub["configOperations"].get("global")
+			const enqueue = vi.spyOn(harness.hub["configLocks"].global, "runExclusive")
 			acting =
 				action === "disable"
 					? harness.hub.toggleServerDisabled("local", true, "global")
 					: harness.hub.toggleToolAlwaysAllow("local", "global", "example", false)
-			await vi.waitFor(() => expect(harness.hub["configOperations"].get("global")).not.toBe(queuedApply))
+			await vi.waitFor(() => expect(enqueue).toHaveBeenCalled())
 			resume()
 			await Promise.all([watching, acting])
 			expect(harness.hub.connections[0]).not.toBe(old)
@@ -424,7 +424,7 @@ describe("MCP settings writer properties", () => {
 				})
 				await rejected
 				await vi.waitFor(() => expect(events).toEqual([2]))
-				expect(harness.hub["configOperations"].has(source)).toBe(true)
+				expect(harness.hub["configLocks"][source].isLocked()).toBe(true)
 				await harness.hub["withConfigOperation"](source === "global" ? "project" : "global", async () => {
 					events.push(0)
 				})
@@ -432,7 +432,7 @@ describe("MCP settings writer properties", () => {
 				resume()
 				await Promise.all([second, third])
 				expect(events).toEqual([2, 0, 3])
-				expect(harness.hub["configOperations"].has(source)).toBe(false)
+				expect(harness.hub["configLocks"][source].isLocked()).toBe(false)
 			} finally {
 				resume()
 				await harness.close()
@@ -465,7 +465,7 @@ describe("MCP settings writer properties", () => {
 							? harness.hub.toggleToolAlwaysAllow("local", "project", "example", false)
 							: harness.hub.deleteServer("local", "project")
 			if (!inside) {
-				await expect(operation).rejects.toThrow("outside the workspace")
+				await expect(operation).rejects.toThrow("outside the allowed root")
 				expect(await readFile(target, "utf8")).toBe(content)
 			} else {
 				await operation
@@ -676,6 +676,19 @@ it.each(["local", "local:project", "local:global"])("keeps removal sources separ
 		await harness.hub.deleteConnection(name, "project")
 		expect(harness.hub["connectionRemovals"].get(`${name}:global`)).toBe(globalRevision)
 		expect(harness.hub["connectionRemovals"].get(`${name}:project`)).toBe(1)
+	} finally {
+		await harness.close()
+	}
+})
+
+// connectToServer, reconnectOAuthConnection and restartConnection read the revision right after the call.
+it("raises the removal revision before deleteConnection yields", async () => {
+	const harness = await startHub()
+	try {
+		const before = harness.hub["connectionRemovals"].get("local:global") ?? 0
+		const removal = harness.hub.deleteConnection("local", "global")
+		expect(harness.hub["connectionRemovals"].get("local:global")).toBe(before + 1)
+		await removal
 	} finally {
 		await harness.close()
 	}

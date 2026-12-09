@@ -58,7 +58,9 @@ it.skipIf(process.platform === "win32").each([true, false])(
 			if (exists) await fs.writeFile(outside, '{"keep":true}')
 			const linked = join(workspace, "mcp.json")
 			await fs.symlink(outside, linked)
-			await expect(safeWriteJson(linked, {}, { allowedRoot: workspace })).rejects.toThrow("outside the workspace")
+			await expect(safeWriteJson(linked, {}, { allowedRoot: workspace })).rejects.toThrow(
+				"outside the allowed root",
+			)
 			if (exists) expect(await fs.readFile(outside, "utf8")).toBe('{"keep":true}')
 			else await expect(fs.stat(join(directory, "missing"))).rejects.toMatchObject({ code: "ENOENT" })
 			const inside = join(workspace, "inside.json")

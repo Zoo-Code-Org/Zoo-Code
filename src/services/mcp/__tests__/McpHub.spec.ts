@@ -2481,6 +2481,52 @@ describe("McpHub", () => {
 			)
 		})
 
+		it("reconnects servers when MCP is enabled during the disable refresh", async () => {
+			const stdioModule = await import("@modelcontextprotocol/sdk/client/stdio.js")
+			vi.mocked(stdioModule.StdioClientTransport).mockImplementation(function () {
+				return { start: vi.fn(), close: vi.fn(), stderr: { on: vi.fn() } } as never
+			})
+			const clientModule = await import("@modelcontextprotocol/sdk/client/index.js")
+			vi.mocked(clientModule.Client).mockImplementation(function () {
+				return {
+					connect: vi.fn(),
+					close: vi.fn(),
+					getInstructions: vi.fn(),
+					request: vi.fn().mockResolvedValue({ tools: [], resources: [], resourceTemplates: [] }),
+				} as never
+			})
+			let mcpEnabled = false
+			let afterRead: (() => void) | undefined
+			const provider = {
+				ensureSettingsDirectoryExists: vi.fn().mockResolvedValue("/mock/settings/path"),
+				ensureMcpServersDirectoryExists: vi.fn().mockResolvedValue("/mock/settings/path"),
+				postMessageToWebview: vi.fn(),
+				getState: vi.fn(async () => {
+					const state = { mcpEnabled }
+					afterRead?.()
+					afterRead = undefined
+					return state
+				}),
+				context: mockProvider.context,
+			}
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({ mcpServers: { "reenable-server": { command: "node", args: ["test.js"] } } }),
+			)
+			const mcpHub = new McpHub(provider as unknown as ClineProvider)
+			await mcpHub.waitUntilReady()
+
+			let enableRefresh: Promise<void> | undefined
+			afterRead = () => {
+				mcpEnabled = true
+				enableRefresh = mcpHub.refreshAllConnections()
+			}
+			await mcpHub.refreshAllConnections()
+			await enableRefresh
+
+			const servers = mcpHub.connections.filter((conn) => conn.server.name === "reenable-server")
+			expect(servers.map((conn) => conn.server.status)).toEqual(["connected", "connected"])
+		})
+
 		it("should skip restarting connection when MCP is disabled", async () => {
 			// Mock provider with mcpEnabled: false
 			const disabledMockProvider = {
@@ -2905,6 +2951,7 @@ describe("McpHub", () => {
 				openBrowser: vi.fn().mockResolvedValue(undefined),
 				waitForAuthCode: vi.fn().mockResolvedValue("auth-code-123"),
 				exchangeCodeForTokens: vi.fn().mockResolvedValue(undefined),
+				refreshRejectedAccessToken: vi.fn().mockResolvedValue(undefined),
 				close: vi.fn().mockResolvedValue(undefined),
 			}
 
@@ -3212,7 +3259,7 @@ describe("McpHub", () => {
 			expect(mockAuthProvider.close).toHaveBeenCalled()
 			expect(mockConnection.server.status).toBe("disconnected")
 			expect(mcpHub["appendErrorMessage"]).toHaveBeenCalledTimes(1)
-			expect(mcpHub["appendErrorMessage"]).toHaveBeenCalledWith(mockConnection, "Callback timeout")
+			expect(mcpHub["appendErrorMessage"]).toHaveBeenCalledWith(mockConnection, new Error("Callback timeout"))
 			expect(mcpHub["connectToServer"]).not.toHaveBeenCalled()
 		})
 
@@ -3496,7 +3543,7 @@ describe("McpHub", () => {
 					authProvider: unknown,
 					connection: unknown,
 				) => Promise<void>
-				appendErrorMessage: Mock & ((connection: unknown, message: string) => void)
+				appendErrorMessage: Mock & ((connection: unknown, cause: unknown) => void)
 				connectToServer: Mock & ((...args: unknown[]) => Promise<void>)
 			}
 			const closeMock = vi.fn().mockResolvedValue(undefined)
@@ -3538,7 +3585,7 @@ describe("McpHub", () => {
 					authProvider: unknown,
 					connection: unknown,
 				) => Promise<void>
-				appendErrorMessage: Mock & ((connection: unknown, message: string) => void)
+				appendErrorMessage: Mock & ((connection: unknown, cause: unknown) => void)
 				connectToServer: Mock & ((...args: unknown[]) => Promise<void>)
 			}
 			hub.connectToServer.mockRejectedValue(new Error("fast reconnect failed"))
@@ -3607,6 +3654,7 @@ describe("McpHub", () => {
 		async function setupRejectingServer(
 			rejectCount: number,
 			hasMetadata = true,
+			refreshRejectedAccessToken = vi.fn().mockResolvedValue(undefined),
 		): Promise<{ connectCount: () => number }> {
 			let connectCount = 0
 			const connect = vi.fn(async () => {
@@ -3631,6 +3679,7 @@ describe("McpHub", () => {
 			const authProvider = {
 				hasMetadata,
 				registerClientIfNeeded: vi.fn().mockResolvedValue(undefined),
+				refreshRejectedAccessToken,
 				close: vi.fn().mockResolvedValue(undefined),
 			}
 			vi.mocked(McpOAuthClientProvider.create).mockResolvedValue(
@@ -3640,14 +3689,14 @@ describe("McpHub", () => {
 		}
 
 		/** A hub whose SecretStorage holds one unexpired, never-changing saved token. */
-		async function createHubWithSavedToken(): Promise<McpHubType> {
+		async function createHubWithSavedToken(accessToken = () => "rejected-token"): Promise<McpHubType> {
 			const secretStorage = {
 				hasOAuthData: vi.fn().mockResolvedValue(true),
-				getOAuthData: vi.fn().mockResolvedValue({
-					tokens: { access_token: "rejected-token" },
+				getOAuthData: vi.fn(async () => ({
+					tokens: { access_token: accessToken() },
 					expires_at: Date.now() + 60 * 60 * 1000,
 					issuer: "https://auth.example.com",
-				}),
+				})),
 				onDidChange: vi.fn().mockReturnValue(vi.fn()),
 				deleteOAuthData: vi.fn().mockResolvedValue(undefined),
 			}
@@ -3701,6 +3750,80 @@ describe("McpHub", () => {
 				expect(connectCount()).toBe(1 + OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
 			} finally {
 				await hub.dispose()
+			}
+		})
+
+		// Invariant: McpOAuthRetry.Bounded. A refreshed token keeps the rejected-token budget.
+		it.each([
+			[1, "connected", 2, 1],
+			[
+				Number.POSITIVE_INFINITY,
+				"disconnected",
+				1 + OAUTH_TOKEN_RETRY_MAX_ATTEMPTS,
+				OAUTH_TOKEN_RETRY_MAX_ATTEMPTS,
+			],
+		])(
+			"refreshes a rejected unexpired token before a retry (rejections=%s)",
+			async (rejections, status, connects, refreshes) => {
+				let current = "rejected-token"
+				const refreshRejectedAccessToken = vi.fn(async (rejected: string) => {
+					if (refreshRejectedAccessToken.mock.calls.length > OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
+						throw new Error("Rejected-token retries did not end")
+					if (rejected !== current) return undefined
+					current = `refreshed-${refreshRejectedAccessToken.mock.calls.length}`
+					return { access_token: current, token_type: "Bearer" }
+				})
+				const { connectCount } = await setupRejectingServer(rejections, true, refreshRejectedAccessToken)
+				const hub = await createHubWithSavedToken(() => current)
+				try {
+					await vi.waitFor(() => {
+						expect(hub.connections.find((c) => c.server.name === serverName)?.server.status).toBe(status)
+					})
+					expect(connectCount()).toBe(connects)
+					expect(refreshRejectedAccessToken).toHaveBeenCalledTimes(refreshes)
+					expect(refreshRejectedAccessToken).toHaveBeenNthCalledWith(1, "rejected-token")
+				} finally {
+					await hub.dispose()
+				}
+			},
+		)
+
+		// Invariant: McpOAuthRetry.Bounded. Windows share stored tokens, so each one sees the other's refresh.
+		it("bounds refreshes when two windows rotate one shared credential", async () => {
+			const limit = 2 * OAUTH_TOKEN_RETRY_MAX_ATTEMPTS
+			let current = "rejected-token"
+			const refreshRejectedAccessToken = vi.fn(async (rejected: string) => {
+				if (refreshRejectedAccessToken.mock.calls.length > limit) throw new Error("Refreshes did not end")
+				if (rejected !== current) return undefined
+				current = `refreshed-${refreshRejectedAccessToken.mock.calls.length}`
+				return { access_token: current, token_type: "Bearer" }
+			})
+			await setupRejectingServer(0, true, refreshRejectedAccessToken)
+			const hubs = [await createHubWithSavedToken(() => current), await createHubWithSavedToken(() => current)]
+			try {
+				for (let round = 0; round <= OAUTH_TOKEN_RETRY_MAX_ATTEMPTS; round++) {
+					for (const hub of hubs) {
+						const connection = hub.connections.find((entry) => entry.server.name === serverName)
+						if (!connection || connection.type !== "connected" || !connection.authProvider)
+							throw new Error("Missing connection")
+						connection.server.status = "connecting"
+						await hub["_initiateOAuthFlow"](
+							serverName,
+							"global",
+							hub["validateServerConfig"](JSON.parse(connection.server.config), serverName),
+							connection.authProvider,
+							connection,
+						)
+					}
+				}
+				for (const hub of hubs) {
+					expect(hub.connections[0]?.server.error).toBe(
+						t("mcp:oauth.flow.retriesExhausted", { name: serverName }),
+					)
+				}
+				expect(refreshRejectedAccessToken.mock.calls.length).toBeLessThanOrEqual(limit)
+			} finally {
+				await Promise.all(hubs.map((hub) => hub.dispose()))
 			}
 		})
 
@@ -3857,11 +3980,11 @@ describe("McpHub", () => {
 			}
 		})
 
-		it("starts a new retry budget for a changed access token", async () => {
+		it("keeps the retry budget when the stored access token changes", async () => {
 			await setupRejectingServer(0)
-			const hub = await createHubWithSavedToken()
+			const hub = await createHubWithSavedToken(() => "another token")
 			try {
-				hub["oauthTokenRetries"].set(`${serverName}:global`, { tokenKey: "another token", count: 99 })
+				hub["oauthTokenRetries"].set(`${serverName}:global`, OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
 				const connection = hub.connections[0]
 				if (!connection || connection.type !== "connected" || !connection.authProvider)
 					throw new Error("Missing connection")
@@ -3873,8 +3996,9 @@ describe("McpHub", () => {
 					connection.authProvider,
 					connection,
 				)
-				expect(hub["oauthTokenRetries"].get(`${serverName}:global`)?.count).toBe(1)
-				expect(hub.connections[0]?.server.status).toBe("connected")
+				expect(hub.connections[0]?.server.error).toBe(
+					t("mcp:oauth.flow.retriesExhausted", { name: serverName }),
+				)
 			} finally {
 				await hub.dispose()
 			}

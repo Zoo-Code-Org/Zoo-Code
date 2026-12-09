@@ -262,7 +262,7 @@ async function startHarness(options: HarnessOptions = {}) {
 	}
 }
 
-// Invariant: McpOAuthFlowEnd.NoStaleWrite. The hub, OAuth provider, SDK, and callback listener are real.
+// Invariant: McpOAuthFlowContinuation.NoStaleWrite. The hub, OAuth provider, SDK, and callback listener are real.
 describe("OAuth ownership through the HTTP boundary", () => {
 	beforeEach(() => nock.enableNetConnect(/^(127\.0\.0\.1|localhost)(:|$)/))
 	afterEach(() => nock.disableNetConnect())
@@ -499,7 +499,7 @@ describe("OAuth ownership through the HTTP boundary", () => {
 		}
 	}, 15000)
 
-	// Invariant: McpOAuthFlowEnd.NoStaleWrite. A tool call is retried only after an accepted sign-in.
+	// Invariant: McpOAuthFlowContinuation.NoStaleWrite. A tool call is retried only after an accepted sign-in.
 	it.each(["accept", "cancel", "delete", "disable", "abort"])(
 		"%s during the sign-in that a rejected tool call starts",
 		async (action) => {

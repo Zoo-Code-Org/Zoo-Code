@@ -49,6 +49,8 @@ export function getMcpOAuthStorageKey(serverUrl: string, clientId?: string): str
  */
 export class SecretStorageService {
 	private readonly _storage: vscode.SecretStorage
+	/** Providers in this window share one refresh for each stored credential. */
+	readonly pendingRefreshes = new Map<string, Promise<OAuthTokens | undefined>>()
 
 	constructor(context: vscode.ExtensionContext) {
 		this._storage = context.secrets

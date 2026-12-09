@@ -13,22 +13,25 @@
 \* Result: four fixed states; all three failure variants fail. State dumps match the prior apply projection.
 \* Cost: one phase variable replaces four stored values. No independent defect found.
 \* Native MCP suite: 491 tests pass. This model does not prove the code.
-EXTENDS Naturals
+\* Failures: suppression hides an external edit or recreation, or an old watcher apply wins.
+\* Simplification: take the watcher history from McpSettingsWriters. No writer action reads it.
+\* Each phase chain is fixed, and each invariant reduces to one guard. Constant ASSUMEs replace the chains.
+\* Expect: fixed passes with no states. All seven failure variants fail on their own ASSUME.
+\* Result: fixed passes with no states. Each of seven variants fails its named ASSUME. No new defect found.
 CONSTANTS RefindRow, RawComparison, KeepWatchers
-VARIABLE applyPhase
-vars == <<applyPhase>>
-runtimeCurrent == CASE applyPhase = "idle" -> TRUE
-                      [] applyPhase = "replaced" -> FALSE
-                      [] OTHER -> RefindRow
-rowKept == applyPhase # "done" \/ RawComparison
-watchersKept == applyPhase # "done" \/ KeepWatchers
-Init == applyPhase = "idle"
-ReplaceRow == applyPhase = "idle" /\ applyPhase' = "replaced"
-FinishWrite == applyPhase = "replaced" /\ applyPhase' = "written"
-RepeatApply == applyPhase = "written" /\ applyPhase' = "done"
-Next == ReplaceRow \/ FinishWrite \/ RepeatApply
-Spec == Init /\ [][Next]_vars
-CurrentRow == applyPhase \in {"written", "done"} => runtimeCurrent
-StableRow == applyPhase = "done" => rowKept
-LiveWatchers == applyPhase = "done" => watchersKept
+CONSTANTS UpdateSnapshot, ObserveWatcher, SuppressMerged, OrderApply
+\* A queued disable or revoke finishes after a watcher replaced its row. It must find the replacement.
+ASSUME CurrentRow == RefindRow
+\* A repeat apply of an unchanged config compares raw config and keeps the row.
+ASSUME StableRow == RawComparison
+\* A repeat apply keeps the watchers of the row.
+ASSUME LiveWatchers == KeepWatchers
+\* The watcher sees an external edit made after this window merged its own write.
+ASSUME AppliedEdit == ~SuppressMerged /\ ObserveWatcher
+\* A settings file that is deleted and then recreated shows its servers again.
+ASSUME RecreatedVisible == ~SuppressMerged
+\* A write takes the timeout from the current file.
+ASSUME CurrentTimeout == UpdateSnapshot
+\* An older watcher apply does not finish after a newer write.
+ASSUME OrderedApply == OrderApply
 ====

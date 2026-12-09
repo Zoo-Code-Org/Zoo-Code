@@ -11,6 +11,8 @@ import { GlobalFileNames } from "../../shared/globalFileNames"
 import { ensureSettingsDirectoryExists } from "../../utils/globalContext"
 import type { CustomModesManager } from "../../core/config/CustomModesManager"
 
+const McpSettingsFileSchema = z.object({ mcpServers: z.record(z.string(), z.unknown()).nullish() }).passthrough()
+
 export interface InstallOptions extends InstallMarketplaceItemOptions {
 	target: "project" | "global"
 	selectedIndex?: number // Which installation method to use (for array content)
@@ -248,10 +250,7 @@ export class SimpleInstaller {
 								"Please fix the syntax errors in the file before installing new servers.",
 						)
 					}
-					const latest = z
-						.object({ mcpServers: z.record(z.string(), z.unknown()).nullish() })
-						.passthrough()
-						.parse(existing ?? {})
+					const latest = McpSettingsFileSchema.parse(existing ?? {})
 					const updated = { ...latest, mcpServers: { ...latest.mcpServers, [serverName]: mcpData } }
 					jsonContent = JSON.stringify(updated, null, 2)
 					return updated
@@ -323,7 +322,7 @@ export class SimpleInstaller {
 		const filePath = await this.getMcpFilePath(target)
 
 		try {
-			await fs.readFile(filePath, "utf-8")
+			await fs.access(filePath)
 			await safeWriteJson(
 				filePath,
 				{},
@@ -331,10 +330,7 @@ export class SimpleInstaller {
 					prettyPrint: true,
 					allowedRoot: target === "project" ? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath : undefined,
 					merge: (existing) => {
-						const parsed = z
-							.object({ mcpServers: z.record(z.string(), z.unknown()).nullish() })
-							.passthrough()
-							.safeParse(existing)
+						const parsed = McpSettingsFileSchema.safeParse(existing)
 						if (!parsed.success)
 							throw new Error(
 								"Invalid MCP settings structure: expected an object with an mcpServers object",

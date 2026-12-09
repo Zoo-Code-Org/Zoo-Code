@@ -160,6 +160,7 @@ function createMockSecretStorage(): SecretStorageService {
 	const store = new Map<string, string>()
 	const key = (url: string, clientId?: string) => `${url}:${clientId ?? "dynamic"}`
 	return {
+		pendingRefreshes: new Map(),
 		getOAuthData: vi.fn(async (url: string, clientId?: string) => {
 			const raw = store.get(key(url, clientId))
 			return raw ? (JSON.parse(raw) as StoredMcpOAuthData) : undefined
@@ -291,8 +292,8 @@ async function createFlowHub(): Promise<FlowHub> {
 	hub.notifyWebviewOfServerChanges = vi.fn().mockResolvedValue(undefined)
 	hub.findConnection = vi.fn(() => hub.connections[0])
 	hub.validateServerConfig = vi.fn().mockReturnValue(oauthConfig)
-	hub.appendErrorMessage = vi.fn().mockImplementation((connection: TestConnection, message: string) => {
-		connection.server.error = message
+	hub.appendErrorMessage = vi.fn().mockImplementation((connection: TestConnection, cause: unknown) => {
+		connection.server.error = cause instanceof Error ? cause.message : String(cause)
 	})
 	return hub
 }
@@ -436,7 +437,7 @@ describe("MCP OAuth flow property tests", () => {
 		}
 	})
 
-	// Invariant: McpOAuthFlowEnd.NoStaleWrite.
+	// Invariant: McpOAuthFlowContinuation.NoStaleWrite.
 	it.each(
 		["token-read", "backoff", "browser", "exchange", "close"].flatMap((phase) =>
 			["accept", "delete", "disable", "replace", "dispose"].map((action) => ({ phase, action })),
@@ -455,9 +456,10 @@ describe("MCP OAuth flow property tests", () => {
 			openBrowser: vi.fn().mockResolvedValue(undefined),
 			waitForAuthCode: vi.fn().mockResolvedValue("code"),
 			exchangeCodeForTokens: vi.fn().mockResolvedValue(undefined),
+			refreshRejectedAccessToken: vi.fn().mockResolvedValue(undefined),
 			close: vi.fn().mockResolvedValue(undefined),
 		}
-		// The provider double supplies the four methods used by the flow.
+		// The provider double supplies the five methods used by the flow.
 		const provider = auth as unknown as McpOAuthClientProvider
 		const connection: ConnectedMcpConnection = {
 			type: "connected",
@@ -508,7 +510,7 @@ describe("MCP OAuth flow property tests", () => {
 		await hub.dispose()
 	})
 
-	// Invariant: McpOAuthFlowEnd.ToolRequiresSuccess.
+	// Invariant: McpOAuthFlowContinuation.ToolRequiresSuccess.
 	it.each<McpOAuthFlowOutcome>(["connected", "cancelled", "removed", "failed", "timed-out"])(
 		"tool retry property: OAuth outcome %s controls the retry",
 		async (outcome) => {

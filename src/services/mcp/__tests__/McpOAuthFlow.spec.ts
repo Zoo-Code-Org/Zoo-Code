@@ -1,6 +1,6 @@
 import { McpOAuthFlow, type McpOAuthFlowOutcome } from "../McpOAuthFlow"
 
-// Invariants: McpOAuthFlowEnd.OneContinuation and NoOrphanFlow.
+// Invariants: McpOAuthFlowContinuation.OneContinuation and McpOAuthFlowEnd.NoOrphanFlow.
 describe("McpOAuthFlow ownership", () => {
 	it.each<McpOAuthFlowOutcome>(["connected", "cancelled", "timed-out", "removed", "failed"])(
 		"one claimant and one completion survive %s",
@@ -18,7 +18,7 @@ describe("McpOAuthFlow ownership", () => {
 		},
 	)
 
-	// Invariant: McpOAuthFlowEnd.TimerOnlyWhileWaiting also applies to terminal exits.
+	// Invariant: McpOAuthFlowTimer.TimerOnlyWhileWaiting also applies to terminal exits.
 	it.each<McpOAuthFlowOutcome>(["connected", "cancelled", "timed-out", "removed", "failed"])(
 		"terminal transition %s clears the approval timer and stays ended",
 		async (outcome) => {

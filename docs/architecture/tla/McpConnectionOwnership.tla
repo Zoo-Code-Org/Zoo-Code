@@ -4,7 +4,7 @@ EXTENDS Naturals
 \* Sink: isCurrentOAuthConnection gates continuations; cleanup must preserve a replacement.
 \* Failure: removing the closing set permits access while the old connection remains registered.
 \* Failure: cleanup by server name removes a replacement published during the await.
-\* Invariants: NoStaleAccess, ReplacementRetained, and NoLateSetup.
+\* Invariants: NoStaleAccess, ReplacementRetained, RecoveryVisible. McpSetupPermit holds NoLateSetup.
 \* Expect: synchronous removal replaces the closing-set guard. No new defect is expected.
 \* Cost: one agent; a two-connection model, property tests, and a runtime refactor.
 \* Result: fixed holds in 28 states. LateDetach fails at 5, DeleteReplacement at 11, LateSetup at 9.
@@ -32,54 +32,41 @@ EXTENDS Naturals
 \* Review #2762 finding #9: covered. connectionKey retains the name and source at every writer.
 \* The helper extraction changes no ownership transition. This model does not parse string keys.
 \* Null result: source isolation tests and the fixed and sabotage configurations still pass.
-CONSTANTS DetachBeforeClose, PreserveReplacement, GuardSetup, KeepStoppedRow
+\* Simplification: setup permit state is disjoint, so McpSetupPermit checks it. ContinueOld changed only
+\* its latch, so NoStaleAccess is a state invariant. ReplacementRetained is an action property.
+\* Expect: fixed holds in fewer than 28 states. LateDetach, DeleteReplacement, LostRecoveryRow fail.
+\* Result: fixed holds in 7 states (was 28). LateDetach fails NoStaleAccess at 2, DeleteReplacement
+\* fails ReplacementRetained at 5, LostRecoveryRow fails RecoveryVisible at 5. Cost: one agent.
+CONSTANTS DetachBeforeClose, PreserveReplacement, KeepStoppedRow
 \* registered = 3 is a disconnected row with an error and an enabled retry action.
-VARIABLES registered, closing, staleAccess, replacementLost, permit, setup, latePublish, recoveryRequired
-vars == <<registered, closing, staleAccess, replacementLost, permit, setup, latePublish, recoveryRequired>>
-Init ==
-    /\ registered = 1 /\ closing = 0
-    /\ staleAccess = FALSE /\ replacementLost = FALSE
-    /\ permit = TRUE /\ setup = TRUE /\ latePublish = FALSE /\ recoveryRequired = FALSE
+VARIABLES registered, closing, recoveryRequired
+vars == <<registered, closing, recoveryRequired>>
+Init == registered = 1 /\ closing = 0 /\ recoveryRequired = FALSE
 BeginClose ==
     /\ closing = 0 /\ registered = 1
     /\ closing' = 1
     /\ registered' = IF DetachBeforeClose THEN 0 ELSE registered
-    /\ UNCHANGED <<permit, setup, latePublish, recoveryRequired, staleAccess, replacementLost>>
-ContinueOld ==
-    /\ staleAccess' = (staleAccess \/ (registered = 1 /\ closing = 1))
-    /\ UNCHANGED <<registered, closing, replacementLost, permit, setup, latePublish, recoveryRequired>>
+    /\ UNCHANGED recoveryRequired
 PublishReplacement ==
     /\ closing = 1 /\ registered # 2
     /\ registered' = 2 /\ recoveryRequired' = FALSE
-    /\ UNCHANGED <<closing, staleAccess, replacementLost, permit, setup, latePublish>>
+    /\ UNCHANGED closing
 CompleteClose ==
     /\ closing = 1
     /\ registered' = IF PreserveReplacement /\ registered \in {2, 3} THEN registered ELSE 0
     /\ closing' = 2
-    /\ replacementLost' = (replacementLost \/ (registered \in {2, 3} /\ ~PreserveReplacement))
-    /\ UNCHANGED <<staleAccess, permit, setup, latePublish, recoveryRequired>>
-CancelSetup ==
-    /\ permit' = FALSE
-    /\ UNCHANGED <<registered, closing, staleAccess, replacementLost, setup, latePublish, recoveryRequired>>
-PublishSetup ==
-    /\ setup
-    /\ setup' = FALSE
-    /\ latePublish' = (~permit /\ ~GuardSetup)
-    /\ UNCHANGED <<registered, closing, staleAccess, replacementLost, permit, recoveryRequired>>
+    /\ UNCHANGED recoveryRequired
 \* A cancellation stops reconnect, but retains an error row. The timer cannot fire during a reconnect.
 StopReconnect ==
     /\ registered = 2
     /\ registered' = IF KeepStoppedRow THEN 3 ELSE 0
     /\ recoveryRequired' = TRUE
-    /\ UNCHANGED <<closing, staleAccess, replacementLost, permit, setup, latePublish>>
-NoLateSetup == ~latePublish
-RecoveryVisible == recoveryRequired => registered = 3
-Next == StopReconnect \/ BeginClose \/ ContinueOld \/ PublishReplacement \/ CompleteClose \/ CancelSetup \/ PublishSetup
+    /\ UNCHANGED closing
+Next == StopReconnect \/ BeginClose \/ PublishReplacement \/ CompleteClose
 Spec == Init /\ [][Next]_vars
-TypeOK == /\ registered \in 0..3 /\ closing \in 0..2
-          /\ staleAccess \in BOOLEAN /\ replacementLost \in BOOLEAN
-          /\ permit \in BOOLEAN /\ setup \in BOOLEAN /\ latePublish \in BOOLEAN
-          /\ recoveryRequired \in BOOLEAN
-NoStaleAccess == ~staleAccess
-ReplacementRetained == ~replacementLost
+TypeOK == registered \in 0..3 /\ closing \in 0..2 /\ recoveryRequired \in BOOLEAN
+\* An old continuation can run in any state. It must not find the closing connection registered.
+NoStaleAccess == ~(registered = 1 /\ closing = 1)
+ReplacementRetained == [][(closing = 1 /\ closing' = 2 /\ registered \in {2, 3}) => registered' = registered]_vars
+RecoveryVisible == recoveryRequired => registered = 3
 ====

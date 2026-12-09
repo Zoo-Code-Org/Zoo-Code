@@ -229,7 +229,7 @@ export function stopCallbackServer(server: http.Server, cancel: () => void): Pro
 	cancel()
 	return new Promise((resolve) => {
 		// A browser can hold an unused socket open. Close it after a short wait.
-		const timer = setTimeout(() => server.closeAllConnections?.(), 1000)
+		const timer = setTimeout(() => server.closeAllConnections(), 1000)
 		server.close(() => {
 			clearTimeout(timer)
 			resolve()

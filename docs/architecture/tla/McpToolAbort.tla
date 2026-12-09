@@ -10,17 +10,12 @@
 \* Result: fixed holds in six states. Constant and Inverted each fail.
 \* Replay: both callback tests fail for constant and inverted code mutations and pass after restore.
 \* Cost: one agent, one boolean and one read result. No production defect was found.
+\* Simplification: Change and Read changed no other state, so each read sees any flag value.
+\* LiveAbort becomes an ASSUME over the flag. Expect: fixed passes, Constant and Inverted fail.
+\* Result: fixed passes with 0 states. Constant and Inverted fail on LiveAbort. Cost: one agent.
 CONSTANT Callback
-VARIABLES aborted, read, value
-vars == <<aborted, read, value>>
-Init == aborted = FALSE /\ read = FALSE /\ value = FALSE
-Change == /\ aborted' = ~aborted /\ read' = FALSE /\ UNCHANGED value
-Read == /\ read' = TRUE
-        /\ value' = CASE Callback = "live" -> aborted
-                       [] Callback = "inverted" -> ~aborted
-                       [] OTHER -> FALSE
-        /\ UNCHANGED aborted
-Next == Change \/ Read
-Spec == Init /\ [][Next]_vars
-LiveAbort == read => value = aborted
+Result(aborted) == CASE Callback = "live" -> aborted
+                     [] Callback = "inverted" -> ~aborted
+                     [] OTHER -> FALSE
+ASSUME LiveAbort == \A aborted \in BOOLEAN : Result(aborted) = aborted
 ====

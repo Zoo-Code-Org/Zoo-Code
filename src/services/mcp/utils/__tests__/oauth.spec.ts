@@ -64,6 +64,8 @@ describe("fetchOAuthAuthServerMetadata", () => {
 		["http://localhost:8080/realm", true],
 		["http://localhost.evil.example/realm", false],
 		["https://user:secret@auth.example.com/realm", false],
+		["https://user@auth.example.com/realm", false],
+		["https://:secret@auth.example.com/realm", false],
 		["file:///tmp/realm", false],
 	])("checks issuer transport %s", async (issuer, accepted) => {
 		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({

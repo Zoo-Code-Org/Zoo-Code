@@ -4,7 +4,7 @@ import * as path from "path"
 import { JsonStreamStringify } from "json-stream-stringify"
 
 import { getErrorCode } from "./errorCode"
-import { acquireFileLock, resolveFileLockPath } from "./fileLock"
+import { acquireResolvedFileLock, resolveFileLockPath } from "./fileLock"
 import { recoverInterruptedReplacement } from "./jsonFileRecovery"
 
 /** A merge callback can return this value to leave the file unchanged. */
@@ -83,7 +83,7 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 		const root = await fs.realpath(options.allowedRoot)
 		const relative = path.relative(root, absoluteFilePath)
 		if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-			throw new Error("MCP settings path is outside the workspace")
+			throw new Error(`${absoluteFilePath} is outside the allowed root ${root}`)
 		}
 	}
 	let releaseLock = async () => {} // Initialized to a no-op
@@ -103,14 +103,14 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 		throw dirError
 	}
 
-	// Acquire the lock before any file operations. `acquireFileLock` owns the
+	// Acquire the lock before any file operations. `fileLock` owns the
 	// shared advisory lock protocol, so callers that lock the same path with
 	// it (for example task-history deletion) serialize with this write.
 	// If lock acquisition fails, it throws immediately. The releaseLock
 	// remains a no-op, so the finally block in the main file operations
 	// try-catch-finally won't try to release an unacquired lock if this
 	// path is taken.
-	releaseLock = await acquireFileLock(absoluteFilePath)
+	releaseLock = await acquireResolvedFileLock(absoluteFilePath)
 
 	// Variables to hold the actual paths of temp files if they are created.
 	let actualTempNewFilePath: string | null = null
@@ -160,6 +160,7 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 			})
 		await _streamDataToFile(actualTempNewFilePath, data, options?.prettyPrint, mode)
 		await _flushFileToDisk(actualTempNewFilePath)
+		// The create mode passes through umask, so only chmod restores the target's exact mode.
 		if (mode !== undefined) await fs.chmod(actualTempNewFilePath, mode)
 
 		// Step 2: Commit the replacement with a single atomic rename. The
@@ -268,6 +269,7 @@ async function _streamDataToFile(targetPath: string, data: unknown, prettyPrint 
 	// Stream data to avoid high memory usage for large JSON objects.
 	const fileWriteStream = fsSync.createWriteStream(targetPath, {
 		encoding: "utf8",
+		// Keep a restricted target private until the caller's chmod sets its exact mode.
 		...(mode === undefined ? {} : { mode: 0o600 }),
 	})
 

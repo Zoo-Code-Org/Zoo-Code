@@ -18,6 +18,12 @@ export interface OAuthDiscoveryResult {
 	resourceIndicator: string | null
 }
 
+/** Accepts HTTPS, or HTTP on a loopback host, with no credentials in the URL. */
+export function isSafeOAuthUrl(url: URL): boolean {
+	const loopbackHttp = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+	return (url.protocol === "https:" || loopbackHttp) && !url.username && !url.password
+}
+
 /**
  * Fetches the raw OAuth Authorization Server metadata for an MCP server URL.
  *
@@ -70,9 +76,7 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 		// For issuer "https://example.com/auth/public"
 		//   → "https://example.com/.well-known/oauth-authorization-server/auth/public"
 		const parsed = new URL(authServers[0])
-		const loopbackHttp =
-			parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)
-		if ((parsed.protocol !== "https:" && !loopbackHttp) || parsed.username || parsed.password) {
+		if (!isSafeOAuthUrl(parsed)) {
 			console.warn("[MCP OAuth] Discovery rejected an unsafe issuer URL")
 			return null
 		}

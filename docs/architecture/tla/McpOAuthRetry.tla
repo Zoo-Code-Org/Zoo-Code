@@ -13,7 +13,18 @@ EXTENDS Naturals
 \* The second PR #2762 review supplied finding #6, added 1.
 \* Cost: one agent, one bounded model and three sabotage configurations.
 \* Result: fixed holds. The three variants fail. The code retry tests pass.
-CONSTANT ResetOnInitialize, GuardDiscovery, ResetOnSuccess
+\* Review ratchet: third PR #2762 review, #4: a revoked token that has not expired is retried unchanged.
+\* Fix: McpOAuthClientProvider.refreshRejectedAccessToken refreshes before each retry. The new token keeps the budget.
+\* Expect: Refresh adds no fixed states. ResetOnRefresh fails Bounded. Added 1, covered 0, gap 0.
+\* Cost: one action, one constant, one variant. No new variable, because Bounded already states that retries end.
+\* Result: fixed holds in 12 states. ResetOnRefresh fails Bounded.
+\* Review ratchet: fix round 2 of PR #2762, finding B. Two windows share one credential.
+\* Failure: each window sees the other's refreshed token, starts a new budget, and refreshes again without end.
+\* Fix: only a successful call resets the budget. A changed token keeps it. Added 1, covered 0, gap 0.
+\* Expect: fixed holds in fewer than 12 states. ResetOnNewToken fails Bounded. The other variants still fail.
+\* Result: fixed holds in 12 states, not fewer. ResetOnNewToken fails Bounded in 18 states. All five variants fail.
+\* Replay: the two-window test in McpHub.spec.ts refreshed without end before the fix and stops after the fix.
+CONSTANT ResetOnInitialize, GuardDiscovery, ResetOnSuccess, ResetOnRefresh, ResetOnNewToken
 VARIABLES count, requests, initialized, skippedDiscovery, discoveryRetries
 vars == <<count, requests, initialized, skippedDiscovery, discoveryRetries>>
 Init == /\ count = 0 /\ requests = 0 /\ initialized = FALSE
@@ -37,16 +48,22 @@ Success ==
     /\ count' = IF ResetOnSuccess THEN 0 ELSE count
     /\ requests' = 0
     /\ UNCHANGED <<initialized, skippedDiscovery, discoveryRetries>>
-\* A changed access token starts a new retry budget.
-NewToken == /\ count' = 0 /\ requests' = 0 /\ initialized' = FALSE
-            /\ UNCHANGED <<skippedDiscovery, discoveryRetries>>
+\* The provider refreshes the rejected token before the retry. A refresh does not send a request.
+Refresh ==
+    /\ count > 0
+    /\ count' = IF ResetOnRefresh THEN 0 ELSE count
+    /\ UNCHANGED <<requests, initialized, skippedDiscovery, discoveryRetries>>
+\* A sign-in or another window's refresh changes the stored token. Only a successful call resets the budget.
+NewToken == /\ initialized' = FALSE
+            /\ count' = IF ResetOnNewToken THEN 0 ELSE count
+            /\ UNCHANGED <<requests, skippedDiscovery, discoveryRetries>>
 NoMetadata ==
     /\ (skippedDiscovery \/ ~GuardDiscovery)
     /\ discoveryRetries < 2
     /\ skippedDiscovery' = FALSE
     /\ discoveryRetries' = discoveryRetries + 1
     /\ UNCHANGED <<count, requests, initialized>>
-Next == Reject \/ Initialize \/ Success \/ NewToken \/ NoMetadata
+Next == Reject \/ Initialize \/ Success \/ NewToken \/ NoMetadata \/ Refresh
 Spec == Init /\ [][Next]_vars
 TypeOK == /\ count \in 0..2 /\ requests \in 0..3 /\ discoveryRetries \in 0..2
           /\ initialized \in BOOLEAN /\ skippedDiscovery \in BOOLEAN

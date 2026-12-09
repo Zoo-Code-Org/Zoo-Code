@@ -1,5 +1,5 @@
 import * as lockfile from "proper-lockfile"
-import { acquireFileLock, LOCK_STALE_MS, withFileLock } from "../fileLock"
+import { acquireResolvedFileLock, LOCK_STALE_MS, withFileLock } from "../fileLock"
 
 vi.mock("proper-lockfile", () => ({ lock: vi.fn() }))
 
@@ -9,7 +9,7 @@ describe("file lock protocol", () => {
 
 	it("allows recovery to outwait staleness with bounded constant retries", async () => {
 		vi.mocked(lockfile.lock).mockResolvedValue(async () => {})
-		await acquireFileLock("history.json", { waitForStaleLock: true })
+		await acquireResolvedFileLock("/tmp/history.json", { waitForStaleLock: true })
 		expect(lockfile.lock).toHaveBeenCalledWith(
 			expect.any(String),
 			expect.objectContaining({

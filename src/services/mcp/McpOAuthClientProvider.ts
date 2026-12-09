@@ -17,9 +17,9 @@ import {
 	selectMcpOAuthGrantTypes,
 	type McpOAuthGrantType,
 } from "./oauthMetadata"
-import { SecretStorageService, getMcpOAuthStorageKey } from "./SecretStorageService"
+import { SecretStorageService, StoredMcpOAuthData, getMcpOAuthStorageKey } from "./SecretStorageService"
 import { startCallbackServer, stopCallbackServer } from "./utils/callbackServer"
-import { fetchOAuthAuthServerMetadata } from "./utils/oauth"
+import { fetchOAuthAuthServerMetadata, isSafeOAuthUrl } from "./utils/oauth"
 
 export type McpOAuthResource = "auto" | false | string
 
@@ -85,10 +85,6 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	// Client info is kept in-memory only (not persisted) to avoid stale registrations
 	// when the redirect URI port changes between sessions.
 	private _clientInfo?: OAuthClientInformationFull
-	private static readonly _sharedRefreshes = new WeakMap<
-		SecretStorageService,
-		Map<string, Promise<OAuthTokens | undefined>>
-	>()
 	/** Stored by redirectToAuthorization(); opened on-demand via openBrowser(). */
 	private _pendingAuthorizationUrl: URL | null = null
 	/** Resource used by the authorization request and subsequent token requests. */
@@ -409,63 +405,68 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			return data.tokens
 		}
 
-		// Access token is expired or near expiry. Try to refresh if we have a refresh token.
-		if (data.tokens.refresh_token) {
-			// Without discovery the issuer is unknown. Keep the data for a later attempt.
-			if (!this._authServerMeta) {
-				console.warn("[MCP OAuth] Token refresh deferred: authorization server discovery is not available")
-				return undefined
-			}
+		return this._refreshStoredTokens(data)
+	}
 
-			// Keep credentials when this provider has different or older discovery data.
-			// Only the issuer that issued the refresh token may receive it.
-			if (data.issuer !== this._authServerMeta.issuer) {
-				console.warn("[MCP OAuth] Token refresh deferred: stored and discovered issuers differ")
-				return undefined
-			}
+	/** Refreshes once when the server rejects the stored access token before it expires. */
+	async refreshRejectedAccessToken(rejectedAccessToken: string): Promise<OAuthTokens | undefined> {
+		const data = await this._secretStorage.getOAuthData(this._serverUrl, this._configuredClientId)
+		if (data?.tokens.access_token !== rejectedAccessToken) return undefined
+		return this._refreshStoredTokens(data)
+	}
 
-			// Restore the authorization resource after a restart only when the current
-			// configuration or discovery did not already select one.
-			if (!this._effectiveResourceIndicator && !this._resourceDisabled) {
-				this._effectiveResourceIndicator = data.resource_indicator ?? null
-			}
-			// Providers in this window share one refresh for the same stored credential.
-			let refreshes = McpOAuthClientProvider._sharedRefreshes.get(this._secretStorage)
-			if (!refreshes) {
-				refreshes = new Map()
-				McpOAuthClientProvider._sharedRefreshes.set(this._secretStorage, refreshes)
-			}
-			const credential = JSON.stringify([
-				getMcpOAuthStorageKey(this._serverUrl, this._configuredClientId),
-				data.issuer,
-				data.tokens.refresh_token,
-			])
-			let refresh = refreshes.get(credential)
-			if (!refresh) {
-				refresh = this.refreshAccessToken(data.tokens.refresh_token, data.client_info)
-					.catch(async (error: unknown) => {
-						console.error(`Failed to refresh MCP OAuth token for ${this._serverUrl}:`, error)
-						// Delete only the stored token that the server rejected.
-						if (error instanceof RefreshTokenRejectedError) {
-							const current = await this._secretStorage.getOAuthData(
-								this._serverUrl,
-								this._configuredClientId,
-							)
-							if (current?.tokens.refresh_token === data.tokens.refresh_token) {
-								await this._secretStorage.deleteOAuthData(this._serverUrl, this._configuredClientId)
-							}
-						}
-						return undefined
-					})
-					.finally(() => {
-						refreshes.delete(credential)
-					})
-				refreshes.set(credential, refresh)
-			}
-			return refresh
+	private async _refreshStoredTokens(data: StoredMcpOAuthData): Promise<OAuthTokens | undefined> {
+		const refreshToken = data.tokens.refresh_token
+		if (!refreshToken) return undefined
+
+		// Without discovery the issuer is unknown. Keep the data for a later attempt.
+		if (!this._authServerMeta) {
+			console.warn("[MCP OAuth] Token refresh deferred: authorization server discovery is not available")
+			return undefined
 		}
 
-		return undefined
+		// Keep credentials when this provider has different or older discovery data.
+		// Only the issuer that issued the refresh token may receive it.
+		if (data.issuer !== this._authServerMeta.issuer) {
+			console.warn("[MCP OAuth] Token refresh deferred: stored and discovered issuers differ")
+			return undefined
+		}
+
+		// Restore the authorization resource after a restart only when the current
+		// configuration or discovery did not already select one.
+		if (!this._effectiveResourceIndicator && !this._resourceDisabled) {
+			this._effectiveResourceIndicator = data.resource_indicator ?? null
+		}
+		// Providers in this window share one refresh for the same stored credential.
+		const refreshes = this._secretStorage.pendingRefreshes
+		const credential = JSON.stringify([
+			getMcpOAuthStorageKey(this._serverUrl, this._configuredClientId),
+			data.issuer,
+			refreshToken,
+		])
+		let refresh = refreshes.get(credential)
+		if (!refresh) {
+			refresh = this.refreshAccessToken(refreshToken, data.client_info)
+				.catch(async (error: unknown) => {
+					console.error(`Failed to refresh MCP OAuth token for ${this._serverUrl}:`, error)
+					// Delete only the stored token that the server rejected.
+					if (error instanceof RefreshTokenRejectedError) {
+						const current = await this._secretStorage.getOAuthData(
+							this._serverUrl,
+							this._configuredClientId,
+						)
+						if (current?.tokens.refresh_token === refreshToken) {
+							await this._secretStorage.deleteOAuthData(this._serverUrl, this._configuredClientId)
+						}
+					}
+					return undefined
+				})
+				.finally(() => {
+					refreshes.delete(credential)
+				})
+			refreshes.set(credential, refresh)
+		}
+		return refresh
 	}
 
 	async saveTokens(tokens: OAuthTokens, clientInfoOverride?: OAuthClientInformationFull): Promise<void> {
@@ -628,6 +629,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	 * connects without another OAuth round-trip.
 	 *
 	 * @param authorizationCode  The code received in the OAuth callback redirect.
+	 * @param canSave  Returns false when a delete, disable, or cancel ended the sign-in during the request.
 	 * @throws When the token endpoint is unknown or the exchange request fails.
 	 */
 	async exchangeCodeForTokens(authorizationCode: string, canSave = () => true): Promise<void> {
@@ -656,16 +658,13 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			params.resource = this._effectiveResourceIndicator
 		}
 
-		const authHeaders = tokenClientAuthentication(params, this._clientInfo, this._tokenEndpointAuthMethod)
+		const headers = { ...TOKEN_REQUEST_HEADERS }
+		addClientAuthentication(headers, params, this._clientInfo, this._tokenEndpointAuthMethod)
 
 		const response = await fetch(this._authServerMeta.token_endpoint as string, {
 			method: "POST",
 			redirect: "manual",
-			headers: {
-				...authHeaders,
-				"Content-Type": "application/x-www-form-urlencoded",
-				Accept: "application/json",
-			},
+			headers,
 			body: new URLSearchParams(params).toString(),
 		})
 
@@ -713,16 +712,13 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			params.resource = this._effectiveResourceIndicator
 		}
 
-		const authHeaders = tokenClientAuthentication(params, clientInfo, this._tokenEndpointAuthMethod)
+		const headers = { ...TOKEN_REQUEST_HEADERS }
+		addClientAuthentication(headers, params, clientInfo, this._tokenEndpointAuthMethod)
 
 		const response = await fetch(this._authServerMeta.token_endpoint as string, {
 			method: "POST",
 			redirect: "manual",
-			headers: {
-				...authHeaders,
-				"Content-Type": "application/x-www-form-urlencoded",
-				Accept: "application/json",
-			},
+			headers,
 			body: new URLSearchParams(params).toString(),
 		})
 
@@ -736,7 +732,8 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 				// A non-JSON response is not an OAuth rejection.
 			}
 			if (response.status === 400 && errorCode === "invalid_grant") throw new RefreshTokenRejectedError()
-			throw new Error(`Token refresh failed: HTTP ${response.status}`)
+			const oauthError = typeof errorCode === "string" ? ` (${errorCode})` : ""
+			throw new Error(`Token refresh failed: HTTP ${response.status}${oauthError}`)
 		}
 
 		const tokens = (await response.json()) as OAuthTokens
@@ -829,26 +826,25 @@ export class UnsafeOAuthEndpointError extends Error {}
 
 /** Checks transport before a token request sends credentials. */
 function assertSafeTokenEndpoint(value: string): void {
-	const endpoint = new URL(value)
-	const loopbackHttp =
-		endpoint.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)
-	if ((endpoint.protocol !== "https:" && !loopbackHttp) || endpoint.username || endpoint.password) {
-		throw new UnsafeOAuthEndpointError("Unsafe OAuth endpoint")
-	}
+	if (!isSafeOAuthUrl(new URL(value))) throw new UnsafeOAuthEndpointError("Unsafe OAuth endpoint")
 }
 
-/** Uses the same registration and method for code exchange and refresh. */
-function tokenClientAuthentication(
+const TOKEN_REQUEST_HEADERS = {
+	"Content-Type": "application/x-www-form-urlencoded",
+	Accept: "application/json",
+} as const
+
+/** Adds the client credentials to the headers or the body, with one method for code exchange and refresh. */
+function addClientAuthentication(
+	headers: Record<string, string>,
 	params: Record<string, string>,
 	client: OAuthClientInformationFull,
 	fallback: string,
-): Record<string, string> {
+): void {
 	const method = client.token_endpoint_auth_method ?? fallback
-	if (!client.client_secret) return {}
+	if (!client.client_secret) return
 	if (method === "client_secret_post") params.client_secret = client.client_secret
-	if (method !== "client_secret_basic") return {}
+	if (method !== "client_secret_basic") return
 	const encode = (value: string) => new URLSearchParams({ value }).toString().slice("value=".length)
-	return {
-		Authorization: `Basic ${Buffer.from(`${encode(client.client_id)}:${encode(client.client_secret)}`).toString("base64")}`,
-	}
+	headers.Authorization = `Basic ${Buffer.from(`${encode(client.client_id)}:${encode(client.client_secret)}`).toString("base64")}`
 }

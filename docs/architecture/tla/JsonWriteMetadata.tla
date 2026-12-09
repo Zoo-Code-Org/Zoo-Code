@@ -9,31 +9,19 @@
 \* Result: fixed passes in 2 states; all 3 failure variants fail. No new defect found.
 \* Prior review or proposal came before these invariants.
 \* This model does not prove the code.
-EXTENDS Naturals, FiniteSets
 \* Review #2762 through 293de2b9d6 #5, #14, #17: added 2, gap 1 (native mode and link errors need tests).
 \* Expect: a path outside the workspace cannot be replaced; a read-only target is flushed before mode restore.
 \* Resolved containment is an oracle. A changed symlink during path resolution remains outside scope.
 \* Source: project Hub, installer, and open-settings writes pass allowedRoot. Sink: safeWriteJson replacement.
 \* Result: fixed passes in 2 states; all five failure variants fail. Cost: two input predicates, no extra fixed states.
+\* Simplification: Replace was one step over oracle inputs with no order. Each latch is now a named constant ASSUME.
+\* Expect: fixed passes in 0 states. Each of the five variants fails on its own named assumption.
+\* Result: fixed passes in 0 states. Each variant fails only on its target assumption. Cost: one agent. No new defect found.
 CONSTANTS GuardRoot, FlushBeforeMode
 CONSTANTS PreserveMode, FollowLink, SkipMerge
-VARIABLES phase, modeKept, linkKept, unchangedKept, boundaryKept, flushed
-vars == <<phase, modeKept, linkKept, unchangedKept, boundaryKept, flushed>>
-Init == boundaryKept = TRUE /\ flushed = TRUE /\ phase = "read" /\ modeKept = TRUE /\ linkKept = TRUE /\ unchangedKept = TRUE
-Replace ==
-    /\ phase = "read" /\ phase' = "done"
-
-    /\ \E restricted \in BOOLEAN, linked \in BOOLEAN, unchanged \in BOOLEAN, inside \in BOOLEAN :
-        /\ boundaryKept' = (inside \/ GuardRoot)
-        /\ flushed' = (~restricted \/ FlushBeforeMode)
-        /\ modeKept' = (~restricted \/ PreserveMode \/ (unchanged /\ SkipMerge))
-        /\ linkKept' = (~linked \/ FollowLink \/ (unchanged /\ SkipMerge))
-        /\ unchangedKept' = (~unchanged \/ SkipMerge)
-Next == Replace
-Spec == Init /\ [][Next]_vars
-WorkspaceOnly == boundaryKept
-Flushed == flushed
-KeepMode == modeKept
-KeepLink == linkKept
-SkipUnchanged == unchangedKept
+ASSUME WorkspaceOnly == \A inside \in BOOLEAN : inside \/ GuardRoot
+ASSUME Flushed == \A restricted \in BOOLEAN : ~restricted \/ FlushBeforeMode
+ASSUME KeepMode == \A restricted, unchanged \in BOOLEAN : ~restricted \/ PreserveMode \/ (unchanged /\ SkipMerge)
+ASSUME KeepLink == \A linked, unchanged \in BOOLEAN : ~linked \/ FollowLink \/ (unchanged /\ SkipMerge)
+ASSUME SkipUnchanged == \A unchanged \in BOOLEAN : ~unchanged \/ SkipMerge
 ====

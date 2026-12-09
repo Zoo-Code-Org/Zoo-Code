@@ -15,6 +15,7 @@ import { fileExistsAtPath } from "../../../utils/fs"
 vi.mock("fs", () => ({ existsSync: vi.fn() }))
 
 vi.mock("fs/promises", () => ({
+	access: vi.fn(),
 	readFile: vi.fn(),
 	writeFile: vi.fn(),
 	mkdir: vi.fn(),
@@ -211,7 +212,7 @@ describe("SimpleInstaller", () => {
 			if (input === "permission")
 				mockFs.readFile.mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }))
 			else if (input === "missing")
-				mockFs.readFile.mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" }))
+				mockFs.access.mockRejectedValueOnce(Object.assign(new Error("missing"), { code: "ENOENT" }))
 			else mockFs.readFile.mockResolvedValue(input === "malformed" ? "{" : JSON.stringify({ mcpServers: {} }))
 			const removing = installer.removeItem(mockMcpItem, { target: "project" })
 			if (input === "permission" || input === "malformed") await expect(removing).rejects.toThrow()

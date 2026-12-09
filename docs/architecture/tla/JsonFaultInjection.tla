@@ -17,17 +17,11 @@
 \* Follow-up result: 240 tests pass with an aliased TMPDIR. No new production defect found.
 \* Cost: one agent, two fixture roots; no model state was added.
 \* Windows CI passes the writer suites; the TaskHistoryStore fixture fix awaits native CI.
-EXTENDS Naturals
+\* Simplification: Prepare and Observe were one ordered pair over an oracle path. FaultReached is now a named constant ASSUME.
+\* Expect: fixed passes in 0 states. MissedFaultHook fails on FaultReached.
+\* Result: fixed passes in 0 states. MissedFaultHook fails on FaultReached. Cost: one agent. No new defect found.
 CONSTANT CanonicalFixtures
-VARIABLES fixturePath, phase, hookObserved
-vars == <<fixturePath, phase, hookObserved>>
 WriterTarget == "canonical"
-HookTarget == IF CanonicalFixtures THEN WriterTarget ELSE fixturePath
-Init == fixturePath \in {"canonical", "alias"} /\ phase = "setup" /\ hookObserved = FALSE
-Prepare == phase = "setup" /\ phase' = "ready" /\ UNCHANGED <<fixturePath, hookObserved>>
-Observe == phase = "ready" /\ phase' = "observed"
-    /\ hookObserved' = (HookTarget = WriterTarget) /\ UNCHANGED fixturePath
-Next == Prepare \/ Observe
-Spec == Init /\ [][Next]_vars
-FaultReached == phase = "observed" => hookObserved
+HookTarget(fixturePath) == IF CanonicalFixtures THEN WriterTarget ELSE fixturePath
+ASSUME FaultReached == \A fixturePath \in {"canonical", "alias"} : HookTarget(fixturePath) = WriterTarget
 ====

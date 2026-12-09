@@ -56,14 +56,9 @@ export async function resolveFileLockPath(filePath: string): Promise<string> {
  * every `safeWriteJson` write to the same path. Callers must release the
  * returned function exactly once and must not acquire the same lock again
  * while holding it.
+ * Precondition: `absoluteFilePath` comes from `resolveFileLockPath`, or aliases lock different files.
  */
-export async function acquireFileLock(filePath: string, options?: FileLockOptions): Promise<() => Promise<void>> {
-	const absoluteFilePath = await resolveFileLockPath(filePath)
-	return acquireResolvedFileLock(absoluteFilePath, options)
-}
-
-/** Locks the path already resolved by this module's public entry points. */
-async function acquireResolvedFileLock(
+export async function acquireResolvedFileLock(
 	absoluteFilePath: string,
 	options?: FileLockOptions,
 ): Promise<() => Promise<void>> {

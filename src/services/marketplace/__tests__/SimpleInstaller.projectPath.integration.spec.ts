@@ -39,7 +39,7 @@ it
 					? installer.installItem(item, { target: "project" })
 					: installer.removeItem(item, { target: "project" })
 			if (!inside) {
-				await expect(pending).rejects.toThrow("outside the workspace")
+				await expect(pending).rejects.toThrow("outside the allowed root")
 				expect(await fs.readFile(target, "utf8")).toBe(before)
 			} else {
 				await pending

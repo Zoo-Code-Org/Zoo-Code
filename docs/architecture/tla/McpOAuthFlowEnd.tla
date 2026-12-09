@@ -11,8 +11,7 @@ EXTENDS Naturals
 \* Failure: a reconnect that throws in the token watcher leaves the flow pending.
 \* Invariants: NoDuplicateFlow, NoOrphanFlow, ToolNotOrphaned, NoErrorLeak.
 \* Fix rule: every removal ends the flow through one shared path, and a reconnect error ends the flow with a visible error.
-\* Scope: FlowEnds folds the cancel and toast paths. The timer actions model the approval timer.
-\* Secret storage is an oracle.
+\* Scope: FlowEnds folds the cancel and toast paths. Secret storage is an oracle.
 \* Scope: at most two flows and one registered flow per key. One tool call waits at a time.
 \* Expect: Fixed holds. ReplaceLeak, DeleteLeak, DisposeLeak and ErrorLeak each fail.
 \* Result: Fixed holds in 504 states. ReplaceLeak, DeleteLeak, DisposeLeak, and ErrorLeak fail at 69.
@@ -53,11 +52,13 @@ EXTENDS Naturals
 \* The second PR #2762 review (#48) found stale watcher text in this header. Added 0, covered 0.
 \* Simplification: browser and reconnect work had the same timer effect, so one claim replaces both.
 \* No new defect was found.
-CONSTANTS StopOnFinish
-CONSTANTS StopOnClaim
-CONSTANTS CheckOutcome
-CONSTANTS ClaimOnce
-CONSTANTS GuardContinuation
+
+\* Simplification: no action or invariant reads two of the ownership, continuation, claim, outcome, and timer groups.
+\* The timer moves to McpOAuthFlowTimer. Continuation, claim, and outcome move to McpOAuthFlowContinuation as assumptions.
+\* Expect: ownership passes in fewer states. The four leak variants fail the same invariants as before.
+\* NoErrorLeak keeps its latch. Without the fix, the error step changes no other variable, so an action property would pass.
+\* Result: ownership passes in 3 states. Each leak variant fails at 4. ReplaceLeak fails NoDuplicateFlow.
+\* DeleteLeak and DisposeLeak fail NoOrphanFlow. ErrorLeak fails NoErrorLeak. Cost: one agent. Ratchet: added 0, covered 0, gap 0. No new defect was found.
 CONSTANTS ReplaceEndsFlow   \* TRUE when a replacement flow ends the replaced flow
 CONSTANTS DeleteEndsFlow    \* TRUE when deleteConnection ends the flow
 CONSTANTS DisposeEndsFlows  \* TRUE when dispose ends all flows
@@ -67,65 +68,36 @@ VARIABLES watcher     \* a watcher entry is registered for this key
 VARIABLES pending     \* number of flows not yet ended (0 to 2)
 VARIABLES toolWait    \* a tool call waits on the re-auth promise
 VARIABLES errorLeak   \* latch: a reconnect error left its flow pending
-
-VARIABLES current, active, staleWrite, claims, flowResult, toolRetried, timerPhase, timerArmed
-vars == <<watcher, pending, toolWait, errorLeak, current, active, staleWrite, claims, flowResult, toolRetried, timerPhase, timerArmed>>
+vars == <<watcher, pending, toolWait, errorLeak>>
 
 Init ==
-    /\ timerPhase = "waiting" /\ timerArmed = TRUE
-    /\ flowResult = "waiting" /\ toolRetried = FALSE
-    /\ claims = 0
-    /\ current = TRUE
-    /\ active = TRUE
-    /\ staleWrite = FALSE
     /\ watcher = FALSE
     /\ pending = 0
     /\ toolWait = FALSE
     /\ errorLeak = FALSE
 
-\* connectToServer starts a flow. A replacement ends the old flow through the
-\* shared path; without that rule the replaced flow stays pending forever.
-StartFlow ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ UNCHANGED claims
-    /\ UNCHANGED <<current, active, staleWrite>>
-    /\ pending' = IF watcher /\ ReplaceEndsFlow THEN pending
-                  ELSE IF pending < 2 THEN pending + 1 ELSE 2
-    /\ watcher' = TRUE
-    /\ UNCHANGED <<toolWait, errorLeak>>
-
-\* callTool hits a 401 and starts the re-auth flow it waits on.
-CallTool ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ UNCHANGED claims
-    /\ UNCHANGED <<current, active, staleWrite>>
-    /\ toolWait' = TRUE
+\* A replacement ends the old flow through the shared path. Without that rule the replaced flow stays pending forever.
+RegisterFlow ==
     /\ pending' = IF watcher /\ ReplaceEndsFlow THEN pending
                   ELSE IF pending < 2 THEN pending + 1 ELSE 2
     /\ watcher' = TRUE
     /\ UNCHANGED errorLeak
 
-\* deleteConnection removes the watcher. The shared path also ends the flow and
-\* releases the waiting tool call.
+\* connectToServer starts a flow.
+StartFlow == RegisterFlow /\ UNCHANGED toolWait
+
+\* callTool hits a 401 and starts the re-auth flow it waits on.
+CallTool == RegisterFlow /\ toolWait' = TRUE
+
+\* deleteConnection removes the watcher. The shared path also ends the flow and releases the waiting tool call.
 DeleteConnection ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ UNCHANGED claims
-    /\ UNCHANGED <<current, active, staleWrite>>
     /\ watcher' = FALSE
     /\ pending' = IF watcher /\ DeleteEndsFlow THEN pending - 1 ELSE pending
     /\ toolWait' = IF watcher /\ DeleteEndsFlow THEN FALSE ELSE toolWait
     /\ UNCHANGED errorLeak
 
-\* The token watcher catches a reconnect error. The fix ends the flow and shows
-\* the error on the server status; the old code only logged it.
+\* The token watcher catches a reconnect error. The fix ends the flow and shows the error. The old code only logged it.
 WatcherError ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ UNCHANGED claims
-    /\ UNCHANGED <<current, active, staleWrite>>
     /\ pending >= 1
     /\ errorLeak' = (errorLeak \/ ~ErrorEndsFlow)
     /\ pending' = IF ErrorEndsFlow THEN pending - 1 ELSE pending
@@ -134,10 +106,6 @@ WatcherError ==
 
 \* A flow ends inside itself: timeout, cancel, or a completed sign-in.
 FlowEnds ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ UNCHANGED claims
-    /\ UNCHANGED <<current, active, staleWrite>>
     /\ pending >= 1
     /\ pending' = pending - 1
     /\ watcher' = FALSE
@@ -146,103 +114,24 @@ FlowEnds ==
 
 \* The hub is disposed. The shared path ends every flow and releases every wait.
 Dispose ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ UNCHANGED claims
-    /\ UNCHANGED <<current, active, staleWrite>>
     /\ watcher' = FALSE
     /\ pending' = IF DisposeEndsFlows THEN 0 ELSE pending
     /\ toolWait' = IF DisposeEndsFlows THEN FALSE ELSE toolWait
     /\ UNCHANGED errorLeak
 
-Invalidate ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ UNCHANGED claims
-    /\ current' = FALSE
-    /\ UNCHANGED <<active, staleWrite, watcher, pending, toolWait, errorLeak>>
-
-\* An await resumes after delete, disable, dispose, or replacement.
-Continue ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ UNCHANGED claims
-    /\ active
-    /\ active' = FALSE
-    /\ staleWrite' = (~current /\ ~GuardContinuation)
-    /\ UNCHANGED <<current, watcher, pending, toolWait, errorLeak>>
-
-NoStaleWrite == ~staleWrite
-
-Claim ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ UNCHANGED <<flowResult, toolRetried>>
-    /\ claims < 2
-    /\ (claims = 0 \/ ~ClaimOnce)
-    /\ claims' = claims + 1
-    /\ UNCHANGED <<watcher, pending, toolWait, errorLeak, current, active, staleWrite>>
-
-OneContinuation == claims <= 1
-
-Settle ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ flowResult = "waiting"
-    /\ flowResult' \in {"connected", "cancelled", "failed", "removed", "timed-out"}
-    /\ UNCHANGED <<watcher, pending, toolWait, errorLeak, current, active, staleWrite, claims, toolRetried>>
-RetryTool ==
-    /\ UNCHANGED <<timerPhase, timerArmed>>
-    /\ flowResult # "waiting"
-    /\ toolRetried' = (toolRetried \/ (~CheckOutcome \/ flowResult = "connected"))
-    /\ UNCHANGED <<watcher, pending, toolWait, errorLeak, current, active, staleWrite, claims, flowResult>>
-ToolRequiresSuccess == toolRetried => flowResult = "connected"
-
-\* One phase transition owns the approval timer exit action.
-ChangeTimerPhase(nextPhase, stopTimer) ==
-    /\ timerPhase' = nextPhase
-    /\ timerArmed' = IF stopTimer THEN FALSE ELSE timerArmed
-    /\ UNCHANGED <<watcher, pending, toolWait, errorLeak, current, active, staleWrite, claims, flowResult, toolRetried>>
-ClaimTimer ==
-    /\ timerPhase = "waiting"
-    /\ ChangeTimerPhase("claimed", StopOnClaim)
-FinishTimer ==
-    /\ timerPhase # "ended"
-    /\ ChangeTimerPhase("ended", StopOnFinish)
-TimerOnlyWhileWaiting == timerArmed => timerPhase = "waiting"
-
-Next ==
-    \/ FinishTimer
-    \/ ClaimTimer
-    \/ Settle
-    \/ RetryTool
-    \/ Claim
-    \/ Invalidate
-    \/ Continue
-    \/ StartFlow
-    \/ CallTool
-    \/ DeleteConnection
-    \/ WatcherError
-    \/ FlowEnds
-    \/ Dispose
-
+Next == StartFlow \/ CallTool \/ DeleteConnection \/ WatcherError \/ FlowEnds \/ Dispose
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-    /\ timerPhase \in {"waiting", "claimed", "ended"}
-    /\ timerArmed \in BOOLEAN
-    /\ claims \in 0..2
-    /\ flowResult \in {"waiting", "connected", "cancelled", "removed", "failed", "timed-out"}
-    /\ toolRetried \in BOOLEAN
     /\ watcher \in BOOLEAN
     /\ pending \in 0 .. 2
     /\ toolWait \in BOOLEAN
     /\ errorLeak \in BOOLEAN
 
-\* A watcher entry belongs to exactly one pending flow, and a replaced flow
-\* ends instead of piling up.
+\* A watcher entry belongs to exactly one pending flow, and a replaced flow ends instead of piling up.
 NoDuplicateFlow == pending <= 1
 
-\* A pending flow always still owns its watcher. A removal without a flow end
-\* orphans the flow.
+\* A pending flow always still owns its watcher. A removal without a flow end orphans the flow.
 NoOrphanFlow == pending >= 1 => watcher
 
 \* A waiting tool call either waits on a live flow or was released by its end.
@@ -250,5 +139,4 @@ ToolNotOrphaned == toolWait => (watcher /\ pending = 1)
 
 \* A reconnect error never leaves its flow pending.
 NoErrorLeak == ~errorLeak
-
 ====

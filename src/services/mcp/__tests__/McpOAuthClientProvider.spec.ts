@@ -61,8 +61,9 @@ import * as vscode from "vscode"
 function createMockSecretStorage(): SecretStorageService {
 	const store = new Map<string, string>()
 	const key = getMcpOAuthStorageKey
-	// The storage double supplies getOAuthData, saveOAuthData, and deleteOAuthData.
+	// The storage double supplies getOAuthData, saveOAuthData, deleteOAuthData, and pendingRefreshes.
 	return {
+		pendingRefreshes: new Map(),
 		getOAuthData: vi.fn(async (url: string, clientId?: string) => {
 			const raw = store.get(key(url, clientId))
 			return raw ? JSON.parse(raw) : undefined
@@ -1015,26 +1016,66 @@ describe("McpOAuthClientProvider", () => {
 
 		// Invariant: McpOAuthRefreshToken.ExactRejection. Only a parsed HTTP 400 invalid_grant deletes data.
 		it.each([
-			[400, '{"error":"invalid_grant"}', true],
-			[500, '{"error":"invalid_grant"}', false],
-			[400, '{"error":"server_error","error_description":"invalid_grant"}', false],
-			[400, "invalid_grant", false],
-		])("checks refresh rejection status %s and body %s", async (status, body, rejected) => {
+			[400, '{"error":"invalid_grant"}', true, undefined],
+			[400, '{"error":"invalid_grant"}', true, "static-client"],
+			[500, '{"error":"invalid_grant"}', false, undefined],
+			[400, '{"error":"server_error","error_description":"invalid_grant"}', false, undefined],
+			[400, "invalid_grant", false, undefined],
+		])(
+			"checks refresh rejection status %s and body %s (deletes %s, client %s)",
+			async (status, body, rejected, clientId) => {
+				const storage = createMockSecretStorage()
+				if (clientId) {
+					setupCallbackServerMock()
+					mockOAuthDiscovery()
+				}
+				const provider = await McpOAuthClientProvider.create("https://example.com/mcp", storage, undefined, {
+					clientId,
+				})
+				await storage.saveOAuthData(
+					"https://example.com/mcp",
+					{
+						tokens: { access_token: "expired", refresh_token: "old", token_type: "Bearer" },
+						expires_at: 0,
+						issuer: "https://auth.example.com",
+						client_info: { client_id: clientId ?? "registered", redirect_uris: [] },
+					},
+					clientId,
+				)
+				mockFetch.mockResolvedValueOnce({ ok: false, status, text: async () => body })
+				expect(await provider.tokens()).toBeUndefined()
+				expect(
+					vi.mocked(storage.deleteOAuthData).mock.calls.map(([, deletedClientId]) => deletedClientId),
+				).toEqual(rejected ? [clientId] : [])
+				await provider.close()
+			},
+		)
+
+		it.each([
+			["the stored token", "current", "fresh"],
+			["a token that a later save replaced", "older", undefined],
+		])("refreshes after the server rejects %s", async (_label, rejected, expected) => {
 			const storage = createMockSecretStorage()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", storage)
 			await storage.saveOAuthData("https://example.com/mcp", {
-				tokens: { access_token: "expired", refresh_token: "old", token_type: "Bearer" },
-				expires_at: 0,
+				tokens: { access_token: "current", refresh_token: "old", token_type: "Bearer" },
+				expires_at: Date.now() + 3_600_000,
 				issuer: "https://auth.example.com",
 				client_info: { client_id: "registered", redirect_uris: [] },
 			})
-			mockFetch.mockResolvedValueOnce({ ok: false, status, text: async () => body })
-			expect(await provider.tokens()).toBeUndefined()
-			expect(vi.mocked(storage.deleteOAuthData).mock.calls.length > 0).toBe(rejected)
+			mockFetch.mockClear()
+			mockFetch.mockResolvedValueOnce(
+				new Response(JSON.stringify({ access_token: "fresh", token_type: "Bearer" })),
+			)
+			expect((await provider.refreshRejectedAccessToken(rejected))?.access_token).toBe(expected)
+			expect(mockFetch).toHaveBeenCalledTimes(expected ? 1 : 0)
+			expect((await storage.getOAuthData("https://example.com/mcp"))?.tokens.access_token).toBe(
+				expected ?? "current",
+			)
 			await provider.close()
 		})
 
-		// Invariant: McpOAuthRefreshToken.FreshSave. A pending refresh cannot restore deleted or newer data.
+		// Invariant: McpOAuthRefreshSave.FreshSave. A pending refresh cannot restore deleted or newer data.
 		it.each(["close", "delete", "replace", "accept"])("guards a refresh after %s", async (action) => {
 			const storage = createMockSecretStorage()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", storage)
