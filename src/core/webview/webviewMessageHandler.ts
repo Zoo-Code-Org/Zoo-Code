@@ -74,6 +74,7 @@ import {
 	resolveWorkspaceWriteTarget,
 	rollbackFailedCommandListWrite,
 	sanitizeCommandList,
+	selectLiveGlobalCommandList,
 	splitCommandListScopes,
 	workspaceLayerValue,
 	globalShadowEntries,
@@ -821,12 +822,14 @@ export const webviewMessageHandler = async (
 
 				const externallyAddedCommandEntries: string[] = []
 
-				// The composition's own shadow set, built once for the payload from the two
-				// state copies — the same reads `resolveEffectiveCommandLists` is given. The
-				// classifier applies it to each key's shadow test so an entry the other key's
-				// global layer hid is not reported as an addition. The state copy is the
-				// global layer here, so this reads no configuration and cannot add a snapshot
-				// to the per-key count below.
+				// The cross-key shadow set, built once for the payload. The classifier applies
+				// it to each key's shadow test so an entry the other key's global layer hid is
+				// not reported as an addition. It is built from the two state copies so that
+				// it reads no configuration and adds no snapshot to the per-key count below.
+				// Display composes from the live layers instead, so after a settings.json
+				// edit made outside the dialog the set can differ from what the dialog hid.
+				// The mismatch can only mis-name entries in the addition warning; the
+				// writes do not read this set.
 				const globalShadowAtSaveStart = globalShadowEntries(
 					sanitizeCommandList(getGlobalState("allowedCommands")),
 					sanitizeCommandList(getGlobalState("deniedCommands")),
@@ -864,16 +867,11 @@ export const webviewMessageHandler = async (
 						// The rollback needs this snapshot's global layer. It separates an absent
 						// layer from an empty one, and the delta uses the layer the write targets.
 						let globalLayerAtSaveStart: string[] | undefined
-						// The package default the same snapshot reports. Comparing it to the state
-						// copy tells a seeded copy apart from a key the user deleted, and no
-						// second configuration read is needed for it.
-						let defaultAtSaveStart: string[] | undefined
 						let inspectionFailure: string | undefined
 						try {
 							const snapshot = config.inspect<string[]>(key)
 							inspection = snapshot
 							globalLayerAtSaveStart = snapshot?.globalValue
-							defaultAtSaveStart = snapshot?.defaultValue
 						} catch (error) {
 							inspectionFailure = error instanceof Error ? error.message : String(error)
 						}
@@ -887,7 +885,12 @@ export const webviewMessageHandler = async (
 							continue
 						}
 
-						const currentScopes = readCommandListScopes(key, getGlobalState(key), inspection)
+						// The global layer is judged as display and enforcement read it, from this
+						// snapshot. The state copy alone is not a layer: an entry only it holds was
+						// removed from settings.json, so the save neither writes it back nor treats
+						// it as held, and a user who types it again adds it.
+						const liveGlobalAtSaveStart = selectLiveGlobalCommandList(key, getGlobalState(key), inspection)
+						const currentScopes = readCommandListScopes(key, liveGlobalAtSaveStart, inspection)
 
 						// The compensation's delta baseline is the snapshot's global layer, because
 						// the global write targets the configuration. A delta against the state copy
@@ -899,43 +902,15 @@ export const webviewMessageHandler = async (
 						).global
 
 						const baseline = message.commandListBaseline?.[key]
-						// An absent global layer means the activation seed wrote the state copy, or
-						// that the user deleted the key. The copy is the seed's only when it still
-						// equals the shipped default and the user layer is absent, which is what
-						// separates the two cases. An explicitly present `[]` is the user's
-						// deletion, and it is honored.
-						const shippedDefaultAtSaveStart = sanitizeCommandList(defaultAtSaveStart)
-						const stateCopyIsShippedDefault =
-							globalLayerAtSaveStart === undefined &&
-							defaultAtSaveStart !== undefined &&
-							shippedDefaultAtSaveStart.length === currentScopes.global.length &&
-							shippedDefaultAtSaveStart.every((entry) => currentScopes.global.includes(entry))
-						// The configuration's own layer, plus the activation seed's copy, are the
-						// two contributors of known global state. The seed's copy is the one the
-						// gate-off display cannot reach: the workspace layer carries a seeded entry
-						// only while the gate is on, so with the gate on the global layer is still
-						// that entry's home, and dropping it there is a loss the user never asked
-						// for.
-						const seededGlobalEntries = stateCopyIsShippedDefault
-							? currentScopes.global.filter((entry) => !configGlobalAtSaveStart.includes(entry))
-							: []
-						const globalOriginEntries = [...new Set([...configGlobalAtSaveStart, ...seededGlobalEntries])]
 						// What the layers held at save start, not the two write lists: a write
 						// omits what this save deletes, and the split would re-promote that.
-						const heldAtSaveStart = [
-							...new Set([
-								...currentScopes.workspace,
-								...currentScopes.global,
-								...configGlobalAtSaveStart,
-							]),
-						]
+						const heldAtSaveStart = [...new Set([...currentScopes.workspace, ...currentScopes.global])]
 						// Entries a layer gained after display. The global write replaces its layer,
 						// so this is what keeps a file edit that landed while the dialog was open.
 						const { externallyAdded } = classifyCommandListBaseline({
 							baseline,
 							incoming,
 							currentScopes,
-							configGlobalAtSaveStart,
 							gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
 							globalShadowAtSaveStart,
 						})
@@ -959,13 +934,11 @@ export const webviewMessageHandler = async (
 							displayedCommandListScopes({
 								baseline,
 								incoming,
-								stateCopy: currentScopes.global,
-								configGlobal: globalOriginEntries,
+								globalNow: currentScopes.global,
 								workspaceNow: currentScopes.workspace,
 								gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
 								workspaceDisplayed,
 								globalDisplayed,
-								seededEntries: seededGlobalEntries,
 							})
 						// Both displayed sets, from the same call that applied the deletions: an
 						// entry either layer displayed and no layer holds is a removal another

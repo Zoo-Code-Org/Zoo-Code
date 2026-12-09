@@ -17,6 +17,7 @@ import {
 	resolveEffectiveCommandLists,
 	resolveWorkspaceWriteTarget,
 	rollbackFailedCommandListWrite,
+	selectLiveGlobalCommandList,
 	splitCommandListScopes,
 	workspaceCommandListsEnabled,
 	workspaceLayerValue,
@@ -1974,24 +1975,21 @@ describe("classifyCommandListBaseline", () => {
 			baseline: ["git"],
 			incoming: ["git"],
 			currentScopes: { global: [], workspace: ["aws"], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: true,
 		})
 
 		expect(result.externallyAdded).toEqual(["aws"])
 	})
 
-	// The external set spans three layers, and a submitted entry is never
-	// external. These rows pin three filter terms: the submitted-entry term, the
-	// baseline term, and the union terms for the state copy's global layer and
-	// the configuration's global layer at save start.
+	// The external set spans both layers, and a submitted entry is never
+	// external. These rows pin the submitted-entry term, the baseline term, and
+	// the union term for the live global layer.
 	interface ExternalRow {
 		name: string
 		baseline: string[]
 		incoming: string[]
 		workspace: string[]
-		stateGlobal: string[]
-		configGlobal: string[]
+		global: string[]
 		expected: string[]
 	}
 
@@ -2001,26 +1999,15 @@ describe("classifyCommandListBaseline", () => {
 			baseline: ["git"],
 			incoming: ["docker"],
 			workspace: ["docker"],
-			stateGlobal: [],
-			configGlobal: [],
+			global: [],
 			expected: [],
 		},
 		{
-			name: "reports an entry that only the state copy's global layer gained after display",
+			name: "reports an entry that only the global layer gained after display",
 			baseline: ["git"],
 			incoming: ["git"],
 			workspace: [],
-			stateGlobal: ["npm"],
-			configGlobal: [],
-			expected: ["npm"],
-		},
-		{
-			name: "reports an entry that only the configuration's global layer held at save start",
-			baseline: ["git"],
-			incoming: ["git"],
-			workspace: [],
-			stateGlobal: [],
-			configGlobal: ["npm"],
+			global: ["npm"],
 			expected: ["npm"],
 		},
 		{
@@ -2028,8 +2015,7 @@ describe("classifyCommandListBaseline", () => {
 			baseline: ["git"],
 			incoming: [],
 			workspace: ["git"],
-			stateGlobal: [],
-			configGlobal: [],
+			global: [],
 			expected: [],
 		},
 	]
@@ -2038,30 +2024,27 @@ describe("classifyCommandListBaseline", () => {
 		const result = classifyCommandListBaseline({
 			baseline: row.baseline,
 			incoming: row.incoming,
-			currentScopes: { global: row.stateGlobal, workspace: row.workspace, merged: [] },
-			configGlobalAtSaveStart: row.configGlobal,
+			currentScopes: { global: row.global, workspace: row.workspace, merged: [] },
 			gateAtDisplay: true,
 		})
 
 		expect(result.externallyAdded).toEqual(row.expected)
 	})
 
-	it("reports a workspace entry the gate hid at display only when the configuration holds it", () => {
+	it("reports a workspace entry the gate hid at display only when the global layer holds it", () => {
 		// With the gate off no workspace entry was displayed, so the baseline omits
 		// all of them. Reporting them would warn on every save, so only an entry the
-		// displayed configuration layer also holds is a real file addition.
+		// displayed global layer also holds is a real file addition.
 		const hiddenOnly = classifyCommandListBaseline({
 			baseline: [],
 			incoming: [],
 			currentScopes: { global: [], workspace: ["docker"], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: false,
 		})
 		const alsoGlobal = classifyCommandListBaseline({
 			baseline: [],
 			incoming: [],
-			currentScopes: { global: [], workspace: ["docker"], merged: [] },
-			configGlobalAtSaveStart: ["docker"],
+			currentScopes: { global: ["docker"], workspace: ["docker"], merged: [] },
 			gateAtDisplay: false,
 		})
 
@@ -2074,7 +2057,6 @@ describe("classifyCommandListBaseline", () => {
 			baseline: undefined,
 			incoming: ["git"],
 			currentScopes: { global: ["aws"], workspace: ["docker"], merged: [] },
-			configGlobalAtSaveStart: ["aws"],
 			gateAtDisplay: undefined,
 		})
 
@@ -2089,7 +2071,6 @@ describe("classifyCommandListBaseline", () => {
 			baseline: "git" as unknown as string[],
 			incoming: ["git"],
 			currentScopes: { global: [], workspace: ["git"], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: true,
 		})
 
@@ -2106,7 +2087,6 @@ describe("classifyCommandListBaseline", () => {
 			baseline: ["git"],
 			incoming: ["git"],
 			currentScopes: { global: ["git"], workspace: ["git status"], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: true,
 		})
 
@@ -2121,7 +2101,6 @@ describe("classifyCommandListBaseline", () => {
 			baseline: ["git"],
 			incoming: ["git"],
 			currentScopes: { global: [], workspace: ["git status"], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: true,
 		})
 
@@ -2137,7 +2116,6 @@ describe("classifyCommandListBaseline", () => {
 			baseline: [],
 			incoming: [],
 			currentScopes: { global: [], workspace: ["git status"], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: true,
 			globalShadowAtSaveStart: ["git"],
 		})
@@ -2153,7 +2131,6 @@ describe("classifyCommandListBaseline", () => {
 			baseline: [],
 			incoming: [],
 			currentScopes: { global: [], workspace: ["git status"], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: true,
 			globalShadowAtSaveStart: ["npm"],
 		})
@@ -2171,7 +2148,6 @@ describe("classifyCommandListBaseline", () => {
 			baseline: [],
 			incoming: [],
 			currentScopes: { global: ["git status"], workspace: [], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: true,
 			globalShadowAtSaveStart: ["git"],
 		})
@@ -2191,7 +2167,6 @@ describe("classifyCommandListBaseline", () => {
 			baseline: [],
 			incoming: [],
 			currentScopes: { global: [], workspace: ["git status"], merged: [] },
-			configGlobalAtSaveStart: [],
 			gateAtDisplay: true,
 			globalShadowAtSaveStart: ["git status"],
 		})
@@ -2200,15 +2175,72 @@ describe("classifyCommandListBaseline", () => {
 	})
 })
 
+describe("selectLiveGlobalCommandList", () => {
+	interface LiveRow {
+		name: string
+		key: "allowedCommands" | "deniedCommands"
+		copy: string[] | undefined
+		inspected: CommandListInspection | undefined
+		expected: string[]
+	}
+
+	const liveRows: LiveRow[] = [
+		{
+			name: "returns the user-level value when settings.json holds one, whatever the copy holds",
+			key: "allowedCommands",
+			copy: ["git", "npm"],
+			inspected: { globalValue: ["git"], defaultValue: ["npm"] },
+			expected: ["git"],
+		},
+		{
+			name: "returns the activation-seeded copy of an absent allow key while it equals the default",
+			key: "allowedCommands",
+			copy: ["git"],
+			inspected: { globalValue: undefined, defaultValue: ["git"] },
+			expected: ["git"],
+		},
+		{
+			name: "returns no entries for an absent allow key whose copy differs from the default",
+			key: "allowedCommands",
+			copy: ["git", "npm"],
+			inspected: { globalValue: undefined, defaultValue: ["git"] },
+			expected: [],
+		},
+		{
+			name: "returns the copy of an absent deny key, so a deny entry still denies",
+			key: "deniedCommands",
+			copy: ["rm"],
+			inspected: { globalValue: undefined, defaultValue: [] },
+			expected: ["rm"],
+		},
+		{
+			name: "returns the copy when the configuration could not be read",
+			key: "allowedCommands",
+			copy: ["git"],
+			inspected: undefined,
+			expected: ["git"],
+		},
+		{
+			name: "returns the copy for a user-level value stored as null",
+			key: "allowedCommands",
+			copy: ["git"],
+			inspected: { globalValue: null, defaultValue: [] },
+			expected: ["git"],
+		},
+	]
+
+	it.each(liveRows)("$name", (row) => {
+		expect(selectLiveGlobalCommandList(row.key, row.copy, row.inspected)).toEqual(row.expected)
+	})
+})
+
 describe("displayedCommandListScopes", () => {
 	const base = {
 		baseline: [] as string[] | undefined,
 		incoming: [] as string[],
-		stateCopy: [] as string[],
-		configGlobal: [] as string[],
+		globalNow: [] as string[],
 		workspaceNow: [] as string[],
 		gateAtDisplay: true as boolean | undefined,
-		seededEntries: [] as string[],
 	}
 
 	it("deletes a displayed entry the submission omits from every layer that held it", () => {
@@ -2219,8 +2251,7 @@ describe("displayedCommandListScopes", () => {
 			...base,
 			baseline: ["echo", "git"],
 			incoming: ["git"],
-			stateCopy: ["echo", "git"],
-			configGlobal: ["echo", "git"],
+			globalNow: ["echo", "git"],
 			workspaceNow: ["echo"],
 			workspaceDisplayed: ["echo"],
 		})
@@ -2254,12 +2285,26 @@ describe("displayedCommandListScopes", () => {
 			...base,
 			baseline: ["git"],
 			incoming: ["git"],
-			stateCopy: ["git", "npm"],
-			configGlobal: ["git", "npm"],
+			globalNow: ["git", "npm"],
 		})
 
 		expect(result.displayedGlobal).toEqual(["git"])
 		expect(result.writableGlobal).toEqual(["git", "npm"])
+	})
+
+	it("keeps a displayed global entry the submission carries", () => {
+		// The shape of an absent deny key: the live read returns the state copy, so
+		// the dialog showed "rm" and the global layer holds it. Kept on screen means
+		// kept in the write.
+		const result = displayedCommandListScopes({
+			...base,
+			baseline: ["rm"],
+			incoming: ["rm"],
+			globalNow: ["rm"],
+			globalDisplayed: ["rm"],
+		})
+
+		expect(result.writableGlobal).toEqual(["rm"])
 	})
 
 	it("deletes nothing when the gate hid the workspace layer at display", () => {
@@ -2269,9 +2314,7 @@ describe("displayedCommandListScopes", () => {
 			...base,
 			baseline: ["git"],
 			incoming: ["git", "docker"],
-			// The gate hides the workspace layer only. The global layer was displayed,
-			// so the state copy that stands in for it holds the entry the dialog showed.
-			stateCopy: ["git"],
+			globalNow: ["git"],
 			workspaceNow: ["echo"],
 			gateAtDisplay: false,
 		})
@@ -2289,8 +2332,7 @@ describe("displayedCommandListScopes", () => {
 			...base,
 			baseline: undefined,
 			incoming: ["git"],
-			stateCopy: ["git", "aws"],
-			configGlobal: ["git", "aws"],
+			globalNow: ["git", "aws"],
 			workspaceNow: ["echo", "docker"],
 		})
 
@@ -2298,43 +2340,6 @@ describe("displayedCommandListScopes", () => {
 		expect(result.displayedWorkspace).toEqual(["echo", "docker"])
 		expect(result.writableGlobal).toEqual(["git"])
 		expect(result.writableWorkspace).toEqual([])
-	})
-
-	it("deletes a displayed state-copy-only entry the configuration and the shipped default both omit", () => {
-		// The state copy is a key the user deleted from User Settings: no configuration
-		// layer holds it and the shipped default does not name it. A submitted entry is
-		// not evidence that the dialog displayed it, and an omitted one is no better,
-		// so both delete. Writing either back is the leak this rule exists to remove.
-		const submitted = displayedCommandListScopes({
-			...base,
-			baseline: ["git"],
-			incoming: ["git"],
-			stateCopy: ["git"],
-		})
-		const omitted = displayedCommandListScopes({
-			...base,
-			baseline: ["git"],
-			incoming: [],
-			stateCopy: ["git"],
-		})
-
-		expect(submitted.writableGlobal).toEqual([])
-		expect(omitted.writableGlobal).toEqual([])
-	})
-
-	it("keeps a displayed state-copy-only entry the shipped default names", () => {
-		// The same shape as the deleted key, separated only by the value test: the
-		// state copy equals the shipped default, so it is the activation seed rather
-		// than a deletion, and it keeps its global home.
-		const result = displayedCommandListScopes({
-			...base,
-			baseline: ["git"],
-			incoming: ["git"],
-			stateCopy: ["git"],
-			seededEntries: ["git"],
-		})
-
-		expect(result.writableGlobal).toEqual(["git"])
 	})
 
 	it("carries a workspace entry the workspace layer did not show, so a displayed global entry does not delete it", () => {
@@ -2347,8 +2352,7 @@ describe("displayedCommandListScopes", () => {
 			...base,
 			baseline: ["echo"],
 			incoming: [],
-			stateCopy: ["echo"],
-			configGlobal: ["echo"],
+			globalNow: ["echo"],
 			workspaceNow: ["echo"],
 			workspaceDisplayed: [],
 		})
@@ -2365,8 +2369,7 @@ describe("displayedCommandListScopes", () => {
 			...base,
 			baseline: ["echo"],
 			incoming: [],
-			stateCopy: ["echo"],
-			configGlobal: ["echo"],
+			globalNow: ["echo"],
 			workspaceNow: ["echo"],
 		})
 
@@ -2374,22 +2377,181 @@ describe("displayedCommandListScopes", () => {
 		expect(result.writableWorkspace).toEqual(["echo"])
 	})
 
-	it("does not let a seeded entry vouch for an entry the default does not name", () => {
-		// The seed is an entry set, not a whole-list flag: a workspace-only entry that
-		// happens to sit in a seeded save stays out of the global write, so a seeded
-		// list cannot flatten a workspace entry into global settings.
+	it("keeps a workspace entry out of the global write", () => {
+		// A workspace-only entry that the submission carries stays in its own layer, so
+		// a save cannot flatten it into global settings.
 		const result = displayedCommandListScopes({
 			...base,
 			baseline: ["git", "docker"],
 			incoming: ["git", "docker"],
-			stateCopy: ["git"],
-			seededEntries: ["git"],
+			globalNow: ["git"],
 			workspaceNow: ["docker"],
 		})
 
 		expect(result.writableGlobal).toEqual(["git"])
 		expect(result.writableWorkspace).toEqual(["docker"])
 	})
+})
+
+/**
+ * The global half of one settings save, composed as the save handler composes it:
+ * the live read from the save-start snapshot, the deletion rule, and the split.
+ * The workspace layer is empty, so the global write alone carries the outcome.
+ */
+function composeGlobalSave(state: {
+	key: "allowedCommands" | "deniedCommands"
+	config: string[] | undefined
+	copy: string[]
+	shippedDefault: string[]
+	displayed: string[]
+	submitted: string[]
+}): string[] {
+	const live = selectLiveGlobalCommandList(state.key, state.copy, {
+		globalValue: state.config,
+		defaultValue: state.shippedDefault,
+	})
+	const scopes = displayedCommandListScopes({
+		baseline: state.displayed,
+		incoming: state.submitted,
+		globalNow: live,
+		workspaceNow: [],
+		gateAtDisplay: true,
+		workspaceDisplayed: [],
+		globalDisplayed: state.displayed,
+	})
+	return splitCommandListScopes(state.submitted, scopes.writableWorkspace, scopes.writableGlobal, live, [
+		...scopes.displayedGlobal,
+		...scopes.displayedWorkspace,
+	]).globalWrite
+}
+
+describe("settings save of the global command-list layer", () => {
+	it("keeps a displayed and submitted deny entry whose key settings.json no longer holds", () => {
+		// The user deleted `deniedCommands` from settings.json. Enforcement and the
+		// dialog still deny "rm" from the state copy, and the user saves without
+		// touching it. The save must not drop a deny entry the dialog still shows.
+		const write = composeGlobalSave({
+			key: "deniedCommands",
+			config: undefined,
+			copy: ["rm"],
+			shippedDefault: [],
+			displayed: ["rm"],
+			submitted: ["rm"],
+		})
+
+		expect(write).toEqual(["rm"])
+	})
+
+	it("adds an entry the user removed from settings.json and then typed again in the dialog", () => {
+		// "npm" left settings.json while the state copy kept it. The dialog showed the
+		// live layer, so the user did not see "npm" and typed it again. That is a new
+		// entry, and the save must write it rather than drop it while reporting success.
+		const write = composeGlobalSave({
+			key: "allowedCommands",
+			config: ["git"],
+			copy: ["git", "npm"],
+			shippedDefault: [],
+			displayed: ["git"],
+			submitted: ["git", "npm"],
+		})
+
+		expect(write).toEqual(["git", "npm"])
+	})
+
+	it("does not write back an entry only the state copy still holds", () => {
+		// The same removal without the retype: "npm" is gone from settings.json, so a
+		// save that writes it back would re-widen auto-approval behind the user's back.
+		const write = composeGlobalSave({
+			key: "allowedCommands",
+			config: ["git"],
+			copy: ["git", "npm"],
+			shippedDefault: [],
+			displayed: ["git"],
+			submitted: ["git"],
+		})
+
+		expect(write).toEqual(["git"])
+	})
+
+	it("keeps the activation-seeded default on a first save and deletes what the user removed", () => {
+		const write = composeGlobalSave({
+			key: "allowedCommands",
+			config: undefined,
+			copy: ["git", "npm"],
+			shippedDefault: ["git", "npm"],
+			displayed: ["git", "npm"],
+			submitted: ["git"],
+		})
+
+		expect(write).toEqual(["git"])
+	})
+
+	// Every combination of the stores and the dialog over two entries. The oracle is
+	// stated in the user's terms: the live list is what display and enforcement
+	// read, a displayed entry survives only when submitted, an undisplayed live
+	// entry is carried, and an entry the live list lacks is written only when the
+	// user typed it as new. The state copy and the shipped default reach the result
+	// only through the live list, so no combination can resurrect a removed entry.
+	const universe = ["git", "npm"]
+	const subsets: string[][] = [[], ["git"], ["npm"], ["git", "npm"]]
+	const configs: (string[] | undefined)[] = [undefined, ...subsets]
+
+	function expectedLive(
+		key: "allowedCommands" | "deniedCommands",
+		config: string[] | undefined,
+		copy: string[],
+		shippedDefault: string[],
+	): string[] {
+		if (config !== undefined) {
+			return config
+		}
+		if (key === "deniedCommands") {
+			return copy
+		}
+		const copyIsDefault = copy.length === shippedDefault.length && copy.every((e) => shippedDefault.includes(e))
+		return copyIsDefault ? copy : []
+	}
+
+	it.each(["allowedCommands", "deniedCommands"] as const)(
+		"matches the oracle in every store and dialog state for %s",
+		(key) => {
+			const failures: string[] = []
+			for (const config of configs) {
+				for (const copy of subsets) {
+					for (const shippedDefault of subsets) {
+						for (const displayed of subsets) {
+							for (const submitted of subsets) {
+								const live = expectedLive(key, config, copy, shippedDefault)
+								const expected = universe.filter((entry) =>
+									live.includes(entry)
+										? !displayed.includes(entry) || submitted.includes(entry)
+										: submitted.includes(entry) && !displayed.includes(entry),
+								)
+								const actual = [
+									...composeGlobalSave({ key, config, copy, shippedDefault, displayed, submitted }),
+								].sort()
+								if (actual.join(",") !== expected.join(",")) {
+									failures.push(
+										JSON.stringify({
+											config,
+											copy,
+											shippedDefault,
+											displayed,
+											submitted,
+											actual,
+											expected,
+										}),
+									)
+								}
+							}
+						}
+					}
+				}
+			}
+
+			expect(failures).toEqual([])
+		},
+	)
 })
 
 describe("rollbackFailedCommandListWrite", () => {

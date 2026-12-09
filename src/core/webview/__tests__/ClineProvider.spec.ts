@@ -4480,11 +4480,10 @@ describe("ClineProvider", () => {
 
 			const state = await provider.getStateToPostToWebview()
 
-			// The raw baseline fields name every entry either layer held: the live layer the
-			// dialog showed, plus the copy entry it dropped. The save deletes from this set,
-			// so omitting "git" reads as a user deletion rather than an entry never shown.
-			expect(state.globalAllowedCommands).toEqual(["echo", "git"])
-			expect(state.globalDeniedCommands).toEqual(["rm -rf", "curl"])
+			// The raw baseline fields are the live layer the dialog showed. The stale copy
+			// entries stay out, so the save does not count them as shown.
+			expect(state.globalAllowedCommands).toEqual(["echo"])
+			expect(state.globalDeniedCommands).toEqual(["rm -rf"])
 			// The display carries the live layer alone, composed with the workspace entries,
 			// so the stale copy entry stays out of what the user sees.
 			expect(state.allowedCommands).toEqual(["echo", "docker"])
@@ -4493,7 +4492,7 @@ describe("ClineProvider", () => {
 			expect(state.globalAllowedCommands).not.toEqual(state.allowedCommands)
 		})
 
-		test("getStateToPostToWebview posts a baseline the save can delete a user-deleted entry from", async () => {
+		test("getStateToPostToWebview leaves a copy entry of a user-deleted allow key out of the baseline", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			// The copy was seeded at activation with a customized list, so it does not equal
 			// the shipped default. The user has since deleted the key from settings.json.
@@ -4511,10 +4510,9 @@ describe("ClineProvider", () => {
 
 			const state = await provider.getStateToPostToWebview()
 
-			// The baseline names the copy entry the live layer dropped. The save deletes a
-			// displayed entry the configuration does not hold and the shipped default does
-			// not name, so omitting it is a user deletion rather than an entry to carry back.
-			expect(state.globalAllowedCommands).toEqual(["git"])
+			// A deleted allow key approves nothing, so the dialog did not show "git". The
+			// baseline says so, and a user who types "git" again adds it.
+			expect(state.globalAllowedCommands).toEqual([])
 			// The dialog shows what enforcement reads: the live layer, which is empty here.
 			expect(state.allowedCommands).toEqual([])
 		})
@@ -4537,7 +4535,11 @@ describe("ClineProvider", () => {
 		test("getState reads the raw global command lists after its awaits, so a save during them is kept", async () => {
 			await provider.contextProxy.setValue("allowedCommands", ["git"])
 			await provider.contextProxy.setValue("deniedCommands", ["curl"])
-			mockGateConfiguration(true)
+			// An unreadable configuration, so both live reads fall back to the state copy
+			// and the copy the save writes during the await is what they must return.
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockReturnValue(undefined)
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
 
 			// Hold the first await of getState, so the save below lands inside it.
 			let releaseCustomModes!: () => void

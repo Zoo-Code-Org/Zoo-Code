@@ -21,8 +21,8 @@ export interface CommandListScopes {
 }
 
 /**
- * The workspace layers of one command-list key, from `inspect()`. One capture
- * gives a save one consistent view for its reads, write target, and rollback.
+ * The layers of one command-list key, from `inspect()`. One capture gives a
+ * save one consistent view for its reads, write target, and rollback.
  */
 export interface CommandListInspection {
 	workspaceValue?: string[]
@@ -33,8 +33,14 @@ export interface CommandListInspection {
 	 */
 	workspaceFolderValue?: string[] | null
 	/**
-	 * The key's shipped default, which a save compares against the state copy to
-	 * tell an activation-seeded copy from a key the user deleted.
+	 * The user-level value. `undefined` is a key the user deleted or never set;
+	 * `null` is a value settings.json stores as `null`.
+	 */
+	globalValue?: string[] | null
+	/**
+	 * The key's shipped default. {@link selectLiveGlobalCommandList} compares it
+	 * against the state copy to tell an activation-seeded copy from a key the user
+	 * deleted.
 	 */
 	defaultValue?: string[]
 }
@@ -304,9 +310,10 @@ export function readCommandListScopes(
  * is baked from extension global state that is seeded once at activation. A
  * user who edits the list in their own settings.json afterwards would otherwise
  * be judged by the value from startup. The settings save path keeps its
- * snapshot instead: it hands {@link readCommandListScopes} a pre-write
- * inspection so one save compares against one configuration state, and a live
- * read there would judge the save against a layer edited mid-save.
+ * snapshot instead: it hands its pre-write inspection to
+ * {@link selectLiveGlobalCommandList}, so one save compares against one
+ * configuration state, and a live read there would judge the save against a
+ * layer edited mid-save.
  *
  * The state copy is the fallback for a read that failed: a lookup that throws or
  * reports a non-array cannot be read, and the copy keeps enforcement working
@@ -339,25 +346,49 @@ export function readLiveGlobalCommandList(
 	folderResource?: vscode.Uri,
 ): string[] {
 	try {
-		const inspected = commandListConfiguration(folderResource).inspect<string[]>(configKey)
-		if (Array.isArray(inspected?.globalValue)) {
-			return sanitizeCommandList(inspected.globalValue)
-		}
-		if (inspected !== undefined && inspected.globalValue === undefined && configKey === "allowedCommands") {
-			// Compared sanitized on both sides: the copy leaves here sanitized, so a
-			// raw default would compare unequal to its own sanitized spelling.
-			const copy = sanitizeCommandList(stateCopy)
-			const shippedDefault = sanitizeCommandList(inspected.defaultValue)
-			const copyIsShippedDefault =
-				Array.isArray(inspected.defaultValue) &&
-				shippedDefault.length === copy.length &&
-				shippedDefault.every((entry) => copy.includes(entry))
-			return copyIsShippedDefault ? copy : []
-		}
-		return sanitizeCommandList(stateCopy)
+		return selectLiveGlobalCommandList(
+			configKey,
+			stateCopy,
+			commandListConfiguration(folderResource).inspect<string[]>(configKey),
+		)
 	} catch {
 		return sanitizeCommandList(stateCopy)
 	}
+}
+
+/**
+ * The selection {@link readLiveGlobalCommandList} applies, from an inspection the
+ * caller already holds. The settings save passes its save-start snapshot here, so
+ * it judges the global layer by the rule display and enforcement use, and the
+ * whole save compares against one configuration state.
+ *
+ * @param configKey - The command-list key the inspection is for.
+ * @param stateCopy - The extension state copy of the key.
+ * @param inspected - One `inspect()` of the key. `undefined` is an unreadable
+ * configuration, and the state copy then stands in.
+ * @returns The live user-level list, by the rules {@link readLiveGlobalCommandList}
+ * documents.
+ */
+export function selectLiveGlobalCommandList(
+	configKey: CommandListConfigKey,
+	stateCopy: string[] | undefined,
+	inspected: CommandListInspection | undefined,
+): string[] {
+	if (Array.isArray(inspected?.globalValue)) {
+		return sanitizeCommandList(inspected.globalValue)
+	}
+	if (inspected !== undefined && inspected.globalValue === undefined && configKey === "allowedCommands") {
+		// Compared sanitized on both sides: the copy leaves here sanitized, so a
+		// raw default would compare unequal to its own sanitized spelling.
+		const copy = sanitizeCommandList(stateCopy)
+		const shippedDefault = sanitizeCommandList(inspected.defaultValue)
+		const copyIsShippedDefault =
+			Array.isArray(inspected.defaultValue) &&
+			shippedDefault.length === copy.length &&
+			shippedDefault.every((entry) => copy.includes(entry))
+		return copyIsShippedDefault ? copy : []
+	}
+	return sanitizeCommandList(stateCopy)
 }
 
 export interface CommandListWriteScopes {
@@ -435,11 +466,13 @@ export interface DisplayedCommandListScopes {
  * about it, and it may be an edit another writer made while the dialog was open.
  * Deleting it would lose that edit.
  *
- * The displayed set is the baseline itself, with no store confirming it. On a
- * default install no configuration layer exists, so a seeded or file-added entry
- * is held by the state copy alone, and requiring a store would disqualify an
- * entry the user really did see. Membership is deliberately not a term: it
- * answers "which store holds this?", never "did the dialog show it?".
+ * Both layers apply one rule, and the global layer is judged as it stands live:
+ * the value {@link selectLiveGlobalCommandList} returns, which is the list display
+ * shows and enforcement reads. The state copy is not a layer here. An entry only
+ * the copy still holds is one the user removed from settings.json, and the save
+ * neither writes it back nor counts it as held, so retyping it in the dialog adds
+ * it again. An activation-seeded copy is held like any other entry: while the
+ * copy equals the shipped default, the live read returns it.
  *
  * The baseline is one merged list, so it cannot say which layer showed an entry:
  * a global entry appears there too. The workspace layer's displayed set therefore
@@ -447,10 +480,6 @@ export interface DisplayedCommandListScopes {
  * layer. Without that field the save carries every workspace entry rather than
  * deleting one it has no evidence about — under-deleting costs an edit, while
  * deleting an entry the workspace layer never showed destroys data.
- *
- * A displayed entry the configuration does not hold is written back only when the
- * shipped default names it. Otherwise the state copy is a key the user deleted,
- * and writing it back is the leak this rule exists to remove.
  *
  * A sender that omits the baseline has no displayed list, so every entry its
  * layers hold counts as displayed and an omission is a deletion. That is the
@@ -461,10 +490,7 @@ export interface DisplayedCommandListScopes {
  * @param input.baseline - The merged list the dialog displayed, or `undefined`
  * when the sender sent none.
  * @param input.incoming - The submitted list.
- * @param input.stateCopy - The extension state copy, which display reads as the
- * global layer.
- * @param input.configGlobal - The configuration's global layer at save start,
- * together with any activation-seeded copy the caller counts as global state.
+ * @param input.globalNow - The live global layer at save start.
  * @param input.workspaceNow - The workspace layer as it stands at save start.
  * @param input.gateAtDisplay - The gate as the dialog showed it. `false` means
  * the workspace layer was not displayed.
@@ -474,16 +500,12 @@ export interface DisplayedCommandListScopes {
  * @param input.globalDisplayed - The global-layer entries the dialog showed, when
  * the sender says. Absent means it cannot, and the merged baseline then stands in
  * for the global layer.
- * @param input.seededEntries - The entries the shipped default vouches for, from
- * the caller's seeded global copy. A value comparison against the default, never
- * a store-membership test.
  * @returns The two displayed sets and the two write lists.
  */
 export function displayedCommandListScopes(input: {
 	baseline: string[] | undefined
 	incoming: string[]
-	stateCopy: string[]
-	configGlobal: string[]
+	globalNow: string[]
 	workspaceNow: string[]
 	gateAtDisplay: boolean | undefined
 	workspaceDisplayed?: string[]
@@ -493,18 +515,14 @@ export function displayedCommandListScopes(input: {
 	 * layer — which is what treats a global entry added after display as displayed.
 	 */
 	globalDisplayed?: string[]
-	seededEntries: string[]
 }): DisplayedCommandListScopes {
 	const submitted = new Set(sanitizeCommandList(input.incoming))
 	const workspace = sanitizeCommandList(input.workspaceNow)
-	const stateCopy = sanitizeCommandList(input.stateCopy)
-	const config = sanitizeCommandList(input.configGlobal)
-	const seededSet = new Set(sanitizeCommandList(input.seededEntries))
+	const global = sanitizeCommandList(input.globalNow)
 	// A baseline of another runtime type cannot answer the display-time question, so
 	// it is read as absent. The sender then gets the compatibility rule below.
 	const hasBaseline = Array.isArray(input.baseline)
 	const baseline = hasBaseline ? sanitizeCommandList(input.baseline) : []
-	const heldGlobal = [...new Set([...config, ...stateCopy])]
 
 	// With a baseline, only the workspace field can say what the workspace layer
 	// showed. Its absence is read as "nothing shown for this layer", which carries
@@ -521,16 +539,12 @@ export function displayedCommandListScopes(input: {
 	// the two.
 	const displayedGlobalSet = hasBaseline
 		? new Set(input.globalDisplayed === undefined ? baseline : sanitizeCommandList(input.globalDisplayed))
-		: new Set(heldGlobal)
-	const configSet = new Set(config)
+		: new Set(global)
 
 	// Only a displayed entry can be deleted by omission. Everything else is
 	// carried into the write, which is what makes an unshown file edit survive.
 	const writableWorkspace = workspace.filter((entry) => !displayedWorkspaceSet.has(entry) || submitted.has(entry))
-	const writableGlobal = heldGlobal.filter(
-		(entry) =>
-			!displayedGlobalSet.has(entry) || (submitted.has(entry) && (configSet.has(entry) || seededSet.has(entry))),
-	)
+	const writableGlobal = global.filter((entry) => !displayedGlobalSet.has(entry) || submitted.has(entry))
 
 	return { displayedGlobal: [...displayedGlobalSet], displayedWorkspace, writableGlobal, writableWorkspace }
 }
@@ -625,10 +639,8 @@ export interface CommandListBaselineClassification {
  * @param input.baseline - The lists the dialog displayed for this key, or
  * `undefined` when the sender shows no lists.
  * @param input.incoming - The submitted list for this key.
- * @param input.currentScopes - The layers read from the state copy and the
- * save-start snapshot.
- * @param input.configGlobalAtSaveStart - The configuration's global layer at
- * save start.
+ * @param input.currentScopes - The layers at save start. The global layer is the
+ * live read display and enforcement use, not the state copy.
  * @param input.gateAtDisplay - The gate as the dialog showed it, if it sent it.
  * @param input.globalShadowAtSaveStart - The global layers of **both** command
  * lists at save start, composed as {@link resolveEffectiveCommandLists} composes
@@ -641,24 +653,19 @@ export function classifyCommandListBaseline(input: {
 	baseline: string[] | undefined
 	incoming: string[]
 	currentScopes: CommandListScopes
-	configGlobalAtSaveStart: string[]
 	gateAtDisplay: boolean | undefined
 	globalShadowAtSaveStart?: string[]
 }): CommandListBaselineClassification {
-	const { baseline, incoming, currentScopes, configGlobalAtSaveStart, gateAtDisplay } = input
+	const { baseline, incoming, currentScopes, gateAtDisplay } = input
 
 	if (!Array.isArray(baseline)) {
 		return { externallyAdded: [] }
 	}
 
-	// The union spans every layer that can hold an entry at save start, because
-	// the state copy lags the configuration.
-	const heldAtSaveStart = [
-		...new Set([...currentScopes.workspace, ...currentScopes.global, ...configGlobalAtSaveStart]),
-	]
+	const heldAtSaveStart = [...new Set([...currentScopes.workspace, ...currentScopes.global])]
 	// The global layer the dialog rendered, which decides whether a workspace-only
 	// entry was shadowed and so never shown.
-	const globalEntriesAtSaveStart = [...new Set([...currentScopes.global, ...configGlobalAtSaveStart])]
+	const globalEntriesAtSaveStart = currentScopes.global
 	// Membership stays on this key's own globals: an entry a global layer holds is
 	// always displayed, so reporting it is correct even when the other key covers it.
 	// The shadow test is the one the composition applies, so it sees both keys.
@@ -670,7 +677,7 @@ export function classifyCommandListBaseline(input: {
 			!incoming.includes(entry) &&
 			// With the gate off no workspace entry was displayed, so only a global
 			// entry can be a genuine addition.
-			(gateAtDisplay !== false || configGlobalAtSaveStart.includes(entry)) &&
+			(gateAtDisplay !== false || globalEntrySet.has(entry)) &&
 			// The gate can hide a workspace entry from display even when it is on: the
 			// composition drops any workspace entry a global entry already covers. Such
 			// an entry is absent from the baseline because it was never shown, not

@@ -141,7 +141,6 @@ import {
 	readCommandListScopes,
 	readLiveGlobalCommandList,
 	resolveEffectiveCommandLists,
-	sanitizeCommandList,
 	workspaceCommandListsEnabled,
 } from "../auto-approval/commandScope"
 import { PendingActionSettlementError, Task } from "../task/Task"
@@ -3639,19 +3638,6 @@ export class ClineProvider
 		const denyLive = readLiveGlobalCommandList("deniedCommands", this.contextProxy.getValue("deniedCommands"))
 		const allowScopes = readCommandListScopes("allowedCommands", allowLive)
 		const denyScopes = readCommandListScopes("deniedCommands", denyLive)
-		// The posted baseline is the set the save reads as displayed for the global
-		// layer, so it covers the live layer the dialog shows plus any copy entry
-		// the live layer has dropped. Naming the dropped entry is what lets its
-		// absence from the submission read as a user deletion; without it the save
-		// treats the entry as never shown and writes it back into settings the user
-		// already cleared. An entry neither layer holds stays out, so a writer's
-		// post-display addition is carried rather than deleted.
-		const allowBaseline = [
-			...new Set([...allowScopes.global, ...sanitizeCommandList(this.contextProxy.getValue("allowedCommands"))]),
-		]
-		const denyBaseline = [
-			...new Set([...denyScopes.global, ...sanitizeCommandList(this.contextProxy.getValue("deniedCommands"))]),
-		]
 		const effectiveCommandLists = resolveEffectiveCommandLists(allowScopes, denyScopes, gateEnabled)
 
 		// Return the same structure as before.
@@ -3691,8 +3677,12 @@ export class ClineProvider
 			// Raw global layers, before workspace composition, plus any copy entry
 			// the live layer dropped: the baseline a save deletes from. Enforcement
 			// re-composes them against each task's folder.
-			globalAllowedCommands: allowBaseline,
-			globalDeniedCommands: denyBaseline,
+			// The live global layer the dialog shows. The save counts these entries as
+			// displayed, so the field must not name a state-copy entry the dialog never
+			// showed: the save would read the user's retype of it as a stale entry and
+			// drop it.
+			globalAllowedCommands: allowScopes.global,
+			globalDeniedCommands: denyScopes.global,
 			soundEnabled: stateValues.soundEnabled ?? false,
 			ttsEnabled: stateValues.ttsEnabled ?? false,
 			ttsSpeed: stateValues.ttsSpeed ?? 1.0,

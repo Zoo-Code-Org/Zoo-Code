@@ -2155,6 +2155,10 @@ describe("webviewMessageHandler - allowlists together", () => {
 describe("webviewMessageHandler - command list scope-aware persistence", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		// `clearAllMocks` keeps implementations, so a state copy one case scripts would
+		// otherwise reach the next. An absent deny key reads its copy as the live list,
+		// so a leaked copy changes what the save holds.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValue(undefined)
 		mockWorkspaceFolders.folders = [{ uri: { fsPath: "/mock/workspace" } }]
 		// The lock runs its callback by default. The cases that observe it script it.
 		vi.mocked(withCommandListLock).mockImplementation(async (write) => write())
@@ -3392,12 +3396,10 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		// A fresh profile seeds the extension global state, not the settings file, so
 		// the configuration has no global layer at save start while the state copy
 		// holds "aws". The same entry also sits in the workspace layer.
-		// `displayedCommandListScopes` carries an entry the baseline omits, and the
-		// seed disjunct keeps it in the global write when the configuration layer is
-		// absent. The split's origin set must agree, or it reads "aws" as new, emits
-		// it in neither write, and the state copy loses it. The gate is off, so the
-		// workspace layer enforces nothing and the global layer is the only home the
-		// entry has.
+		// The copy equals the shipped default, so the live global read returns it, and
+		// "aws" keeps its global home in the configuration write and in the state copy.
+		// The gate is off, so the workspace layer enforces nothing and the global layer
+		// is the only home the entry has.
 		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValue(["aws"])
 		const { update } = mockCommandConfiguration(
 			{ workspaceValue: ["aws", "docker"], defaultValue: ["aws"] },
@@ -3420,24 +3422,52 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("deniedCommands", ["aws"])
 	})
 
-	it("drops the entries of a key the user deleted from user settings", async () => {
-		// The user removed the whole key from User Settings, so the snapshot reports
-		// no global layer and no state copy equals the shipped default. The state copy
-		// still holds "aws" and the dialog displayed it. The save must honor the
-		// deletion instead of writing the entry back unwarned.
+	// The user removed the whole key from User Settings, so the snapshot reports no
+	// global layer, and the state copy, which does not equal the shipped default,
+	// still holds "aws". The save follows what enforcement reads. A deleted allow
+	// key approves nothing, so "aws" is not on screen and a stale submission of it
+	// is dropped. A deleted deny key still denies from the copy, so "aws" is on
+	// screen, and keeping it in the submission keeps it in the write.
+	it.each([
+		{ key: "allowedCommands" as const, expectedGlobal: [] as string[] },
+		{ key: "deniedCommands" as const, expectedGlobal: ["aws"] },
+	])("follows enforcement for a $key key the user deleted from user settings", async ({ key, expectedGlobal }) => {
 		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValue(["aws"])
 		const { update, inspect } = mockCommandConfiguration({}, undefined, undefined, false)
-		// The snapshot reports the shipped default, which the state copy does not hold.
 		vi.mocked(inspect).mockReturnValue({ defaultValue: ["git log"] } as never)
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "updateSettings",
-			updatedSettings: { deniedCommands: ["aws"] },
-			commandListBaseline: { deniedCommands: ["aws"], workspaceCommandListsEnabled: false },
+			updatedSettings: { [key]: ["aws"] },
+			commandListBaseline: { [key]: ["aws"], workspaceCommandListsEnabled: false },
 		})
 
-		expect(update).toHaveBeenCalledWith("deniedCommands", [], vscode.ConfigurationTarget.Global)
-		expect(update).not.toHaveBeenCalledWith("deniedCommands", ["aws"], vscode.ConfigurationTarget.Global)
+		expect(update).toHaveBeenCalledWith(key, expectedGlobal, vscode.ConfigurationTarget.Global)
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith(key, expectedGlobal)
+	})
+
+	// "npm" left settings.json while the state copy kept it, so the dialog showed only
+	// "git" and the baseline names only "git". Typed again, "npm" is a new entry and is
+	// written. Not typed, it stays out: the copy alone must not write it back.
+	it.each([
+		{ name: "writes an entry the user removed from user settings and then typed again", submitted: ["git", "npm"] },
+		{ name: "does not write back an entry only the state copy still holds", submitted: ["git"] },
+	])("$name", async ({ submitted }) => {
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValue(["git", "npm"])
+		const { update } = mockCommandConfiguration({ globalValue: ["git"] }, undefined, undefined, false)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { allowedCommands: submitted },
+			commandListBaseline: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: ["git"],
+				workspaceCommandListsEnabled: false,
+			},
+		})
+
+		expect(update).toHaveBeenCalledWith("allowedCommands", submitted, vscode.ConfigurationTarget.Global)
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("allowedCommands", submitted)
 	})
 
 	it("reports a conflict and compensates the global write when the folder override vanishes mid-save", async () => {
