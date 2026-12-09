@@ -356,14 +356,16 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				// the cache marker, keeping the DeepSeek-recommended user role.
 				if (isR1 && r1UserText !== undefined && openAiMessages[0]?.role === "system") {
 					const control = cacheControl(resolveCacheTtl(this.options, model.info))
-					openAiMessages[0] = {
-						role: "user",
-						// @ts-ignore-next-line
-						content: [
-							{ type: "text", text: systemPrompt },
-							{ type: "text", text: r1UserText, cache_control: control },
-						],
-					}
+					const userMessage = openAiMessages[0]
+					// The SDK's content part type does not model the non-standard
+					// cache_control field; assign it after the literal, matching
+					// addCacheBreakpoints in transform/caching/anthropic.ts.
+					userMessage.content = [
+						{ type: "text", text: systemPrompt },
+						{ type: "text", text: r1UserText },
+					]
+					// @ts-ignore-next-line
+					userMessage.content[1]["cache_control"] = control
 				}
 			}
 		}
