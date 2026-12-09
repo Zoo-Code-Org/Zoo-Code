@@ -7,7 +7,6 @@ import { toFileResult } from "../components/autocomplete/index.js"
 import { useCLIStore } from "../store.js"
 import { useUIStateStore } from "../stores/uiStateStore.js"
 import { useToastStore } from "../hooks/useToast.js"
-import { FOLLOWUP_TIMEOUT_SECONDS } from "../../types/constants.js"
 
 // ink-testing-library does not set the flag act() requires in React 19.
 declare global {
@@ -15,41 +14,20 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-// The extension host and the task flow are outside this test. Only the render
-// tree of the input area is under test. The countdown hook stays real: the
-// followup tests must see countdown updates and automatic submission
-// (PR #2851 round 2).
+// The extension host is the process boundary of this test. The hook that owns
+// the host connection is mocked here, with a sendToExtension that records
+// every message. Everything above it runs real: message handlers, task
+// submit, picker handlers and the countdown. A followup answer must reach
+// this boundary as an askResponse message (PR #2851 round 2).
+const { sentMessages } = vi.hoisted(() => ({ sentMessages: [] as unknown[] }))
+
 vi.mock("../hooks/useExtensionHost.js", () => ({
-	useExtensionHost: () => ({ sendToExtension: null, runTask: vi.fn(), cleanup: vi.fn(async () => {}) }),
-}))
-
-vi.mock("../hooks/useMessageHandlers.js", () => ({
-	useMessageHandlers: () => ({
-		handleExtensionMessage: vi.fn(),
-		seenMessageIds: { current: new Set<string>() },
-		pendingCommandRef: { current: null },
-		firstTextMessageSkipped: { current: false },
-	}),
-}))
-
-const { handleSubmitMock } = vi.hoisted(() => ({
-	handleSubmitMock: vi.fn(),
-}))
-
-vi.mock("../hooks/useTaskSubmit.js", () => ({
-	useTaskSubmit: () => ({
-		handleSubmit: handleSubmitMock,
-		handleApprove: vi.fn(),
-		handleReject: vi.fn(),
-	}),
-}))
-
-vi.mock("../hooks/usePickerHandlers.js", () => ({
-	usePickerHandlers: () => ({
-		handlePickerStateChange: vi.fn(),
-		handlePickerSelect: vi.fn(),
-		handlePickerClose: vi.fn(),
-		handlePickerIndexChange: vi.fn(),
+	useExtensionHost: () => ({
+		sendToExtension: (msg: unknown) => {
+			sentMessages.push(msg)
+		},
+		runTask: vi.fn(async () => {}),
+		cleanup: vi.fn(async () => {}),
 	}),
 }))
 
@@ -59,7 +37,8 @@ const FOLLOWUP_QUESTION = "What should happen next?"
 
 const mountedApps: Array<ReturnType<typeof render>> = []
 
-function renderApp(): ReturnType<typeof render> {
+function renderApp(): ReturnType<typeof render> & { sent: Array<Record<string, unknown>> } {
+	sentMessages.length = 0
 	const props = {
 		createExtensionHost: vi.fn(),
 		version: "test",
@@ -74,7 +53,13 @@ function renderApp(): ReturnType<typeof render> {
 	} satisfies TUIAppProps
 	const instance = render(<App {...props} />)
 	mountedApps.push(instance)
-	return instance
+	return { ...instance, sent: sentMessages as Array<Record<string, unknown>> }
+}
+
+type AskResponse = { type: "askResponse"; askResponse: string; text?: string }
+
+function askResponses(sent: Array<Record<string, unknown>>): AskResponse[] {
+	return sent.filter((msg): msg is AskResponse => msg.type === "askResponse")
 }
 
 function showCopyToast(): void {
@@ -186,68 +171,58 @@ describe("App followup countdown", () => {
 		useToastStore.getState().clearToasts()
 		useUIStateStore.getState().resetUIState()
 		useCLIStore.setState({ messages: [], pendingAsk: null, isLoading: false, currentTodos: [], error: null })
-		handleSubmitMock.mockClear()
-		vi.useFakeTimers()
-	})
-
-	afterEach(() => {
-		vi.useRealTimers()
 	})
 
 	it("auto-selects the first suggestion when the visible countdown expires", async () => {
 		showFollowupAsk()
-		const { lastFrame } = renderApp()
+		const { lastFrame, sent } = renderApp()
 		await flushRender()
 
-		// The countdown ticks down while the user can see it.
-		await act(async () => {
-			vi.advanceTimersByTime((FOLLOWUP_TIMEOUT_SECONDS - 1) * 1000)
-		})
-		expect(lastFrame()).toContain("Auto-select in 1s")
-		expect(handleSubmitMock).not.toHaveBeenCalled()
+		// The visible counter ticks down while the user can see it. The hook
+		// starts at FOLLOWUP_TIMEOUT_SECONDS; pin the counter near expiry so
+		// the wall-clock wait stays short.
+		expect(lastFrame()).toContain("Auto-select in")
+		useUIStateStore.getState().setCountdownSeconds(3)
+		await vi.waitFor(() => expect(lastFrame()).toContain("Auto-select in 1s"), { timeout: 8000, interval: 100 })
+		expect(askResponses(sent)).toEqual([])
 
-		await act(async () => {
-			vi.advanceTimersByTime(1000)
-		})
-		expect(handleSubmitMock).toHaveBeenCalledTimes(1)
-		expect(handleSubmitMock).toHaveBeenCalledWith("Yes")
+		// The real submission flow reaches the host boundary with the first
+		// suggestion and clears the pending ask.
+		await vi.waitFor(() => expect(askResponses(sent)).toHaveLength(1), { timeout: 8000, interval: 100 })
+		expect(askResponses(sent)).toEqual([{ type: "askResponse", askResponse: "messageResponse", text: "Yes" }])
+		expect(useCLIStore.getState().pendingAsk).toBeNull()
 		expect(lastFrame()).not.toContain("Auto-select in")
 	})
 
 	it("holds the countdown while a toast hides its row and submits after the row returns", async () => {
 		showFollowupAsk()
-		const { lastFrame } = renderApp()
+		const { lastFrame, sent } = renderApp()
 		await flushRender()
+		// The finding's scenario: Ctrl+O lands with two seconds remaining.
+		useUIStateStore.getState().setCountdownSeconds(2)
+		await vi.waitFor(() => expect(lastFrame()).toContain("Auto-select in 2s"), { timeout: 8000, interval: 100 })
+		expect(askResponses(sent)).toEqual([])
 
-		await act(async () => {
-			vi.advanceTimersByTime((FOLLOWUP_TIMEOUT_SECONDS - 2) * 1000)
-		})
-		expect(lastFrame()).toContain("Auto-select in 2s")
-		expect(handleSubmitMock).not.toHaveBeenCalled()
-
-		await act(async () => {
-			showCopyToast()
+		// A toast replaces the hint row. The toast lives 4 s, longer than the
+		// two remaining ticks, so an unpaced countdown would submit under it.
+		act(() => {
+			useToastStore.getState().addToast(COPY_TOAST, "success", 4000)
 		})
 		expect(lastFrame()).toContain(COPY_TOAST)
 
-		// The toast lives 3 s; the countdown may not expire under it.
-		await act(async () => {
-			vi.advanceTimersByTime(2999)
-		})
-		expect(handleSubmitMock).not.toHaveBeenCalled()
+		// While the row is hidden the counter holds: two unpaced ticks would
+		// have submitted by now, so 2.5 s of silence proves the hold. The
+		// hint row shows the toast, so the counter is not visible yet.
+		await new Promise((resolve) => setTimeout(resolve, 2500))
+		expect(askResponses(sent)).toEqual([])
 		expect(lastFrame()).toContain(COPY_TOAST)
 
-		await act(async () => {
-			vi.advanceTimersByTime(1)
-		})
-		expect(lastFrame()).not.toContain(COPY_TOAST)
-		// The countdown held at 2 s under the toast; it did not expire unseen.
+		// The toast clears; the counter resumes at the held value and the
+		// real submission flow reaches the host boundary.
+		await vi.waitFor(() => expect(lastFrame()).not.toContain(COPY_TOAST), { timeout: 6000, interval: 100 })
 		expect(lastFrame()).toContain("Auto-select in 2s")
-
-		await act(async () => {
-			vi.advanceTimersByTime(2000)
-		})
-		expect(handleSubmitMock).toHaveBeenCalledTimes(1)
-		expect(handleSubmitMock).toHaveBeenCalledWith("Yes")
+		await vi.waitFor(() => expect(askResponses(sent)).toHaveLength(1), { timeout: 8000, interval: 100 })
+		expect(askResponses(sent)).toEqual([{ type: "askResponse", askResponse: "messageResponse", text: "Yes" }])
+		expect(useCLIStore.getState().pendingAsk).toBeNull()
 	})
 })
