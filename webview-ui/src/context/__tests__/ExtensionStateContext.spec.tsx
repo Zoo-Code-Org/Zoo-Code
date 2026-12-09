@@ -816,8 +816,43 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([])
 		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([])
 
-		// A message that omits skills entirely defaults the skills state the
-		// same way.
+		// A message that omits skills entirely defaults the skills state the same way.
+		// Repopulate first, so the omission is the only reason the stored skills change:
+		// a guard that keeps prior state when the field is absent passes on empty state
+		// and fails here (row 4810298583).
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "skills",
+						skills: [
+							{
+								name: "restored-skill",
+								description: "A skill stored before the omission",
+								path: "/workspace/.roo/skills/restored-skill/SKILL.md",
+								source: "project",
+							},
+						],
+						skillDiagnostics: [
+							{
+								path: "/workspace/.roo/skills/restored-skill/SKILL.md",
+								source: "project",
+								message: "still broken",
+								line: 2,
+							},
+						],
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([
+			expect.objectContaining({ name: "restored-skill" }),
+		])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([
+			expect.objectContaining({ message: "still broken" }),
+		])
+
 		act(() => {
 			window.dispatchEvent(new MessageEvent("message", { data: { type: "skills" } }))
 		})
