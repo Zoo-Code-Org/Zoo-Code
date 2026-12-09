@@ -421,6 +421,43 @@ describe("convertToResponsesApiInput image block gate", () => {
 		])
 	})
 
+	it("emits every image decision in order for a mixed content array", () => {
+		// Cast: the gate tests feed media types outside the Anthropic union on
+		// purpose, so each image block needs the structural cast (AGENTS.md).
+		const img = (source: Record<string, unknown>) =>
+			({ type: "image", source }) as unknown as Anthropic.Messages.ImageBlockParam
+		const safe = { type: "base64", media_type: "image/png", data: "Zm9vYg==" }
+		const messages: Anthropic.Messages.MessageParam[] = [
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: "Check these:" },
+					img(safe),
+					{ type: "text", text: "then a gated one:" },
+					img({ type: "base64", media_type: "image/svg+xml", data: "aWNvLWJ5dGVz" }),
+					img(safe),
+					img({ type: "base64", media_type: "image/gif", data: "not base64!!" }),
+					{ type: "text", text: "end." },
+				],
+			},
+		]
+
+		const input = convertToResponsesApiInput(messages)
+
+		// The full ordered array pins every image: a converter that stops after
+		// its first image loses the later ones and must fail this test
+		// (PR #2854 round 2, CR thread spec.ts:380).
+		expect(partsOf(input)).toStrictEqual([
+			{ type: "input_text", text: "Check these:" },
+			{ type: "input_image", detail: "auto", image_url: "data:image/png;base64,Zm9vYg==" },
+			{ type: "input_text", text: "then a gated one:" },
+			{ type: "input_text", text: omittedImageNote("image/svg+xml") },
+			{ type: "input_image", detail: "auto", image_url: "data:image/png;base64,Zm9vYg==" },
+			{ type: "input_text", text: omittedImageNote("image/gif") },
+			{ type: "input_text", text: "end." },
+		])
+	})
+
 	it("never emits a remote URL for a URL-sourced image", () => {
 		const input = convertToResponsesApiInput(userWithImage({ type: "url", url: "https://example.com/img.png" }))
 		const serialized = JSON.stringify(input)

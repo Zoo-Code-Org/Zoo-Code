@@ -26,4 +26,12 @@ DispatchBinaryFirst(f) ==
          ELSE [kind |-> "ingest"]
     ELSE [kind |-> "raw"]
 
+\* Sabotage: the mixed-array pass gates the first block and drops the rest -
+\* the formatter stops after its first image (PR #2854 round 2, spec.ts:380).
+EmitAllDropAfterFirst ==
+    /\ emissions' = [i \in 1..Len(blocks) |-> IF i = 1 THEN BlockGateOf(blocks[1])
+                                              ELSE [kind |-> "none", leaks |-> FALSE]]
+    /\ formatted' = TRUE
+    /\ UNCHANGED <<file, dispatched, block, emission, blocks>>
+
 ====

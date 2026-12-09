@@ -11,28 +11,44 @@
 \* Failure 3: a visual file whose extension maps outside the provider-safe set
 \* skips the gate when the binary detector calls its ASCII markup text; the raw
 \* file content comes back instead of the metadata note.
+\* Failure 4: a content array with several image blocks loses every image after
+\* the first - a formatter that stops after its first gate decision drops the
+\* later images and their notices (PR #2854 round 2, spec.ts:380 thread).
 \* Invariant SafeImagesOnly: an emitted image item has a safe media type and a
 \* well-formed payload.
 \* Invariant NoLeakInMetadata: a filtered block emits metadata that leaks nothing.
 \* Invariant UnsafeVisualMetadataOnly: a read file with an unsafe visual media
 \* type is dispatched to the metadata note, whatever the detector says.
-\* Scope: one block, one formatter decision, one file dispatch decision. The
-\* binary detector, payload parsers, providers and the display path are oracles.
+\* Invariant EveryBlockGated: after a mixed-array pass, every block carries its
+\* own gate decision, so no image is lost after the first one.
+\* Scope: one block, one formatter decision, one file dispatch decision, plus
+\* one mixed-array pass over interleaved blocks. The binary detector, payload
+\* parsers, providers and the display path are oracles. Surrounding text parts
+\* of a real content array stay outside the model; the unit test pins them.
 \* URL sources stay skipped (pinned by existing tests).
 \* Expect NoSafeFilter to fail SafeImagesOnly on base64 + image/x-icon + valid.
 \* Expect LeakyMetadata to fail NoLeakInMetadata on base64 + image/x-icon.
 \* Expect BinaryFirst to fail UnsafeVisualMetadataOnly on image/svg+xml + text.
+\* Expect DropAfterFirst to fail EveryBlockGated on a mixed array with a
+\* repeated safe block.
 \* Ratchet (PR #2854 CR round 1, 2026-12-09): covered 2, added 1, gap 0.
 \* Covered: the filtered-block metadata mandate (thread spec.ts:413) and the
 \* metadata-only filter (Regression Evidence check) - Gate already expressed both.
 \* Added: UnsafeVisualMetadataOnly + the DispatchOf stage, from the MIME gate
 \* before binary dispatch thread on ReadFileTool.ts:357.
-\* Cost: base 2320, BinaryFirst 1157, LeakyMetadata 654, NoSafeFilter 654
-\* distinct states, seconds each (2026-12-09).
-EXTENDS Naturals
+\* Ratchet (PR #2854 CR round 2, 2026-12-09): covered 0, added 1, gap 0.
+\* Added: EveryBlockGated + the mixed-array pass + the DropAfterFirst sabotage,
+\* from the mixed-image regression thread on responses-api-input.spec.ts:380.
+\* The single-block model could not express a formatter that stops after its
+\* first image. The invariant restates the gate contract, so a sabotaged
+\* emitter cannot satisfy it through the same operator.
+\* Cost: base 13920 distinct states; each sabotage run halts at its named
+\* invariant (BinaryFirst 4441, DropAfterFirst 1947, LeakyMetadata 1972,
+\* NoSafeFilter 1972 states explored), seconds each (2026-12-09).
+EXTENDS Naturals, Sequences
 
-VARIABLES file, dispatched, block, emission, formatted
-vars == <<file, dispatched, block, emission, formatted>>
+VARIABLES file, dispatched, block, emission, formatted, blocks, emissions
+vars == <<file, dispatched, block, emission, formatted, blocks, emissions>>
 
 SourceTypes == {"base64", "url"}
 MediaTypes == {"image/jpeg", "image/png", "image/gif", "image/webp", "image/x-icon", "image/svg+xml", "image/bmp", "image/tiff", "image/avif"}
@@ -43,13 +59,31 @@ SafeSet == {"image/jpeg", "image/png", "image/gif", "image/webp"}
 Blocks == [st: SourceTypes, mt: MediaTypes, shape: PayloadShapes]
 Files == [mt: MediaTypes, detected: Detected]
 
-\* The formatter gate. The text branch never carries payload bytes or a URL.
-Gate ==
-    IF block.st = "base64" /\ block.mt \in SafeSet /\ block.shape = "valid"
+\* Mixed arrays a user can really send: interleaved safe, unsupported and
+\* malformed blocks with a repeated safe one (PR #2854 round 2, spec.ts:380).
+SafeBlock == [st |-> "base64", mt |-> "image/png", shape |-> "valid"]
+UnsupportedBlock == [st |-> "base64", mt |-> "image/svg+xml", shape |-> "valid"]
+MalformedBlock == [st |-> "base64", mt |-> "image/png", shape |-> "malformed"]
+MixedBlockSeqs == {
+    <<SafeBlock, UnsupportedBlock, MalformedBlock, SafeBlock>>,
+    <<MalformedBlock, SafeBlock, UnsupportedBlock, SafeBlock>>,
+    <<UnsupportedBlock, MalformedBlock, SafeBlock, SafeBlock>>
+}
+\* The pre-pass placeholder. No gate decision has kind "none", so a pass that
+\* ran can be told from one that did not by comparing against this value.
+EmissionsNone == [i \in 1..Len(blocks) |-> [kind |-> "none", leaks |-> FALSE]]
+
+\* The per-block formatter gate, stated once. The text branch never carries
+\* payload bytes or a URL.
+BlockGateOf(b) ==
+    IF b.st = "base64" /\ b.mt \in SafeSet /\ b.shape = "valid"
     THEN [kind |-> "image", leaks |-> FALSE]
-    ELSE IF block.st = "base64"
+    ELSE IF b.st = "base64"
     THEN [kind |-> "text", leaks |-> FALSE]
     ELSE [kind |-> "skip", leaks |-> FALSE]
+
+\* The single-block gate the sabotage cfgs override.
+Gate == BlockGateOf(block)
 
 \* The dispatch gate. The extension-mapped MIME type decides before the binary
 \* detector: an unsupported visual file gets the metadata note either way.
@@ -65,18 +99,25 @@ Init == /\ file \in Files
         /\ block \in Blocks
         /\ emission = [kind |-> "none", leaks |-> FALSE]
         /\ formatted = FALSE
+        /\ blocks \in MixedBlockSeqs
+        /\ emissions = EmissionsNone
 
 Dispatch == /\ dispatched' = DispatchOf(file)
             /\ IF DispatchOf(file).kind = "ingest"
                THEN block' = [st |-> "base64", mt |-> file.mt, shape |-> "valid"]
                ELSE UNCHANGED block
-            /\ UNCHANGED <<emission, formatted, file>>
+            /\ UNCHANGED <<emission, formatted, file, blocks, emissions>>
 
 Emit == /\ emission' = Gate
         /\ formatted' = TRUE
-        /\ UNCHANGED <<file, dispatched, block>>
+        /\ UNCHANGED <<file, dispatched, block, blocks, emissions>>
 
-Next == Dispatch \/ Emit
+\* The mixed-array pass: every block gets its own gate decision.
+EmitAll == /\ emissions' = [i \in 1..Len(blocks) |-> BlockGateOf(blocks[i])]
+           /\ formatted' = TRUE
+           /\ UNCHANGED <<file, dispatched, block, emission, blocks>>
+
+Next == Dispatch \/ Emit \/ EmitAll
 
 Spec == Init /\ [][Next]_vars
 
@@ -87,6 +128,11 @@ TypeOK ==
     /\ emission.kind \in {"none", "image", "text", "skip"}
     /\ emission.leaks \in BOOLEAN
     /\ formatted \in BOOLEAN
+    /\ blocks \in MixedBlockSeqs
+    /\ Len(emissions) = Len(blocks)
+    /\ \A i \in 1..Len(blocks) :
+           /\ emissions[i].kind \in {"none", "image", "text", "skip"}
+           /\ emissions[i].leaks \in BOOLEAN
 
 \* Failure 1: only a safe, well-formed base64 block becomes an image item.
 SafeImagesOnly == formatted => (emission.kind = "image" => block.mt \in SafeSet /\ block.shape = "valid")
@@ -96,4 +142,12 @@ NoLeakInMetadata == emission.kind = "text" => emission.leaks = FALSE
 
 \* Failure 3: an unsupported visual file never comes back as raw content.
 UnsafeVisualMetadataOnly == dispatched.kind = "none" \/ (file.mt \notin SafeSet => dispatched.kind = "note")
+
+\* Failure 4: no block of the mixed array is dropped, whatever its position.
+\* The gate contract is restated here, not called from Gate or the emitting
+\* action, so a sabotage of either cannot satisfy the invariant by itself.
+EveryBlockGated ==
+    emissions /= EmissionsNone =>
+        /\ Len(emissions) = Len(blocks)
+        /\ \A i \in 1..Len(blocks) : emissions[i] = BlockGateOf(blocks[i])
 ====
