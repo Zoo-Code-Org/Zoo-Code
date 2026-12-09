@@ -5707,6 +5707,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				useAvailableInputForContextPercent,
 			})
 
+			// A cancellation while the recovery ran must not persist a reduced
+			// history the user never saw reported: say rejects once abort is
+			// set, so the write would land without its notice (PR 2860 review).
+			if (this.abort || this.abandoned) {
+				return
+			}
 			if (truncateResult.summary) {
 				this.armInstructionRefresh()
 			}

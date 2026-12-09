@@ -3462,9 +3462,49 @@ describe("Cline", () => {
 				const truncatedHistory = requireDefined(
 					vi.mocked(task.overwriteApiConversationHistory).mock.calls.at(-1),
 				)[0]
-				expect(
-					truncatedHistory.filter((message) => message.truncationParent === reported.truncationId),
-				).toHaveLength(2)
+				// Pin which pair the forced fallback hides: the oldest eligible pair
+				// after the first message, not the newest (PR 2860 review body).
+				expect(truncatedHistory).toHaveLength(6) // 5 original + 1 marker
+				expect(truncatedHistory.map((message) => message.truncationParent === reported.truncationId)).toEqual([
+					false,
+					true,
+					true,
+					false,
+					false,
+					false,
+				])
+				const markerIndex = truncatedHistory.findIndex((message) => message.isTruncationMarker)
+				expect(markerIndex).toBe(3)
+				expect(truncatedHistory[markerIndex]?.truncationId).toBe(reported.truncationId)
+				// The survivors keep their identity and order.
+				expect(truncatedHistory[0]).toEqual(overflowingHistory()[0])
+				expect(truncatedHistory[4]).toEqual(overflowingHistory()[3])
+				expect(truncatedHistory[5]).toEqual(overflowingHistory()[4])
+			})
+
+			// A cancellation while the recovery runs must leave the history alone:
+			// say rejects once abort is set, so the reduced history would persist
+			// without its truncation notice (PR 2860 review thread 4810146242).
+			it("keeps the history unchanged when the task cancels during the recovery", async () => {
+				const { task, say } = await createRestoredTask(
+					providerStateWith({ autoCondenseContext: false }),
+					30_000,
+				)
+				const overwrite = vi.mocked(task.overwriteApiConversationHistory)
+				vi.mocked(manageContext).mockImplementationOnce(async (options) => {
+					// The real recovery runs; the cancel lands while its token count is pending.
+					const actual =
+						await vi.importActual<typeof import("../../context-management")>("../../context-management")
+					const result = await actual.manageContext(options)
+					setAbortLatch(task, true)
+					return result
+				})
+
+				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
+
+				expect(overwrite).not.toHaveBeenCalled()
+				expect(say.mock.calls.some(([type]) => type === "sliding_window_truncation")).toBe(false)
+				expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
 			})
 		})
 

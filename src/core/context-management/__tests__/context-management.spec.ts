@@ -722,6 +722,23 @@ describe("Context Management", () => {
 			expect(result.truncationId).toBeDefined()
 			expect(result.messagesRemoved).toBe(2)
 			expect(result.messages.length).toBe(6) // 5 original + 1 marker
+			// Pin which pair the forced fallback hides: the oldest eligible pair
+			// after the first message, not the newest (PR 2860 review body).
+			const markerIndex = result.messages.findIndex((message) => message.isTruncationMarker)
+			expect(markerIndex).toBe(3)
+			expect(result.messages[markerIndex]?.truncationId).toBe(result.truncationId)
+			expect(result.messages.map((message) => message.truncationParent === result.truncationId)).toEqual([
+				false,
+				true,
+				true,
+				false,
+				false,
+				false,
+			])
+			// The survivors keep their identity and order.
+			expect(result.messages[0]).toEqual(messagesWithSmallContent[0])
+			expect(result.messages[4]).toEqual(messagesWithSmallContent[3])
+			expect(result.messages[5]).toEqual(messagesWithSmallContent[4])
 
 			summarizeSpy.mockRestore()
 		})
