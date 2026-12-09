@@ -66,7 +66,9 @@
 \* test-side thread on useMessageHandlers.test.tsx; FinalizedReplaySkipped for
 \* the finalized-replay thread on useMessageHandlers.ts). Round 2 added 1
 \* (ResumedFinalRestored for the reset thread on CliThinkingRender.tla) and
-\* the Reset action. Covered 0, gap 0.
+\* the Reset action. Round 3 added 1: the Reset input rule widened to match
+\* the source, which permits a reset while a row streams (thread on
+\* CliThinkingRender.tla:208). Covered 0, gap 0.
 
 EXTENDS Naturals
 
@@ -203,9 +205,10 @@ ToolReplay == /\ seen
 
 \* A task switch or a clear task. The store drops the rows, so nothing
 \* renders. The two ref sets clear at the clear sites, so a resumed
-\* completion of an old id must land again.
+\* completion of an old id must land again. The source has no streaming
+\* guard on this path, so a reset can also land while a row streams
+\* (PR 2844 CR review thread on CliThinkingRender.tla:208).
 Reset ==
-   /\ ~partial
    /\ partial' = FALSE
    /\ out' = "none"
    /\ finalSeen' = FALSE
