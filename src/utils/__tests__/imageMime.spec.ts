@@ -21,9 +21,12 @@ describe("isWellFormedImageBase64", () => {
 		expect(isWellFormedImageBase64(data)).toBe(true)
 	})
 
-	it.each(["", "  ", "not an image!", "abc\ndef", "###", "a", "abcde"])("rejects a malformed payload: %s", (data) => {
-		expect(isWellFormedImageBase64(data)).toBe(false)
-	})
+	it.each(["", "  ", "not an image!", "abc\ndef", "###", "a", "abcde", "Zm9vYg="])(
+		"rejects a malformed payload: %s",
+		(data) => {
+			expect(isWellFormedImageBase64(data)).toBe(false)
+		},
+	)
 })
 
 describe("omittedImageNote", () => {

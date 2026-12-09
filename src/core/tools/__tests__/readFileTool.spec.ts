@@ -25,7 +25,12 @@ import { isBinaryFile } from "isbinaryfile"
 
 import { readFileTool } from "../ReadFileTool"
 import { formatResponse } from "../../prompts/responses"
-import { validateImageForProcessing, processImageFile, isSupportedImageFormat } from "../helpers/imageHelpers"
+import {
+	IMAGE_MIME_TYPES,
+	validateImageForProcessing,
+	processImageFile,
+	isSupportedImageFormat,
+} from "../helpers/imageHelpers"
 import { extractTextFromFile, getSupportedBinaryFormats } from "../../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../../integrations/misc/indentation-reader"
 
@@ -134,6 +139,8 @@ const mockedReadWithIndentation = vi.mocked(readWithIndentation)
 const mockedIsSupportedImageFormat = vi.mocked(isSupportedImageFormat)
 const mockedValidateImageForProcessing = vi.mocked(validateImageForProcessing)
 const mockedProcessImageFile = vi.mocked(processImageFile)
+// The real safe-set predicates, restored after tests that stub the display-safe set.
+const realImageHelpers = await vi.importActual<typeof import("../helpers/imageHelpers")>("../helpers/imageHelpers")
 
 // ─── Test Helpers ─────────────────────────────────────────────────────────────
 
@@ -1112,6 +1119,114 @@ describe("ReadFileTool", () => {
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Cannot read binary file"))
 		})
 
+		describe("provider-safe image gate (legacy)", () => {
+			const legacyUnsafeMimes: Record<string, string> = {
+				".ico": IMAGE_MIME_TYPES[".ico"],
+				".svg": IMAGE_MIME_TYPES[".svg"],
+			}
+
+			beforeEach(() => {
+				// The real MIME map and safe-set logic decide; only the binary
+				// detector is stubbed.
+				mockedIsSupportedImageFormat.mockImplementation(realImageHelpers.isSupportedImageFormat)
+			})
+
+			afterEach(() => {
+				// clearAllMocks keeps implementations: restore the real predicate
+				// so the stub never leaks into the tests after this describe.
+				mockedIsSupportedImageFormat.mockImplementation(realImageHelpers.isSupportedImageFormat)
+			})
+
+			it.each(Object.keys(legacyUnsafeMimes))(
+				"returns metadata without an encoded image block for a binary-detected %s",
+				async (extension) => {
+					const mediaType = legacyUnsafeMimes[extension]
+					const mockTask = createMockTask({ supportsImages: true })
+					const callbacks = createMockCallbacks()
+
+					mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: undefined, images: undefined })
+					mockedIsBinaryFile.mockResolvedValue(true)
+					// The ingestion pipeline the gate must keep out of reach.
+					mockedValidateImageForProcessing.mockResolvedValue({ isValid: true, sizeInMB: 0.001 })
+					mockedProcessImageFile.mockResolvedValue({
+						dataUrl: `data:${mediaType};base64,aWNvLWJ5dGVz`,
+						buffer: Buffer.from(`${extension}-bytes`),
+						sizeInKB: 5,
+						sizeInMB: 0.005,
+						notice: "Image processed",
+					})
+
+					await readFileTool.execute(
+						{ files: [{ path: `fixture${extension}` }], _legacyFormat: true },
+						mockTask as unknown as Task,
+						callbacks,
+					)
+
+					const pushed = String(callbacks.pushToolResult.mock.calls[0]?.[0])
+					expect(pushed).toContain(mediaType)
+					expect(pushed).toContain("provider-safe")
+					expect(pushed).not.toContain("data:image")
+					expect(mockedValidateImageForProcessing).not.toHaveBeenCalled()
+					expect(mockedProcessImageFile).not.toHaveBeenCalled()
+				},
+			)
+
+			it("returns the omission notice for an ASCII svg the binary detector calls text", async () => {
+				const mockTask = createMockTask({ supportsImages: true })
+				const callbacks = createMockCallbacks()
+
+				mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: undefined, images: undefined })
+				// Natural classification: isbinaryfile 5.0.7 calls ASCII SVG markup
+				// text, so the extension-mapped MIME gate decides before dispatch.
+				mockedIsBinaryFile.mockResolvedValue(false)
+				mockedFsReadFile.mockResolvedValue(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))
+
+				await readFileTool.execute(
+					{ files: [{ path: "ascii.svg" }], _legacyFormat: true },
+					mockTask as unknown as Task,
+					callbacks,
+				)
+
+				const pushed = String(callbacks.pushToolResult.mock.calls[0]?.[0])
+				expect(pushed).toContain("image/svg+xml")
+				expect(pushed).toContain("provider-safe")
+				expect(pushed).not.toContain("<svg")
+				// The gate decides before any read: the text path never runs.
+				expect(mockedFsReadFile).not.toHaveBeenCalled()
+				expect(mockedValidateImageForProcessing).not.toHaveBeenCalled()
+				expect(mockedProcessImageFile).not.toHaveBeenCalled()
+			})
+
+			it("still processes a provider-safe image in the same legacy call", async () => {
+				const mockTask = createMockTask({ supportsImages: true })
+				const callbacks = createMockCallbacks()
+
+				mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: undefined, images: undefined })
+				mockedIsBinaryFile.mockResolvedValue(true)
+				mockedValidateImageForProcessing.mockResolvedValue({ isValid: true, sizeInMB: 0.005 })
+				mockedProcessImageFile.mockResolvedValue({
+					dataUrl: "data:image/webp;base64,d2VicA==",
+					buffer: Buffer.from("webp"),
+					sizeInKB: 5,
+					sizeInMB: 0.005,
+					notice: "Image processed",
+				})
+
+				await readFileTool.execute(
+					{ files: [{ path: "fixture.ico" }, { path: "photo.webp" }], _legacyFormat: true },
+					mockTask as unknown as Task,
+					callbacks,
+				)
+
+				const pushed = String(callbacks.pushToolResult.mock.calls[0]?.[0])
+				expect(pushed).toContain("provider-safe") // the .ico note
+				expect(pushed).toContain("Image file - content processed") // the .webp
+				expect(mockedProcessImageFile).toHaveBeenCalledTimes(1)
+				expect(mockedProcessImageFile.mock.calls[0]?.[0]).toContain("photo.webp")
+				expect(mockedValidateImageForProcessing).toHaveBeenCalledTimes(1)
+			})
+		})
+
 		it("should handle file read errors in legacy format", async () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()
@@ -1798,6 +1913,33 @@ describe("ReadFileTool provider-unsafe image formats", () => {
 		expect(pushed).toContain("provider-safe")
 		expect(mockedProcessImageFile).not.toHaveBeenCalled()
 		expect(mockedValidateImageForProcessing).not.toHaveBeenCalled()
+	})
+
+	it("returns metadata for an ASCII svg the binary detector classifies as text", async () => {
+		const mockTask = createMockTask({ supportsImages: true })
+		const callbacks = createMockCallbacks()
+
+		// Natural classification: isbinaryfile 5.0.7 calls ASCII SVG markup text,
+		// so the extension-mapped MIME gate decides before binary dispatch.
+		mockedIsBinaryFile.mockResolvedValue(false)
+		mockedFsReadFile.mockResolvedValue(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))
+		mockedReadWithSlice.mockReturnValue({
+			content: "1 | <svg xmlns='http://www.w3.org/2000/svg'></svg>",
+			returnedLines: 1,
+			totalLines: 1,
+			wasTruncated: false,
+			includedRanges: [[1, 1]],
+		})
+
+		await readFileTool.execute({ path: "fixture.svg" }, mockTask as unknown as Task, callbacks)
+
+		const pushed = JSON.stringify(callbacks.pushToolResult.mock.calls)
+		expect(pushed).toContain("image/svg+xml")
+		expect(pushed).toContain("provider-safe")
+		expect(pushed).not.toContain("<svg")
+		expect(mockedFsReadFile).not.toHaveBeenCalled()
+		expect(mockedValidateImageForProcessing).not.toHaveBeenCalled()
+		expect(mockedProcessImageFile).not.toHaveBeenCalled()
 	})
 
 	it("still reads a provider-safe image on the accept path", async () => {

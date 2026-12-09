@@ -198,6 +198,19 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 						continue
 					}
 
+					// Provider-safe gate before binary dispatch: an ASCII .svg file is
+					// text to isbinaryfile but still an unsupported visual format, so
+					// the extension-mapped MIME type decides first (PR #2854 review).
+					const fileExtension = path.extname(relPath).toLowerCase()
+					const mappedMime = IMAGE_MIME_TYPES[fileExtension]
+					if (isSupportedImageFormat(fileExtension) && !isSupportedImageMimeType(mappedMime)) {
+						await task.fileContextTracker.trackFileContext(relPath, "read_tool" as RecordSource)
+						updateFileResult(relPath, {
+							nativeContent: `File: ${relPath}\nNote: ${omittedImageNote(mappedMime)}`,
+						})
+						continue
+					}
+
 					// Check for binary file
 					const isBinary = await isBinaryFile(fullPath)
 
@@ -754,11 +767,19 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					continue
 				}
 
+				// Provider-safe gate before binary dispatch: an ASCII .svg file is
+				// text to isbinaryfile but still an unsupported visual format, so
+				// the extension-mapped MIME type decides first (PR #2854 review).
+				const fileExtension = path.extname(relPath).toLowerCase()
+				const mappedMime = IMAGE_MIME_TYPES[fileExtension]
+				if (isSupportedImageFormat(fileExtension) && !isSupportedImageMimeType(mappedMime)) {
+					results.push(`File: ${relPath}\nNotice: ${omittedImageNote(mappedMime)}`)
+					continue
+				}
 				const isBinary = await isBinaryFile(fullPath).catch(() => false)
 
 				if (isBinary) {
 					// Handle binary files (images)
-					const fileExtension = path.extname(relPath).toLowerCase()
 					if (supportsImages && isSupportedImageFormat(fileExtension)) {
 						// Display-safe is not provider-safe: skip formats outside the
 						// provider-safe set before any image ingestion runs.

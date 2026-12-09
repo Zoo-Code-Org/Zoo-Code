@@ -1,5 +1,6 @@
 import type { Anthropic } from "@anthropic-ai/sdk"
 import { convertToResponsesApiInput } from "../responses-api-input"
+import { omittedImageNote } from "../../../utils/imageMime"
 
 describe("convertToResponsesApiInput", () => {
 	it("should return empty array for empty messages", () => {
@@ -410,7 +411,14 @@ describe("convertToResponsesApiInput image block gate", () => {
 
 	it("emits text metadata for an empty base64 payload", () => {
 		const input = convertToResponsesApiInput(userWithImage({ type: "base64", media_type: "image/png", data: "" }))
-		expect(partsOf(input)).not.toContainEqual(expect.objectContaining({ type: "input_image" }))
+		const parts = partsOf(input)
+		expect(parts).not.toContainEqual(expect.objectContaining({ type: "input_image" }))
+		// The full content array pins the notice: a converter that silently
+		// drops the filtered image must fail this assertion (PR #2854 round).
+		expect(parts).toStrictEqual([
+			{ type: "input_text", text: "Look at this:" },
+			{ type: "input_text", text: omittedImageNote("image/png") },
+		])
 	})
 
 	it("never emits a remote URL for a URL-sourced image", () => {
