@@ -23,7 +23,13 @@ interface Transition {
 	delegation?: { parentId: TaskId }
 	completion?: { childId: TaskId; pendingActionId?: string }
 	settlement?: { taskId: TaskId; actionId: string }
-	restore?: { taskId: TaskId; activeProfileName: string | undefined; pinnedProfileExists: boolean }
+	restore?: {
+		taskId: TaskId
+		activeProfileName: string | undefined
+		pinnedProfileExists: boolean
+		/** Raw settings-file presence the caller reports when the pin misses the list. */
+		rawPresence: "present" | "absent" | "unknown"
+	}
 }
 
 interface TraceStep {
@@ -246,14 +252,22 @@ function transitions(state: ModelState): Transition[] {
 	}
 	// Restore: the provider-profile decision for a task whose pin the history item
 	// carries. The environment inputs are the restore-time profile list state: the
-	// resolvable active profile and whether the pinned profile still exists. The
-	// decision is the production resolveRestoreProfileActivation; the persisted
-	// mutation goes through the production repinTaskProfilePin reducer.
+	// resolvable active profile, whether the pinned profile still exists, and the
+	// raw settings-file presence the caller reports for a pin missing from the
+	// validated list. The decision is the production
+	// resolveRestoreProfileActivation; the persisted mutation goes through the
+	// production repinTaskProfilePin reducer behind the caller's presence gate:
+	// a refresh of a pin missing from the validated list lands only when the raw
+	// settings file confirms the profile is gone (a validation-failed entry is
+	// "present" and a failed read is "unknown", and neither may overwrite the
+	// saved pin; PR 2649 CR thread on ProviderSettingsManager.ts:434).
 	const restoreInputs = [
-		{ activeProfileName: undefined, pinnedProfileExists: true },
-		{ activeProfileName: "pin-a", pinnedProfileExists: true },
-		{ activeProfileName: "pin-b", pinnedProfileExists: true },
-		{ activeProfileName: "pin-b", pinnedProfileExists: false },
+		{ activeProfileName: undefined, pinnedProfileExists: true, rawPresence: "absent" },
+		{ activeProfileName: "pin-a", pinnedProfileExists: true, rawPresence: "absent" },
+		{ activeProfileName: "pin-b", pinnedProfileExists: true, rawPresence: "absent" },
+		{ activeProfileName: "pin-b", pinnedProfileExists: false, rawPresence: "absent" },
+		{ activeProfileName: "pin-b", pinnedProfileExists: false, rawPresence: "present" },
+		{ activeProfileName: "pin-b", pinnedProfileExists: false, rawPresence: "unknown" },
 	] as const
 	for (const id of taskIds) {
 		const record = state[id]
@@ -265,9 +279,13 @@ function transitions(state: ModelState): Transition[] {
 				pinnedProfileExists: input.pinnedProfileExists,
 				profileOrigin: restoredProfileOriginOf(record),
 			})
+			const refreshLands = input.pinnedProfileExists || input.rawPresence === "absent"
 			result.push({
-				name: `restore-repin(${id}, active=${String(input.activeProfileName)}, exists=${String(input.pinnedProfileExists)})`,
-				next: replace(state, repinTaskProfilePin(record, decision.refreshedApiConfigName)),
+				name: `restore-repin(${id}, active=${String(input.activeProfileName)}, exists=${String(input.pinnedProfileExists)}, raw=${input.rawPresence})`,
+				next: replace(
+					state,
+					repinTaskProfilePin(record, refreshLands ? decision.refreshedApiConfigName : undefined),
+				),
 				restore: { taskId: id, ...input },
 			})
 		}
@@ -368,14 +386,21 @@ function checkTransitionInvariants(previous: ModelState, transition: Transition)
 			if (origin === "delegated-child" && after.apiConfigName !== before.apiConfigName) {
 				violations.push(`${restore.taskId}: delegated child's pin was refreshed to the global active profile`)
 			}
-			// UserPinFollowsActive: a user restore keeps the pin or re-pins it to the
-			// active profile exactly.
-			if (
-				origin === "user" &&
-				after.apiConfigName !== before.apiConfigName &&
-				after.apiConfigName !== restore.activeProfileName
-			) {
-				violations.push(`${restore.taskId}: restore re-pinned to a profile that is not the active one`)
+			// UserPinFollowsActive: when the re-pin lands, a user restore re-pins the
+			// task to the active profile exactly, even when a resolver regression
+			// returns the original record unchanged (PR 2649 CR thread on
+			// check-task-lifecycle.ts:375); with no resolvable active profile the
+			// restore keeps the pin. When the pin misses the validated list and the
+			// raw settings file cannot confirm its absence (present/unknown), the
+			// caller's presence gate suppresses the re-pin and the saved pin survives.
+			if (origin === "user") {
+				const keepSavedPin = !restore.pinnedProfileExists && restore.rawPresence !== "absent"
+				const expectedPin = keepSavedPin
+					? before.apiConfigName
+					: (restore.activeProfileName ?? before.apiConfigName)
+				if (after.apiConfigName !== expectedPin) {
+					violations.push(`${restore.taskId}: user restore did not follow the active profile`)
+				}
 			}
 			// RepinPatchesOnlyPin: the persisted mutation changes only apiConfigName,
 			// so a stale caller copy cannot revert newer token counts or timestamps.

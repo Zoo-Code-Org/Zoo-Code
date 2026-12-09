@@ -55,6 +55,14 @@ export const providerProfilesSchema = z.object({
 
 export type ProviderProfiles = z.infer<typeof providerProfilesSchema>
 
+/**
+ * Outcome of the raw settings-file existence check for a pinned profile name.
+ * "unknown" means the check itself failed (unreadable or unparsable file), which
+ * is distinct from a confirmed "absent": only confirmed absence may overwrite a
+ * saved pin (PR 2649 CR thread on ProviderSettingsManager.ts:434).
+ */
+export type RawConfigNamePresence = "present" | "absent" | "unknown"
+
 export class ProviderSettingsManager {
 	private static readonly SCOPE_PREFIX = "roo_cline_config_"
 	private readonly defaultConfigId = this.generateId()
@@ -415,23 +423,29 @@ export class ProviderSettingsManager {
 	}
 
 	/**
-	 * True when a config with this name exists in the raw settings file, including
-	 * entries that schema validation drops from listConfig on load.
+	 * Read the raw settings-file presence of a config name, including entries that
+	 * schema validation drops from listConfig on load. Unlike the boolean
+	 * `hasConfig`, the outcome is tri-state: "unknown" (read or parse failure) is
+	 * distinct from confirmed absence, so callers keep a saved pin rather than
+	 * overwriting it (PR 2649 CR thread on ProviderSettingsManager.ts:434).
 	 */
-	public async hasRawConfigName(name: string): Promise<boolean> {
+	public async getRawConfigNamePresence(name: string): Promise<RawConfigNamePresence> {
 		try {
 			return await this.lock(async () => {
 				const content = await this.context.secrets.get(this.secretsKey)
 				if (!content) {
-					return false
+					return "absent"
 				}
 				const parsed = JSON.parse(content) as { apiConfigs?: Record<string, unknown> }
 				return !!parsed.apiConfigs && Object.prototype.hasOwnProperty.call(parsed.apiConfigs, name)
+					? "present"
+					: "absent"
 			})
 		} catch {
-			// An unreadable or unparsable file resolves nothing; the caller keeps the
-			// saved pin rather than treating the profile as recoverable.
-			return false
+			// An unreadable or unparsable file resolves nothing: report "unknown" so
+			// the caller keeps the saved pin instead of treating the profile as
+			// confirmed absent (PR 2649 CR thread on ProviderSettingsManager.ts:434).
+			return "unknown"
 		}
 	}
 

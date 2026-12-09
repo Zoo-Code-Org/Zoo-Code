@@ -41,14 +41,19 @@
 \*   sabotages a full-copy write.
 \*   Proceed is inp.withinTimeout, no longer a constant: the queue timeout is the one
 \*   modeled stopper, so restored varies across reachable states and
-\*   WriteFailureRestores has content (thread on RestoreProfileDecision.tla:103).
+\*   WriteFailureRestores has content (thread on RestoreProfileDecision.tla:103;
+\*   superseded in the round on 414e8fc9 - the caller catches the timeout, so
+\*   Proceed is TRUE again and no modeled stopper remains).
 \* Run each config on RestoreProfileDecisionMC.tla. The MC module holds the sabotage.
-\* Expected: Spec.cfg passes every invariant; Sabotage.cfg fails FollowActive;
+\* Expected: Spec.cfg passes every invariant; Sabotage.cfg fails FollowActive and
+\* UserRestoreFollowsActive (the never-refresh regression is a stale-pin form);
 \* CacheAlias.cfg fails RefreshPersists; WriteAbort.cfg fails WriteFailureRestores;
 \* StalePin.cfg fails NoWritePreservesPin; ChildRestore.cfg fails ChildPinStable;
-\* NoQueue.cfg fails RefreshNamesEffectiveActive.
-\* Result: Spec.cfg checks and holds all nine invariants; each sabotage cfg violates
-\* the invariant it names (state counts in the check log, see the commit message).
+\* NoQueue.cfg fails RefreshNamesEffectiveActive; NoRefresh.cfg fails
+\* UserRestoreFollowsActive; RawCheck.cfg fails ConfirmedAbsenceRefresh.
+\* Result: Spec.cfg checks and holds all eleven invariants; each sabotage cfg
+\* violates the invariant it names (state counts in the check log, see the commit
+\* message).
 \* Not modeled: the profile list (pinnedProfileExists is an oracle the caller computes),
 \* the activateProviderProfile settings side effects, mode restoration, and the CLI
 \* runtime skip flag (checked before the decision runs). The settings capture after the
@@ -87,6 +92,20 @@
 \* constraint; WriteAbort.cfg still fails it, thread RestoreProfileDecision.tla:103),
 \* 1 covered (FollowActive and LegacyFallback were already the stale-pin and
 \* missing-profile behavior the round's other threads restate).
+\* Review (PR 2649, CodeRabbit round on 414e8fc9, 2026-12-04): 2 added
+\* (UserRestoreFollowsActive - a user restore must refresh the pin to the active
+\* profile even when a resolver regression returns the original record unchanged,
+\* thread check-task-lifecycle.ts:375; ConfirmedAbsenceRefresh + the rawCheck input
+\* rule in Valid - a refresh of a pin missing from the validated list lands only
+\* when the raw settings file confirms absence, because listConfig drops
+\* validation-failed entries and a failed raw read must not look like confirmed
+\* absence, thread ProviderSettingsManager.ts:434), 1 changed (Proceed is TRUE: the
+\* caller catches the queue timeout in the restore error handler, aborts the
+\* callback and continues with a fresh snapshot, so no modeled stopper remains;
+\* thread ClineProvider.ts:1627), 1 gap (the abort-and-bounded-settle-before-
+\* continue rule needs a concurrent-callback process the model does not have;
+\* pinned by the delayed-activation, bounded-settle-wait and pending-switch tests
+\* in ClineProvider.restore-follows-active-profile.spec.ts), 0 covered.
 
 CONSTANT NoActive   \* sentinel: no resolvable active profile at restore time
 
@@ -101,7 +120,8 @@ Input ==
     [pin: {"p1", "p2", "absent"}, active: {"p1", "p2", NoActive},
      pinExists: BOOLEAN, pinWriteOk: BOOLEAN, distinctRecord: BOOLEAN,
      origin: {"user", "child"}, savedPin: {"p1", "p2", "absent"},
-     switchActive: {"p1", "p2", NoActive}, withinTimeout: BOOLEAN]
+     switchActive: {"p1", "p2", NoActive},
+     rawCheck: {"present", "absent", "unknown"}]
 
 \* Mirrors resolveRestoreProfileActivation rule for rule, origin included: a
 \* delegated child's own task-local pin is authoritative and never refreshed.
@@ -128,24 +148,32 @@ PersistedPin(dec, inp, prev) ==
     IF dec.f # Keep /\ inp.pinWriteOk /\ inp.distinctRecord THEN dec.f ELSE inp.savedPin
 
 \* Caller rules: no existing flag for an absent pin; a refresh write is built from a
-\* record distinct from the store-cached one (a copy), never the cached record; and
-\* the mutation queue serializes the restore, so no user switch can interleave
-\* between the decision's profile snapshot and the write.
+\* record distinct from the store-cached one (a copy), never the cached record; the
+\* mutation queue serializes the restore, so no user switch can interleave between
+\* the decision's profile snapshot and the write; and a refresh of a pin missing
+\* from the validated list lands only when the raw settings file confirms the
+\* profile is gone - a validation-failed entry is "present" and a failed raw read
+\* is "unknown", and neither may overwrite the saved pin (PR 2649 CR thread on
+\* ProviderSettingsManager.ts:434).
 Valid(inp) ==
     /\ ((inp.pin = "absent") => (~inp.pinExists))
     /\ (Refreshes(inp) => inp.distinctRecord)
     /\ inp.switchActive = inp.active
+    /\ ((~inp.pinExists /\ Refreshes(inp)) => inp.rawCheck = "absent")
 
-\* The queue timeout is the one modeled stopper: with runToCompletion a failed
-\* refresh write is caught and the restore still reaches Task construction, while a
-\* timeout rejects the caller before it. Not a constant, so restored varies.
-Proceed(dec, inp) == inp.withinTimeout
+\* The restore reaches Task construction whatever the queue settles to: the caller
+\* catches the queue timeout in the restore error handler, aborts the callback's
+\* signal and continues with a fresh state snapshot, and a failed refresh write was
+\* already caught the same way. No modeled stopper remains, so restored is TRUE in
+\* every reachable state (PR 2649 CR thread on ClineProvider.ts:1627; the round on
+\* ea2d69b75 modeled the pre-fix stopper as inp.withinTimeout, retired here).
+Proceed(dec, inp) == TRUE
 
 Init ==
     /\ input = [pin |-> "absent", active |-> NoActive, pinExists |-> FALSE,
                 pinWriteOk |-> TRUE, distinctRecord |-> TRUE,
                 origin |-> "user", savedPin |-> "absent",
-                switchActive |-> NoActive, withinTimeout |-> TRUE]
+                switchActive |-> NoActive, rawCheck |-> "absent"]
     /\ decision = Decide(input)
     /\ storedPin = input.savedPin
     /\ restored = Proceed(Decide(input), input)
@@ -200,6 +228,25 @@ ChildPinStable ==
 \* time - the same profile the decision snapshotted.
 RefreshNamesEffectiveActive ==
     (decision.f # Keep) => decision.f = input.switchActive
+
+\* A user restore follows the active profile: whenever an active profile resolves
+\* and differs from the pin, the resolver must refresh - a regression returning no
+\* refresh leaves the stale pin on the restored task and flips the configuration
+\* back on every later restore (PR 2649 CR thread on check-task-lifecycle.ts:375).
+\* The equal-pin and no-active cases are LegacyFallback's, and the persisted pin is
+\* RefreshPersists's, so the decision is the level this invariant pins.
+UserRestoreFollowsActive ==
+    (input.pin # "absent" /\ input.origin = "user"
+        /\ input.active # NoActive /\ input.active # input.pin) => decision.f = input.active
+
+\* A refresh of a pin missing from the validated list lands only on confirmed
+\* absence: when the raw settings file cannot confirm the profile is gone
+\* (validation-failed entry = "present", failed read = "unknown"), the caller keeps
+\* the saved pin (PR 2649 CR thread on ProviderSettingsManager.ts:434). The rule
+\* lives in Valid; RawCheck.cfg sabotages it away.
+ConfirmedAbsenceRefresh ==
+    (decision.f # Keep /\ ~input.pinExists /\ input.rawCheck # "absent") =>
+        storedPin = input.savedPin
 
 \* The restore reaches Task construction with the reachability it would have had if
 \* the refresh write had succeeded: Proceed must not read the write outcome.

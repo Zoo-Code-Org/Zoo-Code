@@ -136,7 +136,7 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/provi
 
 import { ContextProxy } from "../config/ContextProxy"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
-import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
+import { ProviderSettingsManager, type RawConfigNamePresence } from "../config/ProviderSettingsManager"
 import { CustomModesManager } from "../config/CustomModesManager"
 import { PendingActionSettlementError, Task } from "../task/Task"
 
@@ -232,6 +232,20 @@ const PROFILE_MODEL_RESET_ONLY_KEYS: ReadonlySet<string> = new Set([
 	"awsCustomArnBaseModelId",
 	"awsModelContextWindow",
 ])
+
+/**
+ * Thrown by the provider-profile mutation queue when a mutation outlives
+ * `PENDING_OPERATION_TIMEOUT_MS`. Callers that continue on timeout (the task
+ * restore) branch on this type instead of the message string, so rewording the
+ * message cannot silently turn a timeout back into a hard failure (PR 2649 CR
+ * round on 414e8fc9, ClineProvider.ts:1627).
+ */
+export class ProviderProfileMutationTimeoutError extends Error {
+	constructor() {
+		super("Provider profile mutation timed out")
+		this.name = "ProviderProfileMutationTimeoutError"
+	}
+}
 
 type GetStateOptions = {
 	includeTaskHistory?: boolean
@@ -400,7 +414,7 @@ export class ClineProvider
 		const timeout = new Promise<never>((_, reject) => {
 			timeoutId = setTimeout(() => {
 				onTimeout()
-				reject(new Error("Provider profile mutation timed out"))
+				reject(new ProviderProfileMutationTimeoutError())
 			}, ClineProvider.PENDING_OPERATION_TIMEOUT_MS)
 		})
 
@@ -1626,8 +1640,14 @@ export class ClineProvider
 			// reassigned on the refresh path, so its narrowing does not survive into
 			// the callback.
 			const pinnedApiConfigName: string = historyItem.apiConfigName
-			const restoreOutcome = await this.enqueueProviderProfileMutation(
-				async (signal) => {
+			// The caller-owned abort for the restore callback: the queue timeout with
+			// runToCompletion rejects the caller without aborting, so the timeout
+			// settlement in the catch below is the only abort source for this
+			// callback (PR 2649 CR thread on ClineProvider.ts:1627).
+			const restoreAbort = new AbortController()
+			const restoreQueueResult = this.enqueueProviderProfileMutation(
+				async () => {
+					const signal = restoreAbort.signal
 					const listApiConfig = await this.providerSettingsManager.listConfig()
 					// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
 					await this.updateGlobalState("listApiConfigMeta", listApiConfig)
@@ -1641,10 +1661,15 @@ export class ClineProvider
 						: undefined
 					// A pinned profile missing from the validated list may still exist in the
 					// settings file with a schema validation failure; listConfig drops such
-					// entries, which would make a recoverable profile look deleted.
-					const pinnedProfileOnDisk = !profile
-						? await this.providerSettingsManager.hasRawConfigName(pinnedApiConfigName)
-						: false
+					// entries, which would make a recoverable profile look deleted. A raw
+					// read that fails must not look like confirmed absence either, so the
+					// result is tri-state and the caller keeps the saved pin unless the
+					// settings file confirms the profile is gone (PR 2649 CR thread on
+					// ProviderSettingsManager.ts:434). A profile found in the validated
+					// list needs no raw check; undefined keeps the re-pin path open.
+					const pinnedProfilePresence: RawConfigNamePresence | undefined = !profile
+						? await this.providerSettingsManager.getRawConfigNamePresence(pinnedApiConfigName)
+						: undefined
 					const decision = resolveRestoreProfileActivation({
 						pinnedApiConfigName,
 						activeProfileName,
@@ -1655,7 +1680,7 @@ export class ClineProvider
 					})
 
 					if (signal.aborted) {
-						return { decision, pinnedProfileOnDisk, state: await this.getState() }
+						return { decision, pinnedProfilePresence, state: await this.getState() }
 					}
 
 					// Stryker disable next-line OptionalChaining: resolveRestoreProfileActivation returns a reactivation only when pinnedProfileExists holds, and the caller computes that flag as !!profile, so no reachable input distinguishes profile?.name from profile.name
@@ -1681,12 +1706,17 @@ export class ClineProvider
 							)
 						}
 					} else if (decision.refreshedApiConfigName) {
-						if (pinnedProfileOnDisk) {
-							// The pinned profile exists in the settings file but failed validation
-							// on load, so it is absent from the profile list. Keep the saved name
-							// and warn instead of overwriting a pin the user may still recover.
+						// Keep the saved name unless the raw file confirms the pinned profile
+						// is gone: a validation-failed entry ("present") or a failed read
+						// ("unknown") may still be recoverable. A profile found in the
+						// validated list (presence undefined) was re-pinned directly.
+						const mustKeepSavedPin =
+							pinnedProfilePresence !== undefined && pinnedProfilePresence !== "absent"
+						if (mustKeepSavedPin) {
 							this.log(
-								`Provider profile '${historyItem.apiConfigName}' exists but failed to load. Keeping the saved profile and using the current configuration.`,
+								pinnedProfilePresence === "present"
+									? `Provider profile '${historyItem.apiConfigName}' exists but failed to load. Keeping the saved profile and using the current configuration.`
+									: `Provider profile '${historyItem.apiConfigName}' existence could not be confirmed. Keeping the saved profile and using the current configuration.`,
 							)
 						} else {
 							// The pin names a profile that is not in effect at restore time. Keep the user's
@@ -1720,17 +1750,60 @@ export class ClineProvider
 						// Nothing to reactivate or refresh: warn but continue with the
 						// current configuration.
 						this.log(
-							pinnedProfileOnDisk
+							pinnedProfilePresence === "present"
 								? `Provider profile '${historyItem.apiConfigName}' exists but failed to load. Keeping the saved profile and using the current configuration.`
-								: `Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
+								: pinnedProfilePresence === "unknown"
+									? `Provider profile '${historyItem.apiConfigName}' existence could not be confirmed. Keeping the saved profile and using the current configuration.`
+									: `Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
 						)
 					}
 
-					return { decision, pinnedProfileOnDisk, state: await this.getState() }
+					return { decision, pinnedProfilePresence, state: await this.getState() }
 				},
 				{ runToCompletion: true },
 			)
-			restoredStateSnapshot = restoreOutcome.state
+			let restoreOutcome: Awaited<typeof restoreQueueResult> | undefined
+			try {
+				restoreOutcome = await restoreQueueResult
+			} catch (error) {
+				// Only the queue timeout is handled here: a callback that rejects with a
+				// real error still fails the restore.
+				if (!(error instanceof ProviderProfileMutationTimeoutError)) {
+					throw error
+				}
+				// The timeout rejected the caller while the callback is still running to
+				// completion. Stop it before continuing: abort its caller-owned signal
+				// so it can no longer change the profile, and wait for the queue entry
+				// to settle so the fresh snapshot below cannot race its remaining steps.
+				// The wait is bounded: steps that do not observe the signal
+				// (listConfig, getState) can outlive the abort, and a callback stuck on
+				// one must not turn the bounded queue timeout into an indefinite hang
+				// (PR 2649 CR round on 414e8fc9, ClineProvider.ts:1627).
+				restoreAbort.abort()
+				await new Promise<void>((resolve) => {
+					// Bounded settle wait: the queue tail usually settles first, which
+					// clears the grace timer; a callback stuck on a signal-blind step
+					// (listConfig, getState) runs out the bound and the restore continues
+					// (PR 2649 CR round on 414e8fc9, ClineProvider.ts:1627).
+					const graceTimer = setTimeout(resolve, ClineProvider.PENDING_OPERATION_TIMEOUT_MS)
+					void this.providerProfileMutationQueue.then(
+						() => {
+							clearTimeout(graceTimer)
+							resolve()
+						},
+						() => {
+							clearTimeout(graceTimer)
+							resolve()
+						},
+					)
+				})
+				this.log(
+					`Failed to restore API configuration '${historyItem.apiConfigName}' for task: ${error.message}. Continuing with current configuration.`,
+				)
+			}
+			if (restoreOutcome) {
+				restoredStateSnapshot = restoreOutcome.state
+			}
 		} else if (historyItem.apiConfigName && skipProfileRestoreFromHistory) {
 			this.log(
 				`Skipping restore of provider profile '${historyItem.apiConfigName}' for task ${historyItem.id} in CLI runtime.`,
@@ -3879,19 +3952,6 @@ export class ClineProvider
 	}
 
 	/**
-	 * Updates a task in the task history and optionally broadcasts the updated history to the webview.
-	 * Now delegates to TaskHistoryStore for per-task file persistence.
-	 *
-	 * This writer never owns the `title` or `autoTitle` fields: `title` is written only by the rename
-	 * path (`renameTaskWithId` via `taskHistoryStore.atomicReadAndUpdate`) and `autoTitle` only by
-	 * `setAutoTitle`. Callers here build items from snapshots read before taking the store lock,
-	 * so any title they carry can be stale.
-	 *
-	 * @param item The history item to update or add
-	 * @param options.broadcast Whether to broadcast the updated history to the webview (default: true)
-	 * @returns The updated task history array
-	 */
-	/**
 	 * Re-pin a task's provider profile through the store's own write path: an atomic
 	 * read-update-write under the store lock that patches only `apiConfigName` on the
 	 * current record. A refresh therefore cannot revert newer token counts or
@@ -3923,6 +3983,19 @@ export class ClineProvider
 		}
 	}
 
+	/**
+	 * Updates a task in the task history and optionally broadcasts the updated history to the webview.
+	 * Now delegates to TaskHistoryStore for per-task file persistence.
+	 *
+	 * This writer never owns the `title` or `autoTitle` fields: `title` is written only by the rename
+	 * path (`renameTaskWithId` via `taskHistoryStore.atomicReadAndUpdate`) and `autoTitle` only by
+	 * `setAutoTitle`. Callers here build items from snapshots read before taking the store lock,
+	 * so any title they carry can be stale.
+	 *
+	 * @param item The history item to update or add
+	 * @param options.broadcast Whether to broadcast the updated history to the webview (default: true)
+	 * @returns The updated task history array
+	 */
 	async updateTaskHistory(item: HistoryItem, options: { broadcast?: boolean } = {}): Promise<HistoryItem[]> {
 		const { broadcast = true } = options
 

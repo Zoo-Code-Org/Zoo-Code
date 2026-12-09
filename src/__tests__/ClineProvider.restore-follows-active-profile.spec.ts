@@ -45,6 +45,22 @@
 // 13. During a rehydrate of the current task, the old task's final save runs
 //     after the re-pin and restores the old profile name (PR 2649 human review,
 //     ClineProvider.ts:1670; the old task's pin is synced before its abort).
+// 14. A failed raw settings read reports the pinned profile as confirmed absent,
+//     so the restore re-pins the active profile over a pin the user may still
+//     recover (PR 2649 CR round on 414e8fc9, ProviderSettingsManager.ts:434; the
+//     raw check is tri-state and only confirmed absence overwrites the pin).
+// 15. The queue timeout rejects the restore outside the activation error handler,
+//     so restoration exits before the Task is constructed, and the runToCompletion
+//     callback can still change the profile after the caller received the error
+//     (PR 2649 CR round on 414e8fc9, ClineProvider.ts:1627; the caller aborts the
+//     callback's signal and waits, with a bound, for the queue entry before
+//     continuing).
+// 16. The restore's re-pin loses a race with a store invalidation: the first
+//     atomicReadAndUpdate rejects with the not-found-in-cache error and the pin is
+//     never persisted, or the post-invalidate re-check rethrows the not-found
+//     error while the restore still continues (the repin wrapper logs the
+//     failure; pre-fix, the pin write error aborted the restore) (PR 2649 CR
+//     round on 414e8fc9, Regression Evidence check).
 //
 // Red-verify: tests 1 and 3 fail on pre-fix code because the restore block
 // activates the stale pin unconditionally. Test 6 fails because the rejected
@@ -59,6 +75,10 @@
 // without the queue because the switch interleaves before the settings capture.
 // Test 12 fails because the full-copy write regresses the tokens and rejects on
 // the circular lineage. Test 13 fails because the old task's pin is never synced.
+// Test 14 fails on the boolean raw check because "unknown" read as false and the
+// pin was overwritten. Test 15 fails on pre-fix code because the timeout rejects
+// runRestore before Task construction. Test 16's retry path fails without the
+// invalidate-retry because the lost-cache error leaves the pin unpersisted.
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
@@ -134,6 +154,7 @@ import { ClineProvider } from "../core/webview/ClineProvider"
 import { Task } from "../core/task/Task"
 import { TaskHistoryStore } from "../core/task-persistence/TaskHistoryStore"
 import type { ProviderSettingsEntry } from "@roo-code/types"
+import type { RawConfigNamePresence } from "../core/config/ProviderSettingsManager"
 import { makeProviderStub } from "./helpers/provider-stub"
 
 function makeHistoryItem(apiConfigName: string, extra: Partial<HistoryItem> = {}): HistoryItem {
@@ -156,16 +177,29 @@ interface RestoreHarnessOptions {
 	profiles: ProfileEntry[]
 	/** Value reported for the currentApiConfigName global (may be absent from `profiles`). */
 	activeProfileName: string | undefined
-	/** Whether the pinned profile exists in the raw settings file despite missing from `profiles`. */
-	pinnedProfileOnDisk?: boolean
-	/** Reject the atomic re-pin write once with this error. */
+	/** Raw settings-file presence reported for the pinned profile when it misses `profiles`. */
+	pinnedProfilePresence?: RawConfigNamePresence
+	/** Reject every atomic re-pin write with this error. */
 	failRepinWith?: Error
+	/** Reject the FIRST atomic re-pin write with this error (the lost-cache race). */
+	failRepinOnceWith?: Error
 	/** Real store to read history through and to persist with the real write path. */
 	taskHistoryStore?: TaskHistoryStore
 	/** Tasks pre-seeded into the provider's real TaskRegistry (stack order). */
 	tasks?: Task[]
 	/** Hook fired when the restore reads the profile list, while it is in flight. */
 	onListConfig?: () => void
+	/**
+	 * Replace the activation double's body. `record` is the default bookkeeping
+	 * (timeline entry + effective-profile swap) the plain double performs.
+	 */
+	activateUnlockedImpl?: (
+		name: string,
+		signal: AbortSignal | undefined,
+		record: (name: string) => void,
+	) => Promise<void>
+	/** Whether the webview is launched (repin broadcasts then reach the webview). */
+	isViewLaunched?: boolean
 }
 
 function makeRestoreHarness(options: RestoreHarnessOptions) {
@@ -175,7 +209,7 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 		options.onListConfig?.()
 		return options.profiles
 	})
-	const hasRawConfigName = vi.fn(async () => options.pinnedProfileOnDisk ?? false)
+	const getRawConfigNamePresence = vi.fn(async () => options.pinnedProfilePresence ?? "absent")
 	const getGlobalState = vi.fn((key: string) =>
 		key === "currentApiConfigName" ? options.activeProfileName : undefined,
 	)
@@ -184,21 +218,35 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 	// profile's provider and model. The restore runs the unlocked variant inside
 	// the provider-profile mutation queue, so the double replaces that method.
 	let effectiveProfile = options.activeProfileName
-	const activateProviderProfileUnlocked = vi.fn(async ({ name }: { name: string }) => {
+	const recordActivation = (name: string) => {
 		timeline.push(`activate:${name}`)
 		effectiveProfile = name
-	})
+	}
+	const activateProviderProfileUnlocked = vi.fn(
+		async (args: { name: string }, _options: unknown, signal?: AbortSignal) => {
+			if (options.activateUnlockedImpl) {
+				await options.activateUnlockedImpl(args.name, signal, recordActivation)
+				return
+			}
+			recordActivation(args.name)
+		},
+	)
 	const log = vi.fn()
 	const updateTaskHistoryMock = vi.fn(async () => [])
 	// In-memory record store for the atomic re-pin patch. The updater receives the
 	// current record and its result becomes the stored record, mirroring the real
 	// store's read-update-write under one lock.
 	const records = new Map<string, HistoryItem>()
+	let repinCalls = 0
+	const invalidate = vi.fn(async () => {})
 	const atomicReadAndUpdate = vi.fn(
 		async (taskId: string, updater: (current: HistoryItem) => HistoryItem): Promise<HistoryItem[]> => {
 			timeline.push("repin")
 			if (options.failRepinWith) {
 				throw options.failRepinWith
+			}
+			if (options.failRepinOnceWith && repinCalls++ === 0) {
+				throw options.failRepinOnceWith
 			}
 			const current = records.get(taskId)
 			if (!current) {
@@ -243,13 +291,13 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 		repinTaskProfile: ClineProvider.prototype["repinTaskProfile"],
 		updateTaskHistory: options.taskHistoryStore ? ClineProvider.prototype.updateTaskHistory : updateTaskHistoryMock,
 		taskHistoryStore: options.taskHistoryStore ?? {
-			get: () => undefined,
-			invalidate: async () => {},
+			get: (taskId: string) => records.get(taskId),
+			invalidate,
 			atomicReadAndUpdate,
 		},
-		providerSettingsManager: { listConfig, hasRawConfigName },
+		providerSettingsManager: { listConfig, getRawConfigNamePresence },
 		providerProfileMutationQueue: Promise.resolve(),
-		isViewLaunched: false,
+		isViewLaunched: options.isViewLaunched ?? false,
 		postMessageToWebview: vi.fn(async () => {}),
 		addClineToStack: vi.fn(async () => {}),
 		getPendingEditOperation: vi.fn(() => undefined),
@@ -271,8 +319,9 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 		activateProviderProfileUnlocked,
 		updateTaskHistory: updateTaskHistoryMock,
 		repin: atomicReadAndUpdate,
+		invalidate,
 		records,
-		hasRawConfigName,
+		getRawConfigNamePresence,
 		listConfig,
 		getGlobalState,
 		log,
@@ -550,7 +599,7 @@ describe("ClineProvider restore follows the active profile", () => {
 		const harness = makeRestoreHarness({
 			profiles: [{ name: "provider-2", apiProvider: providerIdentifiers.openrouter }],
 			activeProfileName: "provider-2",
-			pinnedProfileOnDisk: true,
+			pinnedProfilePresence: "present",
 		})
 
 		await harness.runRestore(makeHistoryItem("provider-1"))
@@ -567,38 +616,270 @@ describe("ClineProvider restore follows the active profile", () => {
 		const harness = makeRestoreHarness({
 			profiles: [{ name: "provider-2", apiProvider: providerIdentifiers.openrouter }],
 			activeProfileName: "provider-2",
-			pinnedProfileOnDisk: false,
+			pinnedProfilePresence: "absent",
 		})
 		harness.records.set("task-1", makeHistoryItem("deleted-profile"))
 
 		await harness.runRestore(makeHistoryItem("deleted-profile"))
 
-		expect(harness.hasRawConfigName).toHaveBeenCalledWith("deleted-profile")
+		expect(harness.getRawConfigNamePresence).toHaveBeenCalledWith("deleted-profile")
 		expect(harness.repin).toHaveBeenCalledWith("task-1", expect.any(Function))
 		expect(harness.records.get("task-1")?.apiConfigName).toBe("provider-2")
+	})
+
+	it("keeps the saved pin when the pinned profile's existence cannot be confirmed", async () => {
+		// A failed raw settings read must not look like confirmed absence: listConfig
+		// drops validation-failed entries, so a read failure would otherwise re-pin
+		// the active profile over a pin the user may still recover. Only a confirmed
+		// absence may overwrite the saved pin (PR 2649 CR round on 414e8fc9,
+		// ProviderSettingsManager.ts:434).
+		const harness = makeRestoreHarness({
+			profiles: [{ name: "provider-2", apiProvider: providerIdentifiers.openrouter }],
+			activeProfileName: "provider-2",
+			pinnedProfilePresence: "unknown",
+		})
+
+		await harness.runRestore(makeHistoryItem("provider-1"))
+
+		expect(harness.getRawConfigNamePresence).toHaveBeenCalledWith("provider-1")
+		expect(harness.repin).not.toHaveBeenCalled()
+		expect(harness.activateProviderProfileUnlocked).not.toHaveBeenCalled()
+		expect(constructedHistoryItem()?.apiConfigName).toBe("provider-1")
+		expect(harness.log).toHaveBeenCalledWith(
+			expect.stringContaining("existence could not be confirmed. Keeping the saved profile"),
+		)
+	})
+
+	it("re-pins through invalidate and retry when the store cache lost the record", async () => {
+		// The restore's re-pin can race a store invalidation: the first
+		// atomicReadAndUpdate rejects with the not-found-in-cache error, the caller
+		// invalidates once and retries, and the refreshed pin is persisted (PR 2649
+		// CR round on 414e8fc9, Regression Evidence check).
+		const harness = makeRestoreHarness({
+			profiles: [
+				{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
+				{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
+			],
+			activeProfileName: "provider-2",
+			failRepinOnceWith: new Error("[TaskHistoryStore] atomicReadAndUpdate: task task-1 not found in cache"),
+		})
+		harness.records.set("task-1", makeHistoryItem("provider-1"))
+
+		await harness.runRestore(makeHistoryItem("provider-1"))
+
+		expect(harness.repin).toHaveBeenCalledTimes(2)
+		// The invalidate ran exactly once, between the failed first write and the
+		// successful retry (invocationCallOrder pins the sequencing).
+		expect(harness.invalidate).toHaveBeenCalledTimes(1)
+		expect(harness.invalidate.mock.invocationCallOrder[0]).toBeGreaterThan(
+			vi.mocked(harness.repin).mock.invocationCallOrder[0],
+		)
+		expect(harness.invalidate.mock.invocationCallOrder[0]).toBeLessThan(
+			vi.mocked(harness.repin).mock.invocationCallOrder[1],
+		)
+		expect(harness.records.get("task-1")?.apiConfigName).toBe("provider-2")
+		expect(constructedHistoryItem()?.apiConfigName).toBe("provider-2")
+		expect(harness.log).not.toHaveBeenCalledWith(expect.stringContaining("Failed to persist re-pinned profile"))
+	})
+
+	it("continues the restore when the record is still missing after the cache invalidate", async () => {
+		// Companion to the invalidate-and-retry path: when the record is gone even
+		// after the invalidate, the post-invalidate re-check rethrows the original
+		// not-found error and the restore must still reach Task construction (PR
+		// 2649 CR round on 414e8fc9, Regression Evidence check).
+		const harness = makeRestoreHarness({
+			profiles: [
+				{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
+				{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
+			],
+			activeProfileName: "provider-2",
+			failRepinWith: new Error("[TaskHistoryStore] atomicReadAndUpdate: task task-1 not found in cache"),
+		})
+
+		await expect(harness.runRestore(makeHistoryItem("provider-1"))).resolves.toBeDefined()
+
+		// The retry never ran: the missing record rethrew after the post-invalidate
+		// re-check, so only the first write attempt and the invalidate happened.
+		expect(harness.repin).toHaveBeenCalledTimes(1)
+		expect(harness.invalidate).toHaveBeenCalledTimes(1)
+		expect(vi.mocked(Task).mock.calls.length).toBe(1)
+		expect(constructedHistoryItem()?.apiConfigName).toBe("provider-2")
+		expect(harness.log).toHaveBeenCalledWith(
+			expect.stringContaining("Failed to persist re-pinned profile 'provider-2'"),
+		)
+	})
+
+	it("posts the re-pinned item to the webview when the view is launched", async () => {
+		// The repin broadcast keeps the task header's profile label in sync with the
+		// persisted re-pin (PR 2649 CR round on 414e8fc9, Regression Evidence check).
+		const harness = makeRestoreHarness({
+			profiles: [
+				{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
+				{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
+			],
+			activeProfileName: "provider-2",
+			isViewLaunched: true,
+		})
+		harness.records.set("task-1", makeHistoryItem("provider-1"))
+
+		await harness.runRestore(makeHistoryItem("provider-1"))
+
+		expect(harness.records.get("task-1")?.apiConfigName).toBe("provider-2")
+		expect(harness.provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "taskHistoryItemUpdated",
+			taskHistoryItem: expect.objectContaining({ id: "task-1", apiConfigName: "provider-2" }),
+		})
+	})
+
+	it("continues the restore and stops the callback when the activation times out", async () => {
+		// A queue timeout used to reject the restore outside the activation error
+		// handler, so restoration exited before the Task was constructed, and the
+		// runToCompletion callback could still switch the profile after the caller
+		// received the error (PR 2649 CR round on 414e8fc9, ClineProvider.ts:1627).
+		vi.useFakeTimers()
+		try {
+			let releaseActivation!: () => void
+			const activationHeld = new Promise<void>((resolve) => {
+				releaseActivation = resolve
+			})
+			const harness = makeRestoreHarness({
+				profiles: [{ name: "provider-1", apiProvider: providerIdentifiers.anthropic }],
+				activeProfileName: "provider-1",
+				activateUnlockedImpl: async (_name, signal, record) => {
+					await activationHeld
+					// Mirror persistProviderProfile: an aborted callback stops before it
+					// mutates the profile.
+					if (signal?.aborted) return
+					record("provider-1")
+				},
+			})
+
+			const restore = harness.runRestore(makeHistoryItem("provider-1"))
+			// Fire the queue timeout while the activation is still held.
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			// The restore's catch aborts the callback and waits for the queue entry;
+			// releasing now lets the aborted callback settle without mutating.
+			releaseActivation()
+			await restore
+
+			// The timeout reached the restore error handler and restoration continued
+			// to Task construction.
+			expect(vi.mocked(Task).mock.calls.length).toBe(1)
+			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Provider profile mutation timed out"))
+			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Continuing with current configuration."))
+			// The aborted callback can no longer change the profile.
+			expect(harness.timeline).not.toContain("activate:provider-1")
+			expect(constructedTaskConfig()?.apiConfiguration).toStrictEqual({
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "model-of-provider-1",
+			})
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it("bounds the settle wait when a step that ignores the signal hangs", async () => {
+		// The abort stops the signal-aware steps, but listConfig and getState do not
+		// observe it: when the callback is stuck on one, the settle wait must stay
+		// bounded so the restore still reaches Task construction instead of hanging
+		// forever behind the timed-out queue entry (PR 2649 CR round on 414e8fc9,
+		// ClineProvider.ts:1627).
+		vi.useFakeTimers()
+		try {
+			const harness = makeRestoreHarness({
+				profiles: [{ name: "provider-1", apiProvider: providerIdentifiers.anthropic }],
+				activeProfileName: "provider-1",
+			})
+			// listConfig never resolves: the callback hangs before any mutation.
+			vi.mocked(harness.listConfig).mockImplementation(() => new Promise(() => {}))
+
+			const restore = harness.runRestore(makeHistoryItem("provider-1"))
+			// The queue timeout fires; the catch aborts and starts the settle wait.
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			// The settle-wait bound expires (the queue tail never settles).
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await restore
+
+			expect(vi.mocked(Task).mock.calls.length).toBe(1)
+			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Continuing with current configuration."))
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it("fails the restore when the queue callback rejects with a non-timeout error", async () => {
+		// Only the queue timeout reaches the restore error handler: a callback that
+		// fails for a real reason must still fail the restore, so the caller's
+		// rethrow branch cannot silently swallow callback errors (PR 2649 CR round
+		// on 414e8fc9, ClineProvider.ts:1627).
+		const harness = makeRestoreHarness({
+			profiles: [{ name: "provider-1", apiProvider: providerIdentifiers.anthropic }],
+			activeProfileName: "provider-1",
+		})
+		vi.mocked(harness.listConfig).mockRejectedValue(new Error("profile list read failed"))
+
+		await expect(harness.runRestore(makeHistoryItem("provider-1"))).rejects.toThrow("profile list read failed")
+		expect(vi.mocked(Task).mock.calls.length).toBe(0)
 	})
 
 	it("serializes the decision, activation and settings capture against a concurrent profile switch", async () => {
 		// The whole read -> decide -> activate -> settings-capture sequence runs
 		// inside the provider-profile mutation queue: a user switch enqueued before
 		// the restore finishes must run only after the restore captured its settings,
-		// so the task cannot be pinned to one profile and built from another's
+		// so the task cannot be pinned to one profile name and built from another's
 		// settings (PR 2649 human review, ClineProvider.ts:1620).
+		//
+		// The switch must be observable as PENDING while the restore is in flight
+		// and must carry different settings, otherwise a restore that built the task
+		// from the wrong profile's settings would still pass (PR 2649 CR round on
+		// 414e8fc9, ClineProvider.restore-follows-active-profile.spec.ts:601).
+		let releaseRestore!: () => void
+		const restoreHeld = new Promise<void>((resolve) => {
+			releaseRestore = resolve
+		})
+		let switchApplied = false
 		const harness = makeRestoreHarness({
-			profiles: [{ name: "provider-1", apiProvider: providerIdentifiers.anthropic }],
+			profiles: [
+				{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
+				{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
+			],
 			activeProfileName: "provider-1",
+			activateUnlockedImpl: async (name, _signal, record) => {
+				if (name === "provider-1") {
+					// Hold the restore's reactivation while the switch is enqueued.
+					await restoreHeld
+				}
+				record(name)
+				if (name === "provider-2") {
+					switchApplied = true
+				}
+			},
 			// The user switch arrives while the restore is in flight (right after its
 			// profile snapshot): the real public method enqueues on the same
 			// provider-profile mutation queue, so it can only run after the restore's
 			// queue entry completes, which is after getState captured the settings.
 			onListConfig: () => {
-				void harness.provider.activateProviderProfile({ name: "provider-1" })
+				void harness.provider.activateProviderProfile({ name: "provider-2" })
+				// Profile B stays pending: the restore still holds the queue entry and
+				// no activation ran yet.
+				expect(switchApplied).toBe(false)
+				expect(harness.timeline).not.toContain("activate:provider-2")
+				releaseRestore()
 			},
 		})
 
 		await harness.runRestore(makeHistoryItem("provider-1"))
 
-		expect(harness.timeline).toStrictEqual(["listConfig", "activate:provider-1", "getState", "activate:provider-1"])
+		// B eventually ran, but only after the restore captured its settings.
+		expect(switchApplied).toBe(true)
+		expect(harness.timeline).toStrictEqual(["listConfig", "activate:provider-1", "getState", "activate:provider-2"])
+		// The complete Task configuration comes from the restore's own capture (the
+		// pinned profile's settings), never from the later switch to B.
+		expect(constructedHistoryItem()?.apiConfigName).toBe("provider-1")
+		expect(constructedTaskConfig()?.apiConfiguration).toStrictEqual({
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "model-of-provider-1",
+		})
 	})
 
 	it("patches only apiConfigName so a newer token count survives the re-pin", async () => {

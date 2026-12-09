@@ -1448,6 +1448,57 @@ describe("ProviderSettingsManager", () => {
 		})
 	})
 
+	describe("getRawConfigNamePresence", () => {
+		// The restore's existence check for a pinned profile that listConfig dropped:
+		// present / absent / unknown, where unknown (read or parse failure) must not
+		// read as confirmed absence (PR 2649 CR round on 414e8fc9,
+		// ProviderSettingsManager.ts:434).
+		it("should report present for a name in the raw file that fails schema validation", async () => {
+			// The raw file is read without validation: an entry listConfig would drop
+			// still exists on disk, so the restore keeps the pin instead of
+			// re-pinning over a recoverable profile.
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { broken: { apiProvider: 123 } } }),
+			)
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("broken")).resolves.toBe("present")
+		})
+
+		it("should report absent for a name missing from the raw file", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { default: {} } }),
+			)
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("nonexistent")).resolves.toBe("absent")
+		})
+
+		it("should report absent when no profiles are stored", async () => {
+			mockSecrets.get.mockResolvedValue(null)
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("any-profile")).resolves.toBe("absent")
+		})
+
+		it("should report unknown when the raw file is malformed JSON", async () => {
+			mockSecrets.get.mockResolvedValue("{not json")
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("any-profile")).resolves.toBe("unknown")
+		})
+
+		it("should report unknown when the secrets read rejects", async () => {
+			mockSecrets.get.mockRejectedValue(new Error("Storage failed"))
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("any-profile")).resolves.toBe("unknown")
+		})
+
+		it("should report absent for a name inherited from Object.prototype", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { default: {} } }),
+			)
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("toString")).resolves.toBe("absent")
+		})
+	})
+
 	describe("syncCloudProfiles", () => {
 		it("should add new cloud profiles without secret keys", async () => {
 			const existingConfig: ProviderProfiles = {
