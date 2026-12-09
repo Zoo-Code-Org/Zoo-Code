@@ -11,6 +11,7 @@ export interface UseTaskSubmitOptions {
 	sendToExtension: ((msg: WebviewMessage) => void) | null
 	runTask: ((prompt: string) => Promise<void>) | null
 	seenMessageIds: React.MutableRefObject<Set<string>>
+	finalizedReasoningIds: React.MutableRefObject<Set<string>>
 	firstTextMessageSkipped: React.MutableRefObject<boolean>
 }
 
@@ -34,6 +35,7 @@ export function useTaskSubmit({
 	sendToExtension,
 	runTask,
 	seenMessageIds,
+	finalizedReasoningIds,
 	firstTextMessageSkipped,
 }: UseTaskSubmitOptions): UseTaskSubmitReturn {
 	const {
@@ -78,6 +80,7 @@ export function useTaskSubmit({
 
 						// Reset component-level refs to avoid stale message tracking.
 						seenMessageIds.current.clear()
+						finalizedReasoningIds.current.clear()
 						firstTextMessageSkipped.current = false
 						sendToExtension({ type: "clearTask" })
 

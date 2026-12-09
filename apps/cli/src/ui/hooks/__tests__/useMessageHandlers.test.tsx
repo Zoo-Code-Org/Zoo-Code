@@ -66,4 +66,97 @@ describe("useMessageHandlers reasoning finalization", () => {
 		expect(messages[0]).toMatchObject({ id: "2000", role: "thinking", partial: false })
 		expect(messages[0]?.content).toBe("restored reasoning")
 	})
+
+	it("drops a replayed command_output final and keeps the enriched tool row", () => {
+		render(<Harness />)
+		expect(dispatch).toBeDefined()
+
+		// The command ask arms pendingCommandRef, so the command_output row
+		// is stored with the enriched command field.
+		dispatch!({
+			type: "messageUpdated",
+			clineMessage: { ts: 900, type: "ask", ask: "command", text: "npm test" },
+		})
+		dispatch!({
+			type: "messageUpdated",
+			clineMessage: { ts: 1000, type: "say", say: "command_output", text: "output v1", partial: false },
+		})
+
+		const stored = useCLIStore.getState().messages
+		expect(stored).toHaveLength(1)
+		expect(stored[0]?.toolData).toEqual({ tool: "execute_command", command: "npm test", output: "output v1" })
+
+		// A replay echo of the same row id must not reach addMessage: the
+		// upsert would replace the row and strip the enriched fields.
+		dispatch!({
+			type: "messageUpdated",
+			clineMessage: { ts: 1000, type: "say", say: "command_output", text: "output v2", partial: false },
+		})
+
+		const after = useCLIStore.getState().messages
+		expect(after).toHaveLength(1)
+		expect(after[0]).toBe(stored[0])
+		expect(after[0]?.toolData).toEqual({ tool: "execute_command", command: "npm test", output: "output v1" })
+		expect(after[0]?.content).toBe("output v1")
+	})
+
+	it("drops a replayed non-reasoning text final", () => {
+		render(<Harness />)
+		expect(dispatch).toBeDefined()
+
+		// Resume mode keeps the first text message out of the skip path.
+		useCLIStore.getState().setIsResumingTask(true)
+		dispatch!({
+			type: "messageUpdated",
+			clineMessage: { ts: 2000, type: "say", say: "text", text: "first text", partial: false },
+		})
+
+		const stored = useCLIStore.getState().messages
+		expect(stored).toHaveLength(1)
+		expect(stored[0]?.content).toBe("first text")
+
+		// A second non-partial event with the same ts and different text is
+		// a replay: the stored row must stay unchanged.
+		dispatch!({
+			type: "messageUpdated",
+			clineMessage: { ts: 2000, type: "say", say: "text", text: "replayed text", partial: false },
+		})
+
+		const after = useCLIStore.getState().messages
+		expect(after).toHaveLength(1)
+		expect(after[0]).toBe(stored[0])
+		expect(after[0]?.content).toBe("first text")
+	})
+
+	it("skips a replayed completed reasoning row without republishing state", () => {
+		render(<Harness />)
+		expect(dispatch).toBeDefined()
+
+		dispatch!({
+			type: "messageUpdated",
+			clineMessage: { ts: 3000, type: "say", say: "reasoning", text: "streaming", partial: true },
+		})
+		// The first completion must land: the row leaves the stream view.
+		dispatch!({
+			type: "messageUpdated",
+			clineMessage: { ts: 3000, type: "say", say: "reasoning", text: "done reasoning", partial: false },
+		})
+
+		const afterFinal = useCLIStore.getState().messages
+		expect(afterFinal).toHaveLength(1)
+		expect(afterFinal[0]).toMatchObject({ partial: false })
+		expect(afterFinal[0]?.content).toBe("done reasoning")
+
+		// Every state snapshot replays history, so the completed row passes
+		// the seen-id guard again. A replay must not reach addMessage: each
+		// call copies and republishes the whole message list for nothing.
+		dispatch!({
+			type: "messageUpdated",
+			clineMessage: { ts: 3000, type: "say", say: "reasoning", text: "done reasoning", partial: false },
+		})
+
+		const afterReplay = useCLIStore.getState().messages
+		expect(afterReplay).toBe(afterFinal)
+		expect(afterReplay[0]).toBe(afterFinal[0])
+	})
 })

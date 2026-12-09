@@ -14,6 +14,7 @@ export interface UseMessageHandlersOptions {
 export interface UseMessageHandlersReturn {
 	handleExtensionMessage: (msg: ExtensionMessage) => void
 	seenMessageIds: React.MutableRefObject<Set<string>>
+	finalizedReasoningIds: React.MutableRefObject<Set<string>>
 	pendingCommandRef: React.MutableRefObject<string | null>
 	firstTextMessageSkipped: React.MutableRefObject<boolean>
 }
@@ -48,6 +49,9 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 
 	// Track seen message timestamps to filter duplicates and the prompt echo
 	const seenMessageIds = useRef<Set<string>>(new Set())
+	// Track reasoning rows whose completion already landed, so snapshot
+	// replays skip them before they reach addMessage
+	const finalizedReasoningIds = useRef<Set<string>>(new Set())
 	const firstTextMessageSkipped = useRef(false)
 
 	// Track pending command for injecting into command_output toolData
@@ -89,6 +93,15 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 				return
 			}
 
+			// Each state snapshot replays the full history, so a completed
+			// reasoning row passes the guard above on every replay. Skip a
+			// row after its first completion landed: addMessage re-copies and
+			// republishes the whole list for a row that cannot change.
+			// (PR #2844 review round, thread on useMessageHandlers.ts)
+			if (say === "reasoning" && !partial && finalizedReasoningIds.current.has(messageId)) {
+				return
+			}
+
 			let role: TUIMessage["role"] = "assistant"
 			let toolName: string | undefined
 			let toolDisplayName: string | undefined
@@ -108,6 +121,12 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 			}
 
 			seenMessageIds.current.add(messageId)
+			// Mark finalized only when the first completed reasoning row is
+			// processed: streamed-to-final updates and fresh completed rows
+			// still pass through.
+			if (say === "reasoning" && !partial) {
+				finalizedReasoningIds.current.add(messageId)
+			}
 
 			addMessage({
 				id: messageId,
@@ -407,6 +426,7 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 	return {
 		handleExtensionMessage,
 		seenMessageIds,
+		finalizedReasoningIds,
 		pendingCommandRef,
 		firstTextMessageSkipped,
 	}
