@@ -156,7 +156,7 @@ describe("run command option resolution", () => {
 		])
 		const hostOptions = runCommandMocks.options[0] as { apiKey?: string }
 		expect(Object.hasOwn(hostOptions, "apiKey")).toBe(false)
-		expect(exitSpy).toHaveBeenCalledWith(0)
+		expect(exitSpy.mock.calls).toEqual([[0]])
 	})
 
 	it("still hard-exits when an explicit provider has no API key", async () => {

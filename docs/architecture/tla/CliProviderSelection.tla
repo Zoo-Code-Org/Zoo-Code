@@ -29,6 +29,10 @@
 \*   gap - run.test.ts:204 thread: test robustness of the allowlist guard
 \*     is not expressible in this model. The guard stays "Not modeled"; the
 \*     unit test got an explicit API key instead.
+\* Review ratchet (PR #2841 round 2, 2026-12-09): covered 0, added 0, gap 1.
+\*   gap - run.test.ts:159 thread: rejecting a failure exit in the
+\*     provider-less test is a test-assertion property, not a model
+\*     behavior; the unit test now pins exitSpy.mock.calls to [[0]].
 
 Providers == {"anthropic", "zai", "openrouter"}
 Choices == {"none"} \cup Providers   \* "none" = no flag and no settings entry
