@@ -1563,7 +1563,13 @@ describe("ProviderSettingsManager", () => {
 				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { fallback: {} } }),
 			)
 
-			const result = await providerSettingsManager.activateProfile({ name: "fallback" })
+			// A live (non-aborted) signal must not be rejected: a guard that refused
+			// every supplied signal would pass the abort case above but break every
+			// queue-routed activation (PR 2649 CR round on 9faa6cbc1, PSM.spec:1568).
+			const result = await providerSettingsManager.activateProfile(
+				{ name: "fallback" },
+				new AbortController().signal,
+			)
 			expect(result.name).toBe("fallback")
 			expect(mockSecrets.store).toHaveBeenCalledTimes(1)
 		})

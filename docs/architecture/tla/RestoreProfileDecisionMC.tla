@@ -67,10 +67,8 @@ DecideDropsRefresh(inp) ==
     ELSE IF inp.active = inp.pin THEN [r |-> inp.pin, f |-> Keep]
     ELSE [r |-> NoProfile, f |-> Keep]
 
-\* Sabotage: the restore policy is ignored, so an automatic parent reopen is decided
-\* like an explicit navigation restore and the parent's saved pin is refreshed to
-\* the globally active profile. RetainSavedPolicy must fail (PR 2649 CR round on
-\* b5d9729c7, ClineProvider.ts:1679).
+\* Sabotage: the restore policy is ignored, so an automatic reopen refreshes the
+\* parent's saved pin to the active profile. RetainSavedPolicy must fail (:1679).
 DecideIgnoresPolicy(inp) ==
     IF inp.pin = "absent" THEN [r |-> NoProfile, f |-> Keep]
     ELSE IF inp.origin = "child" THEN
@@ -83,10 +81,8 @@ DecideIgnoresPolicy(inp) ==
     ELSE IF inp.active = inp.pin THEN [r |-> inp.pin, f |-> Keep]
     ELSE [r |-> NoProfile, f |-> inp.active]
 
-\* Sabotage: the raw-presence write gate is removed from the sink, so a refresh of
-\* a pin missing from the validated list lands even when the raw file cannot
-\* confirm its absence. ConfirmedAbsenceRefresh must fail (PR 2649 CR round on
-\* b5d9729c7, RestoreProfileDecision.tla:162).
+\* Sabotage: the sink's raw-presence gate is removed, so a list-missing pin's
+\* refresh lands without confirmed absence. ConfirmedAbsenceRefresh must fail.
 PersistedPinUnGated(dec, inp, prev) ==
     IF dec.f # Keep /\ inp.pinWriteOk /\ inp.distinctRecord THEN dec.f ELSE inp.savedPin
 

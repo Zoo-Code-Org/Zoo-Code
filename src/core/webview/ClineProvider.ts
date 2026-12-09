@@ -2688,7 +2688,21 @@ export class ClineProvider
 		// or activating the fallback: the fallback activation re-reads the store, so
 		// a profile left behind there would be added back to the profile list after
 		// a successful delete (PR 2649 CR thread on ClineProvider.ts:2666).
-		await this.providerSettingsManager.deleteConfig(profileToDelete.name)
+		try {
+			await this.providerSettingsManager.deleteConfig(profileToDelete.name)
+		} catch (error) {
+			// A previous attempt may have removed the profile from the store and
+			// failed the metadata write after it; the deletion is already committed
+			// there, so the retry converges on repairing the metadata instead of
+			// rejecting with "not found" (PR 2649 CR round on 9faa6cbc1,
+			// ClineProvider.ts:2691).
+			if (!(error instanceof Error) || !error.message.includes("not found")) {
+				throw error
+			}
+			this.log(
+				`Profile '${profileToDelete.name}' is already absent from the settings store; repairing the profile list.`,
+			)
+		}
 
 		const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
 
@@ -2772,22 +2786,25 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args, signal)
-
-		if (signal?.aborted) return
-
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
 
-		if (!skipCurrentTaskRebuild) {
-			// See `upsertProviderProfile` for a description of what this is doing.
-			const listApiConfig = await this.providerSettingsManager.listConfig()
-			// Re-check after the profile-list read: a listConfig() that outlived the
-			// queue timeout must not publish the timed-out profile name and settings
-			// after the caller continued (PR 2649 CR thread on ClineProvider.ts:1691).
-			// A publish already in progress is not cancelled.
-			if (signal?.aborted) return
+		// Abortable reads run BEFORE the activation's store write: the write is not
+		// cancellable, so a read that outlives the timeout must stop the activation
+		// before anything is committed (PR 2649 CR thread on ClineProvider.ts:1691).
+		// A publish already in progress is not cancelled.
+		const listApiConfig = skipCurrentTaskRebuild ? undefined : await this.providerSettingsManager.listConfig()
+		if (signal?.aborted) return
+
+		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args, signal)
+
+		// The store write committed the new profile: the publish is unconditional.
+		// Skipping it here would leave the context serving the previous profile
+		// while the settings store names the committed one, so a timeout fallback
+		// could build a task with the committed pin and the stale settings (PR 2649
+		// CR round on 9faa6cbc1, ClineProvider.ts:2790).
+		if (listApiConfig) {
 			await Promise.all([
 				this.contextProxy.setValue("listApiConfigMeta", listApiConfig),
 				this.contextProxy.setValue("currentApiConfigName", name),

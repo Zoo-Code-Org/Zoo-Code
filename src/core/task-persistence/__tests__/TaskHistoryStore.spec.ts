@@ -18,7 +18,7 @@ vi.mock("../../../utils/storage", () => ({
 
 // Mock safeWriteJson to use plain fs writes in tests (avoids proper-lockfile issues)
 vi.mock("../../../utils/safeWriteJson", () => ({
-	safeWriteJson: vi.fn().mockImplementation(async (filePath: string, data: any) => {
+	safeWriteJson: vi.fn().mockImplementation(async (filePath: string, data: unknown) => {
 		await fs.mkdir(path.dirname(filePath), { recursive: true })
 		await fs.writeFile(filePath, JSON.stringify(data, null, "\t"), "utf8")
 	}),
@@ -121,6 +121,68 @@ describe("TaskHistoryStore", () => {
 		it("does not create a record for an unknown task", async () => {
 			const persisted = await store.updateOnDiskRecord("task-unknown", (current) => current)
 			expect(persisted).toBeUndefined()
+		})
+
+		it("does not recreate the record when it is deleted between the read and the locked write", async () => {
+			// The recreation window: the store reads the record under the store lock,
+			// another window deletes it, and the locked write would rebuild the
+			// folder. The update-only write must detect the absence under the
+			// per-file lock and skip (PR 2649 CR round on 9faa6cbc1,
+			// TaskHistoryStore.ts:1077).
+			const item = makeHistoryItem({ apiConfigName: "old-profile" })
+			await store.upsert(item)
+
+			let releaseWrite!: () => void
+			const writeHeld = new Promise<void>((resolve) => {
+				releaseWrite = resolve
+			})
+			// One-shot writer with the production locked-merge shape: read the file
+			// under the (simulated) lock, run the caller's merge callback, write the
+			// merged result.
+			const { safeWriteJson: mockedWriter } = (await import("../../../utils/safeWriteJson")) as unknown as {
+				safeWriteJson: { mockImplementationOnce: (impl: (...args: never[]) => Promise<unknown>) => void }
+			}
+			mockedWriter.mockImplementationOnce(
+				async (...args: [string, unknown, { merge?: (e: unknown, i: unknown) => unknown }]) => {
+					const [filePath, data, options] = args as [
+						string,
+						unknown,
+						{ merge?: (existing: unknown, incoming: unknown) => unknown },
+					]
+					await writeHeld
+					let payload: unknown = data
+					if (options?.merge) {
+						let existing: unknown = null
+						try {
+							existing = JSON.parse(await fs.readFile(filePath, "utf8"))
+						} catch {
+							existing = null
+						}
+						payload = options.merge(existing, data)
+					}
+					await fs.mkdir(path.dirname(filePath), { recursive: true })
+					await fs.writeFile(filePath, JSON.stringify(payload, null, "\t"), "utf8")
+					return payload
+				},
+			)
+
+			// The updater deletes the record after the store's read but before the
+			// locked write - exactly the recreation window - and releases the held
+			// write once the deletion landed.
+			const persisted = await store.updateOnDiskRecord(item.id, (current) => {
+				void fs
+					.rm(path.join(tmpDir, "tasks", item.id), { recursive: true, force: true })
+					.then(() => releaseWrite())
+				return { ...current, apiConfigName: "new-profile" }
+			})
+
+			expect(persisted).toBeUndefined()
+			expect(store.get(item.id)).toBeUndefined()
+			const folderExists = await fs.access(path.join(tmpDir, "tasks", item.id)).then(
+				() => true,
+				() => false,
+			)
+			expect(folderExists).toBe(false)
 		})
 	})
 
@@ -567,7 +629,7 @@ describe("TaskHistoryStore", () => {
 			})
 			let writeReleased = false
 
-			const storeAny = store as any
+			const storeAny = store as unknown as Record<string, (...args: unknown[]) => unknown>
 			const originalWriteTaskFile = storeAny.writeTaskFile.bind(store)
 			const originalReadTaskFile = storeAny.readTaskFile.bind(store)
 			vi.spyOn(storeAny, "writeTaskFile").mockImplementation(async (...args: unknown[]) => {
@@ -621,7 +683,7 @@ describe("TaskHistoryStore", () => {
 				releaseWrite = resolve
 			})
 
-			const storeAny = store as any
+			const storeAny = store as unknown as Record<string, (...args: unknown[]) => unknown>
 			const originalWriteTaskFile = storeAny.writeTaskFile.bind(store)
 			vi.spyOn(storeAny, "writeTaskFile").mockImplementation(async (...args: unknown[]) => {
 				const item = args[0] as HistoryItem
@@ -787,7 +849,7 @@ describe("TaskHistoryStore", () => {
 			await store.upsert(parent)
 
 			let writeCallCount = 0
-			const storeAny = store as any
+			const storeAny = store as unknown as Record<string, (...args: unknown[]) => unknown>
 			const originalWriteTaskFile = storeAny.writeTaskFile.bind(store)
 			vi.spyOn(storeAny, "writeTaskFile").mockImplementation(async (...args: unknown[]) => {
 				writeCallCount++

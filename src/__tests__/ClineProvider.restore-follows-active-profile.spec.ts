@@ -1007,6 +1007,7 @@ describe("ClineProvider restore follows the active profile", () => {
 				releaseStoreWrite = resolve
 			})
 			let persistedArgs: { currentApiConfigName?: string } | undefined
+			let storeCallsMade = 0
 			const mockContext = makeExtensionContext({
 				secrets: {
 					get: vi.fn(async () => {
@@ -1027,8 +1028,15 @@ describe("ClineProvider restore follows the active profile", () => {
 						} catch {
 							persistedArgs = undefined
 						}
-						// Hold the store write open past the queue timeout and the grace
-						// period: the write is in flight when the caller continues.
+						storeCallsMade += 1
+						if (storeCallsMade === 1) {
+							// The first write is the constructor's initialization; let it
+							// finish before arming the hold.
+							return Promise.resolve()
+						}
+						// Hold the activation's store write open past the queue timeout
+						// and the grace period: the write is in flight when the caller
+						// continues.
 						return storeWriteHeld.then(() => undefined)
 					}),
 					delete: vi.fn(async () => {}),
@@ -1067,7 +1075,9 @@ describe("ClineProvider restore follows the active profile", () => {
 			// cases the stored active name is the task's pin - never the other
 			// profile the fixture carries.
 			const storeCalls = vi.mocked(mockContext.secrets.store).mock.calls.length
-			expect(storeCalls).toBeLessThanOrEqual(1)
+			// At most the constructor's initialization write plus the activation's
+			// (possibly blocked) write.
+			expect(storeCalls).toBeLessThanOrEqual(2)
 			expect(storeCalls === 0 ? "provider-1" : persistedArgs?.currentApiConfigName).toBe(
 				constructedHistoryItem()?.apiConfigName,
 			)
@@ -1147,9 +1157,11 @@ describe("ClineProvider restore follows the active profile", () => {
 				secrets: {
 					get: vi.fn(async () => {
 						secretsGets += 1
-						if (secretsGets === 2) {
-							// The activation's settings read under the lock: hold it past
-							// the queue timeout so the abort lands mid-activation.
+						if (secretsGets === 3) {
+							// The activation's final settings read under the lock (the
+							// constructor's initialization and getProfile's load each
+							// consumed one): hold it past the queue timeout so the abort
+							// lands between the last read and the abort check.
 							await activationReadHeld
 						}
 						return JSON.stringify({
@@ -1483,6 +1495,33 @@ describe("ClineProvider deleteProviderProfile loads the fallback profile's setti
 		expect(harness.deleteConfig.mock.invocationCallOrder[0]).toBeLessThan(
 			harness.activateProviderProfileUnlocked.mock.invocationCallOrder[0],
 		)
+	})
+
+	it("waits for the store deletion to settle before publishing or activating the fallback", async () => {
+		// Call order alone does not prove the caller awaited deleteConfig(): a
+		// fire-and-forget call would still order first. The deletion is held
+		// pending; neither the metadata publication nor the fallback activation
+		// may start until it settles (PR 2649 CR round on 9faa6cbc1,
+		// ClineProvider.ts:2691 ordering).
+		const harness = makeDeleteHarness("provider-1")
+		let releaseDelete!: () => void
+		const deletePending = new Promise<void>((resolve) => {
+			releaseDelete = resolve
+		})
+		harness.deleteConfig.mockImplementationOnce(() => deletePending.then(() => undefined))
+
+		const run = harness.run({ id: "entry-1", name: "provider-1" })
+		await new Promise((resolve) => setTimeout(resolve, 10))
+		expect(harness.setValues).not.toHaveBeenCalled()
+		expect(harness.activateProviderProfileUnlocked).not.toHaveBeenCalled()
+		releaseDelete()
+		await run
+
+		expect(harness.deleteConfig).toHaveBeenCalledWith("provider-1")
+		expect(harness.deleteConfig.mock.invocationCallOrder[0]).toBeLessThan(
+			harness.setValues.mock.invocationCallOrder[0],
+		)
+		expect(harness.setValues).toHaveBeenCalledWith(expect.objectContaining({ currentApiConfigName: "provider-2" }))
 	})
 
 	it("does not activate anything when the deleted profile was not active", async () => {
