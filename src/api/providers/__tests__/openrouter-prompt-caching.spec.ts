@@ -84,27 +84,64 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		vi.unstubAllGlobals()
 	})
 
-	it("adds cache breakpoints for a cache-capable model that is not in the static allowlist", async () => {
-		// Explicit catalog record with cache-read pricing: the fetcher derives
-		// supportsPromptCache from it, so markers must be added even though the
-		// id is absent from OPEN_ROUTER_PROMPT_CACHING_MODELS.
-		const { body } = await replay("anthropic/claude-opus-4.8", {
+	it.each(["deepseek/deepseek-r1-0528", "perplexity/sonar-reasoning"])(
+		"preserves the folded R1 user message for %s",
+		async (modelId) => {
+			// R1 format folds the system prompt into the first user message (DeepSeek
+			// recommends the user role over the system role). The Anthropic breaker
+			// replaces that message with a cached system message, which would drop
+			// the user text. The user-role message must survive with its folded
+			// system-prompt content, and the cached system marker must be present.
+			const { body } = await replay(modelId, {
+				models: {
+					[modelId]: {
+						maxTokens: 8192,
+						contextWindow: 200_000,
+						supportsPromptCache: true,
+						inputPrice: 1,
+						outputPrice: 2,
+						description: "test model",
+					},
+				},
+				userText: "fix login",
+			})
+
+			const messages = body.messages as Array<Record<string, unknown>>
+			expect(messages).toHaveLength(2)
+			const systemMessage = messages[0]
+			expect(systemMessage.role).toBe("system")
+			expect(JSON.stringify(systemMessage)).toContain("cache_control")
+			const userMessage = messages[1]
+			expect(userMessage.role).toBe("user")
+			// The folded R1 user message keeps the system prompt plus the user text.
+			const serialized = JSON.stringify(userMessage)
+			expect(serialized).toContain("system prompt")
+			expect(serialized).toContain("fix login")
+		},
+	)
+
+	it("leaves R1-format messages untouched when caching is disabled", async () => {
+		// No cache pricing and no allowlist membership: no markers are added and
+		// the breaker does not run, so the folded R1 user message survives as-is.
+		const { body } = await replay("deepseek/deepseek-r1-0528", {
 			models: {
-				"anthropic/claude-opus-4.8": {
+				"deepseek/deepseek-r1-0528": {
 					maxTokens: 8192,
 					contextWindow: 200_000,
-					supportsPromptCache: true,
+					supportsPromptCache: false,
 					inputPrice: 1,
 					outputPrice: 2,
 					description: "test model",
 				},
 			},
+			userText: "fix login",
 		})
 
 		const messages = body.messages as Array<Record<string, unknown>>
-		const systemMessage = messages.find((message) => message.role === "system")
-		expect(systemMessage).toBeDefined()
-		expect(JSON.stringify(systemMessage)).toContain("cache_control")
+		expect(messages).toHaveLength(1)
+		expect(messages[0].role).toBe("user")
+		expect(messages[0].content).toBe("system prompt\n\nfix login")
+		expect(JSON.stringify(messages)).not.toContain("cache_control")
 	})
 
 	it("does not add cache breakpoints for a model whose catalog record has no cache pricing", async () => {
@@ -143,39 +180,6 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 
 		const messages = body.messages as Array<Record<string, unknown>>
 		expect(JSON.stringify(messages.find((message) => message.role === "system"))).toContain("cache_control")
-	})
-
-	it("keeps R1-format messages intact while still adding cache breakpoints", async () => {
-		// R1 format folds the system prompt into the first user message (DeepSeek
-		// recommends the user role over the system role). The Anthropic breaker
-		// replaces that message with a cached system message, which would drop
-		// the user text. The user-role message must survive with its folded
-		// system-prompt content, and the cached system marker must be present.
-		const { body } = await replay("deepseek/deepseek-r1", {
-			models: {
-				"deepseek/deepseek-r1": {
-					maxTokens: 8192,
-					contextWindow: 200_000,
-					supportsPromptCache: true,
-					inputPrice: 1,
-					outputPrice: 2,
-					description: "test model",
-				},
-			},
-			userText: "fix login",
-		})
-
-		const messages = body.messages as Array<Record<string, unknown>>
-		expect(messages).toHaveLength(2)
-		const systemMessage = messages[0]
-		expect(systemMessage.role).toBe("system")
-		expect(JSON.stringify(systemMessage)).toContain("cache_control")
-		const userMessage = messages[1]
-		expect(userMessage.role).toBe("user")
-		// The folded R1 user message keeps the system prompt plus the user text.
-		const serialized = JSON.stringify(userMessage)
-		expect(serialized).toContain("system prompt")
-		expect(serialized).toContain("fix login")
 	})
 
 	it("sends a stable session_id derived from the task id", async () => {
