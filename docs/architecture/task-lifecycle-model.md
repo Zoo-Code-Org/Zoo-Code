@@ -60,6 +60,8 @@ Each task slot can also hold one of two pending `create_subtask` actions. A `sta
 
 Production completion also accepts a recovery-compatible `active` parent that still awaits the returning child, then clears the stale pointers. Normal model transitions never create that intermediate state, so it is covered by a focused reducer test rather than admitted as a generally valid reachable state.
 
+Before parent message writes, `reopenParentFromDelegation` calls the pure `completeDelegatedChild` reducer to validate the current pair. It calls the reducer again during the atomic lifecycle update. A child that is delegated to a grandchild or already completed must leave parent messages unchanged. The representative lifecycle scenario checks nested-child rejection without mutation. `SubtaskReturn.tla` models this eligibility check and an approval gap; the provider integration tests check accepted and rejected child statuses and replay the restored-child retry. This does not close `LIFE-GAP-006`: later write failures and concurrent changes after preflight still need a commit protocol.
+
 ## Shared-store concurrency model
 
 The same `pnpm lifecycle:model-check` command also runs a second bounded explorer over two `TaskHistoryStore` hosts. It imports the production `computeHistoryDelta` and `mergeHistoryDelta` functions, so its semantics match the store rather than assuming coherent caches or transactional pair writes:
