@@ -28,14 +28,20 @@ const lastSegment = (value: string) => value.split(/[\\/]/).pop() ?? ""
 
 /**
  * Decides whether a root command line still looks like the spawned wrapper
- * shell (`<shell> -c <command>`). The comparison uses the base name of the
- * first token, because the resolved process path can differ from the shell
- * path the extension configured. A root that lost that shape replaced itself
- * with the command (explicit `exec`, or the shell's single-command
- * optimization), so its pid already names the command.
+ * shell (`<shell> -c <command>`). The comparison accepts the configured shell
+ * path verbatim first, so a path with spaces (`/tmp/My Shell/bash`) still
+ * matches; the base-name compare over the head before the first ` -c `
+ * separator covers shells the OS resolved to a different path and keeps
+ * spaces intact. A root that lost that shape replaced itself with the
+ * command (explicit `exec`, or the shell's single-command optimization), so
+ * its pid already names the command.
  */
 export function isWrapperShellArgs(rootArgs: string, shellPath: string): boolean {
-	const tokens = rootArgs.split(" ")
+	if (rootArgs.startsWith(shellPath) && rootArgs.slice(shellPath.length).startsWith(" -c ")) {
+		return true
+	}
 
-	return lastSegment(tokens[0]) === lastSegment(shellPath) && tokens[1] === "-c"
+	const separator = rootArgs.indexOf(" -c ")
+
+	return separator > 0 && lastSegment(rootArgs.slice(0, separator)) === lastSegment(shellPath)
 }

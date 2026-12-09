@@ -431,6 +431,36 @@ describe("ExecaTerminalProcess", () => {
 			)
 		})
 
+		it("refines to the child when the shell path contains spaces", async () => {
+			// A configured shell such as /tmp/My Shell/bash reaches spawn
+			// unchanged; its args start with that full path. A token split on
+			// spaces would see "/tmp/My" and wrongly reject the live wrapper.
+			vi.spyOn(shellUtils, "getShell").mockReturnValue("/tmp/My Shell/bash")
+
+			await runWithGatedPsTree(
+				"sleep 3 && echo done",
+				"/tmp/My Shell/bash -c sleep 3 && echo done",
+				[psRow("54321", String(mockPid))],
+				false,
+				54321,
+			)
+		})
+
+		it("refines to the child when the OS resolved the spaced shell path differently", async () => {
+			// The OS reports a differently resolved path that still carries
+			// spaces: the head before the first " -c " separator keeps them
+			// intact, so the base names match and the wrapper is accepted.
+			vi.spyOn(shellUtils, "getShell").mockReturnValue("/opt/My Shell/bash")
+
+			await runWithGatedPsTree(
+				"sleep 3 && echo done",
+				"/opt/real/bin/My Shell/bash -c sleep 3 && echo done",
+				[psRow("54321", String(mockPid))],
+				false,
+				54321,
+			)
+		})
+
 		it("refines to the child when the root-args lookup is unavailable (previous behavior)", async () => {
 			// Without a root-args check the refinement keeps the fork-case
 			// behavior: the replaced-shell case needs a POSIX shell, and every
