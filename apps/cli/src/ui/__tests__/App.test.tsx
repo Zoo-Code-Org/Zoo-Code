@@ -212,15 +212,17 @@ describe("App followup countdown", () => {
 
 		// While the row is hidden the counter holds: two unpaced ticks would
 		// have submitted by now, so 2.5 s of silence proves the hold. The
-		// hint row shows the toast, so the counter is not visible yet.
+		// hint row shows the toast, so the held value is read from the store.
 		await new Promise((resolve) => setTimeout(resolve, 2500))
 		expect(askResponses(sent)).toEqual([])
 		expect(lastFrame()).toContain(COPY_TOAST)
+		expect(useUIStateStore.getState().countdownSeconds).toBe(2)
 
 		// The toast clears; the counter resumes at the held value and the
-		// real submission flow reaches the host boundary.
+		// real submission flow reaches the host boundary. A resumed tick may
+		// already have counted 2 down to 1 before the poll lands.
 		await vi.waitFor(() => expect(lastFrame()).not.toContain(COPY_TOAST), { timeout: 6000, interval: 100 })
-		expect(lastFrame()).toContain("Auto-select in 2s")
+		expect(lastFrame()).toMatch(/Auto-select in [12]s/)
 		await vi.waitFor(() => expect(askResponses(sent)).toHaveLength(1), { timeout: 8000, interval: 100 })
 		expect(askResponses(sent)).toEqual([{ type: "askResponse", askResponse: "messageResponse", text: "Yes" }])
 		expect(useCLIStore.getState().pendingAsk).toBeNull()
