@@ -152,6 +152,7 @@ import {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	parentAwaitsChild,
 	parentStillAwaitsChild,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
@@ -5183,17 +5184,20 @@ export class ClineProvider
 			// (setting status → "active", awaitingChildId → undefined) while the user was
 			// approving the subtask finish.  If the parent no longer awaits this child,
 			// routing output back would corrupt an unrelated task.
-			if (
-				this.cancelledDelegationChildIds.has(childTaskId) ||
-				(historyItem.status !== "delegated" && historyItem.status !== "active") ||
-				historyItem.awaitingChildId !== childTaskId
-			) {
+			if (this.cancelledDelegationChildIds.has(childTaskId) || !parentAwaitsChild(historyItem, childTaskId)) {
 				this.log(
 					`[reopenParentFromDelegation] Aborting: parent ${parentTaskId} is no longer delegated to child ${childTaskId} ` +
 						`(status=${historyItem.status}, awaitingChildId=${historyItem.awaitingChildId})`,
 				)
 				return false
 			}
+
+			if (!childHistory) {
+				return false
+			}
+			// Validate with the shared reducer before writing parent messages. Approval
+			// can outlive a child delegation. The atomic update validates again at commit.
+			completeDelegatedChild(historyItem, childHistory, completionResultSummary)
 
 			let parentClineMessages: ClineMessage[] = []
 			try {

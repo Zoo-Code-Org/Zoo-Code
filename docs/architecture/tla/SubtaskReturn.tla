@@ -20,7 +20,7 @@
 \* Round 3: added approved skip and ordered recovery. Thread:
 \* https://github.com/Zoo-Code-Org/Zoo-Code/pull/2856#discussion_r4835107354
 \* Gap: retry-gate unit coverage needs code execution, not a model assertion.
-\* Totals: 0 covered, 3 added, 4 gap. Tests address the implementation gaps.
+\* Totals through round 3: 0 covered, 3 added, 4 gap. Tests address the implementation gaps.
 \* Prior knowledge: the fix and reviews were read before these extensions.
 \* Removing PromptAgain preserved the prior incomplete model, but omitted skip
 \* recovery. PromptAgain now changes state and must remain.
@@ -40,10 +40,33 @@
 \* No new runtime defect or model false alarm was found in prior runs.
 \* One return effect is shared. listenerObserved records history needed to check
 \* listener outcomes; PromptAgain and the recovery phases retain event order.
-\* Read failures are skip oracles. File commit phases, cancellation, grandchild
-\* delegation, content, and scheduler admission are outside this model.
+\* Read failures are skip oracles. File commit phases, cancellation,
+\* content, and scheduler admission are outside this model.
 \* Model checks do not prove that production code implements the model.
 
+\* PR 2856 round 4: added child eligibility before parent message writes.
+\* Expected failure: a child awaiting a grandchild writes a parent result before
+\* the reducer rejects completion. Invariant: no invalid child writes a result.
+\* Source: accepted completion and finish approval; sink: provider history writes.
+\* SkipChildValidation removes provider preflight. The retry replay uses real
+\* provider storage and Task.approveAsk. Prior reviews and the fix were known.
+\* The delegated status abstracts an outstanding grandchild; content is an oracle.
+\* The approval gap can change an eligible child to delegated before handoff.
+\* Round 4 result: Guarded passes with 103 states. All six variant configs fail
+\* as expected. The invalid-child witness leaks into real UI and API histories
+\* before the fix; shared-reducer preflight stops both writes after the fix.
+\* Property tests cover each persisted status through the provider and the
+\* restored-child completion retry through real approval and persistence.
+\* Totals: 0 covered, 4 added, 4 gap. No new defect beyond the review finding.
+\* Cost: seven TLC configs, about 5 seconds; focused integration adds five cases.
+\* Token cost was not measured. The spec has no new stored variable.
+\* Ownership cleanup expectation: use parentAwaitsChild in the provider gate.
+\* ParentStillAwaitsChild already models this rule. No transition changes are
+\* expected; the 103-state guarded graph and all six variant failures must stay.
+\* Preflight and commit validation remain separate across the async gap.
+\* Cleanup result: all seven configs retain their outcomes and state counts.
+\* No new defect was found. Cost: seven TLC runs and 116 focused tests.
+\* The predicate matrix and provider tests check the implementation; TLC does not.
 EXTENDS Naturals
 
 CONSTANTS Mode
@@ -59,12 +82,14 @@ ParentStillAwaitsChild == parentAwaiting = "child"
 \* A missing parent is represented by parentAwaiting = "none".
 Init == /\ parentAwaiting \in {"child", "none"}
         /\ parentStatus \in ParentStatuses
-        /\ childStatus \in {"active", "interrupted"}
+        /\ childStatus \in {"active", "interrupted", "delegated"}
+        /\ (childStatus = "delegated" => ParentStillAwaitsChild)
         /\ phase = "running"
         /\ listenerObserved = FALSE
 
 \* The handoff oracle applies the shared completion effect in one step.
-ReturnToParent == /\ phase' = IF phase = "retrying" THEN "returnedAfterRetry"
+ReturnToParent == /\ childStatus \in {"active", "interrupted"}
+                  /\ phase' = IF phase = "retrying" THEN "returnedAfterRetry"
                               ELSE "handedOff"
                   /\ parentAwaiting' = "none"
                   /\ parentStatus' = "active"
@@ -91,7 +116,7 @@ ListenerObserve ==
     /\ phase \in {"running", "retrying", "askUser", "completionPending"}
     /\ listenerObserved' = TRUE
     /\ UNCHANGED <<parentAwaiting, parentStatus>>
-    /\ IF (Mode \in {"Guarded", "IgnoreDenial"} /\ ParentStillAwaitsChild)
+    /\ IF (Mode \in {"Guarded", "IgnoreDenial", "SkipChildValidation"} /\ ParentStillAwaitsChild)
            \/ (Mode = "IgnoreParentStatus" /\ parentAwaiting = "child")
            THEN /\ UNCHANGED childStatus
                 /\ phase' = IF phase = "completionPending" THEN "retryable" ELSE phase
@@ -106,7 +131,11 @@ ListenerObserve ==
 \* An approved skip preserves the live child until the listener runs.
 AcceptCompletion ==
     /\ phase = "askUser"
-    /\ IF Mode # "Poison" /\ ParentStillAwaitsChild
+    /\ IF childStatus = "delegated"
+          THEN /\ phase' = IF Mode = "SkipChildValidation" THEN "invalidChildWrite"
+                            ELSE "rejectedChild"
+               /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
+          ELSE IF Mode # "Poison" /\ ParentStillAwaitsChild
           THEN \/ ReturnToParent
                \/ /\ phase' = "completionPending"
                   /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
@@ -129,16 +158,26 @@ PromptAgain ==
     /\ phase' = "retrying"
     /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
 
-Next == AttemptReturn \/ AcceptCompletion \/ ListenerObserve \/ PromptAgain
+\* A finish approval can outlive a new delegation by the same child.
+DelegateDuringApproval ==
+    /\ phase = "askUser"
+    /\ childStatus = "active"
+    /\ ParentStillAwaitsChild
+    /\ childStatus' = "delegated"
+    /\ UNCHANGED <<parentAwaiting, parentStatus, phase, listenerObserved>>
+
+NoInvalidChildWrite == phase # "invalidChildWrite"
+
+Next == DelegateDuringApproval \/ AttemptReturn \/ AcceptCompletion \/ ListenerObserve \/ PromptAgain
 
 \* Closed-task re-prompts remain stuttering steps; live retries now change phase.
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ parentAwaiting \in {"child", "none"}
           /\ parentStatus \in ParentStatuses
-          /\ childStatus \in {"active", "interrupted", "completed"}
+          /\ childStatus \in {"active", "interrupted", "completed", "delegated"}
           /\ phase \in {"running", "retrying", "askUser", "handedOff", "closed", "denied",
-                        "completionPending", "retryable", "returnedAfterRetry"}
+                        "completionPending", "retryable", "returnedAfterRetry", "rejectedChild", "invalidChildWrite"}
           /\ listenerObserved \in BOOLEAN
 
 NoPoisonedCompletion == ~(childStatus = "completed" /\ ParentStillAwaitsChild)

@@ -175,7 +175,7 @@ describe("subtask return production contract (#2677)", () => {
 		await parent?.dispose()
 		await provider?.dispose()
 		vi.restoreAllMocks()
-		await fs.rm(storage, { recursive: true, force: true })
+		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
 
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
@@ -312,4 +312,62 @@ describe("subtask return production contract (#2677)", () => {
 			await vi.waitFor(() => expect(parent?.resumeAfterDelegation).toHaveBeenCalledTimes(1))
 		},
 	)
+	it.each(["active", "interrupted", "delegated", "completed"] as const)(
+		"validates %s children through the provider before parent writes",
+		async (status) => {
+			await provider["taskHistoryStore"].atomicReadAndUpdate("child", (item) => ({ ...item, status }))
+			const before = savedCompletion(storage)
+			const returning = provider.reopenParentFromDelegation({
+				parentTaskId: "parent",
+				childTaskId: "child",
+				completionResultSummary: "result",
+			})
+			if (status === "active" || status === "interrupted") {
+				await expect(returning).resolves.toBe(true)
+				expect(savedCompletion(storage).child.status).toBe("completed")
+				expect(savedCompletion(storage).parent.awaitingChildId).toBeUndefined()
+			} else {
+				await expect(returning).rejects.toThrow("Invalid task status transition")
+				expect(savedCompletion(storage)).toEqual(before)
+			}
+		},
+	)
+
+	it("rejects a resumed delegated child before changing parent messages", async () => {
+		await provider["taskHistoryStore"].upsert(
+			history("grandchild", {
+				parentTaskId: "child",
+				rootTaskId: "parent",
+			}),
+		)
+		await provider["taskHistoryStore"].atomicReadAndUpdate("child", (item) => ({
+			...item,
+			status: "delegated",
+			awaitingChildId: "grandchild",
+			delegatedToId: "grandchild",
+			childIds: ["grandchild"],
+		}))
+		const stored = (await provider.getTaskWithId("child")).historyItem
+		child = await provider.createTaskWithHistoryItem(stored, { startTask: false })
+		await prepareCompletion(child, "delegated-child-finish")
+		const reopening = vi.spyOn(provider, "reopenParentFromDelegation")
+		const presenting = presentAssistantMessage(child, {}).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		await waitForAsk(child, 1, "completion_result")
+		child.approveAsk()
+		await waitForAsk(child, 2, "tool")
+		child.approveAsk()
+		await presenting
+		expect(reopening).toHaveBeenCalledTimes(1)
+		await expect(reopening.mock.results[0].value).rejects.toThrow(
+			"Invalid task status transition: delegated → completed",
+		)
+		const saved = savedCompletion(storage)
+		expect(saved.child.status).toBe("delegated")
+		expect(saved.parent).toMatchObject({ status: "delegated", awaitingChildId: "child" })
+		expect(saved.api).not.toContain("Subtask child completed.")
+		expect(saved.ui).toBe("[]")
+	})
 })
