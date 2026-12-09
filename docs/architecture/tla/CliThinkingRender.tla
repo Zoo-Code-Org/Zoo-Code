@@ -15,14 +15,21 @@
 \* Failure 4: a completed reasoning row is re-added on every snapshot replay;
 \* each re-add copies and republishes the whole message list for a row that
 \* cannot change (PR 2844 thread on useMessageHandlers.ts).
+\* Failure 5: a task switch or a clear task drops the rows from the store, but
+\* a retained finalized mark makes the resumed replay skip, so the resumed
+\* transcript never shows the row again (PR 2844 CR round 2 thread on
+\* CliThinkingRender.tla; the clear sites are usePickerHandlers.ts and
+\* useTaskSubmit.ts).
 \* Invariants: CompletedThinkingCollapsed, StreamingViewVisible, FinalizeLands,
-\* ToolReplayPreserved, FinalizedReplaySkipped.
+\* ToolReplayPreserved, FinalizedReplaySkipped, ResumedFinalRestored.
 \* Variants are in CliThinkingRenderMC.tla. RenderRaw is the old component
 \* (raw view for every row). RenderCollapseAll collapses streaming rows too.
 \* GuardDropsTrue is the old guard (drops the completion of a seen row).
 \* ReplayToolTrue accepts every non-reasoning final: the wrong fix for the
 \* reasoning exemption (PR 2844 thread 1). ReplayFinalizedTrue re-adds a
 \* finalized row: the guard without the finalized-id skip (PR 2844 thread 2).
+\* ResetRetainsFinalized keeps the finalized mark across a task reset: the
+\* clear calls removed (PR 2844 CR round 2 thread).
 \* Model: only the row flag, the seen flags, the tool-row flag, the enriched
 \* flag, the replay-add counter and the render class. The content is not
 \* modeled: the collapsed line carries only a count, so the class split is
@@ -32,10 +39,12 @@
 \* chunk. DroppedFinal fails FinalizeLands at a completion of a seen row.
 \* ToolReplay fails ToolReplayPreserved at a replayed tool final.
 \* ReplayRewrite fails FinalizedReplaySkipped at a replayed completion.
+\* ResetRetainsFinalized fails ResumedFinalRestored at a resumed replay.
 \* Result: the base cfg holds in 4 states. RenderRaw fails in 3 states,
-\* CollapseAll in 2, DroppedFinal in 5, ToolReplay in 5 and ReplayRewrite in
-\* 5 states (TLC stops at the first violation, so the counts differ per
-\* variant). Each variant fails only its named invariant. A first draft let
+\* CollapseAll in 2, DroppedFinal in 5, ToolReplay in 5, ReplayRewrite in
+\* 5 states and ResetRetainsFinalized in 7 states (TLC stops at the first
+\* violation, so the counts differ per variant). Each variant fails only its
+\* named invariant. A first draft let
 \* StreamFresh leave the row unseen, which made DroppedFinal pass vacuously;
 \* the trace needs the id seen before the completion arrives. The re-add
 \* branch is capped at one counterexample (replayAdds = 0 premise) so the
@@ -50,17 +59,22 @@
 \* streaming view; the useMessageHandlers harness proves a completion event of
 \* a seen reasoning id updates the stored row to partial = FALSE, a replayed
 \* command_output final keeps the enriched row, and a replayed completed
-\* reasoning row republishes no state.
-\* Ratchet PR 2844 CR round (2026-12-04 review): added 2 (ToolReplayPreserved
-\* for the test-side thread on useMessageHandlers.test.tsx; FinalizedReplaySkipped
-\* for the finalized-replay thread on useMessageHandlers.ts), covered 0, gap 0.
+\* reasoning row republishes no state. The ref-lifecycle harness proves a
+\* resumed completion re-lands the row after a history-picker task switch and
+\* after the clear-task command.
+\* Ratchet PR 2844 CR rounds: round 1 added 2 (ToolReplayPreserved for the
+\* test-side thread on useMessageHandlers.test.tsx; FinalizedReplaySkipped for
+\* the finalized-replay thread on useMessageHandlers.ts). Round 2 added 1
+\* (ResumedFinalRestored for the reset thread on CliThinkingRender.tla) and
+\* the Reset action. Covered 0, gap 0.
 
 EXTENDS Naturals
 
-CONSTANTS RenderMode,      \* "fixed", "raw" or "collapseall": the component behavior
-          GuardDrops,      \* TRUE: the old guard drops the completion of a seen row
-          ReplayTool,      \* TRUE: the guard accepts a replayed non-reasoning final
-          ReplayFinalized  \* TRUE: the guard re-adds a replayed finalized row
+CONSTANTS RenderMode,             \* "fixed", "raw" or "collapseall": the component behavior
+          GuardDrops,             \* TRUE: the old guard drops the completion of a seen row
+          ReplayTool,             \* TRUE: the guard accepts a replayed non-reasoning final
+          ReplayFinalized,        \* TRUE: the guard re-adds a replayed finalized row
+          ResetRetainsFinalized   \* TRUE: the clear calls keep the finalized mark
 
 VARIABLES partial,    \* the stored row is streaming
           seen,       \* the row id was already seen by the handler
@@ -187,7 +201,24 @@ ToolReplay == /\ seen
                       /\ finalized' = finalized
                       /\ replayAdds' = replayAdds
 
-Next == StreamFresh \/ StreamSeen \/ FinalArrive \/ ToolArrive \/ ToolReplay
+\* A task switch or a clear task. The store drops the rows, so nothing
+\* renders. The two ref sets clear at the clear sites, so a resumed
+\* completion of an old id must land again.
+Reset ==
+   /\ ~partial
+   /\ partial' = FALSE
+   /\ out' = "none"
+   /\ finalSeen' = FALSE
+   /\ toolRow' = FALSE
+   /\ enriched' = TRUE
+   /\ replayAdds' = replayAdds
+   /\ IF ResetRetainsFinalized
+      THEN /\ seen' = seen
+           /\ finalized' = finalized
+      ELSE /\ seen' = FALSE
+           /\ finalized' = FALSE
+
+Next == StreamFresh \/ StreamSeen \/ FinalArrive \/ ToolArrive \/ ToolReplay \/ Reset
 
 Spec == Init /\ [][Next]_Vars
 
@@ -207,5 +238,10 @@ ToolReplayPreserved == ~(toolRow /\ ~enriched)
 \* Safety: a finalized row is never re-added by a replayed completion
 \* (PR 2844 thread on useMessageHandlers.ts).
 FinalizedReplaySkipped == ~(finalized /\ replayAdds > 0)
+
+\* Safety: a completion event after a task reset leaves the row rendered.
+\* A resumed replay that skips leaves out = "none" forever (PR 2844 CR
+\* round 2 thread on CliThinkingRender.tla).
+ResumedFinalRestored == ~(finalSeen /\ out = "none")
 
 ====
