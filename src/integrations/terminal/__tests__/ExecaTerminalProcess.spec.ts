@@ -23,9 +23,20 @@ vitest.mock("ps-tree", () => ({
 	}),
 }))
 
+vitest.mock("../processInfo", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../processInfo")>()
+
+	return {
+		...actual,
+		// Only the ps lookup is mocked; the wrapper-shape check stays real.
+		getProcessArgs: vitest.fn(),
+	}
+})
+
 import { execa } from "execa"
 import psTree from "ps-tree"
 import { ExecaTerminalProcess } from "../ExecaTerminalProcess"
+import { getProcessArgs } from "../processInfo"
 import * as shellUtils from "../../../utils/shell"
 import { BaseTerminal } from "../BaseTerminal"
 import type { RooTerminal } from "../types"
@@ -287,11 +298,67 @@ describe("ExecaTerminalProcess", () => {
 			STAT: "S",
 		})
 
-		const mockPsTree = (rows: PsRow[], error: boolean) => {
+		/** A forked command: the wrapper stays alive to wait for both parts. */
+		const forkCommand = "sleep 5 && echo done"
+
+		/** Root args of a live wrapper shell running that command. */
+		const forkWrapperArgs = "/bin/bash -c sleep 5 && echo done"
+
+		/** A single simple command: the shell execs it, so the root args equal it. */
+		const implicitExecCommand = "node server.js"
+
+		/** Explicit exec form: the command string starts with exec. */
+		const explicitExecCommand = "exec node server.js"
+
+		/** Root args after either replacement: the command, without the shell. */
+		const execRootArgs = "node server.js"
+
+		/**
+		 * Runs the command with the ps-tree callback held back. While the
+		 * refinement is pending, nothing may reach setActiveStream: the
+		 * interface keeps only the first reported pid, because
+		 * ExecaTerminal.runCommand() listens to shell_execution_started with
+		 * once(). The helper then releases the callback and asserts that the
+		 * first reported pid is `expectedPid`.
+		 */
+		const runWithGatedPsTree = async (
+			command: string,
+			rootArgs: string | undefined,
+			rows: PsRow[],
+			error: boolean,
+			expectedPid: number,
+		) => {
+			let releasePsTree: () => void = () => {}
+			const psTreeGate = new Promise<void>((resolveGate) => {
+				releasePsTree = resolveGate
+			})
+
+			vi.mocked(getProcessArgs).mockResolvedValue(rootArgs)
+
 			vi.mocked(psTree).mockImplementation(
-				(_: number, cb: (error: Error | null, children: readonly PsRow[]) => void) =>
-					cb(error ? new Error("ps failed") : null, rows),
+				(_: number, cb: (error: Error | null, children: readonly PsRow[]) => void) => {
+					void psTreeGate.then(() => cb(error ? new Error("ps failed") : null, rows))
+				},
 			)
+
+			const runPromise = terminalProcess.run(command)
+
+			try {
+				// Give run() a chance to (wrongly) report before the refinement resolves.
+				await new Promise<void>((resolveWait) => setTimeout(resolveWait, 50))
+				expect(mockTerminal.setActiveStream).not.toHaveBeenCalled()
+			} finally {
+				releasePsTree()
+			}
+
+			await runPromise
+
+			const firstPidCall = vitest
+				.mocked(mockTerminal.setActiveStream)
+				.mock.calls.find((call) => call[1] !== undefined)
+
+			expect(firstPidCall).toBeDefined()
+			expect(firstPidCall?.[1]).toBe(expectedPid)
 		}
 
 		beforeEach(() => {
@@ -300,11 +367,7 @@ describe("ExecaTerminalProcess", () => {
 		})
 
 		it("reports the actual command pid to the interface, not the wrapper shell pid", async () => {
-			mockPsTree([psRow("54321", String(mockPid))], false)
-
-			await terminalProcess.run("sleep 5")
-
-			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.anything(), 54321)
+			await runWithGatedPsTree(forkCommand, forkWrapperArgs, [psRow("54321", String(mockPid))], false, 54321)
 		})
 
 		it.each([
@@ -315,14 +378,42 @@ describe("ExecaTerminalProcess", () => {
 				error: false,
 				expectedPid: 54321,
 			},
-			{ case: "no child process (shell replaced itself)", rows: [], error: false, expectedPid: mockPid },
+			{ case: "no child process found", rows: [], error: false, expectedPid: mockPid },
 			{ case: "a ps-tree error", rows: [], error: true, expectedPid: mockPid },
 		])("reports the refined pid to the interface for $case", async ({ rows, error, expectedPid }) => {
-			mockPsTree(rows, error)
+			await runWithGatedPsTree(forkCommand, forkWrapperArgs, rows, error, expectedPid)
+		})
 
-			await terminalProcess.run("sleep 5")
+		it("keeps the root pid when the shell replaced itself implicitly and the tree shows a child", async () => {
+			// `bash -c "node server.js"` execs the single simple command: the
+			// root pid IS the command pid and its args equal the command, so
+			// the spawned sleep is a grandchild, not the command.
+			await runWithGatedPsTree(
+				implicitExecCommand,
+				execRootArgs,
+				[psRow("54321", String(mockPid))],
+				false,
+				mockPid,
+			)
+		})
 
-			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.anything(), expectedPid)
+		it("keeps the root pid after an explicit exec replacement and the tree shows a child", async () => {
+			// After `exec node server.js` the root args lost the wrapper shape
+			// (`<shell> -c <command>`): the root pid IS the command pid.
+			await runWithGatedPsTree(
+				explicitExecCommand,
+				execRootArgs,
+				[psRow("54321", String(mockPid))],
+				false,
+				mockPid,
+			)
+		})
+
+		it("refines to the child when the root-args lookup is unavailable (previous behavior)", async () => {
+			// Without a root-args check the refinement keeps the fork-case
+			// behavior: the replaced-shell case needs a POSIX shell, and every
+			// POSIX platform ships ps.
+			await runWithGatedPsTree(forkCommand, undefined, [psRow("54321", String(mockPid))], false, 54321)
 		})
 	})
 })
