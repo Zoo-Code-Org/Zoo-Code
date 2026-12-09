@@ -22,7 +22,7 @@
 \* Expected before the run: the base config passes; WrongSource fails
 \* ClipboardHoldsTrueLast; Silent fails ActivationInforms; EarlyToast fails
 \* FeedbackAfterSettle; Race fails ClipboardHoldsTrueLast.
-\* Result: base passed in 8016 distinct states at completion (check.sh prints
+\* Result: base passed in 11864 distinct states at completion (check.sh prints
 \* the first progress line, which is lower). WrongSource violated
 \* ClipboardHoldsTrueLast (1815-state search). Silent violated
 \* ActivationInforms (1644-state search). EarlyToast violated
@@ -39,7 +39,7 @@
 \* Not modeled: transcript growth after the last press. Each capture is a
 \* snapshot at its press. Growth between two presses is modeled (Grow).
 \* Whitespace-only assistant content is modeled as the empty text "".
-\* Cost: 8016 distinct states (base cfg), under 2 minutes for all five cfgs.
+\* Cost: 11864 distinct states (base cfg), under 2 minutes for all five cfgs.
 \* Review ratchet (PR #2851 round 1): 0 covered, 3 added, 1 gap.
 \* Added: FeedbackAfterSettle + EarlyToast (threads 4806581588, 4806581576).
 \* Added: overlapping activations, Grow, OrderedResolve + Race (thread
@@ -47,6 +47,14 @@
 \* Gap: the followup, TODO and picker views do not render the toast row
 \* (thread 4806581567). That is a property of the render tree, not of this
 \* interleaving. App.test.tsx pins it.
+\* Review ratchet (PR #2851 round 2): 0 covered, 1 added, 2 gap.
+\* Added: Resolve settles the oldest pending activation, so every queued
+\* write settles (thread PRRT_kwDOSK-bwM7AEJFG). The old Resolve died with
+\* acts[1], so the base model could not check a second queued write.
+\* Gap: the unmount-hygiene and countdown-mock findings (App.test.tsx,
+\* threads PRRT_kwDOSK-bwM7AEJE- and PRRT_kwDOSK-bwM7AEJE7) are test-scope;
+\* the specs model product behavior. The countdown fix got its own spec
+\* (CliFollowupCountdown).
 
 EXTENDS Naturals, Sequences
 
@@ -129,10 +137,14 @@ Settle(k, o, toast) ==
        ELSE UNCHANGED << clipboard, clipWritten >>
 
 \* Fixed: activations settle in press order, so the newest capture is the
-\* last write to reach the clipboard.
+\* last write to reach the clipboard. Resolve settles the oldest pending
+\* activation, so every queued write settles and the press order holds for
+\* activations after the first (PR #2851 round 2).
 Resolve ==
-    IF Len(acts) = 0 THEN FALSE
-    ELSE \E o \in OutcomeOf(acts[1]) : Settle(1, o, TRUE)
+    \E k \in 1..Len(acts) :
+        /\ acts[k].outcome = "pending"
+        /\ \A j \in 1..(k - 1) : acts[j].outcome /= "pending"
+        /\ \E o \in OutcomeOf(acts[k]) : Settle(k, o, TRUE)
 
 Next == Activate \/ Grow \/ Resolve
 

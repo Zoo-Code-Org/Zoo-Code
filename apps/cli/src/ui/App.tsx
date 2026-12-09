@@ -211,6 +211,9 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 	const { cancelCountdown } = useFollowupCountdown({
 		pendingAsk,
 		onAutoSubmit: handleSubmit,
+		// A toast replaces the countdown row in every hint row; hold the
+		// countdown while it hides the counter (PR #2851 round 2).
+		paused: currentToast !== null,
 	})
 
 	// Initialize picker handlers hook
