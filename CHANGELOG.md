@@ -1,5 +1,43 @@
 # Zoo Code Changelog
 
+## [3.100.0]
+
+- **Stable long conversations:** Save large conversation histories with far less memory. Keep big streamed tool arguments, history merges, and task metrics responsive as transcripts grow.
+- **New models and provider controls:** Use Z.AI GLM-5.4 with a 1M context window and Amazon Ergo 1.0 in Bedrock. Address Azure AI Foundry models by deployment name on native OpenAI.
+- **More dependable tool calls and settings:** Keep provider reasoning intact through Bedrock and Gemini proxy tool calls. Keep the context window field editable after you clear it.
+
+### Stable Long Conversations
+
+- Fix: Stop saving a large conversation history from exhausting the extension host heap (#2721 by @cartridgebasic, PR #2722 by @cartridgebasic)
+- Fix: Keep large streamed tool arguments responsive by throttling partial JSON parsing and parsing the final argument in full (#2725 by @cartridgebasic, PR #2726 by @cartridgebasic)
+- Fix: Keep history merges and task metrics bounded on long transcripts with indexed timestamp buckets and direct usage and cost reads (#2727 by @cartridgebasic, PR #2728 by @cartridgebasic)
+
+### Models and Provider Controls
+
+- Add Z.AI GLM-5.4 with a 1M context window in place of the 128K default (#2683 by @bradgillap, PR #2775 by @georgedorn)
+- Add an optional custom deployment name for the native OpenAI provider, so gateways such as Azure AI Foundry can address models by deployment name (PR #2507 by @app/zoomote)
+- Add Amazon Ergo 1.0 in Bedrock. It requires Global inference, or a US region with cross-region inference (#2814 by @app/zoomote, PR #2815 by @app/zoomote)
+- Fix: Preserve provider reasoning across Bedrock tool calls and keep MiniMax thinking-block signatures intact (#1665 by @LouisClt, PR #2796 by @LouisClt)
+- Fix: Preserve Gemini thought signatures through proxy tool calls, so Vertex AI no longer rejects the next turn with an invalid thought signature error (#2304 by @webxia123, PR #2643 by @edelauna)
+
+### Reliability and Settings
+
+- Fix: Collapse PostHog exceptions for the same API error that occur less than 30 seconds apart (#513 by @edelauna, PR #2330 by @app/zoomote)
+- Fix: Keep the context window field editable after a user clears it, so unknown OpenAI Compatible models no longer reset it to 128000 (#2774 by @PxlKnd, PR #2791 by @muzman123)
+
+### Testing, CI, and Repository Automation
+
+- Start the coding-task evaluation framework for contributors, which is still in progress. It grades real Zoo Code runs, repeats them, and compares two commits in one report (#2084 by @edelauna, PR #2154 by @edelauna)
+- Run coding evaluations from GitHub Actions with environment approval for one exact candidate commit, keep results and traces for 90 days, and treat the report as advisory (PR #2781 by @edelauna)
+- Fix: Keep extension-host code out of the webview dependency graph, so the dev webview no longer stays blank on a cold Vite cache (#2789 by @rrewll, PR #2790 by @rrewll)
+- Add memory-safe Vitest settings for local Docker runs (PR #2757 by @app/zoomote)
+- Isolate focus tracker tests from leaked activations (PR #2795 by @simurg79)
+- Move the release kickoff cron to 17:23 UTC (#2767 by @app/zoomote, PR #2768 by @app/zoomote)
+
+### Housekeeping
+
+- Merge the previous v3.98.3 release preparation after its publication; this is prior-release housekeeping, not a v3.100.0 feature (PR #2765 by @app/zoomote)
+
 ## [3.98.3]
 
 ### Security and Reliability

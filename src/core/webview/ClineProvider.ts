@@ -157,6 +157,8 @@ import {
 	LifecycleTransitionError,
 	repinTaskProfilePin,
 	restoredProfileOriginOf,
+	parentAwaitsChild,
+	parentStillAwaitsChild,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
@@ -440,7 +442,7 @@ export class ClineProvider
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
-	public readonly latestAnnouncementId = "nov-2026-v3.98.2-pass-gemini-responses-fixes" // v3.98.2 Zoo Pass, Gemini models, Responses API, and provider fixes
+	public readonly latestAnnouncementId = "dec-2026-v3.100.0-long-chats-models-fixes" // v3.100.0 stable long chats, model/provider controls, and fixes
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
 
@@ -565,9 +567,16 @@ export class ClineProvider
 				// saveClineMessages() omits the status field for top-level tasks, which causes
 				// the store's merge to preserve a stale "interrupted" status after completion.
 				// interrupted → completed is a valid VALID_TRANSITIONS path.
+				// A child whose parent still awaits it is exempt (#2677): recording it
+				// "completed" outside completeDelegatedChild makes every later
+				// attempt_completion skip the handoff as a stale replay.
 				try {
 					const existing = this.taskHistoryStore.get(taskId)
-					if (existing && existing.status !== "completed") {
+					if (
+						existing &&
+						existing.status !== "completed" &&
+						!parentStillAwaitsChild(existing, (parentId) => this.taskHistoryStore.get(parentId))
+					) {
 						await this.updateTaskHistory({ ...existing, status: "completed" })
 					}
 				} catch (err) {
@@ -5459,17 +5468,20 @@ export class ClineProvider
 			// (setting status → "active", awaitingChildId → undefined) while the user was
 			// approving the subtask finish.  If the parent no longer awaits this child,
 			// routing output back would corrupt an unrelated task.
-			if (
-				this.cancelledDelegationChildIds.has(childTaskId) ||
-				(historyItem.status !== "delegated" && historyItem.status !== "active") ||
-				historyItem.awaitingChildId !== childTaskId
-			) {
+			if (this.cancelledDelegationChildIds.has(childTaskId) || !parentAwaitsChild(historyItem, childTaskId)) {
 				this.log(
 					`[reopenParentFromDelegation] Aborting: parent ${parentTaskId} is no longer delegated to child ${childTaskId} ` +
 						`(status=${historyItem.status}, awaitingChildId=${historyItem.awaitingChildId})`,
 				)
 				return false
 			}
+
+			if (!childHistory) {
+				return false
+			}
+			// Validate with the shared reducer before writing parent messages. Approval
+			// can outlive a child delegation. The atomic update validates again at commit.
+			completeDelegatedChild(historyItem, childHistory, completionResultSummary)
 
 			let parentClineMessages: ClineMessage[] = []
 			try {

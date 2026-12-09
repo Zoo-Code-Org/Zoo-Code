@@ -23,6 +23,8 @@ export {
 	LifecycleTransitionError,
 	repinTaskProfilePin,
 	restoredProfileOriginOf,
+	parentAwaitsChild,
+	parentStillAwaitsChild,
 	settleRejectedCreateSubtaskAction,
 	type HistoryItemStatus,
 	type RestoreProfileOrigin,

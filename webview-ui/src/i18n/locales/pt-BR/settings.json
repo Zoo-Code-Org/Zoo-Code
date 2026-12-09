@@ -1031,7 +1031,9 @@
 		"modelNotAllowed": "O modelo '{{model}}' não é permitido para o provedor '{{provider}}' pela sua organização",
 		"profileInvalid": "Este perfil contém um provedor ou modelo que não é permitido pela sua organização",
 		"qwenCodeOauthPath": "Você deve fornecer um caminho válido de credenciais OAuth",
-		"zooGatewaySignIn": "Faça login no Zoo Code para usar o Zoo Gateway."
+		"zooGatewaySignIn": "Faça login no Zoo Code para usar o Zoo Gateway.",
+		"bedrockErgoArnInference": "Para Amazon Ergo 1.0, ative \"{{globalOption}}\" ou use um ARN em uma região dos EUA com \"{{crossRegionOption}}\".",
+		"bedrockErgoInference": "Para Amazon Ergo 1.0, ative \"{{globalOption}}\" ou selecione uma região dos EUA com \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Digite a chave API...",
