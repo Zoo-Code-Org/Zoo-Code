@@ -20,6 +20,7 @@ import {
 	RooCodeEventName,
 	TaskCommandName,
 	isSecretStateKey,
+	PROVIDER_SETTINGS_KEYS,
 	IpcOrigin,
 	IpcMessageType,
 	TASK_START_FAILURE_ERROR_CODE,
@@ -646,9 +647,47 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	// Global Settings Management
 
 	public getConfiguration(): RooCodeSettings {
-		return Object.fromEntries(
+		const values = Object.fromEntries(
 			Object.entries(this.sidebarProvider.getValues()).filter(([key]) => !isSecretStateKey(key)),
 		)
+		// The per-view record is this machine's map of every view's buffer, not a setting: an extension
+		// holding the API must not be handed it as configuration, and dropping it here covers both the
+		// shared copy and the copy this view's buffer merged in.
+		delete values.viewStates
+		const apiConfiguration = values.apiConfiguration
+		// The secret storage keys are keys of ProviderSettings (SecretState in
+		// packages/types/src/global-settings.ts), so a profile-shaped value can carry a secret that the
+		// top-level filter above cannot see: getValues() merges this view's restored apiConfiguration,
+		// and any extension holding the API could read a key that a profile happened to save. Strip the
+		// nested secrets, and hand the merged object back untouched when there is nothing to strip, so
+		// readers that compare identity are not disturbed. A value that is absent, a primitive, or an
+		// array is not a profile-shaped object and is left alone.
+		if (!apiConfiguration || typeof apiConfiguration !== "object" || Array.isArray(apiConfiguration)) {
+			return values
+		}
+		const visibleApiConfiguration = Object.fromEntries(
+			Object.entries(apiConfiguration).filter(([key]) => !isSecretStateKey(key)),
+		)
+		// apiConfiguration is this view's own buffer, so the profile in the bag is the one the view
+		// pinned, and it is the provider the extension is actually using. Its non-secret fields are
+		// layered over the shared settings - the rule getStateToPostToWebview follows - and the
+		// shared fields stand as the fallback when the view holds no pin. Only declared provider
+		// settings keys are layered: a stored profile also carries its own id, which is not a
+		// setting and must not reach the top level.
+		const pinnedFields = Object.fromEntries(
+			Object.entries(visibleApiConfiguration).filter(([key]) =>
+				PROVIDER_SETTINGS_KEYS.includes(key as keyof ProviderSettings),
+			),
+		)
+		const configuration = { ...values, ...pinnedFields }
+		// Nothing was stripped when the key counts agree, so the merged profile object is handed back
+		// as it is; otherwise the filtered one replaces it, and the profile value is not rebuilt
+		// when there was nothing to strip, so readers that compare identity are undisturbed.
+		if (Object.keys(visibleApiConfiguration).length === Object.keys(apiConfiguration).length) {
+			return configuration
+		}
+		configuration.apiConfiguration = visibleApiConfiguration
+		return configuration
 	}
 
 	/**
