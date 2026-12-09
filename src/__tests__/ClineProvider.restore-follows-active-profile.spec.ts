@@ -61,6 +61,29 @@
 //     error while the restore still continues (the repin wrapper logs the
 //     failure; pre-fix, the pin write error aborted the restore) (PR 2649 CR
 //     round on 414e8fc9, Regression Evidence check).
+//     Round on b5d9729c7: the write path is now disk-first (updateOnDiskRecord),
+//     so the invalidation race is gone; the surviving scenarios are the abort
+//     skip (17) and the deleted-on-disk record (18).
+// 17. A re-pin that outlived the queue timeout lands after the caller continued,
+//     so the running task and the stored pin carry different profiles (PR 2649 CR
+//     round on b5d9729c7, ClineProvider.ts:1747; the write honors the restore's
+//     abort signal before it commits, and a skipped write keeps the saved pin).
+// 18. The re-pin recreates a task record another window deleted on disk, so the
+//     history entry returns without its conversation (PR 2649 CR round on
+//     b5d9729c7, ClineProvider.ts:3966; the write re-reads the task file under
+//     the store lock and never creates one).
+// 19. An automatic parent reopen or delegation rollback re-pins the parent to the
+//     globally active profile - the delegated child's task-local profile its own
+//     restore re-activated - instead of keeping the parent's saved pin (PR 2649 CR
+//     round on b5d9729c7, ClineProvider.ts:1679; the retain-saved policy).
+// 20. A timed-out activation publishes its profile name and settings after the
+//     caller continued, because the abort was only checked before the
+//     profile-list read (PR 2649 CR round on b5d9729c7, ClineProvider.ts:1691;
+//     the signal is re-checked after the read, before the publish).
+// 21. Deleting the active profile leaves it in the settings store, so the
+//     fallback activation re-reads it and adds it back to the profile list (PR
+//     2649 CR round on b5d9729c7, ClineProvider.ts:2666; the store deletion
+//     runs before the metadata refresh and the fallback activation).
 //
 // Red-verify: tests 1 and 3 fail on pre-fix code because the restore block
 // activates the stale pin unconditionally. Test 6 fails because the rejected
@@ -153,8 +176,9 @@ vi.mock("../core/task/Task", async (importOriginal) => {
 import { ClineProvider } from "../core/webview/ClineProvider"
 import { Task } from "../core/task/Task"
 import { TaskHistoryStore } from "../core/task-persistence/TaskHistoryStore"
+import { makeExtensionContext } from "../test-utils/vscode"
 import type { ProviderSettingsEntry } from "@roo-code/types"
-import type { RawConfigNamePresence } from "../core/config/ProviderSettingsManager"
+import { ProviderSettingsManager, type RawConfigNamePresence } from "../core/config/ProviderSettingsManager"
 import { makeProviderStub } from "./helpers/provider-stub"
 
 function makeHistoryItem(apiConfigName: string, extra: Partial<HistoryItem> = {}): HistoryItem {
@@ -183,14 +207,15 @@ interface RestoreHarnessOptions {
 	failRepinWith?: Error
 	/** Reject the FIRST atomic re-pin write with this error (the lost-cache race). */
 	failRepinOnceWith?: Error
+	/** Hold the re-pin's store write before its updater runs (abort-in-flight test). */
+	holdRepinRecord?: { promise: Promise<void> }
 	/** Real store to read history through and to persist with the real write path. */
 	taskHistoryStore?: TaskHistoryStore
 	/** Tasks pre-seeded into the provider's real TaskRegistry (stack order). */
 	tasks?: Task[]
 	/** Hook fired when the restore reads the profile list, while it is in flight. */
 	onListConfig?: () => void
-	/**
-	 * Replace the activation double's body. `record` is the default bookkeeping
+	/** Replace the activation double's body. `record` is the default bookkeeping
 	 * (timeline entry + effective-profile swap) the plain double performs.
 	 */
 	activateUnlockedImpl?: (
@@ -198,6 +223,8 @@ interface RestoreHarnessOptions {
 		signal: AbortSignal | undefined,
 		record: (name: string) => void,
 	) => Promise<void>
+	/** Bind the REAL activateProviderProfileUnlocked instead of the recording double. */
+	useRealActivation?: boolean
 	/** Whether the webview is launched (repin broadcasts then reach the webview). */
 	isViewLaunched?: boolean
 }
@@ -233,15 +260,30 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 	)
 	const log = vi.fn()
 	const updateTaskHistoryMock = vi.fn(async () => [])
+	// The real activateProviderProfileUnlocked reads the profile settings through
+	// the manager's activateProfile; the double returns the activated shape.
+	const activateProfileMock = vi.fn(async (args: { name: string }) => ({
+		name: args.name,
+		id: `id-of-${args.name}`,
+	}))
 	// In-memory record store for the atomic re-pin patch. The updater receives the
 	// current record and its result becomes the stored record, mirroring the real
 	// store's read-update-write under one lock.
 	const records = new Map<string, HistoryItem>()
 	let repinCalls = 0
 	const invalidate = vi.fn(async () => {})
-	const atomicReadAndUpdate = vi.fn(
-		async (taskId: string, updater: (current: HistoryItem) => HistoryItem): Promise<HistoryItem[]> => {
+	// The store's update-on-disk path: the records map stands in for the on-disk
+	// record (the real updateOnDiskRecord re-reads the file under the store lock and
+	// never creates one), so a record deleted on disk yields undefined and the
+	// caller keeps the saved pin.
+	const updateOnDiskRecord = vi.fn(
+		async (taskId: string, updater: (current: HistoryItem) => HistoryItem): Promise<HistoryItem | undefined> => {
 			timeline.push("repin")
+			if (options.holdRepinRecord) {
+				// Hold the write before its updater runs, so the restore's abort can
+				// land while the re-pin is in flight.
+				await options.holdRepinRecord.promise
+			}
 			if (options.failRepinWith) {
 				throw options.failRepinWith
 			}
@@ -250,11 +292,12 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 			}
 			const current = records.get(taskId)
 			if (!current) {
-				throw new Error(`[TaskHistoryStore] atomicReadAndUpdate: task ${taskId} not found in cache`)
+				records.delete(taskId)
+				return undefined
 			}
 			const updated = updater(current)
 			records.set(taskId, updated)
-			return [updated]
+			return updated
 		},
 	)
 	const getState = vi.fn(async () => {
@@ -273,7 +316,13 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 	})
 
 	const provider = makeProviderStub({
-		contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
+		contextProxy: {
+			globalStorageUri: { fsPath: "/tmp" },
+			getValues: vi.fn(() => ({})),
+			setValue: vi.fn(async () => {}),
+			setValues: vi.fn(async () => {}),
+			setProviderSettings: vi.fn(async () => {}),
+		},
 		tasks: options.tasks,
 	})
 
@@ -282,7 +331,9 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 		log,
 		updateGlobalState: vi.fn(async () => {}),
 		getGlobalState,
-		["activateProviderProfileUnlocked"]: activateProviderProfileUnlocked,
+		...(options.useRealActivation
+			? { ["activateProviderProfileUnlocked"]: ClineProvider.prototype["activateProviderProfileUnlocked"] }
+			: { ["activateProviderProfileUnlocked"]: activateProviderProfileUnlocked }),
 		// The real queue machinery, bound to the stub so the restore's serialization
 		// semantics (and the concurrent-switch ordering) are exercised for real.
 		enqueueProviderProfileMutation: ClineProvider.prototype["enqueueProviderProfileMutation"],
@@ -293,12 +344,19 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 		taskHistoryStore: options.taskHistoryStore ?? {
 			get: (taskId: string) => records.get(taskId),
 			invalidate,
-			atomicReadAndUpdate,
+			updateOnDiskRecord,
 		},
-		providerSettingsManager: { listConfig, getRawConfigNamePresence },
+		providerSettingsManager: {
+			listConfig,
+			getRawConfigNamePresence,
+			activateProfile: activateProfileMock,
+			deleteConfig: vi.fn(async () => {}),
+		},
 		providerProfileMutationQueue: Promise.resolve(),
 		isViewLaunched: options.isViewLaunched ?? false,
 		postMessageToWebview: vi.fn(async () => {}),
+		postStateToWebview: vi.fn(async () => {}),
+		emit: vi.fn(),
 		addClineToStack: vi.fn(async () => {}),
 		getPendingEditOperation: vi.fn(() => undefined),
 		taskCreationCallback: vi.fn(),
@@ -310,15 +368,19 @@ function makeRestoreHarness(options: RestoreHarnessOptions) {
 	// AGENTS.md ask; element access keeps the real signature without a cast.
 	const createTaskWithHistoryItemUnlocked = ClineProvider.prototype["createTaskWithHistoryItemUnlocked"]
 
-	const runRestore = (historyItem: HistoryItem) =>
-		createTaskWithHistoryItemUnlocked.call(provider, historyItem, { startTask: false })
+	const runRestore = (
+		historyItem: HistoryItem,
+		restoreOptions?: { profileRestorePolicy?: "follow-active" | "retain-saved" },
+	) => createTaskWithHistoryItemUnlocked.call(provider, historyItem, { startTask: false, ...restoreOptions })
 
 	return {
 		runRestore,
 		provider,
 		activateProviderProfileUnlocked,
+		activateProfile: activateProfileMock,
+		contextProxy: provider.contextProxy,
 		updateTaskHistory: updateTaskHistoryMock,
-		repin: atomicReadAndUpdate,
+		repin: updateOnDiskRecord,
 		invalidate,
 		records,
 		getRawConfigNamePresence,
@@ -650,63 +712,120 @@ describe("ClineProvider restore follows the active profile", () => {
 		)
 	})
 
-	it("re-pins through invalidate and retry when the store cache lost the record", async () => {
-		// The restore's re-pin can race a store invalidation: the first
-		// atomicReadAndUpdate rejects with the not-found-in-cache error, the caller
-		// invalidates once and retries, and the refreshed pin is persisted (PR 2649
-		// CR round on 414e8fc9, Regression Evidence check).
-		const harness = makeRestoreHarness({
-			profiles: [
-				{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
-				{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
-			],
-			activeProfileName: "provider-2",
-			failRepinOnceWith: new Error("[TaskHistoryStore] atomicReadAndUpdate: task task-1 not found in cache"),
-		})
-		harness.records.set("task-1", makeHistoryItem("provider-1"))
+	it("keeps the saved pin when the restore aborts before the re-pin", async () => {
+		// The re-pin honors the restore's abort signal before it commits: a re-pin
+		// that outlived the queue timeout cannot land after the caller continued,
+		// so the running task and the stored pin stay consistent (PR 2649 CR round
+		// on b5d9729c7, ClineProvider.ts:1747).
+		// Real timers with a short override of the queue-timeout constant: fake
+		// timers do not pump the callback's microtask chain between jumps.
+		const originalTimeout = ClineProvider.PENDING_OPERATION_TIMEOUT_MS
+		Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", { value: 100, configurable: true })
+		try {
+			let releaseListConfig!: () => void
+			const listConfigHeld = new Promise<void>((resolve) => {
+				releaseListConfig = resolve
+			})
+			const harness = makeRestoreHarness({
+				profiles: [
+					{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
+					{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
+				],
+				activeProfileName: "provider-2",
+			})
+			harness.records.set("task-1", makeHistoryItem("provider-1"))
+			// Hold the restore's profile-list read: the queue timeout fires while the
+			// callback is parked, the caller aborts, and only then does the read run.
+			vi.mocked(harness.listConfig).mockImplementation(async () => {
+				await listConfigHeld
+				return [
+					{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
+					{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
+				] as ProviderSettingsEntry[]
+			})
 
-		await harness.runRestore(makeHistoryItem("provider-1"))
+			const restore = harness.runRestore(makeHistoryItem("provider-1"))
+			// The queue timeout fires while the read is parked; the caller aborts and
+			// its bounded settle wait also runs out.
+			await new Promise((resolve) => setTimeout(resolve, ClineProvider.PENDING_OPERATION_TIMEOUT_MS * 2 + 30))
+			// Release: the callback proceeds through the decision, whose abort check
+			// now fires (the repinTaskProfile abort check is the second guard).
+			releaseListConfig()
+			await restore
+			// Let the resumed callback's microtasks settle so a post-abort re-pin (if
+			// the guards were missing) is observable before the asserts run.
+			await new Promise((resolve) => setTimeout(resolve, 10))
 
-		expect(harness.repin).toHaveBeenCalledTimes(2)
-		// The invalidate ran exactly once, between the failed first write and the
-		// successful retry (invocationCallOrder pins the sequencing).
-		expect(harness.invalidate).toHaveBeenCalledTimes(1)
-		expect(harness.invalidate.mock.invocationCallOrder[0]).toBeGreaterThan(
-			vi.mocked(harness.repin).mock.invocationCallOrder[0],
-		)
-		expect(harness.invalidate.mock.invocationCallOrder[0]).toBeLessThan(
-			vi.mocked(harness.repin).mock.invocationCallOrder[1],
-		)
-		expect(harness.records.get("task-1")?.apiConfigName).toBe("provider-2")
-		expect(constructedHistoryItem()?.apiConfigName).toBe("provider-2")
-		expect(harness.log).not.toHaveBeenCalledWith(expect.stringContaining("Failed to persist re-pinned profile"))
+			// No store write happened, and the saved pin survives on the constructed
+			// task: no pin mismatch between the persisted record and the running task.
+			expect(harness.repin).not.toHaveBeenCalled()
+			expect(harness.records.get("task-1")?.apiConfigName).toBe("provider-1")
+			expect(constructedHistoryItem()?.apiConfigName).toBe("provider-1")
+			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Continuing with current configuration."))
+		} finally {
+			Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", {
+				value: originalTimeout,
+				configurable: true,
+			})
+		}
 	})
 
-	it("continues the restore when the record is still missing after the cache invalidate", async () => {
-		// Companion to the invalidate-and-retry path: when the record is gone even
-		// after the invalidate, the post-invalidate re-check rethrows the original
-		// not-found error and the restore must still reach Task construction (PR
-		// 2649 CR round on 414e8fc9, Regression Evidence check).
+	it("does not recreate the task record when it was deleted on disk", async () => {
+		// The re-pin writes the on-disk record, never a new one: a task another
+		// window deleted while this window restored it is not resurrected without
+		// its conversation, and the restore keeps the saved pin so the running task
+		// and the store stay consistent (PR 2649 CR round on b5d9729c7,
+		// ClineProvider.ts:3966).
 		const harness = makeRestoreHarness({
 			profiles: [
 				{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
 				{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
 			],
 			activeProfileName: "provider-2",
-			failRepinWith: new Error("[TaskHistoryStore] atomicReadAndUpdate: task task-1 not found in cache"),
 		})
 
 		await expect(harness.runRestore(makeHistoryItem("provider-1"))).resolves.toBeDefined()
 
-		// The retry never ran: the missing record rethrew after the post-invalidate
-		// re-check, so only the first write attempt and the invalidate happened.
 		expect(harness.repin).toHaveBeenCalledTimes(1)
-		expect(harness.invalidate).toHaveBeenCalledTimes(1)
+		expect(harness.records.size).toBe(0)
 		expect(vi.mocked(Task).mock.calls.length).toBe(1)
-		expect(constructedHistoryItem()?.apiConfigName).toBe("provider-2")
+		// The re-pin was skipped, so the saved pin survives on the constructed task.
+		expect(constructedHistoryItem()?.apiConfigName).toBe("provider-1")
 		expect(harness.log).toHaveBeenCalledWith(
-			expect.stringContaining("Failed to persist re-pinned profile 'provider-2'"),
+			expect.stringContaining("Skipped re-pinning task task-1 to 'provider-2'"),
 		)
+	})
+
+	it("keeps the parent's saved pin when the reopen policy is retain-saved", async () => {
+		// The automatic parent reopen and delegation rollback are not history
+		// navigation: the delegated child's restore re-activated the child's
+		// task-local profile globally, so the follow-active policy would save that
+		// profile over the parent's own saved pin. The retain-saved policy
+		// re-activates the parent's pin instead (PR 2649 CR round on b5d9729c7,
+		// ClineProvider.ts:1679).
+		const harness = makeRestoreHarness({
+			profiles: [
+				{ name: "provider-1", apiProvider: providerIdentifiers.anthropic },
+				{ name: "provider-2", apiProvider: providerIdentifiers.openrouter },
+			],
+			activeProfileName: "provider-2",
+		})
+		harness.records.set("task-1", makeHistoryItem("provider-1"))
+
+		await harness.runRestore(makeHistoryItem("provider-1"), { profileRestorePolicy: "retain-saved" })
+
+		// The parent's own pin is re-activated and the pin is never refreshed.
+		expect(harness.activateProviderProfileUnlocked).toHaveBeenCalledWith(
+			{ name: "provider-1" },
+			expect.objectContaining({ persistTaskHistory: false }),
+			expect.any(AbortSignal),
+		)
+		expect(harness.repin).not.toHaveBeenCalled()
+		expect(constructedHistoryItem()?.apiConfigName).toBe("provider-1")
+		expect(constructedTaskConfig()?.apiConfiguration).toStrictEqual({
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId: "model-of-provider-1",
+		})
 	})
 
 	it("posts the re-pinned item to the webview when the view is launched", async () => {
@@ -736,7 +855,10 @@ describe("ClineProvider restore follows the active profile", () => {
 		// handler, so restoration exited before the Task was constructed, and the
 		// runToCompletion callback could still switch the profile after the caller
 		// received the error (PR 2649 CR round on 414e8fc9, ClineProvider.ts:1627).
-		vi.useFakeTimers()
+		// Real timers with a short override of the queue-timeout constant: fake
+		// timers do not pump the callback's microtask chain between jumps.
+		const originalTimeout = ClineProvider.PENDING_OPERATION_TIMEOUT_MS
+		Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", { value: 100, configurable: true })
 		try {
 			let releaseActivation!: () => void
 			const activationHeld = new Promise<void>((resolve) => {
@@ -755,10 +877,10 @@ describe("ClineProvider restore follows the active profile", () => {
 			})
 
 			const restore = harness.runRestore(makeHistoryItem("provider-1"))
-			// Fire the queue timeout while the activation is still held.
-			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
-			// The restore's catch aborts the callback and waits for the queue entry;
-			// releasing now lets the aborted callback settle without mutating.
+			// The queue timeout fires while the activation is held; the caller aborts
+			// the callback and its bounded settle wait also runs out.
+			await new Promise((resolve) => setTimeout(resolve, ClineProvider.PENDING_OPERATION_TIMEOUT_MS * 2 + 30))
+			// The aborted callback settles without mutating once released.
 			releaseActivation()
 			await restore
 
@@ -774,7 +896,10 @@ describe("ClineProvider restore follows the active profile", () => {
 				apiModelId: "model-of-provider-1",
 			})
 		} finally {
-			vi.useRealTimers()
+			Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", {
+				value: originalTimeout,
+				configurable: true,
+			})
 		}
 	})
 
@@ -804,6 +929,277 @@ describe("ClineProvider restore follows the active profile", () => {
 			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Continuing with current configuration."))
 		} finally {
 			vi.useRealTimers()
+		}
+	})
+
+	it("stops late activation writes when the restore times out", async () => {
+		// The REAL activation path is exercised: the activation's profile-list read
+		// is held past the queue timeout and the grace period, and after it returns
+		// the abort re-check stops the publish, so the timed-out profile name and
+		// settings never reach the context (PR 2649 CR round on b5d9729c7,
+		// ClineProvider.ts:1691; the double's own signal check cannot show this).
+		// Real timers with a short override of the queue-timeout constant: fake
+		// timers do not pump the callback's microtask chain between jumps.
+		const originalTimeout = ClineProvider.PENDING_OPERATION_TIMEOUT_MS
+		Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", { value: 100, configurable: true })
+		try {
+			let releasePublishRead!: () => void
+			const publishReadHeld = new Promise<void>((resolve) => {
+				releasePublishRead = resolve
+			})
+			let listConfigCalls = 0
+			const harness = makeRestoreHarness({
+				profiles: [{ name: "provider-1", apiProvider: providerIdentifiers.anthropic }],
+				activeProfileName: "provider-1",
+				useRealActivation: true,
+			})
+			vi.mocked(harness.listConfig).mockImplementation(async () => {
+				listConfigCalls += 1
+				if (listConfigCalls === 2) {
+					// The activation's publishing read: hold it past the timeout and the
+					// grace period.
+					await publishReadHeld
+				}
+				return [{ name: "provider-1", apiProvider: providerIdentifiers.anthropic }] as ProviderSettingsEntry[]
+			})
+
+			const restore = harness.runRestore(makeHistoryItem("provider-1"))
+			// The queue timeout fires while the publishing read is held; the caller
+			// aborts the callback and its bounded settle wait also runs out. The
+			// override makes both 100 ms, so 400 ms of real time covers them.
+			await new Promise((resolve) => setTimeout(resolve, 400))
+			// Release the held read: the real activation resumes and must stop at its
+			// post-read abort re-check, before any publish.
+			releasePublishRead()
+			await restore
+			// Let the resumed activation's microtasks settle so a late publish (if the
+			// re-check were missing) is observable before the asserts run.
+			await new Promise((resolve) => setTimeout(resolve, 10))
+
+			expect(vi.mocked(Task).mock.calls.length).toBe(1)
+			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Continuing with current configuration."))
+			// The timed-out activation published nothing: no profile name or settings
+			// reached the context after the caller continued.
+			const setValueNames = vi.mocked(harness.contextProxy.setValue).mock.calls.map(([key]) => key as string)
+			expect(setValueNames).not.toContain("currentApiConfigName")
+			expect(harness.contextProxy.setProviderSettings).not.toHaveBeenCalled()
+		} finally {
+			Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", {
+				value: originalTimeout,
+				configurable: true,
+			})
+		}
+	})
+
+	it("keeps the persisted active name equal to the task's pin when the store write is held past the timeout", async () => {
+		// Persistence Integrity: the abort must be safe for the persisted profile
+		// write. An activation whose store write is held past the queue timeout is a
+		// write already in progress: it is not cancelled, it persists the profile it
+		// started with, and that persisted active name must match the name the
+		// restored task is built from (PR 2649 CR round on b5d9729c7, Persistence
+		// Integrity check; the abort check itself is unit-pinned in
+		// ProviderSettingsManager.spec.ts, activateProfile abort check).
+		const originalTimeout = ClineProvider.PENDING_OPERATION_TIMEOUT_MS
+		Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", { value: 100, configurable: true })
+		try {
+			let releaseStoreWrite!: () => void
+			const storeWriteHeld = new Promise<void>((resolve) => {
+				releaseStoreWrite = resolve
+			})
+			let persistedArgs: { currentApiConfigName?: string } | undefined
+			const mockContext = makeExtensionContext({
+				secrets: {
+					get: vi.fn(async () => {
+						return JSON.stringify({
+							currentApiConfigName: "provider-1",
+							// Two profiles: a wrong persisted write would name provider-2,
+							// so the assertion can tell the re-activated profile from a
+							// stale or unrelated one.
+							apiConfigs: {
+								"provider-1": { apiProvider: providerIdentifiers.anthropic, id: "provider-1" },
+								"provider-2": { apiProvider: providerIdentifiers.anthropic, id: "provider-2" },
+							},
+						})
+					}),
+					store: vi.fn((_key: string, content: string) => {
+						try {
+							persistedArgs = JSON.parse(content) as { currentApiConfigName?: string }
+						} catch {
+							persistedArgs = undefined
+						}
+						// Hold the store write open past the queue timeout and the grace
+						// period: the write is in flight when the caller continues.
+						return storeWriteHeld.then(() => undefined)
+					}),
+					delete: vi.fn(async () => {}),
+					onDidChange: vi.fn(() => ({ dispose: vi.fn() })),
+				},
+			})
+			const realManager = new ProviderSettingsManager(mockContext)
+			const harness = makeRestoreHarness({
+				profiles: [{ name: "provider-1", apiProvider: providerIdentifiers.anthropic }],
+				activeProfileName: "provider-1",
+				useRealActivation: true,
+			})
+			// The real manager reads settings through the controllable context; the
+			// list and raw-presence reads stay on the harness doubles.
+			Object.assign(harness.provider, {
+				providerSettingsManager: Object.assign(realManager, {
+					listConfig: harness.listConfig,
+					getRawConfigNamePresence: harness.getRawConfigNamePresence,
+				}),
+			})
+
+			const restore = harness.runRestore(makeHistoryItem("provider-1"))
+			// The queue timeout fires while the store write is held; the caller aborts
+			// the callback and its bounded settle wait also runs out.
+			await new Promise((resolve) => setTimeout(resolve, 400))
+			// Release the held write: an in-flight write is not cancelled; it persists
+			// the profile it started with.
+			releaseStoreWrite()
+			await restore
+
+			expect(vi.mocked(Task).mock.calls.length).toBe(1)
+			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Continuing with current configuration."))
+			// The persisted active name matches the name the restored task is built
+			// from. A write in flight persisted the re-activated profile; a blocked
+			// write never persisted a name at all (one store call at most). In both
+			// cases the stored active name is the task's pin - never the other
+			// profile the fixture carries.
+			const storeCalls = vi.mocked(mockContext.secrets.store).mock.calls.length
+			expect(storeCalls).toBeLessThanOrEqual(1)
+			expect(storeCalls === 0 ? "provider-1" : persistedArgs?.currentApiConfigName).toBe(
+				constructedHistoryItem()?.apiConfigName,
+			)
+			expect(constructedTaskConfig()?.apiConfiguration).toStrictEqual({
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "model-of-provider-1",
+			})
+		} finally {
+			Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", {
+				value: originalTimeout,
+				configurable: true,
+			})
+		}
+	})
+
+	it("skips the re-pin when the abort lands while the store write is in flight", async () => {
+		// The re-pin's abort check also runs under the store lock (the updater), so
+		// an abort that lands while the write waits for the lock or the disk re-read
+		// does not commit: the caller keeps the saved pin and the skip is logged
+		// (PR 2649 CR round on b5d9729c7, repin abort guard under the store lock).
+		const originalTimeout = ClineProvider.PENDING_OPERATION_TIMEOUT_MS
+		Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", { value: 100, configurable: true })
+		try {
+			let releaseRepinWrite!: () => void
+			const repinWriteHeld = new Promise<void>((resolve) => {
+				releaseRepinWrite = resolve
+			})
+			// The pinned profile is missing from the settings list (the dropped-pin
+			// race), so the decision re-pins the task to the active profile - the
+			// write whose in-flight commit the abort must stop.
+			const harness = makeRestoreHarness({
+				profiles: [{ name: "provider-2", apiProvider: providerIdentifiers.anthropic }],
+				activeProfileName: "provider-2",
+				holdRepinRecord: { promise: repinWriteHeld },
+			})
+			harness.records.set("task-1", makeHistoryItem("provider-1"))
+
+			const restore = harness.runRestore(makeHistoryItem("provider-1"))
+			// The re-pin's store write parks on the hold; the queue timeout fires
+			// while the write is in flight and the caller aborts the restore.
+			await new Promise((resolve) => setTimeout(resolve, 400))
+			releaseRepinWrite()
+			await restore
+			// Let the resumed write's microtasks settle so the skip log is observable
+			// before the asserts run.
+			await new Promise((resolve) => setTimeout(resolve, 10))
+
+			expect(vi.mocked(Task).mock.calls.length).toBe(1)
+			// The write did not commit: the stored record keeps the saved pin.
+			expect(harness.records.get("task-1")?.apiConfigName).toBe("provider-1")
+			expect(constructedHistoryItem()?.apiConfigName).toBe("provider-1")
+			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Skipped re-pinning task task-1"))
+		} finally {
+			Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", {
+				value: originalTimeout,
+				configurable: true,
+			})
+		}
+	})
+
+	it("classifies a cancelled activation as a restore failure and continues", async () => {
+		// The activation's cancellation must travel: the PSM throws under the
+		// settings lock, the queue callback catches it, and the restore is failed
+		// with the activation error while the caller continues with the current
+		// configuration (PR 2649 CR round on b5d9729c7, Persistence Integrity
+		// check; the propagation is pinned end-to-end here, the throw itself in
+		// ProviderSettingsManager.spec.ts).
+		const originalTimeout = ClineProvider.PENDING_OPERATION_TIMEOUT_MS
+		Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", { value: 100, configurable: true })
+		try {
+			let releaseActivationRead!: () => void
+			const activationReadHeld = new Promise<void>((resolve) => {
+				releaseActivationRead = resolve
+			})
+			let secretsGets = 0
+			const mockContext = makeExtensionContext({
+				secrets: {
+					get: vi.fn(async () => {
+						secretsGets += 1
+						if (secretsGets === 2) {
+							// The activation's settings read under the lock: hold it past
+							// the queue timeout so the abort lands mid-activation.
+							await activationReadHeld
+						}
+						return JSON.stringify({
+							currentApiConfigName: "provider-1",
+							apiConfigs: {
+								"provider-1": { apiProvider: providerIdentifiers.anthropic, id: "provider-1" },
+							},
+						})
+					}),
+					store: vi.fn(async () => {}),
+					delete: vi.fn(async () => {}),
+					onDidChange: vi.fn(() => ({ dispose: vi.fn() })),
+				},
+			})
+			const realManager = new ProviderSettingsManager(mockContext)
+			const harness = makeRestoreHarness({
+				profiles: [{ name: "provider-1", apiProvider: providerIdentifiers.anthropic }],
+				activeProfileName: "provider-1",
+				useRealActivation: true,
+			})
+			Object.assign(harness.provider, {
+				providerSettingsManager: Object.assign(realManager, {
+					listConfig: harness.listConfig,
+					getRawConfigNamePresence: harness.getRawConfigNamePresence,
+				}),
+			})
+
+			const restore = harness.runRestore(makeHistoryItem("provider-1"))
+			await new Promise((resolve) => setTimeout(resolve, 400))
+			// Release the held read: the activation resumes with the abort already
+			// set, the PSM check fires under the lock, and the cancellation travels
+			// to the restore error handler.
+			releaseActivationRead()
+			await restore
+			// Let the resumed activation's microtasks settle so the cancellation log
+			// is observable before the asserts run.
+			await new Promise((resolve) => setTimeout(resolve, 10))
+
+			expect(vi.mocked(Task).mock.calls.length).toBe(1)
+			expect(harness.log).toHaveBeenCalledWith(
+				expect.stringContaining(
+					"Failed to restore API configuration 'provider-1' for task: Failed to activate profile: Profile activation was cancelled.",
+				),
+			)
+			expect(harness.log).toHaveBeenCalledWith(expect.stringContaining("Continuing with current configuration."))
+		} finally {
+			Object.defineProperty(ClineProvider, "PENDING_OPERATION_TIMEOUT_MS", {
+				value: originalTimeout,
+				configurable: true,
+			})
 		}
 	})
 
@@ -1016,6 +1412,7 @@ describe("ClineProvider deleteProviderProfile loads the fallback profile's setti
 		const setValues = vi.fn(async () => {})
 		const log = vi.fn()
 		const activateProviderProfileUnlocked = vi.fn(async () => {})
+		const deleteConfig = vi.fn(async () => {})
 		const provider = makeProviderStub({
 			log,
 			contextProxy: {
@@ -1034,6 +1431,13 @@ describe("ClineProvider deleteProviderProfile loads the fallback profile's setti
 			activateProviderProfile: ClineProvider.prototype["activateProviderProfile"],
 			enqueueProviderProfileMutation: ClineProvider.prototype["enqueueProviderProfileMutation"],
 			withProviderProfileMutationTimeout: ClineProvider.prototype["withProviderProfileMutationTimeout"],
+			providerSettingsManager: {
+				// The store deletion must run before the metadata refresh and the
+				// fallback activation: the activation re-reads the store, so a profile
+				// left behind there would be added back to the list (PR 2649 CR round
+				// on b5d9729c7, ClineProvider.ts:2666).
+				deleteConfig: deleteConfig,
+			},
 			providerProfileMutationQueue: Promise.resolve(),
 			postStateToWebview: vi.fn(async () => {}),
 		})
@@ -1041,6 +1445,7 @@ describe("ClineProvider deleteProviderProfile loads the fallback profile's setti
 		return {
 			setValues,
 			activateProviderProfileUnlocked,
+			deleteConfig,
 			log,
 			run: (entry: ProviderSettingsEntry) => deleteProviderProfile.call(provider, entry),
 		}
@@ -1059,6 +1464,23 @@ describe("ClineProvider deleteProviderProfile loads the fallback profile's setti
 			expect.any(AbortSignal),
 		)
 		expect(harness.setValues.mock.invocationCallOrder[0]).toBeLessThan(
+			harness.activateProviderProfileUnlocked.mock.invocationCallOrder[0],
+		)
+	})
+
+	it("deletes the profile from the settings store before activating the fallback", async () => {
+		// The fallback activation re-reads the settings store: a profile left
+		// behind there would be added back to the profile list after a successful
+		// delete (PR 2649 CR round on b5d9729c7, ClineProvider.ts:2666).
+		const harness = makeDeleteHarness("provider-1")
+
+		await harness.run({ id: "entry-1", name: "provider-1" })
+
+		expect(harness.deleteConfig).toHaveBeenCalledWith("provider-1")
+		expect(harness.deleteConfig.mock.invocationCallOrder[0]).toBeLessThan(
+			harness.setValues.mock.invocationCallOrder[0],
+		)
+		expect(harness.deleteConfig.mock.invocationCallOrder[0]).toBeLessThan(
 			harness.activateProviderProfileUnlocked.mock.invocationCallOrder[0],
 		)
 	})

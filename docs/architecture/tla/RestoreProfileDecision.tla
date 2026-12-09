@@ -50,8 +50,9 @@
 \* CacheAlias.cfg fails RefreshPersists; WriteAbort.cfg fails WriteFailureRestores;
 \* StalePin.cfg fails NoWritePreservesPin; ChildRestore.cfg fails ChildPinStable;
 \* NoQueue.cfg fails RefreshNamesEffectiveActive; NoRefresh.cfg fails
-\* UserRestoreFollowsActive; RawCheck.cfg fails ConfirmedAbsenceRefresh.
-\* Result: Spec.cfg checks and holds all eleven invariants; each sabotage cfg
+\* UserRestoreFollowsActive; RawCheck.cfg fails ConfirmedAbsenceRefresh;
+\* RetainSaved.cfg fails RetainSavedPolicy.
+\* Result: Spec.cfg checks and holds all twelve invariants; each sabotage cfg
 \* violates the invariant it names (state counts in the check log, see the commit
 \* message).
 \* Not modeled: the profile list (pinnedProfileExists is an oracle the caller computes),
@@ -106,6 +107,18 @@
 \* continue rule needs a concurrent-callback process the model does not have;
 \* pinned by the delayed-activation, bounded-settle-wait and pending-switch tests
 \* in ClineProvider.restore-follows-active-profile.spec.ts), 0 covered.
+\* Review (PR 2649, CodeRabbit round on b5d9729c7, 2026-12-09): 3 added
+\* (RetainSavedPolicy + the policy input - an automatic parent reopen or delegation
+\* rollback keeps the task's own saved pin instead of following the globally active
+\* profile the delegated child re-activated, thread ClineProvider.ts:1679;
+\* ConfirmedAbsenceRefresh moved from a Valid input rule into the PersistedPin sink
+\* gate so the blocked write is modeled, not excluded, and the base run checks the
+\* no-write branch for real, thread RestoreProfileDecision.tla:162;
+\* RefreshPersists scoped to permitted writes), 1 changed (FollowActive and
+\* UserRestoreFollowsActive are scoped to the follow-active policy, which the
+\* retain-saved branch legitimately overrides), 0 gap. RawCheck.cfg now sabotages
+\* the sink gate (PersistedPinUnGated) instead of a Valid rule, and RetainSaved.cfg
+\* sabotages the policy with DecideIgnoresPolicy.
 
 CONSTANT NoActive   \* sentinel: no resolvable active profile at restore time
 
@@ -121,12 +134,18 @@ Input ==
      pinExists: BOOLEAN, pinWriteOk: BOOLEAN, distinctRecord: BOOLEAN,
      origin: {"user", "child"}, savedPin: {"p1", "p2", "absent"},
      switchActive: {"p1", "p2", NoActive},
-     rawCheck: {"present", "absent", "unknown"}]
+     rawCheck: {"present", "absent", "unknown"},
+     policy: {"follow-active", "retain-saved"}]
 
-\* Mirrors resolveRestoreProfileActivation rule for rule, origin included: a
-\* delegated child's own task-local pin is authoritative and never refreshed.
+\* Mirrors resolveRestoreProfileActivation rule for rule, origin and policy
+\* included: a delegated child's own task-local pin is authoritative and never
+\* refreshed, and the automatic reopen policy (retain-saved) re-activates the
+\* task's own pin instead of following the globally active profile.
 Decide(inp) ==
     IF inp.pin = "absent" THEN [r |-> NoProfile, f |-> Keep]
+    ELSE IF inp.policy = "retain-saved" THEN
+        IF inp.pinExists THEN [r |-> inp.pin, f |-> Keep]
+        ELSE [r |-> NoProfile, f |-> Keep]
     ELSE IF inp.origin = "child" THEN
         IF inp.pinExists THEN [r |-> inp.pin, f |-> Keep]
         ELSE [r |-> NoProfile, f |-> Keep]
@@ -141,25 +160,29 @@ Decide(inp) ==
 Refreshes(inp) == Decide(inp).f # Keep
 
 \* The sink: the pin persisted after one restore. A refresh whose write succeeds on
-\* a record distinct from the store-cached one patches the pin on the store's current
-\* record; every other path writes nothing, so the persisted record keeps its own
-\* current pin - never the pin on the caller's possibly stale history copy.
+\* a record distinct from the store-cached one patches the pin on the store's
+\* current record - but only when the write is permitted: a refresh of a pin
+\* missing from the validated list lands only when the raw settings file confirms
+\* the profile is gone, and every other path writes nothing, so the persisted
+\* record keeps its own current pin - never the pin on the caller's possibly stale
+\* history copy.
 PersistedPin(dec, inp, prev) ==
-    IF dec.f # Keep /\ inp.pinWriteOk /\ inp.distinctRecord THEN dec.f ELSE inp.savedPin
+    IF dec.f # Keep /\ inp.pinWriteOk /\ inp.distinctRecord
+          /\ (inp.pinExists \/ inp.rawCheck = "absent") THEN dec.f ELSE inp.savedPin
 
 \* Caller rules: no existing flag for an absent pin; a refresh write is built from a
-\* record distinct from the store-cached one (a copy), never the cached record; the
-\* mutation queue serializes the restore, so no user switch can interleave between
-\* the decision's profile snapshot and the write; and a refresh of a pin missing
-\* from the validated list lands only when the raw settings file confirms the
-\* profile is gone - a validation-failed entry is "present" and a failed raw read
-\* is "unknown", and neither may overwrite the saved pin (PR 2649 CR thread on
-\* ProviderSettingsManager.ts:434).
+\* record distinct from the store-cached one (a copy), never the cached record; and
+\* the mutation queue serializes the restore, so no user switch can interleave
+\* between the decision's profile snapshot and the write. The raw-presence gate is
+\* modeled in the sink (PersistedPin), not here: a refresh of a pin missing from
+\* the validated list is a reachable input whose write the caller suppresses unless
+\* the raw settings file confirms the profile is gone - a validation-failed entry
+\* is "present" and a failed raw read is "unknown" (PR 2649 CR round on b5d9729c7,
+\* thread RestoreProfileDecision.tla:162).
 Valid(inp) ==
     /\ ((inp.pin = "absent") => (~inp.pinExists))
     /\ (Refreshes(inp) => inp.distinctRecord)
     /\ inp.switchActive = inp.active
-    /\ ((~inp.pinExists /\ Refreshes(inp)) => inp.rawCheck = "absent")
 
 \* The restore reaches Task construction whatever the queue settles to: the caller
 \* catches the queue timeout in the restore error handler, aborts the callback's
@@ -173,7 +196,8 @@ Init ==
     /\ input = [pin |-> "absent", active |-> NoActive, pinExists |-> FALSE,
                 pinWriteOk |-> TRUE, distinctRecord |-> TRUE,
                 origin |-> "user", savedPin |-> "absent",
-                switchActive |-> NoActive, rawCheck |-> "absent"]
+                switchActive |-> NoActive, rawCheck |-> "absent",
+                policy |-> "follow-active"]
     /\ decision = Decide(input)
     /\ storedPin = input.savedPin
     /\ restored = Proceed(Decide(input), input)
@@ -195,9 +219,11 @@ TypeOK ==
     /\ decision.f \in {"p1", "p2", "keep"}
     /\ storedPin \in {"p1", "p2", "absent"}
     /\ restored \in BOOLEAN
+    /\ input.policy \in {"follow-active", "retain-saved"}
 
 FollowActive ==
-    (input.pin # "absent" /\ input.origin = "user" /\ input.pinExists
+    (input.pin # "absent" /\ input.origin = "user" /\ input.policy = "follow-active"
+        /\ input.pinExists
         /\ input.active # NoActive /\ input.active # input.pin) => decision.r = NoProfile
 
 PinNamesEffect ==
@@ -208,8 +234,13 @@ LegacyFallback ==
     (input.pin # "absent" /\ input.origin = "user" /\ input.pinExists
         /\ input.active = NoActive) => decision.r = input.pin
 
+\* A refresh whose write lands leaves the persisted pin naming the active profile.
+\* Scoped to permitted writes: a refresh of a pin missing from the validated list
+\* is suppressed by the raw-presence gate in PersistedPin, so its stored pin stays
+\* the caller's saved one (ConfirmedAbsenceRefresh pins that no-write branch).
 RefreshPersists ==
-    (decision.f # Keep /\ input.pinWriteOk) => storedPin = decision.f
+    (decision.f # Keep /\ input.pinWriteOk
+        /\ (input.pinExists \/ input.rawCheck = "absent")) => storedPin = decision.f
 
 \* No write landed (no refresh, a failed refresh write, or an aliased record the
 \* store's delta compare drops): the persisted record keeps its own current pin, so
@@ -229,14 +260,25 @@ ChildPinStable ==
 RefreshNamesEffectiveActive ==
     (decision.f # Keep) => decision.f = input.switchActive
 
+\* The automatic reopen policy keeps the task's own saved pin: it is re-activated
+\* when it exists and never refreshed to the globally active profile, because the
+\* delegated child's restore re-activated the child's task-local profile there
+\* (PR 2649 CR round on b5d9729c7, thread ClineProvider.ts:1679).
+RetainSavedPolicy ==
+    (input.pin # "absent" /\ input.policy = "retain-saved") =>
+        /\ decision.f = Keep
+        /\ (decision.r # NoProfile) => decision.r = input.pin
+
 \* A user restore follows the active profile: whenever an active profile resolves
 \* and differs from the pin, the resolver must refresh - a regression returning no
 \* refresh leaves the stale pin on the restored task and flips the configuration
 \* back on every later restore (PR 2649 CR thread on check-task-lifecycle.ts:375).
-\* The equal-pin and no-active cases are LegacyFallback's, and the persisted pin is
-\* RefreshPersists's, so the decision is the level this invariant pins.
+\* Scoped to the explicit-navigation policy: the retain-saved policy legitimately
+\* keeps the task's own pin (RetainSavedPolicy pins that branch). The equal-pin and
+\* no-active cases are LegacyFallback's, and the persisted pin is RefreshPersists's,
+\* so the decision is the level this invariant pins.
 UserRestoreFollowsActive ==
-    (input.pin # "absent" /\ input.origin = "user"
+    (input.pin # "absent" /\ input.origin = "user" /\ input.policy = "follow-active"
         /\ input.active # NoActive /\ input.active # input.pin) => decision.f = input.active
 
 \* A refresh of a pin missing from the validated list lands only on confirmed

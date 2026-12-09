@@ -29,6 +29,8 @@ interface Transition {
 		pinnedProfileExists: boolean
 		/** Raw settings-file presence the caller reports when the pin misses the list. */
 		rawPresence: "present" | "absent" | "unknown"
+		/** Why the restore runs; retain-saved keeps the task's own pin. */
+		restorePolicy: "follow-active" | "retain-saved"
 	}
 }
 
@@ -252,9 +254,12 @@ function transitions(state: ModelState): Transition[] {
 	}
 	// Restore: the provider-profile decision for a task whose pin the history item
 	// carries. The environment inputs are the restore-time profile list state: the
-	// resolvable active profile, whether the pinned profile still exists, and the
-	// raw settings-file presence the caller reports for a pin missing from the
-	// validated list. The decision is the production
+	// resolvable active profile, whether the pinned profile still exists, the raw
+	// settings-file presence the caller reports for a pin missing from the
+	// validated list, and the restore policy (an automatic parent reopen or
+	// delegation rollback retains the task's own pin, because the delegated child's
+	// restore re-activated the child's task-local profile globally; PR 2649 CR
+	// thread on ClineProvider.ts:1679). The decision is the production
 	// resolveRestoreProfileActivation; the persisted mutation goes through the
 	// production repinTaskProfilePin reducer behind the caller's presence gate:
 	// a refresh of a pin missing from the validated list lands only when the raw
@@ -262,12 +267,49 @@ function transitions(state: ModelState): Transition[] {
 	// "present" and a failed read is "unknown", and neither may overwrite the
 	// saved pin; PR 2649 CR thread on ProviderSettingsManager.ts:434).
 	const restoreInputs = [
-		{ activeProfileName: undefined, pinnedProfileExists: true, rawPresence: "absent" },
-		{ activeProfileName: "pin-a", pinnedProfileExists: true, rawPresence: "absent" },
-		{ activeProfileName: "pin-b", pinnedProfileExists: true, rawPresence: "absent" },
-		{ activeProfileName: "pin-b", pinnedProfileExists: false, rawPresence: "absent" },
-		{ activeProfileName: "pin-b", pinnedProfileExists: false, rawPresence: "present" },
-		{ activeProfileName: "pin-b", pinnedProfileExists: false, rawPresence: "unknown" },
+		{
+			activeProfileName: undefined,
+			pinnedProfileExists: true,
+			rawPresence: "absent",
+			restorePolicy: "follow-active",
+		},
+		{
+			activeProfileName: "pin-a",
+			pinnedProfileExists: true,
+			rawPresence: "absent",
+			restorePolicy: "follow-active",
+		},
+		{
+			activeProfileName: "pin-b",
+			pinnedProfileExists: true,
+			rawPresence: "absent",
+			restorePolicy: "follow-active",
+		},
+		{
+			activeProfileName: "pin-b",
+			pinnedProfileExists: false,
+			rawPresence: "absent",
+			restorePolicy: "follow-active",
+		},
+		{
+			activeProfileName: "pin-b",
+			pinnedProfileExists: false,
+			rawPresence: "present",
+			restorePolicy: "follow-active",
+		},
+		{
+			activeProfileName: "pin-b",
+			pinnedProfileExists: false,
+			rawPresence: "unknown",
+			restorePolicy: "follow-active",
+		},
+		{ activeProfileName: "pin-b", pinnedProfileExists: true, rawPresence: "absent", restorePolicy: "retain-saved" },
+		{
+			activeProfileName: "pin-b",
+			pinnedProfileExists: false,
+			rawPresence: "absent",
+			restorePolicy: "retain-saved",
+		},
 	] as const
 	for (const id of taskIds) {
 		const record = state[id]
@@ -278,10 +320,11 @@ function transitions(state: ModelState): Transition[] {
 				activeProfileName: input.activeProfileName,
 				pinnedProfileExists: input.pinnedProfileExists,
 				profileOrigin: restoredProfileOriginOf(record),
+				restorePolicy: input.restorePolicy,
 			})
 			const refreshLands = input.pinnedProfileExists || input.rawPresence === "absent"
 			result.push({
-				name: `restore-repin(${id}, active=${String(input.activeProfileName)}, exists=${String(input.pinnedProfileExists)}, raw=${input.rawPresence})`,
+				name: `restore-repin(${id}, active=${String(input.activeProfileName)}, exists=${String(input.pinnedProfileExists)}, raw=${input.rawPresence}, policy=${input.restorePolicy})`,
 				next: replace(
 					state,
 					repinTaskProfilePin(record, refreshLands ? decision.refreshedApiConfigName : undefined),
@@ -390,11 +433,15 @@ function checkTransitionInvariants(previous: ModelState, transition: Transition)
 			// task to the active profile exactly, even when a resolver regression
 			// returns the original record unchanged (PR 2649 CR thread on
 			// check-task-lifecycle.ts:375); with no resolvable active profile the
-			// restore keeps the pin. When the pin misses the validated list and the
-			// raw settings file cannot confirm its absence (present/unknown), the
-			// caller's presence gate suppresses the re-pin and the saved pin survives.
+			// restore keeps the pin. A retain-saved restore (automatic parent reopen
+			// or delegation rollback) keeps the task's own pin, and when the pin
+			// misses the validated list and the raw settings file cannot confirm its
+			// absence (present/unknown), the caller's presence gate suppresses the
+			// re-pin and the saved pin survives.
 			if (origin === "user") {
-				const keepSavedPin = !restore.pinnedProfileExists && restore.rawPresence !== "absent"
+				const keepSavedPin =
+					restore.restorePolicy === "retain-saved" ||
+					(!restore.pinnedProfileExists && restore.rawPresence !== "absent")
 				const expectedPin = keepSavedPin
 					? before.apiConfigName
 					: (restore.activeProfileName ?? before.apiConfigName)

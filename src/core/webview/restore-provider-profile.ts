@@ -16,6 +16,10 @@
 //   profile is reactivated exactly as before the change.
 // - ChildPinStable: a delegated child's restore never refreshes the child's
 //   task-local pin to the global active profile and never overwrites it.
+// - RetainSavedPolicy: an automatic parent reopen or delegation rollback
+//   (restorePolicy "retain-saved") re-activates the task's own saved pin and
+//   never refreshes it - the delegated child's restore re-activated the child's
+//   task-local profile globally, which is not the user's choice for the parent.
 
 import type { RestoreProfileOrigin } from "../task-persistence/taskLifecycle"
 
@@ -29,6 +33,17 @@ export interface RestoreProfileDecision {
 	refreshedApiConfigName: string | undefined
 }
 
+/**
+ * Who asked for the restore. `follow-active` is the explicit history-navigation
+ * policy: the user's active profile wins. `retain-saved` is the automatic
+ * policy for a parent reopen after a delegated child ran (and for delegation
+ * rollback): the child's restore re-activated the child's task-local profile
+ * globally, which is not the user's choice, so the parent keeps its own saved
+ * pin exactly as the pre-#970 restore did (PR 2649 CR thread on
+ * ClineProvider.ts:1679).
+ */
+export type RestoreProfilePolicy = "follow-active" | "retain-saved"
+
 export interface RestoreProfileInput {
 	/** The pin recorded on the history item at last save; undefined when absent. */
 	pinnedApiConfigName: string | undefined
@@ -38,6 +53,8 @@ export interface RestoreProfileInput {
 	pinnedProfileExists: boolean
 	/** Whether the pinned task runs a delegated child's task-local profile or the user's global choice. */
 	profileOrigin: RestoreProfileOrigin
+	/** Why the restore runs; defaults to the explicit-navigation follow-active policy. */
+	restorePolicy?: RestoreProfilePolicy
 }
 
 /**
@@ -57,10 +74,20 @@ export interface RestoreProfileInput {
  *   active profile when one resolves.
  */
 export function resolveRestoreProfileActivation(input: RestoreProfileInput): RestoreProfileDecision {
-	const { pinnedApiConfigName, activeProfileName, pinnedProfileExists, profileOrigin } = input
+	const { pinnedApiConfigName, activeProfileName, pinnedProfileExists, profileOrigin, restorePolicy } = input
 
 	if (!pinnedApiConfigName) {
 		return { reactivateProfileName: undefined, refreshedApiConfigName: undefined }
+	}
+
+	if (restorePolicy === "retain-saved") {
+		// Automatic reopen or rollback: the child's restore re-activated the child's
+		// task-local profile globally, which is not the user's choice for this task.
+		// Re-activate the saved pin (the pre-#970 behavior) and never refresh it.
+		if (!pinnedProfileExists) {
+			return { reactivateProfileName: undefined, refreshedApiConfigName: undefined }
+		}
+		return { reactivateProfileName: pinnedApiConfigName, refreshedApiConfigName: undefined }
 	}
 
 	if (profileOrigin === "delegated-child") {

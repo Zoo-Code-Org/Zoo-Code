@@ -52,6 +52,78 @@ describe("TaskHistoryStore", () => {
 		await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
 	})
 
+	describe("updateOnDiskRecord()", () => {
+		// The restore's re-pin path: the write re-reads the task file under the
+		// store lock and never creates one, so a record another window deleted is
+		// not recreated and a stale cached copy cannot drop fields (PR 2649 CR
+		// round on b5d9729c7, ClineProvider.ts:3966).
+		it("patches the on-disk record and persists the update", async () => {
+			const item = makeHistoryItem({ apiConfigName: "old-profile" })
+			await store.upsert(item)
+
+			const persisted = await store.updateOnDiskRecord(item.id, (current) => ({
+				...current,
+				apiConfigName: "new-profile",
+			}))
+
+			expect(persisted?.apiConfigName).toBe("new-profile")
+			const disk = JSON.parse(
+				await fs.readFile(path.join(tmpDir, "tasks", item.id, "history_item.json"), "utf8"),
+			) as HistoryItem
+			expect(disk.apiConfigName).toBe("new-profile")
+			// The disk record is the delta baseline: fields the caller's patch does
+			// not carry survive the write.
+			expect(disk.tokensIn).toBe(item.tokensIn)
+			expect(store.get(item.id)?.apiConfigName).toBe("new-profile")
+		})
+
+		it("returns undefined and evicts the cache when the record was deleted on disk", async () => {
+			const item = makeHistoryItem({ apiConfigName: "old-profile" })
+			await store.upsert(item)
+			// Another window deletes the record on disk.
+			await fs.rm(path.join(tmpDir, "tasks", item.id), { recursive: true, force: true })
+
+			const persisted = await store.updateOnDiskRecord(item.id, (current) => ({
+				...current,
+				apiConfigName: "new-profile",
+			}))
+
+			expect(persisted).toBeUndefined()
+			expect(store.get(item.id)).toBeUndefined()
+			// The deleted folder is not recreated.
+			const folderExists = await fs.access(path.join(tmpDir, "tasks", item.id)).then(
+				() => true,
+				() => false,
+			)
+			expect(folderExists).toBe(false)
+		})
+
+		it("keeps the cached record as the delta baseline when the disk file is unreadable", async () => {
+			const item = makeHistoryItem({ apiConfigName: "old-profile" })
+			await store.upsert(item)
+			// Corrupt the disk file: the record logically exists but cannot be read.
+			await fs.writeFile(path.join(tmpDir, "tasks", item.id, "history_item.json"), "{not json", "utf8")
+
+			const persisted = await store.updateOnDiskRecord(item.id, (current) => ({
+				...current,
+				apiConfigName: "new-profile",
+			}))
+
+			// The write lands against the cached copy (a corrupt file is a recovery,
+			// not a deletion) and the file is valid JSON again.
+			expect(persisted?.apiConfigName).toBe("new-profile")
+			const disk = JSON.parse(
+				await fs.readFile(path.join(tmpDir, "tasks", item.id, "history_item.json"), "utf8"),
+			) as HistoryItem
+			expect(disk.apiConfigName).toBe("new-profile")
+		})
+
+		it("does not create a record for an unknown task", async () => {
+			const persisted = await store.updateOnDiskRecord("task-unknown", (current) => current)
+			expect(persisted).toBeUndefined()
+		})
+	})
+
 	describe("initialize()", () => {
 		it("initializes from empty state (no index, no task dirs)", async () => {
 			await store.initialize()

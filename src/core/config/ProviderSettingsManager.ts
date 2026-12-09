@@ -437,9 +437,19 @@ export class ProviderSettingsManager {
 					return "absent"
 				}
 				const parsed = JSON.parse(content) as { apiConfigs?: Record<string, unknown> }
-				return !!parsed.apiConfigs && Object.prototype.hasOwnProperty.call(parsed.apiConfigs, name)
-					? "present"
-					: "absent"
+				// An invalid profile map (a missing key, null, a non-object, or an array)
+				// cannot confirm absence, and an array would answer "present" for
+				// index-like names: the caller keeps the saved pin instead (PR 2649 CR
+				// thread on ProviderSettingsManager.ts:442). A file with no apiConfigs
+				// map at all therefore reports "unknown", not "absent" - the previous
+				// code treated a missing map as confirmed absence. Individual entries
+				// stay unvalidated so a profile with invalid settings still reports
+				// "present".
+				const apiConfigs = parsed.apiConfigs
+				if (apiConfigs === null || typeof apiConfigs !== "object" || Array.isArray(apiConfigs)) {
+					return "unknown"
+				}
+				return Object.prototype.hasOwnProperty.call(apiConfigs, name) ? "present" : "absent"
 			})
 		} catch {
 			// An unreadable or unparsable file resolves nothing: report "unknown" so
@@ -525,12 +535,21 @@ export class ProviderSettingsManager {
 	 */
 	public async activateProfile(
 		params: { name: string } | { id: string },
+		signal?: AbortSignal,
 	): Promise<ProviderSettingsWithId & { name: string }> {
 		const { name, ...providerSettings } = await this.getProfile(params)
 
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				// The abort is checked under the lock and before the store write, so an
+				// activation that outlived its queue timeout never persists the timed-out
+				// profile name over a newer choice (PR 2649 CR round on b5d9729c7,
+				// Persistence Integrity check). A store write already in progress is not
+				// cancelled.
+				if (signal?.aborted) {
+					throw new Error("Profile activation was cancelled")
+				}
 				providerProfiles.currentApiConfigName = name
 				await this.store(providerProfiles)
 				return { name, ...providerSettings }

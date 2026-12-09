@@ -4892,7 +4892,10 @@ describe("ClineProvider", () => {
 
 		// Should load the saved config for architect mode
 		expect(provider.providerSettingsManager.getModeConfigId).not.toHaveBeenCalled()
-		expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ name: "test-config" })
+		expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith(
+			{ name: "test-config" },
+			expect.any(AbortSignal),
+		)
 		expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
 	})
 
@@ -5204,7 +5207,10 @@ describe("ClineProvider", () => {
 		expect(provider.providerSettingsManager.setModeConfig).toHaveBeenCalledWith("architect", "config-id-123")
 
 		// Ensure the `activateProfile` method was called with the correct ID
-		expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ id: "config-id-123" })
+		expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith(
+			{ id: "config-id-123" },
+			expect.any(AbortSignal),
+		)
 	})
 
 	test("handles showRooIgnoredFiles setting", async () => {
@@ -5730,7 +5736,10 @@ describe("ClineProvider", () => {
 
 			// Verify saved config was loaded
 			expect(provider.providerSettingsManager.getModeConfigId).not.toHaveBeenCalled()
-			expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ name: "saved-config" })
+			expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith(
+				{ name: "saved-config" },
+				expect.any(AbortSignal),
+			)
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "saved-config")
 
 			// Verify state was posted to webview

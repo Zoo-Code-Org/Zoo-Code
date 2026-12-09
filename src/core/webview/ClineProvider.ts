@@ -137,6 +137,7 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/provi
 import { ContextProxy } from "../config/ContextProxy"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager, type RawConfigNamePresence } from "../config/ProviderSettingsManager"
+import type { RestoreProfilePolicy } from "./restore-provider-profile"
 import { CustomModesManager } from "../config/CustomModesManager"
 import { PendingActionSettlementError, Task } from "../task/Task"
 
@@ -1493,7 +1494,7 @@ export class ClineProvider
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean },
+		options?: { startTask?: boolean; profileRestorePolicy?: RestoreProfilePolicy },
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1541,7 +1542,7 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean },
+		options?: { startTask?: boolean; profileRestorePolicy?: RestoreProfilePolicy },
 	): Promise<Task> {
 		const isCliRuntime = process.env.ROO_CLI_RUNTIME === "1"
 		// CLI injects runtime provider settings from command flags/env at startup.
@@ -1677,6 +1678,12 @@ export class ClineProvider
 						// A delegated child carries its own task-local profile (delegation never
 						// changes the global profile), so the global active profile must not win.
 						profileOrigin: restoredProfileOriginOf(historyItem),
+						// An automatic parent reopen or delegation rollback keeps the parent's
+						// saved pin: the child's restore re-activated the child's task-local
+						// profile globally, which is not the user's choice for this task (PR
+						// 2649 CR thread on ClineProvider.ts:1679). Explicit history
+						// navigation keeps the follow-active policy.
+						restorePolicy: options?.profileRestorePolicy,
 					})
 
 					if (signal.aborted) {
@@ -1726,12 +1733,33 @@ export class ClineProvider
 								`Restoring task ${historyItem.id} with active profile '${decision.refreshedApiConfigName}' instead of stale pinned profile '${historyItem.apiConfigName}'.`,
 							)
 							try {
-								// Re-pin through the store's own write path: an atomic patch of only
-								// apiConfigName on the current record, so the refresh can neither
-								// revert newer token counts with the stale snapshot nor serialize
-								// the live rootTask/parentTask references the cancel-rehydrate
-								// path attaches to historyItem.
-								await this.repinTaskProfile(historyItem.id, decision.refreshedApiConfigName)
+								// Re-pin through the store's own write path: an update of the
+								// on-disk record under the store lock that patches only
+								// apiConfigName, so the refresh can neither revert newer token
+								// counts with the stale snapshot nor serialize the live
+								// rootTask/parentTask references the cancel-rehydrate path
+								// attaches to historyItem. The restore's abort signal stops the
+								// write before it commits, so a re-pin that outlived the queue
+								// timeout cannot land after the caller continued (PR 2649 CR
+								// thread on ClineProvider.ts:1747).
+								const repinned = await this.repinTaskProfile(
+									historyItem.id,
+									decision.refreshedApiConfigName,
+									signal,
+								)
+								if (repinned) {
+									// Local copy for the Task construction only; the store record
+									// was re-pinned through repinTaskProfile, so the task cannot
+									// run with a pin the store does not hold.
+									historyItem = { ...historyItem, apiConfigName: decision.refreshedApiConfigName }
+								} else {
+									// The re-pin was skipped: the abort landed first, or another
+									// window deleted the record on disk. Keep the saved pin so the
+									// running task and the stored pin stay consistent.
+									this.log(
+										`Skipped re-pinning task ${historyItem.id} to '${decision.refreshedApiConfigName}'; keeping the saved profile pin.`,
+									)
+								}
 							} catch (error) {
 								// The previous task is already evicted here; a failed pin write must not
 								// abort the restore. Continue with the active configuration and the
@@ -1741,10 +1769,8 @@ export class ClineProvider
 										error instanceof Error ? error.message : String(error)
 									}. Continuing restore with the active configuration.`,
 								)
+								historyItem = { ...historyItem, apiConfigName: decision.refreshedApiConfigName }
 							}
-							// Local copy for the Task construction only; the store record was
-							// already re-pinned through repinTaskProfile.
-							historyItem = { ...historyItem, apiConfigName: decision.refreshedApiConfigName }
 						}
 					} else if (!decision.reactivateProfileName) {
 						// Nothing to reactivate or refresh: warn but continue with the
@@ -2649,6 +2675,12 @@ export class ClineProvider
 			throw new Error("You cannot delete the last profile")
 		}
 
+		// Remove the profile from the settings store before refreshing the metadata
+		// or activating the fallback: the fallback activation re-reads the store, so
+		// a profile left behind there would be added back to the profile list after
+		// a successful delete (PR 2649 CR thread on ClineProvider.ts:2666).
+		await this.providerSettingsManager.deleteConfig(profileToDelete.name)
+
 		const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
 
 		await this.contextProxy.setValues({
@@ -2731,7 +2763,7 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
+		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args, signal)
 
 		if (signal?.aborted) return
 
@@ -2741,8 +2773,14 @@ export class ClineProvider
 
 		if (!skipCurrentTaskRebuild) {
 			// See `upsertProviderProfile` for a description of what this is doing.
+			const listApiConfig = await this.providerSettingsManager.listConfig()
+			// Re-check after the profile-list read: a listConfig() that outlived the
+			// queue timeout must not publish the timed-out profile name and settings
+			// after the caller continued (PR 2649 CR thread on ClineProvider.ts:1691).
+			// A publish already in progress is not cancelled.
+			if (signal?.aborted) return
 			await Promise.all([
-				this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+				this.contextProxy.setValue("listApiConfigMeta", listApiConfig),
 				this.contextProxy.setValue("currentApiConfigName", name),
 				this.contextProxy.setProviderSettings(providerSettings),
 			])
@@ -3952,35 +3990,54 @@ export class ClineProvider
 	}
 
 	/**
-	 * Re-pin a task's provider profile through the store's own write path: an atomic
-	 * read-update-write under the store lock that patches only `apiConfigName` on the
-	 * current record. A refresh therefore cannot revert newer token counts or
+	 * Re-pin a task's provider profile through the store's own write path: an
+	 * update-on-disk under the store lock that patches only `apiConfigName` on the
+	 * persisted record. A refresh therefore cannot revert newer token counts or
 	 * timestamps with the caller's stale snapshot, and it cannot serialize the live
 	 * `rootTask`/`parentTask` references that the cancel-rehydrate path attaches to
-	 * the history item copy. The missing-record error, the recent-tasks cache clear
-	 * and the webview update are handled here.
+	 * the history item copy. The write re-reads the task file first, so a record
+	 * another window deleted is not recreated, and an aborted restore cannot land
+	 * the write after the caller continued: the abort is honored before the store
+	 * write commits (PR 2649 CR threads on ClineProvider.ts:1747 and :3966; a
+	 * write already in progress is not cancelled).
+	 *
+	 * @returns The persisted record, or undefined when the write was skipped
+	 * (aborted, or the record no longer exists on disk).
 	 */
-	private async repinTaskProfile(taskId: string, apiConfigName: string): Promise<void> {
-		const patchPin = (current: HistoryItem) => repinTaskProfilePin(current, apiConfigName)
+	private async repinTaskProfile(
+		taskId: string,
+		apiConfigName: string,
+		signal?: AbortSignal,
+	): Promise<HistoryItem | undefined> {
+		if (signal?.aborted) {
+			return undefined
+		}
+		const patchPin = (current: HistoryItem) => {
+			// Re-checked under the store lock, symmetric with the activation's
+			// under-lock abort check: an abort that lands while this write waits for
+			// the lock or the disk re-read must not commit the re-pin (PR 2649 CR
+			// round on b5d9729c7, repin abort guard).
+			if (signal?.aborted) {
+				throw new Error("Profile repin was cancelled")
+			}
+			return repinTaskProfilePin(current, apiConfigName)
+		}
+		let persisted: HistoryItem | undefined
 		try {
-			await this.taskHistoryStore.atomicReadAndUpdate(taskId, patchPin)
+			persisted = await this.taskHistoryStore.updateOnDiskRecord(taskId, patchPin)
 		} catch (error) {
-			const notCached =
-				error instanceof Error &&
-				error.message === `[TaskHistoryStore] atomicReadAndUpdate: task ${taskId} not found in cache`
-			if (!notCached) throw error
-			// The cache lost the record (an invalidation raced the restore): reload once.
-			await this.taskHistoryStore.invalidate(taskId)
-			if (!this.taskHistoryStore.get(taskId)) throw error
-			await this.taskHistoryStore.atomicReadAndUpdate(taskId, patchPin)
+			// A cancelled re-pin is a skip, not a failure: the caller keeps the saved
+			// pin (the skip branch logs it). A real store failure still throws.
+			if (!(error instanceof Error) || error.message !== "Profile repin was cancelled") {
+				throw error
+			}
+			persisted = undefined
 		}
 		this.recentTasksCache = undefined
-		if (this.isViewLaunched) {
-			const updatedItem = this.taskHistoryStore.get(taskId)
-			if (updatedItem) {
-				await this.postMessageToWebview({ type: "taskHistoryItemUpdated", taskHistoryItem: updatedItem })
-			}
+		if (this.isViewLaunched && persisted) {
+			await this.postMessageToWebview({ type: "taskHistoryItemUpdated", taskHistoryItem: persisted })
 		}
+		return persisted
 	}
 
 	/**
@@ -5307,7 +5364,11 @@ export class ClineProvider
 				// settles interrupted create-subtask actions before allowing replay.
 				if (!settlementFailed) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
-					await this.createTaskWithHistoryItem(parentHistory)
+					// Delegation rollback reopens the parent automatically, so it keeps its
+					// saved pin instead of following the globally active profile (the child
+					// may have re-activated its own task-local profile during its run; PR
+					// 2649 CR thread on ClineProvider.ts:1679).
+					await this.createTaskWithHistoryItem(parentHistory, { profileRestorePolicy: "retain-saved" })
 				}
 			} catch (rollbackError) {
 				this.log(
@@ -5622,7 +5683,15 @@ export class ClineProvider
 
 			// 7) Reopen the parent from history as the sole active task (restores saved mode)
 			//    IMPORTANT: startTask=false to suppress resume-from-history ask scheduling
-			const parentInstance = await this.createTaskWithHistoryItem(updatedHistory, { startTask: false })
+			//    The reopen is automatic, not history navigation: the child's restore
+			//    re-activated the child's task-local profile globally, so the follow-active
+			//    policy would save that profile over the parent's own saved pin. The
+			//    retain-saved policy keeps the parent's pin (PR 2649 CR thread on
+			//    ClineProvider.ts:1679).
+			const parentInstance = await this.createTaskWithHistoryItem(updatedHistory, {
+				startTask: false,
+				profileRestorePolicy: "retain-saved",
+			})
 
 			// 8) Inject restored histories into the in-memory instance before resuming
 			if (parentInstance) {

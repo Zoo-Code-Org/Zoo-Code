@@ -1027,6 +1027,59 @@ export class TaskHistoryStore {
 	}
 
 	/**
+	 * Patch the ON-DISK record under the store lock, never creating one. Unlike
+	 * `atomicReadAndUpdate` this re-reads the task file first, so a record another
+	 * window deleted is not recreated from this window's stale cache entry (the
+	 * disk merge returns the incoming record when the file is missing, and the
+	 * write would rebuild its folder). The tri-state disk read mirrors the
+	 * auto-title path: only a confirmed missing file evicts the cache, a read or
+	 * parse failure leaves it intact, and a found record becomes the delta
+	 * baseline so the caller's stale snapshot cannot drop fields.
+	 *
+	 * @returns The persisted record, or undefined when the task no longer exists
+	 * on disk (nothing was written).
+	 */
+	public async updateOnDiskRecord(
+		taskId: string,
+		updater: (current: HistoryItem) => HistoryItem,
+	): Promise<HistoryItem | undefined> {
+		return this.withLock(async () => {
+			const disk = await this.readTaskFileForAutoTitle(taskId)
+			if (disk.kind === "missing") {
+				this.cache.delete(taskId)
+				return undefined
+			}
+			if (disk.kind === "unreadable") {
+				// The cached copy stays the delta baseline; the caller's error handling
+				// decides whether to retry or continue without the write.
+				const current = this.cache.get(taskId)
+				if (!current) {
+					throw new Error(`[TaskHistoryStore] updateOnDiskRecord: task ${taskId} unreadable on disk`)
+				}
+				const updatedFromCache = updater(structuredClone(current))
+				if (updatedFromCache.id !== taskId) {
+					throw new Error(
+						`[TaskHistoryStore] updateOnDiskRecord: updater changed task id from ${taskId} to ${updatedFromCache.id}`,
+					)
+				}
+				const persistedFromCache = await this.upsertCore(updatedFromCache)
+				return persistedFromCache[0]
+			}
+			const updated = updater(structuredClone(disk.item))
+			if (updated.id !== taskId) {
+				throw new Error(
+					`[TaskHistoryStore] updateOnDiskRecord: updater changed task id from ${taskId} to ${updated.id}`,
+				)
+			}
+			// The disk record is the delta baseline: writing against the stale cached
+			// copy would make the store drop fields the caller's snapshot does not carry.
+			this.cache.set(taskId, disk.item)
+			const persisted = await this.upsertCore(updated)
+			return persisted[0]
+		})
+	}
+
+	/**
 	 * Record a generated title unless the task already has one. The persisted record is re-checked
 	 * under the per-file lock, so a task deleted by another host is never resurrected and a title
 	 * written by another host is never overwritten. Only a confirmed missing file evicts the cache:

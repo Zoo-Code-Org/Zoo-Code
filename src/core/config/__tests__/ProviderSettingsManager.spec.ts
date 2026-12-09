@@ -1456,12 +1456,17 @@ describe("ProviderSettingsManager", () => {
 		it("should report present for a name in the raw file that fails schema validation", async () => {
 			// The raw file is read without validation: an entry listConfig would drop
 			// still exists on disk, so the restore keeps the pin instead of
-			// re-pinning over a recoverable profile.
+			// re-pinning over a recoverable profile. The id field stays invalid after
+			// sanitizeProviderConfig, so listConfig really omits the entry.
 			mockSecrets.get.mockResolvedValue(
-				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { broken: { apiProvider: 123 } } }),
+				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { broken: { id: 123 } } }),
 			)
 
 			await expect(providerSettingsManager.getRawConfigNamePresence("broken")).resolves.toBe("present")
+			// The same entry is absent from the validated list the restore reads:
+			// only the raw file still knows the profile.
+			const list = await providerSettingsManager.listConfig()
+			expect(list.some((entry) => entry.name === "broken")).toBe(false)
 		})
 
 		it("should report absent for a name missing from the raw file", async () => {
@@ -1490,12 +1495,77 @@ describe("ProviderSettingsManager", () => {
 			await expect(providerSettingsManager.getRawConfigNamePresence("any-profile")).resolves.toBe("unknown")
 		})
 
+		it("should report unknown when the profile map is null", async () => {
+			mockSecrets.get.mockResolvedValue(JSON.stringify({ currentApiConfigName: "default", apiConfigs: null }))
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("any-profile")).resolves.toBe("unknown")
+		})
+
+		it("should report unknown when the profile map is an array", async () => {
+			// An array would answer "present" for index-like names through the
+			// inherited Object.prototype.hasOwnProperty; an invalid map resolves
+			// nothing instead (PR 2649 CR round on b5d9729c7,
+			// ProviderSettingsManager.ts:442).
+			mockSecrets.get.mockResolvedValue(JSON.stringify({ apiConfigs: ["default"] }))
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("0")).resolves.toBe("unknown")
+			await expect(providerSettingsManager.getRawConfigNamePresence("length")).resolves.toBe("unknown")
+		})
+
+		it("should report unknown when the profile map is not an object", async () => {
+			mockSecrets.get.mockResolvedValue(JSON.stringify({ apiConfigs: "default" }))
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("any-profile")).resolves.toBe("unknown")
+		})
+
+		it("should report unknown when the apiConfigs key is missing entirely", async () => {
+			// A file with no apiConfigs map cannot confirm absence either; the
+			// previous code treated a missing map as confirmed absence, which let the
+			// caller overwrite a saved pin off a truncated file (PR 2649 CR round on
+			// b5d9729c7, ProviderSettingsManager.ts:442).
+			mockSecrets.get.mockResolvedValue(JSON.stringify({ currentApiConfigName: "default" }))
+
+			await expect(providerSettingsManager.getRawConfigNamePresence("any-profile")).resolves.toBe("unknown")
+		})
+
 		it("should report absent for a name inherited from Object.prototype", async () => {
 			mockSecrets.get.mockResolvedValue(
 				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { default: {} } }),
 			)
 
 			await expect(providerSettingsManager.getRawConfigNamePresence("toString")).resolves.toBe("absent")
+		})
+	})
+
+	describe("activateProfile abort check", () => {
+		// The abort is checked under the lock and before the store write, so an
+		// activation that outlived its queue timeout never persists the timed-out
+		// profile name over a newer choice (PR 2649 CR round on b5d9729c7,
+		// Persistence Integrity check).
+		it("should not store the profile when the signal aborted before the call", async () => {
+			const controller = new AbortController()
+			controller.abort()
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: { "timed-out": { apiProvider: providerIdentifiers.anthropic } },
+				}),
+			)
+
+			await expect(
+				providerSettingsManager.activateProfile({ name: "timed-out" }, controller.signal),
+			).rejects.toThrow("Profile activation was cancelled")
+			expect(mockSecrets.store).not.toHaveBeenCalled()
+		})
+
+		it("should store the profile when the signal never aborted", async () => {
+			mockSecrets.get.mockResolvedValue(
+				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { fallback: {} } }),
+			)
+
+			const result = await providerSettingsManager.activateProfile({ name: "fallback" })
+			expect(result.name).toBe("fallback")
+			expect(mockSecrets.store).toHaveBeenCalledTimes(1)
 		})
 	})
 

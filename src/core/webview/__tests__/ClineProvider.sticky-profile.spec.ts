@@ -844,8 +844,10 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// Initialize task with history item
 			await provider.createTaskWithHistoryItem(historyItem)
 
-			// Verify task's apiConfigName was activated LAST (overriding mode-based config)
-			expect(activateCalls[activateCalls.length - 1]).toBe("task-specific-profile")
+			// The task's saved pin skips the mode-based path entirely: the mode
+			// mapping is resolvable, so a mode activation here would prove the skip
+			// is broken. The complete call array must hold only the task's profile.
+			expect(activateCalls).toStrictEqual(["task-specific-profile"])
 		})
 
 		it("should handle missing provider profile gracefully", async () => {
