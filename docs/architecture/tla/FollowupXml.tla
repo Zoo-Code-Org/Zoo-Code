@@ -107,6 +107,21 @@
 \* the outcome-level model, so the gap stands; the code bounds failed
 \* attempts to at most one per opening and the parse-attempt count
 \* regression test pins it.
+\* Round 6 (PR 2651, thread 4849232201): 0 added, 0 covered, 3 gap. Finding
+\* one: the round-5 claim overstated its test. The cited dead openings
+\* never reach JSON.parse, so the failure-path break was unpinned. The new
+\* parse-count test for a valid opening with trailing content and a second
+\* closing tag pins the break: a retry at the next candidate fails it.
+\* Finding two: the completion walk rescanned the remaining tail for each
+\* unmatched opening, a quadratic loop count. The code now proves a dead
+\* opening whose payload adds no raw closers before the bound in constant
+\* work, with raw closer prefix counts; the repeated-openings test pins
+\* that bound with a wall-clock net, and removing the count guard fails
+\* it. Third gap: a payload with raw closers ahead, for example an
+\* in-string "]", still scans until its depth outruns the closers or the
+\* bound, so a crafted repeated shape can stay quadratic. The walk outcome
+\* is unchanged there; only the scan cost stands as a gap. Both costs sit
+\* outside the outcome-level model.
 
 CONSTANT Variant                  \* "Fixed", "NoRecover", "NoStrip", "NaiveBoundary", "FirstOpenOnly", "FirstCopyRemoval", "StripRejected"
 

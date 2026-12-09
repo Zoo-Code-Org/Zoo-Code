@@ -406,6 +406,9 @@ export class NativeToolCallParser {
 	 * the legacy markup removed, or null when no parseable array is found.
 	 */
 	private static recoverFollowUpFromLegacyXml(question: string): { followUp: unknown[]; question: string } | null {
+		// closeSource must stay a plain literal string: the position
+		// collector and the matched-end arithmetic below use indexOf and
+		// string length, not regex semantics.
 		const patterns = [
 			{
 				open: /<follow_up>/g,
@@ -417,9 +420,11 @@ export class NativeToolCallParser {
 			},
 		].map((pattern) => ({
 			...pattern,
-			// One encoding of the close tag: the regex derives from the same
-			// string the walk bound uses (review thread 4848586559).
-			close: new RegExp(pattern.closeSource, "g"),
+			// One encoding of the close tag, collected once per recovery:
+			// the candidate loop indexes these positions instead of
+			// rescanning the tail per opening (review round 2026-12-08).
+			closePositions: this.collectClosePositions(question, pattern.closeSource),
+			closeCursor: 0,
 		}))
 
 		// Select the enclosing wrapper before tags inside its JSON payload
@@ -442,6 +447,19 @@ export class NativeToolCallParser {
 			})
 			.sort((a, b) => a.open.index - b.open.index)
 
+		// No opening tag: nothing to recover, and the prefix counts below
+		// are not worth one pass.
+		if (candidates.length === 0) {
+			return null
+		}
+
+		// Raw bracket-closer prefix counts over the question, one pass.
+		// The completion walk reads them to prove a dead payload in
+		// constant work when its payload adds no raw closers before the
+		// bound, which bounds the repeated-unmatched-openings input
+		// (review round 2026-12-08).
+		const scanClosers = this.buildCloserCounts(question)
+
 		// Opening candidates nested inside a rejected enclosing payload are
 		// its string content, not recoverable wrappers (review thread
 		// 4661230351): a non-array payload excludes them, while standalone
@@ -457,13 +475,6 @@ export class NativeToolCallParser {
 			// boundary (review thread 4658157957). Try every closing-tag
 			// candidate until one yields a payload that parses to an array.
 			const payloadStart = openMatch.index + openMatch[0].length
-			const tail = question.slice(payloadStart)
-			let closeMatch: RegExpExecArray | null
-
-			// A rejected enclosing payload breaks the scan below mid-loop;
-			// reset the shared close regex so a stale lastIndex cannot hide
-			// a later candidate's closing tag.
-			pattern.close.lastIndex = 0
 
 			// Malformed markup must not multiply the parse attempts: a
 			// payload that cannot begin a JSON value fails at every closing
@@ -472,25 +483,39 @@ export class NativeToolCallParser {
 			// bounds the loop to one attempt per opening; it is a superset
 			// of JSON on invalid input, so no recoverable candidate is lost.
 			// Completions past the last closing tag cannot end a candidate,
-			// so the walk stops there too.
-			const lastClose = tail.lastIndexOf(pattern.closeSource)
-			if (lastClose === -1) {
+			// so the walk stops there too. Closing-tag positions come from
+			// one precomputed list, and the closer counts prove a dead
+			// opening whose payload adds no raw closers in constant work,
+			// so that input does not rescan the tail
+			// (review round 2026-12-08).
+			// Close-tag positions come from one precomputed list. The
+			// cursor below never rewinds: payloadStart is non-decreasing
+			// per pattern because each pattern's openings come from one
+			// non-overlapping global match scan, so each advance is final
+			// for the rest of this recovery.
+			const closes = pattern.closePositions
+			while (pattern.closeCursor < closes.length && closes[pattern.closeCursor] < payloadStart) {
+				pattern.closeCursor += 1
+			}
+			if (pattern.closeCursor === closes.length) {
 				continue
 			}
+			const lastClose = closes[closes.length - 1]
 
-			const completion = this.jsonCompletionOffset(tail, lastClose)
+			const completion = this.jsonCompletionOffset(question, payloadStart, lastClose, scanClosers)
 			if (completion === null) {
 				continue
 			}
 
-			while ((closeMatch = pattern.close.exec(tail)) !== null) {
-				if (closeMatch.index < completion) {
+			for (let ci = pattern.closeCursor; ci < closes.length; ci += 1) {
+				const closePos = closes[ci]
+				if (closePos < completion) {
 					continue
 				}
 
 				let parsed: unknown
 				try {
-					parsed = JSON.parse(tail.slice(0, closeMatch.index).trim())
+					parsed = JSON.parse(question.slice(payloadStart, closePos).trim())
 				} catch {
 					// The value already completed, so every later candidate
 					// carries the same value plus trailing garbage and
@@ -498,7 +523,7 @@ export class NativeToolCallParser {
 					break
 				}
 
-				const matchedEnd = payloadStart + closeMatch.index + closeMatch[0].length
+				const matchedEnd = closePos + pattern.closeSource.length
 
 				if (!Array.isArray(parsed)) {
 					// A well-formed enclosing wrapper whose payload is valid
@@ -548,28 +573,39 @@ export class NativeToolCallParser {
 	}
 
 	/**
-	 * Offset just past the first complete top-level JSON value in `tail`,
-	 * or null when no value can complete by `bound`. Structural walk only:
-	 * strings (with escapes), numbers, literals, and bracket depth. The
-	 * walk accepts a superset of JSON on invalid input, so a found offset
-	 * is never later than the first JSON.parse success, and a candidate
-	 * before it can never parse.
+	 * Offset just past the first complete top-level JSON value in
+	 * question[from..bound], or null when no value can complete by
+	 * `bound`. Structural walk only: strings (with escapes), numbers,
+	 * literals, and bracket depth. The walk accepts a superset of JSON on
+	 * invalid input, so a found offset is never later than the first
+	 * JSON.parse success, and a candidate before it can never parse.
+	 *
+	 * `scanClosers` proves a dead payload in constant work once the open
+	 * depth exceeds every raw closer left before the bound: no value can
+	 * complete, and the walk returns without scanning the rest. A payload
+	 * with raw closers ahead still scans until its depth outruns them or
+	 * the bound (review round 2026-12-08).
 	 */
-	private static jsonCompletionOffset(tail: string, bound: number): number | null {
-		let i = 0
-		while (i < tail.length && /\s/.test(tail.charAt(i))) {
+	private static jsonCompletionOffset(
+		question: string,
+		from: number,
+		bound: number,
+		scanClosers: Int32Array,
+	): number | null {
+		let i = from
+		while (i <= bound && /\s/.test(question.charAt(i))) {
 			i += 1
 		}
 
-		const start = tail.charAt(i)
+		const start = question.charAt(i)
 		if (start === "[" || start === "{") {
 			let depth = 0
 			while (i <= bound) {
-				const ch = tail.charAt(i)
+				const ch = question.charAt(i)
 				if (ch === '"') {
 					i += 1
-					while (i <= bound && tail.charAt(i) !== '"') {
-						i += tail.charAt(i) === "\\" ? 2 : 1
+					while (i <= bound && question.charAt(i) !== '"') {
+						i += question.charAt(i) === "\\" ? 2 : 1
 					}
 					if (i > bound) {
 						return null
@@ -577,6 +613,14 @@ export class NativeToolCallParser {
 					i += 1
 				} else if (ch === "[" || ch === "{") {
 					depth += 1
+					// More unclosed brackets than closers left before the
+					// bound: the depth can never return to zero, so no
+					// value completes. The raw counts include characters
+					// inside JSON strings, so the proof fires late, never
+					// early.
+					if (depth > scanClosers[bound + 1] - scanClosers[i]) {
+						return null
+					}
 					i += 1
 				} else if (ch === "]" || ch === "}") {
 					depth -= 1
@@ -593,8 +637,8 @@ export class NativeToolCallParser {
 
 		if (start === '"') {
 			i += 1
-			while (i <= bound && tail.charAt(i) !== '"') {
-				i += tail.charAt(i) === "\\" ? 2 : 1
+			while (i <= bound && question.charAt(i) !== '"') {
+				i += question.charAt(i) === "\\" ? 2 : 1
 			}
 			if (i > bound) {
 				return null
@@ -603,47 +647,77 @@ export class NativeToolCallParser {
 		}
 
 		for (const literal of ["true", "false", "null"]) {
-			if (tail.startsWith(literal, i)) {
+			if (question.startsWith(literal, i)) {
 				return i + literal.length
 			}
 		}
 
 		// number: -? digits (. digits)? ([eE] [+-]? digits)?
 		let j = i
-		if (tail.charAt(j) === "-") {
+		if (question.charAt(j) === "-") {
 			j += 1
 		}
-		if (!/\d/.test(tail.charAt(j))) {
+		if (!/\d/.test(question.charAt(j))) {
 			return null
 		}
 		j += 1
-		while (j <= bound && /\d/.test(tail.charAt(j))) {
+		while (j <= bound && /\d/.test(question.charAt(j))) {
 			j += 1
 		}
-		if (tail.charAt(j) === ".") {
+		if (question.charAt(j) === ".") {
 			j += 1
-			if (!/\d/.test(tail.charAt(j))) {
+			if (!/\d/.test(question.charAt(j))) {
 				return null
 			}
 			j += 1
-			while (j <= bound && /\d/.test(tail.charAt(j))) {
+			while (j <= bound && /\d/.test(question.charAt(j))) {
 				j += 1
 			}
 		}
-		if (tail.charAt(j) === "e" || tail.charAt(j) === "E") {
+		if (question.charAt(j) === "e" || question.charAt(j) === "E") {
 			j += 1
-			if (tail.charAt(j) === "+" || tail.charAt(j) === "-") {
+			if (question.charAt(j) === "+" || question.charAt(j) === "-") {
 				j += 1
 			}
-			if (!/\d/.test(tail.charAt(j))) {
+			if (!/\d/.test(question.charAt(j))) {
 				return null
 			}
 			j += 1
-			while (j <= bound && /\d/.test(tail.charAt(j))) {
+			while (j <= bound && /\d/.test(question.charAt(j))) {
 				j += 1
 			}
 		}
 		return j
+	}
+
+	/**
+	 * Raw bracket-closer prefix counts over the question text, one pass.
+	 * Entry x holds the count of "]" and "}" in question[0..x). The raw
+	 * count includes characters inside JSON strings, which only delays
+	 * the walk's dead-payload proof, never changes its result.
+	 */
+	private static buildCloserCounts(question: string): Int32Array {
+		const closers = new Int32Array(question.length + 1)
+		for (let i = 0; i < question.length; i += 1) {
+			const ch = question.charAt(i)
+			closers[i + 1] = closers[i] + (ch === "]" || ch === "}" ? 1 : 0)
+		}
+		return closers
+	}
+
+	/**
+	 * Every start index of `closeSource` in `question`, ascending. One
+	 * scan per pattern per recovery; the candidate loop reads these
+	 * positions by index instead of rescanning the tail per opening.
+	 */
+	private static collectClosePositions(question: string, closeSource: string): number[] {
+		const positions: number[] = []
+		let pos = question.indexOf(closeSource)
+		while (pos !== -1) {
+			positions.push(pos)
+			pos = question.indexOf(closeSource, pos + closeSource.length)
+		}
+		return positions
 	}
 
 	private static coerceOptionalNumber(value: unknown): number | undefined {

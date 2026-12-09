@@ -563,4 +563,60 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 			expect(result).toBeNull()
 		}
 	})
+
+	it("bounds a malformed payload to one failed parse per opening (review 4849232201)", () => {
+		// A valid opening followed by trailing content and a second closing
+		// tag reaches JSON.parse and fails. The failure-path break must
+		// stop after that one attempt: without it the same dead prefix is
+		// retried at every later closing tag.
+		const parseSpy = vi.spyOn(JSON, "parse")
+		try {
+			const result = NativeToolCallParser.parseToolCall(
+				makeToolCall({ question: "Q?<follow_up>[]x</follow_up></follow_up>" }),
+			)
+
+			expect(result).toBeNull()
+			// The tool-arguments parse does not start with "[]x"; the one
+			// payload attempt does. A retry at the second closing tag adds
+			// an attempt that starts with "[]x</follow_up>".
+			const payloadAttempts = parseSpy.mock.calls.filter(([input]) => String(input).startsWith("[]x"))
+			expect(payloadAttempts).toHaveLength(1)
+		} finally {
+			parseSpy.mockRestore()
+		}
+	})
+
+	it("bounds the scan work for repeated unmatched bracket openings (review 2026-12-08)", () => {
+		// N unmatched "[" openings each add bracket depth that no later "]"
+		// closes before the single closing tag. The completion walk must
+		// prove each opening dead in constant work instead of scanning the
+		// remaining tail once per opening (a quadratic loop count). N is
+		// sized so the unbounded walk exceeds this test's timeout on any
+		// plausible runner, keeping the wall-clock net red on regression.
+		const openings = "<follow_up>[".repeat(65536)
+		const question = `Q?${openings}</follow_up><parameter name='follow_up'>[{"text":"A"}]</parameter>`
+
+		const parseSpy = vi.spyOn(JSON, "parse")
+		try {
+			const started = Date.now()
+			const nativeArgs = nativeArgsOf({ question })
+			const elapsed = Date.now() - started
+
+			expect(nativeArgs).not.toBeNull()
+			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+			expect(nativeArgs?.question).toContain("Q?")
+			expect(nativeArgs?.question).not.toContain('"text"')
+			// Deterministic count: one parse for the tool arguments, one
+			// for the real payload. A dead opening that reached
+			// JSON.parse would add a call and fail this assertion.
+			expect(parseSpy.mock.calls.length).toBe(2)
+			// Primary regression net: the unbounded walk needs ~2.6e10
+			// loop iterations (minutes) for this input, so a regression
+			// dies on this test's 30s timeout. The wall-clock line is the
+			// secondary net with wide headroom over the linear fix.
+			expect(elapsed).toBeLessThan(10000)
+		} finally {
+			parseSpy.mockRestore()
+		}
+	}, 30000)
 })
