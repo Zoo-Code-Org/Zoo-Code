@@ -162,10 +162,14 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 			userText: "fix login",
 		})
 
+		// The R1 breaker rewrites the folded user message into a system-role
+		// message, which would drop the user text. The re-apply restores the
+		// user role with the system prompt and the user text side by side,
+		// with the cache marker on the user part.
 		const messages = body.messages as Array<Record<string, unknown>>
-		expect(messages).toHaveLength(1)
-		expect(messages[0].role).toBe("user")
-		const content = messages[0].content as Array<Record<string, unknown>>
+		const userMessages = messages.filter((message) => message.role === "user")
+		expect(userMessages).toHaveLength(1)
+		const content = userMessages[0].content as Array<Record<string, unknown>>
 		expect(content).toHaveLength(2)
 		expect(content[0]).toEqual({ type: "text", text: "system prompt" })
 		expect(content[1]).toMatchObject({ type: "text", text: "fix login" })
