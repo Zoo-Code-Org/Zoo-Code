@@ -1097,6 +1097,8 @@ Add your skill instructions here.
 		// values from being reflowed into folded block scalars, keeping the
 		// file stable (see issue #859).
 		const newContent = matter.stringify({ content: body }, frontmatter, SKILL_YAML_DUMP_OPTIONS)
+		// A write that fails mid-way can truncate this file. Atomic publish
+		// (temp sidecar and rename, per-directory queue) is unit U1, #2804.
 		await fs.writeFile(skill.path, newContent, "utf-8")
 
 		// Refresh skills list
