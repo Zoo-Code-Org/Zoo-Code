@@ -140,7 +140,8 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		const messages = body.messages as Array<Record<string, unknown>>
 		expect(messages).toHaveLength(1)
 		expect(messages[0].role).toBe("user")
-		expect(messages[0].content).toBe("system prompt\n\nfix login")
+		// R1 conversion folds consecutive user messages with a single "\n".
+		expect(messages[0].content).toBe("system prompt\nfix login")
 		expect(JSON.stringify(messages)).not.toContain("cache_control")
 	})
 
