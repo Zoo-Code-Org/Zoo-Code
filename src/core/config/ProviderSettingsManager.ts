@@ -55,6 +55,19 @@ export const providerProfilesSchema = z.object({
 
 export type ProviderProfiles = z.infer<typeof providerProfilesSchema>
 
+/**
+ * Signals that a profile's configuration no longer exists. Callers that treat an
+ * already-deleted profile as an idempotent no-op branch on this type instead of
+ * matching error message text, which a profile name containing the phrase could
+ * otherwise spoof.
+ */
+export class ProviderSettingsNotFoundError extends Error {
+	constructor(message: string) {
+		super(message)
+		this.name = "ProviderSettingsNotFoundError"
+	}
+}
+
 export class ProviderSettingsManager {
 	private static readonly SCOPE_PREFIX = "roo_cline_config_"
 	private readonly defaultConfigId = this.generateId()
@@ -100,6 +113,36 @@ export class ProviderSettingsManager {
 		const next = this._lock.then(cb)
 		this._lock = next.catch(() => {}) as Promise<void>
 		return next
+	}
+
+	// Lock shared by every manager bound to the same secrets key. The sidebar and
+	// each editor tab construct their own `ProviderSettingsManager` over the same
+	// `context.secrets`, so the per-instance `_lock` above cannot serialize a
+	// check-then-write pair issued through two instances: a same-name create from
+	// the other view fits between `hasConfig` and `saveConfig`.
+	private static sharedLocks = new Map<string, Promise<void>>()
+
+	/**
+	 * Run `cb` inside the critical section shared by every manager using this
+	 * instance's secrets key, so a check-then-write pair - and the compensation
+	 * that undoes it - cannot interleave with another view's. The per-instance
+	 * lock still guards each individual read/write; this outer lock is taken
+	 * first and released last, so the two cannot deadlock.
+	 */
+	public runExclusiveAcrossInstances<T>(cb: () => Promise<T>): Promise<T> {
+		const key = this.secretsKey
+		const previous = ProviderSettingsManager.sharedLocks.get(key) ?? Promise.resolve()
+		const run = previous.then(cb)
+		// Store a settled-clean owner so one failed critical section cannot poison
+		// the queue for the next caller.
+		ProviderSettingsManager.sharedLocks.set(
+			key,
+			run.then(
+				() => {},
+				() => {},
+			),
+		)
+		return run
 	}
 
 	/**
@@ -418,8 +461,20 @@ export class ProviderSettingsManager {
 	 * Save a config with the given name.
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).
+	 *
+	 * replaceSecrets is for compensation paths: the record it is given becomes the
+	 * whole record, so a rollback also drops a secret the failed save re-attached.
+	 *
+	 * preserveOmittedFields says the payload is partial rather than the whole record: the
+	 * record keeps the fields the payload never named. The caller that knows its payload
+	 * names only what it changes says so here, inside the same critical section that reads
+	 * the stored record, so a kept field cannot come from a read that raced the write.
 	 */
-	public async saveConfig(name: string, config: ProviderSettingsWithId): Promise<string> {
+	public async saveConfig(
+		name: string,
+		config: ProviderSettingsWithId,
+		options: { replaceSecrets?: boolean; preserveOmittedFields?: boolean } = {},
+	): Promise<string> {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
@@ -433,11 +488,56 @@ export class ProviderSettingsManager {
 				// For retired providers, preserve full profile fields (including legacy
 				// provider-specific keys) to avoid data loss — passthrough() keeps
 				// unknown keys that strict parse() would strip.
+				// A secret key the incoming record never names must not delete the credential the record already
+				// holds: getConfiguration() filters every secret out of the settings it returns, so a
+				// read-modify-write round trip that sends that result straight back through setConfiguration
+				// rewrites the profile without its key. Presence is the test, not truthiness - a key that is
+				// present with "" or with undefined is the user clearing the field, because SettingsView hands
+				// the input value through unchanged, and that path must keep clearing.
+				const preservedSecrets = options.replaceSecrets
+					? {}
+					: this.unmentionedSecretFields(providerProfiles.apiConfigs[name], normalizedConfig)
+				// A partial provider-settings write keeps the fields the payload never named. Without it the
+				// record is handed back with only the stored provider and the unmentioned secrets, so a
+				// credential-only update dropped the model id the selected profile stored (review row
+				// 4795553796, which the retarget of row 4784331748 made reachable). Presence is the test
+				// here too, so a field the payload names keeps the payload value and a clear still clears.
+				// The parse below stays the authority over every key, so a kept field outside the
+				// effective provider family is stripped like any other. A compensation path hands back the
+				// exact record it captured and keeps nothing.
+				const preservedFields =
+					options.preserveOmittedFields && !options.replaceSecrets
+						? this.unmentionedNonSecretFields(providerProfiles.apiConfigs[name], normalizedConfig)
+						: {}
+				// The provider filter runs over the merged record, not over the caller payload alone. A
+				// preserved secret belongs to the provider the stored record had before the save, so filtering
+				// before the merge let a provider switch revive the key the merge had just rescued: the record
+				// ended up carrying a credential the incoming provider cannot use. The parse stays the
+				// authority for every key - a preserved key outside the effective provider family is dropped,
+				// and a key the caller named but the schema strips stays stripped. Retired providers keep
+				// passthrough, which is the documented reason that branch keeps unknown keys at all.
+				//
+				// The family itself is the effective provider: the one the payload names, or else the one the
+				// stored record already carried. A payload that names no provider - API.setConfiguration passing
+				// a settings object that only holds modeApiConfigs is the case that shipped broken - left the
+				// merged record without the discriminator the union switches on, so the parse fell to a variant it
+				// cannot recognise and dropped every field, the rescued credential included.
+				const effectiveApiProvider =
+					typeof normalizedConfig.apiProvider === "string"
+						? normalizedConfig.apiProvider
+						: providerProfiles.apiConfigs[name]?.apiProvider
+				const mergedConfig = {
+					...preservedFields,
+					...normalizedConfig,
+					...(typeof effectiveApiProvider === "string" ? { apiProvider: effectiveApiProvider } : {}),
+					...preservedSecrets,
+				}
 				const filteredConfig =
-					typeof normalizedConfig.apiProvider === "string" && isRetiredProvider(normalizedConfig.apiProvider)
-						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
-						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
-				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
+					typeof mergedConfig.apiProvider === "string" && isRetiredProvider(mergedConfig.apiProvider)
+						? providerSettingsWithIdSchema.passthrough().parse(mergedConfig)
+						: discriminatedProviderSettingsWithIdSchema.parse(mergedConfig)
+				const storedConfig = { ...filteredConfig, id }
+				providerProfiles.apiConfigs[name] = storedConfig
 				await this.store(providerProfiles)
 				return id
 			})
@@ -486,6 +586,22 @@ export class ProviderSettingsManager {
 	}
 
 	/**
+	 * Read the manager-owned current profile selection. Exposed for callers that
+	 * snapshot the full activation state before a mutation group so a failure can
+	 * compensate the manager store as well as its ContextProxy copies.
+	 */
+	public async getCurrentProfileName(): Promise<string | undefined> {
+		try {
+			return await this.lock(async () => {
+				const providerProfiles = await this.load()
+				return providerProfiles.currentApiConfigName
+			})
+		} catch (error) {
+			throw new Error(`Failed to read the active profile: ${error instanceof Error ? error.message : error}`)
+		}
+	}
+
+	/**
 	 * Activate a profile by name or ID.
 	 */
 	public async activateProfile(
@@ -514,7 +630,7 @@ export class ProviderSettingsManager {
 				const providerProfiles = await this.load()
 
 				if (!providerProfiles.apiConfigs[name]) {
-					throw new Error(`Config '${name}' not found`)
+					throw new ProviderSettingsNotFoundError(`Config '${name}' not found`)
 				}
 
 				if (Object.keys(providerProfiles.apiConfigs).length === 1) {
@@ -525,6 +641,11 @@ export class ProviderSettingsManager {
 				await this.store(providerProfiles)
 			})
 		} catch (error) {
+			// A missing config is a caller-meaningful signal, not a failure: rethrow it
+			// unwrapped so callers can branch on the type instead of message text.
+			if (error instanceof ProviderSettingsNotFoundError) {
+				throw error
+			}
 			throw new Error(`Failed to delete config: ${error}`)
 		}
 	}
@@ -741,6 +862,57 @@ export class ProviderSettingsManager {
 	 * This handles cases where a user had a provider selected that was later removed
 	 * from the extension (e.g., "glama").
 	 */
+	/**
+	 * The profile fields a save never mentioned, restricted to secrets that are already stored.
+	 *
+	 * Only a key the incoming record does not name counts as unmentioned: a key that arrives with an empty
+	 * string or with undefined is an explicit clear and is left to the incoming value, so clearing a key in
+	 * SettingsView keeps working. Keys the caller named but the schema filtered away are left filtered too,
+	 * so the parse above stays the authority over every key: the merge happens before that parse, so
+	 * a preserved key that does not belong to the incoming provider is stripped along with anything the
+	 * caller named by mistake.
+	 */
+	private unmentionedSecretFields(
+		stored: ProviderSettingsWithId | undefined,
+		incoming: Record<string, unknown>,
+	): Record<string, string> {
+		if (!stored) {
+			return {}
+		}
+		const preserved: Record<string, string> = {}
+		for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
+			if (typeof value === "string" && isSecretStateKey(key) && !(key in incoming)) {
+				preserved[key] = value
+			}
+		}
+		return preserved
+	}
+
+	/**
+	 * The record fields a partial save never named, restricted to non-secrets the stored record
+	 * already holds. Secrets are the half above and the id is decided before the merge, so
+	 * neither is kept here. Presence is the test, not truthiness: a key the incoming record
+	 * names keeps the incoming value, which is what lets a partial save clear a field by
+	 * naming it. The parse in saveConfig stays the authority over every key, so a kept key
+	 * that does not belong to the effective provider is stripped after the merge.
+	 */
+	private unmentionedNonSecretFields(
+		stored: ProviderSettingsWithId | undefined,
+		incoming: Record<string, unknown>,
+	): Record<string, unknown> {
+		if (!stored) {
+			return {}
+		}
+		const preserved: Record<string, unknown> = {}
+		for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
+			if (key === "id" || isSecretStateKey(key) || key in incoming) {
+				continue
+			}
+			preserved[key] = value
+		}
+		return preserved
+	}
+
 	private sanitizeProviderConfig(apiConfig: unknown): unknown {
 		if (typeof apiConfig !== "object" || apiConfig === null) {
 			return apiConfig
