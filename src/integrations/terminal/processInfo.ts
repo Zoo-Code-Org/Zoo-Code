@@ -37,5 +37,5 @@ const lastSegment = (value: string) => value.split(/[\\/]/).pop() ?? ""
 export function isWrapperShellArgs(rootArgs: string, shellPath: string): boolean {
 	const tokens = rootArgs.split(" ")
 
-	return lastSegment(tokens[0] ?? "") === lastSegment(shellPath) && tokens[1] === "-c"
+	return lastSegment(tokens[0]) === lastSegment(shellPath) && tokens[1] === "-c"
 }

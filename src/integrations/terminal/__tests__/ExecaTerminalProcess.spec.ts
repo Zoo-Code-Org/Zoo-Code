@@ -323,7 +323,7 @@ describe("ExecaTerminalProcess", () => {
 		 */
 		const runWithGatedPsTree = async (
 			command: string,
-			rootArgs: string | undefined,
+			rootArgs: string | undefined | Error,
 			rows: PsRow[],
 			error: boolean,
 			expectedPid: number,
@@ -333,7 +333,11 @@ describe("ExecaTerminalProcess", () => {
 				releasePsTree = resolveGate
 			})
 
-			vi.mocked(getProcessArgs).mockResolvedValue(rootArgs)
+			if (rootArgs instanceof Error) {
+				vi.mocked(getProcessArgs).mockRejectedValue(rootArgs)
+			} else {
+				vi.mocked(getProcessArgs).mockResolvedValue(rootArgs)
+			}
 
 			vi.mocked(psTree).mockImplementation(
 				(_: number, cb: (error: Error | null, children: readonly PsRow[]) => void) => {
@@ -378,10 +382,28 @@ describe("ExecaTerminalProcess", () => {
 				error: false,
 				expectedPid: 54321,
 			},
+			{
+				case: "a child pid ps cannot parse",
+				rows: [psRow("not-a-number", String(mockPid))],
+				error: false,
+				expectedPid: mockPid,
+			},
 			{ case: "no child process found", rows: [], error: false, expectedPid: mockPid },
 			{ case: "a ps-tree error", rows: [], error: true, expectedPid: mockPid },
 		])("reports the refined pid to the interface for $case", async ({ rows, error, expectedPid }) => {
 			await runWithGatedPsTree(forkCommand, forkWrapperArgs, rows, error, expectedPid)
+		})
+
+		it("keeps the shell pid when the root-args lookup rejects unexpectedly", async () => {
+			// The psTree callback must still resolve when the refinement throws,
+			// so the emission and the abort path are not left waiting.
+			await runWithGatedPsTree(
+				forkCommand,
+				new Error("ps crashed"),
+				[psRow("54321", String(mockPid))],
+				false,
+				mockPid,
+			)
 		})
 
 		it("keeps the root pid when the shell replaced itself implicitly and the tree shows a child", async () => {

@@ -73,6 +73,7 @@ describe("processInfo", () => {
 			{ args: "bash -c sleep 5", shell: "/bin/bash", expected: true },
 			{ args: "/usr/bin/zsh -c node server.js", shell: "/bin/zsh", expected: true },
 			{ args: "node server.js", shell: "/bin/bash", expected: false },
+			{ args: "", shell: "/bin/bash", expected: false },
 			{ args: "exec node server.js", shell: "/bin/bash", expected: false },
 			{ args: "/bin/bash sleep 5", shell: "/bin/bash", expected: false },
 			{ args: "/bin/sh -c sleep 5", shell: "/bin/bash", expected: false },
