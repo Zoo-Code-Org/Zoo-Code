@@ -3495,9 +3495,11 @@ describe("Cline", () => {
 					// The real recovery runs; the cancel lands while its token count is pending.
 					const actual =
 						await vi.importActual<typeof import("../../context-management")>("../../context-management")
-					const result = await actual.manageContext(options)
+					// Start the recovery call, then cancel while it is still
+					// pending, so the latch lands inside the recovery window.
+					const pending = actual.manageContext(options)
 					setAbortLatch(task, true)
-					return result
+					return await pending
 				})
 
 				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
