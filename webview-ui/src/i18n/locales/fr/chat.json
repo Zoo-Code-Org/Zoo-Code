@@ -303,6 +303,10 @@
 		"thinking": "Réflexion",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Certaines instructions n'ont pas pu être rechargées",
+		"description": "La suite utilise les instructions qui ont pu être chargées. Sources concernées :"
+	},
 	"contextManagement": {
 		"tokens": "tokens",
 		"condensation": {
@@ -331,12 +335,12 @@
 		"title": "Zoo Code {{version}} est disponible",
 		"support": "Soutiens Zoo Code en nous donnant une étoile sur <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Nouveautés de Zoo Code v3.98.2",
-			"highlight0": "💫Découvre Zoo Pass avec GLM-5.3-Flash illimité gratuitement jusqu'au 1er décembre avec n'importe quel solde sur ton compte Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modèles : Utilise Gemini 3.8 Flash et les nouveaux modèles Gemini 4 Carbon, Hydrogen et Neon. Définis le niveau de pensée xhigh sur Gemini.",
-			"highlight2": "🌐 API Responses : Active la prise en charge de l'API Responses pour les fournisseurs compatibles OpenAI. Le raisonnement avec utilisation d'outils fonctionne sur les points de terminaison qui l'exigent.",
-			"highlight3": "🔧 Corrections : Les requêtes Gemini sur Vertex ne se terminent plus par un tour du modèle. Les signatures de pensée Gemini restent intactes via LiteLLM. Les tâches Ollama se condensent à la limite de contexte configurée."
+			"heading": "Nouveautés de Zoo Code v3.100.0",
+			"highlight0": "💬 Longues discussions : Enregistre de grands historiques de conversation avec beaucoup moins de mémoire. Les grands arguments d'outils en streaming et les longues transcriptions restent réactifs.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Modèles : Utilise Z.AI GLM-5.4 avec une fenêtre de contexte de 1M. Adresse les modèles Azure AI Foundry par nom de déploiement sur l'OpenAI natif. Ajout d'Amazon Ergo 1.0 sur Bedrock.",
+			"highlight2": "🔧 Appels d'outils : Le raisonnement du fournisseur reste intact via les appels d'outils Bedrock et du proxy Gemini.",
+			"highlight3": "🛠️ Corrections : Le champ de fenêtre de contexte reste modifiable quand tu l'effaces."
 		}
 	},
 	"costs": {

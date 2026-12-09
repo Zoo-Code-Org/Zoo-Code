@@ -301,6 +301,10 @@
 		"thinking": "विचार कर रहा है",
 		"seconds": "{{count}} सेकंड"
 	},
+	"instructionRefresh": {
+		"warningHeader": "कुछ निर्देश दोबारा लोड नहीं किए जा सके",
+		"description": "जो निर्देश लोड हो सके, उनके साथ आगे बढ़ रहे हैं। प्रभावित स्रोत:"
+	},
 	"contextManagement": {
 		"tokens": "टोकन",
 		"condensation": {
@@ -328,12 +332,12 @@
 		"title": "Zoo Code {{version}} रिलीज़ हो गया",
 		"support": "कृपया <githubLink>GitHub</githubLink> पर हमें स्टार देकर Zoo Code का समर्थन करें।",
 		"release": {
-			"heading": "Zoo Code v3.98.2 में नया क्या है",
-			"highlight0": "💫अपने Zoo Gateway खाते में किसी भी राशि के साथ 1 दिसंबर तक असीमित GLM-5.3-Flash के साथ Zoo Pass का मुफ़्त पूर्वावलोकन करें।",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 मॉडल: Gemini 3.8 Flash और नए Gemini 4 Carbon, Hydrogen और Neon मॉडल का उपयोग करें। Gemini पर xhigh थिंकिंग स्तर सेट करें।",
-			"highlight2": "🌐 Responses API: OpenAI Compatible प्रदाताओं के लिए Responses API समर्थन चालू करें। टूल उपयोग के साथ रीजनिंग उन एंडपॉइंट पर काम करता है जिन्हें इसकी आवश्यकता होती है।",
-			"highlight3": "🔧 सुधार: Vertex Gemini अनुरोध अब मॉडल टर्न पर समाप्त नहीं होते। LiteLLM के माध्यम से Gemini थॉट सिग्नेचर सुरक्षित रहते हैं। Ollama कार्य कॉन्फ़िगर की गई कॉन्टेक्स्ट सीमा पर संकुचित होते हैं।"
+			"heading": "Zoo Code v3.100.0 में नया क्या है",
+			"highlight0": "💬 लंबी चैट: बड़े बातचीत इतिहास बहुत कम मेमोरी के साथ सहेजें। बड़े स्ट्रीम किए गए टूल आर्ग्युमेंट और लंबे ट्रांसक्रिप्ट रिस्पॉन्सिव रहते हैं।",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 मॉडल: 1M कॉन्टेक्स्ट विंडो के साथ Z.AI GLM-5.4 का उपयोग करें। नेटिव OpenAI पर Azure AI Foundry मॉडल को डिप्लॉयमेंट नाम से एड्रेस करें। Bedrock में Amazon Ergo 1.0 जोड़ा गया है।",
+			"highlight2": "🔧 टूल कॉल: Bedrock और Gemini प्रॉक्सी टूल कॉल के दौरान प्रदाता रीजनिंग सुरक्षित रहता है।",
+			"highlight3": "🛠️ सुधार: साफ़ करने पर कॉन्टेक्स्ट विंडो फ़ील्ड संपादन योग्य रहता है।"
 		}
 	},
 	"costs": {
