@@ -201,6 +201,7 @@ describe("run command option resolution", () => {
 			debug: false,
 			requireApproval: false,
 			exitOnError: false,
+			apiKey: "test-api-key",
 			provider: providerIdentifiers.zai as SupportedProvider,
 			ephemeral: true,
 			oneshot: false,

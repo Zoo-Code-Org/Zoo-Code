@@ -22,6 +22,13 @@
 \* entry path only; unit tests cover them (run.test.ts).
 \* Not modeled: the roo models list command. It hardcodes openrouter by design.
 \* Cost: TLC runs in under 1 second.
+\* Review ratchet (PR #2841 round 1, 2026-12-09): covered 1, added 0, gap 1.
+\*   covered - run.ts:222 thread: ProfileKeptWhenUnspecified already keeps
+\*     the stored profile for a provider-less session; the onboarding copy
+\*     now tells the user the same thing.
+\*   gap - run.test.ts:204 thread: test robustness of the allowlist guard
+\*     is not expressible in this model. The guard stays "Not modeled"; the
+\*     unit test got an explicit API key instead.
 
 Providers == {"anthropic", "zai", "openrouter"}
 Choices == {"none"} \cup Providers   \* "none" = no flag and no settings entry
