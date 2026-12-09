@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Initial tools",
-			"description": "The number of tools that Zoo attaches at the start of a task and after the context condenses. Zoo ranks the tools against the latest user message with BM25 keyword search."
+			"description": "The maximum number of tools that Zoo attaches at the start of a task and after the context condenses. Zoo ranks the tools against the latest user message with BM25 keyword search."
 		},
 		"searchK": {
 			"label": "Tools per mcp_load call",

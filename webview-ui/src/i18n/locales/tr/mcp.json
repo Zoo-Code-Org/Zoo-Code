@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Başlangıç araçları",
-			"description": "Zoo'nun bir görevin başında ve bağlam yoğunlaştırıldıktan sonra eklediği araç sayısı. Zoo, araçları BM25 anahtar kelime aramasıyla en son kullanıcı mesajına göre sıralar."
+			"description": "Zoo'nun bir görevin başında ve bağlam yoğunlaştırıldıktan sonra eklediği en fazla araç sayısı. Zoo, araçları BM25 anahtar kelime aramasıyla en son kullanıcı mesajına göre sıralar."
 		},
 		"searchK": {
 			"label": "mcp_load çağrısı başına araç",

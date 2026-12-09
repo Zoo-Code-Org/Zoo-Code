@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Anfängliche Tools",
-			"description": "Die Anzahl der Tools, die Zoo zu Beginn einer Aufgabe und nach dem Verdichten des Kontexts hinzufügt. Zoo bewertet die Tools mit der BM25-Stichwortsuche anhand der letzten Benutzernachricht."
+			"description": "Die maximale Anzahl der Tools, die Zoo zu Beginn einer Aufgabe und nach dem Verdichten des Kontexts hinzufügt. Zoo bewertet die Tools mit der BM25-Stichwortsuche anhand der letzten Benutzernachricht."
 		},
 		"searchK": {
 			"label": "Tools pro mcp_load-Aufruf",

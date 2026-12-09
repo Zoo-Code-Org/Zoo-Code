@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Strumenti iniziali",
-			"description": "Il numero di strumenti che Zoo aggiunge all'inizio di un'attività e dopo la condensazione del contesto. Zoo ordina gli strumenti in base all'ultimo messaggio dell'utente con la ricerca per parole chiave BM25."
+			"description": "Il numero massimo di strumenti che Zoo aggiunge all'inizio di un'attività e dopo la condensazione del contesto. Zoo ordina gli strumenti in base all'ultimo messaggio dell'utente con la ricerca per parole chiave BM25."
 		},
 		"searchK": {
 			"label": "Strumenti per chiamata mcp_load",

@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Herramientas iniciales",
-			"description": "El número de herramientas que Zoo añade al inicio de una tarea y después de que se condense el contexto. Zoo clasifica las herramientas según el último mensaje del usuario con la búsqueda por palabras clave BM25."
+			"description": "El número máximo de herramientas que Zoo añade al inicio de una tarea y después de que se condense el contexto. Zoo clasifica las herramientas según el último mensaje del usuario con la búsqueda por palabras clave BM25."
 		},
 		"searchK": {
 			"label": "Herramientas por llamada a mcp_load",

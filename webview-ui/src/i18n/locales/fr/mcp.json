@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Outils initiaux",
-			"description": "Le nombre d'outils que Zoo ajoute au début d'une tâche et après la condensation du contexte. Zoo classe les outils par rapport au dernier message de l'utilisateur avec la recherche par mots-clés BM25."
+			"description": "Le nombre maximal d'outils que Zoo ajoute au début d'une tâche et après la condensation du contexte. Zoo classe les outils par rapport au dernier message de l'utilisateur avec la recherche par mots-clés BM25."
 		},
 		"searchK": {
 			"label": "Outils par appel mcp_load",

@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Initiële tools",
-			"description": "Het aantal tools dat Zoo toevoegt aan het begin van een taak en na het samenvatten van de context. Zoo rangschikt de tools ten opzichte van het laatste gebruikersbericht met BM25-zoeken op trefwoorden."
+			"description": "Het maximale aantal tools dat Zoo toevoegt aan het begin van een taak en na het samenvatten van de context. Zoo rangschikt de tools ten opzichte van het laatste gebruikersbericht met BM25-zoeken op trefwoorden."
 		},
 		"searchK": {
 			"label": "Tools per mcp_load-aanroep",

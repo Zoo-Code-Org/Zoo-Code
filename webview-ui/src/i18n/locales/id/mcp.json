@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Tools awal",
-			"description": "Jumlah tools yang dilampirkan Zoo di awal tugas dan setelah konteks diringkas. Zoo memberi peringkat tools berdasarkan pesan pengguna terbaru dengan pencarian kata kunci BM25."
+			"description": "Jumlah maksimum tools yang dilampirkan Zoo di awal tugas dan setelah konteks diringkas. Zoo memberi peringkat tools berdasarkan pesan pengguna terbaru dengan pencarian kata kunci BM25."
 		},
 		"searchK": {
 			"label": "Tools per panggilan mcp_load",

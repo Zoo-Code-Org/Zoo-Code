@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Narzędzia początkowe",
-			"description": "Liczba narzędzi, które Zoo dołącza na początku zadania i po skondensowaniu kontekstu. Zoo ocenia narzędzia względem ostatniej wiadomości użytkownika za pomocą wyszukiwania słów kluczowych BM25."
+			"description": "Maksymalna liczba narzędzi, które Zoo dołącza na początku zadania i po skondensowaniu kontekstu. Zoo ocenia narzędzia względem ostatniej wiadomości użytkownika za pomocą wyszukiwania słów kluczowych BM25."
 		},
 		"searchK": {
 			"label": "Narzędzia na wywołanie mcp_load",

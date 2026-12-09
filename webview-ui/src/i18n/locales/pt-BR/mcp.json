@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Ferramentas iniciais",
-			"description": "O número de ferramentas que o Zoo anexa no início de uma tarefa e após a condensação do contexto. O Zoo classifica as ferramentas em relação à mensagem mais recente do usuário com a busca por palavras-chave BM25."
+			"description": "O número máximo de ferramentas que o Zoo anexa no início de uma tarefa e após a condensação do contexto. O Zoo classifica as ferramentas em relação à mensagem mais recente do usuário com a busca por palavras-chave BM25."
 		},
 		"searchK": {
 			"label": "Ferramentas por chamada de mcp_load",

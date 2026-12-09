@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Eines inicials",
-			"description": "El nombre d'eines que Zoo afegeix a l'inici d'una tasca i després que el context es condensi. Zoo classifica les eines segons l'últim missatge de l'usuari amb la cerca per paraules clau BM25."
+			"description": "El nombre màxim d'eines que Zoo afegeix a l'inici d'una tasca i després que el context es condensi. Zoo classifica les eines segons l'últim missatge de l'usuari amb la cerca per paraules clau BM25."
 		},
 		"searchK": {
 			"label": "Eines per crida a mcp_load",
