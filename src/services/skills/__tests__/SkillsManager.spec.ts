@@ -3267,6 +3267,59 @@ Body.`
 			])
 			expect(skillsManager.getSkillDiagnostics()).toEqual([])
 		})
+
+		it("clears a retained diagnostic when another root reads the repaired file", async () => {
+			// Both roots resolve to the same real directory. The .roo root finds the broken
+			// file first, then becomes unreadable while the .agents root reads it repaired.
+			const skillPath = p(SHARED_DIR, "repaired-skill", "SKILL.md")
+			const malformed = `---
+name: repaired-skill
+description: Triggers on: "TDD"
+---
+
+Body.`
+			const repaired = `---
+name: repaired-skill
+description: Healthy after repair
+---
+
+Body.`
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (value: string) => (value === globalSkillsDir ? SHARED_DIR : value))
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === SHARED_DIR ? ["repaired-skill"] : []))
+			mockReadFile.mockResolvedValue(malformed)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				expect.objectContaining({ path: skillPath, source: "global" }),
+			])
+
+			// The .roo root now throws a non-not-found error, so the directory it resolved
+			// to a pass earlier joins the failed paths. The .agents root reaches that same
+			// directory and reads the repaired file. The pass now knows the cause is gone,
+			// so keeping the warning would show it for a skill that loads (row 4810290401).
+			mockDirectoryExists.mockImplementation(async (dir: string) => {
+				if (dir === globalSkillsDir) {
+					throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+				}
+				return dir === globalAgentsSkillsDir
+			})
+			mockRealpath.mockImplementation(async (value: string) =>
+				value === globalAgentsSkillsDir ? SHARED_DIR : value,
+			)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === SHARED_DIR ? ["repaired-skill"] : []))
+			mockReadFile.mockResolvedValue(repaired)
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([
+				expect.objectContaining({ name: "repaired-skill", description: "Healthy after repair" }),
+			])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([])
+		})
 		it("keeps a parse diagnostic whose container target lies outside the failed root", async () => {
 			// .roo/skills/shared -> /repo/skills, with one malformed SKILL.md inside. The
 			// diagnostic is recorded under the target path, not under the skills root.

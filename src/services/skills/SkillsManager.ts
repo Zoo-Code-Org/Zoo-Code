@@ -76,6 +76,11 @@ interface DiscoveryPass {
 	failedPaths: string[]
 	/** Frontmatter parse failures recorded during this pass. Published to the manager only when the pass ends. */
 	diagnostics: SkillDiagnostic[]
+	/**
+	 * SKILL.md paths this pass read, whatever the parse found. A read settles any
+	 * older warning for that path, because this pass records the current result.
+	 */
+	readSkillPaths: Set<string>
 }
 
 function isNotFoundError(error: unknown): boolean {
@@ -151,6 +156,7 @@ export class SkillsManager {
 			containers: new Map(),
 			failedPaths: [],
 			diagnostics: [],
+			readSkillPaths: new Set(),
 		}
 		const skillsDirs = await this.getSkillsDirectories()
 
@@ -193,13 +199,14 @@ export class SkillsManager {
 		for (const diagnostic of this.diagnostics) {
 			// A root this pass could not read may still hold the SKILL.md whose parse failure
 			// produced this diagnostic, exactly like the skills and containers kept above. A
-			// fresh diagnostic for the same path cannot exist here: loadSkillMetadata
-			// records the failure and returns without recording one. The next pass that
-			// reads the path clears it (see row 4774950127). A skill inside a symlinked
-			// container is the same case one level down: its parse failure is recorded under
-			// the container's target path, and that path sits under no failed path when only
-			// the skills root was unreadable, so the check has to consult kept containers
-			// exactly as the skill check above does (see row 4776975282).
+			// skill inside a symlinked container is the same case one level down: its parse
+			// failure is recorded under the container's target path, and that path sits under
+			// no failed path when only the skills root was unreadable, so the check has to
+			// consult kept containers exactly as the skill check above does (see row 4776975282).
+			// A file this pass read is settled, because the pass publishes what it found there.
+			// Without that check a second root that reads the same repaired directory keeps a
+			// warning for a file that now loads (see rows 4774950127 and 4810290401).
+			if (pass.readSkillPaths.has(diagnostic.path)) continue
 			if (!isUnderAny(diagnostic.path, pass.failedPaths) && !isUnderAny(diagnostic.path, keptContainers)) continue
 			pass.diagnostics.push(diagnostic)
 		}
@@ -370,6 +377,10 @@ export class SkillsManager {
 			}
 			return undefined
 		}
+
+		// The pass resolved the content of this file, so its result replaces any
+		// older warning the previous passes published for the same path.
+		pass.readSkillPaths.add(skillMdPath)
 
 		try {
 			// Parse the frontmatter. Parse errors are handled separately from field
