@@ -27,26 +27,39 @@ export async function getProcessArgs(pid: number): Promise<string | undefined> {
 const lastSegment = (value: string) => value.split(/[\\/]/).pop() ?? ""
 
 /**
+ * Mirrors how `ps` renders a command line: `getProcessArgs()` trims the
+ * output, and `ps` shows a newline (or CR/LF run) inside an argument as a
+ * single space. Interior spacing stays significant.
+ */
+const normalizeArgs = (value: string) => value.replace(/[\r\n]+/g, " ").trim()
+
+/**
  * Decides whether a root command line is still the original wrapper shell
  * running the spawned command: `<shell> -c <command>` with OUR command text.
- * The comparison accepts the configured shell path verbatim first, so a path
- * with spaces (`/tmp/My Shell/bash`) still matches; the base-name compare
- * over the head before the first ` -c ` separator covers shells the OS
- * resolved to a different path and keeps spaces intact. The command text
- * must match in both branches: a replacement root can reproduce the shell
- * shape (`exec /bin/bash -c '...'` leaves the root at `/bin/bash -c ...`),
- * but it runs a different script, so its pid already names the command.
+ * Both sides are compared in their lookup representation (whitespace
+ * normalized), so a command with trailing spaces or a newline still matches
+ * its `ps` rendering. The comparison accepts the configured shell path
+ * verbatim first, so a path with spaces (`/tmp/My Shell/bash`) still matches;
+ * the base-name compare over the head before the first ` -c ` separator
+ * covers shells the OS resolved to a different path and keeps spaces intact.
+ * The command text must match in both branches: a replacement root can
+ * reproduce the shell shape (`exec /bin/bash -c '...'` leaves the root at
+ * `/bin/bash -c ...`), but it runs a different script, so its pid already
+ * names the command.
  */
 export function isWrapperShellArgs(rootArgs: string, shellPath: string, command: string): boolean {
-	if (rootArgs === `${shellPath} -c ${command}`) {
+	const expected = normalizeArgs(`${shellPath} -c ${command}`)
+	const actual = normalizeArgs(rootArgs)
+
+	if (actual === expected) {
 		return true
 	}
 
-	const separator = rootArgs.indexOf(" -c ")
+	const separator = actual.indexOf(" -c ")
 
 	return (
 		separator > 0 &&
-		lastSegment(rootArgs.slice(0, separator)) === lastSegment(shellPath) &&
-		rootArgs.slice(separator + 4) === command
+		lastSegment(actual.slice(0, separator)) === lastSegment(shellPath) &&
+		actual.slice(separator + 4) === normalizeArgs(command)
 	)
 }

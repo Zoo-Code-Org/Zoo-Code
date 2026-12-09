@@ -20,11 +20,15 @@
 \* root-argument lookup outcome oracle (PR 2838 round 2 thread on line 59):
 \* when psTree succeeded but the root args are unavailable, the code keeps the
 \* previous refinement and moves the pid to the tree child even on a replaced
-\* root. The refinement moves the pid only when the root process still runs
-\* the spawned wrapper command (shell shape AND the original command text),
-\* which the model ties to treeChild = cmdPid (PR 2838 thread 4803237830;
-\* round 3 thread on processInfo line 41 confirms the command-text match on
-\* the model side). Report is the one setActiveStream emission.
+\* root. wrapperOk is the wrapper-check outcome oracle (PR 2838 round 4
+\* thread on tla lines 25-26), independent of the pid identity: on a live
+\* fork the normalized check passes, so wrapperOk is TRUE there; on a
+\* replaced root the model explores both outcomes - a check that accepts the
+\* replacement is neutralized by the identity tie in the fixed decision, and
+\* the NoCommandText sabotage shows its consequence. The refinement moves the
+\* pid only when the lookup succeeded, the tree child exists, and either the
+\* root args are unavailable or the check passed AND the tree child is the
+\* command (treeChild = cmdPid). Report is the one setActiveStream emission.
 \* Exit ends the command. The fixed code awaits the refinement
 \* (AwaitRefinement).
 \* Expect the Unguarded sabotage (emission before refinement) to fail
@@ -34,12 +38,15 @@
 \* Init -> Refine -> Report on a replaced shell that has a grandchild. Expect
 \* the NoArgsFallback sabotage (args-failure disjunct dropped) to fail
 \* ArgsFailureKeepsPreviousRefinement on a replaced shell with a grandchild
-\* and unavailable root args.
+\* and unavailable root args. Expect the NoCommandText sabotage (identity tie
+\* dropped, check outcome kept) to fail ReportedPidMatchesCommand on a
+\* replaced shell with a grandchild whose check accepted the replacement.
 \* Result: exactly those traces. Base holds. Vacuity probes: drop the
 \* lookupOk conjunct and FailedLookupKeepsShellPid fails; force the decision
-\* to FALSE and SuccessfulRefinementFindsCommand fails.
-\* Cost: base 212 distinct states, Unguarded 58, UncheckedWrapper 112,
-\* NoArgsFallback 43, under a second each.
+\* to FALSE and SuccessfulRefinementFindsCommand fails; drop the args-failure
+\* disjunct and ArgsFailureKeepsPreviousRefinement fails.
+\* Cost: base 312 distinct states, Unguarded 98, UncheckedWrapper 173,
+\* NoArgsFallback 67, NoCommandText 177, under a second each.
 \* Null result: the fixed gate admits no other violation in this domain.
 \* Review counts (PR 2838 round 1, 2026-12-04): 1 covered, 2 added, 0 gap.
 \* covered: thread 4803237825 - the first version already pins the report
@@ -60,10 +67,17 @@
 \* covered: thread on processInfo line 41 (a replacement root reproduces the
 \*   wrapper shape) - the treeChild = cmdPid tie already excludes it on the
 \*   model; the fix adds the command-text match to the code check only.
+\* Review counts (PR 2838 round 4, 2026-12-09): 0 covered, 1 added, 1 gap.
+\* added: thread on tla lines 25-26 - wrapperOk oracle independent of the
+\*   pid identity plus the NoCommandText sabotage cfg (identity tie dropped).
+\* gap: thread on processInfo line 50 (trailing spaces, newline folding) -
+\*   the ps args representation stays outside the outcome model; the Init
+\*   constraint wrapperOk = TRUE on a live fork documents the normalized
+\*   check property the representation fix establishes.
 EXTENDS Naturals
-CONSTANT RefinesToCommand(_, _, _, _)
-VARIABLES shellPid, cmdPid, alive, refined, knownPid, reportedPid, lookupOk, argsOk, treeChild
-vars == <<shellPid, cmdPid, alive, refined, knownPid, reportedPid, lookupOk, argsOk, treeChild>>
+CONSTANT RefinesToCommand(_, _, _, _, _)
+VARIABLES shellPid, cmdPid, alive, refined, knownPid, reportedPid, lookupOk, argsOk, wrapperOk, treeChild
+vars == <<shellPid, cmdPid, alive, refined, knownPid, reportedPid, lookupOk, argsOk, wrapperOk, treeChild>>
 
 \* Fixed gate: the emission waits for the psTree refinement. The Unguarded
 \* variant cfg overrides this operator to FALSE and must fail the invariant.
@@ -80,32 +94,33 @@ Init == /\ shellPid \in {1001, 1002}
         /\ reportedPid = 0
         /\ lookupOk \in BOOLEAN
         /\ argsOk \in BOOLEAN
+        /\ wrapperOk \in IF Forked THEN {TRUE} ELSE BOOLEAN
         /\ treeChild \in IF Forked THEN {cmdPid} ELSE {0, 3001}
 
 \* The psTree lookup completes. It returns the first descendant pid or fails;
 \* a psTree failure keeps the shell pid (documented fallback). When the root
 \* args are unavailable the code keeps the previous refinement (the tree child
-\* wins); when the args are available the pid moves only while the root still
-\* looks like the wrapper shell: after a shell replacement the root pid
-\* already names the command.
+\* wins); when the args are available the pid moves only while the wrapper
+\* check passed AND the tree child is the command: after a shell replacement
+\* the root pid already names the command.
 Refine == /\ ~refined
           /\ refined' = TRUE
           /\ knownPid' = (IF alive /\ treeChild /= 0
-                             /\ RefinesToCommand(lookupOk, argsOk, treeChild, cmdPid)
+                             /\ RefinesToCommand(lookupOk, argsOk, wrapperOk, treeChild, cmdPid)
                              THEN treeChild
                              ELSE shellPid)
-          /\ UNCHANGED <<shellPid, cmdPid, alive, reportedPid, lookupOk, argsOk, treeChild>>
+          /\ UNCHANGED <<shellPid, cmdPid, alive, reportedPid, lookupOk, argsOk, wrapperOk, treeChild>>
 
 \* The single setActiveStream emission carrying shell_execution_started.
 Report == /\ reportedPid = 0
           /\ (AwaitRefinement => refined)
           /\ reportedPid' = knownPid
-          /\ UNCHANGED <<shellPid, cmdPid, alive, refined, knownPid, lookupOk, argsOk, treeChild>>
+          /\ UNCHANGED <<shellPid, cmdPid, alive, refined, knownPid, lookupOk, argsOk, wrapperOk, treeChild>>
 
 \* The command process terminates.
 Exit == /\ alive
         /\ alive' = FALSE
-        /\ UNCHANGED <<shellPid, cmdPid, refined, knownPid, reportedPid, lookupOk, argsOk, treeChild>>
+        /\ UNCHANGED <<shellPid, cmdPid, refined, knownPid, reportedPid, lookupOk, argsOk, wrapperOk, treeChild>>
 
 Next == Refine \/ Report \/ Exit
 Spec == Init /\ [][Next]_vars
@@ -118,6 +133,7 @@ TypeOK == /\ shellPid \in {1001, 1002}
           /\ reportedPid \in {0, 1001, 1002, 2001, 2002, 3001}
           /\ lookupOk \in BOOLEAN
           /\ argsOk \in BOOLEAN
+          /\ wrapperOk \in BOOLEAN
           /\ treeChild \in {0, cmdPid, 3001}
 
 \* A successful lookup on a live forked command refines to the command pid.

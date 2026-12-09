@@ -475,6 +475,30 @@ describe("ExecaTerminalProcess", () => {
 			)
 		})
 
+		it("refines to the child when the command has trailing spaces", async () => {
+			// getProcessArgs() trims the lookup output, so the comparison must
+			// not hinge on trailing whitespace of the spawned command.
+			await runWithGatedPsTree(
+				"sleep 4 && echo done  ",
+				"/bin/bash -c sleep 4 && echo done",
+				[psRow("54321", String(mockPid))],
+				false,
+				54321,
+			)
+		})
+
+		it("refines to the child when the command spans multiple lines", async () => {
+			// ps renders a newline inside an argument as a space; the
+			// comparison normalizes both sides before it compares.
+			await runWithGatedPsTree(
+				"sleep 4\necho done",
+				"/bin/bash -c sleep 4 echo done",
+				[psRow("54321", String(mockPid))],
+				false,
+				54321,
+			)
+		})
+
 		it("refines to the child when the root-args lookup is unavailable (previous behavior)", async () => {
 			// Without a root-args check the refinement keeps the fork-case
 			// behavior: the replaced-shell case needs a POSIX shell, and every
