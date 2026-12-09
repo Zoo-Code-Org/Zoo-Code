@@ -358,6 +358,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 					const control = cacheControl(resolveCacheTtl(this.options, model.info))
 					openAiMessages[0] = {
 						role: "user",
+						// @ts-ignore-next-line
 						content: [
 							{ type: "text", text: systemPrompt },
 							{ type: "text", text: r1UserText, cache_control: control },
