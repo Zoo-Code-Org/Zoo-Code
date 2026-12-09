@@ -69,21 +69,47 @@ describe("processInfo", () => {
 
 	describe("isWrapperShellArgs", () => {
 		it.each([
-			{ args: "/bin/bash -c sleep 5 && echo done", shell: "/bin/bash", expected: true },
-			{ args: "bash -c sleep 5", shell: "/bin/bash", expected: true },
-			{ args: "/usr/bin/zsh -c node server.js", shell: "/bin/zsh", expected: true },
-			{ args: "/tmp/My Shell/bash -c sleep 3 && echo done", shell: "/tmp/My Shell/bash", expected: true },
-			{ args: "node server.js", shell: "/bin/bash", expected: false },
-			{ args: "", shell: "/bin/bash", expected: false },
-			{ args: "exec node server.js", shell: "/bin/bash", expected: false },
-			{ args: "/bin/bash sleep 5", shell: "/bin/bash", expected: false },
-			{ args: "/bin/sh -c sleep 5", shell: "/bin/bash", expected: false },
-			{ args: "/tmp/My Shell/x -c sleep 3", shell: "/tmp/My Shell/bash", expected: false },
-			{ args: "/tmp/My Shell/bash -x sleep 3", shell: "/tmp/My Shell/bash", expected: false },
-			{ args: "/opt/real/bin/My Shell/bash -c sleep 3", shell: "/opt/My Shell/bash", expected: true },
-			{ args: "/opt/real/bin/My Shell/pwsh -c sleep 3", shell: "/opt/My Shell/bash", expected: false },
-		])("detects the wrapper shape for $args", ({ args, shell, expected }) => {
-			expect(isWrapperShellArgs(args, shell)).toBe(expected)
+			{
+				args: "/bin/bash -c sleep 5 && echo done",
+				shell: "/bin/bash",
+				command: "sleep 5 && echo done",
+				expected: true,
+			},
+			{ args: "bash -c sleep 5", shell: "/bin/bash", command: "sleep 5", expected: true },
+			{ args: "/usr/bin/zsh -c node server.js", shell: "/bin/zsh", command: "node server.js", expected: true },
+			{
+				args: "/tmp/My Shell/bash -c sleep 3 && echo done",
+				shell: "/tmp/My Shell/bash",
+				command: "sleep 3 && echo done",
+				expected: true,
+			},
+			{
+				args: "/opt/real/bin/My Shell/bash -c sleep 3",
+				shell: "/opt/My Shell/bash",
+				command: "sleep 3",
+				expected: true,
+			},
+			{
+				args: "/bin/bash -c sleep 5 && echo done",
+				shell: "/bin/bash",
+				command: "exec /bin/bash -c 'sleep 5 && echo done'",
+				expected: false,
+			},
+			{ args: "node server.js", shell: "/bin/bash", command: "node server.js", expected: false },
+			{ args: "", shell: "/bin/bash", command: "sleep 5", expected: false },
+			{ args: "exec node server.js", shell: "/bin/bash", command: "exec node server.js", expected: false },
+			{ args: "/bin/bash sleep 5", shell: "/bin/bash", command: "sleep 5", expected: false },
+			{ args: "/bin/sh -c sleep 5", shell: "/bin/bash", command: "sleep 5", expected: false },
+			{ args: "/tmp/My Shell/x -c sleep 3", shell: "/tmp/My Shell/bash", command: "sleep 3", expected: false },
+			{ args: "/tmp/My Shell/bash -x sleep 3", shell: "/tmp/My Shell/bash", command: "sleep 3", expected: false },
+			{
+				args: "/opt/real/bin/My Shell/pwsh -c sleep 3",
+				shell: "/opt/My Shell/bash",
+				command: "sleep 3",
+				expected: false,
+			},
+		])("detects the wrapper shape for $args", ({ args, shell, command, expected }) => {
+			expect(isWrapperShellArgs(args, shell, command)).toBe(expected)
 		})
 	})
 })

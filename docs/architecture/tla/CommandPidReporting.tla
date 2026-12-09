@@ -20,9 +20,11 @@
 \* root-argument lookup outcome oracle (PR 2838 round 2 thread on line 59):
 \* when psTree succeeded but the root args are unavailable, the code keeps the
 \* previous refinement and moves the pid to the tree child even on a replaced
-\* root. The refinement moves the pid only when the root process still looks
-\* like the spawned wrapper shell, which the model ties to treeChild = cmdPid
-\* (PR 2838 thread 4803237830). Report is the one setActiveStream emission.
+\* root. The refinement moves the pid only when the root process still runs
+\* the spawned wrapper command (shell shape AND the original command text),
+\* which the model ties to treeChild = cmdPid (PR 2838 thread 4803237830;
+\* round 3 thread on processInfo line 41 confirms the command-text match on
+\* the model side). Report is the one setActiveStream emission.
 \* Exit ends the command. The fixed code awaits the refinement
 \* (AwaitRefinement).
 \* Expect the Unguarded sabotage (emission before refinement) to fail
@@ -54,6 +56,10 @@
 \* gap: thread on processInfo line 38 (shell paths with spaces) - the model
 \*   abstracts the wrapper shape as treeChild = cmdPid; how the root args
 \*   string is parsed for the shell path stays outside the outcome model.
+\* Review counts (PR 2838 round 3, 2026-12-09): 1 covered, 0 added, 0 gap.
+\* covered: thread on processInfo line 41 (a replacement root reproduces the
+\*   wrapper shape) - the treeChild = cmdPid tie already excludes it on the
+\*   model; the fix adds the command-text match to the code check only.
 EXTENDS Naturals
 CONSTANT RefinesToCommand(_, _, _, _)
 VARIABLES shellPid, cmdPid, alive, refined, knownPid, reportedPid, lookupOk, argsOk, treeChild

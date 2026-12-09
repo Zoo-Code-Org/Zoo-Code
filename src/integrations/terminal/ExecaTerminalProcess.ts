@@ -183,9 +183,13 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 		const rootArgs = await getProcessArgs(this.pid!)
 
-		if (rootArgs !== undefined && !isWrapperShellArgs(rootArgs, BaseTerminal.getExecaShellPath() || getShell())) {
-			// The root no longer looks like the wrapper shell: the shell
-			// replaced itself with the command, so keep the root pid.
+		if (
+			rootArgs !== undefined &&
+			!isWrapperShellArgs(rootArgs, BaseTerminal.getExecaShellPath() || getShell(), this.command)
+		) {
+			// The root no longer looks like the wrapper shell running the
+			// spawned command: the shell replaced itself with the command, so
+			// keep the root pid.
 			return
 		}
 

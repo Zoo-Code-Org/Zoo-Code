@@ -461,6 +461,20 @@ describe("ExecaTerminalProcess", () => {
 			)
 		})
 
+		it("keeps the root pid when a replacement shell reproduces the wrapper shape", async () => {
+			// `exec /bin/bash -c 'sleep 5 && echo done'` leaves the root at
+			// `/bin/bash -c sleep 5 && echo done` - the wrapper shape for the
+			// configured shell, but for a different script than the spawned
+			// one. The command text must match before the child refinement.
+			await runWithGatedPsTree(
+				"exec /bin/bash -c 'sleep 5 && echo done'",
+				"/bin/bash -c sleep 5 && echo done",
+				[psRow("54321", String(mockPid))],
+				false,
+				mockPid,
+			)
+		})
+
 		it("refines to the child when the root-args lookup is unavailable (previous behavior)", async () => {
 			// Without a root-args check the refinement keeps the fork-case
 			// behavior: the replaced-shell case needs a POSIX shell, and every
