@@ -1,8 +1,13 @@
 import { OpenRouterHandler } from "../openrouter"
 import { collectStream, sseResponse } from "../../../test-utils/stream"
 
-vi.mock("../fetchers/modelCache", () => ({ getModels: vi.fn(async () => ({})) }))
-vi.mock("../fetchers/modelEndpointCache", () => ({ getModelEndpoints: vi.fn(async () => ({})) }))
+const mockGetModels = vi.fn()
+const mockGetModelEndpoints = vi.fn()
+
+vi.mock("../fetchers/modelCache", () => ({ getModels: (...args: unknown[]) => mockGetModels(...args) }))
+vi.mock("../fetchers/modelEndpointCache", () => ({
+	getModelEndpoints: (...args: unknown[]) => mockGetModelEndpoints(...args),
+}))
 vi.mock("@roo-code/telemetry", () => ({
 	TelemetryService: { instance: { captureException: vi.fn() } },
 }))
@@ -47,11 +52,20 @@ function recordingStream(modelId: string): string {
 	].join("")
 }
 
-async function replay(modelId: string, taskId?: string) {
+async function replay(
+	modelId: string,
+	options: { taskId?: string; models?: Record<string, unknown>; userText?: string } = {},
+) {
+	mockGetModels.mockResolvedValue(options.models ?? {})
+	mockGetModelEndpoints.mockResolvedValue({})
 	mockFetch.mockResolvedValueOnce(sseResponse(recordingStream(modelId)))
 	const handler = new OpenRouterHandler({ openRouterApiKey: "test-key", openRouterModelId: modelId })
 	const chunks = await collectStream(
-		handler.createMessage("system prompt", [{ role: "user", content: "hello" }], taskId ? { taskId } : undefined),
+		handler.createMessage(
+			"system prompt",
+			[{ role: "user", content: options.userText ?? "hello" }],
+			options.taskId ? { taskId: options.taskId } : undefined,
+		),
 	)
 	const [input, init] = mockFetch.mock.calls[0]
 	const body: Record<string, unknown> = await new Request(input, init).json()
@@ -61,6 +75,8 @@ async function replay(modelId: string, taskId?: string) {
 describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 	beforeEach(() => {
 		mockFetch.mockReset()
+		mockGetModels.mockReset()
+		mockGetModelEndpoints.mockReset()
 		vi.stubGlobal("fetch", mockFetch)
 	})
 
@@ -69,19 +85,95 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 	})
 
 	it("adds cache breakpoints for a cache-capable model that is not in the static allowlist", async () => {
-		const { body } = await replay("anthropic/claude-opus-4.8")
+		// Explicit catalog record with cache-read pricing: the fetcher derives
+		// supportsPromptCache from it, so markers must be added even though the
+		// id is absent from OPEN_ROUTER_PROMPT_CACHING_MODELS.
+		const { body } = await replay("anthropic/claude-opus-4.8", {
+			models: {
+				"anthropic/claude-opus-4.8": {
+					maxTokens: 8192,
+					contextWindow: 200_000,
+					supportsPromptCache: true,
+					inputPrice: 1,
+					outputPrice: 2,
+					description: "test model",
+				},
+			},
+		})
 
 		const messages = body.messages as Array<Record<string, unknown>>
 		const systemMessage = messages.find((message) => message.role === "system")
 		expect(systemMessage).toBeDefined()
-		// The resolved ModelInfo reports supportsPromptCache from
-		// `input_cache_read` pricing, so markers must be added even though the
-		// id is absent from OPEN_ROUTER_PROMPT_CACHING_MODELS.
 		expect(JSON.stringify(systemMessage)).toContain("cache_control")
 	})
 
+	it("does not add cache breakpoints for a model whose catalog record has no cache pricing", async () => {
+		// No cache-read pricing and no allowlist membership: the request must
+		// stay unmarked.
+		const { body } = await replay("openai/gpt-4.1-nano", {
+			models: {
+				"openai/gpt-4.1-nano": {
+					maxTokens: 8192,
+					contextWindow: 200_000,
+					supportsPromptCache: false,
+					inputPrice: 1,
+					outputPrice: 2,
+					description: "test model",
+				},
+			},
+		})
+
+		expect(JSON.stringify(body.messages)).not.toContain("cache_control")
+	})
+
+	it("falls back to the static allowlist when the catalog record omits cache capability", async () => {
+		// Record without cache pricing, but the id is allowlisted: markers are
+		// still added.
+		const { body } = await replay("anthropic/claude-3.5-sonnet", {
+			models: {
+				"anthropic/claude-3.5-sonnet": {
+					maxTokens: 8192,
+					contextWindow: 200_000,
+					inputPrice: 1,
+					outputPrice: 2,
+					description: "test model",
+				},
+			},
+		})
+
+		const messages = body.messages as Array<Record<string, unknown>>
+		expect(JSON.stringify(messages.find((message) => message.role === "system"))).toContain("cache_control")
+	})
+
+	it("keeps the user text when caching R1-format messages", async () => {
+		// R1 format folds the system prompt into the first user message. The
+		// Anthropic breaker must not drop the user content.
+		const { body } = await replay("deepseek/deepseek-r1", {
+			models: {
+				"deepseek/deepseek-r1": {
+					maxTokens: 8192,
+					contextWindow: 200_000,
+					supportsPromptCache: true,
+					inputPrice: 1,
+					outputPrice: 2,
+					description: "test model",
+				},
+			},
+			userText: "fix login",
+		})
+
+		const messages = body.messages as Array<Record<string, unknown>>
+		expect(messages).toHaveLength(1)
+		expect(messages[0].role).toBe("user")
+		const content = messages[0].content as Array<Record<string, unknown>>
+		expect(content).toHaveLength(2)
+		expect(content[0]).toEqual({ type: "text", text: "system prompt" })
+		expect(content[1]).toMatchObject({ type: "text", text: "fix login" })
+		expect(content[1].cache_control).toBeDefined()
+	})
+
 	it("sends a stable session_id derived from the task id", async () => {
-		const { body } = await replay("openai/gpt-4.1-nano", "task-123")
+		const { body } = await replay("openai/gpt-4.1-nano", { taskId: "task-123" })
 		expect(body.session_id).toBe("task-123")
 	})
 
@@ -91,7 +183,7 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 	})
 
 	it("reports cache_write_tokens as cacheWriteTokens in the usage chunk", async () => {
-		const { chunks } = await replay("openai/gpt-4.1-nano", "task-123")
+		const { chunks } = await replay("openai/gpt-4.1-nano", { taskId: "task-123" })
 		expect(chunks.filter((chunk) => chunk.type === "usage")).toEqual([
 			{
 				type: "usage",

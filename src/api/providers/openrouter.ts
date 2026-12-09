@@ -26,7 +26,7 @@ import { ApiStreamChunk } from "../transform/stream"
 import { convertToR1Format } from "../transform/r1-format"
 import { addCacheBreakpoints as addAnthropicCacheBreakpoints } from "../transform/caching/anthropic"
 import { addCacheBreakpoints as addGeminiCacheBreakpoints } from "../transform/caching/gemini"
-import { resolveCacheTtl } from "../transform/caching/ttl"
+import { cacheControl, resolveCacheTtl } from "../transform/caching/ttl"
 import type { OpenRouterReasoningParams } from "../transform/reasoning"
 import { getModelParams } from "../transform/model-params"
 
@@ -268,8 +268,20 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		]
 
 		// DeepSeek highly recommends using user instead of system role.
-		if (modelId.startsWith("deepseek/deepseek-r1") || modelId === "perplexity/sonar-reasoning") {
-			openAiMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
+		const isR1 = modelId.startsWith("deepseek/deepseek-r1") || modelId === "perplexity/sonar-reasoning"
+		let r1UserText: string | undefined
+		if (isR1) {
+			const r1Messages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
+			const first = r1Messages[0]
+			if (first?.role === "user" && typeof first.content === "string") {
+				// R1 format folds the system prompt into the first user message.
+				// Keep the user text so the cache breaker below can re-attach it
+				// without dropping the user content.
+				const userText =
+					messages[0]?.content && typeof messages[0].content === "string" ? messages[0].content : undefined
+				r1UserText = userText !== undefined ? first.content.slice(systemPrompt.length + 1) : first.content
+			}
+			openAiMessages = r1Messages
 		}
 
 		// Process reasoning_details when switching models to Gemini.
@@ -338,6 +350,20 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			} else {
 				// Capability comes from the resolved ModelInfo, never from the id.
 				addAnthropicCacheBreakpoints(systemPrompt, openAiMessages, resolveCacheTtl(this.options, model.info))
+				// R1 format folds the system prompt into the first user message, so
+				// the Anthropic breaker above replaced it and dropped the user
+				// text. Re-apply the user-role message the breaker removed, with
+				// the cache marker, keeping the DeepSeek-recommended user role.
+				if (isR1 && r1UserText !== undefined && openAiMessages[0]?.role === "system") {
+					const control = cacheControl(resolveCacheTtl(this.options, model.info))
+					openAiMessages[0] = {
+						role: "user",
+						content: [
+							{ type: "text", text: systemPrompt },
+							{ type: "text", text: r1UserText, cache_control: control },
+						],
+					}
+				}
 			}
 		}
 
