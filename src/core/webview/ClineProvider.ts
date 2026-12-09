@@ -71,6 +71,9 @@ import {
 	ORGANIZATION_ALLOW_ALL,
 	DEFAULT_MODES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
+	DEFAULT_IDLE_CONDENSE_CONTEXT,
+	DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+	DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 	getModelId,
 	isRetiredProvider,
 	modelIdKeys,
@@ -2549,6 +2552,7 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
+		const previousApiConfigName = this.contextProxy.getValues().currentApiConfigName
 		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
 		if (signal?.aborted) return
@@ -2590,6 +2594,14 @@ export class ClineProvider
 		}
 
 		if (!skipCurrentTaskRebuild) {
+			// Profile-scoped idle thresholds/times changed with the activated
+			// profile, but profile activation does not flow through the
+			// updateSettings path that re-evaluates idle condensing. Re-arm an
+			// already-armed countdown so its deadline uses the new profile's
+			// settings; activating the same profile leaves it untouched.
+			if (previousApiConfigName !== name) {
+				this.getCurrentTask()?.reevaluateIdleCondenseAfterSettingsSave()
+			}
 			await this.postStateToWebview()
 		}
 
@@ -3251,6 +3263,9 @@ export class ClineProvider
 			allowedMaxCost,
 			autoCondenseContext,
 			autoCondenseContextPercent,
+			idleCondenseContext,
+			idleCondenseContextPercent,
+			idleCondenseTimeInSeconds,
 			soundEnabled,
 			ttsEnabled,
 			ttsSpeed,
@@ -3306,6 +3321,8 @@ export class ClineProvider
 			codebaseIndexConfig,
 			codebaseIndexModels,
 			profileThresholds,
+			profileIdleThresholds,
+			profileIdleCondenseTimes,
 			alwaysAllowFollowupQuestions,
 			followupAutoApproveTimeoutMs,
 			includeDiagnosticMessages,
@@ -3418,6 +3435,9 @@ export class ClineProvider
 			allowedMaxCost,
 			autoCondenseContext: autoCondenseContext ?? true,
 			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
+			idleCondenseContext: idleCondenseContext ?? DEFAULT_IDLE_CONDENSE_CONTEXT,
+			idleCondenseContextPercent: idleCondenseContextPercent ?? DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+			idleCondenseTimeInSeconds: idleCondenseTimeInSeconds ?? DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 			uriScheme: vscode.env.uriScheme,
 			currentTaskId: currentTask?.taskId,
 			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
@@ -3512,6 +3532,8 @@ export class ClineProvider
 			// Phase 1 cloud removal: do not let Cloud-auth MDM enforcement force login-only UI flows.
 			mdmCompliant: undefined,
 			profileThresholds: profileThresholds ?? {},
+			profileIdleThresholds: profileIdleThresholds ?? {},
+			profileIdleCondenseTimes: profileIdleCondenseTimes ?? {},
 			cloudApiUrl: getRooCodeApiUrl(),
 			hasOpenedModeSelector: this.getGlobalState("hasOpenedModeSelector") ?? false,
 			lockApiConfigAcrossModes: lockApiConfigAcrossModes ?? false,
@@ -3670,6 +3692,9 @@ export class ClineProvider
 			allowedMaxCost: stateValues.allowedMaxCost,
 			autoCondenseContext: stateValues.autoCondenseContext ?? true,
 			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? 100,
+			idleCondenseContext: stateValues.idleCondenseContext ?? DEFAULT_IDLE_CONDENSE_CONTEXT,
+			idleCondenseContextPercent: stateValues.idleCondenseContextPercent ?? DEFAULT_IDLE_CONDENSE_CONTEXT_PERCENT,
+			idleCondenseTimeInSeconds: stateValues.idleCondenseTimeInSeconds ?? DEFAULT_IDLE_CONDENSE_TIME_IN_SECONDS,
 			taskHistory: includeTaskHistory ? this.taskHistoryStore.getAll() : [],
 			allowedCommands: stateValues.allowedCommands,
 			deniedCommands: stateValues.deniedCommands,
@@ -3750,6 +3775,8 @@ export class ClineProvider
 					stateValues.codebaseIndexConfig?.codebaseIndexOpenRouterSpecificProvider,
 			},
 			profileThresholds: stateValues.profileThresholds ?? {},
+			profileIdleThresholds: stateValues.profileIdleThresholds ?? {},
+			profileIdleCondenseTimes: stateValues.profileIdleCondenseTimes ?? {},
 			lockApiConfigAcrossModes: this.context.workspaceState.get("lockApiConfigAcrossModes", false),
 			includeDiagnosticMessages: stateValues.includeDiagnosticMessages ?? true,
 			maxDiagnosticMessages: stateValues.maxDiagnosticMessages ?? 50,

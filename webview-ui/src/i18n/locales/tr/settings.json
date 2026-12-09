@@ -777,6 +777,18 @@
 			"profileDescription": "Sadece bu profil için özel eşik (küresel varsayılanı geçersiz kılar)",
 			"usesGlobal": "(küresel {{threshold}}% kullanır)"
 		},
+		"idleCondensing": {
+			"name": "Boşta sıkıştırma",
+			"description": "Görev boştayken bağlam belirli bir yüzdenin üzerindeyse bağlamı otomatik olarak sıkıştırır.",
+			"thresholdDescription": "Görev boştayken bağlamı sıkıştırmak için eşik.",
+			"thresholdProfileDescription": "Yalnızca bu profil için özel boşta eşiği (küresel varsayılanı geçersiz kılar, profilin sıkıştırma eşiğiyle sınırlıdır)",
+			"idleTime": {
+				"label": "Boşta süresi",
+				"seconds": "saniye",
+				"description": "Modelin ne kadar boşta kalması gerektiği."
+			},
+			"useGlobal": "Küresel ayarları kullan"
+		},
 		"maxImageFileSize": {
 			"label": "Maksimum görüntü dosyası boyutu",
 			"mb": "MB",

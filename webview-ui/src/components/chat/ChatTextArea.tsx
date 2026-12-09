@@ -121,6 +121,11 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		const normalizedInputValue = typeof inputValue === "string" ? inputValue : ""
 
 		const { t } = useAppTranslation()
+
+		// Idle-condense countdown restarts are not signalled here: ChatView
+		// owns the draft state and a single effect on [inputValue,
+		// selectedImages] signals for every mutation, typed or programmatic.
+
 		const {
 			filePaths,
 			openedTabs,
