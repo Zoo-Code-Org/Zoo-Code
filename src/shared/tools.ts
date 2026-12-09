@@ -34,10 +34,15 @@ export type AutoApprovalContext = {
 	 */
 	dcgDecision?: DcgDecision
 	/**
-	 * Every file the tool action will access, one entry per file named in the
-	 * ask message (`tool` asks only). When present, auto-approval decides on
-	 * these targets instead of the message's display paths, and asks the user
-	 * if they are invalid or do not cover every named file.
+	 * Every file the tool action will access, at least one entry per file named
+	 * in the ask message (`tool` asks only). A tool that may write a file its
+	 * message does not name (`generate_image` appends the extension after the
+	 * provider answers) lists that file too, so every candidate is checked.
+	 * When present, auto-approval decides on these targets instead of the
+	 * message's display paths, and asks the user if they are invalid or do not
+	 * cover every named file. A write without targets is never auto-approved
+	 * by the workspace permission alone: a display path cannot be verified to
+	 * be the file written.
 	 */
 	fileTargets?: readonly ApprovalFileTarget[]
 }
