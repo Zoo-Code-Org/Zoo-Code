@@ -7315,6 +7315,7 @@ describe("ClineProvider - Router Models", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
+				cloudwise: {},
 			},
 			values: undefined,
 		})
@@ -7373,6 +7374,7 @@ describe("ClineProvider - Router Models", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
+				cloudwise: {},
 			},
 			values: undefined,
 		})
@@ -7479,6 +7481,7 @@ describe("ClineProvider - Router Models", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
+				cloudwise: {},
 			},
 			values: undefined,
 		})

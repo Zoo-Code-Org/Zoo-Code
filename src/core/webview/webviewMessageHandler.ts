@@ -1225,6 +1225,7 @@ export const webviewMessageHandler = async (
 						[providerIdentifiers.nanogpt]: {},
 						[providerIdentifiers.kimiCode]: {},
 						[providerIdentifiers.friendli]: {},
+						[providerIdentifiers.cloudwise]: {},
 					}
 
 			const safeGetModels = async (options: GetModelsOptions, handler: ApiHandler): Promise<ModelRecord> => {

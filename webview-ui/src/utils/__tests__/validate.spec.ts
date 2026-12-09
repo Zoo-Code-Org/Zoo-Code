@@ -165,6 +165,7 @@ describe("Model Validation Functions", () => {
 		"zoo-gateway": {},
 		"kimi-code": {},
 		friendli: {},
+		cloudwise: {},
 		moonshot: {},
 	}
 

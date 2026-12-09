@@ -389,6 +389,8 @@
 		"opencodeGoApiKey": "Opencode Go API Key",
 		"getOpencodeGoApiKey": "Dapatkan Opencode Go API Key",
 		"kenariApiKey": "Kenari API Key",
+		"cloudWiseApiKey": "CloudWise MaaS API Key",
+		"getCloudWiseApiKey": "Get CloudWise MaaS API Key",
 		"getKenariApiKey": "Dapatkan Kenari API Key",
 		"nanoGpt": {
 			"provider": "NanoGPT",

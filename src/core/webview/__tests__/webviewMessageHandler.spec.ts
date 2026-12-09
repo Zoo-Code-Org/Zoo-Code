@@ -1212,6 +1212,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
+				cloudwise: {},
 			},
 			values: undefined,
 		})
@@ -1511,6 +1512,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
+				cloudwise: {},
 			},
 			values: undefined,
 		})
@@ -1577,6 +1579,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
+				cloudwise: {},
 			},
 			values: undefined,
 		})

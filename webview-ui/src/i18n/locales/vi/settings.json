@@ -389,6 +389,8 @@
 		"opencodeGoApiKey": "Khóa API Opencode Go",
 		"getOpencodeGoApiKey": "Lấy khóa API Opencode Go",
 		"kenariApiKey": "Khóa API Kenari",
+		"cloudWiseApiKey": "CloudWise MaaS API Key",
+		"getCloudWiseApiKey": "Get CloudWise MaaS API Key",
 		"getKenariApiKey": "Lấy khóa API Kenari",
 		"nanoGpt": {
 			"provider": "NanoGPT",

@@ -392,6 +392,8 @@
 		"opencodeGoApiKey": "Ключ API Opencode Go",
 		"getOpencodeGoApiKey": "Получить ключ API Opencode Go",
 		"kenariApiKey": "Ключ API Kenari",
+		"cloudWiseApiKey": "CloudWise MaaS API Key",
+		"getCloudWiseApiKey": "Get CloudWise MaaS API Key",
 		"getKenariApiKey": "Получить ключ API Kenari",
 		"nanoGpt": {
 			"provider": "NanoGPT",

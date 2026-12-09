@@ -26,6 +26,7 @@ import {
 const expectedProviderIdentifiers = [
 	"openrouter",
 	"vercel-ai-gateway",
+	"cloudwise",
 	"zoo-gateway",
 	"litellm",
 	"requesty",
@@ -114,6 +115,7 @@ describe("provider identifiers", () => {
 			providerIdentifiers.nanogpt,
 			providerIdentifiers.kimiCode,
 			providerIdentifiers.friendli,
+			providerIdentifiers.cloudwise,
 		])
 		expect(localProviders).toEqual([providerIdentifiers.ollama, providerIdentifiers.lmstudio])
 		expect(internalProviders).toEqual([providerIdentifiers.vscodeLm, providerIdentifiers.githubCopilot])
