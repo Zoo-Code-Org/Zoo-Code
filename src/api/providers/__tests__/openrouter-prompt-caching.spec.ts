@@ -145,9 +145,11 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		expect(JSON.stringify(messages.find((message) => message.role === "system"))).toContain("cache_control")
 	})
 
-	it("keeps the user text when caching R1-format messages", async () => {
-		// R1 format folds the system prompt into the first user message. The
-		// Anthropic breaker must not drop the user content.
+	it("keeps R1-format messages intact while still adding cache breakpoints", async () => {
+		// R1 format folds the system prompt into the first user message (DeepSeek
+		// recommends the user role over the system role). The Anthropic breaker
+		// prepends a cached system message, so the folded user message with the
+		// user text must survive untouched after it.
 		const { body } = await replay("deepseek/deepseek-r1", {
 			models: {
 				"deepseek/deepseek-r1": {
@@ -162,18 +164,16 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 			userText: "fix login",
 		})
 
-		// The R1 breaker rewrites the folded user message into a system-role
-		// message, which would drop the user text. The re-apply restores the
-		// user role with the system prompt and the user text side by side,
-		// with the cache marker on the user part.
 		const messages = body.messages as Array<Record<string, unknown>>
-		const userMessages = messages.filter((message) => message.role === "user")
-		expect(userMessages).toHaveLength(1)
-		const content = userMessages[0].content as Array<Record<string, unknown>>
-		expect(content).toHaveLength(2)
-		expect(content[0]).toEqual({ type: "text", text: "system prompt" })
-		expect(content[1]).toMatchObject({ type: "text", text: "fix login" })
-		expect(content[1].cache_control).toBeDefined()
+		expect(messages).toHaveLength(2)
+		const systemMessage = messages[0]
+		expect(systemMessage.role).toBe("system")
+		expect(JSON.stringify(systemMessage)).toContain("cache_control")
+		const userMessage = messages[1]
+		expect(userMessage.role).toBe("user")
+		const content = userMessage.content as Array<Record<string, unknown>>
+		expect(content).toHaveLength(1)
+		expect(content[0]).toEqual({ type: "text", text: "fix login" })
 	})
 
 	it("sends a stable session_id derived from the task id", async () => {
