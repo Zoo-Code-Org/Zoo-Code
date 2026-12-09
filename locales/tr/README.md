@@ -47,13 +47,11 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## Zoo Code v3.98.2'deki yenilikler
+## Zoo Code v3.100.0'deki yenilikler
 
-- 💫Zoo Gateway hesabındaki herhangi bir tutarla 1 Aralık'a kadar sınırsız GLM-5.3-Flash sunan Zoo Pass'i ücretsiz dene.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modeller: Gemini 3.8 Flash ve yeni Gemini 4 Carbon, Hydrogen ve Neon modellerini kullan. Gemini için xhigh düşünme düzeylerini ayarla.
-- 🌐 Responses API: OpenAI Compatible sağlayıcılar için Responses API desteğini aç. Araç kullanımıyla akıl yürütme, bu API'yi gerektiren uç noktalarda çalışır.
-- 🔧 Düzeltmeler: Vertex Gemini istekleri artık bir model turuyla bitmiyor. Gemini düşünme imzaları LiteLLM üzerinden bozulmadan kalıyor. Ollama görevleri yapılandırılan bağlam sınırında yoğunlaşıyor.
+- 💬 Uzun sohbetler: Büyük konuşma geçmişlerini çok daha az bellekle kaydet. Büyük akış halindeki araç bağımsız değişkenleri ve uzun kayıtlar duyarlı kalır.
+- 🔌 Modeller ve sağlayıcılar: 1M bağlam penceresiyle Z.AI GLM-5.4'ü kullan. Yerel OpenAI'da Azure AI Foundry modellerine dağıtım adıyla başvur. Bedrock'a Amazon Ergo 1.0 eklendi.
+- 🛠️ Düzeltmeler: Sağlayıcı akıl yürütmesi Bedrock ve Gemini proxy araç çağrılarından bozulmadan kalıyor. Bağlam penceresi alanı temizlendiğinde düzenlenebilir kalıyor.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 
