@@ -1,8 +1,9 @@
 ---- MODULE FrontmatterKeyMatch ----
-\* Loop-2 of PR #1321 (review thread PRRT_kwDOSK-bwM7ACALw, CWE-1333). The key
-\* argument of getFrontmatterLine (src/services/skills/SkillsManager.ts) is
-\* interpolated into the RegExp that picks the frontmatter line the diagnostic
-\* quotes. Source: the key argument. Sink: the per-line pattern test.
+\* Loop 3 of PR #1321 (review threads PRRT_kwDOSK-bwM7ACALw, CWE-1333;
+\* PRRT_kwDOSK-bwM7AEahc, input domain; PRRT_kwDOSK-bwM7AEahj, invariant name).
+\* The key argument of getFrontmatterLine (src/services/skills/SkillsManager.ts)
+\* is interpolated into the RegExp that picks the frontmatter line the
+\* diagnostic quotes. Source: the key argument. Sink: the per-line pattern test.
 \*
 \* Failure the change must prevent (one sentence): a key carrying regex
 \* metacharacters, interpolated unescaped, matches frontmatter lines the caller
@@ -15,28 +16,44 @@
 \* supplies the oracle idiom: an unconstrained variable, not a set-union operator.
 \*
 \* Invariants: NoBroadening (the matcher in use agrees with the literal-prefix
-\* contract: literal key, optional whitespace, colon) and RawKeyBroadensMatch
-\* (the unescaped interpolation admits a decoy line). Mode selects the matcher:
-\* "Escaped" = the fixed construction, "Unescaped" = the pre-fix construction
-\* (the sabotage run). Spelled "Unescaped", not "Raw": TLC 2.19 rejects the cfg
-\* string value "Raw" with a misleading "did not specify the initial state
-\* predicate" error (probed: RAW/raw/RawX fine, "Raw" not).
+\* contract: literal key, optional whitespace, colon) and DecoyPairInDomain (the
+\* domain holds a pair that the contract rejects, so a failure is not vacuous).
+\* Mode selects the matcher: "Escaped" = the fixed construction, "Unescaped" =
+\* the pre-fix construction (the sabotage run). Spelled "Unescaped", not "Raw":
+\* TLC 2.19 rejects the cfg string value "Raw" with a misleading "did not
+\* specify the initial state predicate" error (probed: RAW/raw/RawX fine, "Raw"
+\* not).
 \*
-\* Expect BEFORE the run: NoBroadening holds for Mode="Escaped" (the matcher is
-\* the literal-prefix contract by construction); the UnescapedMode variant fails
-\* NoBroadening when the oracle raw agrees with a decoy line; RawKeyBroadensMatch
-\* holds for "Unescaped" and is vacuous for "Escaped" (recorded, not hidden). The
-\* backtracking half of the finding is not TLC-able (no time model); the escape
-\* rule removes both halves at pattern construction.
-\* Result AFTER: base config passes in 32,768 states (2^15 oracle assignments);
-\* the UnescapedMode variant fails NoBroadening - counterexample: raw agrees TRUE
-\* with a decoy pair (e.g. ("de*s", "description: x")), a line whose literal
-\* prefix is not the key; RawKeyBroadensMatch holds by domain in both configs.
+\* Input rule (procedure step 6): the oracle may agree only with a pair that the
+\* real unescaped pattern accepts. UnescapedAccepts holds those pairs, replayed on
+\* the real patterns before the run. Without this rule TLC reports
+\* ("(a)+", "des: z"), which the real pattern rejects: an oracle-only false
+\* alarm, not evidence of the pre-fix behavior.
 \*
-\* Review ratchet: covered = NoBroadening (PR 1321 thread PRRT_kwDOSK-bwM7ACALw);
-\* added = RawKeyBroadensMatch; gap = 0 expressible gaps; the backtracking half
-\* is a named gap (not expressible without a time model), covered by the escape
-\* rule itself and the mutation gate on the same lines.
+\* Expect BEFORE the run: NoBroadening holds for Mode="Escaped"; the
+\* UnescapedMode variant fails NoBroadening on the replayed pair;
+\* DecoyPairInDomain holds in both configs. The backtracking half is not TLC-able
+\* (no time model); the escape rule removes both halves at construction.
+\*
+\* Replay BEFORE the run (node, real patterns, keys {description, de*s, (a)+},
+\* lines of both configs): key "de*s" with line "des: z" broadens (raw true,
+\* escaped false). Key "de*s" with line "description: x" does not (both false).
+\* The variant counterexample ("(a)+", "des: z") is not replayable either
+\* (both false), so the input rule above removes it (thread PRRT_kwDOSK-bwM7AEahc).
+\*
+\* Result AFTER: base config passes in 2 distinct states, because the input rule
+\* leaves the empty oracle and the one replayed pair. The UnescapedMode variant
+\* fails NoBroadening on ("de*s", "des: z"), the pair the replay confirms.
+\* DecoyPairInDomain holds by domain in both configs; it checks the domain, not
+\* the matcher, so it is named for what it checks (thread PRRT_kwDOSK-bwM7AEahj).
+\* A matcher witness stays a replay, because an existential witness cannot be an
+\* invariant of the config that must pass.
+\*
+\* Review ratchet: covered = NoBroadening (PR #1321 thread PRRT_kwDOSK-bwM7ACALw);
+\* added = DecoyPairInDomain and the input rule (threads PRRT_kwDOSK-bwM7AEahc
+\* and PRRT_kwDOSK-bwM7AEahj); gap = 1, matcher broadening has no TLC invariant.
+\* The backtracking half is a named gap (no time model), covered by the escape rule
+\* itself and the mutation gate on the same lines.
 \*
 \* Property test: SkillsManager.spec.ts row "whitespace before the colon" keeps
 \* the quote hint - the literal-prefix contract on the real code path.
@@ -44,7 +61,7 @@
 \* Cost: TLC runs in under 1 second per config. Agent time is not measured.
 EXTENDS Sequences, Integers
 
-CONSTANTS KeyDomain, LineDomain, Mode
+CONSTANTS KeyDomain, LineDomain, Mode, UnescapedAccepts
 
 ASSUME ModeAssumption ==
   Mode \in {"Unescaped", "Escaped"}
@@ -64,7 +81,14 @@ LiteralPrefix(k, l) ==
 \* (unconstrained variable, the UrlRedaction idiom). TLC tries every result.
 MatchUsed(k, l) == IF Mode = "Unescaped" THEN raw[k, l] ELSE LiteralPrefix(k, l)
 
-Init == raw \in [KeyDomain \X LineDomain -> BOOLEAN]
+\* A pair as one string, so the config file can hold the replayed set.
+PairKey(k, l) == k \o "|" \o l
+
+\* The input rule keeps the oracle on pairs the real pattern accepts.
+Init ==
+  /\ raw \in [KeyDomain \X LineDomain -> BOOLEAN]
+  /\ \A k \in KeyDomain, l \in LineDomain :
+       raw[k, l] => PairKey(k, l) \in UnescapedAccepts
 Next == UNCHANGED raw
 vars == <<raw>>
 Spec == Init /\ [][Next]_vars
@@ -73,10 +97,9 @@ Spec == Init /\ [][Next]_vars
 NoBroadening ==
   \A k \in KeyDomain, l \in LineDomain : MatchUsed(k, l) => LiteralPrefix(k, l)
 
-\* Ratchet: the broadening the review finding names is realizable in the domain:
-\* some (key, line) pair is a decoy, so the unescaped pattern can agree with it.
-\* Holds by domain in both modes; its teeth show in the UnescapedMode variant,
-\* where NoBroadening fails on the same pair.
-RawKeyBroadensMatch ==
+\* Ratchet: the input domain holds a pair the contract rejects, so the unescaped
+\* matcher has a pair to agree with. This is domain coverage, not matcher
+\* behavior: every raw assignment FALSE still satisfies it. Holds in both modes.
+DecoyPairInDomain ==
   \E k \in KeyDomain, l \in LineDomain : ~LiteralPrefix(k, l)
 ====
