@@ -499,6 +499,18 @@ describe("ExecaTerminalProcess", () => {
 			)
 		})
 
+		it("refines to the child when the command has a blank line", async () => {
+			// ps maps each newline to one space, so a run of two newlines shows
+			// up as two spaces; the comparison preserves that count.
+			await runWithGatedPsTree(
+				"sleep 2\n\necho done",
+				"/bin/bash -c sleep 2  echo done",
+				[psRow("54321", String(mockPid))],
+				false,
+				54321,
+			)
+		})
+
 		it("refines to the child when the root-args lookup is unavailable (previous behavior)", async () => {
 			// Without a root-args check the refinement keeps the fork-case
 			// behavior: the replaced-shell case needs a POSIX shell, and every

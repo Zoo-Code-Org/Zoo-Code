@@ -27,11 +27,17 @@ export async function getProcessArgs(pid: number): Promise<string | undefined> {
 const lastSegment = (value: string) => value.split(/[\\/]/).pop() ?? ""
 
 /**
- * Mirrors how `ps` renders a command line: `getProcessArgs()` trims the
- * output, and `ps` shows a newline (or CR/LF run) inside an argument as a
- * single space. Interior spacing stays significant.
+ * Mirrors how procps renders a command line (probed on Linux): each LF
+ * inside an argument becomes one space, a CR or a tab renders as "?", and
+ * `getProcessArgs()` trims the output. Interior spacing stays significant.
+ * A ps implementation that renders CR or tab differently rejects the wrapper
+ * for such commands and keeps the shell pid.
  */
-const normalizeArgs = (value: string) => value.replace(/[\r\n]+/g, " ").trim()
+const normalizeArgs = (value: string) =>
+	value
+		.replace(/\n/g, " ")
+		.replace(/[\r\t]/g, "?")
+		.trim()
 
 /**
  * Decides whether a root command line is still the original wrapper shell

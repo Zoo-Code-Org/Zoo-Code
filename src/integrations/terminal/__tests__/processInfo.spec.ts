@@ -108,6 +108,30 @@ describe("processInfo", () => {
 				expected: true,
 			},
 			{
+				args: "/bin/bash -c sleep 2  echo done",
+				shell: "/bin/bash",
+				command: "sleep 2\n\necho done",
+				expected: true,
+			},
+			{
+				args: "/bin/bash -c sleep 2? echo done",
+				shell: "/bin/bash",
+				command: "sleep 2\r\necho done",
+				expected: true,
+			},
+			{
+				args: "/bin/bash -c tail?tab",
+				shell: "/bin/bash",
+				command: "tail	tab",
+				expected: true,
+			},
+			{
+				args: "/bin/bash -c sleep 2echo done",
+				shell: "/bin/bash",
+				command: "sleep 2\r\necho done",
+				expected: false,
+			},
+			{
 				args: "/bin/bash -c sleep 5  && echo done",
 				shell: "/bin/bash",
 				command: "sleep 5 && echo done",

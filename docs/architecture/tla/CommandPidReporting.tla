@@ -74,6 +74,10 @@
 \*   the ps args representation stays outside the outcome model; the Init
 \*   constraint wrapperOk = TRUE on a live fork documents the normalized
 \*   check property the representation fix establishes.
+\* Review counts (PR 2838 round 5, 2026-12-09): 0 covered, 0 added, 1 gap.
+\* gap: thread on processInfo line 34 (a newline run maps to the same number
+\*   of spaces) - same class as the round-4 gap; the lookup representation
+\*   stays outside the outcome model.
 EXTENDS Naturals
 CONSTANT RefinesToCommand(_, _, _, _, _)
 VARIABLES shellPid, cmdPid, alive, refined, knownPid, reportedPid, lookupOk, argsOk, wrapperOk, treeChild
