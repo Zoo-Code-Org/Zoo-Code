@@ -428,7 +428,6 @@ describe("skillsMessageHandler", () => {
 
 		it("passes undefined mode slugs and refreshes state when newSkillModeSlugs is omitted", async () => {
 			const provider = createMockProvider(true)
-			mockUpdateSkillModes.mockResolvedValue(undefined)
 			mockGetSkillsMetadata.mockReturnValue([mockSkills[0]])
 			// Forward a concrete (non-empty) diagnostic so the assertion proves the
 			// handler relays the diagnostics list rather than always posting []
@@ -442,7 +441,17 @@ describe("skillsMessageHandler", () => {
 					column: 10,
 				},
 			]
-			mockGetSkillDiagnostics.mockReturnValue(diagnostics)
+			// The update stays pending, so the assertions below run while the handler
+			// waits for it. A handler that reads the state first would pass the settled
+			// form of this test, so the pending form is what pins the order.
+			let resolveUpdate!: () => void
+			mockUpdateSkillModes.mockImplementation(
+				() =>
+					new Promise<void>((resolve) => {
+						resolveUpdate = resolve
+					}),
+			)
+			mockGetSkillDiagnostics.mockReturnValue([])
 
 			const message: WebviewMessage = {
 				type: "updateSkillModes",
@@ -450,10 +459,18 @@ describe("skillsMessageHandler", () => {
 				source: "global",
 				// newSkillModeSlugs omitted
 			}
-			const result = await handleUpdateSkillModes(provider, message)
+			const result = handleUpdateSkillModes(provider, message)
 
-			expect(result).toEqual([mockSkills[0]])
-			expect(mockUpdateSkillModes).toHaveBeenCalledWith("test-skill", "global", undefined)
+			await vi.waitFor(() => expect(mockUpdateSkillModes).toHaveBeenCalledWith("test-skill", "global", undefined))
+			expect(mockGetSkillsMetadata).not.toHaveBeenCalled()
+			expect(mockGetSkillDiagnostics).not.toHaveBeenCalled()
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
+
+			// Only the state the update left behind reaches the webview.
+			mockGetSkillDiagnostics.mockReturnValue(diagnostics)
+			resolveUpdate()
+
+			expect(await result).toEqual([mockSkills[0]])
 			expect(mockPostMessageToWebview).toHaveBeenCalledWith({
 				type: "skills",
 				skills: [mockSkills[0]],
