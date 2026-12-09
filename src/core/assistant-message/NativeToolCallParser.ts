@@ -25,6 +25,32 @@ import { MCP_TOOL_PREFIX, MCP_TOOL_SEPARATOR, parseMcpToolName, normalizeMcpTool
 type NativeArgsFor<TName extends ToolName> = TName extends keyof NativeToolArgs ? NativeToolArgs[TName] : never
 
 /**
+ * One precomputed pass over the question that answers bracket-value
+ * completion offsets in constant time per opening (review thread
+ * 4850454150). `depth[x]` is the net bracket count over question[0..x)
+ * with the same string skipping the completion walk uses, `code[x]` is 1
+ * when x is outside every skipped string, and `firstDown[x]` is the first
+ * position after x whose closing bracket returns the depth to `depth[x]`.
+ */
+interface CompletionWalkIndex {
+	depth: Int32Array
+	code: Uint8Array
+	stringStarts: number[]
+	stringCloses: number[]
+	firstDown: Int32Array
+}
+
+/**
+ * Per-recovery state for the completion walk: the lazily built shared
+ * index plus the iteration budget for the walks that must re-read a
+ * region the index skipped as string content.
+ */
+interface CompletionWalkState {
+	index: CompletionWalkIndex | null
+	budget: number
+}
+
+/**
  * Parser for native tool calls (OpenAI-style function calling).
  * Converts native tool call format to ToolUse format for compatibility
  * with existing tool execution infrastructure.
@@ -460,6 +486,13 @@ export class NativeToolCallParser {
 		// (review round 2026-12-08).
 		const scanClosers = this.buildCloserCounts(question)
 
+		// One precomputed completion pass serves every opening's bracket
+		// walk (review thread 4850454150); the index is built on the first
+		// bracket payload. The budget bounds the walks that must re-read a
+		// region the pass skipped as string content, so a crafted nesting
+		// of such regions stays linear in the question length.
+		const walkState: CompletionWalkState = { index: null, budget: 64 * question.length }
+
 		// Opening candidates nested inside a rejected enclosing payload are
 		// its string content, not recoverable wrappers (review thread
 		// 4661230351): a non-array payload excludes them, while standalone
@@ -479,16 +512,12 @@ export class NativeToolCallParser {
 			// Malformed markup must not multiply the parse attempts: a
 			// payload that cannot begin a JSON value fails at every closing
 			// tag, and JSON.parse cannot succeed before the value's
-			// structure completes (review thread 4848586559). The scan
-			// bounds the loop to one attempt per opening; it is a superset
-			// of JSON on invalid input, so no recoverable candidate is lost.
-			// Completions past the last closing tag cannot end a candidate,
-			// so the walk stops there too. Closing-tag positions come from
-			// one precomputed list, and the closer counts prove a dead
-			// opening whose payload adds no raw closers in constant work,
-			// so that input does not rescan the tail
-			// (review round 2026-12-08).
-			// Close-tag positions come from one precomputed list. The
+			// structure completes (review thread 4848586559). The
+			// whitespace proof below bounds the loop to one attempt per
+			// opening; it is a superset of JSON on invalid input, so no
+			// recoverable candidate is lost. Completions past the last
+			// closing tag cannot end a candidate, so the walk stops there
+			// too. Close-tag positions come from one precomputed list. The
 			// cursor below never rewinds: payloadStart is non-decreasing
 			// per pattern because each pattern's openings come from one
 			// non-overlapping global match scan, so each advance is final
@@ -502,10 +531,16 @@ export class NativeToolCallParser {
 			}
 			const lastClose = closes[closes.length - 1]
 
-			const completion = this.jsonCompletionOffset(question, payloadStart, lastClose, scanClosers)
+			const completion = this.jsonCompletionOffset(question, payloadStart, lastClose, scanClosers, walkState)
 			if (completion === null) {
 				continue
 			}
+
+			// One scan per opening: the first non-whitespace position at
+			// or after the completion. The whitespace proof below reads
+			// it in constant work per closing tag instead of rescanning
+			// the same gap (review thread 4850454150).
+			const firstNonWs = this.firstNonWhitespaceOffset(question, completion, lastClose)
 
 			for (let ci = pattern.closeCursor; ci < closes.length; ci += 1) {
 				const closePos = closes[ci]
@@ -513,14 +548,26 @@ export class NativeToolCallParser {
 					continue
 				}
 
+				// A slice that parses is one JSON value whose brackets
+				// return to zero exactly at the completion, so only
+				// whitespace may sit between the completion and the
+				// closing tag (review thread 4850454150). The offset is
+				// fixed per opening, so once one closing tag fails the
+				// proof every later tag fails it too: stop instead of
+				// retesting the rest. At most one parse attempt runs
+				// per opening.
+				if (firstNonWs !== -1 && firstNonWs < closePos) {
+					break
+				}
+
 				let parsed: unknown
 				try {
 					parsed = JSON.parse(question.slice(payloadStart, closePos).trim())
 				} catch {
-					// The value already completed, so every later candidate
-					// carries the same value plus trailing garbage and
-					// cannot parse either.
-					break
+					// The value is invalid JSON. Later closing tags are
+					// rejected by the whitespace proof above without a
+					// parse (review thread 4849232201).
+					continue
 				}
 
 				const matchedEnd = closePos + pattern.closeSource.length
@@ -580,17 +627,27 @@ export class NativeToolCallParser {
 	 * invalid input, so a found offset is never later than the first
 	 * JSON.parse success, and a candidate before it can never parse.
 	 *
-	 * `scanClosers` proves a dead payload in constant work once the open
-	 * depth exceeds every raw closer left before the bound: no value can
-	 * complete, and the walk returns without scanning the rest. A payload
-	 * with raw closers ahead still scans until its depth outruns them or
-	 * the bound (review round 2026-12-08).
+	 * Bracket payloads read their completion from one precomputed pass
+	 * (`walkState.index`, built on the first bracket payload): each
+	 * opening gets the first return of its own bracket depth in constant
+	 * work, so raw closers ahead cannot rescan the shared tail once per
+	 * opening (review thread 4850454150). A payload that starts inside a
+	 * skipped string still walks, under a per-recovery iteration budget,
+	 * so a crafted nesting of such regions cannot repeat the tail scans
+	 * either. That budget is shared by every fallback walk of the
+	 * recovery: once it is drained, further in-string payloads return
+	 * null, a documented drop for inputs that would otherwise repeat the
+	 * tail scans (review thread 4850454150). `scanClosers` proves a dead
+	 * payload in constant work once
+	 * the open depth exceeds every raw closer left before the bound
+	 * (review round 2026-12-08).
 	 */
 	private static jsonCompletionOffset(
 		question: string,
 		from: number,
 		bound: number,
 		scanClosers: Int32Array,
+		walkState: CompletionWalkState,
 	): number | null {
 		let i = from
 		while (i <= bound && /\s/.test(question.charAt(i))) {
@@ -599,10 +656,42 @@ export class NativeToolCallParser {
 
 		const start = question.charAt(i)
 		if (start === "[" || start === "{") {
+			if (walkState.index === null) {
+				walkState.index = this.buildCompletionIndex(question)
+			}
+			const index = walkState.index
+			if (index.code[i] === 1) {
+				// The pass reads this region as code, exactly like this
+				// walk would from a code position: the completion is the
+				// first return of the position's own depth. A crossing
+				// past `bound`, or a string that opens before it and
+				// never closes by `bound`, is a payload the bound-walk
+				// proves dead, so null here keeps the walk's result.
+				const completion = index.firstDown[i]
+				if (completion < 0 || completion > bound + 1) {
+					return null
+				}
+				if (this.gapHasUnterminatedString(index, i, completion, bound)) {
+					return null
+				}
+				return completion
+			}
+			// The pass skipped this region as string content; the walk
+			// re-reads it as code. The budget keeps a crafted nesting of
+			// such regions from repeating the tail scans: legit inputs
+			// use a fraction of it (review thread 4850454150).
+			if (walkState.budget <= 0) {
+				return null
+			}
 			let depth = 0
 			while (i <= bound) {
+				walkState.budget -= 1
+				if (walkState.budget <= 0) {
+					return null
+				}
 				const ch = question.charAt(i)
 				if (ch === '"') {
+					const before = i
 					i += 1
 					while (i <= bound && question.charAt(i) !== '"') {
 						i += question.charAt(i) === "\\" ? 2 : 1
@@ -611,6 +700,10 @@ export class NativeToolCallParser {
 						return null
 					}
 					i += 1
+					walkState.budget -= i - before
+					if (walkState.budget <= 0) {
+						return null
+					}
 				} else if (ch === "[" || ch === "{") {
 					depth += 1
 					// More unclosed brackets than closers left before the
@@ -688,6 +781,116 @@ export class NativeToolCallParser {
 			}
 		}
 		return j
+	}
+
+	/**
+	 * One pass over the question that serves every opening's bracket
+	 * completion lookup (review thread 4850454150). It records the net
+	 * bracket depth with the same string skipping the walk uses, marks
+	 * the skipped string regions, and answers per position: the first
+	 * later position whose closing bracket returns the depth to the
+	 * position's own level. The pass runs once per recovery; each
+	 * opening reads its completion in constant work instead of
+	 * rescanning the shared tail.
+	 */
+	private static buildCompletionIndex(question: string): CompletionWalkIndex {
+		const last = question.length - 1
+		const depth = new Int32Array(question.length + 1)
+		const code = new Uint8Array(question.length + 1)
+		const stringStarts: number[] = []
+		const stringCloses: number[] = []
+		let d = 0
+		let i = 0
+		while (i <= last) {
+			if (question.charAt(i) === '"') {
+				// Same string skip the walk uses: a quote hides the
+				// brackets behind it until its closing quote.
+				let j = i + 1
+				while (j <= last && question.charAt(j) !== '"') {
+					j += question.charAt(j) === "\\" ? 2 : 1
+				}
+				const end = Math.min(j, last)
+				for (let p = i; p <= end; p += 1) {
+					depth[p] = d
+					code[p] = 0
+				}
+				stringStarts.push(i)
+				stringCloses.push(j <= last ? j : question.length + 1)
+				i = j + 1
+				continue
+			}
+			depth[i] = d
+			code[i] = 1
+			const ch = question.charAt(i)
+			if (ch === "[" || ch === "{") {
+				d += 1
+			} else if (ch === "]" || ch === "}") {
+				d -= 1
+			}
+			i += 1
+		}
+		depth[question.length] = d
+
+		// firstDown[x] is filled right-to-left: at x the map holds the
+		// first crossing past x, and a closing bracket at x-1 becomes
+		// the next crossing for its own level.
+		const offset = question.length + 1
+		const nextDown = new Int32Array(2 * question.length + 3).fill(-1)
+		const firstDown = new Int32Array(question.length + 1).fill(-1)
+		for (let x = question.length; x >= 0; x -= 1) {
+			firstDown[x] = nextDown[depth[x] + offset]
+			if (x >= 1 && code[x - 1] === 1) {
+				const ch = question.charAt(x - 1)
+				if (ch === "]" || ch === "}") {
+					nextDown[depth[x] + offset] = x
+				}
+			}
+		}
+
+		return { depth, code, stringStarts, stringCloses, firstDown }
+	}
+
+	/**
+	 * TRUE when a JSON-string region opens strictly between `from` and
+	 * `to` and never closes by `bound`: the walk dies inside it, so a
+	 * completion past it is unreachable. The regions are sequential, so
+	 * the last one starting before `to` decides for all of them.
+	 */
+	private static gapHasUnterminatedString(
+		index: CompletionWalkIndex,
+		from: number,
+		to: number,
+		bound: number,
+	): boolean {
+		let lo = 0
+		let hi = index.stringStarts.length - 1
+		let found = -1
+		while (lo <= hi) {
+			const mid = (lo + hi) >> 1
+			if (index.stringStarts[mid] < to) {
+				found = mid
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
+		}
+		return found >= 0 && index.stringStarts[found] > from && index.stringCloses[found] > bound
+	}
+
+	/**
+	 * First non-whitespace position in question[from..to), or -1 when
+	 * the span holds whitespace only. One scan per opening; the
+	 * closing-tag checks read it in constant work, so a long
+	 * whitespace tail plus many closing tags cannot rescan the same
+	 * gap (review thread 4850454150).
+	 */
+	private static firstNonWhitespaceOffset(question: string, from: number, to: number): number {
+		for (let i = from; i < to; i += 1) {
+			if (!/\s/.test(question.charAt(i))) {
+				return i
+			}
+		}
+		return -1
 	}
 
 	/**

@@ -122,6 +122,22 @@
 \* bound, so a crafted repeated shape can stay quadratic. The walk outcome
 \* is unchanged there; only the scan cost stands as a gap. Both costs sit
 \* outside the outcome-level model.
+\* Round 7 (PR 2651, thread 4850454150): 0 added, 1 covered, 1 gap. The
+\* finding repeats the round-6 third gap with a concrete input that keeps
+\* ~416 million walk iterations alive: raw closers ahead stop the closer
+\* count from proving any opening dead, so every opening rescanned the
+\* shared tail. Covered: recovery of the later valid block after the dead
+\* openings is the existing NoMissingFollowUpWhenRecoverable outcome, and
+\* the new regression test pins it on the fixed parser. Gap: the scan
+\* cost itself stays outside the outcome-level model, the same reason as
+\* rounds 5 and 6. The code now answers each opening's bracket
+\* completion from one precomputed depth pass, skips provably dead parse
+\* attempts with a whitespace-only gap check, and bounds the walks that
+\* must re-read a skipped string region with an iteration budget; the
+\* round-7 regression tests pin all three on the real parser. The budget
+\* is shared by every fallback walk, so a crafted quote-shadowed run
+\* that drains it drops a later in-string block; the drop is the
+\* documented cost bound and a regression test pins it.
 
 CONSTANT Variant                  \* "Fixed", "NoRecover", "NoStrip", "NaiveBoundary", "FirstOpenOnly", "FirstCopyRemoval", "StripRejected"
 

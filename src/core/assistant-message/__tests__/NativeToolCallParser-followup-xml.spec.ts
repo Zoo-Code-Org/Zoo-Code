@@ -565,22 +565,38 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 	})
 
 	it("bounds a malformed payload to one failed parse per opening (review 4849232201)", () => {
-		// A valid opening followed by trailing content and a second closing
-		// tag reaches JSON.parse and fails. The failure-path break must
-		// stop after that one attempt: without it the same dead prefix is
-		// retried at every later closing tag.
+		// A payload whose value completes before trailing garbage cannot
+		// parse at any closing tag. The whitespace-only proof skips the
+		// parse attempt entirely (review thread 4850454150), and the
+		// attempt still runs once when the tail is whitespace-only but
+		// the value itself is invalid JSON. Either way at most one
+		// attempt per opening: a retry at a later closing tag must not
+		// happen.
 		const parseSpy = vi.spyOn(JSON, "parse")
 		try {
+			// Trailing garbage after the completed value: proven dead
+			// without a parse call.
+			NativeToolCallParser.parseToolCall(makeToolCall({ question: "Q?<follow_up>[]x</follow_up></follow_up>" }))
+			// The tool-arguments parse does not start with "[]x"; a dead
+			// payload attempt would. The whitespace-only proof skips it.
+			const garbageAttempts = parseSpy.mock.calls.filter(([input]) => String(input).startsWith("[]x"))
+			expect(garbageAttempts).toHaveLength(0)
+
+			parseSpy.mockClear()
+
+			// Whitespace-only tail with an invalid value: one attempt,
+			// and no retry at the second closing tag.
 			const result = NativeToolCallParser.parseToolCall(
-				makeToolCall({ question: "Q?<follow_up>[]x</follow_up></follow_up>" }),
+				makeToolCall({ question: "Q?<follow_up>[1,]</follow_up></follow_up>" }),
 			)
 
 			expect(result).toBeNull()
-			// The tool-arguments parse does not start with "[]x"; the one
-			// payload attempt does. A retry at the second closing tag adds
-			// an attempt that starts with "[]x</follow_up>".
-			const payloadAttempts = parseSpy.mock.calls.filter(([input]) => String(input).startsWith("[]x"))
-			expect(payloadAttempts).toHaveLength(1)
+			const valueAttempts = parseSpy.mock.calls.filter(([input]) => String(input).startsWith("[1,]"))
+			expect(valueAttempts).toHaveLength(1)
+			// A retry at the second closing tag adds an attempt that
+			// starts with the first payload plus its closing tag.
+			const retryAttempts = parseSpy.mock.calls.filter(([input]) => String(input).startsWith("[1,]</follow_up>"))
+			expect(retryAttempts).toHaveLength(0)
 		} finally {
 			parseSpy.mockRestore()
 		}
@@ -614,6 +630,130 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 			// loop iterations (minutes) for this input, so a regression
 			// dies on this test's 30s timeout. The wall-clock line is the
 			// secondary net with wide headroom over the linear fix.
+			expect(elapsed).toBeLessThan(10000)
+		} finally {
+			parseSpy.mockRestore()
+		}
+	}, 30000)
+
+	it("bounds the scan work when raw closers remain ahead (review 4850454150)", () => {
+		// N openings each hold a payload whose brackets balance only at
+		// the shared closer run: the closer-count guard cannot fire, so
+		// the old walk scanned the remaining tail once per opening
+		// (~416 million walk iterations at N = 8000). The completion
+		// must come from one precomputed match pass instead, and a
+		// later valid block must still recover.
+		const dead = "<follow_up>[".repeat(65536) + "]".repeat(65536) + "</follow_up>"
+		const question = `Q?${dead}<follow_up>[{"text":"A"}]</follow_up>`
+
+		const parseSpy = vi.spyOn(JSON, "parse")
+		try {
+			const started = Date.now()
+			const nativeArgs = nativeArgsOf({ question })
+			const elapsed = Date.now() - started
+
+			expect(nativeArgs).not.toBeNull()
+			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+			expect(nativeArgs?.question).toContain("Q?")
+			expect(nativeArgs?.question).not.toContain('"text"')
+			// Deterministic count: one parse for the tool arguments, one
+			// for the dead first payload, one for the real payload. A
+			// dead opening past the first that reached JSON.parse would
+			// add a call and fail this assertion.
+			expect(parseSpy.mock.calls.length).toBe(3)
+			// Primary regression net: the unbounded walk needs ~2.8e10
+			// loop iterations (minutes) for this input, so a regression
+			// dies on this test's 30s timeout. The wall-clock line is
+			// the secondary net with wide headroom over the linear fix.
+			expect(elapsed).toBeLessThan(10000)
+		} finally {
+			parseSpy.mockRestore()
+		}
+	}, 30000)
+
+	it("recovers a block whose opening sits inside an unclosed quote (review 4850454150)", () => {
+		// The precomputed pass reads the stray-quote region as string
+		// content, so the opening's payload start is not a code position.
+		// The fallback walk must still read it as code and recover, the
+		// same result the walk produced before the pass existed.
+		const nativeArgs = nativeArgsOf({
+			question: 'Q?he said "hello <follow_up>[{"text":"A"}]</follow_up> and left',
+		})
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+	})
+
+	it("bounds the budgeted fallback walks on a quoted dead run (review 4850454150)", () => {
+		// An unmatched quote shadows N dead openings, so each fallback
+		// walk re-reads the shared tail as code. The per-recovery budget
+		// must bound that total scan work, and the later valid block
+		// outside the quote must still recover. On the unbounded pre-fix
+		// walk this input needs ~416 million loop iterations (minutes),
+		// so a regression dies on the 30s timeout.
+		const dead = '"' + "<follow_up>[".repeat(8000) + "]".repeat(8000) + "</follow_up>" + '"'
+		const question = `Q?${dead}<follow_up>[{"text":"A"}]</follow_up>`
+
+		const parseSpy = vi.spyOn(JSON, "parse")
+		try {
+			const started = Date.now()
+			const nativeArgs = nativeArgsOf({ question })
+			const elapsed = Date.now() - started
+
+			expect(nativeArgs).not.toBeNull()
+			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+			expect(nativeArgs?.question).toContain("Q?")
+			expect(nativeArgs?.question).not.toContain('"text"')
+			expect(elapsed).toBeLessThan(10000)
+		} finally {
+			parseSpy.mockRestore()
+		}
+	}, 30000)
+
+	it("bounds the gap proof against a long whitespace tail with many closing tags (review 4850454150)", () => {
+		// The gap proof scans each opening's gap once and reads the
+		// memoized offset in constant work per closing tag. A long
+		// whitespace tail plus many closing tags must not rescan the
+		// same tail per tag (a W*T loop count, the same class this
+		// round bounds).
+		const question = `Q?<follow_up>[1,]${" ".repeat(80000)}${"</follow_up>".repeat(80000)}`
+
+		const parseSpy = vi.spyOn(JSON, "parse")
+		try {
+			const started = Date.now()
+			const result = NativeToolCallParser.parseToolCall(makeToolCall({ question }))
+			const elapsed = Date.now() - started
+
+			expect(result).toBeNull()
+			// One attempt at the first closing tag; every later tag's
+			// gap carries the first tag's text, so the memoized proof
+			// rejects them in constant work each.
+			const attempts = parseSpy.mock.calls.filter(([input]) => String(input).startsWith("[1,]"))
+			expect(attempts).toHaveLength(1)
+			expect(elapsed).toBeLessThan(10000)
+		} finally {
+			parseSpy.mockRestore()
+		}
+	}, 30000)
+
+	it("drops an in-string block only after the budget drains (review 4850454150)", () => {
+		// The budget bounds the total fallback walk work. A quoted dead
+		// run drains it, so a later block inside the same quote cannot
+		// walk: the drop is the documented cost bound for inputs that
+		// would otherwise repeat the tail scans. A block outside the
+		// quote still recovers (the quoted dead run test pins that
+		// side). On the unbounded pre-fix walk this input needs minutes,
+		// so a regression dies on the 30s timeout.
+		const dead = '"' + "<follow_up>[".repeat(8000) + "]".repeat(8000) + "</follow_up>"
+		const question = `Q?${dead}<follow_up>[{"text":"A"}]</follow_up>"`
+
+		const parseSpy = vi.spyOn(JSON, "parse")
+		try {
+			const started = Date.now()
+			const result = NativeToolCallParser.parseToolCall(makeToolCall({ question }))
+			const elapsed = Date.now() - started
+
+			expect(result).toBeNull()
 			expect(elapsed).toBeLessThan(10000)
 		} finally {
 			parseSpy.mockRestore()
