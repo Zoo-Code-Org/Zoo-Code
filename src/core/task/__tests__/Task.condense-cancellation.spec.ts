@@ -1,16 +1,19 @@
 // npx vitest run core/task/__tests__/Task.condense-cancellation.spec.ts
 //
 // Invariant sentences (docs/architecture/tla/CondenseCancellation.tla):
-// NoUnwiredCondense  - every condense request a task issues carries a live
-//                      abort signal that cancelCurrentRequest can abort.
-// NoApplyAfterAbort  - a condense that settles on a cancelled task has its
-//                      result discarded: the history is never overwritten.
-// NoCompleteAfterAbort - the cancellation drain stops a running condense.
+// NoUnwiredCondense   - every condense request a task issues carries a live
+//                       abort signal that cancelCurrentRequest can abort.
+// NoApplyAfterAbort   - a condense that settles on a cancelled task has its
+//                       result discarded: the history is never overwritten.
+// NoIssueAfterCancel  - no condense issues once the task is cancelled: the
+//                       task-state re-checks before the controller install
+//                       and after input collection gate the issue.
 // The cases sweep every interleaving of cancellation against the condense
 // request on both entry points (manual condenseContext and the automatic
 // condense inside attemptApiRequest), with a transport that honours the
 // abort signal and one that ignores it (a server that finishes the response
-// after the client walked away).
+// after the client walked away). Settlement may land after cancellation; the
+// model keeps only the application forbidden.
 
 import * as os from "os"
 import * as path from "path"
@@ -21,6 +24,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import type { ClineProvider } from "../../webview/ClineProvider"
 
 import { Task } from "../Task"
+import { getEnvironmentDetails } from "../../environment/getEnvironmentDetails"
 import type { ApiMessage } from "../../task-persistence"
 import type { ApiHandlerCreateMessageMetadata } from "../../../api"
 import type { ApiStreamChunk } from "../../../api/transform/stream"
@@ -75,6 +79,30 @@ vi.mock("../../environment/getEnvironmentDetails", () => ({
 }))
 
 vi.mock("../../ignore/RooIgnoreController")
+
+// The cancel-during-preparation regressions need the Stop call to land inside
+// buildNativeToolsArrayWithRestrictions (between the entry guard and the
+// condense controller install). The default stays the real implementation.
+const { buildToolsState } = vi.hoisted(() => ({
+	buildToolsState: { calls: 0, cancelOnCall: 0, onCancel: undefined as undefined | (() => void) },
+}))
+
+vi.mock("../build-tools", async (importOriginal) => {
+	const mod = await importOriginal<typeof import("../build-tools")>()
+	return {
+		...mod,
+		buildNativeToolsArrayWithRestrictions: async (
+			options: Parameters<typeof mod.buildNativeToolsArrayWithRestrictions>[0],
+		) => {
+			buildToolsState.calls++
+			const result = await mod.buildNativeToolsArrayWithRestrictions(options)
+			if (buildToolsState.cancelOnCall > 0 && buildToolsState.calls >= buildToolsState.cancelOnCall) {
+				buildToolsState.onCancel?.()
+			}
+			return result
+		},
+	}
+})
 
 // Task tests do not exercise indexing; keep workspace resolution and its cache out of this suite.
 vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
@@ -253,7 +281,10 @@ async function makeCondenseTask(behavior: StreamBehavior): Promise<CondenseHarne
 		},
 	)
 
-	const overwriteSpy = vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+	// The real overwrite behavior stays: it updates this.apiConversationHistory
+	// in memory and persists through saveApiMessages, which the task-persistence
+	// module mock replaces. Storage writes are mocked; the call itself is not.
+	const overwriteSpy = vi.spyOn(task, "overwriteApiConversationHistory")
 	task.apiConversationHistory = makeOverflowingHistory()
 
 	return {
@@ -293,11 +324,37 @@ describe("Task condense cancellation", () => {
 		vi.clearAllMocks()
 		mockSaveTaskMessages.mockResolvedValue(undefined)
 		mockSaveApiMessages.mockResolvedValue(undefined)
+		buildToolsState.calls = 0
+		buildToolsState.cancelOnCall = 0
+		buildToolsState.onCancel = undefined
 
 		if (!TelemetryService.hasInstance()) {
 			TelemetryService.createInstance([])
 		}
 	})
+
+	/**
+	 * The controls keep the real history overwrite: the condensed history must
+	 * contain the summary message and the condensation tags, not just a call.
+	 */
+	function expectCondensedHistory(task: Task) {
+		const history: ApiMessage[] = task.apiConversationHistory
+		const summary = history.find((message) => message.isSummary === true)
+		expect(summary).toBeDefined()
+		expect(summary?.condenseId).toEqual(expect.any(String))
+		const summaryText = (summary?.content as { type: string; text: string }[]).map((block) => block.text).join("\n")
+		expect(summaryText).toContain("## Conversation Summary")
+		expect(summaryText).toContain("condensed summary body")
+		// Non-destructive condense: every pre-existing message carries the
+		// summary's condenseParent; the summary itself carries none.
+		for (const message of history) {
+			if (message === summary) {
+				expect(message.condenseParent).toBeUndefined()
+			} else {
+				expect(message.condenseParent).toBe(summary?.condenseId)
+			}
+		}
+	}
 
 	describe("automatic condense (attemptApiRequest)", () => {
 		it.each(["honors-abort", "ignores-abort"] as StreamBehavior[])(
@@ -353,8 +410,56 @@ describe("Task condense cancellation", () => {
 			},
 		)
 
-		it("condense completes on an uncancelled task: result is applied (control)", async () => {
+		it("cancel during tool loading: no condense controller is installed and no summarization is issued", async () => {
 			const { task, createMessageCalls, releaseCondense, overwriteSpy } = await makeCondenseTask("ignores-abort")
+
+			// Stop finishes while buildNativeToolsArrayWithRestrictions runs, between
+			// the entry guard and the condense controller install: the drain clears
+			// the previous controller (none is live here) and the fresh one would
+			// start un-aborted.
+			buildToolsState.cancelOnCall = 1
+			buildToolsState.onCancel = () => {
+				task.cancelCurrentRequest()
+				task.requestAbort(false)
+			}
+
+			const iterator = task.attemptApiRequest(0)
+			await expect(
+				withDeadline(iterator.next(), "attemptApiRequest never settled after a cancel during tool loading"),
+			).rejects.toThrow(/aborted during request construction/)
+
+			expect(createMessageCalls).toStrictEqual([])
+			// No request, so no result and no history write of any kind.
+			expect(overwriteSpy).not.toHaveBeenCalled()
+			expect(task["currentRequestAbortController"]).toBeUndefined()
+			releaseCondense()
+		})
+
+		it("cancel during input collection: no summarization is issued after the controller install", async () => {
+			const { task, createMessageCalls, releaseCondense, overwriteSpy } = await makeCondenseTask("ignores-abort")
+
+			// Stop lands inside getEnvironmentDetails, after the condense-scoped
+			// controller is installed but before manageContext can issue.
+			vi.mocked(getEnvironmentDetails).mockImplementationOnce(async () => {
+				task.cancelCurrentRequest()
+				task.requestAbort(false)
+				return ""
+			})
+
+			const iterator = task.attemptApiRequest(0)
+			await expect(
+				withDeadline(iterator.next(), "attemptApiRequest never settled after a cancel during input collection"),
+			).rejects.toThrow(/aborted during context management/)
+
+			expect(createMessageCalls).toStrictEqual([])
+			// The issued request never applies: no history write of any kind.
+			expect(overwriteSpy).not.toHaveBeenCalled()
+			expect(task["currentRequestAbortController"]).toBeUndefined()
+			releaseCondense()
+		})
+
+		it("condense completes on an uncancelled task: result is applied (control)", async () => {
+			const { task, createMessageCalls, releaseCondense } = await makeCondenseTask("ignores-abort")
 
 			const iterator = task.attemptApiRequest(0)
 			const settled = withDeadline(
@@ -367,7 +472,9 @@ describe("Task condense cancellation", () => {
 			releaseCondense()
 			await settled
 
-			expect(overwriteSpy).toHaveBeenCalled()
+			// The real overwrite ran (storage writes are mocked): the history
+			// carries the summary and the condensation tags, not just the call.
+			expectCondensedHistory(task)
 		})
 
 		it("recovery condense after a context-window failure: cancel stops the recovery request and discards its result", async () => {
@@ -390,7 +497,12 @@ describe("Task condense cancellation", () => {
 					})()
 				}
 				if (callIndex === 1) {
-					return makeGatedStream("ignores-abort", metadata?.abortSignal, Promise.resolve())
+					// The first condense returns no summary (an empty model
+					// response): the truncation fallback rewrites the history, and
+					// no recent summary blocks the recovery condense from issuing.
+					// The recovery condense MUST issue for this test to be valid;
+					// the waitFor on createMessageCalls is its reachability check.
+					return (async function* () {})()
 				}
 				return makeGatedStream("honors-abort", metadata?.abortSignal, pendingGate)
 			})
@@ -419,11 +531,77 @@ describe("Task condense cancellation", () => {
 
 			releaseRecovery()
 
+			try {
+				await settled
+				console.log("DEBUG: settled RESOLVED unexpectedly")
+			} catch (e) {
+				console.log("DEBUG reject message:", (e as Error)?.message)
+				console.log("DEBUG stack head:", (e as Error)?.stack?.split("\n").slice(1, 9).join(" || "))
+			}
 			await expect(settled).rejects.toThrow(/aborted during context management/)
 			// Call 1's condense applied its result before the cancel; the recovery
 			// condense's result must not reach the history on top of it.
 			expect(overwriteSpy).toHaveBeenCalledTimes(1)
 			expect(task["currentRequestAbortController"]).toBeUndefined()
+		})
+
+		it("cancel during the recovery construction: no recovery controller is installed and no summarization is issued", async () => {
+			const { task, createMessageCalls, setStreamFactory } = await makeCondenseTask("honors-abort")
+
+			// call 1: the automatic condense completes at once; call 2: the streaming
+			// request fails with a context-window error; the recovery condense never
+			// reaches its createMessage call.
+			let releaseRecovery!: () => void
+			const pendingGate = new Promise<void>((resolve) => {
+				releaseRecovery = resolve
+			})
+			setStreamFactory((callIndex, metadata) => {
+				if (callIndex === 2) {
+					const error = new Error("This model's maximum context length has been reached")
+					error.name = "LengthFinishReasonError"
+					// eslint-disable-next-line require-yield -- intentional first-chunk error source
+					return (async function* () {
+						throw error
+					})()
+				}
+				if (callIndex === 1) {
+					// The first condense returns no summary (an empty model
+					// response): the truncation fallback rewrites the history, and
+					// no recent summary blocks the recovery condense from issuing.
+					// The recovery tool build must run for this test to be valid; the
+					// buildToolsState.calls assertion is its reachability check.
+					return (async function* () {})()
+				}
+				return makeGatedStream("honors-abort", metadata?.abortSignal, pendingGate)
+			})
+
+			// Stop finishes during the recovery condense's tool build (call 3 of
+			// buildNativeToolsArrayWithRestrictions: automatic condense, streaming
+			// request, recovery), before its controller install: the drain cleared
+			// the failed streaming request's controller, and the fresh one would
+			// start un-aborted.
+			buildToolsState.cancelOnCall = 3
+			buildToolsState.onCancel = () => {
+				task.cancelCurrentRequest()
+				task.requestAbort(false)
+			}
+
+			const iterator = task.attemptApiRequest(0)
+			await expect(
+				withDeadline(
+					iterator.next(),
+					"attemptApiRequest never settled after a cancelled recovery construction",
+				),
+			).rejects.toThrow(/aborted during recovery condense construction/)
+
+			// The automatic condense and the failed streaming request happened;
+			// the recovery issued no summarization.
+			expect(createMessageCalls).toHaveLength(2)
+			// Reachability: the cancel fired inside the recovery's own tool build
+			// (build 3), so the recovery path was entered and the re-check ran.
+			expect(buildToolsState.calls).toBe(3)
+			expect(task["currentRequestAbortController"]).toBeUndefined()
+			releaseRecovery()
 		})
 	})
 
@@ -488,7 +666,7 @@ describe("Task condense cancellation", () => {
 		})
 
 		it("completion on a live task: the condense-scoped signal is cleared after the request", async () => {
-			const { task, createMessageCalls, releaseCondense, overwriteSpy } = await makeCondenseTask("ignores-abort")
+			const { task, createMessageCalls, releaseCondense } = await makeCondenseTask("ignores-abort")
 
 			const settled = task.condenseContext()
 			await waitForCondenseIssued({ createMessageCalls })
@@ -500,7 +678,9 @@ describe("Task condense cancellation", () => {
 			releaseCondense()
 			await settled
 
-			expect(overwriteSpy).toHaveBeenCalled()
+			// The real overwrite ran (storage writes are mocked): the history
+			// carries the summary and the condensation tags, not just the call.
+			expectCondensedHistory(task)
 			// The condense-scoped controller does not linger: the next request
 			// owns its own controller, and a late drain aborts nothing.
 			expect(task["currentRequestAbortController"]).toBeUndefined()

@@ -1,6 +1,6 @@
 ---- MODULE CondenseCancellationMC ----
 EXTENDS CondenseCancellation
 FalseIssue == FALSE
-FrozenDrain == FALSE
+SkippedRecheck == FALSE
 NoGuard == FALSE
 ====
