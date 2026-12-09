@@ -92,15 +92,13 @@ describe("McpDynamicLoadSettings", () => {
 		}
 	})
 
-	// vitest.setup.ts stubs HTMLElement.focus, so the test sends the focus event that Tab gives.
-	it.each(settings)("opens the $name help when its trigger gets keyboard focus", async ({ name }) => {
+	it.each(settings)("shows the $name help below its input and describes the input with it", ({ name }) => {
 		render(<Harness initial={{}} onSet={vi.fn()} />)
-		const trigger = screen.getByRole("button", { name: `mcp:dynamicLoad.${name}.tooltip` })
-		expect(trigger.tabIndex).toBe(0)
 
-		fireEvent.focus(trigger)
-
-		expect(await screen.findByRole("tooltip")).toHaveTextContent(`mcp:dynamicLoad.${name}.tooltip`)
+		expect(screen.getByTestId(`mcp-dynamic-load-${name}`)).toHaveAccessibleDescription(
+			`mcp:dynamicLoad.${name}.description`,
+		)
+		expect(screen.queryByRole("button")).toBeNull()
 	})
 
 	it("accepts the searchTurns kill-switch value 0", () => {

@@ -8,7 +8,7 @@ import {
 } from "@roo-code/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
-import { Input, StandardTooltip } from "@src/components/ui"
+import { Input } from "@src/components/ui"
 
 export type { McpDynamicLoadKey }
 export type McpDynamicLoadValues = Pick<ExtensionState, McpDynamicLoadKey>
@@ -39,33 +39,30 @@ export const McpDynamicLoadSettings = ({ values, setValue }: McpDynamicLoadSetti
 			{MCP_DYNAMIC_LOAD_KEYS.map((key) => {
 				const name = key.slice("mcp.dynamicLoad.".length)
 				const inputId = `mcp-dynamic-load-${name}`
-				const tooltip = t(`mcp:dynamicLoad.${name}.tooltip`, { cap: MAX_ATTACHED_DURING_ROLLING })
+				const helpId = `${inputId}-help`
 				return (
-					<div key={key} className="flex items-center justify-between gap-4">
-						<span className="flex items-center gap-1">
+					<div key={key}>
+						<div className="flex items-center justify-between gap-4">
 							<label htmlFor={inputId}>{t(`mcp:dynamicLoad.${name}.label`)}</label>
-							<StandardTooltip content={tooltip}>
-								<button
-									type="button"
-									aria-label={tooltip}
-									className="codicon codicon-info cursor-help border-0 bg-transparent p-0 text-vscode-descriptionForeground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder"
-								/>
-							</StandardTooltip>
-						</span>
-						<Input
-							id={inputId}
-							type="number"
-							min={globalSettingsSchema.shape[key].unwrap().minValue ?? undefined}
-							step={1}
-							className="w-24 rounded px-2 py-1 text-right"
-							value={resolved[key]}
-							onChange={(e) => {
-								const value = parseMcpDynamicLoadInput(key, e.target.value)
-								if (value !== undefined) setValue(key, value)
-							}}
-							onClick={(e) => e.currentTarget.select()}
-							data-testid={inputId}
-						/>
+							<Input
+								id={inputId}
+								aria-describedby={helpId}
+								type="number"
+								min={globalSettingsSchema.shape[key].unwrap().minValue ?? undefined}
+								step={1}
+								className="w-24 rounded px-2 py-1 text-right"
+								value={resolved[key]}
+								onChange={(e) => {
+									const value = parseMcpDynamicLoadInput(key, e.target.value)
+									if (value !== undefined) setValue(key, value)
+								}}
+								onClick={(e) => e.currentTarget.select()}
+								data-testid={inputId}
+							/>
+						</div>
+						<p id={helpId} className="mt-1 mb-0 text-sm text-vscode-descriptionForeground">
+							{t(`mcp:dynamicLoad.${name}.description`, { cap: MAX_ATTACHED_DURING_ROLLING })}
+						</p>
 					</div>
 				)
 			})}
