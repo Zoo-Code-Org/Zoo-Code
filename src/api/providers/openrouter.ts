@@ -269,8 +269,14 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 
 		// DeepSeek highly recommends using user instead of system role.
 		const isR1 = modelId.startsWith("deepseek/deepseek-r1") || modelId === "perplexity/sonar-reasoning"
+		let r1UserMessage: OpenAI.Chat.ChatCompletionMessageParam | undefined
 		if (isR1) {
-			openAiMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
+			// R1 format folds the system prompt into the first user message.
+			const r1Messages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
+			if (r1Messages[0]?.role === "user" && typeof r1Messages[0].content === "string") {
+				r1UserMessage = { ...r1Messages[0] }
+			}
+			openAiMessages = r1Messages
 		}
 
 		// Process reasoning_details when switching models to Gemini.
@@ -339,6 +345,19 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			} else {
 				// Capability comes from the resolved ModelInfo, never from the id.
 				addAnthropicCacheBreakpoints(systemPrompt, openAiMessages, resolveCacheTtl(this.options, model.info))
+				// R1 format folds the system prompt into the first user message, so
+				// the Anthropic breaker above replaced that message with a cached
+				// system message and dropped the user text. Restore the user-role
+				// message after the breaker, keeping the DeepSeek-recommended user
+				// role and the folded content intact (#2909 review).
+				if (r1UserMessage) {
+					const userIndex = openAiMessages.findIndex((message) => message.role === "user")
+					if (userIndex === -1) {
+						openAiMessages.splice(1, 0, r1UserMessage)
+					} else if (openAiMessages[userIndex] !== r1UserMessage) {
+						openAiMessages[userIndex] = r1UserMessage
+					}
+				}
 			}
 		}
 

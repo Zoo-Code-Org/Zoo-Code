@@ -148,8 +148,9 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 	it("keeps R1-format messages intact while still adding cache breakpoints", async () => {
 		// R1 format folds the system prompt into the first user message (DeepSeek
 		// recommends the user role over the system role). The Anthropic breaker
-		// prepends a cached system message, so the folded user message with the
-		// user text must survive untouched after it.
+		// replaces that message with a cached system message, which would drop
+		// the user text. The user-role message must survive with its folded
+		// system-prompt content, and the cached system marker must be present.
 		const { body } = await replay("deepseek/deepseek-r1", {
 			models: {
 				"deepseek/deepseek-r1": {
@@ -171,9 +172,10 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		expect(JSON.stringify(systemMessage)).toContain("cache_control")
 		const userMessage = messages[1]
 		expect(userMessage.role).toBe("user")
-		const content = userMessage.content as Array<Record<string, unknown>>
-		expect(content).toHaveLength(1)
-		expect(content[0]).toEqual({ type: "text", text: "fix login" })
+		// The folded R1 user message keeps the system prompt plus the user text.
+		const serialized = JSON.stringify(userMessage)
+		expect(serialized).toContain("system prompt")
+		expect(serialized).toContain("fix login")
 	})
 
 	it("sends a stable session_id derived from the task id", async () => {
