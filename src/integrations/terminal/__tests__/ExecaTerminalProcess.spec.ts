@@ -1,25 +1,56 @@
-// npx vitest run integrations/terminal/__tests__/ExecaTerminalProcess.spec.ts
+// npx vitest run src/integrations/terminal/__tests__/ExecaTerminalProcess.spec.ts
+
+import type { EventEmitter } from "node:events"
 
 const mockPid = 12345
 
-vitest.mock("execa", () => {
+vitest.mock("execa", async () => {
+	const { EventEmitter } = await import("node:events")
+
 	const mockKill = vitest.fn()
+
+	class MockExecaError extends Error {
+		exitCode?: number
+	}
+
 	const execa = vitest.fn(function (_options: Record<string, unknown>) {
-		return (_template: TemplateStringsArray, ..._args: unknown[]) => ({
-			pid: mockPid,
-			iterable: (_opts: Record<string, unknown>) =>
-				(async function* () {
-					// Stream behavior is test-controlled via a globalThis slot shared
-					// with the hoisted factory. Default: one output chunk.
-					const behavior = (globalThis as Record<string, unknown>).__execaStreamBehavior ?? "output"
-					if (behavior === "output") {
-						yield "test output\n"
-					}
-				})(),
-			kill: mockKill,
-		})
+		return (_template: TemplateStringsArray, ..._args: unknown[]) => {
+			const subprocess = Object.assign(new EventEmitter(), {
+				pid: mockPid,
+				kill: mockKill,
+				iterable: (_opts: Record<string, unknown>) =>
+					(async function* () {
+						// Stream behavior is test-controlled via a globalThis slot shared
+						// with the hoisted factory. Default: one output chunk.
+						const behavior = (globalThis as Record<string, unknown>).__execaStreamBehavior ?? "output"
+						if (behavior === "output") {
+							yield "test output\n"
+						} else if (behavior === "execa-error") {
+							// The shell started but the command failed: execa surfaces a
+							// non-zero exit as an ExecaError thrown from the iterable.
+							const error = new MockExecaError("exited with code 2")
+							error.exitCode = 2
+							throw error
+						}
+					})(),
+			}) as unknown as Record<string, unknown> & EventEmitter
+
+			// Node emits `spawn` once the child started and `error` when the child
+			// could not be spawned. The slot mirrors both so tests can drive a
+			// failed spawn; default is a successful spawn.
+			const spawnBehavior = (globalThis as Record<string, unknown>).__execaSpawnBehavior ?? "spawn"
+			queueMicrotask(() => {
+				if (spawnBehavior === "spawn") {
+					subprocess.emit("spawn")
+				} else {
+					subprocess.emit("error", new Error("spawn ENOENT"))
+				}
+			})
+
+			return subprocess
+		}
 	})
-	return { execa, ExecaError: class extends Error {} }
+	return { execa, ExecaError: MockExecaError }
 })
 
 vitest.mock("ps-tree", () => ({
@@ -281,6 +312,7 @@ describe("ExecaTerminalProcess", () => {
 
 		afterEach(() => {
 			delete (globalThis as Record<string, unknown>).__execaStreamBehavior
+			delete (globalThis as Record<string, unknown>).__execaSpawnBehavior
 		})
 
 		it.each(streamBehaviors)(
@@ -307,5 +339,49 @@ describe("ExecaTerminalProcess", () => {
 				expect(order.indexOf("completed")).toBeGreaterThan(order.indexOf("stream"))
 			},
 		)
+
+		it("does not emit command_handed_off when the spawn fails (CR 2905 thread PRRT_kwDOSK-bwM7BKkKi)", async () => {
+			// Execa returns the subprocess before an async spawn failure settles, so
+			// the handoff must wait for the spawn event: a missing shell must not
+			// report a handoff that never happened.
+			;(globalThis as Record<string, unknown>).__execaSpawnBehavior = "spawn-error"
+
+			let handoffCount = 0
+			terminalProcess.on("command_handed_off", () => {
+				handoffCount++
+			})
+			const completeSpy = vitest.fn()
+			terminalProcess.on("shell_execution_complete", completeSpy)
+			const completedSpy = vitest.fn()
+			terminalProcess.on("completed", completedSpy)
+
+			await terminalProcess.run("echo test")
+
+			expect(handoffCount).toBe(0)
+			// The failure still surfaces as a completed execution, not a hang.
+			expect(completeSpy).toHaveBeenCalledWith({ exitCode: 1 })
+			expect(completedSpy).toHaveBeenCalledWith("")
+			// No shell started, so no stream may be exposed to the terminal.
+			const streamCalls = vitest.mocked(mockTerminal.setActiveStream).mock.calls
+			expect(streamCalls.every((call) => call[0] === undefined)).toBe(true)
+		})
+
+		it("emits command_handed_off exactly once when the shell starts but the command exits unsuccessfully", async () => {
+			// The handoff fires at spawn confirmation and must stay one per command
+			// even when the command later fails.
+			;(globalThis as Record<string, unknown>).__execaStreamBehavior = "execa-error"
+
+			let handoffCount = 0
+			terminalProcess.on("command_handed_off", () => {
+				handoffCount++
+			})
+			const completeSpy = vitest.fn()
+			terminalProcess.on("shell_execution_complete", completeSpy)
+
+			await terminalProcess.run("echo test")
+
+			expect(handoffCount).toBe(1)
+			expect(completeSpy).toHaveBeenCalledWith({ exitCode: 2 })
+		})
 	})
 })

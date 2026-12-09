@@ -55,9 +55,16 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				},
 			})`${command}`
 
-			// The spawn initiated: the command text reaches the shell here. Hand
-			// off before any stream observation, so the signal cannot lag, and so
-			// a spawn failure never reports a handoff that never happened.
+			// Execa returns the subprocess before an async spawn failure settles, so
+			// wait for the spawn event: the handoff may only report a shell that got
+			// the command text (CR 2905 thread PRRT_kwDOSK-bwM7BKkKi).
+			await this.waitForSpawn()
+
+			// The shell started: the command text reaches it here. Hand off before
+			// any stream observation, so the signal cannot lag the submission point.
+			// Abort may land while the spawn waits; a late spawn still reached a
+			// shell, so the handoff stays truthful, and the stream loop stops on
+			// the aborted flag.
 			this.emit("command_handed_off")
 
 			this.pid = this.subprocess.pid
@@ -166,6 +173,34 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		this.isListening = false
 		this.removeAllListeners("line")
 		this.emit("continue")
+	}
+
+	/**
+	 * Resolve when the child process actually spawned; reject with its error
+	 * when the spawn failed. The listeners attach synchronously right after the
+	 * execa call, so the async `spawn`/`error` events cannot be missed.
+	 */
+	private waitForSpawn(): Promise<void> {
+		const subprocess = this.subprocess
+
+		if (!subprocess) {
+			return Promise.resolve()
+		}
+
+		return new Promise<void>((resolve, reject) => {
+			const onSpawn = () => {
+				subprocess.off("error", onError)
+				resolve()
+			}
+
+			const onError = (error: Error) => {
+				subprocess.off("spawn", onSpawn)
+				reject(error)
+			}
+
+			subprocess.once("spawn", onSpawn)
+			subprocess.once("error", onError)
+		})
 	}
 
 	public override abort() {

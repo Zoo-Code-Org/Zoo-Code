@@ -636,5 +636,61 @@ describe("executeCommand", () => {
 				commandSubmitted: true,
 			})
 		})
+
+		it("preserves a reported commandSubmitted=false when no handoff signal fired", async () => {
+			// Backend double for a no-handoff trace: no onCommandHandedOff call, and
+			// the backend reports the command as unsubmitted. The error must preserve
+			// false so the execa fallback retry stays allowed — a classification that
+			// always submitted would block that fallback.
+			const unsubmittedProcess = Object.assign(Promise.resolve(), {
+				continue: vitest.fn(),
+				abort: vitest.fn(),
+			}) as unknown as RooTerminalProcess
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onNoShellIntegration?.(
+					{ message: "stream did not start", commandSubmitted: false },
+					unsubmittedProcess,
+				)
+				return unsubmittedProcess
+			})
+
+			const options: ExecuteCommandOptions = {
+				executionId: "test-123",
+				toolCallId: "test-tool-call-id",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			}
+
+			await expect(executeCommandInTerminal(mockTask, options)).rejects.toMatchObject({
+				commandSubmitted: false,
+			})
+		})
+
+		it("preserves a reported commandSubmitted=true when no handoff signal fired", async () => {
+			// Backend double: no handoff signal, but the backend itself reports the
+			// command as submitted. The error must reflect that reported true.
+			const submittedProcess = Object.assign(Promise.resolve(), {
+				continue: vitest.fn(),
+				abort: vitest.fn(),
+			}) as unknown as RooTerminalProcess
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onNoShellIntegration?.(
+					{ message: "stream did not start", commandSubmitted: true },
+					submittedProcess,
+				)
+				return submittedProcess
+			})
+
+			const options: ExecuteCommandOptions = {
+				executionId: "test-123",
+				toolCallId: "test-tool-call-id",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			}
+
+			await expect(executeCommandInTerminal(mockTask, options)).rejects.toMatchObject({
+				commandSubmitted: true,
+			})
+		})
 	})
 })

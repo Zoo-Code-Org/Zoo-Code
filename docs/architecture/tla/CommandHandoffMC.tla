@@ -1,6 +1,7 @@
 ---- MODULE CommandHandoffMC ----
 \* Model-checking settings for CommandHandoff. The Seen operators are the
-\* signal-source variants; the Emit operators are the signal-count variants.
+\* signal-source variants; the Emit operators are the signal-count variants;
+\* the Shell operators say whether the spawn succeeded at the handoff.
 EXTENDS CommandHandoff
 
 \* Signal sources. HandoffSeen is the fixed contract: the read evaluates the
@@ -20,6 +21,13 @@ BlindSeen(sigVal, streamVal) == TRUE
 StreamAfterGuard(sigVal) == sigVal >= 1
 \* StreamBeforeHandoff sabotage: the stream starts with no handoff yet.
 StreamAlwaysReady(sigVal) == TRUE
+
+\* Shell confirmation at the handoff. Fixed: the spawn succeeded, the shell
+\* got the command text (the emit waits for the spawn event).
+ShellSpawned == 1
+\* EmitUnconfirmed sabotage: the signal fires on a failed spawn, so the
+\* boundary reports a submission that never reached a shell.
+ShellNeverSpawned == 0
 
 \* Signal counts per handoff. EmitOnce is the fixed contract.
 EmitOnce(s) == s + 1
