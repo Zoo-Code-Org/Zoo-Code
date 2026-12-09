@@ -149,11 +149,6 @@
 			"count": 34
 		}
 	},
-	"api/providers/__tests__/poe.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
-		}
-	},
 	"api/providers/__tests__/qwen-code-native-tools.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 2
@@ -316,7 +311,7 @@
 	},
 	"api/providers/poe.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 3
+			"count": 2
 		}
 	},
 	"api/providers/requesty.ts": {
@@ -404,11 +399,6 @@
 			"count": 2
 		}
 	},
-	"api/transform/__tests__/responses-api-stream.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 5
-		}
-	},
 	"api/transform/__tests__/zai-format.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 3
@@ -441,7 +431,7 @@
 	},
 	"api/transform/openai-format.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 8
+			"count": 7
 		}
 	},
 	"api/transform/r1-format.ts": {
@@ -1111,7 +1101,7 @@
 	},
 	"services/code-index/processors/__tests__/file-watcher.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 25
+			"count": 24
 		}
 	},
 	"services/code-index/processors/__tests__/parser.spec.ts": {
