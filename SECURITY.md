@@ -26,8 +26,6 @@ Include the following in your report:
 
 We acknowledge reports within 48 hours and aim to release a fix or mitigation within 30 days. Please keep vulnerability details private until a coordinated disclosure has been agreed upon.
 
-If you are unable to submit a report through GitHub, contact support@zoocode.dev.
-
 Thank you for helping us keep Zoo Code users safe.
 
 ## Known Issues and Duplicate Reports
