@@ -18,6 +18,7 @@ import {
 	saveApiMessages,
 	saveTaskMessages,
 } from "../../task-persistence"
+import * as historyFile from "../../task-persistence/readFileWithMissingRetry"
 import * as taskMessages from "../../task-persistence/taskMessages"
 import { ClineProvider } from "../ClineProvider"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
@@ -308,6 +309,60 @@ describe("subtask return production contract (#2677)", () => {
 			}
 		},
 	)
+
+	it("preserves ancestor lineage when a nested handoff finishes during the cancellation history read", async () => {
+		const read = historyFile.readFileWithMissingRetry
+		let finishRead!: () => void
+		let enteredRead!: () => void
+		const permitRead = new Promise<void>((resolve) => {
+			finishRead = resolve
+		})
+		const reading = new Promise<void>((resolve) => {
+			enteredRead = resolve
+		})
+		const parentApi = path.join(storage, "tasks", "parent", GlobalFileNames.apiConversationHistory)
+		vi.spyOn(historyFile, "readFileWithMissingRetry").mockImplementation(async (...args) => {
+			if (args[0] === parentApi) {
+				enteredRead()
+				await permitRead
+			}
+			return read(...args)
+		})
+		let finishModel!: () => void
+		const permitModel = new Promise<void>((resolve) => {
+			finishModel = resolve
+		})
+		vi.spyOn(AnthropicHandler.prototype, "createMessage").mockImplementation(async function* () {
+			await permitModel
+			yield { type: "text", text: "Nested model response" }
+		})
+		const cancellation = provider.cancelTask()
+		try {
+			await reading
+			expect(provider.getCurrentTask()).toBe(child)
+			const grandchild = await provider.delegateParentAndOpenChild({
+				parentTaskId: child.taskId,
+				message: "Continue nested task",
+				initialTodos: [],
+				mode: await child.getTaskMode(),
+			})
+			finishRead()
+			await cancellation
+			expect(provider.getCurrentTask()).toBe(grandchild)
+			expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+			const { child: saved, parent: savedParent } = savedCompletion(storage)
+			expect(saved).toMatchObject({
+				status: "delegated",
+				parentTaskId: "parent",
+				awaitingChildId: grandchild.taskId,
+			})
+			expect(savedParent).toMatchObject({ status: "delegated", awaitingChildId: child.taskId })
+		} finally {
+			finishRead()
+			finishModel()
+			await cancellation
+		}
+	})
 
 	it("settles interruption while navigation replaces the cancelled child", async () => {
 		const store = provider["taskHistoryStore"]

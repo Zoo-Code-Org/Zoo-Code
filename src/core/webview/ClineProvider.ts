@@ -4634,25 +4634,17 @@ export class ClineProvider
 		await abortReady
 		let historyItem = await historyRead
 
-		const current = this.getCurrentTask()
-		if (!historyItem || current !== task) {
-			if (task.parentTaskId) {
-				const cached = this.getTaskHistoryItem(task.taskId) ?? historyItem
-				if (cached) {
-					try {
-						await this.recoverCancelledChildInterruption(cached)
-					} catch (error) {
-						this.log(`[cancelTask] Will retry interruption for ${task.taskId}: ${String(error)}`)
-					}
-				}
-			}
+		if (!historyItem || this.getCurrentTask() !== task) {
+			await this.retryCancelledChildInterruption(task.taskId, historyItem)
 			return
 		}
 
 		if (task.parentTaskId) {
+			let failure: { error: unknown } | undefined
 			try {
 				await this.runDelegationTransition(task.parentTaskId, async () => {
 					const { historyItem: parentHistory } = await this.getTaskWithId(task.parentTaskId!)
+					if (this.getCurrentTask() !== task) return
 
 					if (parentHistory?.status === "delegated" && parentHistory?.awaitingChildId === task.taskId) {
 						// Refresh the child after acquiring the parent transition lock. The pre-abort
@@ -4660,6 +4652,7 @@ export class ClineProvider
 						historyItem =
 							this.taskHistoryStore.get(task.taskId) ??
 							(await this.getTaskWithId(task.taskId)).historyItem
+						if (this.getCurrentTask() !== task) return
 						// Mark the child interrupted and leave parent delegated with awaitingChildId
 						// intact — the user can resume this child later and it will report back.
 						// A previous cancellation may already have persisted the interrupted status
@@ -4682,6 +4675,14 @@ export class ClineProvider
 					}
 				})
 			} catch (error) {
+				failure = { error }
+			}
+			if (this.getCurrentTask() !== task) {
+				await this.retryCancelledChildInterruption(task.taskId, historyItem)
+				return
+			}
+			if (failure) {
+				const { error } = failure
 				// Fail closed: if we cannot persist the interrupted status, sever the link
 				// so later completions don't reopen a stale delegated parent.
 				parentTask = undefined
@@ -4712,6 +4713,18 @@ export class ClineProvider
 		}
 
 		await this.restartTaskIfCurrent(task, { ...historyItem, rootTask, parentTask })
+	}
+
+	private async retryCancelledChildInterruption(id: string, fallback?: HistoryItem): Promise<void> {
+		if (!this.pendingCancelledChildInterruptions.has(id)) return
+		const history = this.getTaskHistoryItem(id) ?? fallback
+		if (history) {
+			try {
+				await this.recoverCancelledChildInterruption(history)
+			} catch (error) {
+				this.log(`[cancelTask] Will retry interruption for ${id}: ${String(error)}`)
+			}
+		}
 	}
 
 	/** Persist an interruption that could not be written during cancellation. */
