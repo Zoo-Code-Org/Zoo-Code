@@ -7,9 +7,15 @@ import deepEqual from "fast-deep-equal"
 import { historyItemSchema, type HistoryItem } from "@roo-code/types"
 
 import { GlobalFileNames } from "../../shared/globalFileNames"
-import { LOCK_STALE_MS } from "../../utils/fileLock"
+import { LOCK_STALE_MS, withFileLock } from "../../utils/fileLock"
 import { safeWriteJson } from "../../utils/safeWriteJson"
-import { deleteJsonFile, recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
+import {
+	deleteJsonFile,
+	hasReplacementLeftovers,
+	recoverInterruptedReplacement,
+	recoverMissingJsonFile,
+	removeReplacementLeftovers,
+} from "../../utils/jsonFileRecovery"
 import { getErrorCode, readFileWithMissingRetry } from "./readFileWithMissingRetry"
 import { getStorageBasePath } from "../../utils/storage"
 import { assertValidTransition, settleRejectedCreateSubtaskAction, type HistoryItemStatus } from "./taskLifecycle"
@@ -675,13 +681,36 @@ export class TaskHistoryStore {
 
 	private async readDelegationRepairIntent(): Promise<DelegationRepairIntent | null> {
 		const intentPath = await this.getDelegationRepairIntentPath()
-		let parsed: unknown
+
+		// A present canonical file is a committed intent: safeWriteJson
+		// commits with one atomic rename, so it is safe to read directly.
+		// An absent canonical without replacement leftovers is genuine
+		// absence: a committed intent is never absent on its own, and a
+		// live Windows EPERM replacement keeps a readable backup that the
+		// recovery pass below defers to. Non-ENOENT read errors propagate
+		// to initialize()'s replay catch, which logs them and continues:
+		// the intent stays pending and unreplayed (fail closed).
+		let raw: string
 		try {
-			parsed = JSON.parse(await readFileWithMissingRetry(intentPath)) as unknown
+			raw = await fs.readFile(intentPath, "utf8")
 		} catch (error) {
-			if (this.isFileNotFoundError(error)) {
+			if (getErrorCode(error) !== "ENOENT") {
+				throw error
+			}
+			// The canonical path is absent. An interrupted replacement may
+			// have left the committed intent in a leftover backup: recover it
+			// before treating the intent as absent.
+			const recovered = await this.recoverDelegationRepairIntentBackup(intentPath)
+			if (recovered === null) {
 				return null
 			}
+			raw = recovered
+		}
+
+		let parsed: unknown
+		try {
+			parsed = JSON.parse(raw) as unknown
+		} catch {
 			await this.quarantineDelegationRepairIntent(null, "malformed JSON")
 			return null
 		}
@@ -691,6 +720,42 @@ export class TaskHistoryStore {
 			return null
 		}
 		return parsed
+	}
+
+	/**
+	 * Restore an eligible committed backup of the intent file before the
+	 * caller treats the intent as absent. The unlocked leftover scan is only
+	 * a hint: recovery rechecks everything under the intent file's shared
+	 * lock, taken exactly once. Fail closed: when recovery is unavailable,
+	 * nothing is consumed or quarantined and every committed copy stays on
+	 * disk for a later startup.
+	 */
+	private async recoverDelegationRepairIntentBackup(intentPath: string): Promise<string | null> {
+		try {
+			if (!(await hasReplacementLeftovers(intentPath))) {
+				return null
+			}
+			return await withFileLock(
+				intentPath,
+				async (lockedPath) => {
+					await recoverInterruptedReplacement(lockedPath)
+					try {
+						return await fs.readFile(lockedPath, "utf8")
+					} catch (error) {
+						if (getErrorCode(error) === "ENOENT") {
+							return null
+						}
+						throw error
+					}
+				},
+				// Startup scan policy: defer instead of waiting under the
+				// store mutex. A crashed writer's stale lock is still stolen.
+				{ waitForStaleLock: false },
+			)
+		} catch (error) {
+			console.warn("[TaskHistoryStore] Delegation repair intent recovery unavailable:", error)
+			return null
+		}
 	}
 
 	private isDelegationRepairIntent(value: unknown): value is DelegationRepairIntent {
@@ -752,7 +817,24 @@ export class TaskHistoryStore {
 		try {
 			await fs.rename(intentPath, quarantinePath)
 		} catch (error) {
-			console.warn("[TaskHistoryStore] Failed to quarantine delegation repair intent:", error)
+			if (getErrorCode(error) !== "ENOENT") {
+				console.warn("[TaskHistoryStore] Failed to quarantine delegation repair intent:", error)
+			}
+		}
+		try {
+			// A settled intent must not re-enter replay from a backup, so the
+			// quarantine removes the replacement leftovers too. The unlink of
+			// leftover temp/backup files is only safe while no writer is
+			// mid-replacement, so it runs under the intent file's advisory
+			// lock; a live writer defers the cleanup to the next startup and
+			// a stale writer's lock is stolen outright.
+			if (await hasReplacementLeftovers(intentPath)) {
+				await withFileLock(intentPath, async (lockedPath) => removeReplacementLeftovers(lockedPath), {
+					waitForStaleLock: false,
+				})
+			}
+		} catch (error) {
+			console.warn("[TaskHistoryStore] Failed to clean delegation repair intent backups:", error)
 		}
 		console.warn(
 			`[TaskHistoryStore] Ignored ${intent ? `stale delegation repair intent ${intent.operationId}` : "malformed delegation repair intent"}: ${reason}`,
@@ -768,10 +850,6 @@ export class TaskHistoryStore {
 			!value.includes("/") &&
 			!value.includes("\\")
 		)
-	}
-
-	private isFileNotFoundError(error: unknown): boolean {
-		return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
 	}
 
 	private async getDelegationRepairIntentPath(): Promise<string> {
@@ -944,8 +1022,15 @@ export class TaskHistoryStore {
 				}
 
 				try {
-					this.fsWatcher = fsSync.watch(tasksDir, { recursive: false }, (_eventType, _filename) => {
+					this.fsWatcher = fsSync.watch(tasksDir, { recursive: false }, (_eventType, filename) => {
 						if (this.disposed) {
+							return
+						}
+
+						// Reconcile only task data. The reserved intent file, its
+						// recovery leftovers, and lock files never carry task
+						// records, mirroring the names reconcile() itself skips.
+						if (filename && (filename.startsWith(".") || filename.startsWith("_"))) {
 							return
 						}
 

@@ -72,6 +72,48 @@ export async function recoverMissingJsonFile(
 }
 
 /**
+ * Report whether any interrupted-replacement leftovers (temp or backup
+ * files) exist for one path. The unlocked scan is only a hint: a caller
+ * that acts on it must recheck under the advisory lock.
+ */
+export async function hasReplacementLeftovers(absoluteFilePath: string): Promise<boolean> {
+	const dirPath = path.dirname(absoluteFilePath)
+	let entries: string[]
+	try {
+		entries = await fs.readdir(dirPath)
+	} catch (error: unknown) {
+		if (getErrorCode(error) === "ENOENT") return false
+		throw error
+	}
+	return entries.some((entry) => isReplacementLeftover(absoluteFilePath, entry))
+}
+
+/**
+ * Remove the interrupted-replacement leftovers for one path (temp and
+ * backup files), keeping the canonical file. The caller must already hold
+ * the advisory lock for the path, and must not call this while a backup
+ * still needs recovery: removal deletes the last committed copy.
+ */
+export async function removeReplacementLeftovers(absoluteFilePath: string): Promise<void> {
+	const dirPath = path.dirname(absoluteFilePath)
+	let entries: string[]
+	try {
+		entries = await fs.readdir(dirPath)
+	} catch (error: unknown) {
+		if (getErrorCode(error) === "ENOENT") return
+		throw error
+	}
+	for (const entry of entries) {
+		if (!isReplacementLeftover(absoluteFilePath, entry)) continue
+		try {
+			await fs.unlink(path.join(dirPath, entry))
+		} catch (error: unknown) {
+			if (getErrorCode(error) !== "ENOENT") throw error
+		}
+	}
+}
+
+/**
  * Delete recoverable leftovers before the canonical file under the writer's
  * lock. Failure preserves the canonical copy, rather than authorizing recovery
  * of a stale backup after a successful deletion. Missing files are harmless.
