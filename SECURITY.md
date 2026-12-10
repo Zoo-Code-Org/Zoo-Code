@@ -4,6 +4,12 @@
 
 We actively patch only the most recent minor release of Zoo Code. Older versions receive fixes at our discretion.
 
+## Scope
+
+This policy covers the Zoo Code extension and the code in this repository.
+
+For security problems with Zoo Code hosted services, contact support@zoocode.dev. For third-party services, use the service provider's security reporting process.
+
 ## Reporting a Vulnerability
 
 Please report security vulnerabilities privately through [GitHub Private Vulnerability Reporting](https://github.com/Zoo-Code-Org/Zoo-Code/security/advisories/new).
@@ -28,6 +34,8 @@ Thank you for helping us keep Zoo Code users safe.
 
 Before submitting a vulnerability report, please review existing GitHub issues, pull requests, and published security advisories.
 
-Reports concerning previously documented vulnerabilities or known security limitations may be classified as duplicates. Reports demonstrating a distinct vulnerability, previously unidentified security impact, or a material gap in an existing mitigation will be assessed independently.
+If you are not sure whether your finding is a duplicate, report it privately anyway.
+
+We may classify reports about previously documented vulnerabilities as duplicates. We assess reports separately if they show a distinct vulnerability, new security impact, or a gap in an existing mitigation.
 
 Security advisory attribution and CVE requests are evaluated on a case-by-case basis. Submission of a report does not guarantee either.
