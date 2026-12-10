@@ -7367,8 +7367,16 @@ describe("Project MCP Settings", () => {
 		expect(mockedFs.mkdir).toHaveBeenCalledWith(expectedRooDir, { recursive: true })
 		expect(pathUtils.getWorkspacePath).toHaveBeenCalled()
 
-		// Verify file was created with default content
-		expect(safeWriteJson).toHaveBeenCalledWith(expectedMcpPath, { mcpServers: {} }, { prettyPrint: true })
+		// Verify file was created with default content, deciding under the file
+		// lock so recovered or peer-created settings win over the defaults
+		expect(safeWriteJson).toHaveBeenCalledWith(
+			expectedMcpPath,
+			{ mcpServers: {} },
+			{
+				prettyPrint: true,
+				merge: expect.any(Function),
+			},
+		)
 
 		// Check that openFile was called
 		expect(openFileSpy).toHaveBeenCalledWith(expectedMcpPath)
