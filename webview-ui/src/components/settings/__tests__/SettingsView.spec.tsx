@@ -1296,6 +1296,55 @@ describe("SettingsView - promptCacheTtl save round trip", () => {
 	})
 })
 
+describe("SettingsView - Inline Terminal shell save round trip", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	// The Inline Terminal shell field renders only while the Inline Terminal is enabled.
+	const renderTerminalSection = (state: Record<string, unknown> = {}) =>
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="terminal" />, {
+			state: { terminalShellIntegrationDisabled: true, ...state },
+		})
+
+	const savedSettings = () => {
+		const save = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map((call) => call[0])
+			.filter((message) => message.type === "updateSettings")
+			.at(-1)
+		return save?.updatedSettings as Record<string, unknown>
+	}
+
+	const shellInput = () =>
+		within(screen.getByTestId("settings-content")).getByTestId("terminal-execa-shell-path-input")
+
+	it("saves an empty string when the field was never set, so JSON.stringify cannot drop it", () => {
+		renderTerminalSection()
+
+		// Toggle an unrelated setting so the Save button becomes available.
+		fireEvent.click(
+			within(screen.getByTestId("settings-content")).getByTestId("terminal-collapse-command-output-checkbox"),
+		)
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		// An omitted key keeps the path already stored in the host, so the payload must carry "".
+		expect(savedSettings()).toHaveProperty("execaShellPath", "")
+	})
+
+	it("saves a typed path, then clears the saved path with an empty string", () => {
+		renderTerminalSection({ execaShellPath: "/bin/bash" })
+		expect(shellInput()).toHaveValue("/bin/bash")
+
+		fireEvent.change(shellInput(), { target: { value: "/usr/bin/zsh" } })
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(savedSettings()).toHaveProperty("execaShellPath", "/usr/bin/zsh")
+
+		// Clearing the field must persist "", not omit the key.
+		fireEvent.change(shellInput(), { target: { value: "" } })
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(savedSettings()).toHaveProperty("execaShellPath", "")
+	})
+})
+
 describe("SettingsView - Responses API save round trip", () => {
 	beforeEach(() => vi.clearAllMocks())
 

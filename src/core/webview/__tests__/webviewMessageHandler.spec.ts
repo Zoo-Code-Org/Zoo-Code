@@ -2196,6 +2196,52 @@ describe("webviewMessageHandler - terminalProfile", () => {
 	})
 })
 
+describe("webviewMessageHandler - execaShellPath", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		Terminal.setExecaShellPath(undefined)
+	})
+
+	afterEach(() => {
+		Terminal.setExecaShellPath(undefined)
+		vi.restoreAllMocks()
+	})
+
+	it("trims and persists a saved execaShellPath", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { execaShellPath: " /bin/bash " },
+		})
+
+		expect(Terminal.getExecaShellPath()).toBe("/bin/bash")
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("execaShellPath", "/bin/bash")
+	})
+
+	it("clears the persisted path when SettingsView sends the empty-string sentinel", async () => {
+		Terminal.setExecaShellPath("/bin/bash")
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { execaShellPath: "" },
+		})
+
+		expect(Terminal.getExecaShellPath()).toBeUndefined()
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("execaShellPath", undefined)
+	})
+
+	it("treats non-string execaShellPath values as unset", async () => {
+		Terminal.setExecaShellPath("/bin/bash")
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { execaShellPath: 42 as unknown as string },
+		})
+
+		expect(Terminal.getExecaShellPath()).toBeUndefined()
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("execaShellPath", undefined)
+	})
+})
+
 describe("webviewMessageHandler - requestTerminalProfiles", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
