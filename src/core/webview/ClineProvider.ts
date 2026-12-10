@@ -4732,14 +4732,14 @@ export class ClineProvider
 				const current = this.getCurrentTask()
 				return current?.taskId === id && current.instanceId !== pending.instanceId
 			}
-			if (!hasReplacement() && child.status === "active" && child.parentTaskId === parentTaskId) {
+			if (!hasReplacement() && (child.status ?? "active") === "active" && child.parentTaskId === parentTaskId) {
 				const parent =
 					this.getTaskHistoryItem(parentTaskId) ?? (await this.getTaskWithId(parentTaskId)).historyItem
 				if (parent.status === "delegated" && parent.awaitingChildId === id) {
 					child = await this.taskHistoryStore.atomicUpdateExisting(id, (current) =>
 						this.pendingCancelledChildInterruptions.get(id) === pending &&
 						!hasReplacement() &&
-						current.status === "active" &&
+						(current.status ?? "active") === "active" &&
 						current.parentTaskId === parentTaskId
 							? interruptDelegatedChild(parent, current)
 							: current,

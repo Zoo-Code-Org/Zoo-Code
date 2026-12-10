@@ -460,10 +460,11 @@ describe("ClineProvider flicker-free cancel", () => {
 	})
 
 	it.each([
-		{ name: "cached metadata and writable storage", cacheMiss: false, writeFails: false },
-		{ name: "cached metadata and a failed write", cacheMiss: false, writeFails: true },
-		{ name: "no cached metadata", cacheMiss: true, writeFails: false },
-	])("recovers a cancelled delegated child with $name", async ({ cacheMiss, writeFails }) => {
+		{ name: "cached metadata and writable storage", cacheMiss: false, writeFails: false, legacy: false },
+		{ name: "legacy history with no active status", cacheMiss: false, writeFails: false, legacy: true },
+		{ name: "cached metadata and a failed write", cacheMiss: false, writeFails: true, legacy: false },
+		{ name: "no cached metadata", cacheMiss: true, writeFails: false, legacy: false },
+	])("recovers a cancelled delegated child with $name", async ({ cacheMiss, writeFails, legacy }) => {
 		const lookup = vi.mocked(provider.getTaskWithId)
 		const fallback = lookup.getMockImplementation()!
 		const parent = {
@@ -473,7 +474,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		}
 		const child = {
 			...(await fallback(mockTask1.taskId)).historyItem,
-			status: "active" as const,
+			status: legacy ? undefined : ("active" as const),
 			parentTaskId: parent.id,
 			rootTaskId: parent.id,
 		}
