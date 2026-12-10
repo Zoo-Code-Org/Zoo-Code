@@ -22,6 +22,7 @@ const expectedModelIdKeys = [
 	"kenariModelId",
 	"nanoGptModelId",
 	"zooPassModelId",
+	"inferModelId",
 	"zooGatewayModelId",
 ] as const
 
