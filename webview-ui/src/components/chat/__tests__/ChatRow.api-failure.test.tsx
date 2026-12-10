@@ -27,6 +27,7 @@ const renderRow = (message: ClineMessage, lastModifiedMessage?: ClineMessage) =>
 it("renders repair instructions for a failure before an API request begins", () => {
 	const repairInstructions = "Zoo could not save the initial task prompt. Fix the task storage location, then retry."
 	renderRow({ type: "ask", ask: "api_req_failed", ts: 1, text: repairInstructions, isProtected: true })
+	expect(screen.getByText("chat:error")).toBeInTheDocument()
 	expect(screen.getByText(repairInstructions)).toBeInTheDocument()
 })
 
@@ -42,3 +43,9 @@ it.each([undefined, false, true])(
 		else expect(screen.getByText(error)).toBeInTheDocument()
 	},
 )
+
+it("does not invent repair instructions when a stored protected failure has no text", () => {
+	const { container } = renderRow({ type: "ask", ask: "api_req_failed", ts: 1, isProtected: true })
+	expect(screen.getByText("chat:error")).toBeInTheDocument()
+	expect(container).toHaveTextContent(/^chat:error$/)
+})

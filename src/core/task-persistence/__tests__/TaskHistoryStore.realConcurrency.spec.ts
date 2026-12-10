@@ -345,6 +345,21 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			expect(onWrite).toHaveBeenCalledExactlyOnceWith([expected])
 		})
 
+		it.each([undefined, "active"] as const)(
+			"keeps a legacy record effectively active with status %s",
+			async (status) => {
+				const legacy = { ...item("child"), status: undefined }
+				await fs.writeFile(file, JSON.stringify(legacy))
+				const expected = { ...legacy, status, tokensIn: 11 }
+				await expect(
+					store.atomicUpdateExisting("child", (current) => ({ ...current, status, tokensIn: 11 })),
+				).resolves.toEqual(expected)
+				expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual(expected)
+				expect(store.get("child")).toEqual(expected)
+				expect(onWrite).toHaveBeenCalledExactlyOnceWith([expected])
+			},
+		)
+
 		it.each([
 			["mismatched task ID", JSON.stringify(item("different-task"))],
 			["invalid record", JSON.stringify({ id: "child" })],

@@ -658,6 +658,30 @@ describe("ChatView - Sound Playing Tests", () => {
 		},
 	)
 
+	it.each(["resume_task", "resume_completed_task"] as const)(
+		"hides cached or newly loaded %s asks from the transcript",
+		async (ask) => {
+			renderChatView()
+			const task: ClineMessage = { type: "say", say: "task", ts: 1, text: "Initial task" }
+			const oldRow: ClineMessage = { type: "say", say: "text", ts: 2, text: "Previously visible row" }
+			mockPostMessage({ clineMessages: [task, oldRow] })
+			await screen.findByText(/Previously visible row/)
+
+			mockPostMessage({
+				clineMessages: [
+					task,
+					{ type: "ask", ask, ts: oldRow.ts, text: "Cached resume ask" },
+					{ type: "ask", ask, ts: 3, text: "New resume ask" },
+					{ type: "say", say: "text", ts: 4, text: "After the transcript update" },
+				],
+			})
+			await screen.findByText(/After the transcript update/)
+			expect(
+				screen.queryByText(/Previously visible row|Cached resume ask|New resume ask/),
+			).not.toBeInTheDocument()
+		},
+	)
+
 	it("plays progress_loop sound for api failures", async () => {
 		renderChatView()
 
