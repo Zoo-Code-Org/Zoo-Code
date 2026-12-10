@@ -286,9 +286,12 @@ describe("getMcpServerTools", () => {
 			// CR thread 4747545462: a tool the build never advertises (the
 			// mode filter runs after this record; a different allowlist
 			// request can share the scope) must not leave a record. The
-			// prompt-disabled duplicate here would otherwise collide with
-			// the enabled tool's name.
-			const disabledDuplicate = { ...createMockTool("dup"), enabledForPrompt: false }
+			// prompt-disabled duplicate carries a different original name
+			// ("d.up" vs "dup", CR thread 4802034453): both sanitize to the
+			// same advertised name, so a wrongly recorded disabled tool
+			// binds a second pair to the name and parseMcpToolName refuses
+			// it - the old same-name fixture could not see that.
+			const disabledDuplicate = { ...createMockTool("d.up"), enabledForPrompt: false }
 			const enabled = createMockTool("dup")
 			const server = createMockServer("filter.srv", [disabledDuplicate, enabled])
 			const mockHub = createMockMcpHub([server])
@@ -296,6 +299,7 @@ describe("getMcpServerTools", () => {
 			const result = getMcpServerTools(mockHub as McpHub)
 
 			expect(result).toHaveLength(1)
+			expect(getFunction(result[0]).name).toBe("mcp--filtersrv--dup")
 			expect(parseMcpToolName("mcp--filtersrv--dup")).toStrictEqual({
 				serverName: "filter.srv",
 				toolName: "dup",

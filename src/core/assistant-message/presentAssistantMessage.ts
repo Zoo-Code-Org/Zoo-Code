@@ -754,6 +754,32 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			// during streaming, pushing multiple tool_results for the same tool_use_id and
 			// potentially causing the stream to appear frozen.
 			if (!block.partial) {
+				// A ledger-refused MCP name arrives here as a completed
+				// placeholder tool_use without nativeArgs. isValidToolName
+				// accepts "mcp_" but not "mcp--", so the missing-arguments
+				// guard above skips the block and validateToolUse would
+				// answer its generic unknown-tool error before the default
+				// case's rejection lookup ever runs (CR thread 4802034435).
+				// Return the ambiguity as the error result without running a
+				// handler; ordinary unknown-tool names keep the validator's
+				// error unchanged.
+				const mcpRejection = getMcpToolNameRejection(String(block.name))
+				if (mcpRejection) {
+					cline.consecutiveMistakeCount++
+					try {
+						cline.recordToolError(toTelemetryToolName(block.name, false, stateExperiments), mcpRejection)
+					} catch {
+						// Best-effort only
+					}
+					cline.pushToolResultToUserContent({
+						type: "tool_result",
+						tool_use_id: sanitizeToolUseId(toolCallId),
+						content: formatResponse.toolError(mcpRejection),
+						is_error: true,
+					})
+					break
+				}
+
 				// Resolve aliases in includedTools before validation
 				// e.g., "edit_file" should resolve to "apply_diff"
 				const rawIncludedTools = policySnapshot.modelInfo?.includedTools

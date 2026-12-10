@@ -6,10 +6,11 @@ import {
 	normalizeForComparison,
 	toolNamesMatch,
 	isMcpTool,
+	getMcpToolNameRejection,
 	MCP_TOOL_SEPARATOR,
 	MCP_TOOL_PREFIX,
 } from "../mcp-name"
-import { clearMcpToolAliases } from "../mcp-name-ledger"
+import { clearMcpToolAliases, createMcpToolAliasScope, recordMcpToolAlias } from "../mcp-name-ledger"
 
 describe("mcp-name utilities", () => {
 	beforeEach(() => {
@@ -200,6 +201,44 @@ describe("mcp-name utilities", () => {
 
 		it("should handle tool names with multiple hyphens", () => {
 			expect(buildMcpToolName("server", "get-user-profile")).toBe("mcp--server--get-user-profile")
+		})
+	})
+
+	describe("getMcpToolNameRejection", () => {
+		it("returns the refusal for an ambiguous MCP name", () => {
+			// CR review 6191890898, Regression Evidence: two live pairs under
+			// one function name make the ledger refuse it, and the presenter
+			// must carry that refusal to the model.
+			const scopeOne = createMcpToolAliasScope()
+			const scopeTwo = createMcpToolAliasScope()
+			recordMcpToolAlias("mcp--oneserver--tool", "one.server", "tool", scopeOne)
+			recordMcpToolAlias("mcp--oneserver--tool", "oneserver", "tool", scopeTwo)
+			const rejection = getMcpToolNameRejection("mcp--oneserver--tool")
+			expect(rejection).toContain("ambiguous")
+			expect(rejection).toContain("mcp--oneserver--tool")
+		})
+
+		it("returns undefined for an unrecorded mcp-- name", () => {
+			expect(getMcpToolNameRejection("mcp--unknown--tool")).toBeUndefined()
+		})
+
+		it("returns undefined for a non-MCP name", () => {
+			expect(getMcpToolNameRejection("read_file")).toBeUndefined()
+		})
+
+		it("returns undefined for a recorded, unambiguous name", () => {
+			buildMcpToolName("one.server", "tool", createMcpToolAliasScope())
+			expect(getMcpToolNameRejection("mcp--oneserver--tool")).toBeUndefined()
+		})
+
+		it("refuses an echoed name whose echo key binds two pairs", () => {
+			// The echo rewrite folds separators, so a model-sent mcp__ echo
+			// of a conflicted name refuses too (CR thread 4747545523).
+			const scopeOne = createMcpToolAliasScope()
+			const scopeTwo = createMcpToolAliasScope()
+			recordMcpToolAlias("mcp--oneserver--tool", "one.server", "tool", scopeOne)
+			recordMcpToolAlias("mcp--oneserver--tool", "oneserver", "tool", scopeTwo)
+			expect(getMcpToolNameRejection("mcp__oneserver__tool")).toContain("ambiguous")
 		})
 	})
 
