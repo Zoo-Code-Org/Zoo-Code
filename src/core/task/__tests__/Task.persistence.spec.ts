@@ -54,6 +54,7 @@ function requireLastMetadata(): {
 	attachedMcpToolNames?: string[]
 	mcpToolSelectionEpoch?: number
 	mcpToolSelectionMessageIndex?: number
+	mcpToolSelectionCursorEpoch?: number
 } {
 	const call = mockTaskMetadata.mock.calls.at(-1)
 	if (!call) throw new Error("Expected a saved history item")
@@ -541,6 +542,9 @@ describe("Task persistence", () => {
 				[{ serverName: "other", toolName: "search", description: "tickets" }],
 				limits(1),
 			)
+			await vi.waitFor(() => expect(rank).toHaveBeenCalledTimes(1))
+			expect(task.attachedMcpToolNames.size).toBe(0)
+			expect(mockTaskMetadata).not.toHaveBeenCalled()
 			gate.resolve(["mcp--github--issues"])
 			await Promise.all([first, second])
 			expect(rank).toHaveBeenCalledTimes(2)
@@ -823,11 +827,18 @@ describe("Task persistence", () => {
 
 			const savedItem = requireLastMetadata()
 			expect(savedItem.attachedMcpToolNames).toEqual(fullRank ? undefined : savedNames)
+			expect(savedItem.mcpToolSelectionEpoch ?? 0).toBe(fullRank ? 1 : 0)
 			const rank = vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue(["mcp--catalog--slack"])
 			const restarted = new Task({
 				provider: mockProvider,
 				apiConfiguration: mockApiConfig,
-				historyItem: { ...legacyHistory(), attachedMcpToolNames: savedItem.attachedMcpToolNames },
+				historyItem: {
+					...legacyHistory(),
+					attachedMcpToolNames: savedItem.attachedMcpToolNames,
+					mcpToolSelectionEpoch: savedItem.mcpToolSelectionEpoch,
+					mcpToolSelectionMessageIndex: savedItem.mcpToolSelectionMessageIndex,
+					mcpToolSelectionCursorEpoch: savedItem.mcpToolSelectionCursorEpoch,
+				},
 				startTask: false,
 			})
 			restarted.apiConversationHistory = condensing.apiConversationHistory
@@ -842,6 +853,7 @@ describe("Task persistence", () => {
 			expect([...restarted.attachedMcpToolNames]).toEqual(
 				fullRank ? ["mcp--catalog--slack"] : [...savedNames, "mcp--catalog--slack"],
 			)
+			expect(requireLastMetadata().mcpToolSelectionEpoch ?? 0).toBe(fullRank ? 1 : 0)
 			rank.mockRestore()
 		})
 	})

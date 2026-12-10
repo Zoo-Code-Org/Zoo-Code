@@ -6768,9 +6768,9 @@ describe("Cline", () => {
 						expect(names).toContain("read_file")
 						expect(names).not.toContain("mcp_load")
 						if (provider === providerIdentifiers.gemini)
-							expect(
-								metadata?.allowedFunctionNames?.filter((name) => name.startsWith("mcp--")),
-							).toHaveLength(expected)
+							expect(metadata?.allowedFunctionNames?.filter((name) => name.startsWith("mcp--"))).toEqual(
+								names.filter((name) => name.startsWith("mcp--")),
+							)
 					},
 				)
 
@@ -6809,6 +6809,7 @@ describe("Cline", () => {
 							await building
 							if (flag === "abort") setAbortLatch(task, true)
 							else task[flag] = true
+							expect(createMessage).not.toHaveBeenCalled()
 							release()
 							await expect(request).rejects.toThrow("aborted during request construction")
 							expect(createMessage).not.toHaveBeenCalled()
