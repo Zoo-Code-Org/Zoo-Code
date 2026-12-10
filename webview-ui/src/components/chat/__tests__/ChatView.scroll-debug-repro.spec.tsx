@@ -72,7 +72,7 @@ function nullDefaultModule() {
 	return { default: () => null }
 }
 
-vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
+vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn() } }))
 vi.mock("use-sound", () => ({ default: vi.fn().mockImplementation(() => [vi.fn()]) }))
 
 vi.mock("../common/TelemetryBanner", nullDefaultModule)
