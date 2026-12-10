@@ -5265,6 +5265,7 @@ export class ClineProvider
 			if (!childHistory) {
 				return false
 			}
+			const pendingParentInterruption = this.pendingCancelledChildInterruptions?.get(parentTaskId)
 			// Validate with the shared reducer before writing parent messages. Approval
 			// can outlive a child delegation. The atomic update validates again at commit.
 			completeDelegatedChild(historyItem, childHistory, completionResultSummary)
@@ -5459,6 +5460,15 @@ export class ClineProvider
 				},
 			)
 			this.recentTasksCache = undefined
+
+			// The completed delegation reactivates the parent. A cancellation of the
+			// previous parent instance can no longer interrupt this continuation.
+			if (
+				pendingParentInterruption &&
+				this.pendingCancelledChildInterruptions.get(parentTaskId) === pendingParentInterruption
+			) {
+				this.pendingCancelledChildInterruptions.delete(parentTaskId)
+			}
 
 			// Notify the webview of both updated items so its in-memory history stays current.
 			if (this.isViewLaunched) {

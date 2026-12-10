@@ -187,6 +187,91 @@ describe("subtask return production contract (#2677)", () => {
 		expect(savedCompletion(storage).parent).toMatchObject({ status: "delegated", awaitingChildId: "child" })
 	})
 
+	it.each([false, true])("resumes a nested parent after cancellation loses ownership, retry=%s", async (retry) => {
+		const store = provider["taskHistoryStore"]
+		const grandchildHistory = history("grandchild", { parentTaskId: child.taskId, rootTaskId: "parent" })
+		await saveTaskMessages({ taskId: child.taskId, globalStoragePath: storage, messages: [] })
+		let finishAbort!: () => void
+		const abortReady = new Promise<void>((resolve) => {
+			finishAbort = resolve
+		})
+		const abortTask = vi.spyOn(child, "abortTask").mockReturnValueOnce(abortReady)
+		let cancellationSettled = false
+		const cancellation = provider.cancelTask().finally(() => {
+			cancellationSettled = true
+		})
+
+		try {
+			expect(abortTask).toHaveBeenCalledTimes(1)
+			await store.upsert(grandchildHistory)
+			await store.atomicReadAndUpdate(child.taskId, (item) => ({
+				...item,
+				status: "delegated",
+				awaitingChildId: grandchildHistory.id,
+				delegatedToId: grandchildHistory.id,
+				childIds: [grandchildHistory.id],
+			}))
+			expect(store.get(child.taskId)).toMatchObject({
+				status: "delegated",
+				awaitingChildId: grandchildHistory.id,
+			})
+			const grandchild = new Task({
+				provider,
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+				historyItem: grandchildHistory,
+				startTask: false,
+				enableCheckpoints: false,
+				workspacePath: storage,
+				onCreated: provider["taskCreationCallback"],
+			})
+			provider["taskRegistry"].remove(child.taskId)
+			await provider.addClineToStack(grandchild)
+			expect(cancellationSettled).toBe(false)
+			finishAbort()
+			await cancellation
+			expect(provider.getCurrentTask()).toBe(grandchild)
+			const pending = provider["pendingCancelledChildInterruptions"].get(child.taskId)
+			expect(pending).toBeDefined()
+			expect(store.get(grandchild.taskId)).toMatchObject({ status: "active", parentTaskId: child.taskId })
+			expect(store.get(child.taskId)).toMatchObject({ status: "delegated", awaitingChildId: grandchild.taskId })
+			const result = {
+				parentTaskId: child.taskId,
+				childTaskId: grandchild.taskId,
+				completionResultSummary: "nested result",
+			}
+			if (retry) {
+				vi.spyOn(store, "atomicUpdatePair").mockRejectedValueOnce(new Error("completion write failed"))
+				await expect(provider.reopenParentFromDelegation(result)).rejects.toThrow("completion write failed")
+				expect(store.get(child.taskId)).toMatchObject({
+					status: "delegated",
+					awaitingChildId: grandchild.taskId,
+				})
+				expect(store.get(grandchild.taskId)?.status).toBe("active")
+				expect(provider["pendingCancelledChildInterruptions"].get(child.taskId)).toBe(pending)
+			}
+			await expect(provider.reopenParentFromDelegation(result)).resolves.toBe(true)
+			expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+			await vi.waitFor(() => expect(provider.getCurrentTask()?.resumeAfterDelegation).toHaveBeenCalledTimes(1))
+			const resumed = provider.getCurrentTask()
+			expect(resumed?.taskId).toBe(child.taskId)
+			expect(resumed).not.toBe(child)
+			expect(resumed?.parentTaskId).toBe("parent")
+			expect(savedCompletion(storage).child).toMatchObject({
+				status: "active",
+				parentTaskId: "parent",
+				completedByChildId: grandchild.taskId,
+			})
+			expect(savedCompletion(storage).parent).toMatchObject({
+				status: "delegated",
+				awaitingChildId: child.taskId,
+			})
+			expect(store.get(grandchild.taskId)?.status).toBe("completed")
+		} finally {
+			finishAbort()
+			await cancellation
+		}
+	})
+
 	it.each([
 		{ failure: "parent messages", approved: true },
 		{ failure: "parent messages", approved: false },

@@ -311,6 +311,80 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	describe("atomicUpdateExisting", () => {
+		let storagePath: string
+		let store: TaskHistoryStore
+		let file: string
+		const onWrite = vi.fn(async (_items: HistoryItem[]) => {})
+
+		beforeEach(async () => {
+			storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-existing-update-"))
+			store = new TaskHistoryStore(storagePath, { onWrite })
+			await store.initialize()
+			await store.upsert(item("child"))
+			file = path.join(storagePath, "tasks", "child", "history_item.json")
+			onWrite.mockClear()
+		})
+
+		afterEach(async () => {
+			store.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		})
+
+		it("updates the disk revision and publishes the committed record to the cache and listener", async () => {
+			const authoritative = { ...item("child"), tokensIn: 42, title: "newer disk title" }
+			await fs.writeFile(file, JSON.stringify(authoritative))
+			expect(store.get("child")?.tokensIn).toBe(0)
+			const expected: HistoryItem = { ...authoritative, status: "interrupted" }
+
+			await expect(
+				store.atomicUpdateExisting("child", (current) => ({ ...current, status: "interrupted" })),
+			).resolves.toEqual(expected)
+			expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual(expected)
+			expect(store.get("child")).toEqual(expected)
+			expect(onWrite).toHaveBeenCalledExactlyOnceWith([expected])
+		})
+
+		it.each([
+			["mismatched task ID", JSON.stringify(item("different-task"))],
+			["invalid record", JSON.stringify({ id: "child" })],
+			["unreadable JSON", "{"],
+		])("rejects %s without calling the updater or replacing the file", async (_name, raw) => {
+			await fs.writeFile(file, raw)
+			const update = vi.fn((current: HistoryItem) => current)
+
+			await expect(store.atomicUpdateExisting("child", update)).rejects.toThrow(
+				"Missing, unreadable, or mismatched task history for child",
+			)
+			expect(update).not.toHaveBeenCalled()
+			expect(await fs.readFile(file, "utf8")).toBe(raw)
+			expect(store.get("child")).toEqual(item("child"))
+			expect(onWrite).not.toHaveBeenCalled()
+		})
+
+		it.each<{ name: string; update: (current: HistoryItem) => HistoryItem; error: string }>([
+			{
+				name: "a replacement task ID",
+				update: (current) => ({ ...current, id: "different-task" }),
+				error: "History update changed task ID child",
+			},
+			{
+				name: "an invalid status transition",
+				update: (current) => ({ ...current, status: "active" }),
+				error: "Invalid task status transition: completed \u2192 active",
+			},
+		])("rejects $name without changing the disk record or cache", async ({ update, error }) => {
+			const authoritative: HistoryItem = { ...item("child"), status: "completed" }
+			const raw = JSON.stringify(authoritative)
+			await fs.writeFile(file, raw)
+
+			await expect(store.atomicUpdateExisting("child", update)).rejects.toThrow(error)
+			expect(await fs.readFile(file, "utf8")).toBe(raw)
+			expect(store.get("child")).toEqual(item("child"))
+			expect(onWrite).not.toHaveBeenCalled()
+		})
+	})
+
 	it("does not recreate a task deleted by another host before an existing-record update", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-deleted-update-"))
 		const storeA = new TaskHistoryStore(storagePath)
