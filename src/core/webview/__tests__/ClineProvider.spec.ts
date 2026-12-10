@@ -4951,13 +4951,23 @@ describe("ClineProvider", () => {
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
 		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
 		const { kimiCodeOAuthManager } = await import("../../../integrations/kimi-code/oauth")
-		// A build finishes while the snapshot waits for this late lookup.
-		vi.spyOn(kimiCodeOAuthManager, "isAuthenticated").mockImplementation(async () => {
-			task.mcpToolStatus.value = status
-			return false
+		let releaseAuth!: (authenticated: boolean) => void
+		const auth = vi.spyOn(kimiCodeOAuthManager, "isAuthenticated").mockReturnValue(
+			new Promise((resolve) => {
+				releaseAuth = resolve
+			}),
+		)
+		let settled = false
+		const posted = provider.getStateToPostToWebview().finally(() => {
+			settled = true
 		})
 
-		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toEqual(status)
+		await vi.waitFor(() => expect(auth).toHaveBeenCalled())
+		expect(settled).toBe(false)
+		task.mcpToolStatus.value = status
+		releaseAuth(false)
+
+		expect((await posted).mcpToolStatus).toEqual(status)
 	})
 
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {
