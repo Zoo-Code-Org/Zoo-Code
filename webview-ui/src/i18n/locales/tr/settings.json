@@ -814,7 +814,7 @@
 		},
 		"advanced": {
 			"label": "Terminal Ayarları: Gelişmiş",
-			"description": "Bu ayarlar yalnızca 'Satır İçi Terminal Kullan' devre dışı bırakıldığında geçerlidir. Sadece VS Code terminalini etkiler ve IDE'nin yeniden başlatılmasını gerektirebilir."
+			"description": "Bu bölümdeki Satır İçi Terminal ayarları yalnızca 'Satır İçi Terminal Kullan' etkinleştirildiğinde geçerlidir. Bu bölümdeki diğer ayarlar yalnızca devre dışı bırakıldığında geçerlidir. Bu ayarlar yalnızca VS Code terminalini etkiler ve IDE'nin yeniden başlatılmasını gerektirebilir."
 		},
 		"outputPreviewSize": {
 			"label": "Komut çıktısı önizleme boyutu",
@@ -867,6 +867,10 @@
 			"description": "Varsayılan olarak Zoo Code, VS Code'da yapılandırılmış kabuğu kullanır. VS Code'un sunduğu yol tabanlı bir kabuk profili seçmek için listeden bir kabuk profili seçin. Yalnızca kaynak profiller (örn. yerleşik PowerShell girişi) burada listelenemez. <0>Daha fazla bilgi</0>",
 			"configureButton": "VS Code'da varsayılan profili seç",
 			"noProfiles": "(terminal.integrated.profiles'da yol tabanlı profil bulunamadı)"
+		},
+		"execaShellPath": {
+			"label": "Satır İçi Terminal kabuğu",
+			"description": "Satır İçi Terminal'in komutları çalıştırdığı kabuk dosyasının tam yolu; örneğin /bin/bash veya C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code'un varsayılan kabuğu yerine platformun varsayılan kabuğunu kullanmak için boş bırakın. Platformun varsayılan kabuğu Linux ve macOS'ta /bin/sh, Windows'ta cmd.exe'dir."
 		}
 	},
 	"advancedSettings": {
