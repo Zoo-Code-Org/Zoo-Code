@@ -813,7 +813,7 @@
 		},
 		"advanced": {
 			"label": "终端设置：高级",
-			"description": "这些设置仅在「使用内联终端」禁用时适用。仅影响 VS Code 终端，可能需要重启 IDE。"
+			"description": "此部分中的内联终端设置仅在「使用内联终端」启用时适用。此部分中的其他设置仅在它禁用时适用。这些设置仅影响 VS Code 终端，可能需要重启 IDE。"
 		},
 		"outputPreviewSize": {
 			"label": "命令输出预览大小",
@@ -866,6 +866,10 @@
 			"description": "Zoo Code 默认使用 VS Code 配置的 Shell。选择一个终端配置文件来覆盖此行为。此处仅列出 terminal.integrated.profiles 中的路径型配置文件。<0>了解更多</0>",
 			"configureButton": "在 VS Code 中选择默认配置文件",
 			"noProfiles": "(在 terminal.integrated.profiles 中未找到路径型配置文件)"
+		},
+		"execaShellPath": {
+			"label": "内联终端 shell",
+			"description": "内联终端运行命令所用的 shell 可执行文件的绝对路径，例如 /bin/bash 或 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。留空则使用平台的默认 shell，而不是 VS Code 的默认 shell。平台的默认 shell 在 Linux 和 macOS 上是 /bin/sh，在 Windows 上是 cmd.exe。"
 		}
 	},
 	"advancedSettings": {

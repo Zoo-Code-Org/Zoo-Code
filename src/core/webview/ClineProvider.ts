@@ -71,6 +71,7 @@ import {
 	ORGANIZATION_ALLOW_ALL,
 	DEFAULT_MODES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
+	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
 	getModelId,
 	isRetiredProvider,
 	modelIdKeys,
@@ -136,6 +137,12 @@ import { ContextProxy } from "../config/ContextProxy"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
 import { CustomModesManager } from "../config/CustomModesManager"
+import {
+	readCommandListScopes,
+	readLiveGlobalCommandList,
+	resolveEffectiveCommandLists,
+	workspaceCommandListsEnabled,
+} from "../auto-approval/commandScope"
 import { PendingActionSettlementError, Task } from "../task/Task"
 
 import { webviewMessageHandler } from "./webviewMessageHandler"
@@ -1323,6 +1330,10 @@ export class ClineProvider
 				Terminal.setPowershellCounter(terminalPowershellCounter)
 				Terminal.setTerminalZdotdir(terminalZdotdir)
 				Terminal.setTerminalProfile(terminalProfile)
+				// getState() snapshots its settings before it awaits. If another webview
+				// saves this setting during those awaits, the snapshot holds the older
+				// value. Read the current value here so hydration cannot roll it back.
+				Terminal.setExecaShellPath(this.contextProxy.getValue("execaShellPath"))
 				setTtsEnabled(ttsEnabled ?? false)
 				setTtsSpeed(ttsSpeed ?? 1)
 			},
@@ -3168,62 +3179,6 @@ export class ClineProvider
 		}
 	}
 
-	/**
-	 * Merges allowed commands from global state and workspace configuration
-	 * with proper validation and deduplication
-	 */
-	private mergeAllowedCommands(globalStateCommands?: string[]): string[] {
-		return this.mergeCommandLists("allowedCommands", "allowed", globalStateCommands)
-	}
-
-	/**
-	 * Merges denied commands from global state and workspace configuration
-	 * with proper validation and deduplication
-	 */
-	private mergeDeniedCommands(globalStateCommands?: string[]): string[] {
-		return this.mergeCommandLists("deniedCommands", "denied", globalStateCommands)
-	}
-
-	/**
-	 * Common utility for merging command lists from global state and workspace configuration.
-	 * Implements the Command Denylist feature's merging strategy with proper validation.
-	 *
-	 * @param configKey - VSCode workspace configuration key
-	 * @param commandType - Type of commands for error logging
-	 * @param globalStateCommands - Commands from global state
-	 * @returns Merged and deduplicated command list
-	 */
-	private mergeCommandLists(
-		configKey: "allowedCommands" | "deniedCommands",
-		commandType: "allowed" | "denied",
-		globalStateCommands?: string[],
-	): string[] {
-		try {
-			// Validate and sanitize global state commands
-			const validGlobalCommands = Array.isArray(globalStateCommands)
-				? globalStateCommands.filter((cmd) => typeof cmd === "string" && cmd.trim().length > 0)
-				: []
-
-			// Get workspace configuration commands
-			const workspaceCommands = vscode.workspace.getConfiguration(Package.name).get<string[]>(configKey) || []
-
-			// Validate and sanitize workspace commands
-			const validWorkspaceCommands = Array.isArray(workspaceCommands)
-				? workspaceCommands.filter((cmd) => typeof cmd === "string" && cmd.trim().length > 0)
-				: []
-
-			// Combine and deduplicate commands
-			// Global state takes precedence over workspace configuration
-			const mergedCommands = [...new Set([...validGlobalCommands, ...validWorkspaceCommands])]
-
-			return mergedCommands
-		} catch (error) {
-			console.error(`Error merging ${commandType} commands:`, error)
-			// Return empty array as fallback to prevent crashes
-			return []
-		}
-	}
-
 	async getStateToPostToWebview({ includeTaskHistory = true }: GetStateOptions = {}): Promise<ExtensionState> {
 		// Ensure the store is initialized before reading task history
 		await this.taskHistoryStore.initialized
@@ -3244,6 +3199,9 @@ export class ClineProvider
 			alwaysDenyUnapprovedCommands,
 			allowedCommands,
 			deniedCommands,
+			globalAllowedCommands,
+			globalDeniedCommands,
+			workspaceCommandListsEnabled: gateEnabled,
 			alwaysAllowMcp,
 			alwaysAllowModeSwitch,
 			alwaysAllowSubtasks,
@@ -3269,6 +3227,7 @@ export class ClineProvider
 			terminalZshP10k,
 			terminalZdotdir,
 			terminalProfile,
+			execaShellPath,
 			mcpEnabled,
 			currentApiConfigName,
 			listApiConfigMeta,
@@ -3353,8 +3312,6 @@ export class ClineProvider
 		// salted hash: the raw machine ID never crosses the webview boundary (issue #830).
 		const machineId = hashDistinctId(vscode.env.machineId)
 		const vscodeTelemetryEnabled = vscode.env.isTelemetryEnabled
-		const mergedAllowedCommands = this.mergeAllowedCommands(allowedCommands)
-		const mergedDeniedCommands = this.mergeDeniedCommands(deniedCommands)
 		const cwd = this.cwd
 		const currentTask = this.getCurrentTask()
 		let currentTaskMode: string | undefined
@@ -3434,8 +3391,15 @@ export class ClineProvider
 			checkpointTimeout: checkpointTimeout ?? DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 			shouldShowAnnouncement:
 				telemetrySetting !== "unset" && lastShownAnnouncementId !== this.latestAnnouncementId,
-			allowedCommands: mergedAllowedCommands,
-			deniedCommands: mergedDeniedCommands,
+			// These lists are never undefined; getState() resolves them.
+			allowedCommands,
+			deniedCommands,
+			// Raw global layers, before the workspace composition above. The settings
+			// dialog stamps its save baseline from these, so a save can tell a global
+			// entry the dialog never showed apart from one it did.
+			globalAllowedCommands,
+			globalDeniedCommands,
+			workspaceCommandListsEnabled: gateEnabled ?? DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
 			soundVolume: soundVolume ?? 0.5,
 			writeDelayMs: writeDelayMs ?? DEFAULT_WRITE_DELAY_MS,
 			diffFuzzyThreshold: diffFuzzyThreshold ?? DEFAULT_DIFF_FUZZY_THRESHOLD,
@@ -3450,6 +3414,7 @@ export class ClineProvider
 			terminalZshP10k: terminalZshP10k ?? false,
 			terminalZdotdir: terminalZdotdir ?? false,
 			terminalProfile,
+			execaShellPath,
 			mcpEnabled: mcpEnabled ?? true,
 			currentApiConfigName: currentTask ? currentTaskApiConfigName : currentApiConfigName,
 			listApiConfigMeta: listApiConfigMeta ?? [],
@@ -3642,37 +3607,97 @@ export class ClineProvider
 
 		const taskSyncEnabled: boolean = false
 
+		// The approval-policy inputs read here are grouped after the last await, so a
+		// save landing mid-call cannot produce a decision from mismatched values;
+		// otherwise `checkAutoApproval` could approve under a policy the user just
+		// replaced. `allowedCommands`, `deniedCommands`, and `mcpServers` are read
+		// outside this block and carry no such guarantee. `autoApprovalEnabled` gates
+		// the ask types that reach it, so the per-tool flags it governs are read
+		// beside it rather than beside the lists. `contextProxy.getValue` is
+		// synchronous, so nothing can suspend between these reads.
+		const approvalPolicy = {
+			alwaysAllowExecute: this.contextProxy.getValue("alwaysAllowExecute") ?? false,
+			autoApprovalEnabled: this.contextProxy.getValue("autoApprovalEnabled") ?? false,
+			destructiveCommandGuardEnabled:
+				this.contextProxy.getValue("destructiveCommandGuardEnabled") ??
+				DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
+			alwaysDenyUnapprovedCommands:
+				this.contextProxy.getValue("alwaysDenyUnapprovedCommands") ?? DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
+			alwaysAllowReadOnly: this.contextProxy.getValue("alwaysAllowReadOnly") ?? false,
+			alwaysAllowReadOnlyOutsideWorkspace:
+				this.contextProxy.getValue("alwaysAllowReadOnlyOutsideWorkspace") ?? false,
+			allowedReadFiles: this.contextProxy.getValue("allowedReadFiles") ?? [],
+			alwaysAllowWrite: this.contextProxy.getValue("alwaysAllowWrite") ?? false,
+			alwaysAllowWriteOutsideWorkspace: this.contextProxy.getValue("alwaysAllowWriteOutsideWorkspace") ?? false,
+			alwaysAllowWriteProtected: this.contextProxy.getValue("alwaysAllowWriteProtected") ?? false,
+			allowedWriteFiles: this.contextProxy.getValue("allowedWriteFiles") ?? [],
+			alwaysAllowMcp: this.contextProxy.getValue("alwaysAllowMcp") ?? false,
+			alwaysAllowModeSwitch: this.contextProxy.getValue("alwaysAllowModeSwitch") ?? false,
+			alwaysAllowSubtasks: this.contextProxy.getValue("alwaysAllowSubtasks") ?? false,
+			alwaysAllowFollowupQuestions: this.contextProxy.getValue("alwaysAllowFollowupQuestions") ?? false,
+			followupAutoApproveTimeoutMs: this.contextProxy.getValue("followupAutoApproveTimeoutMs") ?? 60000,
+		}
+
+		// One gate read and one resolver pass per call, so the effective lists
+		// and the gate value always describe one configuration state.
+		const gateEnabled = workspaceCommandListsEnabled()
+		// The two raw layers are read here, not from `stateValues`: two awaits
+		// (`getCustomModes`, `getAllowList`) sit between that snapshot and this
+		// point, and these layers feed `checkAutoApproval`. A save landing during
+		// either await would otherwise mix a pre-save global layer with a
+		// post-save workspace layer. The global layer is read live, through the
+		// same helper enforcement calls, so the dialog displays and stamps the
+		// layer a decision reads; a copy-sourced display would show a list that
+		// enforcement no longer uses.
+		const allowLive = readLiveGlobalCommandList("allowedCommands", this.contextProxy.getValue("allowedCommands"))
+		const denyLive = readLiveGlobalCommandList("deniedCommands", this.contextProxy.getValue("deniedCommands"))
+		const allowScopes = readCommandListScopes("allowedCommands", allowLive)
+		const denyScopes = readCommandListScopes("deniedCommands", denyLive)
+		const effectiveCommandLists = resolveEffectiveCommandLists(allowScopes, denyScopes, gateEnabled)
+
 		// Return the same structure as before.
 		return {
 			apiConfiguration: providerSettings,
 			lastShownAnnouncementId: stateValues.lastShownAnnouncementId,
 			customInstructions: stateValues.customInstructions,
 			apiModelId: stateValues.apiModelId,
-			alwaysAllowReadOnly: stateValues.alwaysAllowReadOnly ?? false,
-			alwaysAllowReadOnlyOutsideWorkspace: stateValues.alwaysAllowReadOnlyOutsideWorkspace ?? false,
-			allowedReadFiles: stateValues.allowedReadFiles ?? [],
-			alwaysAllowWrite: stateValues.alwaysAllowWrite ?? false,
-			alwaysAllowWriteOutsideWorkspace: stateValues.alwaysAllowWriteOutsideWorkspace ?? false,
-			alwaysAllowWriteProtected: stateValues.alwaysAllowWriteProtected ?? false,
-			allowedWriteFiles: stateValues.allowedWriteFiles ?? [],
-			alwaysAllowExecute: stateValues.alwaysAllowExecute ?? false,
-			destructiveCommandGuardEnabled:
-				stateValues.destructiveCommandGuardEnabled ?? DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
-			alwaysDenyUnapprovedCommands:
-				stateValues.alwaysDenyUnapprovedCommands ?? DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
-			alwaysAllowMcp: stateValues.alwaysAllowMcp ?? false,
-			alwaysAllowModeSwitch: stateValues.alwaysAllowModeSwitch ?? false,
-			alwaysAllowSubtasks: stateValues.alwaysAllowSubtasks ?? false,
-			alwaysAllowFollowupQuestions: stateValues.alwaysAllowFollowupQuestions ?? false,
-			followupAutoApproveTimeoutMs: stateValues.followupAutoApproveTimeoutMs ?? 60000,
+			alwaysAllowReadOnly: approvalPolicy.alwaysAllowReadOnly,
+			alwaysAllowReadOnlyOutsideWorkspace: approvalPolicy.alwaysAllowReadOnlyOutsideWorkspace,
+			allowedReadFiles: approvalPolicy.allowedReadFiles,
+			alwaysAllowWrite: approvalPolicy.alwaysAllowWrite,
+			alwaysAllowWriteOutsideWorkspace: approvalPolicy.alwaysAllowWriteOutsideWorkspace,
+			alwaysAllowWriteProtected: approvalPolicy.alwaysAllowWriteProtected,
+			allowedWriteFiles: approvalPolicy.allowedWriteFiles,
+			alwaysAllowExecute: approvalPolicy.alwaysAllowExecute,
+			destructiveCommandGuardEnabled: approvalPolicy.destructiveCommandGuardEnabled,
+			alwaysDenyUnapprovedCommands: approvalPolicy.alwaysDenyUnapprovedCommands,
+			alwaysAllowMcp: approvalPolicy.alwaysAllowMcp,
+			alwaysAllowModeSwitch: approvalPolicy.alwaysAllowModeSwitch,
+			alwaysAllowSubtasks: approvalPolicy.alwaysAllowSubtasks,
+			alwaysAllowFollowupQuestions: approvalPolicy.alwaysAllowFollowupQuestions,
+			followupAutoApproveTimeoutMs: approvalPolicy.followupAutoApproveTimeoutMs,
 			diagnosticsEnabled: stateValues.diagnosticsEnabled ?? true,
 			allowedMaxRequests: stateValues.allowedMaxRequests,
 			allowedMaxCost: stateValues.allowedMaxCost,
 			autoCondenseContext: stateValues.autoCondenseContext ?? true,
 			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? 100,
 			taskHistory: includeTaskHistory ? this.taskHistoryStore.getAll() : [],
-			allowedCommands: stateValues.allowedCommands,
-			deniedCommands: stateValues.deniedCommands,
+			// Composed from the global and workspace layers, scoped to the window's first
+			// folder. Display shows exactly these values. Enforcement re-composes the pair
+			// from the raw global layers below, so a task in another folder is judged by
+			// that folder's lists.
+			allowedCommands: effectiveCommandLists.allowed,
+			deniedCommands: effectiveCommandLists.denied,
+			workspaceCommandListsEnabled: gateEnabled,
+			// Raw global layers, before workspace composition, plus any copy entry
+			// the live layer dropped: the baseline a save deletes from. Enforcement
+			// re-composes them against each task's folder.
+			// The live global layer the dialog shows. The save counts these entries as
+			// displayed, so the field must not name a state-copy entry the dialog never
+			// showed: the save would read the user's retype of it as a stale entry and
+			// drop it.
+			globalAllowedCommands: allowScopes.global,
+			globalDeniedCommands: denyScopes.global,
 			soundEnabled: stateValues.soundEnabled ?? false,
 			ttsEnabled: stateValues.ttsEnabled ?? false,
 			ttsSpeed: stateValues.ttsSpeed ?? 1.0,
@@ -3693,6 +3718,7 @@ export class ClineProvider
 			terminalZshP10k: stateValues.terminalZshP10k ?? false,
 			terminalZdotdir: stateValues.terminalZdotdir ?? false,
 			terminalProfile: stateValues.terminalProfile,
+			execaShellPath: stateValues.execaShellPath ?? "",
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,
@@ -3705,7 +3731,7 @@ export class ClineProvider
 			customSupportPrompts: stateValues.customSupportPrompts ?? {},
 			enhancementApiConfigId: stateValues.enhancementApiConfigId,
 			experiments: stateValues.experiments ?? experimentDefault,
-			autoApprovalEnabled: stateValues.autoApprovalEnabled ?? false,
+			autoApprovalEnabled: approvalPolicy.autoApprovalEnabled,
 			customModes,
 			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,
 			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? 200,
@@ -4417,6 +4443,8 @@ export class ClineProvider
 		if (configuration) {
 			await this.setValues(configuration)
 
+			// Global target on purpose: these writes set the global layer only. A workspace layer still
+			// affects the task while the workspace-command-lists gate is on; the settings dialog splits the scopes.
 			if (configuration.allowedCommands) {
 				await vscode.workspace
 					.getConfiguration(Package.name)
