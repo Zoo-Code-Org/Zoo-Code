@@ -6524,6 +6524,25 @@ describe("webviewMessageHandler - collapseCommandOutputByDefault", () => {
 	)
 })
 
+describe("webviewMessageHandler - terminalOutputPreviewSize", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("persists the terminal output preview size without changing terminal mode", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { terminalOutputPreviewSize: "large" },
+		})
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("terminalOutputPreviewSize", "large")
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith(
+			"terminalShellIntegrationDisabled",
+			expect.anything(),
+		)
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
+	})
+})
+
 describe("updateProfileModel", () => {
 	let updateProfileModel: Mock<ClineProvider["updateProfileModel"]>
 
