@@ -66,7 +66,7 @@
 		"description": "Quand un mode peut utiliser beaucoup d'outils MCP, Zoo envoie uniquement les outils qui correspondent à la tâche. Le modèle peut appeler mcp_load pour ajouter d'autres outils. Pour désactiver le chargement dynamique des outils, règle Tours de recherche sur 0.",
 		"searchTurns": {
 			"label": "Tours de recherche",
-			"description": "Règle sur 0 pour désactiver le chargement dynamique des outils. Zoo envoie alors tous les outils MCP autorisés. Pendant ce nombre de messages de l'utilisateur après le début de la tâche ou la condensation du contexte, Zoo reclasse les outils pour chaque nouveau message et ajoute les meilleures correspondances. Le message de la tâche compte comme le message 1. Quand le contexte est condensé, Zoo remplace les outils attachés par de nouvelles correspondances et recommence le compte à 0. Ces ajouts automatiques s'arrêtent quand {{cap}} outils sont attachés. Règle sur 1 pour arrêter les ajouts pour les nouveaux messages. Le modèle peut toujours appeler mcp_load pour attacher des outils."
+			"description": "Règle sur 0 pour désactiver le chargement dynamique des outils. Zoo envoie alors tous les outils MCP autorisés. Cette valeur est la durée de la fenêtre de recherche. Pendant la fenêtre, Zoo reclasse les outils pour les nouveaux messages de l'utilisateur et ajoute les meilleures correspondances. Quand le contexte est condensé, Zoo remplace les outils attachés par de nouvelles correspondances et la fenêtre recommence. Ces ajouts automatiques s'arrêtent quand {{cap}} outils sont attachés. Règle sur 1 pour arrêter les ajouts pour les nouveaux messages."
 		},
 		"threshold": {
 			"label": "Seuil d'outils",
@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Outils initiaux",
-			"description": "Le nombre maximal d'outils que Zoo ajoute au début d'une tâche et après la condensation du contexte. Zoo classe les outils par rapport au dernier message de l'utilisateur avec la recherche par mots-clés BM25."
+			"description": "Le nombre maximal d'outils que Zoo ajoute au début d'une tâche et après la condensation du contexte. Zoo classe les outils avec la recherche par mots-clés BM25."
 		},
 		"searchK": {
 			"label": "Outils par appel mcp_load",

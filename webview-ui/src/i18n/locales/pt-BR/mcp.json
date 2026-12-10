@@ -66,7 +66,7 @@
 		"description": "Quando um modo pode usar muitas ferramentas MCP, o Zoo envia apenas as ferramentas que correspondem à tarefa. O modelo pode chamar mcp_load para anexar mais ferramentas. Para desativar o carregamento dinâmico de ferramentas, defina Rodadas de busca como 0.",
 		"searchTurns": {
 			"label": "Rodadas de busca",
-			"description": "Defina 0 para desativar o carregamento dinâmico de ferramentas. O Zoo então envia todas as ferramentas MCP permitidas. Durante este número de mensagens do usuário após o início da tarefa ou a condensação do contexto, o Zoo classifica as ferramentas novamente para cada nova mensagem e adiciona as melhores correspondências. A mensagem da tarefa conta como a mensagem 1. Quando o contexto é condensado, o Zoo substitui as ferramentas anexadas por novas correspondências e reinicia a contagem em 0. Essas adições automáticas param quando {{cap}} ferramentas estão anexadas. Defina 1 para parar as adições para novas mensagens. O modelo ainda pode chamar mcp_load para anexar ferramentas."
+			"description": "Defina 0 para desativar o carregamento dinâmico de ferramentas. O Zoo então envia todas as ferramentas MCP permitidas. Este valor é a duração da janela de busca. Durante a janela, o Zoo classifica as ferramentas novamente para novas mensagens do usuário e adiciona as melhores correspondências. Quando o contexto é condensado, o Zoo substitui as ferramentas anexadas por novas correspondências e a janela recomeça. Essas adições automáticas param quando {{cap}} ferramentas estão anexadas. Defina 1 para parar as adições para novas mensagens."
 		},
 		"threshold": {
 			"label": "Limite de ferramentas",
@@ -74,7 +74,7 @@
 		},
 		"initialK": {
 			"label": "Ferramentas iniciais",
-			"description": "O número máximo de ferramentas que o Zoo anexa no início de uma tarefa e após a condensação do contexto. O Zoo classifica as ferramentas em relação à mensagem mais recente do usuário com a busca por palavras-chave BM25."
+			"description": "O número máximo de ferramentas que o Zoo anexa no início de uma tarefa e após a condensação do contexto. O Zoo classifica as ferramentas com a busca por palavras-chave BM25."
 		},
 		"searchK": {
 			"label": "Ferramentas por chamada de mcp_load",
