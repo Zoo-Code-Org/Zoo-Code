@@ -29,6 +29,13 @@ ShellSpawned == 1
 \* boundary reports a submission that never reached a shell.
 ShellNeverSpawned == 0
 
+\* Wait settlement of a failed spawn. Fixed: the wait also rejects on the
+\* subprocess promise (execa reports some failures only there).
+PromiseObserved == TRUE
+\* RejectionIgnored sabotage: the wait listens to the spawn and error events
+\* alone, so a promise-only spawn failure never settles it.
+PromiseIgnored == FALSE
+
 \* Signal counts per handoff. EmitOnce is the fixed contract.
 EmitOnce(s) == s + 1
 EmitTwice(s) == s + 2

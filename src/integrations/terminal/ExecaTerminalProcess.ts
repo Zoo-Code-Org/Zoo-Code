@@ -178,7 +178,9 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 	/**
 	 * Resolve when the child process actually spawned; reject with its error
 	 * when the spawn failed. The listeners attach synchronously right after the
-	 * execa call, so the async `spawn`/`error` events cannot be missed.
+	 * execa call, so the async `spawn`/`error` events cannot be missed. A
+	 * synchronous spawn failure emits neither event (execa 9 early error), so
+	 * the rejected subprocess promise settles the wait too.
 	 */
 	private waitForSpawn(): Promise<void> {
 		const subprocess = this.subprocess
@@ -200,6 +202,14 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 			subprocess.once("spawn", onSpawn)
 			subprocess.once("error", onError)
+			// A synchronous spawn failure emits neither event. Its promise rejects
+			// instead (CR 2905 thread PRRT_kwDOSK-bwM7BtMyB). After a settle the
+			// late reject is a no-op, so a normal exit never reaches this.
+			void subprocess.then(undefined, (error: Error) => {
+				subprocess.off("spawn", onSpawn)
+				subprocess.off("error", onError)
+				reject(error)
+			})
 		})
 	}
 

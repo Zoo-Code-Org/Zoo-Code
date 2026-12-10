@@ -39,11 +39,42 @@ vitest.mock("execa", async () => {
 			// could not be spawned. The slot mirrors both so tests can drive a
 			// failed spawn; default is a successful spawn.
 			const spawnBehavior = (globalThis as Record<string, unknown>).__execaSpawnBehavior ?? "spawn"
+
+			if (spawnBehavior === "early-error") {
+				// execa 9 reports some pre-spawn failures (E2BIG validation) only
+				// through the rejected subprocess promise: the dummy child it returns
+				// emits neither spawn nor error (execa lib/return/early-error.js).
+				const earlyError = new MockExecaError("spawn E2BIG: command too long")
+				Object.assign(subprocess, {
+					then: (onFulfilled: undefined, onRejected: (error: Error) => unknown) =>
+						Promise.reject(earlyError).then(onFulfilled, onRejected),
+				})
+				return subprocess
+			}
+
+			// execa merges its result promise onto the returned child, so every
+			// subprocess is thenable. The promise settles with the spawn outcome in
+			// the same tick as the event, so a rejected settle never preempts the
+			// event-path settle of the spawn wait.
+			let settlePromise!: (value: { exitCode: number }) => void
+			let settleReject!: (error: Error) => void
+			const subprocessPromise = new Promise<{ exitCode: number }>((resolve, reject) => {
+				settlePromise = resolve
+				settleReject = reject
+			})
+			Object.assign(subprocess, {
+				then: (onFulfilled: undefined, onRejected: (error: Error) => unknown) =>
+					subprocessPromise.then(onFulfilled, onRejected),
+			})
+
 			queueMicrotask(() => {
 				if (spawnBehavior === "spawn") {
 					subprocess.emit("spawn")
+					settlePromise({ exitCode: 0 })
 				} else {
-					subprocess.emit("error", new Error("spawn ENOENT"))
+					const spawnError = new Error("spawn ENOENT")
+					subprocess.emit("error", spawnError)
+					settleReject(spawnError)
 				}
 			})
 
@@ -364,6 +395,38 @@ describe("ExecaTerminalProcess", () => {
 			// No shell started, so no stream may be exposed to the terminal.
 			const streamCalls = vitest.mocked(mockTerminal.setActiveStream).mock.calls
 			expect(streamCalls.every((call) => call[0] === undefined)).toBe(true)
+		})
+
+		it("settles the run on a spawn failure reported only through the rejected subprocess promise (CR 2905 thread PRRT_kwDOSK-bwM7BtMyB)", async () => {
+			// execa 9 returns a dummy child for a synchronous spawn failure (E2BIG
+			// pre-spawn validation) that emits neither spawn nor error; the failure
+			// surfaces only on the rejected subprocess promise. The wait must reject
+			// on it, or run() never returns and the terminal stays busy.
+			;(globalThis as Record<string, unknown>).__execaSpawnBehavior = "early-error"
+
+			let handoffCount = 0
+			terminalProcess.on("command_handed_off", () => {
+				handoffCount++
+			})
+			const completeSpy = vitest.fn()
+			terminalProcess.on("shell_execution_complete", completeSpy)
+			const completedSpy = vitest.fn()
+			terminalProcess.on("completed", completedSpy)
+
+			const outcome = await Promise.race([
+				terminalProcess.run("echo test").then(() => "settled" as const),
+				new Promise((resolve) => setTimeout(() => resolve("hung"), 1_000)),
+			])
+			expect(outcome).toBe("settled")
+
+			// No shell started, so no handoff and no exposed stream.
+			expect(handoffCount).toBe(0)
+			const streamCalls = vitest.mocked(mockTerminal.setActiveStream).mock.calls
+			expect(streamCalls.every((call) => call[0] === undefined)).toBe(true)
+			// The failure surfaces on the completion path: an early ExecaError has no
+			// exit code, so the ExecaError branch reports its ?? 0 default.
+			expect(completeSpy).toHaveBeenCalledWith({ exitCode: 0 })
+			expect(completedSpy).toHaveBeenCalledWith("")
 		})
 
 		it("emits command_handed_off exactly once when the shell starts but the command exits unsuccessfully", async () => {
