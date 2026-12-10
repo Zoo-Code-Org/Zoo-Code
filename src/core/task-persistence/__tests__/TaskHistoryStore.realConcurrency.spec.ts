@@ -311,6 +311,29 @@ describe("TaskHistoryStore real cross-host locking", () => {
 		}
 	})
 
+	it("does not recreate a task deleted by another host before an existing-record update", async () => {
+		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-deleted-update-"))
+		const storeA = new TaskHistoryStore(storagePath)
+		const storeB = new TaskHistoryStore(storagePath)
+		try {
+			await storeA.initialize()
+			await storeA.upsert(item("child"))
+			await storeB.initialize()
+			await storeB.delete("child")
+			const update = vi.fn((current: HistoryItem): HistoryItem => ({ ...current, status: "interrupted" }))
+			await expect(storeA.atomicUpdateExisting("child", update)).rejects.toThrow(
+				"Missing, unreadable, or mismatched task history",
+			)
+			expect(update).not.toHaveBeenCalled()
+			await storeB.invalidate("child")
+			expect(storeB.get("child")).toBeUndefined()
+		} finally {
+			storeA.dispose()
+			storeB.dispose()
+			await fs.rm(storagePath, { recursive: true, force: true })
+		}
+	})
+
 	it("does not recreate a task deleted by another host before settlement", async () => {
 		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-deleted-settlement-"))
 		const storeA = new TaskHistoryStore(storagePath)

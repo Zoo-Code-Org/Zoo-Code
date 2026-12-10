@@ -255,6 +255,29 @@ describe("command approval display", () => {
 		expect(sendMessage).not.toHaveBeenCalled()
 	})
 
+	it.each([false, undefined])("keeps non-interactive retry for ordinary API failures (%s)", async (isProtected) => {
+		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true)
+		const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+			throw new Error("exit")
+		})
+		const dispatcher = new AskDispatcher({
+			outputManager: new OutputManager(),
+			promptManager: new PromptManager(),
+			sendMessage: vi.fn(),
+			nonInteractive: true,
+		})
+		const result = await dispatcher.handleAsk({
+			ts: 1,
+			type: "ask",
+			ask: "api_req_failed",
+			isProtected,
+			text: "Retryable error",
+		})
+		expect(result).toEqual({ handled: true })
+		expect(exit).not.toHaveBeenCalled()
+		expect(stdout.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain("[retrying api request]")
+	})
+
 	const suggestions = JSON.stringify({ question: evil, suggest: [{ answer: evil, mode: evil }] })
 	const listing = `\n[question] ${shown}\n\nSuggested answers:\n  1. ${shown} (mode: ${shown})\n\n`
 	it.each([

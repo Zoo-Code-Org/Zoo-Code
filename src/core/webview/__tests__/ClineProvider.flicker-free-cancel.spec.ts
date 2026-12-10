@@ -1,10 +1,13 @@
 import type { ClineApiReqCancelReason } from "@roo-code/types"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import * as vscode from "vscode"
 
 import { ClineProvider } from "../ClineProvider"
 import { Task } from "../../task/Task"
+import * as path from "node:path"
+import { historyItemSchema } from "@roo-code/types"
+import { safeWriteJson } from "../../../utils/safeWriteJson"
 import { TaskRegistry } from "../../task/TaskRegistry"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { ProviderSettings, HistoryItem } from "@roo-code/types"
@@ -478,16 +481,30 @@ describe("ClineProvider flicker-free cancel", () => {
 			[child.id, child],
 			[parent.id, parent],
 		])
-		let cacheAvailable = !cacheMiss
-		vi.spyOn(provider["taskHistoryStore"], "get").mockImplementation((id) =>
-			cacheAvailable ? history.get(id) : undefined,
+		const { TaskHistoryStore } = await vi.importActual<typeof import("../../task-persistence/TaskHistoryStore")>(
+			"../../task-persistence/TaskHistoryStore",
 		)
+		const store = new TaskHistoryStore(provider.context.globalStorageUri.fsPath)
+		Object.defineProperty(provider, "taskHistoryStore", { value: store })
+		await store.upsert(parent)
+		await store.upsert(child)
+		let cacheAvailable = !cacheMiss
+		const cachedGet = store.get.bind(store)
+		vi.spyOn(store, "get").mockImplementation((id) => (cacheAvailable ? cachedGet(id) : undefined))
 		const unavailable = new Error("Storage is unavailable")
 		let rejectWrite = writeFails
-		const update = vi.spyOn(provider, "updateTaskHistory").mockImplementation(async (item) => {
+		const update = vi.spyOn(store, "atomicUpdateExisting")
+		const writeJson = vi.mocked(safeWriteJson)
+		const originalWrite = writeJson.getMockImplementation()!
+		const write: typeof safeWriteJson = async (file, incoming, options) => {
 			if (rejectWrite) throw unavailable
-			history.set(item.id, item)
-			return [...history.values()]
+			const id = path.basename(path.dirname(file))
+			const value = options?.merge ? options.merge(history.get(id), incoming) : incoming
+			history.set(id, historyItemSchema.parse(value))
+		}
+		writeJson.mockImplementation(write)
+		onTestFinished(() => {
+			writeJson.mockImplementation(originalWrite)
 		})
 		lookup.mockRejectedValueOnce(unavailable).mockImplementation(async (id) => ({
 			...(await fallback(id)),
@@ -503,10 +520,7 @@ describe("ClineProvider flicker-free cancel", () => {
 
 		expect(mockTask1.abandoned).toBe(true)
 		if (cacheMiss) expect(update).not.toHaveBeenCalled()
-		else
-			expect(update).toHaveBeenCalledExactlyOnceWith(
-				expect.objectContaining({ id: child.id, status: "interrupted" }),
-			)
+		else expect(update).toHaveBeenCalledExactlyOnceWith(child.id, expect.any(Function))
 		expect(Task).not.toHaveBeenCalled()
 		if (writeFails) {
 			await expect(provider.showTaskWithId(child.id)).rejects.toBe(unavailable)
@@ -522,14 +536,15 @@ describe("ClineProvider flicker-free cancel", () => {
 			const writing = new Promise<void>((resolve) => {
 				releaseWrite = resolve
 			})
-			const write = update.getMockImplementation()!
-			update.mockImplementationOnce(async (item) => {
+			const historyQueueBeforeRecovery = provider["historyTaskCreationQueue"]
+			writeJson.mockImplementationOnce(async (...args) => {
 				await writing
-				return write(item)
+				return write(...args)
 			})
 			const reopening = provider.showTaskWithId(child.id)
 			try {
 				await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(callsBeforeRecovery + 1))
+				expect(provider["historyTaskCreationQueue"]).toBe(historyQueueBeforeRecovery)
 				expect(Task).not.toHaveBeenCalled()
 				expect(history.get(child.id)?.status).toBe("active")
 			} finally {

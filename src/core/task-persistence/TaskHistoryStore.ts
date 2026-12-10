@@ -1027,6 +1027,33 @@ export class TaskHistoryStore {
 		})
 	}
 
+	/** Update the authoritative record under its file lock without inserting a missing task. */
+	public atomicUpdateExisting(taskId: string, update: (current: HistoryItem) => HistoryItem): Promise<HistoryItem> {
+		return this.withLock(async () => {
+			let persisted: HistoryItem | undefined
+			await safeWriteJson(await this.getTaskFilePath(taskId), null, {
+				merge: (existing) => {
+					const parsed = historyItemSchema.safeParse(existing)
+					if (!parsed.success || parsed.data.id !== taskId) {
+						throw new Error("Missing, unreadable, or mismatched task history for " + taskId)
+					}
+					const current = existing as HistoryItem
+					const next = update(current)
+					if (next.id !== taskId) throw new Error("History update changed task ID " + taskId)
+					if (next.status && next.status !== (current.status ?? "active")) {
+						assertValidTransition(current.status, next.status)
+					}
+					persisted = next
+					return next
+				},
+			})
+			if (!persisted) throw new Error("History update did not commit for " + taskId)
+			this.cache.set(taskId, persisted)
+			await this.onWrite?.(this.getAll())
+			return persisted
+		})
+	}
+
 	/**
 	 * Record a generated title unless the task already has one. The persisted record is re-checked
 	 * under the per-file lock, so a task deleted by another host is never resurrected and a title

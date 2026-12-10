@@ -1533,7 +1533,7 @@ export class ClineProvider
 		options?: { startTask?: boolean },
 	): Promise<Task> {
 		if (this.pendingCancelledChildInterruptions?.has(historyItem.id)) {
-			historyItem = { ...historyItem, ...(await this.recoverCancelledChildInterruption(historyItem)) }
+			throw new Error("Task interruption is still pending for " + historyItem.id)
 		}
 		const isCliRuntime = process.env.ROO_CLI_RUNTIME === "1"
 		// CLI injects runtime provider settings from command flags/env at startup.
@@ -2851,14 +2851,19 @@ export class ClineProvider
 			taskId: id,
 		})
 		try {
+			// Completion can queue history navigation while holding a delegation lock.
+			// Resolve pending interruption before acquiring the history queue.
+			const recovered = this.pendingCancelledChildInterruptions?.has(id)
+				? await this.recoverCancelledChildInterruption((await this.getTaskWithId(id)).historyItem)
+				: undefined
 			const current = this.getCurrentTask()
 			if (id !== current?.taskId) {
-				const { historyItem } = await this.getTaskWithId(id)
+				const historyItem = recovered ?? (await this.getTaskWithId(id)).historyItem
 				await this.createTaskWithHistoryItem(historyItem)
 			} else if (current.abort || current.abandoned) {
 				// A failed cancellation lookup leaves the stopped task visible.
 				// A later history lookup can replace it once storage is available.
-				await this.restartTaskIfCurrent(current)
+				await this.restartTaskIfCurrent(current, recovered)
 			}
 
 			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -4681,8 +4686,15 @@ export class ClineProvider
 				const parent =
 					this.getTaskHistoryItem(parentTaskId) ?? (await this.getTaskWithId(parentTaskId)).historyItem
 				if (parent.status === "delegated" && parent.awaitingChildId === id) {
-					child = interruptDelegatedChild(parent, child)
-					await this.updateTaskHistory(child)
+					child = await this.taskHistoryStore.atomicUpdateExisting(id, (current) =>
+						current.status === "active" && current.parentTaskId === parentTaskId
+							? interruptDelegatedChild(parent, current)
+							: current,
+					)
+					this.recentTasksCache = undefined
+					if (this.isViewLaunched) {
+						await this.postMessageToWebview({ type: "taskHistoryItemUpdated", taskHistoryItem: child })
+					}
 				}
 			}
 			this.pendingCancelledChildInterruptions.delete(id)
