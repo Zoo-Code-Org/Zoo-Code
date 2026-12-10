@@ -814,7 +814,7 @@
 		},
 		"advanced": {
 			"label": "Terminal-Einstellungen: Erweitert",
-			"description": "Diese Einstellungen gelten nur, wenn 'Inline-Terminal verwenden' deaktiviert ist. Sie betreffen nur das VS Code-Terminal und können einen IDE-Neustart erfordern."
+			"description": "Die Einstellungen zum Inline-Terminal in diesem Bereich gelten nur, wenn 'Inline-Terminal verwenden' aktiviert ist. Die übrigen Einstellungen hier gelten nur, wenn es deaktiviert ist. Diese Einstellungen betreffen nur das VS Code-Terminal und können einen IDE-Neustart erfordern."
 		},
 		"outputPreviewSize": {
 			"label": "Befehlsausgabe-Vorschaugröße",
@@ -867,6 +867,10 @@
 			"description": "Standardmäßig verwendet Zoo Code die in VS Code konfigurierte Shell. Wähle ein Shell-Profil aus der Liste, um ein pfadbasiertes Shell-Profil zu verwenden, das VS Code bereitstellt. Quellenbasierte Profile (z. B. der integrierte PowerShell-Eintrag) können hier nicht aufgelistet werden. <0>Mehr erfahren</0>",
 			"configureButton": "Standardprofil in VS Code auswählen",
 			"noProfiles": "(keine pfadbasierten Profile in terminal.integrated.profiles gefunden)"
+		},
+		"execaShellPath": {
+			"label": "Shell für das Inline-Terminal",
+			"description": "Absoluter Pfad zur Shell-Datei, in der das Inline-Terminal Befehle ausführt, zum Beispiel /bin/bash oder C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leer lassen, um die Standard-Shell der Plattform zu verwenden, nicht die Standard-Shell von VS Code. Die Standard-Shell der Plattform ist /bin/sh unter Linux und macOS und cmd.exe unter Windows."
 		}
 	},
 	"advancedSettings": {
