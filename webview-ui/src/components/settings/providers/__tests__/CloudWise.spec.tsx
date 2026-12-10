@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react"
 
-import type { ProviderSettings, OrganizationAllowList } from "@roo-code/types"
+import type { ProviderSettings, OrganizationAllowList, RouterModels } from "@roo-code/types"
 import { cloudWiseDefaultModelId } from "@roo-code/types"
 
 import { CloudWise } from "../CloudWise"
@@ -28,12 +28,14 @@ vi.mock("@src/components/common/VSCodeButtonLink", () => ({
 
 // Stub ModelPicker so we can assert the props it receives without pulling in its hooks.
 vi.mock("../../ModelPicker", () => ({
-	ModelPicker: ({ defaultModelId, modelIdKey, serviceName }: any) => (
+	ModelPicker: ({ defaultModelId, modelIdKey, serviceName, models }: any) => (
 		<div
 			data-testid="model-picker"
 			data-default-model-id={defaultModelId}
 			data-model-id-key={modelIdKey}
 			data-service-name={serviceName}
+			data-model-count={models ? Object.keys(models).length : -1}
+			data-model-ids={models ? Object.keys(models).join(",") : ""}
 		/>
 	),
 }))
@@ -137,10 +139,31 @@ describe("CloudWise", () => {
 			<CloudWise
 				apiConfiguration={{ cloudWiseApiKey: "key" }}
 				setApiConfigurationField={mockSetApiConfigurationField}
-				routerModels={{} as any}
+				routerModels={{} as RouterModels}
 				organizationAllowList={organizationAllowList}
 			/>,
 		)
-		expect(screen.getByTestId("model-picker")).toBeInTheDocument()
+		expect(screen.getByTestId("model-picker")).toHaveAttribute("data-model-count", "0")
+	})
+
+	it("passes the fetched catalog through to the picker", () => {
+		render(
+			<CloudWise
+				apiConfiguration={{ cloudWiseApiKey: "key" }}
+				setApiConfigurationField={mockSetApiConfigurationField}
+				routerModels={
+					{
+						cloudwise: {
+							"glm-5.3": { maxTokens: 1, contextWindow: 2, supportsPromptCache: true },
+							"kimi-k3": { maxTokens: 1, contextWindow: 2, supportsPromptCache: true },
+						},
+					} as unknown as RouterModels
+				}
+				organizationAllowList={organizationAllowList}
+			/>,
+		)
+		const picker = screen.getByTestId("model-picker")
+		expect(picker).toHaveAttribute("data-model-count", "2")
+		expect(picker).toHaveAttribute("data-model-ids", "glm-5.3,kimi-k3")
 	})
 })

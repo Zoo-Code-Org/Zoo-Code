@@ -22,8 +22,10 @@ import type {
 	ModelCacheScope,
 } from "../index"
 import { RouterProvider } from "./router-provider"
+import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import { getCloudWiseModels } from "./fetchers/cloudwise"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { createAbortError, isRequestAborted, throwIfAborted, type OpenAiRequestOptions } from "./utils/abort-signal"
 
 /**
  * API handler for CloudWise MaaS, an OpenAI-compatible gateway that serves
@@ -55,7 +57,11 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 	}
 
 	override getModelCacheScope(): ModelCacheScope {
-		return { urlScoped: false, keyScoped: false, authScoped: false }
+		// The endpoint is overridable through cloudWiseBaseUrl, and each region
+		// serves its own catalog. Without the URL in the cache key a second
+		// endpoint would read the first one's models, and RouterProvider.fetchModel
+		// would not refresh because the model id already exists.
+		return { urlScoped: true, keyScoped: false, authScoped: false }
 	}
 
 	async fetchModels(options: GetModelsOptions, signal?: AbortSignal): Promise<ModelRecord> {
@@ -94,7 +100,21 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 			parallel_tool_calls: metadata?.parallelToolCalls ?? true,
 		}
 
-		const completion = await this.client.chat.completions.create(body)
+		// Bridge the caller's signal into the SDK request options so an in-flight
+		// request is actually cancelled, not just detached from.
+		const abortSignal = metadata?.abortSignal
+		const createOptions = new RequestConfigBuilder<OpenAiRequestOptions>().setOption("signal", abortSignal).build()
+		throwIfAborted(abortSignal)
+
+		let completion
+		try {
+			completion = await this.client.chat.completions.create(body, createOptions)
+		} catch (error) {
+			if (isRequestAborted(error, abortSignal)) {
+				throw createAbortError("CloudWise")
+			}
+			throw error
+		}
 
 		for await (const chunk of completion) {
 			const delta = chunk.choices[0]?.delta
@@ -141,8 +161,12 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 	 * @returns The model's reply text, or an empty string if no content is returned.
 	 * @throws Error with a CloudWise-specific prefix if the request fails.
 	 */
-	async completePrompt(prompt: string, _options?: CompletePromptOptions): Promise<string> {
+	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		const { id: modelId, info } = await this.fetchModel()
+
+		const abortSignal = options?.abortSignal
+		const createOptions = new RequestConfigBuilder<OpenAiRequestOptions>().setOption("signal", abortSignal).build()
+		throwIfAborted(abortSignal)
 
 		try {
 			const requestOptions: OpenAI.Chat.ChatCompletionCreateParams = {
@@ -157,9 +181,12 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 
 			requestOptions.max_tokens = info.maxTokens
 
-			const response = await this.client.chat.completions.create(requestOptions)
+			const response = await this.client.chat.completions.create(requestOptions, createOptions)
 			return response.choices[0]?.message.content || ""
 		} catch (error) {
+			if (isRequestAborted(error, abortSignal)) {
+				throw createAbortError("CloudWise")
+			}
 			if (error instanceof Error) {
 				throw new Error(`CloudWise completion error: ${error.message}`)
 			}

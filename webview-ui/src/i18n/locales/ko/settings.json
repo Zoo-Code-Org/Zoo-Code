@@ -389,8 +389,8 @@
 		"opencodeGoApiKey": "Opencode Go API 키",
 		"getOpencodeGoApiKey": "Opencode Go API 키 받기",
 		"kenariApiKey": "Kenari API 키",
-		"cloudWiseApiKey": "CloudWise MaaS API Key",
-		"getCloudWiseApiKey": "Get CloudWise MaaS API Key",
+		"cloudWiseApiKey": "CloudWise MaaS API 키",
+		"getCloudWiseApiKey": "CloudWise MaaS API 키 받기",
 		"getKenariApiKey": "Kenari API 키 받기",
 		"nanoGpt": {
 			"provider": "NanoGPT",

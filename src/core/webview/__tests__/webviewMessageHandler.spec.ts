@@ -1212,7 +1212,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
-				cloudwise: {},
+				cloudwise: mockModels,
 			},
 			values: undefined,
 		})
@@ -1374,6 +1374,35 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 		})
 	})
 
+	it("fetches CloudWise when the provider filter is cloudwise", async () => {
+		mockClineProvider.getState = vi.fn().mockResolvedValue({
+			apiConfiguration: { cloudWiseApiKey: "saved-key" },
+		})
+		mockGetModels.mockResolvedValue({
+			"glm-5.3": { maxTokens: 65536, contextWindow: 1048576, supportsPromptCache: true },
+		})
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "requestRouterModels",
+			values: { provider: providerIdentifiers.cloudwise },
+		})
+
+		expect(mockGetModels).toHaveBeenCalledTimes(1)
+		expect(mockGetModels).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: providerIdentifiers.cloudwise, apiKey: "saved-key" }),
+			expect.anything(),
+		)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "routerModels",
+			routerModels: {
+				cloudwise: {
+					"glm-5.3": expect.objectContaining({ contextWindow: 1048576 }),
+				},
+			},
+			values: { provider: providerIdentifiers.cloudwise },
+		})
+	})
+
 	it("prefers an unsaved NanoGPT key and refreshes the matching key-scoped cache", async () => {
 		mockClineProvider.getState = vi.fn().mockResolvedValue({
 			apiConfiguration: { nanoGptApiKey: "saved-key" },
@@ -1512,7 +1541,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
-				cloudwise: {},
+				cloudwise: mockModels,
 			},
 			values: undefined,
 		})
@@ -1579,7 +1608,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
-				cloudwise: {},
+				cloudwise: mockModels,
 			},
 			values: undefined,
 		})

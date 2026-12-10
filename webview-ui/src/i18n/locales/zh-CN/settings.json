@@ -389,8 +389,8 @@
 		"opencodeGoApiKey": "Opencode Go API 密钥",
 		"getOpencodeGoApiKey": "获取 Opencode Go API 密钥",
 		"kenariApiKey": "Kenari API 密钥",
-		"cloudWiseApiKey": "CloudWise MaaS API Key",
-		"getCloudWiseApiKey": "Get CloudWise MaaS API Key",
+		"cloudWiseApiKey": "CloudWise MaaS API 密钥",
+		"getCloudWiseApiKey": "获取 CloudWise MaaS API 密钥",
 		"getKenariApiKey": "获取 Kenari API 密钥",
 		"nanoGpt": {
 			"provider": "NanoGPT",

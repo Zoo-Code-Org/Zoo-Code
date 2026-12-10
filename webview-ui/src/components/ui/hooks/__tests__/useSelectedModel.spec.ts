@@ -1282,11 +1282,7 @@ describe("useSelectedModel", () => {
 
 	describe("cloudwise provider", () => {
 		beforeEach(() => {
-			mockUseOpenRouterModelProviders.mockReturnValue({
-				data: {},
-				isLoading: false,
-				isError: false,
-			} as any)
+			mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
 		})
 
 		it("should return routerModels info for the configured cloudwise model", () => {
@@ -1298,18 +1294,16 @@ describe("useSelectedModel", () => {
 				description: "GLM-5.3 via CloudWise",
 			}
 
-			mockUseRouterModels.mockReturnValue({
-				data: {
+			mockUseRouterModels.mockReturnValue(
+				createRouterModelsResult({
 					openrouter: {},
 					requesty: {},
 					litellm: {},
 					cloudwise: {
 						"glm-5.3": customModelInfo,
 					},
-				},
-				isLoading: false,
-				isError: false,
-			} as any)
+				}),
+			)
 
 			const apiConfiguration: ProviderSettings = {
 				apiProvider: providerIdentifiers.cloudwise,
@@ -1325,16 +1319,14 @@ describe("useSelectedModel", () => {
 		})
 
 		it("should use cloudWiseDefaultModelInfo as fallback when routerModels.cloudwise is empty", () => {
-			mockUseRouterModels.mockReturnValue({
-				data: {
+			mockUseRouterModels.mockReturnValue(
+				createRouterModelsResult({
 					openrouter: {},
 					requesty: {},
 					litellm: {},
 					cloudwise: {},
-				},
-				isLoading: false,
-				isError: false,
-			} as any)
+				}),
+			)
 
 			const apiConfiguration: ProviderSettings = {
 				apiProvider: providerIdentifiers.cloudwise,

@@ -245,7 +245,8 @@ describe("CloudWiseHandler", () => {
 			const handler = new CloudWiseHandler({ ...mockOptions, modelTemperature: 0.2 })
 			await collectStream(handler.createMessage("sys", [{ role: "user", content: "Hi" }]))
 
-			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ temperature: 0.2 }))
+			const [body] = mockCreate.mock.calls[0]
+			expect(body).toEqual(expect.objectContaining({ temperature: 0.2 }))
 		})
 
 		it("honors metadata.parallelToolCalls false", async () => {
@@ -257,7 +258,8 @@ describe("CloudWiseHandler", () => {
 				}),
 			)
 
-			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ parallel_tool_calls: false }))
+			const [body] = mockCreate.mock.calls[0]
+			expect(body).toEqual(expect.objectContaining({ parallel_tool_calls: false }))
 		})
 	})
 
@@ -310,6 +312,58 @@ describe("CloudWiseHandler", () => {
 
 			const handler = new CloudWiseHandler(mockOptions)
 			await expect(handler.completePrompt("hi")).rejects.toBe("plain string failure")
+		})
+	})
+
+	describe("cancellation", () => {
+		it("forwards the caller signal to the streaming SDK call", async () => {
+			mockCreate.mockResolvedValue(asyncStreamFrom([]))
+			const controller = new AbortController()
+
+			const handler = new CloudWiseHandler(mockOptions)
+			for await (const _ of handler.createMessage("sys", [{ role: "user", content: "Hi" }], {
+				taskId: "t",
+				abortSignal: controller.signal,
+			})) {
+				// drain
+			}
+
+			const opts = mockCreate.mock.calls[0][1]
+			expect(opts?.signal).toBeInstanceOf(AbortSignal)
+		})
+
+		it("forwards the caller signal to the non-streaming SDK call", async () => {
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+			const controller = new AbortController()
+
+			const handler = new CloudWiseHandler(mockOptions)
+			await handler.completePrompt("hi", { abortSignal: controller.signal })
+
+			const opts = mockCreate.mock.calls[0][1]
+			expect(opts?.signal).toBeInstanceOf(AbortSignal)
+		})
+
+		it("fails fast without issuing a request when already aborted", async () => {
+			const controller = new AbortController()
+			controller.abort()
+
+			const handler = new CloudWiseHandler(mockOptions)
+			await expect(handler.completePrompt("hi", { abortSignal: controller.signal })).rejects.toMatchObject({
+				name: "AbortError",
+			})
+			expect(mockCreate).not.toHaveBeenCalled()
+		})
+
+		it("maps an SDK abort to the provider abort error", async () => {
+			const controller = new AbortController()
+			const err = new Error("Request was aborted.")
+			err.name = "APIUserAbortError"
+			mockCreate.mockRejectedValue(err)
+
+			const handler = new CloudWiseHandler(mockOptions)
+			await expect(handler.completePrompt("hi", { abortSignal: controller.signal })).rejects.toMatchObject({
+				name: "AbortError",
+			})
 		})
 	})
 })

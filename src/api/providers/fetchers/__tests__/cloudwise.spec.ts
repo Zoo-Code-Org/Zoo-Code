@@ -128,4 +128,32 @@ describe("CloudWise Fetchers", () => {
 			await expect(getCloudWiseModels()).resolves.toEqual({})
 		})
 	})
+
+	describe("cancellation", () => {
+		it("forwards the signal and rejects with an AbortError when aborted mid-flight", async () => {
+			const controller = new AbortController()
+			let seenSignal: AbortSignal | undefined
+			let rejectPending: ((error: unknown) => void) | undefined
+
+			mockedAxios.get.mockImplementation((_url: string, config: { signal?: AbortSignal }) => {
+				seenSignal = config?.signal
+				return new Promise((_resolve, reject) => {
+					rejectPending = reject
+				})
+			})
+
+			const pending = getCloudWiseModels({ signal: controller.signal })
+
+			// The call is still pending: the forwarded signal must already be the
+			// caller's, otherwise cancellation can never reach the request.
+			expect(seenSignal).toBe(controller.signal)
+
+			const abortError = new Error("This operation was aborted")
+			abortError.name = "AbortError"
+			controller.abort()
+			rejectPending?.(abortError)
+
+			await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+		})
+	})
 })

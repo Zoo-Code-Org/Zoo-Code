@@ -7315,7 +7315,7 @@ describe("ClineProvider - Router Models", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
-				cloudwise: {},
+				cloudwise: mockModels,
 			},
 			values: undefined,
 		})
@@ -7351,6 +7351,7 @@ describe("ClineProvider - Router Models", () => {
 			.mockResolvedValueOnce(mockModels) // kenari (public endpoint)
 			.mockResolvedValueOnce(mockModels) // nanogpt (public endpoint)
 			.mockResolvedValueOnce(mockModels) // friendli (public endpoint)
+			.mockResolvedValueOnce(mockModels) // cloudwise (public endpoint)
 
 		await messageHandler({ type: "requestRouterModels" })
 
@@ -7374,7 +7375,7 @@ describe("ClineProvider - Router Models", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
-				cloudwise: {},
+				cloudwise: mockModels,
 			},
 			values: undefined,
 		})
@@ -7481,7 +7482,7 @@ describe("ClineProvider - Router Models", () => {
 				nanogpt: mockModels,
 				"kimi-code": {},
 				friendli: mockModels,
-				cloudwise: {},
+				cloudwise: mockModels,
 			},
 			values: undefined,
 		})
