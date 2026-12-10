@@ -66,7 +66,7 @@
 		"description": "Quando um modo pode usar muitas ferramentas MCP, o Zoo envia apenas as ferramentas que correspondem à tarefa. O modelo pode chamar mcp_load para anexar mais ferramentas. Para desativar o carregamento dinâmico de ferramentas, defina Rodadas de busca como 0.",
 		"searchTurns": {
 			"label": "Rodadas de busca",
-			"description": "Defina 0 para desativar o carregamento dinâmico de ferramentas. O Zoo então envia todas as ferramentas MCP permitidas. Este valor é a duração da janela de busca. Durante a janela, o Zoo classifica as ferramentas novamente para novas mensagens do usuário e adiciona as melhores correspondências. Quando o contexto é condensado, o Zoo substitui as ferramentas anexadas por novas correspondências e a janela recomeça. Essas adições automáticas param quando {{cap}} ferramentas estão anexadas. Defina 1 para parar as adições para novas mensagens."
+			"description": "Defina 0 para desativar o carregamento dinâmico de ferramentas. O Zoo então envia todas as ferramentas MCP permitidas. Este valor é a duração da janela de busca. Durante a janela, o Zoo classifica as ferramentas novamente para novas mensagens do usuário com texto e adiciona as melhores correspondências. Quando o contexto é condensado, o Zoo substitui as ferramentas anexadas por novas correspondências e a janela recomeça. Essas adições automáticas param quando {{cap}} ferramentas estão anexadas. Defina 1 para parar as adições para novas mensagens."
 		},
 		"threshold": {
 			"label": "Limite de ferramentas",

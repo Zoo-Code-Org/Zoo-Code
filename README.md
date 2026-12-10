@@ -108,7 +108,7 @@ When a mode can use many MCP tools, Zoo Code sends only the best matches for the
 > **Kill-switch:** to turn off dynamic tool loading, set **Search turns** (`mcp.dynamicLoad.searchTurns`) to `0`. Zoo Code then sends all allowed MCP tools.
 
 1. When a task starts, Zoo Code ranks the MCP tools with BM25 keyword search and attaches the best matches.
-2. During the search window, Zoo Code ranks the tools again for new user messages and adds the best new matches.
+2. During the search window, Zoo Code ranks the tools again for new user messages with text and adds the best new matches.
 3. The model can also call the `mcp_load` tool with a query to attach more tools.
 4. When the context condenses, Zoo Code clears the selection and ranks the tools again.
 

@@ -66,7 +66,7 @@
 		"description": "Khi một chế độ có thể dùng nhiều công cụ MCP, Zoo chỉ gửi các công cụ phù hợp với nhiệm vụ. Mô hình có thể gọi mcp_load để gắn thêm công cụ. Để tắt tải công cụ động, hãy đặt Lượt tìm kiếm thành 0.",
 		"searchTurns": {
 			"label": "Lượt tìm kiếm",
-			"description": "Đặt 0 để tắt tải công cụ động. Khi đó Zoo gửi tất cả công cụ MCP được phép. Giá trị này là độ dài của cửa sổ tìm kiếm. Trong cửa sổ này, Zoo xếp hạng lại các công cụ cho các tin nhắn người dùng mới và thêm các kết quả phù hợp nhất. Khi ngữ cảnh được cô đọng, Zoo thay các công cụ đã gắn bằng các kết quả phù hợp mới và cửa sổ bắt đầu lại. Các lần thêm tự động này dừng khi đã gắn {{cap}} công cụ. Đặt 1 để dừng việc thêm cho các tin nhắn mới."
+			"description": "Đặt 0 để tắt tải công cụ động. Khi đó Zoo gửi tất cả công cụ MCP được phép. Giá trị này là độ dài của cửa sổ tìm kiếm. Trong cửa sổ này, Zoo xếp hạng lại các công cụ cho các tin nhắn người dùng mới có văn bản và thêm các kết quả phù hợp nhất. Khi ngữ cảnh được cô đọng, Zoo thay các công cụ đã gắn bằng các kết quả phù hợp mới và cửa sổ bắt đầu lại. Các lần thêm tự động này dừng khi đã gắn {{cap}} công cụ. Đặt 1 để dừng việc thêm cho các tin nhắn mới."
 		},
 		"threshold": {
 			"label": "Ngưỡng công cụ",

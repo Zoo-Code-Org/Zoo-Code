@@ -66,7 +66,7 @@
 		"description": "Quando una modalità può usare molti strumenti MCP, Zoo invia solo gli strumenti che corrispondono all'attività. Il modello può chiamare mcp_load per aggiungere altri strumenti. Per disattivare il caricamento dinamico degli strumenti, imposta Turni di ricerca a 0.",
 		"searchTurns": {
 			"label": "Turni di ricerca",
-			"description": "Imposta 0 per disattivare il caricamento dinamico degli strumenti. Zoo invia quindi tutti gli strumenti MCP consentiti. Questo valore è la durata della finestra di ricerca. Durante la finestra, Zoo riordina gli strumenti per i nuovi messaggi dell'utente e aggiunge le corrispondenze migliori. Quando il contesto viene condensato, Zoo sostituisce gli strumenti collegati con nuove corrispondenze e la finestra ricomincia. Queste aggiunte automatiche si fermano quando sono collegati {{cap}} strumenti. Imposta 1 per fermare le aggiunte per i nuovi messaggi."
+			"description": "Imposta 0 per disattivare il caricamento dinamico degli strumenti. Zoo invia quindi tutti gli strumenti MCP consentiti. Questo valore è la durata della finestra di ricerca. Durante la finestra, Zoo riordina gli strumenti per i nuovi messaggi dell'utente con testo e aggiunge le corrispondenze migliori. Quando il contesto viene condensato, Zoo sostituisce gli strumenti collegati con nuove corrispondenze e la finestra ricomincia. Queste aggiunte automatiche si fermano quando sono collegati {{cap}} strumenti. Imposta 1 per fermare le aggiunte per i nuovi messaggi."
 		},
 		"threshold": {
 			"label": "Soglia strumenti",
