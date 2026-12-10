@@ -236,24 +236,24 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		// Assert the complete ordered message array: cached system, folded first user,
 		// assistant "answer", and user "latest" — verifies no conversation history is dropped.
 		expect(messages.length).toBe(4)
-		
+
 		// 1. Cached system message
 		const systemMessage = messages[0]
 		expect(systemMessage.role).toBe("system")
 		expect(JSON.stringify(systemMessage)).toContain("cache_control")
-		
+
 		// 2. Folded first user message (contains system prompt + "first")
 		const foldedFirstUser = messages[1]
 		expect(foldedFirstUser.role).toBe("user")
 		const firstUserContent = JSON.stringify(foldedFirstUser)
 		expect(firstUserContent).toContain("system prompt")
 		expect(firstUserContent).toContain("first")
-		
+
 		// 3. Assistant message
 		const assistantMsg = messages[2]
 		expect(assistantMsg.role).toBe("assistant")
 		expect(JSON.stringify(assistantMsg)).toContain("answer")
-		
+
 		// 4. Latest user message
 		const latestUser = messages[3]
 		expect(latestUser.role).toBe("user")
