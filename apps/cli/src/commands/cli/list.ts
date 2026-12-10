@@ -31,7 +31,14 @@ type BaseListOptions = {
 type CommandLike = Pick<Command, "name" | "source" | "filePath" | "description" | "argumentHint">
 type ModeLike = { slug: string; name: string }
 type SessionLike = TaskSessionEntry
-type ListHostOptions = { ephemeral: boolean }
+type ListHostOptions = {
+	ephemeral: boolean
+	/**
+	 * When false, the host must not persist startup settings. Every list
+	 * subcommand states its intent; no default hides the write.
+	 */
+	persistSettings: boolean
+}
 
 export function parseFormat(rawFormat: string | undefined): ListFormat {
 	const format = (rawFormat ?? "json").toLowerCase()
@@ -117,6 +124,7 @@ async function createListHost(options: BaseListOptions, hostOptions: ListHostOpt
 		extensionPath,
 		nonInteractive: true,
 		ephemeral: hostOptions.ephemeral,
+		persistSettings: hostOptions.persistSettings,
 		debug: options.debug ?? false,
 		exitOnComplete: true,
 		exitOnError: false,
@@ -259,7 +267,7 @@ async function withHostAndSignalHandlers<T>(
 export async function listCommands(options: BaseListOptions): Promise<void> {
 	const format = parseFormat(options.format)
 
-	await withHostAndSignalHandlers(options, { ephemeral: true }, async (host) => {
+	await withHostAndSignalHandlers(options, { ephemeral: true, persistSettings: true }, async (host) => {
 		const commands = await requestCommands(host)
 
 		if (format === "json") {
@@ -274,7 +282,8 @@ export async function listCommands(options: BaseListOptions): Promise<void> {
 export async function listModes(options: BaseListOptions): Promise<void> {
 	const format = parseFormat(options.format)
 
-	await withHostAndSignalHandlers(options, { ephemeral: false }, async (host) => {
+	// Read-only: the listing must not change saved settings.
+	await withHostAndSignalHandlers(options, { ephemeral: false, persistSettings: false }, async (host) => {
 		// Persistent storage: an ephemeral host reads a fresh temp globalStorage,
 		// where the CustomModesManager sees no custom modes, and the listing
 		// would show only the built-ins.
@@ -292,7 +301,7 @@ export async function listModes(options: BaseListOptions): Promise<void> {
 export async function listModels(options: BaseListOptions): Promise<void> {
 	const format = parseFormat(options.format)
 
-	await withHostAndSignalHandlers(options, { ephemeral: true }, async (host) => {
+	await withHostAndSignalHandlers(options, { ephemeral: true, persistSettings: true }, async (host) => {
 		const models = await requestOpenRouterModels(host)
 
 		if (format === "json") {

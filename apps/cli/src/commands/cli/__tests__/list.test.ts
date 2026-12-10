@@ -32,6 +32,21 @@ const extensionHostMock = vi.hoisted(() => {
 		modesFromStorage: false,
 		modesForStorage,
 		customModes,
+		// Pending-response control: when held, responses are queued instead of
+		// emitted, so a test can inspect behavior before the call completes.
+		holdResponses: false,
+		heldResponses: [] as unknown[],
+		instance: null as EventEmitter | null,
+		releaseHeldResponses(): void {
+			const host = this.instance
+			if (!host) {
+				return
+			}
+
+			for (const response of this.heldResponses.splice(0)) {
+				host.emit("extensionWebviewMessage", response)
+			}
+		},
 	}
 })
 
@@ -48,6 +63,7 @@ vi.mock("@/agent/index.js", () => ({
 			super()
 			this.capturedOptions = options
 			extensionHostMock.options.push(options)
+			extensionHostMock.instance = this
 		}
 
 		activate = extensionHostMock.activate
@@ -62,6 +78,11 @@ vi.mock("@/agent/index.js", () => ({
 					type: "modes",
 					modes: extensionHostMock.modesForStorage(ephemeral),
 				})
+				return
+			}
+
+			if (extensionHostMock.holdResponses) {
+				extensionHostMock.heldResponses.push(...extensionHostMock.responses)
 				return
 			}
 
@@ -117,6 +138,8 @@ describe("listModels", () => {
 		vi.clearAllMocks()
 		extensionHostMock.options.length = 0
 		extensionHostMock.responses.length = 0
+		extensionHostMock.holdResponses = false
+		extensionHostMock.heldResponses.length = 0
 
 		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "roo-list-test-"))
 		workspacePath = path.join(tempDir, "workspace")
@@ -202,6 +225,8 @@ describe("listModes", () => {
 		vi.clearAllMocks()
 		extensionHostMock.options.length = 0
 		extensionHostMock.responses.length = 0
+		extensionHostMock.holdResponses = false
+		extensionHostMock.heldResponses.length = 0
 		extensionHostMock.modesFromStorage = true
 
 		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "roo-list-modes-test-"))
@@ -214,6 +239,8 @@ describe("listModes", () => {
 
 	afterEach(() => {
 		extensionHostMock.modesFromStorage = false
+		extensionHostMock.holdResponses = false
+		extensionHostMock.heldResponses.length = 0
 		fs.rmSync(tempDir, { recursive: true, force: true })
 		vi.restoreAllMocks()
 	})
@@ -263,6 +290,62 @@ describe("listModes", () => {
 				.modesForStorage(false)
 				.map((mode: { slug: string; name: string }) => `${mode.slug}\t${mode.name}`),
 		)
+	})
+
+	it("prints nothing and keeps the host active while the modes response is pending", async () => {
+		extensionHostMock.modesFromStorage = false
+		extensionHostMock.holdResponses = true
+		extensionHostMock.responses.push({ type: "modes", modes: extensionHostMock.modesForStorage(false) })
+
+		const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true)
+
+		try {
+			const listing = listModes({ format: "json", workspace: workspacePath, extension: extensionPath })
+
+			await vi.waitFor(() => {
+				expect(extensionHostMock.sendToExtension).toHaveBeenCalledWith({ type: "requestModes" })
+			})
+
+			// The response is still pending: no output exists yet and the host
+			// must stay active.
+			expect(stdoutSpy.mock.calls.map(([chunk]) => String(chunk)).join("")).toBe("")
+			expect(extensionHostMock.dispose).not.toHaveBeenCalled()
+
+			extensionHostMock.releaseHeldResponses()
+			await listing
+
+			const output = stdoutSpy.mock.calls.map(([chunk]) => String(chunk)).join("")
+			expect(JSON.parse(output)).toEqual({ modes: extensionHostMock.modesForStorage(false) })
+			expect(extensionHostMock.dispose).toHaveBeenCalledOnce()
+		} finally {
+			stdoutSpy.mockRestore()
+		}
+	})
+
+	it("keeps the listing read-only for the user's saved settings", async () => {
+		// Saved state before the listing: mode "reviewer" with auto-approval
+		// off. A persisting host overwrites both at startup; the write the
+		// extension's settings handler saves key by key is an updateSettings
+		// message, so the listing host must send none.
+		const output = await captureStdout(() =>
+			listModes({ format: "json", workspace: workspacePath, extension: extensionPath }),
+		)
+
+		const settingsWrites = extensionHostMock.sendToExtension.mock.calls.filter(
+			([message]) => (message as { type?: string })?.type === "updateSettings",
+		)
+		expect(settingsWrites).toEqual([])
+
+		// The listing still reads custom modes from persistent storage.
+		const slugs = (JSON.parse(output) as { modes: { slug: string }[] }).modes.map((mode) => mode.slug)
+		expect(slugs).toContain("reviewer")
+
+		// The read-only wiring: the host is bound to persistent storage but
+		// must not persist settings. The write mechanism itself is pinned by
+		// the ExtensionHost markWebviewReady unit tests.
+		expect(extensionHostMock.options).toEqual([
+			expect.objectContaining({ ephemeral: false, persistSettings: false }),
+		])
 	})
 })
 
