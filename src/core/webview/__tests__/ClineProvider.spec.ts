@@ -1273,6 +1273,42 @@ describe("ClineProvider", () => {
 		setTerminalProfileSpy.mockRestore()
 	})
 
+	test("resolveWebviewView hydrates the saved execaShellPath into the process-wide Terminal state", async () => {
+		const setExecaShellPathSpy = vi.spyOn(Terminal, "setExecaShellPath").mockImplementation(() => {})
+		// Seed the persisted setting so the real getState() returns it during hydration.
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+
+		await provider.resolveWebviewView(mockWebviewView)
+		// The hydration runs in a getState().then(...) callback, so flush microtasks.
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(setExecaShellPathSpy).toHaveBeenCalledWith("/bin/zsh")
+
+		setExecaShellPathSpy.mockRestore()
+	})
+
+	test("getStateToPostToWebview returns the saved execaShellPath", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+
+		const state = await provider.getStateToPostToWebview()
+
+		expect(state.execaShellPath).toBe("/bin/zsh")
+	})
+
+	test("getStateToPostToWebview returns an empty string when execaShellPath is unset", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+		// An unset override has no key to project. The state must still carry the
+		// field, because JSON.stringify drops undefined keys and the webview would
+		// then keep the path it last received.
+		await provider.contextProxy.setValue("execaShellPath", undefined)
+
+		const state = await provider.getStateToPostToWebview()
+
+		expect(state.execaShellPath).toBe("")
+	})
+
 	test("resolveWebviewView sets up webview correctly", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
