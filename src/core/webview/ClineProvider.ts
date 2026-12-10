@@ -275,7 +275,10 @@ export class ClineProvider
 	private taskScheduler = new TaskScheduler()
 	private static readonly delegationTransitionLocks = new Map<string, Promise<void>>()
 	private cancelledDelegationChildIds = new Set<string>()
-	private pendingCancelledChildInterruptions = new Map<string, { parentTaskId: string; abortReady: Promise<void> }>()
+	private pendingCancelledChildInterruptions = new Map<
+		string,
+		{ parentTaskId: string; instanceId: string; abortReady: Promise<void> }
+	>()
 	private _workspaceTracker?: WorkspaceTracker // workSpaceTracker read-only for access outside this class
 	protected mcpHub?: McpHub // Change from private to protected
 	protected skillsManager?: SkillsManager
@@ -4600,7 +4603,11 @@ export class ClineProvider
 		// persist it (issue #560).
 		const abortReady = task.abortTask().catch(() => {})
 		if (task.parentTaskId && !this.pendingCancelledChildInterruptions.has(task.taskId)) {
-			this.pendingCancelledChildInterruptions.set(task.taskId, { parentTaskId: task.parentTaskId, abortReady })
+			this.pendingCancelledChildInterruptions.set(task.taskId, {
+				parentTaskId: task.parentTaskId,
+				instanceId: task.instanceId,
+				abortReady,
+			})
 		}
 
 		// Immediately mark the original instance as abandoned to prevent any residual activity
@@ -4628,9 +4635,9 @@ export class ClineProvider
 		let historyItem = await historyRead
 
 		const current = this.getCurrentTask()
-		if (!historyItem) {
+		if (!historyItem || current !== task) {
 			if (task.parentTaskId) {
-				const cached = this.getTaskHistoryItem(task.taskId)
+				const cached = this.getTaskHistoryItem(task.taskId) ?? historyItem
 				if (cached) {
 					try {
 						await this.recoverCancelledChildInterruption(cached)
@@ -4641,7 +4648,6 @@ export class ClineProvider
 			}
 			return
 		}
-		if (current && current !== task) return
 
 		if (task.parentTaskId) {
 			try {
@@ -4716,15 +4722,25 @@ export class ClineProvider
 
 		const { parentTaskId } = pending
 		await pending.abortReady
+		// A cancelled child may already be handing off to a grandchild. Let that
+		// handoff settle before checking ownership, without holding the parent lock.
+		await ClineProvider.delegationTransitionLocks.get(id)
 		return this.runDelegationTransition(parentTaskId, async () => {
 			let child = this.getTaskHistoryItem(id) ?? historyItem
 			if (this.pendingCancelledChildInterruptions.get(id) !== pending) return child
-			if (child.status === "active" && child.parentTaskId === parentTaskId) {
+			const hasReplacement = () => {
+				const current = this.getCurrentTask()
+				return current?.taskId === id && current.instanceId !== pending.instanceId
+			}
+			if (!hasReplacement() && child.status === "active" && child.parentTaskId === parentTaskId) {
 				const parent =
 					this.getTaskHistoryItem(parentTaskId) ?? (await this.getTaskWithId(parentTaskId)).historyItem
 				if (parent.status === "delegated" && parent.awaitingChildId === id) {
 					child = await this.taskHistoryStore.atomicUpdateExisting(id, (current) =>
-						current.status === "active" && current.parentTaskId === parentTaskId
+						this.pendingCancelledChildInterruptions.get(id) === pending &&
+						!hasReplacement() &&
+						current.status === "active" &&
+						current.parentTaskId === parentTaskId
 							? interruptDelegatedChild(parent, current)
 							: current,
 					)
@@ -4734,6 +4750,7 @@ export class ClineProvider
 					}
 				}
 			}
+			if (this.pendingCancelledChildInterruptions.get(id) !== pending) return child
 			this.pendingCancelledChildInterruptions.delete(id)
 			if (child.status === "interrupted" && child.parentTaskId === parentTaskId) {
 				this.cancelledDelegationChildIds.delete(id)
