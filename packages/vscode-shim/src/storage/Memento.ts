@@ -47,8 +47,10 @@ export class FileMemento implements Memento {
 				this.data = JSON.parse(content)
 			}
 		} catch (error) {
+			// Keep the data already loaded. A read or parse failure (for
+			// example a file mid-write by another process) must not wipe the
+			// in-memory copy, or the next save would drop every key.
 			console.warn(`Failed to load state from ${this.filePath}:`, error)
-			this.data = {}
 		}
 	}
 
@@ -88,6 +90,12 @@ export class FileMemento implements Memento {
 	 * @returns A promise that resolves when the update is complete
 	 */
 	async update(key: string, value: unknown): Promise<void> {
+		// Re-read the file before each save. Another CLI process can save
+		// other keys after this memento loaded, and a rewrite of that stale
+		// copy would revert them on disk. This narrows the race to a write
+		// that lands between the re-read and the write below; it does not
+		// make the read-merge-write sequence atomic.
+		this.loadFromFile()
 		if (value === undefined) {
 			delete this.data[key]
 		} else {

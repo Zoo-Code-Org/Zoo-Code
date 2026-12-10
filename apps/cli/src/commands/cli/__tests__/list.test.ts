@@ -298,9 +298,10 @@ describe("listModes", () => {
 		extensionHostMock.responses.push({ type: "modes", modes: extensionHostMock.modesForStorage(false) })
 
 		const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true)
+		let listing: Promise<void> | undefined
 
 		try {
-			const listing = listModes({ format: "json", workspace: workspacePath, extension: extensionPath })
+			listing = listModes({ format: "json", workspace: workspacePath, extension: extensionPath })
 
 			await vi.waitFor(() => {
 				expect(extensionHostMock.sendToExtension).toHaveBeenCalledWith({ type: "requestModes" })
@@ -318,6 +319,14 @@ describe("listModes", () => {
 			expect(JSON.parse(output)).toEqual({ modes: extensionHostMock.modesForStorage(false) })
 			expect(extensionHostMock.dispose).toHaveBeenCalledOnce()
 		} finally {
+			// Cleanup runs even when an assertion above failed: release the
+			// queued response and settle the listing, so no request timer or
+			// signal handler outlives the test.
+			if (listing) {
+				extensionHostMock.releaseHeldResponses()
+				await listing.catch(() => undefined)
+			}
+
 			stdoutSpy.mockRestore()
 		}
 	})
