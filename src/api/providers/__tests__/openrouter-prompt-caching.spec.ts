@@ -54,18 +54,20 @@ function recordingStream(modelId: string): string {
 
 async function replay(
 	modelId: string,
-	options: { taskId?: string; models?: Record<string, unknown>; userText?: string } = {},
+	options: {
+		taskId?: string
+		models?: Record<string, unknown>
+		userText?: string
+		messages?: Array<{ role: "user" | "assistant"; content: string }>
+	} = {},
 ) {
 	mockGetModels.mockResolvedValue(options.models ?? {})
 	mockGetModelEndpoints.mockResolvedValue({})
 	mockFetch.mockResolvedValueOnce(sseResponse(recordingStream(modelId)))
 	const handler = new OpenRouterHandler({ openRouterApiKey: "test-key", openRouterModelId: modelId })
+	const messages = options.messages ?? [{ role: "user", content: options.userText ?? "hello" }]
 	const chunks = await collectStream(
-		handler.createMessage(
-			"system prompt",
-			[{ role: "user", content: options.userText ?? "hello" }],
-			options.taskId ? { taskId: options.taskId } : undefined,
-		),
+		handler.createMessage("system prompt", messages, options.taskId ? { taskId: options.taskId } : undefined),
 	)
 	const [input, init] = mockFetch.mock.calls[0]
 	const body: Record<string, unknown> = await new Request(input, init).json()
@@ -206,5 +208,43 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 				totalCost: 0.001,
 			},
 		])
+	})
+
+	it("preserves multiple user turns in R1 format with caching", async () => {
+		// Regression test: ensure R1 message restoration doesn't overwrite later user turns.
+		// With history [user "first", assistant "answer", user "latest"], the cache breaker
+		// must not drop the "latest" user message.
+		const { body } = await replay("deepseek/deepseek-r1-0528", {
+			models: {
+				"deepseek/deepseek-r1-0528": {
+					maxTokens: 8192,
+					contextWindow: 200_000,
+					supportsPromptCache: true,
+					inputPrice: 1,
+					outputPrice: 2,
+					description: "test model",
+				},
+			},
+			messages: [
+				{ role: "user", content: "first" },
+				{ role: "assistant", content: "answer" },
+				{ role: "user", content: "latest" },
+			],
+		})
+
+		const messages = body.messages as Array<Record<string, unknown>>
+		// Expect: system message with cache_control + user message with folded content + latest user message
+		expect(messages.length).toBeGreaterThanOrEqual(2)
+		
+		// First message should be system with cache marker
+		const systemMessage = messages[0]
+		expect(systemMessage.role).toBe("system")
+		expect(JSON.stringify(systemMessage)).toContain("cache_control")
+		
+		// Find the last user message and verify it contains "latest"
+		const lastUserMsg = messages.filter((m) => m.role === "user").pop()
+		expect(lastUserMsg).toBeDefined()
+		const serialized = JSON.stringify(lastUserMsg)
+		expect(serialized).toContain("latest")
 	})
 })
