@@ -2346,7 +2346,7 @@ export class ClineProvider
 					if (storedProvider === providerIdentifiers.bedrock) {
 						if (merged.apiModelId === BEDROCK_CUSTOM_ARN_MODEL_ID) {
 							// The allow-list only sees apiModelId, so a patch must not select an ARN it cannot supply.
-							if (!merged.awsCustomArn) {
+							if (typeof merged.awsCustomArn !== "string" || !merged.awsCustomArn.trim()) {
 								throw new Error(
 									`Model "${BEDROCK_CUSTOM_ARN_MODEL_ID}" requires an existing custom ARN`,
 								)

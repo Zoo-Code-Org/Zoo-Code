@@ -64,6 +64,7 @@ import {
 	BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL,
 	BEDROCK_DEFAULT_CONTEXT,
 	BEDROCK_MAX_TOKENS,
+	resolveBedrockRequestModelId,
 	type ProviderSettings,
 } from "@roo-code/types"
 
@@ -144,8 +145,28 @@ describe("AwsBedrockHandler", () => {
 		expect(provider.getModel().info.supportsReasoningBudget).not.toBe(true)
 	})
 
-	it("rejects the custom-arn sentinel before sending a request when no ARN is entered", async () => {
-		const provider = new AwsBedrockHandler({ apiModelId: "custom-arn", awsRegion: "eu-west-3" })
+	it("sends the same trimmed ARN as the settings preview when the ARN has spaces around it", () => {
+		const arn = "arn:aws:bedrock:eu-west-3:123456789012:inference-profile/eu.anthropic.claude-opus-4-8"
+		const options = { apiModelId: "custom-arn", awsRegion: "eu-west-3", awsCustomArn: ` ${arn} ` }
+		const provider = new AwsBedrockHandler({ ...options })
+		expect(provider.getModel().id).toBe(arn)
+		expect(provider.getModel().id).toBe(resolveBedrockRequestModelId(options))
+		// The model that the ARN names gives the limits, as in the settings.
+		expect(provider.getModel().info.contextWindow).toBe(bedrockModels["anthropic.claude-opus-4-8"].contextWindow)
+	})
+
+	it("ignores a blank ARN when a model is selected, as the settings preview does", () => {
+		const options = { apiModelId: "anthropic.claude-opus-4-8", awsRegion: "eu-west-3", awsCustomArn: "  " }
+		const provider = new AwsBedrockHandler({ ...options })
+		expect(provider.getModel().id).toBe("anthropic.claude-opus-4-8")
+		expect(provider.getModel().id).toBe(resolveBedrockRequestModelId(options))
+	})
+
+	it.each([
+		["no ARN", undefined],
+		["a blank ARN", "  "],
+	])("rejects the custom-arn sentinel before sending a request with %s", async (_name, awsCustomArn) => {
+		const provider = new AwsBedrockHandler({ apiModelId: "custom-arn", awsRegion: "eu-west-3", awsCustomArn })
 		const send = vi.fn()
 		provider["client"].send = send
 		await expect(

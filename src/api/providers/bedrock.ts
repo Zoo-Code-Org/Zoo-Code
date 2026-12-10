@@ -228,6 +228,8 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	constructor(options: ProviderSettings) {
 		super()
 		this.options = options
+		// The settings preview trims the ARN, so the handler uses the same value. A blank ARN counts as no ARN.
+		this.options.awsCustomArn = this.options.awsCustomArn?.trim() || undefined
 		const region = this.options.awsRegion
 
 		// process the various user input options, be opinionated about the intent of the options

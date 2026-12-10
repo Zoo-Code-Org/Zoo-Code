@@ -90,6 +90,19 @@ describe("resolveBedrockCustomArnBaseModelId", () => {
 		expect(resolveBedrockCustomArnBaseModelId(undefined, undefined)).toBeUndefined()
 	})
 
+	it("ignores spaces around the ARN", () => {
+		const foundationArn = " arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0 "
+		expect(resolveBedrockCustomArnBaseModelId(foundationArn, "anthropic.claude-opus-5-5")).toBe(
+			"anthropic.claude-3-5-sonnet-20241022-v2:0",
+		)
+		expect(
+			resolveBedrockCustomArnBaseModelId(
+				"arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-4-8 ",
+				undefined,
+			),
+		).toBe("anthropic.claude-opus-4-8")
+	})
+
 	it("does not confuse models whose IDs share a suffix", () => {
 		expect(
 			resolveBedrockCustomArnBaseModelId(
@@ -108,6 +121,9 @@ describe("isBedrockFoundationModelArn", () => {
 		expect(
 			isBedrockFoundationModelArn("arn:aws-us-gov:bedrock:us-gov-west-1::foundation-model/anthropic.claude-v2"),
 		).toBe(true)
+		expect(isBedrockFoundationModelArn(" arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-v2 ")).toBe(
+			true,
+		)
 	})
 
 	it("rejects other ARN types and missing values", () => {

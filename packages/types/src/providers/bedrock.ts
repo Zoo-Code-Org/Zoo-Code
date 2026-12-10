@@ -981,7 +981,7 @@ const isBedrockModelId = (id: string): id is BedrockModelId => Object.prototype.
 export const BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL = "other"
 
 export const isBedrockFoundationModelArn = (arn: string | undefined): boolean =>
-	!!arn && /^arn:[^:]+:bedrock:[^:]+:[^:]*:foundation-model\//.test(arn)
+	!!arn && /^arn:[^:]+:bedrock:[^:]+:[^:]*:foundation-model\//.test(arn.trim())
 
 /**
  * Resolves the registry model a custom ARN points to:
@@ -995,13 +995,14 @@ export const resolveBedrockCustomArnBaseModelId = (
 	customArn: string | undefined,
 	baseModelId: string | undefined,
 ): BedrockModelId | undefined => {
-	const namedModelId = customArn
+	const arn = customArn?.trim()
+	const namedModelId = arn
 		? (Object.keys(bedrockModels) as BedrockModelId[]).find(
-				(id) => customArn.endsWith(`/${id}`) || customArn.endsWith(`.${id}`),
+				(id) => arn.endsWith(`/${id}`) || arn.endsWith(`.${id}`),
 			)
 		: undefined
 
-	if (isBedrockFoundationModelArn(customArn)) {
+	if (isBedrockFoundationModelArn(arn)) {
 		return namedModelId
 	}
 
