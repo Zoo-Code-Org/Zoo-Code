@@ -348,15 +348,13 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				// R1 format folds the system prompt into the first user message, so
 				// the Anthropic breaker above replaced that message with a cached
 				// system message and dropped the user text. Restore the user-role
-				// message after the breaker, keeping the DeepSeek-recommended user
-				// role and the folded content intact (#2909 review).
+				// message after the system message, keeping the DeepSeek-recommended
+				// user role and the folded content intact (#2909 review).
 				if (r1UserMessage) {
-					const userIndex = openAiMessages.findIndex((message) => message.role === "user")
-					if (userIndex === -1) {
-						openAiMessages.splice(1, 0, r1UserMessage)
-					} else if (openAiMessages[userIndex] !== r1UserMessage) {
-						openAiMessages[userIndex] = r1UserMessage
-					}
+					// The cache breaker replaced the original user message at index 0 with a system message.
+					// Insert the saved R1 user message at index 1 to preserve both the cached system marker
+					// and the folded user content.
+					openAiMessages.splice(1, 0, r1UserMessage)
 				}
 			}
 		}
