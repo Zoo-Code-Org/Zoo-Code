@@ -44,6 +44,9 @@ export async function autoImportSettings(
 		})
 
 		if (result.success) {
+			// The import writes the command lists to the configuration and then the
+			// state copy, and rolls the configuration half back if the second fails,
+			// so a later save reads them from a layer rather than as deletions.
 			outputChannel.appendLine(`[AutoImport] Successfully imported settings from ${resolvedPath}`)
 
 			if (result.warnings && result.warnings.length > 0) {
