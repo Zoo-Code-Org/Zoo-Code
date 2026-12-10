@@ -815,7 +815,7 @@
 		},
 		"advanced": {
 			"label": "Configuració del terminal: Avançat",
-			"description": "Aquests paràmetres només s'apliquen quan 'Utilitza terminal en línia' està desactivat. Només afecten el terminal de VS Code i poden requerir reiniciar l'IDE."
+			"description": "Els paràmetres del terminal en línia d'aquesta secció només s'apliquen quan 'Utilitza terminal en línia' està activat. La resta de paràmetres d'aquesta secció només s'apliquen quan està desactivat. Aquests paràmetres només afecten el terminal de VS Code i poden requerir reiniciar l'IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Mida de la previsualització de la sortida d'ordres",
@@ -868,6 +868,10 @@
 			"description": "Per defecte, Zoo Code utilitza la shell que VS Code té configurada. Seleccioneu un perfil de la llista per triar un perfil de shell amb ruta explícita exposat per VS Code. Els perfils de només font (p. ex., l'entrada integrada de PowerShell) no es poden llistar aquí. <0>Més informació</0>",
 			"configureButton": "Trieu el perfil predeterminat a VS Code",
 			"noProfiles": "(no s'han trobat perfils amb ruta a terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell del terminal en línia",
+			"description": "Camí absolut de l'executable de shell en què el terminal en línia executa les comandes, per exemple /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixa-ho buit per utilitzar el shell predeterminat de la plataforma, no el shell predeterminat de VS Code. El shell predeterminat de la plataforma és /bin/sh a Linux i macOS, i cmd.exe a Windows."
 		}
 	},
 	"advancedSettings": {
