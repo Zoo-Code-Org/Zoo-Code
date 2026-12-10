@@ -737,6 +737,11 @@ export class McpHub {
 
 		// Check if MCP is globally enabled
 		const mcpEnabled = await this.isMcpEnabled()
+		// Disposal may complete while the enablement read is awaited. A hub
+		// that is gone must not get a placeholder entry back.
+		if (this.isDisposed) {
+			return
+		}
 		if (!mcpEnabled) {
 			// Still create a connection object to track the server, but don't actually connect
 			const connection = this.createPlaceholderConnection(name, config, source, DisableReason.MCP_DISABLED)
@@ -2316,6 +2321,13 @@ export class McpHub {
 			timeout = 60 * 1000
 		}
 
+		// The session id this POST carries. The SDK stores a 404 response's
+		// Mcp-Session-Id before it checks the response status, so the
+		// post-error transport id cannot tell a sessioned 404 from a
+		// stateless one.
+		const sentSessionId =
+			connection.transport instanceof StreamableHTTPClientTransport ? connection.transport.sessionId : undefined
+		const requestStartedAt = Date.now()
 		try {
 			return await connection.client.request(
 				{
@@ -2394,7 +2406,7 @@ export class McpHub {
 				error instanceof StreamableHTTPError &&
 				error.code === 404 &&
 				connection.transport instanceof StreamableHTTPClientTransport &&
-				connection.transport.sessionId
+				sentSessionId
 			) {
 				// Pin the ORIGINAL connection's effective source: with `source`
 				// omitted the original lookup may have resolved to a global
@@ -2402,17 +2414,43 @@ export class McpHub {
 				// a same-named project server added during recovery must not
 				// hijack the recovery checks or the retry lookup below.
 				const effectiveSource = source || connection.server.source || "global"
+				// Pin the ORIGINAL entry's configuration: a settings refresh
+				// may swap the URL under the same name+source during the
+				// recovery wait, and the original arguments must not reach
+				// that replacement without a new approval.
+				const originalServerConfig = connection.server.config
 				// Another caller may already be rebuilding this server (its
 				// connectToServer may have removed the stale entry while the
 				// re-initialize handshake is still in flight). Wait on the
-				// shared recovery instead of failing while it completes.
+				// shared recovery instead of failing while it completes. The
+				// wait is bounded by the budget this call has left: the OAuth
+				// client registration inside the rebuild has no deadline of its
+				// own, and callers joined onto the shared recovery must settle
+				// too. The first request already consumed part of the timeout,
+				// so the deadline arms with the remaining time only.
+				const remainingBudget = timeout - (Date.now() - requestStartedAt)
+				const withRecoveryDeadline = <T>(p: Promise<T>): Promise<T> => {
+					if (!(remainingBudget > 0)) {
+						return Promise.reject(
+							new Error(`Timed out waiting for session recovery on server ${serverName}`),
+						)
+					}
+					let timer: NodeJS.Timeout | undefined
+					const deadline = new Promise<never>((_, reject) => {
+						timer = setTimeout(
+							() => reject(new Error(`Timed out waiting for session recovery on server ${serverName}`)),
+							remainingBudget,
+						)
+					})
+					return Promise.race([p, deadline]).finally(() => clearTimeout(timer))
+				}
 				if (this.findConnection(serverName, effectiveSource) === connection) {
-					await this.recoverExpiredSession(serverName, effectiveSource)
+					await withRecoveryDeadline(this.recoverExpiredSession(serverName, effectiveSource))
 				} else {
 					const recoveryKey = `${serverName}:${effectiveSource}`
 					const inFlight = this.sessionRecoveryPromises.get(recoveryKey)
 					if (inFlight) {
-						await inFlight.catch(() => undefined)
+						await withRecoveryDeadline(inFlight.catch(() => undefined))
 					}
 				}
 				const newConnection = this.findConnection(serverName, effectiveSource)
@@ -2420,7 +2458,8 @@ export class McpHub {
 					!newConnection ||
 					newConnection.type !== "connected" ||
 					newConnection.server.status !== "connected" ||
-					newConnection.server.disabled
+					newConnection.server.disabled ||
+					!this.isSameServerConfig(newConnection.server.config, originalServerConfig)
 				) {
 					throw new Error(`Failed to reconnect to server ${serverName} after session expiry`)
 				}
@@ -2439,6 +2478,26 @@ export class McpHub {
 				)
 			}
 			throw error
+		}
+	}
+
+	/**
+	 * True when both stored config strings describe the same validated
+	 * server configuration. Key order differs between a stored entry and a
+	 * fresh validation, so the parsed forms are compared, not the bytes.
+	 */
+	private isSameServerConfig(a: string, b: string): boolean {
+		if (a === b) {
+			return true
+		}
+		try {
+			return (
+				JSON.stringify(ServerConfigSchema.parse(JSON.parse(a))) ===
+				JSON.stringify(ServerConfigSchema.parse(JSON.parse(b)))
+			)
+		} catch {
+			// A malformed config is never the same configuration.
+			return false
 		}
 	}
 
@@ -2479,6 +2538,11 @@ export class McpHub {
 			// A notification failure must not abort the rebuild itself.
 			console.error(`[McpHub] Failed to notify webview of recovery start for "${serverName}":`, notifyError)
 		}
+		// A dispose during the notification wait ends the rebuild here:
+		// connectToServer would repopulate a hub that is already gone.
+		if (this.isDisposed) {
+			return
+		}
 		// A settings update may run while the notification is awaited: it can
 		// remove the server or replace its entry with a newer config. Rebuilding
 		// from the retained connection would resurrect a removed server or
@@ -2491,14 +2555,23 @@ export class McpHub {
 			// The user disabled the server during the notify wait. Close the
 			// expired transport and land on "disconnected" so a later enable
 			// can reconnect; leaving "connecting" behind would block the
-			// enable path forever.
+			// enable path forever. The auth provider and the OAuth token
+			// watcher go too, like deleteConnection cleans them up.
 			try {
 				if (connection.type === "connected") {
 					await connection.transport.close()
 					await connection.client.close()
+					await connection.authProvider?.close()
 				}
 			} catch (closeError) {
 				console.error(`Failed to close expired transport for "${serverName}" during recovery:`, closeError)
+			}
+			const oauthWatcherKey = `${serverName}:${source || connection.server.source || "global"}`
+			const oauthWatcher = this._oauthWatchers.get(oauthWatcherKey)
+			if (oauthWatcher) {
+				oauthWatcher.unsubscribe()
+				clearTimeout(oauthWatcher.abortHandle)
+				this._oauthWatchers.delete(oauthWatcherKey)
 			}
 			this.removeFileWatchersForServer(serverName, connection.server.source || "global")
 			connection.server.status = "disconnected"

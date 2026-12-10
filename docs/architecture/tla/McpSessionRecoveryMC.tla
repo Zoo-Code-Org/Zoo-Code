@@ -21,7 +21,7 @@ RetryLooping(c) ==
   /\ cstate[c] = "retrying"
   /\ cstate' = [cstate EXCEPT ![c] =
         IF sessionOnServer THEN "done" ELSE "errored404"]
-  /\ UNCHANGED <<endpointUp, sessionOnServer, csession, carried, rebuildCount, flights, oauthData, unsessioned, projectShadow, pinned, pendingResult, disposed, entryUsable, webviewConnecting, misdirected, staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen, entryDisabled, replacementLive, markedDisconnected, grantedPending, disabledAtDispatch, doneStaleGen>>
+  /\ UNCHANGED <<endpointUp, sessionOnServer, csession, carried, rebuildCount, flights, oauthData, unsessioned, projectShadow, pinned, pendingResult, disposed, entryUsable, webviewConnecting, misdirected, staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen, entryDisabled, replacementLive, markedDisconnected, grantedPending, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: Rebuilt ignores the endpoint (the pre-fix model behavior).
 RebuiltUplinkIgnored ==
@@ -42,7 +42,7 @@ RebuiltUplinkIgnored ==
       CASE cstate[cl] = "recovering" -> "retrying"
         [] cstate[cl] = "errored404" /\ carried[cl] -> "retrying"
         [] OTHER -> cstate[cl]]
-  /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, rebuiltAfterDispose, pendingDispatch, reqGen, entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen>>
+  /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, rebuiltAfterDispose, pendingDispatch, reqGen, entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: the retry dispatches on the OAuth-pending replacement. The mutant
 \* writes only the grant record; the dispatch record comes from the base Retry.
@@ -63,7 +63,7 @@ RebuiltOAuthPendingDispatch ==
   /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned,
                  projectShadow, pinned, misdirected, disposed, entryUsable,
                  staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen,
-                 entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen>>
+                 entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: the rebuild completes without the terminal webview notification.
 RebuiltNoFinalNotify ==
@@ -85,7 +85,7 @@ RebuiltNoFinalNotify ==
       CASE cstate[cl] = "recovering" -> "retrying"
         [] cstate[cl] = "errored404" /\ carried[cl] -> "retrying"
         [] OTHER -> cstate[cl]]
-  /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, rebuiltAfterDispose, pendingDispatch, reqGen, entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen>>
+  /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, rebuiltAfterDispose, pendingDispatch, reqGen, entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: the freshness recheck is gone; the rebuild runs from a stale
 \* entry. The leak is recorded only when the entry is really stale, so a
@@ -109,7 +109,7 @@ RebuiltStaleEntry ==
       CASE cstate[cl] = "recovering" -> "retrying"
         [] cstate[cl] = "errored404" /\ carried[cl] -> "retrying"
         [] OTHER -> cstate[cl]]
-  /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, rebuiltAfterDispose, pendingDispatch, reqGen, entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen>>
+  /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, rebuiltAfterDispose, pendingDispatch, reqGen, entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: the retry lookup resolves by name (project servers win).
 RetryNameLookup(c) ==
@@ -117,7 +117,7 @@ RetryNameLookup(c) ==
   /\ misdirected' = [misdirected EXCEPT ![c] = projectShadow /\ pinned[c] = "global"]
   /\ cstate' = [cstate EXCEPT ![c] =
         IF sessionOnServer THEN "done" ELSE "failed"]
-  /\ UNCHANGED <<endpointUp, sessionOnServer, csession, carried, rebuildCount, flights, oauthData, unsessioned, projectShadow, pinned, pendingResult, disposed, entryUsable, webviewConnecting, staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen, entryDisabled, replacementLive, markedDisconnected, grantedPending, disabledAtDispatch, doneStaleGen>>
+  /\ UNCHANGED <<endpointUp, sessionOnServer, csession, carried, rebuildCount, flights, oauthData, unsessioned, projectShadow, pinned, pendingResult, disposed, entryUsable, webviewConnecting, staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen, entryDisabled, replacementLive, markedDisconnected, grantedPending, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: registration still happens after a dispose. The leak is recorded
 \* only when the hub really is disposed, so a live registration passes.
@@ -140,7 +140,7 @@ RebuiltAfterDispose ==
       CASE cstate[cl] = "recovering" -> "retrying"
         [] cstate[cl] = "errored404" /\ carried[cl] -> "retrying"
         [] OTHER -> cstate[cl]]
-  /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, pendingDispatch, reqGen, entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen>>
+  /\ UNCHANGED <<endpointUp, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, pendingDispatch, reqGen, entryDisabled, replacementLive, markedDisconnected, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: Reply is generation-blind (the pre-fix model behavior): a
 \* sessioned request succeeds on any live session, even a replacement.
@@ -158,7 +158,8 @@ ReplyStaleGen(c) ==
                  oauthData, unsessioned, projectShadow, pinned, pendingResult, pendingDispatch,
                  disposed, entryUsable, webviewConnecting, misdirected,
                  staleRebuild, rebuiltAfterDispose, reqGen, entryDisabled, replacementLive,
-                 markedDisconnected, grantedPending, disabledAtDispatch>>
+                 markedDisconnected, grantedPending, disabledAtDispatch, reqStale,
+                 dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: the retry dispatch guard ignores the disabled flag (the pre-fix
 \* behavior). The dispatch still records the entry state it dispatched on.
@@ -172,7 +173,8 @@ RetryIgnoresDisabled(c) ==
                  flights, oauthData, unsessioned, projectShadow, pinned,
                  pendingResult, disposed, entryUsable, webviewConnecting,
                  misdirected, staleRebuild, rebuiltAfterDispose, gen, entryDisabled,
-                 replacementLive, markedDisconnected, grantedPending, doneStaleGen>>
+                 replacementLive, markedDisconnected, grantedPending, doneStaleGen,
+                 reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: Surface keeps the pre-fix guard and ignores the dispose.
 SurfaceIgnoresDispose(c) == ~RecoverEligible(c) \/ ~entryUsable
@@ -189,12 +191,14 @@ RebuiltFailNoNotify ==
   /\ cstate' = [cl \in Callers |->
       CASE cstate[cl] \in {"recovering", "errored404"} -> "failed"
         [] OTHER -> cstate[cl]]
-  /\ UNCHANGED <<endpointUp, sessionOnServer, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen, entryDisabled, replacementLive, grantedPending, disabledAtDispatch, doneStaleGen>>
+  /\ UNCHANGED <<endpointUp, sessionOnServer, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen, entryDisabled, replacementLive, grantedPending, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: the disabled-entry refusal leaves the webview on "connecting"
-\* and the entry unmarked (the pre-fix early return).
+\* and the entry unmarked (the pre-fix early return). The freshness guard
+\* stays: a replaced entry never takes this branch (thread 4866596407).
 RebuiltDisabledLeavesConnecting ==
   /\ flights > 0
+  /\ entryUsable
   /\ entryDisabled
   /\ flights' = 0
   /\ webviewConnecting' = TRUE
@@ -205,7 +209,8 @@ RebuiltDisabledLeavesConnecting ==
                  oauthData, unsessioned, projectShadow, pinned, pendingResult, pendingDispatch,
                  disposed, entryUsable, misdirected, staleRebuild, rebuiltAfterDispose,
                  gen, reqGen, entryDisabled, replacementLive, markedDisconnected,
-                 grantedPending, disabledAtDispatch, doneStaleGen>>
+                 grantedPending, disabledAtDispatch, doneStaleGen, reqStale,
+                 dispatchAfterDispose, dispatchOnReplacedConfig>>
 
 \* Sabotage: the failure handler marks the current entry unconditionally (the
 \* pre-fix blind findConnection lookup), so a live replacement is marked.
@@ -219,6 +224,40 @@ RebuiltFailUnowned ==
   /\ cstate' = [cl \in Callers |->
       CASE cstate[cl] \in {"recovering", "errored404"} -> "failed"
         [] OTHER -> cstate[cl]]
-  /\ UNCHANGED <<endpointUp, sessionOnServer, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen, entryDisabled, replacementLive, grantedPending, disabledAtDispatch, doneStaleGen>>
+  /\ UNCHANGED <<endpointUp, sessionOnServer, carried, rebuildCount, oauthData, unsessioned, projectShadow, pinned, misdirected, disposed, entryUsable, staleRebuild, rebuiltAfterDispose, pendingDispatch, gen, reqGen, entryDisabled, replacementLive, grantedPending, disabledAtDispatch, doneStaleGen, reqStale, dispatchAfterDispose, dispatchOnReplacedConfig>>
+
+\* Sabotage: the retry dispatches after a dispose (the pre-fix guard set).
+\* The latch records the disposal, so the named invariant fails on the exact
+\* trace (thread 4866596403).
+RetryDispatchesAfterDispose(c) ==
+  /\ cstate[c] = "retrying"
+  /\ pendingDispatch' = [pendingDispatch EXCEPT ![c] = TRUE]
+  /\ disabledAtDispatch' = [disabledAtDispatch EXCEPT ![c] = FALSE]
+  /\ dispatchAfterDispose' = [dispatchAfterDispose EXCEPT ![c] = disposed]
+  /\ reqGen' = [reqGen EXCEPT ![c] = gen]
+  /\ cstate' = [cstate EXCEPT ![c] = IF sessionOnServer THEN "done" ELSE "failed"]
+  /\ UNCHANGED <<endpointUp, sessionOnServer, csession, carried, rebuildCount,
+                 flights, oauthData, unsessioned, projectShadow, pinned,
+                 pendingResult, disposed, entryUsable, webviewConnecting,
+                 misdirected, staleRebuild, rebuiltAfterDispose, gen, entryDisabled,
+                 replacementLive, markedDisconnected, grantedPending, doneStaleGen,
+                 reqStale, dispatchOnReplacedConfig>>
+
+\* Sabotage: the retry dispatches on a replaced configuration (the pre-fix
+\* guard set). The latch records the staleness, so the named invariant fails
+\* on the exact trace (thread 4866596435).
+RetryOnReplacedConfigDispatch(c) ==
+  /\ cstate[c] = "retrying"
+  /\ pendingDispatch' = [pendingDispatch EXCEPT ![c] = TRUE]
+  /\ disabledAtDispatch' = [disabledAtDispatch EXCEPT ![c] = FALSE]
+  /\ dispatchOnReplacedConfig' = [dispatchOnReplacedConfig EXCEPT ![c] = reqStale[c]]
+  /\ reqGen' = [reqGen EXCEPT ![c] = gen]
+  /\ cstate' = [cstate EXCEPT ![c] = IF sessionOnServer THEN "done" ELSE "failed"]
+  /\ UNCHANGED <<endpointUp, sessionOnServer, csession, carried, rebuildCount,
+                 flights, oauthData, unsessioned, projectShadow, pinned,
+                 pendingResult, disposed, entryUsable, webviewConnecting,
+                 misdirected, staleRebuild, rebuiltAfterDispose, gen, entryDisabled,
+                 replacementLive, markedDisconnected, grantedPending, doneStaleGen,
+                 reqStale, dispatchAfterDispose>>
 
 ====
