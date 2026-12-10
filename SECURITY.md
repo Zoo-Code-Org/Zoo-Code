@@ -8,7 +8,7 @@ We actively patch only the most recent minor release of Zoo Code. Older versions
 
 This policy covers the Zoo Code extension and the code in this repository.
 
-For security problems with Zoo Code hosted services, contact support@zoocode.dev. For third-party services, use the service provider's security reporting process.
+For third-party services, use the service provider's security reporting process.
 
 ## Reporting a Vulnerability
 
