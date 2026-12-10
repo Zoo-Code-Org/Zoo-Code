@@ -1,6 +1,7 @@
 import * as fs from "fs"
 import * as path from "path"
 import { ensureDirectoryExists } from "../utils/paths.js"
+import { acquireFileLock } from "./fileLock.js"
 import type { Memento } from "../types.js"
 
 /**
@@ -85,23 +86,73 @@ export class FileMemento implements Memento {
 	/**
 	 * Update a value in storage
 	 *
+	 * The re-read, the mutation, and the save run under the same advisory
+	 * lock protocol safeWriteJson uses, so a concurrent CLI writer that
+	 * takes the same lock cannot lose its save. If the lock cannot be
+	 * acquired (a crashed or slow holder past the retry window), the update
+	 * falls back to the unlocked merged save below. Failed lock
+	 * acquisition alone never rejects this promise; a failed save still
+	 * rejects it as before, and the merge keeps every key the save does
+	 * not own.
+	 *
+	 * The lock makes the write settle asynchronously, so fire-and-forget
+	 * callers must await for durability before exiting. The audited
+	 * remaining un-awaited CLI write paths (the webviewDidLaunch
+	 * first-time saveConfig and getCustomModes' customModes write) rewrite
+	 * values loaded from the same file, so a lost settle on process exit
+	 * is benign.
+	 *
 	 * @param key - The key to update
 	 * @param value - The value to store (undefined to delete)
-	 * @returns A promise that resolves when the update is complete
+	 * @returns A promise that resolves when the update is complete. The
+	 * lock makes the write settle asynchronously: await the promise for
+	 * durability before reading the file back or exiting the process.
 	 */
 	async update(key: string, value: unknown): Promise<void> {
-		// Re-read the file before each save. Another CLI process can save
-		// other keys after this memento loaded, and a rewrite of that stale
-		// copy would revert them on disk. This narrows the race to a write
-		// that lands between the re-read and the write below; it does not
-		// make the read-merge-write sequence atomic.
-		this.loadFromFile()
-		if (value === undefined) {
-			delete this.data[key]
-		} else {
-			this.data[key] = value
+		// The save directory must exist before the lock: proper-lockfile
+		// creates the lock next to the file.
+		ensureDirectoryExists(path.dirname(this.filePath))
+
+		let releaseLock: (() => Promise<void>) | null = null
+		try {
+			releaseLock = await acquireFileLock(this.filePath)
+		} catch (lockError) {
+			// Degrade instead of failing the write: the merged re-read below
+			// still protects keys this update does not own. The fallback
+			// fires only when one holder keeps the lock for the whole retry
+			// window (about 2.5 seconds); no FileMemento holder does, since
+			// its hold is a few synchronous operations, and a crashed
+			// holder's lock is stolen at the 31 second staleness mark
+			// instead. While the fallback runs, the re-read-to-save window
+			// against that holder stays open; that residual race is the
+			// accepted cost of keeping every update() caller rejection
+			// free.
+			console.warn(
+				`Proceeding without the advisory lock for ${this.filePath} after failed acquisition:`,
+				lockError,
+			)
 		}
-		this.saveToFile()
+
+		try {
+			// Re-read the file before each save. Another CLI process can save
+			// other keys after this memento loaded, and a rewrite of that
+			// stale copy would revert them on disk.
+			this.loadFromFile()
+			if (value === undefined) {
+				delete this.data[key]
+			} else {
+				this.data[key] = value
+			}
+			this.saveToFile()
+		} finally {
+			if (releaseLock) {
+				try {
+					await releaseLock()
+				} catch (releaseError) {
+					console.error(`Failed to release lock for ${this.filePath}:`, releaseError)
+				}
+			}
+		}
 	}
 
 	/**

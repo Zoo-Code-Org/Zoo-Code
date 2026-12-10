@@ -175,9 +175,10 @@ export async function activate(context: vscode.ExtensionContext) {
 	// Get default commands from configuration.
 	const defaultCommands = vscode.workspace.getConfiguration(Package.name).get<string[]>("allowedCommands") || []
 
-	// Initialize global state if not already set.
+	// Initialize global state if not already set. The update is awaited so
+	// a short-lived CLI host cannot exit before the write settles.
 	if (!context.globalState.get("allowedCommands")) {
-		context.globalState.update("allowedCommands", defaultCommands)
+		await context.globalState.update("allowedCommands", defaultCommands)
 	}
 
 	const contextProxy = await ContextProxy.getInstance(context)
