@@ -46,6 +46,39 @@ describe("FileMemento", () => {
 		expect(memento2.get("persisted")).toBe("value")
 	})
 
+	it("keeps keys another writer saved after this memento loaded", async () => {
+		fs.writeFileSync(mementoPath, JSON.stringify({ autoApprovalEnabled: false, customModes: [] }))
+		const memento = new FileMemento(mementoPath)
+
+		// A concurrent CLI process saves a different key while this host is
+		// starting up.
+		const disk = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
+		disk.autoApprovalEnabled = true
+		fs.writeFileSync(mementoPath, JSON.stringify(disk))
+
+		await memento.update("customModes", [{ slug: "reviewer" }])
+
+		const after = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
+		expect(after.autoApprovalEnabled).toBe(true)
+		expect(after.customModes).toEqual([{ slug: "reviewer" }])
+		expect(memento.get("autoApprovalEnabled")).toBe(true)
+	})
+
+	it("keeps the loaded data when a re-read hits a file mid-write", async () => {
+		const memento = new FileMemento(mementoPath)
+		await memento.update("keepMe", "value1")
+
+		// A concurrent writer is mid-write: the file is briefly invalid JSON.
+		fs.writeFileSync(mementoPath, '{"autoApprovalEn')
+
+		await memento.update("customModes", [])
+
+		const after = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
+		expect(after.keepMe).toBe("value1")
+		expect(after.customModes).toEqual([])
+		expect(memento.get("keepMe")).toBe("value1")
+	})
+
 	it("should delete values when updated with undefined", async () => {
 		const memento = new FileMemento(mementoPath)
 

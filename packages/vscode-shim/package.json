@@ -14,7 +14,10 @@
 		"@roo-code/config-eslint": "workspace:^",
 		"@roo-code/config-typescript": "workspace:^",
 		"@types/node": "catalog:",
+		"@types/proper-lockfile": "catalog:",
 		"vitest": "catalog:"
 	},
-	"dependencies": {}
+	"dependencies": {
+		"proper-lockfile": "catalog:"
+	}
 }

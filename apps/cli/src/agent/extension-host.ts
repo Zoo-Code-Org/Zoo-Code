@@ -76,6 +76,11 @@ export interface ExtensionHostOptions {
 	 * When true, uses a temporary storage directory that is cleaned up on exit.
 	 */
 	ephemeral: boolean
+	/**
+	 * When false, the host does not apply or send startup settings.
+	 * Use this for read-only hosts, such as the mode listing.
+	 */
+	persistSettings?: boolean
 	debug: boolean
 	exitOnComplete: boolean
 	terminalShell?: string
@@ -447,8 +452,11 @@ export class ExtensionHost extends EventEmitter implements ExtensionHostInterfac
 		// sending webviewDidLaunch. This prevents a race condition where the
 		// webviewDidLaunch handler's first-time init sync reads default state
 		// (apiProvider: "anthropic") instead of the CLI-provided settings.
-		setRuntimeConfigValues("zoo-code", this.initialSettings as Record<string, unknown>)
-		this.sendToExtension({ type: "updateSettings", updatedSettings: this.initialSettings })
+		// A read-only host must not change saved settings.
+		if (this.options.persistSettings !== false) {
+			setRuntimeConfigValues("zoo-code", this.initialSettings as Record<string, unknown>)
+			this.sendToExtension({ type: "updateSettings", updatedSettings: this.initialSettings })
+		}
 
 		// Now trigger extension initialization. The context proxy should already
 		// have CLI-provided values when the webviewDidLaunch handler runs.

@@ -282,6 +282,24 @@ describe("ExtensionHost", () => {
 				expect(payload.type).toBe("updateSettings")
 				expect(payload.updatedSettings?.terminalShellIntegrationDisabled).toBe(true)
 			})
+
+			it("should not persist settings when persistSettings is false", () => {
+				const host = createTestHost({ nonInteractive: true, persistSettings: false })
+				const emitSpy = vi.spyOn(host, "emit")
+
+				host.markWebviewReady()
+
+				const updateSettingsCall = emitSpy.mock.calls.find(
+					(call) =>
+						call[0] === "webviewMessage" &&
+						typeof call[1] === "object" &&
+						call[1] !== null &&
+						(call[1] as WebviewMessage).type === "updateSettings",
+				)
+				expect(updateSettingsCall).toBeUndefined()
+				expect(emitSpy).toHaveBeenCalledWith("webviewMessage", { type: "webviewDidLaunch" })
+				expect(setRuntimeConfigValues).not.toHaveBeenCalled()
+			})
 		})
 	})
 
