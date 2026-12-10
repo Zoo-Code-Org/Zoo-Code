@@ -15,6 +15,7 @@ import OpenAI from "openai"
 import { cloudWiseDefaultModelId } from "@roo-code/types"
 
 import { CloudWiseHandler } from "../cloudwise"
+import { getModels } from "../fetchers/modelCache"
 import { ApiHandlerOptions } from "../../../shared/api"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
@@ -364,6 +365,52 @@ describe("CloudWiseHandler", () => {
 			await expect(handler.completePrompt("hi", { abortSignal: controller.signal })).rejects.toMatchObject({
 				name: "AbortError",
 			})
+		})
+	})
+
+	describe("cancellation during model discovery", () => {
+		it("rejects without starting discovery when already aborted", async () => {
+			const controller = new AbortController()
+			controller.abort()
+
+			const handler = new CloudWiseHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			await expect(
+				collectStream(handler.createMessage("sys", messages, { taskId: "t", abortSignal: controller.signal })),
+			).rejects.toMatchObject({ name: "AbortError" })
+
+			expect(getModels).not.toHaveBeenCalled()
+			expect(mockCreate).not.toHaveBeenCalled()
+		})
+
+		it("stops waiting for the catalog when aborted mid-discovery", async () => {
+			// A catalog fetch that never settles: only the abort can release the caller.
+			vitest.mocked(getModels).mockImplementationOnce(() => new Promise(() => {}))
+
+			const controller = new AbortController()
+			const handler = new CloudWiseHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			const stream = handler.createMessage("sys", messages, { taskId: "t", abortSignal: controller.signal })
+			const settled = collectStream(stream)
+			controller.abort()
+
+			await expect(settled).rejects.toMatchObject({ name: "AbortError" })
+			expect(mockCreate).not.toHaveBeenCalled()
+		})
+
+		it("stops waiting for the catalog when completePrompt is aborted mid-discovery", async () => {
+			vitest.mocked(getModels).mockImplementationOnce(() => new Promise(() => {}))
+
+			const controller = new AbortController()
+			const handler = new CloudWiseHandler(mockOptions)
+
+			const settled = handler.completePrompt("hi", { abortSignal: controller.signal })
+			controller.abort()
+
+			await expect(settled).rejects.toMatchObject({ name: "AbortError" })
+			expect(mockCreate).not.toHaveBeenCalled()
 		})
 	})
 })

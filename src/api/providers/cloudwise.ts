@@ -25,7 +25,16 @@ import { RouterProvider } from "./router-provider"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import { getCloudWiseModels } from "./fetchers/cloudwise"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
-import { createAbortError, isRequestAborted, throwIfAborted, type OpenAiRequestOptions } from "./utils/abort-signal"
+import {
+	createAbortError,
+	isRequestAborted,
+	resolveModelWithAbort,
+	throwIfAborted,
+	type OpenAiRequestOptions,
+} from "./utils/abort-signal"
+
+/** Human-readable provider name used in cancellation errors. */
+const CLOUDWISE_PROVIDER_LABEL = "CloudWise"
 
 /**
  * API handler for CloudWise MaaS, an OpenAI-compatible gateway that serves
@@ -77,7 +86,12 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
-		const { id: modelId, info } = await this.fetchModel()
+		const abortSignal = metadata?.abortSignal
+		const { id: modelId, info } = await resolveModelWithAbort(
+			() => this.fetchModel(),
+			abortSignal,
+			CLOUDWISE_PROVIDER_LABEL,
+		)
 
 		const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
 			{ role: "system", content: systemPrompt },
@@ -102,7 +116,6 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 
 		// Bridge the caller's signal into the SDK request options so an in-flight
 		// request is actually cancelled, not just detached from.
-		const abortSignal = metadata?.abortSignal
 		const createOptions = new RequestConfigBuilder<OpenAiRequestOptions>().setOption("signal", abortSignal).build()
 		throwIfAborted(abortSignal)
 
@@ -111,7 +124,7 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 			completion = await this.client.chat.completions.create(body, createOptions)
 		} catch (error) {
 			if (isRequestAborted(error, abortSignal)) {
-				throw createAbortError("CloudWise")
+				throw createAbortError(CLOUDWISE_PROVIDER_LABEL)
 			}
 			throw error
 		}
@@ -162,9 +175,13 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 	 * @throws Error with a CloudWise-specific prefix if the request fails.
 	 */
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
-		const { id: modelId, info } = await this.fetchModel()
-
 		const abortSignal = options?.abortSignal
+		const { id: modelId, info } = await resolveModelWithAbort(
+			() => this.fetchModel(),
+			abortSignal,
+			CLOUDWISE_PROVIDER_LABEL,
+		)
+
 		const createOptions = new RequestConfigBuilder<OpenAiRequestOptions>().setOption("signal", abortSignal).build()
 		throwIfAborted(abortSignal)
 
@@ -185,7 +202,7 @@ export class CloudWiseHandler extends RouterProvider implements SingleCompletion
 			return response.choices[0]?.message.content || ""
 		} catch (error) {
 			if (isRequestAborted(error, abortSignal)) {
-				throw createAbortError("CloudWise")
+				throw createAbortError(CLOUDWISE_PROVIDER_LABEL)
 			}
 			if (error instanceof Error) {
 				throw new Error(`CloudWise completion error: ${error.message}`)
