@@ -1,5 +1,5 @@
 import type OpenAI from "openai"
-import { providerIdentifiers, type McpServer } from "@roo-code/types"
+import { providerIdentifiers, resolveMcpDynamicLoadSettings, type McpServer } from "@roo-code/types"
 import type { ClineProvider } from "../../webview/ClineProvider"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { TelemetryService } from "@roo-code/telemetry"
@@ -23,6 +23,9 @@ vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
 }))
 
 type Options = Parameters<typeof buildNativeToolsArrayWithRestrictions>[0]
+
+// Production passes the getState values, which resolveMcpDynamicLoadSettings already parsed.
+const limits = resolveMcpDynamicLoadSettings
 
 function names(tools: OpenAI.Chat.ChatCompletionTool[]) {
 	return tools.flatMap((tool) => ("function" in tool ? [tool.function.name] : []))
@@ -97,8 +100,14 @@ function setup(count: number, savedNames?: string[], state: Record<string, unkno
 describe("MCP tool status", () => {
 	it("reports the declared tools of a gated build one time", async () => {
 		const { task, options, provider } = setup(100)
-		const result = await buildNativeToolsArrayWithRestrictions({ ...options, mcpDynamicLoadInitialK: 3 })
-		await buildNativeToolsArrayWithRestrictions({ ...options, mcpDynamicLoadInitialK: 3 })
+		const result = await buildNativeToolsArrayWithRestrictions({
+			...options,
+			mcpDynamicLoad: limits({ "mcp.dynamicLoad.initialK": 3 }),
+		})
+		await buildNativeToolsArrayWithRestrictions({
+			...options,
+			mcpDynamicLoad: limits({ "mcp.dynamicLoad.initialK": 3 }),
+		})
 
 		expect(task.mcpToolStatus.value).toEqual({
 			attachedToolNames: names(result.tools).filter((name) => name.startsWith("mcp--")),
@@ -115,8 +124,7 @@ describe("MCP tool status", () => {
 		const { task, options } = setup(3)
 		await buildNativeToolsArrayWithRestrictions({
 			...options,
-			mcpDynamicLoadThreshold: 0,
-			mcpDynamicLoadInitialK: initialK,
+			mcpDynamicLoad: limits({ "mcp.dynamicLoad.threshold": 0, "mcp.dynamicLoad.initialK": initialK }),
 		})
 
 		expect(task.initializeAttachedMcpTools).toHaveBeenCalled()
@@ -150,7 +158,7 @@ describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (inclu
 		})
 		const result = await buildNativeToolsArrayWithRestrictions({
 			...options,
-			mcpDynamicLoadInitialK: initialK,
+			mcpDynamicLoad: limits({ "mcp.dynamicLoad.initialK": initialK }),
 			includeAllToolsWithRestrictions,
 		})
 		const declarations = names(result.tools)
@@ -172,7 +180,7 @@ describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (inclu
 			const build = () =>
 				buildNativeToolsArrayWithRestrictions({
 					...options,
-					mcpDynamicLoadInitialK: 7,
+					mcpDynamicLoad: limits({ "mcp.dynamicLoad.initialK": 7 }),
 					includeAllToolsWithRestrictions,
 				})
 			const first = await build()
@@ -226,9 +234,11 @@ describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (inclu
 		const { options } = setup(100)
 		const result = await buildNativeToolsArrayWithRestrictions({
 			...options,
-			mcpDynamicLoadThreshold: NaN,
-			mcpDynamicLoadInitialK: Infinity,
-			mcpDynamicLoadSearchTurns: NaN,
+			mcpDynamicLoad: limits({
+				"mcp.dynamicLoad.threshold": NaN,
+				"mcp.dynamicLoad.initialK": Infinity,
+				"mcp.dynamicLoad.searchTurns": NaN,
+			}),
 			includeAllToolsWithRestrictions,
 		})
 		expect(names(result.tools).filter((name) => name.startsWith("mcp--"))).toHaveLength(30)
@@ -241,7 +251,7 @@ describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (inclu
 		const { task, options } = setup(100)
 		const result = await buildNativeToolsArrayWithRestrictions({
 			...options,
-			mcpDynamicLoadSearchTurns: searchTurns,
+			mcpDynamicLoad: limits({ "mcp.dynamicLoad.searchTurns": searchTurns }),
 			includeAllToolsWithRestrictions,
 		})
 		expect(names(result.tools).filter((name) => name.startsWith("mcp--"))).toHaveLength(advertised)
@@ -252,8 +262,7 @@ describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (inclu
 		const { options, task } = setup(2)
 		const result = await buildNativeToolsArrayWithRestrictions({
 			...options,
-			mcpDynamicLoadThreshold: 0,
-			mcpDynamicLoadInitialK: 1,
+			mcpDynamicLoad: limits({ "mcp.dynamicLoad.threshold": 0, "mcp.dynamicLoad.initialK": 1 }),
 			includeAllToolsWithRestrictions,
 		})
 		expect(names(result.tools).filter((name) => name.startsWith("mcp--"))).toHaveLength(1)
@@ -310,7 +319,7 @@ describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsW
 			const { task, options } = setup(count)
 			const result = await buildNativeToolsArrayWithRestrictions({
 				...options,
-				mcpDynamicLoadSearchTurns: searchTurns,
+				mcpDynamicLoad: limits({ "mcp.dynamicLoad.searchTurns": searchTurns }),
 				includeAllToolsWithRestrictions,
 			})
 			expect(names(result.tools).includes("mcp_load")).toBe(declared)
@@ -362,7 +371,7 @@ describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsW
 		const { task, options } = setup(100, undefined, { "mcp.dynamicLoad.searchK": searchK })
 		await buildNativeToolsArrayWithRestrictions({
 			...options,
-			mcpDynamicLoadInitialK: 3,
+			mcpDynamicLoad: limits({ "mcp.dynamicLoad.initialK": 3 }),
 			includeAllToolsWithRestrictions,
 		})
 		const matches = await task.loadMcpTools("search tickets")
@@ -415,8 +424,7 @@ describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsW
 		const { task, options } = setup(3)
 		const result = await buildNativeToolsArrayWithRestrictions({
 			...options,
-			mcpDynamicLoadThreshold: 0,
-			mcpDynamicLoadInitialK: 3,
+			mcpDynamicLoad: limits({ "mcp.dynamicLoad.threshold": 0, "mcp.dynamicLoad.initialK": 3 }),
 			includeAllToolsWithRestrictions,
 		})
 		expect(names(result.tools)).toContain("mcp_load")
