@@ -46,13 +46,11 @@ Zoo Code, Roo Code की बनाई नींव पर आगे बढ़�
 - **ज़्यादा भरोसेमंद terminal और editing workflows** — terminal के समय से पहले पूरा होने, task-state race conditions, context management, diff editing और provider-specific tool use से जुड़ी समस्याओं के fixes।
 - **अपने workspace पर ज़्यादा control** — rules management, हर mode के लिए MCP restrictions, multi-root path controls, model reasoning options और completion changes की review actions।
 
-## Zoo Code v3.98.2 में नया क्या है
+## Zoo Code v3.100.0 में नया क्या है
 
-- 💫अपने Zoo Gateway खाते में किसी भी राशि के साथ 1 दिसंबर तक असीमित GLM-5.3-Flash के साथ Zoo Pass का मुफ़्त पूर्वावलोकन करें।
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 मॉडल: Gemini 3.8 Flash और नए Gemini 4 Carbon, Hydrogen और Neon मॉडल का उपयोग करें। Gemini पर xhigh थिंकिंग स्तर सेट करें।
-- 🌐 Responses API: OpenAI Compatible प्रदाताओं के लिए Responses API समर्थन चालू करें। टूल उपयोग के साथ रीजनिंग उन एंडपॉइंट पर काम करता है जिन्हें इसकी आवश्यकता होती है।
-- 🔧 सुधार: Vertex Gemini अनुरोध अब मॉडल टर्न पर समाप्त नहीं होते। LiteLLM के माध्यम से Gemini थॉट सिग्नेचर सुरक्षित रहते हैं। Ollama कार्य कॉन्फ़िगर की गई कॉन्टेक्स्ट सीमा पर संकुचित होते हैं।
+- 💬 लंबी चैट: बड़े बातचीत इतिहास बहुत कम मेमोरी के साथ सहेजें। बड़े स्ट्रीम किए गए टूल आर्ग्युमेंट और लंबे ट्रांसक्रिप्ट रिस्पॉन्सिव रहते हैं।
+- 🔌 मॉडल और प्रदाता: 1M कॉन्टेक्स्ट विंडो के साथ Z.AI GLM-5.4 का उपयोग करें। नेटिव OpenAI पर Azure AI Foundry मॉडल को डिप्लॉयमेंट नाम से एड्रेस करें। Bedrock में Amazon Ergo 1.0 जोड़ा गया है।
+- 🛠️ सुधार: Bedrock और Gemini प्रॉक्सी टूल कॉल के दौरान प्रदाता रीजनिंग सुरक्षित रहता है। साफ़ करने पर कॉन्टेक्स्ट विंडो फ़ील्ड संपादन योग्य रहता है।
 
 ## Zoo Code आपके लिए क्या कर सकता है?
 
