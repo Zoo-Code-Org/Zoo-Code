@@ -147,6 +147,7 @@ import { type AutoDenyDetail, AutoApprovalHandler, checkAutoApproval } from "../
 import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
+import { hoistToolResultsToFront } from "./hoistToolResultsToFront"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
 import { detachOnAbort } from "../../api/providers/utils/abort-signal"
@@ -6485,9 +6486,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			// Default path for regular messages (no embedded reasoning)
 			if (msg.role) {
+				// Issue 1259: a user turn replayed from an older persisted history
+				// or merged from consecutive user messages can carry a block
+				// between tool_results. The API rejects that ordering, so hoist
+				// the results to the front before sending. Request-shaping only:
+				// the stored history is never rewritten.
+				const hoistedContent =
+					msg.role === "user" && Array.isArray(msg.content)
+						? hoistToolResultsToFront(msg.content as Anthropic.Messages.ContentBlockParam[])
+						: (msg.content as Anthropic.Messages.ContentBlockParam[] | string)
 				cleanConversationHistory.push({
 					role: msg.role,
-					content: msg.content as Anthropic.Messages.ContentBlockParam[] | string,
+					content: hoistedContent,
 				})
 			}
 		}

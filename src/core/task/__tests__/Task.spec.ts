@@ -8930,6 +8930,55 @@ describe("Cline", () => {
 
 			expect(history).toEqual([{ role: "assistant", content: "answer" }])
 		})
+
+		// Issue 1259: a user turn replayed from an older persisted history can
+		// carry a non-tool_result block between two tool_results. The API
+		// rejects that ordering, so the sent history must open with the results.
+		it("hoists tool_results ahead of other blocks in a user message that interleaves them", () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const requestModelInfo: ModelInfo = { contextWindow: 1_000, supportsPromptCache: false }
+			const interleaved: ApiMessage = {
+				role: "user",
+				content: [
+					{ type: "tool_result", tool_use_id: "tooluse_A", content: "first" },
+					{
+						type: "image",
+						source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" },
+					} satisfies Anthropic.Messages.ImageBlockParam,
+					{ type: "tool_result", tool_use_id: "tooluse_B", content: "second" },
+					{ type: "text", text: "<environment_details>files</environment_details>" },
+				] satisfies Anthropic.Messages.ContentBlockParam[],
+				ts: 1,
+			}
+
+			const history = getTaskTestAccess(task).buildCleanConversationHistory([interleaved], requestModelInfo)
+
+			// Request-shaping only: the stored message must keep its (broken)
+			// on-disk order; only the sent copy is repaired.
+			expect(
+				Array.isArray(interleaved.content) ? interleaved.content.map((block) => block.type) : [],
+			).toStrictEqual(["tool_result", "image", "tool_result", "text"])
+
+			expect(history).toEqual([
+				{
+					role: "user",
+					content: [
+						{ type: "tool_result", tool_use_id: "tooluse_A", content: "first" },
+						{ type: "tool_result", tool_use_id: "tooluse_B", content: "second" },
+						{
+							type: "image",
+							source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" },
+						},
+						{ type: "text", text: "<environment_details>files</environment_details>" },
+					],
+				},
+			])
+		})
 	})
 
 	describe("startTask", () => {
