@@ -513,6 +513,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private blanketDeniedCommandThisTurn = false
 	public lastMessageTs?: number
+	private pendingAskMessageId?: string
 	private autoApprovalTimeoutRef?: NodeJS.Timeout
 
 	// Tool Use
@@ -1742,6 +1743,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async addToClineMessages(message: ClineMessage) {
 		message.messageId ??= crypto.randomUUID()
+		if (message.type === "ask" && message.isAnswered !== true) {
+			this.pendingAskMessageId = message.messageId
+		}
 		this.clineMessages.push(message)
 		const provider = this.providerRef.deref()
 		// Unanswered asks must reach the webview before Message listeners can respond against its state.
@@ -2042,6 +2046,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				})
 		const isAutoAnswered = approval.decision === "approve" || approval.decision === "deny"
 		const autoApprovalDecision = isAutoAnswered ? approval.decision : undefined
+		// The outcome of a resolved tool ask. The File Changes Panel lists an edit only
+		// when the ask was approved, and `isAnswered` alone cannot say so (#2504).
+		const toolApproval: ClineMessage["toolApproval"] =
+			type === "tool" && isAutoAnswered ? (approval.decision === "approve" ? "approved" : "rejected") : undefined
 
 		// Re-check: an abort during the getState/checkAutoApproval awaits must not post an ask row.
 		if (this.abort) {
@@ -2101,6 +2109,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// never altered after first setting it.
 					askTs = lastMessage.ts
 					this.lastMessageTs = askTs
+					this.pendingAskMessageId = lastMessage.isAnswered !== true ? lastMessage.messageId : undefined
 					lastMessage.text = text
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
@@ -2108,6 +2117,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					if (isAutoAnswered) {
 						lastMessage.isAnswered = true
 						lastMessage.autoApprovalDecision = autoApprovalDecision
+						if (toolApproval) {
+							lastMessage.toolApproval = toolApproval
+						}
 					}
 					this.cancelPendingPartialMessageUpdate()
 					await this.saveClineMessages()
@@ -2130,6 +2142,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						isProtected,
 						isAnswered: isAutoAnswered || undefined,
 						autoApprovalDecision,
+						...(toolApproval ? { toolApproval } : {}),
 					})
 				}
 			}
@@ -2148,6 +2161,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isProtected,
 				isAnswered: isAutoAnswered || undefined,
 				autoApprovalDecision,
+				...(toolApproval ? { toolApproval } : {}),
 			})
 		}
 
@@ -2557,15 +2571,29 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
-		// Mark the last tool-approval ask as answered when user approves (or auto-approval)
-		if (askResponse === "yesButtonClicked") {
-			const lastToolAskIndex = findLastIndex(
-				this.clineMessages,
-				(msg) => msg.type === "ask" && msg.ask === "tool" && !msg.isAnswered,
-			)
-			if (lastToolAskIndex !== -1) {
-				this.clineMessages[lastToolAskIndex].isAnswered = true
-				void this.updateClineMessage(this.clineMessages[lastToolAskIndex]).catch((error) => {
+		// Resolve the exact ask whose response is being handled. A timestamp can
+		// collide, and a rejected tool ask must not be mistaken for a later ask.
+		const pendingAskMessageId = this.pendingAskMessageId
+		this.pendingAskMessageId = undefined
+		if (askResponse === "yesButtonClicked" || askResponse === "noButtonClicked") {
+			const pendingToolAsk = pendingAskMessageId
+				? findLast(
+						this.clineMessages,
+						(msg) =>
+							msg.messageId === pendingAskMessageId &&
+							msg.type === "ask" &&
+							msg.ask === "tool" &&
+							!msg.isAnswered,
+					)
+				: undefined
+			if (pendingToolAsk) {
+				if (askResponse === "yesButtonClicked") {
+					pendingToolAsk.isAnswered = true
+					pendingToolAsk.toolApproval = "approved"
+				} else {
+					pendingToolAsk.toolApproval = "rejected"
+				}
+				void this.updateClineMessage(pendingToolAsk).catch((error) => {
 					console.error("[Task#handleWebviewAskResponse] updateClineMessage failed:", error)
 				})
 				this.saveClineMessages().catch((error) => {
@@ -2596,6 +2624,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	public supersedePendingAsk(): void {
 		this.lastMessageTs = Date.now()
+		this.pendingAskMessageId = undefined
 	}
 
 	/**
@@ -3040,7 +3069,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 *
 	 * `isAnswered` is stamped true because the ask is resolved by the system rather than
 	 * by the user: ChatView only shows ask buttons for unanswered messages, so leaving it
-	 * unset would keep Save/Reject armed for a write that already failed.
+	 * unset would keep Save/Reject armed for a write that already failed. `toolApproval`
+	 * records "finalized" so the File Changes Panel does not list the edit as a change (#2504).
 	 */
 	async finalizePartialToolAsk(text?: string): Promise<void> {
 		const partialToolAsk = findLast(
@@ -3059,6 +3089,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		partialToolAsk.partial = false
 		partialToolAsk.progressStatus = undefined
 		partialToolAsk.isAnswered = true
+		partialToolAsk.toolApproval = "finalized"
 		const saved = await this.saveClineMessages()
 		if (!saved) {
 			// The persistence write failed: the on-disk record still carries `partial: true`

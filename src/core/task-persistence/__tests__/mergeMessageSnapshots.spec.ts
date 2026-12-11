@@ -147,6 +147,17 @@ describe("mergeClineMessageSnapshots", () => {
 		expect(result).toEqual([expect.objectContaining({ ts: 1, partial: false, isAnswered: true })])
 	})
 
+	it.each(["approved", "rejected", "finalized"] as const)(
+		"preserves the stored tool approval outcome when an incoming snapshot omits it (%s)",
+		(toolApproval) => {
+			const result = mergeClineMessageSnapshots(
+				[{ messageId: "tool-1", ts: 1, type: "ask", ask: "tool", isAnswered: true, toolApproval }],
+				[{ messageId: "tool-1", ts: 1, type: "ask", ask: "tool", isAnswered: true }],
+			)
+			expect(result).toEqual([expect.objectContaining({ toolApproval })])
+		},
+	)
+
 	it("preserves finalized disk text when the incoming match is a stale partial", () => {
 		const result = mergeClineMessageSnapshots(
 			[{ messageId: "msg-1", ts: 1, type: "say", say: "text", text: "finalized text", partial: false }],
