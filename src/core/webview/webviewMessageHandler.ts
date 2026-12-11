@@ -32,6 +32,7 @@ import {
 	VsCodeLmModelsMessageType,
 	isTelemetryOptedIn,
 	type MentionSegment,
+	globalSettingsSchema,
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
 import { customToolRegistry } from "@roo-code/core"
@@ -1160,6 +1161,21 @@ export const webviewMessageHandler = async (
 						// webview's "" clear sentinel works the same as terminalProfile.
 						Terminal.setExecaShellPath(typeof value === "string" ? value : undefined)
 						newValue = Terminal.getExecaShellPath()
+					} else if (
+						key === "mcp.dynamicLoad.threshold" ||
+						key === "mcp.dynamicLoad.initialK" ||
+						key === "mcp.dynamicLoad.searchTurns"
+					) {
+						const parsed = globalSettingsSchema.shape[key].safeParse(value)
+						if (!parsed.success) {
+							console.warn(
+								"[settings] Ignoring invalid MCP dynamic-load setting:",
+								key,
+								parsed.error.message,
+							)
+							continue
+						}
+						newValue = parsed.data
 					} else if (key === "mcpEnabled") {
 						newValue = value ?? true
 						const mcpHub = provider.getMcpHub()
