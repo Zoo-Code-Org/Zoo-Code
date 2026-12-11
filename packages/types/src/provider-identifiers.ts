@@ -6,6 +6,7 @@
 export const providerIdentifiers = {
 	openrouter: "openrouter",
 	vercelAiGateway: "vercel-ai-gateway",
+	cloudwise: "cloudwise",
 	zooGateway: "zoo-gateway",
 	litellm: "litellm",
 	requesty: "requesty",

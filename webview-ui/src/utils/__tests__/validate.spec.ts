@@ -178,6 +178,7 @@ describe("Model Validation Functions", () => {
 		"zoo-gateway": {},
 		"kimi-code": {},
 		friendli: {},
+		cloudwise: {},
 		moonshot: {},
 	}
 
@@ -585,6 +586,40 @@ describe("Model Validation Functions", () => {
 
 			const result = getModelValidationError(config, t, mockRouterModels, allowAllOrganization)
 			expect(result).toBe("settings:validation.modelId")
+		})
+	})
+
+	describe("CloudWise validation", () => {
+		it("returns an apiKey error when the CloudWise API key is missing", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.cloudwise,
+				cloudWiseModelId: "glm-5.3",
+				// Missing cloudWiseApiKey
+			}
+
+			const result = validateApiConfigurationExcludingModelErrors(
+				config,
+				t,
+				mockRouterModels,
+				allowAllOrganization,
+			)
+			expect(result).toBe("settings:validation.apiKey")
+		})
+
+		it("returns undefined for a valid CloudWise configuration", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.cloudwise,
+				cloudWiseApiKey: "valid-key",
+				cloudWiseModelId: "glm-5.3",
+			}
+
+			const result = validateApiConfigurationExcludingModelErrors(
+				config,
+				t,
+				mockRouterModels,
+				allowAllOrganization,
+			)
+			expect(result).toBeUndefined()
 		})
 	})
 

@@ -29,6 +29,7 @@ export * from "./xai.js"
 export * from "./vercel-ai-gateway.js"
 export * from "./opencode-go.js"
 export * from "./kenari.js"
+export * from "./cloudwise.js"
 export * from "./nanogpt.js"
 export * from "./kimi-code.js"
 export * from "./zai.js"
@@ -47,6 +48,7 @@ import { fireworksProviderDefinition } from "./fireworks.js"
 import { friendliProviderDefinition } from "./friendli.js"
 import { geminiProviderDefinition } from "./gemini.js"
 import { kenariProviderDefinition } from "./kenari.js"
+import { cloudWiseProviderDefinition } from "./cloudwise.js"
 import { kimiCodeProviderDefinition } from "./kimi-code.js"
 import { litellmProviderDefinition } from "./litellm.js"
 import { lmStudioProviderDefinition } from "./lm-studio.js"
@@ -108,6 +110,7 @@ export const providerDefinitionList = [
 	vercelAiGatewayProviderDefinition,
 	opencodeGoProviderDefinition,
 	kenariProviderDefinition,
+	cloudWiseProviderDefinition,
 	nanoGptProviderDefinition,
 	zooGatewayProviderDefinition,
 	basetenProviderDefinition,

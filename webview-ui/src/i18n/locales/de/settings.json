@@ -390,6 +390,8 @@
 		"opencodeGoApiKey": "Opencode Go API-Schlüssel",
 		"getOpencodeGoApiKey": "Opencode Go API-Schlüssel erhalten",
 		"kenariApiKey": "Kenari API-Schlüssel",
+		"cloudWiseApiKey": "CloudWise MaaS API-Schlüssel",
+		"getCloudWiseApiKey": "CloudWise MaaS API-Schlüssel abrufen",
 		"getKenariApiKey": "Kenari API-Schlüssel erhalten",
 		"nanoGpt": {
 			"provider": "NanoGPT",
