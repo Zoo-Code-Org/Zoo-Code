@@ -12,6 +12,42 @@ const mermaidGantt = `gantt
     Ship release :active, release, after scope, 3d`
 
 export const stories: Record<string, Story> = {
+	"bedrock-routing": async ({ global = false, customArn = false }) => {
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/ApiOptions"),
+			import("@roo-code/types"),
+		])
+		function Routing() {
+			const [config, setConfig] = useState<import("@roo-code/types").ProviderSettings>({
+				apiProvider: providerIdentifiers.bedrock,
+				apiModelId: customArn === true ? "custom-arn" : "anthropic.claude-sonnet-4-5-20250929-v1:0",
+				awsRegion: "eu-west-3",
+				awsUseProfile: true,
+				awsProfile: "default",
+				awsUseCrossRegionInference: true,
+				awsUseGlobalInference: global === true,
+			})
+			return (
+				<div className="w-[480px] p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<ApiOptions
+						uriScheme="vscode"
+						apiConfiguration={config}
+						setApiConfigurationField={(field, value) =>
+							setConfig((previous) => ({ ...previous, [field]: value }))
+						}
+						errorMessage={undefined}
+						setErrorMessage={() => undefined}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Routing />
+			</AppProviders>
+		)
+	},
 	"litellm-reasoning-settings": async () => {
 		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),
@@ -156,6 +192,7 @@ export const stories: Record<string, Story> = {
 						setApiConfigurationField={(field, value) =>
 							setConfig((previous) => ({ ...previous, [field]: value }))
 						}
+						organizationAllowList={undefined}
 					/>
 				</div>
 			)

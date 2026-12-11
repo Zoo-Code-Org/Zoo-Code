@@ -111,7 +111,7 @@ function validateModelsAndKeysProvided(
 			const ergoRoute = resolveBedrockErgoRoute(apiConfiguration)
 			if (ergoRoute && !ergoRoute.valid) {
 				return t(
-					apiConfiguration.awsCustomArn
+					apiConfiguration.awsCustomArn?.trim()
 						? "settings:validation.bedrockErgoArnInference"
 						: "settings:validation.bedrockErgoInference",
 					{
@@ -285,7 +285,7 @@ export function validateBedrockArn(arn: string, t: TFunction, region?: string) {
 	// Try to extract region from ARN for region mismatch warning.
 	// This is a permissive regex that attempts to find the region component
 	// without enforcing strict ARN format validation.
-	const regionMatch = arn.match(/^arn:[^:]+:[^:]+:([^:]+):/)
+	const regionMatch = arn.trim().match(/^arn:[^:]+:[^:]+:([^:]+):/)
 	const arnRegion = regionMatch?.[1]
 
 	// Check if region in ARN matches provided region (if specified).

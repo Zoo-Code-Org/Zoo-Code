@@ -52,6 +52,19 @@ describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelE
 				validate({ apiProvider: providerIdentifiers.bedrock, apiModelId: "amazon.ergo-1.0", ...options }, t),
 			).toBe(expected)
 		})
+		it("treats a blank ARN as no ARN in the Ergo error", () => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "amazon.ergo-1.0",
+						awsRegion: "eu-west-1",
+						awsCustomArn: "  ",
+					},
+					t,
+				),
+			).toBe(ergoError())
+		})
 		it.each(["global", "us"])("accepts an explicit %s profile ARN without toggles", (profile) => {
 			expect(
 				validate(
@@ -825,6 +838,16 @@ describe("validateBedrockArn", () => {
 			expect(result.isValid).toBe(true)
 			expect(result.arnRegion).toBe("us-west-2")
 			expect(result.errorMessage).toBeUndefined()
+		})
+
+		it("reads the region of an ARN with spaces around it", () => {
+			const result = validateBedrockArn(
+				" arn:aws:bedrock:us-west-2:123456789012:inference-profile/us.anthropic.claude-3-5-sonnet-v2 ",
+				t,
+				"eu-west-1",
+			)
+			expect(result.arnRegion).toBe("us-west-2")
+			expect(result.errorMessage).toBeDefined()
 		})
 
 		it("accepts AWS GovCloud ARNs", () => {

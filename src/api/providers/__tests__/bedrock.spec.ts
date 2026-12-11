@@ -58,11 +58,13 @@ import {
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	bedrockModels,
+	bedrockDefaultModelId,
 	SERVICE_TIER_KEY,
 	ApiProviderError,
 	BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL,
 	BEDROCK_DEFAULT_CONTEXT,
 	BEDROCK_MAX_TOKENS,
+	resolveBedrockRequestModelId,
 	type ProviderSettings,
 } from "@roo-code/types"
 
@@ -100,6 +102,78 @@ describe("AwsBedrockHandler", () => {
 			awsSecretKey: "test-secret-key",
 			awsRegion: "us-east-1",
 		})
+	})
+
+	it.each(["isn't supported", "isn’t supported.", "is not supported"])(
+		"explains inference-profile errors with wording %s",
+		async (wording) => {
+			handler["client"].send = vi
+				.fn()
+				.mockRejectedValue(new Error(`Invocation with on-demand throughput ${wording}`))
+			await expect(
+				collectStream(handler.createMessage("system", [{ role: "user", content: "hello" }])),
+			).rejects.toThrow("Try enabling cross-region inference in settings")
+		},
+	)
+
+	it("directs a custom ARN to an inference-profile ARN, not the routing settings", async () => {
+		const provider = new AwsBedrockHandler({
+			awsCustomArn:
+				"arn:aws:bedrock:us-east-1:123456789012:foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
+			awsAccessKey: "test-access-key",
+			awsSecretKey: "test-secret-key",
+			awsRegion: "us-east-1",
+		})
+		provider["client"].send = vi
+			.fn()
+			.mockRejectedValue(new Error("Invocation with on-demand throughput isn't supported"))
+		const error = await collectStream(provider.createMessage("system", [{ role: "user", content: "hello" }])).then(
+			() => undefined,
+			(e: Error) => e,
+		)
+		expect(error?.message).toContain("inference-profile ARN")
+		expect(error?.message).not.toContain("Try enabling cross-region inference")
+	})
+
+	it("preserves a newly discovered foundation-model ID rather than invoking the default Claude model", () => {
+		const provider = new AwsBedrockHandler({
+			apiModelId: "custom-arn",
+			awsRegion: "eu-west-3",
+			awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/mistral.new-model-v1:0",
+		})
+		expect(provider.getModel().id).toBe("mistral.new-model-v1:0")
+		expect(provider.getModel().info.supportsReasoningBudget).not.toBe(true)
+	})
+
+	it("sends the same trimmed ARN as the settings preview when the ARN has spaces around it", () => {
+		const arn = "arn:aws:bedrock:eu-west-3:123456789012:inference-profile/eu.anthropic.claude-opus-4-8"
+		const options = { apiModelId: "custom-arn", awsRegion: "eu-west-3", awsCustomArn: ` ${arn} ` }
+		const provider = new AwsBedrockHandler({ ...options })
+		expect(provider.getModel().id).toBe(arn)
+		expect(provider.getModel().id).toBe(resolveBedrockRequestModelId(options))
+		// The model that the ARN names gives the limits, as in the settings.
+		expect(provider.getModel().info.contextWindow).toBe(bedrockModels["anthropic.claude-opus-4-8"].contextWindow)
+	})
+
+	it("ignores a blank ARN when a model is selected, as the settings preview does", () => {
+		const options = { apiModelId: "anthropic.claude-opus-4-8", awsRegion: "eu-west-3", awsCustomArn: "  " }
+		const provider = new AwsBedrockHandler({ ...options })
+		expect(provider.getModel().id).toBe("anthropic.claude-opus-4-8")
+		expect(provider.getModel().id).toBe(resolveBedrockRequestModelId(options))
+	})
+
+	it.each([
+		["no ARN", undefined],
+		["a blank ARN", "  "],
+	])("rejects the custom-arn sentinel before sending a request with %s", async (_name, awsCustomArn) => {
+		const provider = new AwsBedrockHandler({ apiModelId: "custom-arn", awsRegion: "eu-west-3", awsCustomArn })
+		const send = vi.fn()
+		provider["client"].send = send
+		await expect(
+			collectStream(provider.createMessage("system", [{ role: "user", content: "hello" }])),
+		).rejects.toThrow("Enter a custom ARN")
+		await expect(provider.completePrompt("hello")).rejects.toThrow("Enter a custom ARN")
+		expect(send).not.toHaveBeenCalled()
 	})
 
 	it.each(["max_tokens", "end_turn", "tool_use", "stop_sequence"])(
@@ -1052,7 +1126,26 @@ describe("AwsBedrockHandler", () => {
 			expect(model.info.contextWindow).toBeDefined()
 			expect(typeof model.info.supportsImages).toBe("boolean")
 			expect(typeof model.info.supportsPromptCache).toBe("boolean")
+			// An unknown model has no bundled prices; it must not use the default model's prices.
+			expect(model.info.inputPrice).toBeUndefined()
+			expect(model.info.outputPrice).toBeUndefined()
 		})
+
+		it.each([
+			[false, bedrockDefaultModelId],
+			// The default model has no in-region support, so the routing must reach it too (#1667).
+			[true, `eu.${bedrockDefaultModelId}`],
+		] as const)(
+			"selects the default model when no model ID is configured (cross-region=%s)",
+			(awsUseCrossRegionInference, expectedId) => {
+				const handler = new AwsBedrockHandler({ awsRegion: "eu-west-3", awsUseCrossRegionInference })
+
+				const model = handler.getModel()
+
+				expect(model.id).toBe(expectedId)
+				expect(model.info.contextWindow).toBe(bedrockModels[bedrockDefaultModelId].contextWindow)
+			},
+		)
 
 		it("should return Claude Fable 5 model info", () => {
 			const handler = new AwsBedrockHandler({
@@ -2524,6 +2617,8 @@ describe("AwsBedrockHandler", () => {
 					contextWindow: BEDROCK_DEFAULT_CONTEXT,
 					maxTokens: BEDROCK_MAX_TOKENS,
 				})
+				expect(handler.getModel().info.inputPrice).toBeUndefined()
+				expect(handler.getModel().info.outputPrice).toBeUndefined()
 				const input = await sendFirstRequest(handler)
 				expect(input.modelId).toBe(profileArn)
 				expect(input.additionalModelRequestFields).toBeUndefined()

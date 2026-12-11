@@ -27,6 +27,7 @@ import {
 	LmStudioModelsMessageType,
 	OllamaModelsMessageType,
 	OpenAiModelsMessageType,
+	BedrockModelsMessageType,
 	RouterModelsMessageType,
 	VsCodeLmModelsMessageType,
 	isTelemetryOptedIn,
@@ -43,6 +44,7 @@ import { isInvalidDisplayValue } from "../config/displaySettings"
 import { importRooTaskHistory } from "../task-persistence/importRooTaskHistory"
 
 import { ClineProvider } from "./ClineProvider"
+import { getBedrockCatalog } from "../../api/providers/fetchers/bedrock"
 import { findOriginalContent } from "./stripOriginalContent"
 import { handleCheckpointRestoreOperation } from "./checkpointRestoreHandler"
 import { assertRecordedCheckpoint } from "../checkpoints/recordedCheckpoint"
@@ -1509,6 +1511,30 @@ export const webviewMessageHandler = async (
 				handlerFor(apiConfiguration, routerNameFlush),
 				true,
 			)
+			break
+		}
+		case BedrockModelsMessageType.requestBedrockModels: {
+			// The webview ignores a response whose requestId is no longer current.
+			const { requestId } = message
+			if (!requestId) break
+			try {
+				const bedrockModels = await getBedrockCatalog(message.apiConfiguration ?? {})
+				await provider.postMessageToWebview({
+					type: BedrockModelsMessageType.bedrockModels,
+					requestId,
+					bedrockModels,
+				})
+			} catch (error) {
+				// The webview shows a generic message; the log keeps the cause (IAM denial, network, wrong region).
+				provider.log(
+					`Bedrock catalog discovery failed: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
+				)
+				await provider.postMessageToWebview({
+					type: BedrockModelsMessageType.bedrockModels,
+					requestId,
+					error: "Bedrock catalog discovery failed",
+				})
+			}
 			break
 		}
 		case RouterModelsMessageType.requestRouterModels: {
