@@ -12,14 +12,23 @@ vitest.mock("../utils/timeout-config", () => ({
 import { getApiRequestTimeout } from "../utils/timeout-config"
 
 import { clearAllMocks } from "../../../test-utils/reset"
+import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 
-// Mock OpenAI and capture constructor calls
-const mockOpenAIConstructor = vitest.fn()
-const mockCreate = vitest.fn()
+// Mock OpenAI and capture constructor calls. The abort error class must stay the
+// real one: error-handler classifies it with instanceof, so a stand-in would make
+// the timeout assertion pass for the wrong reason.
+const { mockOpenAIConstructor, mockCreate } = vitest.hoisted(() => ({
+	mockOpenAIConstructor: vitest.fn(),
+	mockCreate: vitest.fn(),
+}))
 
-vitest.mock("openai", () => {
+// The abort error class must stay the real one: error-handler classifies it with
+// instanceof, so a stand-in would make the timeout assertion pass for the wrong reason.
+vitest.mock("openai", async (importOriginal) => {
+	const actual = (await importOriginal()) as { APIUserAbortError: new () => Error }
 	return {
 		__esModule: true,
+		APIUserAbortError: actual.APIUserAbortError,
 		default: vitest.fn().mockImplementation(function (config) {
 			mockOpenAIConstructor(config)
 			return {
@@ -61,7 +70,11 @@ describe("BaseOpenAiCompatibleProvider Timeout Configuration", () => {
 	it.each([undefined, Number.NaN])("keeps the SDK timeout untouched for %s", async (timeoutMs) => {
 		const provider = new TestOpenAiCompatibleProvider("test-key")
 		const signal = new AbortController().signal
-		await provider["createStream"]("system", [], { taskId: "task", timeoutMs, abortSignal: signal })
+		// createStream no longer composes the abort wiring itself: createMessage builds the
+		// per-request config and hands it over as the SDK options. These rows pin the option
+		// createStream still owns - the per-request SDK timeout - and that the config it was
+		// given is forwarded untouched.
+		await provider["createStream"]("system", [], { taskId: "task", timeoutMs, abortSignal: signal }, { signal })
 
 		expect(mockCreate.mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ signal }))
 		expect(mockCreate.mock.calls.at(-1)?.[1]).not.toHaveProperty("timeout")
@@ -72,15 +85,22 @@ describe("BaseOpenAiCompatibleProvider Timeout Configuration", () => {
 	it("passes the caller-owned deadline and cancellation signal through to the SDK", async () => {
 		const provider = new TestOpenAiCompatibleProvider("test-key")
 		const controller = new AbortController()
-		await provider["createStream"]("system", [], {
-			taskId: "task",
-			timeoutMs: 86_400_000,
-			abortSignal: controller.signal,
-		})
-		expect(mockCreate).toHaveBeenCalledWith(
-			expect.anything(),
-			expect.objectContaining({ timeout: 86_400_000, signal: controller.signal }),
+		// The route is composed in createMessage, so the deadline and the cancellation are read
+		// back from where they are wired: the SDK gets the per-request timeout and a request-local
+		// signal, never the caller's own controller.
+		mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+		await collectStream(
+			provider.createMessage("system", [], {
+				taskId: "task",
+				timeoutMs: 86_400_000,
+				abortSignal: controller.signal,
+			}),
 		)
+		const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { timeout?: number; signal?: AbortSignal }
+		expect(requestConfig?.timeout).toBe(86_400_000)
+		expect(requestConfig?.signal).toBeInstanceOf(AbortSignal)
+		expect(requestConfig?.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+		expect(requestConfig?.signal?.aborted).toBe(false)
 	})
 
 	beforeEach(() => {
@@ -143,5 +163,39 @@ describe("BaseOpenAiCompatibleProvider Timeout Configuration", () => {
 				defaultHeaders: expect.any(Object),
 			}),
 		)
+	})
+
+	it("keeps a timeout classified as a timeout while the caller signal is still live", async () => {
+		vitest.mocked(getApiRequestTimeout).mockReturnValue(600000)
+		const provider = new TestOpenAiCompatibleProvider("test-api-key")
+		const controller = new AbortController()
+
+		// The SDK reports the abort only after the merged timeout signal has fired, so
+		// the classification depends on the timeout reason rather than the caller signal.
+		const openai = await import("openai")
+		let requestSignal: AbortSignal | undefined
+		mockCreate.mockImplementation(async (_params: unknown, config: { signal?: AbortSignal }) => {
+			requestSignal = config.signal
+			// Poll the condition the classification depends on - the merged timeout signal firing -
+			// instead of sleeping a fixed interval that merely happens to outlast the 5 ms timeout.
+			await vitest.waitFor(() => {
+				if (!requestSignal?.aborted) {
+					throw new Error("the merged timeout signal has not fired yet")
+				}
+			})
+			throw new openai.APIUserAbortError()
+		})
+
+		const error = await provider
+			.completePrompt("hi", { abortSignal: controller.signal, timeoutMs: 5 })
+			.catch((caught: unknown) => caught)
+
+		expect((error as Error).name).toBe("TimeoutError")
+		expect((error as Error).message).toBe("The TestProvider completion request timed out")
+		expect((error as Error).cause).toBeInstanceOf(openai.APIUserAbortError)
+		// The caller never cancelled: the timeout fired on the merged signal.
+		expect(controller.signal.aborted).toBe(false)
+		expect(requestSignal?.aborted).toBe(true)
+		expect(requestSignal?.reason?.name).toBe("TimeoutError")
 	})
 })
