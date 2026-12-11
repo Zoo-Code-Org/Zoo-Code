@@ -8,6 +8,7 @@ import { toolNamesMatch } from "../../utils/mcp-name"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import { ensureMcpServerAllowed } from "./mcpServerRestriction"
+import { boundMcpResultText } from "./mcpResultBound"
 
 interface UseMcpToolParams {
 	server_name: string
@@ -391,7 +392,9 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 		}
 
 		await task.say("mcp_server_response", toolResultPretty, images)
-		pushToolResult(formatResponse.toolResult(toolResultPretty, images))
+		// The model-facing result is bounded. The webview keeps the full text.
+		const modelFacing = boundMcpResultText(toolResultPretty)
+		pushToolResult(formatResponse.toolResult(modelFacing.text, images))
 	}
 }
 
